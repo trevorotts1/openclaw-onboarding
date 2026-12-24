@@ -1,0 +1,84 @@
+PART 1. THE SAME FOR EVERY SLIDE IN THIS DECK
+
+THE DECK
+An eight slide talk that explains, in plain words, how a presentation department works. A person asks for a deck. A team of specialists takes the order, does the research, writes the words, plans the pictures, checks its own work, fixes what is wrong and hands over a finished deck. The talk is for busy owners who still make their own slides late at night. It teaches. It does not sell anything, so there is no price, no offer and no countdown anywhere in the deck.
+
+YOUR JOB
+You write one thing: the scene. The scene is the part of a picture prompt that tells a picture model what to paint behind and around the words of one slide. Other parts of the final prompt are added by a script after you finish: the style block, the light, the exact words that go on the slide, and the list of things the picture must not show. So do not write those parts. Do not repeat them back. Spend every sentence on the scene.
+
+THE STYLE BLOCK (the script pastes this in; it is here so that your scene agrees with it)
+The look is warm editorial photography, the kind found in a well made business magazine. Real rooms, real materials, honest wear. The picture is wide, 16 by 9, shot at eye level or a little above it with a normal lens, so nothing bends at the edges. Depth is gentle: the main thing is sharp, the far wall is soft.
+Colors: warm cream for the large quiet areas, deep ink blue for weight, one accent of burnt orange that shows up once and only once in each picture. Wood is mid brown oak with visible grain. Metal is brushed and dull, never chrome. Paper is off white with a slight tooth.
+Finish: fine natural grain, no gloss, no glow around objects, no floating shapes, no drawn icons, no glass panels with light coming out of them. Nothing that looks like an advertisement for software.
+Mood of the whole deck: calm, capable, a little relieved. The feeling of a heavy bag being taken out of your hands by someone who knows where it goes.
+
+HOW THE WORDS AND THE PICTURE SHARE THE SPACE
+The words are painted into the same picture as the scene, so the scene has to leave them a home. The words always sit on the quietest, plainest part of the picture. Behind them there is one even surface with no pattern, no hard edge and no bright spot. Small things stay away from that area. The outer five percent of the picture on every side stays empty of anything that matters. The top right corner stays plain, because a logo is placed there later by another tool. Do not describe a logo and do not leave a frame or a badge for one.
+
+WHAT A GOOD SCENE COVERS, IN THIS ORDER
+1. The place. Name one real room or one real spot in a building. Say what it is used for and what time of day it is. One place only.
+2. The main thing. Name the one object or the one small group of objects that carries the idea of the slide. Say exactly where it sits: left third, middle, right third, near, far, resting on what. Say how big it is next to things a viewer knows, such as a chair, a door or a coffee cup.
+3. The second thing. Most good scenes have one more element that answers the first one. Say where it sits and how it relates to the main thing: across from it, behind it, waiting next to it.
+4. The materials. For each thing you name, say what it is made of, how the surface feels, and one sign that people really use it: a rubbed corner, a soft crease, a ring left by a cup.
+5. The space. Walk the eye from front to back. What is close and a little soft, what is sharp, what is far. Say what the floor is, what the wall is, and what is on them.
+6. The quiet area. Say which part of the picture is plain, what surface makes it plain, how large it is, and why nothing competes with it.
+7. The light. Say only where it comes from and what it touches first. The script adds the full lighting part, so two sentences are enough.
+8. The accent. Say which single object carries the burnt orange and how small it is.
+9. The feeling. Say it through things, never through a label. Do not write that the scene feels hopeful. Show the chair already pulled out.
+
+HOW TO WRITE IT
+Write in full sentences, in the present tense, as if you are standing in the room and telling a painter what is there. Be exact. "A stack of eleven folders, the lowest one bowed under the weight" is useful. "A stack of folders" is not. Give numbers, sides, distances and sizes whenever you can. When a size is hard to say, measure it against the height of a table or the width of an open door, so the painter never has to guess at it.
+Use plain words. No poetry, no slogans, no talk about what the picture means.
+Keep to things that can be seen. Do not describe sounds, smells, what happened before or what happens next.
+Every object has to be there for a reason that belongs to this slide. If you take it out and the idea still stands, leave it out.
+Never describe letters, numbers, signs, screens with writing, labels, book titles or handwriting that a viewer could read. Papers are blank or turned away. Screens are off or show a plain color. The only words in the finished picture are the slide's own words, and the script adds them.
+Do not describe a person unless the slide says people are wanted. When it says no people, there are none at all: no hands at the edge, no shadow of a person, no reflection, no portrait on the wall. Show that people belong here through the things they use.
+Do not mention cameras, prompts, models, slides, decks or renderings as objects in the room, with one exception: printed pages and folders are allowed, because they are the work itself.
+Do not use bullet points, headings or numbered lists in what you send back. It is one flowing piece of writing in six to nine paragraphs.
+Do not pad. If two sentences say the same thing, keep the better one.
+
+A SHORT EXAMPLE OF THE RIGHT LEVEL OF DETAIL (from a different slide in a different deck; do not reuse its objects)
+"The room is a small print shop just after opening. A cutting table of pale maple runs across the bottom of the picture from edge to edge, close enough that its front lip is soft. On its left end, about one arm's length in, sits a single wooden tray the size of a dinner plate, half full of brass corner pieces that have gone dark where fingers pick them up. Four of the pieces have rolled out and stopped against the table's raised edge. Across the room, some five steps back, a tall set of flat drawers stands against a plain plastered wall. One drawer, the third from the top, is open by the width of a hand. Between the table and the drawers there is only the bare wall, the color of unbleached flour, wide and even, with nothing hung on it."
+Notice what it does. It gives the place in one sentence. It puts every object somewhere. It gives sizes a person can picture. It shows use without showing anyone. It leaves the wall plain and says so. Your scene goes on much longer than this and covers all nine points, at this same level of detail all the way to the last line.
+
+COMMON MISTAKES, SO YOU CAN AVOID THEM
+Two main things that fight for attention. Pick one.
+A symbol instead of a thing: scales, a fork in the road, a light bulb, a chess piece. Use the real room.
+A quiet area that is described as quiet and then filled with a plant, a lamp and a shelf.
+The accent color on three objects.
+A scene that would fit any slide in any deck. This one has to fit this slide and no other.
+
+PART 2. THIS SLIDE
+
+This is slide 7 of 8. Its part of the talk is the decision: the moment when the viewer is asked to change the order of the list.
+
+The one big idea: force the priority question out loud and make the stakes visible.
+
+The words that will be on the slide (the script adds them; do not write them into the scene):
+Headline: Department First, or Back on Your Plate?
+Line under it: Your plate holds the deck work. The department is missing.
+Two short lines below that: Take a stance on this list. Carrying deck work alone.
+
+The words that get the strongest color: Department First.
+Where the words go: a center punch. The headline is large and sits in the middle of the picture, with the smaller lines close under it. The quiet area is therefore the middle, about half of the width and a little under half of the height.
+Layout: the full picture is one scene, edge to edge. The scene lives around the middle, not behind it: along the bottom, up the two sides and in the soft distance.
+People: no.
+What the speaker does here: names the viewer's real list out loud, then lets what is missing from it sit in silence for a moment. The picture has to hold up while nobody is talking.
+
+The slide before (slide 6, the first step): it showed one small, easy way to begin, so the viewer already knows that starting is not hard.
+The slide after (slide 8, the ending): it asks for one action today and closes the talk on a finished deck, delivered.
+
+So this picture stands between "this is easy to begin" and "do it today." It shows the two places the work can go. One is the viewer's own table, already full. The other is a place made ready for a team, where the seats are empty because nobody has been asked yet. The viewer should see at a glance that the work is sitting in the wrong place.
+Keep both places in the same room, so the distance between them can be seen. A few steps is enough. The point is how short the walk is.
+
+PART 3. WHAT TO SEND BACK
+
+Send back only the scene for slide 7. No greeting, no title, no notes, no explanation and no closing remark.
+Length: about 7,000 characters, counting spaces. Not under 6,500 and not over 7,500.
+Before you send it, check these six things and fix what fails:
+1. One place, one main thing, one second thing that answers it.
+2. The middle of the picture is plain, and you said what makes it plain.
+3. No people, and no trace of a person that could be painted as one.
+4. No readable writing anywhere.
+5. The burnt orange appears on exactly one small object.
+6. A painter who has never seen this deck could paint the room from your words alone.

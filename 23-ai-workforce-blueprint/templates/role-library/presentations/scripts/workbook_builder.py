@@ -739,8 +739,10 @@ def _assert_prompt_band(prompt: str, page_id: str) -> None:
 # ---------------------------------------------------------------------------
 # kie.ai submit / poll / download (submit-all-then-wait, rate-limited)
 # ---------------------------------------------------------------------------
-def submit_page(page: dict, api_key: str) -> str:
-    """Submit ONE workbook page to createTask; return taskId."""
+def submit_page(page: dict, api_key: str, turn_taken: bool = False) -> str:
+    """Submit ONE workbook page to createTask; return taskId. Takes one turn at the
+    shared KIE counter just before the POST, unless the caller already holds one
+    (turn_taken=True, as lanes/extras.py does before `submitting`)."""
     mode = str(page.get("mode", "i2i")).lower()
     _model_t2i, _model_i2i = _image_models()  # catalog-live, per submit
     model = _model_i2i if mode == "i2i" else _model_t2i
@@ -772,7 +774,25 @@ def submit_page(page: dict, api_key: str) -> str:
         input_block["input_urls"] = urls
 
     payload = {"model": model, "input": input_block}
-    resp = _http_json("POST", CREATE_URL, api_key, body=payload)
+    lease = None
+    _gov = None
+    if not turn_taken:
+        try:
+            from presentation_job import governor as _gov
+            lease = _gov.acquire("kie", kind="workbook", key=api_key)
+        except Exception as exc:  # noqa: BLE001 — an unusable counter refuses the start
+            raise RuntimeError(
+                f"{page.get('id')}: the shared KIE counter cannot be used ({exc}); "
+                "refusing to start this workbook page uncounted. No KIE job was sent."
+            ) from exc
+    try:
+        resp = _http_json("POST", CREATE_URL, api_key, body=payload)
+    finally:
+        if lease is not None:
+            try:
+                _gov.release(lease)
+            except Exception:  # noqa: BLE001
+                pass
     if resp.get("code") != 200:
         raise RuntimeError(f"{page.get('id')}: createTask non-200: {json.dumps(resp)}")
     task_id = (resp.get("data") or {}).get("taskId")

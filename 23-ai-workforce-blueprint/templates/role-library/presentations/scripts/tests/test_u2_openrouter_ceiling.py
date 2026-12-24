@@ -34,8 +34,8 @@ THE FIX, and what this file locks:
      that the window ceiling still strangles cannot pass);
   2. the governor is not the narrower of the two ceilings -- it is >= the
      ultra mode ceiling, so `min(mode, governor)` is decided by the mode;
-  3. ollama stays at 3 and deepseek at 400 -- the CONTROL that proves this is
-     a targeted raise and not a fleet-wide uncapping;
+  3. ollama stays at 3 and deepseek at its published 2500 -- the CONTROL
+     that proves this is a targeted raise and not a fleet-wide uncapping;
   4. the report_429 / report_ok ramp really is implemented AND wired to the
      OpenRouter transport -- because the 100 is justified partly by that ramp
      existing, and if it is ever removed the justification goes with it;
@@ -151,7 +151,7 @@ def test_the_instrument_reads_the_real_providers_yaml():
     assert "openrouter:" in yaml_text, governor.CONFIG_PATH
     # ... and the loader really parsed rows, rather than falling to _DEFAULTS
     # for all of them: a provider whose values differ from the default row.
-    assert governor.provider_config("kie")["daily_cap"] == 5000
+    assert governor.provider_config("kie")["daily_cap"] == 0
     assert governor.provider_config("kie")["max_inflight"] != \
         governor._DEFAULTS["max_inflight"]
 
@@ -237,14 +237,16 @@ def test_ollama_is_untouched_at_three():
     assert governor.provider_config("ollama")["max_inflight"] == 3
 
 
-def test_deepseek_and_the_defaults_row_are_untouched():
+def test_deepseek_matches_published_flash_limit_and_defaults_row_untouched():
     """The rest of the file is a control on the same instrument: a config
-    read that returns the pre-existing numbers proves the loader is fine and
-    that only the openrouter row moved."""
-    assert governor.provider_config("deepseek-direct")["max_inflight"] == 400
+    read that returns the established numbers proves the loader is fine and
+    that only the openrouter row moved for U2. The deepseek pin follows
+    providers.yaml's published Flash limit (U8: 2,500 account-wide), not the
+    pre-U8 pacing value."""
+    assert governor.provider_config("deepseek-direct")["max_inflight"] == 2500
     assert governor.provider_config("deepseek-direct")["rps"] == 100  # FIX 61.6 D4
     assert governor._DEFAULTS["max_inflight"] == 50
-    assert governor.provider_config("kie")["max_inflight"] == 100
+    assert governor.provider_config("kie")["max_inflight"] is None
 
 
 def test_a_provider_with_no_row_still_falls_to_defaults():

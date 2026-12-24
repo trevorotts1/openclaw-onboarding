@@ -1,5 +1,15 @@
 #!/usr/bin/env python3
 """test_motion_intake_election.py -- Item 34 (FIX-PLAN) R5 acceptance for the
+
+SUPERSEDED IN PART: Presentation Dept spec R25 removed all four
+"why don't you want it?" questions ("a \"no\" is saved as \"no\"" -- D4;
+AT25 searches the question file for `*_declined_reason` ids and finds
+zero) and U46 removed both old banks. The definition class below now
+pins the surviving pages toggle row (hidden, tick-derived from
+`deliverables`) and the writer mirror for that toggle only. Every other
+class in this file still guards live writer/projection/election code and
+is unchanged.
+
 motion graphics intake election (R1): T2 and T3 in full, T12 hosted-path
 parity, and the three-state election fixture proof.
 
@@ -154,181 +164,59 @@ def _slides_of(run_dir: Path):
 # ===========================================================================
 
 class TestMotionQuestionDefinitions:
+    """The motion election in the one question file (pages/questions.json).
+
+    `want_motion_graphics` is a hidden tick-derived row under
+    `deliverables` (from_tick "motion"): unticked saves "no", ticked saves
+    "yes", and no declined-reason question follows either way (R25/D4).
+    """
+
     @classmethod
     def setup_class(cls):
-        cls.upsell = json.loads(UPSELL_BANK.read_text(encoding="utf-8"))
-        cls.deck = json.loads(DECK_BANK.read_text(encoding="utf-8"))
-        cls.uq = {q["id"]: q for q in cls.upsell["questions"]}
-        cls.dq = {q["id"]: q for q in cls.deck["questions"]}
+        cls.pages = json.loads(
+            (APP / "pages" / "questions.json").read_text(encoding="utf-8"))
+        cls.pq = {q["id"]: q for q in cls.pages["questions"]}
 
-    def test_upsell_toggle_shape(self):
-        q = self.uq["want_motion_graphics"]
-        assert q["order"] == 7.8
-        assert q["storeOn"] == "WANT_MOTION_GRAPHICS"
+    def test_pages_toggle_shape(self):
+        q = self.pq["want_motion_graphics"]
+        assert q["from_tick"] == "motion"
+        assert q["storeOn"] == "pre_presentation_capture.WANT_MOTION_GRAPHICS"
         assert q["required"] is True
-        assert q["block_gate"] is True
-        assert q["default"] == "no"
+        assert q["hidden"] is True
         assert q["allowed_values"] == ["yes", "no"]
 
-    def test_upsell_reason_shape(self):
-        q = self.uq["motion_graphics_declined_reason"]
-        assert q["order"] == 7.81
-        assert q["storeOn"] == "MOTION_GRAPHICS_DECLINED_REASON"
-        # PD-014 (QC defect 4): want_motion_graphics defaults to "no", so
-        # its reason is optional and never blocking -- the same shape the
-        # deck bank pins. Both banks must agree.
-        assert q["required"] is False
-        assert q["block_gate"] is False
-        assert q["ask_only_if_previously_wanted"] is True
-        dq = self.dq["motion_graphics_declined_reason"]
-        for key in ("required", "block_gate",
-                    "ask_only_if_previously_wanted", "conditional_on"):
-            assert q[key] == dq[key], key
-        assert q["conditional_on"] == {"id": "want_motion_graphics",
-                                       "equals": "no"}
-        assert "default" not in q  # no default, no fallback
-
-    def test_upsell_store_target_and_waiver_mapping(self):
-        assert self.upsell["storeTarget"]["WANT_MOTION_GRAPHICS"] == \
+    def test_pages_store_target_and_no_reason_row(self):
+        assert self.pq["want_motion_graphics"]["storeOn"] == \
             "pre_presentation_capture.WANT_MOTION_GRAPHICS"
-        assert self.upsell["storeTarget"][
-            "MOTION_GRAPHICS_DECLINED_REASON"] == \
-            "pre_presentation_capture.MOTION_GRAPHICS_DECLINED_REASON"
-        assert self.upsell["waiver_field_mapping"]["motion_graphics"] == {
-            "toggle": "want_motion_graphics",
-            "reason": "motion_graphics_declined_reason"}
-
-    def test_upsell_order_lockstep_no_collision(self):
-        orders = sorted(q["order"] for q in self.upsell["questions"])
-        assert orders == [7.6, 7.61, 7.7, 7.71, 7.8, 7.81, 7.9, 7.91]
+        assert "motion_graphics_declined_reason" not in self.pq, (
+            "R25/D4: the declined-reason questions are removed; a 'no' is "
+            "saved as 'no'")
 
     def test_question_copy_never_promises_powerpoint_playback(self):
-        # R1's binding copy correction: landed doctrine holds PowerPoint
-        # playback UNVERIFIED; the question may promise only that the
-        # pieces are embedded in the deck file with the designed slide
-        # as their still.
-        for bank in (self.upsell, self.deck):
-            for q in bank["questions"]:
-                if q["id"] != "want_motion_graphics":
-                    continue
-                text = (q.get("prompt", "") + " " + q.get("help", ""))
-                assert "play inside PowerPoint" not in text
-                assert "plays inside PowerPoint" not in text
-                assert "embedded in the deck file" in text
-
-    def test_deck_bank_store_target_and_waiver_mapping(self):
-        assert self.deck["storeTarget"]["WANT_MOTION_GRAPHICS"] == \
-            "pre_presentation_capture.WANT_MOTION_GRAPHICS"
-        assert self.deck["storeTarget"][
-            "MOTION_GRAPHICS_DECLINED_REASON"] == \
-            "pre_presentation_capture.MOTION_GRAPHICS_DECLINED_REASON"
-        mapping = self.deck["waiver_field_mapping"]["motion_graphics"]
-        assert mapping["toggle"] == "want_motion_graphics"
-        assert mapping["reason"] == "motion_graphics_declined_reason"
-        # PD-014: want_motion_graphics defaults to "no", so declining it is
-        # not a waiver and no reason is required.
-        assert mapping["waiver_required"] is False
-        comment = mapping.get("waiver_comment", mapping.get("_comment"))
-        assert comment == (
-            "Declining an opt-in that defaults to no is not a waiver; "
-            "no reason is required.")
-
-    def test_deck_bank_subfields_ride_the_existing_turns(self):
-        # FIX 30 pattern (the email precedent): no new turn; the pair
-        # rides growth_assets (order 20) and decline_context (order 22).
-        growth = self.dq["growth_assets"]
-        # PD-013 added the bank-wide `depth` annotation (a QUICK interview
-        # never asks an in-depth field); every other annotation is pinned
-        # exactly and any further key on this subfield is drift.
-        sub = growth["subfields"]["want_motion_graphics"]
-        expected = {"storeOn": "WANT_MOTION_GRAPHICS", "boolish": True,
-                    "default": "no"}
-        assert {k: sub[k] for k in expected} == expected
-        assert {k: v for k, v in sub.items()
-                if k != "question" and k not in expected} in (
-            {}, {"depth": "in-depth"})
-        decline = self.dq["decline_context"]
-        sub = decline["subfields"]["motion_graphics_declined_reason"]
-        assert sub["storeOn"] == "MOTION_GRAPHICS_DECLINED_REASON"
-        assert sub["conditional_on"] == {"id": "want_motion_graphics",
-                                         "equals": "no"}
-        # The merged interview still has exactly 23 turns.
-        merged = [q for q in self.deck["questions"]
-                  if q.get("kind") == "merged"]
-        assert len(merged) == 23
-
-    def test_deck_bank_alias_rows(self):
-        toggle = self.dq["want_motion_graphics"]
-        assert toggle["order"] == 20.04
-        assert toggle["alias"] is True
-        assert toggle["storeOn"] == "WANT_MOTION_GRAPHICS"
-        assert toggle["required"] is True and toggle["block_gate"] is True
-        assert toggle["default"] == "no"
-        reason = self.dq["motion_graphics_declined_reason"]
-        assert reason["order"] == 22.08
-        assert reason["alias"] is True
-        assert reason["storeOn"] == "MOTION_GRAPHICS_DECLINED_REASON"
-        assert reason["conditional_on"] == {"id": "want_motion_graphics",
-                                            "equals": "no"}
-        assert "default" not in reason
+        # Landed doctrine holds PowerPoint playback UNVERIFIED; neither the
+        # toggle row nor the deliverables tick label may promise it.
+        toggle = self.pq["want_motion_graphics"]
+        deliverables = self.pq["deliverables"]
+        text = (toggle.get("prompt", "") + " "
+                + deliverables.get("value_labels", {}).get("motion", ""))
+        assert "PowerPoint" not in text
+        assert "play inside" not in text.lower()
 
     def test_fields_contract_rows(self):
-        contract = json.loads(CONTRACT_JSON.read_text(encoding="utf-8"))
-        fields = {f["id"]: f for f in contract["fields"]}
-        assert fields["want_motion_graphics"]["canonical_path"] == \
-            "pre_presentation_capture.WANT_MOTION_GRAPHICS"
-        reason = fields["motion_graphics_declined_reason"]
-        assert reason["canonical_path"] == \
-            "pre_presentation_capture.MOTION_GRAPHICS_DECLINED_REASON"
-        # The generated projection drops conditional_on for EVERY field
-        # (the email pair's row proves it); the condition lives in the
-        # .js source of truth, asserted there.
-        js = (APP / "schema" / "intake_fields.js").read_text(
-            encoding="utf-8")
-        assert 'conditional_on: { id: "want_motion_graphics", ' \
-               'equals: "no" }' in js
-        assert "pre_presentation_capture.WANT_MOTION_GRAPHICS" in \
-            contract["required_fields"]
-        # The generated UI question set (pages/questions.json) DOES
-        # carry the condition and the canonical storeOn for the
-        # reason (merged at assembly prep from the contribution
-        # lineage's suite, which pinned the generated set directly).
-        questions = json.loads(
-            (APP / "pages" / "questions.json").read_text(
-                encoding="utf-8"))
-        qlist = questions["questions"] if isinstance(
-            questions, dict) else questions
-        q = next(q for q in qlist
-                 if q["id"] == "motion_graphics_declined_reason")
-        assert q["conditional_on"] == {
-            "id": "want_motion_graphics", "equals": "no"}
-        assert q["storeOn"] == \
-            "pre_presentation_capture.MOTION_GRAPHICS_DECLINED_REASON"
-        # The conditional reason is NOT a flat-required field (the email
-        # precedent's discipline): completeness for it is enforced by
-        # the interview definitions and the fail-closed consumers.
-        assert "pre_presentation_capture.MOTION_GRAPHICS_DECLINED_REASON" \
-            not in contract["required_fields"]
+        # The pages row carries the canonical storeOn for the toggle, and
+        # (R25/D4) no declined-reason row exists beside it.
+        q = self.pq["want_motion_graphics"]
+        assert q["storeOn"] == "pre_presentation_capture.WANT_MOTION_GRAPHICS"
+        assert q["from_tick"] == "motion"
+        assert "motion_graphics_declined_reason" not in self.pq
 
-    def test_writer_mirror_carries_the_pair(self):
-        # Merged at assembly prep from the contribution lineage's
-        # suite: the writer's own maps are pinned directly, not only
-        # through behavior (the PRES-006 pin binds the canonical maps
-        # to the generated projection; ID_TO_FIELD and
-        # PRE_CAPTURE_FIELDS are the flat-answers routing half).
+    def test_writer_mirror_carries_the_toggle(self):
         iw = _writer()
         assert iw.ID_TO_FIELD["want_motion_graphics"] == \
             "WANT_MOTION_GRAPHICS"
-        assert iw.ID_TO_FIELD["motion_graphics_declined_reason"] == \
-            "MOTION_GRAPHICS_DECLINED_REASON"
         assert "WANT_MOTION_GRAPHICS" in iw.PRE_CAPTURE_FIELDS
-        assert "MOTION_GRAPHICS_DECLINED_REASON" in \
-            iw.PRE_CAPTURE_FIELDS
         assert iw.CANONICAL_FIELD_PATHS["want_motion_graphics"] == \
             "pre_presentation_capture.WANT_MOTION_GRAPHICS"
-        assert iw.CANONICAL_FIELD_PATHS[
-            "motion_graphics_declined_reason"] == \
-            "pre_presentation_capture.MOTION_GRAPHICS_DECLINED_REASON"
         assert "pre_presentation_capture.WANT_MOTION_GRAPHICS" in \
             iw.REQUIRED_CANONICAL_FIELDS
 

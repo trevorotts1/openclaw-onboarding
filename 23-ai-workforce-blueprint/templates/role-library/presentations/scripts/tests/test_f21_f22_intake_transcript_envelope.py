@@ -143,6 +143,8 @@ def _walk_to_complete(run_dir: Path, env: dict | None = None) -> None:
             # asked at all, so a fixture about some OTHER behaviour does not
             # have to supply commercial values it never asserts on.
             answer = "no"
+        elif qid == "time_to_result":
+            answer = "about 2 weeks"  # M8: a timeless fallback is refused
         elif qid in ("workhorse_model", "reasoning_model", "qc_model",
                      "deepseek_variant", "openrouter_model", "provider_plan",
                      "thinking_mode", "ollama_plan"):

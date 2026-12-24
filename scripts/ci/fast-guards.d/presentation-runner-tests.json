@@ -1,0 +1,37 @@
+{
+ "name": "presentation-runner-tests",
+ "was": "(new, presentation-dept runner tests)",
+ "script": "scripts/ci/fast-guards.d/presentation-runner-tests.sh",
+ "python311": true,
+ "suite": "workforce-build",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "23-ai-workforce-blueprint/templates/role-library/presentations/**",
+    "51-signature-presentation/hooks/**",
+    "51-signature-presentation/scripts/hooks/**",
+    "**/.claude-plugin/plugin.json",
+    "66-kie-image/models.json",
+    "67-kie-video/models.json",
+    "74-kie-live-adapter/**",
+    "universal-sops/presentation-slide-craft/**",
+    "scripts/ci/fast-guards.d/presentation-runner-tests.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "23-ai-workforce-blueprint/templates/role-library/presentations/**",
+    "51-signature-presentation/hooks/**",
+    "51-signature-presentation/scripts/hooks/**",
+    "**/.claude-plugin/plugin.json",
+    "66-kie-image/models.json",
+    "67-kie-video/models.json",
+    "74-kie-live-adapter/**",
+    "universal-sops/presentation-slide-craft/**",
+    "scripts/ci/fast-guards.d/presentation-runner-tests.sh"
+   ]
+  }
+ }
+}

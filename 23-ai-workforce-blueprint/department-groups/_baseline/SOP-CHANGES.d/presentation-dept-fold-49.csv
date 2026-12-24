@@ -1,0 +1,2 @@
+key,path,old_sha256,new_sha256,ledger_row,reason
+onboarding:23-ai-workforce-blueprint/templates/role-library/presentations/intake/interview-app/bridge/intake_bridge.py,23-ai-workforce-blueprint/templates/role-library/presentations/intake/interview-app/bridge/intake_bridge.py,83c0d1055f343619c5c44710b24583cee9674d38257f83ff6912603829c322f7,be2d970faed8dc3f94fd5d6682727dc7aa8b6ad822d8d7d926134c02fe87e6b0,ONB-FOLD-49,"onb-walk3-opready-1: _operator_rec_value keeps the on_file and ready conditions (ok = ok and ...); docstring corrected so every part of a rule must hold"

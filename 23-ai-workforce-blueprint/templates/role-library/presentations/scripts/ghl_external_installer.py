@@ -497,7 +497,12 @@ def gate_form_fields() -> List[dict]:
 # execution receipts). Memory fakes are proof-only, never production.
 # ---------------------------------------------------------------------------
 class PageInstallAdapter:
-    """Protocol: Skill 06 canonical authenticated page-install path."""
+    """Protocol: Skill 06 canonical authenticated page-install path.
+
+    Pages are installed as DRAFTS only. Calling publish_page is allowed only
+    after the person's own yes (publish_is_person_approved); the 15 minute
+    timer can never approve a publish.
+    """
 
     def create_funnel(self, plan: dict) -> str:
         raise NotImplementedError
@@ -506,6 +511,9 @@ class PageInstallAdapter:
         raise NotImplementedError
 
     def readback_page(self, page_id: str) -> dict:
+        raise NotImplementedError
+
+    def publish_page(self, page_id: str) -> str:
         raise NotImplementedError
 
 
@@ -561,7 +569,7 @@ class MemoryPageAdapter(PageInstallAdapter):
         pid = self._new_id("page")
         self.pages[pid] = {"funnel_id": funnel_id, "page": dict(page),
                            "location_id": self.location_id, "version": 1,
-                           "draft": True}
+                           "draft": True, "page_type": "draft"}
         self.funnels[funnel_id]["pages"].append(pid)
         return pid
 
@@ -572,8 +580,21 @@ class MemoryPageAdapter(PageInstallAdapter):
             raise ValueError(f"unknown page {page_id!r}")
         return {"page_id": page_id, "funnel_id": rec["funnel_id"],
                 "location_id": rec["location_id"], "version": rec["version"],
-                "draft": rec["draft"],
+                "page_version": rec["version"],
+                "draft": rec["draft"], "page_type": rec["page_type"],
+                "live": rec["page_type"] in ("published", "live"),
+                "url": f"https://pages.test/{rec['page'].get('slug') or page_id}",
                 "slug": rec["page"].get("slug")}
+
+    def publish_page(self, page_id: str) -> str:
+        self.calls.append("publish_page")
+        rec = self.pages.get(page_id)
+        if rec is None:
+            raise ValueError(f"unknown page {page_id!r}")
+        rec["draft"] = False
+        rec["page_type"] = "published"
+        rec["version"] = rec["version"] + 1
+        return page_id
 
 
 class MemoryGateAdapter(GateFormAdapter):
@@ -619,7 +640,7 @@ class MemoryGateAdapter(GateFormAdapter):
         wid = self._new_id("wf")
         self.workflows[wid] = {"form_id": form_id,
                                "location_id": self.location_id,
-                               "draft": True}
+                               "draft": True, "status": "draft"}
         return wid
 
     def readback_form(self, form_id: str) -> dict:
@@ -639,7 +660,7 @@ class MemoryGateAdapter(GateFormAdapter):
             raise ValueError(f"unknown workflow {workflow_id!r}")
         return {"workflow_id": workflow_id, "form_id": rec["form_id"],
                 "location_id": rec["location_id"], "draft": rec["draft"],
-                "http": 200}
+                "status": rec.get("status", "draft"), "http": 200}
 
 
 # ---------------------------------------------------------------------------
@@ -690,10 +711,18 @@ def load_receipt(run_dir: Path, phase_id: str) -> dict:
     return _read_json(receipt_paths(run_dir, phase_id)[0])
 
 
+def _sales_page_keys(run_dir: Path) -> List[str]:
+    """The pages P-U-GHL-SALES installs: both, unless the intake's
+    `install_pages` list (written by the runner's install lane) names one."""
+    only = _read_json(run_dir / INTAKE_REL).get("install_pages")
+    keys = ["sales", "checkout"]
+    return [k for k in keys if k in only] if isinstance(only, list) else keys
+
+
 def _input_files(run_dir: Path, phase_id: str) -> List[Path]:
     if phase_id == PHASE_GHL_SALES:
-        return [run_dir / "working" / "sales-checkout" / "html" / "sales.html",
-                run_dir / "working" / "sales-checkout" / "html" / "checkout.html"]
+        return [run_dir / "working" / "sales-checkout" / "html" / f"{key}.html"
+                for key in _sales_page_keys(run_dir)]
     if phase_id == PHASE_GHL_VSL:
         return [run_dir / "working" / "vsl" / "html" / "vsl.html"]
     return [run_dir / "working" / "vsl" / "html" / "vsl.html"]
@@ -731,6 +760,148 @@ def _canonical_json_sha256(obj: Any) -> str:
     body = json.dumps(obj if isinstance(obj, dict) else {},
                       sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# Draft-only readback proof and the person's-yes publish gate (R32, D7).
+#
+# What "draft" is in Convert and Flow, read from Skill 06's own script tree
+# (06-ghl-install-pages/tools/ghl_rest_canvas.py: page_autosave_path / page_autosave
+# / published_readback_refusals): a page record read back from GET /funnels/page/<id>
+# carries pageType and the live pageVersion pointer. A draft has pageType "draft"
+# (the draft versionHistory advances; the live pointer does not move). A live page
+# has pageType "published" (or "live"). So a readback proves NOT live only when it
+# says pageType "draft" (or draft true / live false); a missing or "published"
+# value refuses to call the install done.
+# ---------------------------------------------------------------------------
+_LIVE_PAGE_TYPES = ("published", "live")
+_PERSON_ANSWER_PLACES = ("chat", "terminal", "card", "page")
+
+
+def page_is_proven_draft(rb: Any) -> bool:
+    """True only when a page readback explicitly shows the page is NOT live."""
+    if not isinstance(rb, dict):
+        return False
+    page_type = str(rb.get("page_type") or rb.get("pageType") or "").strip().lower()
+    if page_type in _LIVE_PAGE_TYPES:
+        return False
+    for key in ("live", "is_live", "published"):
+        if rb.get(key) is True:
+            return False
+    if rb.get("draft") is False:
+        return False
+    return (page_type == "draft" or rb.get("draft") is True
+            or any(rb.get(key) is False for key in ("live", "is_live", "published")))
+
+
+def page_is_proven_live(rb: Any) -> bool:
+    """True only when a page readback explicitly shows the page is live."""
+    if not isinstance(rb, dict):
+        return False
+    page_type = str(rb.get("page_type") or rb.get("pageType") or "").strip().lower()
+    if page_type in _LIVE_PAGE_TYPES:
+        return True
+    for key in ("live", "is_live", "published"):
+        if rb.get(key) is True:
+            return True
+    return rb.get("draft") is False and page_type != "draft"
+
+
+def _workflow_not_live(rb: Any) -> bool:
+    """False only when the workflow readback explicitly says it is live."""
+    if not isinstance(rb, dict):
+        return False
+    if rb.get("draft") is False:
+        return False
+    if rb.get("live") is True or rb.get("published") is True or rb.get("active") is True:
+        return False
+    if str(rb.get("status") or "").strip().lower() in ("published", "live", "active"):
+        return False
+    return True
+
+
+def choice_label(answer: dict) -> str:
+    """The words of the choice a decision record's answer names, in lower case."""
+    raw = str(answer.get("answer") or "").strip()
+    choices = answer.get("choices") if isinstance(answer.get("choices"), list) else []
+    for item in choices:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("key", "")).strip().lower() == raw.lower() or \
+                str(item.get("label", "")).strip().lower() == raw.lower():
+            return str(item.get("label", "")).strip().lower()
+    return raw.lower()
+
+
+def publish_is_person_approved(answer: Any) -> bool:
+    """R32/D7: a publish is allowed ONLY on the person's own yes.
+
+    The timer pick (state picked_for_you, answered_by timer, answered_from timer)
+    is never a yes, and the recommended answer "Not yet. Look first." is never a
+    yes. Only "Publish now", tapped or typed, counts: "publish it tomorrow" does not.
+    """
+    if not isinstance(answer, dict):
+        return False
+    if answer.get("state") != "answered":
+        return False
+    if answer.get("answered_from") not in _PERSON_ANSWER_PLACES:
+        return False
+    if str(answer.get("answered_by") or "").strip().lower() == "timer":
+        return False
+    return choice_label(answer).rstrip(".!") == "publish now"
+
+
+def _page_readback_problems(pid: str, rb: Any, funnel_id: str,
+                            location_id: str) -> List[str]:
+    """Why this page readback is not a matching, non-live (draft) proof.
+
+    A funnel or location the readback leaves out does not match: the record
+    must name them itself before it counts as the installed page.
+    """
+    why: List[str] = []
+    if not isinstance(rb, dict):
+        return ["readback is not an object"]
+    if not page_is_proven_draft(rb):
+        why.append("readback does not show the page is still a draft (not live)")
+    if rb.get("page_id") not in (None, "") and str(rb.get("page_id")) != str(pid):
+        why.append(f"readback page_id {rb.get('page_id')!r} != {pid!r}")
+    if str(rb.get("funnel_id") or "") != str(funnel_id):
+        why.append(f"readback funnel_id {rb.get('funnel_id')!r} != {funnel_id!r}")
+    if location_id and str(rb.get("location_id") or "") != str(location_id):
+        why.append(f"readback location_id {rb.get('location_id')!r} != {location_id!r}")
+    return why
+
+
+def publish_pages_with_person_yes(run_dir: Path, phase_id: str,
+                                  page_adapter: "PageInstallAdapter",
+                                  answer: Any,
+                                  env: Optional[dict] = None) -> Dict[str, dict]:
+    """Publish the installed page(s) ONLY on the person's own yes (R32, D7).
+
+    Refuses every non-person answer (the timer pick, "Not yet. Look first.",
+    a bare string or boolean). Returns fresh readbacks, each proving the page
+    is live.
+    """
+    if phase_id not in (PHASE_GHL_SALES, PHASE_GHL_VSL):
+        raise ValueError(f"{phase_id} has no pages to publish")
+    if not publish_is_person_approved(answer):
+        raise PermissionError(
+            "REFUSE publish: the person's own yes was not given (the timer and "
+            "'Not yet. Look first.' never publish a page)")
+    ok, detail, data = validate_receipt(run_dir, phase_id, env=env)
+    if not ok:
+        raise ValueError(f"REFUSE publish: no verified draft install ({detail})")
+    remote = data.get("remote") if isinstance(data.get("remote"), dict) else {}
+    ids = [str(v) for k, v in sorted(remote.items())
+           if k.endswith("_page_id") and v]
+    out: Dict[str, dict] = {}
+    for pid in ids:
+        page_adapter.publish_page(pid)
+        rb = page_adapter.readback_page(pid)
+        if not page_is_proven_live(rb):
+            raise ValueError(f"publish readback for {pid} does not show the page is live")
+        out[pid] = rb
+    return out
 
 
 def _gate_plan_blocks(receipt: dict) -> Tuple[dict, dict]:
@@ -876,6 +1047,12 @@ def validate_receipt(run_dir: Path, phase_id: str,
                 scope.get("location_id"), bound, "unbound-test", None, "") \
                 and scope.get("location_id") != rb_pages[pid].get("location_id"):
             return False, (f"{phase_id}: readback location mismatch on {pid}"), data
+        # R32/D7: the read-back must match this page/funnel and show it is NOT live.
+        problems = _page_readback_problems(pid, rb_pages[pid], funnel_id,
+                                           str(scope.get("location_id") or ""))
+        if problems:
+            return False, (f"{phase_id}: readback is not a draft proof for {pid}: "
+                           + "; ".join(problems)), data
     # Ledger agreement (PD-217): every remote id the receipt NAMES must be
     # recorded in this run's ops ledger AND equal it. A receipt naming an ID
     # the ledger never recorded is fabricated even when the execution_id
@@ -941,6 +1118,9 @@ def _validate_gate_receipts(run_dir: Path, data: dict, scope: dict,
         if loc and scope.get("location_id") and loc != scope["location_id"]:
             return False, (f"{PHASE_FORM_GATE}: {label} readback location "
                            f"{loc!r} != receipt scope {scope['location_id']!r}"), data
+    if not _workflow_not_live(rb_wf):
+        return False, (f"{PHASE_FORM_GATE}: workflow readback does not show a "
+                       "draft workflow (the gate workflow stays a draft)"), data
     ops_remote = ops_remote or {}
     # PD-217: the same rule as the page branch -- an id the ledger never
     # recorded is not proof of an install, whether it differs or is missing.
@@ -978,9 +1158,20 @@ def shared_funnel_id(run_dir: Path) -> Optional[str]:
 def execute_phase(run_dir: Path, phase_id: str, *,
                   page_adapter: Optional[PageInstallAdapter] = None,
                   gate_adapter: Optional[GateFormAdapter] = None,
-                  env: Optional[dict] = None) -> Tuple[int, dict]:
+                  env: Optional[dict] = None,
+                  require_draft_readback: bool = False) -> Tuple[int, dict]:
     """Run one external phase through its client-scoped adapter with durable
-    resume. Returns (exit_code, receipt-or-plan)."""
+    resume. Returns (exit_code, receipt-or-plan).
+
+    R32/D7: the runner passes a real Skill 06 page adapter and a real Skill 44
+    form adapter here, so the install runs by itself, and it passes
+    require_draft_readback=True: then the receipt completes ONLY after a
+    read-back proves every page is not live. The default keeps the old
+    behaviour for the old engine's callers, which do their own draft check;
+    the wrong-location refusal applies either way. Without an adapter the
+    old delegated path still emits a pending plan (never complete);
+    nothing publishes here, and publish_pages_with_person_yes is the only
+    publish path."""
     run_dir = run_dir.resolve()
     try:
         intake = json.loads((run_dir / INTAKE_REL).read_text(encoding="utf-8"))
@@ -1030,7 +1221,8 @@ def execute_phase(run_dir: Path, phase_id: str, *,
         if page_adapter is None:
             return _emit_page_plan(run_dir, phase_id, intake, scope, gate)
         return _execute_pages(run_dir, phase_id, intake, scope, gate,
-                              page_adapter)
+                              page_adapter,
+                              require_draft_readback=require_draft_readback)
     if gate_adapter is None:
         return _emit_gate_plan(run_dir, intake, scope, gate)
     return _execute_gate(run_dir, intake, scope, gate, gate_adapter)
@@ -1093,13 +1285,10 @@ def _page_specs(run_dir: Path, phase_id: str, scope: dict) -> Tuple[str, List[di
     slug = scope["deck_slug"]
     if phase_id == PHASE_GHL_SALES:
         return (f"{scope['company']} -- Sales/Checkout", [
-            {"key": "sales", "name": f"{scope['company']} -- Sales",
-             "slug": f"{slug}-sales",
-             "source": "working/sales-checkout/html/sales.html"},
-            {"key": "checkout", "name": f"{scope['company']} -- Checkout",
-             "slug": f"{slug}-checkout",
-             "source": "working/sales-checkout/html/checkout.html"},
-        ])
+            {"key": key, "name": f"{scope['company']} -- {key.capitalize()}",
+             "slug": f"{slug}-{key}",
+             "source": f"working/sales-checkout/html/{key}.html"}
+            for key in _sales_page_keys(run_dir)])
     return (f"{scope['company']} -- VSL", [
         {"key": "vsl", "name": f"{scope['company']} -- VSL",
          "slug": f"{slug}-vsl",
@@ -1179,7 +1368,8 @@ def _emit_page_plan(run_dir: Path, phase_id: str, intake: dict,
 
 
 def _execute_pages(run_dir: Path, phase_id: str, intake: dict, scope: dict,
-                   gate: dict, adapter: PageInstallAdapter) -> Tuple[int, dict]:
+                   gate: dict, adapter: PageInstallAdapter,
+                   require_draft_readback: bool = False) -> Tuple[int, dict]:
     """Adapter path (tests / live tool runs): create-once, read back,
     receipt. Resume reuses recorded remote IDs -- no duplicates."""
     missing = _missing_inputs(run_dir, phase_id)
@@ -1263,6 +1453,21 @@ def _execute_pages(run_dir: Path, phase_id: str, intake: dict, scope: dict,
                         "next_action": detail})
             return EXIT_VERIFY_FAILED, {"status": STATUS_REMOTE_CREATED,
                                         "error": detail}
+        # R32/D7: a strict caller is not done until the read-back shows every
+        # page still a draft (not live) and matching the funnel/page it was
+        # installed on. Old callers skip this and check the draft themselves.
+        if require_draft_readback:
+            problems = _page_readback_problems(pid, rb, funnel_id,
+                                               scope["location_id"])
+            if problems:
+                detail = (f"readback is not a draft proof for {pid}: "
+                          + "; ".join(problems))
+                record_ops(run_dir, phase_id,
+                           {"status": STATUS_REMOTE_CREATED,
+                            "execution_id": execution_id, "remote": ops_remote,
+                            "next_action": detail})
+                return EXIT_VERIFY_FAILED, {"status": STATUS_REMOTE_CREATED,
+                                            "error": detail}
     receipt = {
         "schema_version": RECEIPT_SCHEMA,
         "phase": phase_id,
@@ -1389,6 +1594,15 @@ def _execute_gate(run_dir: Path, intake: dict, scope: dict, gate: dict,
         return EXIT_VERIFY_FAILED, {"status": STATUS_REMOTE_CREATED,
                                     "error": "workflow readback not bound to "
                                              f"form {form_id}"}
+    if not _workflow_not_live(rb_wf):
+        detail = ("workflow readback does not show a draft workflow; the gate "
+                  "workflow is created as a draft only")
+        record_ops(run_dir, PHASE_FORM_GATE,
+                   {"status": STATUS_REMOTE_CREATED,
+                    "execution_id": execution_id, "remote": ops_remote,
+                    "next_action": detail})
+        return EXIT_VERIFY_FAILED, {"status": STATUS_REMOTE_CREATED,
+                                    "error": detail}
     exec_rec = {"execution_id": execution_id, "started_at": _now_iso(),
                 "adapter": type(adapter).__name__}
     hashes = input_hashes(run_dir, PHASE_FORM_GATE)

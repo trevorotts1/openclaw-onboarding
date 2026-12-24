@@ -594,7 +594,9 @@ def _missing_questions(intake):
 #   answer_provenance: {
 #     "<qid>": {
 #       "client_text":        <verbatim client words for this answer>,
-#       "origin":             "client" | "agent_authored",
+#       "origin":             "client" | "client_confirmed" | "agent_authored",
+#       "shown_text":         <client_confirmed only: the text the client saw>,
+#       "tapped_at":          <client_confirmed only: ISO-8601 time of the tap>,
 #       "confirmed_by_client": true|false,
 #       "confirmation":       "quote_back" | "direct" | None,
 #     }, ... }
@@ -606,6 +608,9 @@ def _missing_questions(intake):
 #   * origin "agent_authored" NEVER passes — an operator/agent may pre-fill
 #     an answer only as a visibly-marked DRAFT, and it can never satisfy
 #     this gate as a client answer;
+#   * origin "client_confirmed" (a draft the client was shown and accepted
+#     with one tap) passes ONLY when shown_text and tapped_at are both on
+#     record — a draft nobody saw, or nobody tapped, is not an answer;
 #   * confirmed_by_client must be True with confirmation "quote_back" or
 #     "direct" — an unconfirmed answer is surfaced by name, not waved
 #     through.
@@ -679,7 +684,16 @@ def _evaluate_answer_provenance(intake, today=None):
                            "not the client. An agent-authored answer is a visibly-marked draft "
                            "only and can never satisfy the gate." % qid))
             continue
-        if origin not in (None, "client"):
+        if origin == "client_confirmed":
+            if (not _nonempty_str(block.get("shown_text"))
+                    or _parse_iso_utc(block.get("tapped_at")) is None):
+                fails.append((AF_PROVENANCE,
+                               "%s answer is marked origin='client_confirmed' but the text the client "
+                               "was shown (shown_text) and the time of the tap (tapped_at) are not both "
+                               "on record — an accepted draft must show what was seen and when it was "
+                               "tapped (fail-closed)." % qid))
+                continue
+        elif origin not in (None, "client"):
             fails.append((AF_PROVENANCE,
                            "%s answer_provenance.origin is %r, expected 'client' (or the older "
                            "shape with origin absent)." % (qid, origin)))
@@ -1618,6 +1632,21 @@ def self_test():
     f = _valid_runtime_fixture_provenanced()
     f["answer_provenance"]["q6"]["confirmation"] = "operator-eyeballed-it"
     check_fail("provenance-bogus-confirmation-mode-refused", f, AF_PROVENANCE, today=date(2026, 10, 1))
+
+    # 25) an ACCEPTED DRAFT passes with the shown text and the tap time, and is
+    # refused when either one is missing or the time is not a time.
+    def accepted_draft(**proof):
+        fx = _valid_runtime_fixture_provenanced()
+        fx["answer_provenance"]["q3"].update(origin="client_confirmed", confirmation="direct", **proof)
+        return fx
+    shown, tapped = "burnout; no repeatable systems", "2026-10-01T10:00:00Z"
+    check_pass("provenance-accepted-draft-passes",
+               accepted_draft(shown_text=shown, tapped_at=tapped), today=date(2026, 10, 1))
+    for name, proof in (("never-shown", {"tapped_at": tapped}),
+                        ("never-tapped", {"shown_text": shown}),
+                        ("bad-tap-time", {"shown_text": shown, "tapped_at": "yes"})):
+        check_fail("provenance-draft-%s-refused" % name, accepted_draft(**proof),
+                   AF_PROVENANCE, today=date(2026, 10, 1))
 
     print("== self-test: %s ==" % ("ALL ASSERTIONS PASSED" if ok else "FAILED"))
     return 0 if ok else 1
