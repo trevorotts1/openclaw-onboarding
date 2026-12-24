@@ -173,6 +173,10 @@ def _plan(run_dir, outline_path=None) -> SpeechPlan:
         intake.get("target_talk_minutes") or intake.get("duration_min") or intake.get("minutes")) \
         or DEFAULT_MINUTES
     wpm = int(_number(intake.get("spoken_rate_wpm") or intake.get("SPOKEN_RATE_WPM")) or DEFAULT_WPM)
+    # The voice speaks at wpm x the chosen pace speed (pick_voice hands that speed to Fish), so
+    # the word plan scales with the pace: more words at a faster pace, same asked minutes (R53).
+    pace = str(intake.get("speech_speed_preference") or "default").strip().lower()
+    pace_speed = PACE_SPEEDS.get(pace, PACE_SPEEDS["default"])
     tone = _clean(intake.get("tone") or intake.get("TONE")) or "warm and direct"
     hook_package = outline.get("hook_package") if isinstance(outline.get("hook_package"), Mapping) else {}
     central_hook = _clean(hook_package.get("central_hook"))
@@ -199,7 +203,7 @@ def _plan(run_dir, outline_path=None) -> SpeechPlan:
         stage, kind = _stage_kind(raw, index, total)
         provisional.append((number, raw, stage, kind))
     weights = [_weight(kind) for _, _, _, kind in provisional]
-    target_words = max(1, int(round(minutes * wpm)))
+    target_words = max(1, int(round(minutes * wpm * pace_speed)))
     weight_sum = sum(weights) or float(total)
     slides: List[Slide] = []
     for (number, raw, stage, kind), weight in zip(provisional, weights):
