@@ -4,10 +4,11 @@
     python3 -m ufa.campaign.commands.run connect --client <id> --location <id> --domain <host>
     python3 -m ufa.campaign.commands.run prove --client <id>
     python3 -m ufa.campaign.commands.run count --client <id> --run <id> --kind sign_up|payment|booking|attendance --file <json>
+    python3 -m ufa.campaign.commands.run move --client <id> [--campaigns-only]
 
 The first command builds `ufa.campaign.composition.compose()`, makes the Command with `commands/doors.py` command_for
 (door 'chat'), gives it to `engine.dispatcher.submit` and prints the Result as one JSON line. An action that needs no
-campaign yet (campaign.start) works without --run. The other three words are each carried out by their own file,
+campaign yet (campaign.start) works without --run. The other four words are each carried out by their own file,
 imported only when the word is given; run.py holds no logic for them. Exit 0: done or waiting. 3: refused, or the
 request was not one this script can send. 4: failed, or any outcome that is not known to be done.
 """
@@ -27,11 +28,12 @@ from ufa.campaign.commands.dispatcher import target_of  # noqa: E402
 from ufa.core.contracts import records, tables, validate  # noqa: E402
 from ufa.core.contracts.interfaces import Refusal  # noqa: E402
 
-WORDS = {"connect": "connect", "prove": "connect", "count": "count"}
+WORDS = {"connect": "connect", "prove": "connect", "count": "count", "move": "move"}
 FORM = "python3 -m ufa.campaign.commands.run"
 FORMS = (f"{FORM} --client <id> --run <id> --action <name> --inputs-file <json> [--target-file <json>] [--approval <id>]",
          f"{FORM} connect --client <id> --location <id> --domain <host>", f"{FORM} prove --client <id>",
-         f"{FORM} count --client <id> --run <id> --kind sign_up|payment|booking|attendance --file <json>")
+         f"{FORM} count --client <id> --run <id> --kind sign_up|payment|booking|attendance --file <json>",
+         f"{FORM} move --client <id> [--campaigns-only]")
 DONE = ("done", "waiting_on_owner", "running")
 AGENT = {"kind": "agent", "id": "run-script"}
 # A broken field is said in these words, never in the client's own, which a check's message may quote.
@@ -56,7 +58,7 @@ class Parser(argparse.ArgumentParser):
 
 def parse(argv):
     parser = Parser(prog=FORM.removeprefix("python3 -m "), description="Ask the ultimate-funnel engine for one thing, with no model call.",
-                    epilog="The four forms:\n  " + "\n  ".join(FORMS), formatter_class=argparse.RawDescriptionHelpFormatter)
+                    epilog="The five forms:\n  " + "\n  ".join(FORMS), formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--client", required=True, metavar="ID", help="the client (the company id Command Center uses)")
     parser.add_argument("--run", metavar="ID", help="the campaign; not needed by an action that has none yet (campaign.start)")
     parser.add_argument("--action", required=True, metavar="NAME", help="a name from actions.json")

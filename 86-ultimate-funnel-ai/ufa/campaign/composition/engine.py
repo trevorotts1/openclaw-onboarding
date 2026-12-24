@@ -24,6 +24,7 @@ from ufa.campaign.commands import Dispatcher
 from ufa.campaign.creative_matrix import CreativeMix, ad_tests, combinations
 from ufa.campaign.explain import OwnerExperience
 from ufa.campaign.handoffs.module import FullFunnel, FullFunnelGate
+from ufa.campaign.move import Move
 from ufa.campaign.intake.intake import Intake
 from ufa.campaign.personas import Personas
 from ufa.campaign.playbooks import Playbooks
@@ -175,10 +176,11 @@ class Engine:
         self.report_delivery = ReportDelivery(host=host, store=store, authority=self.authority, now=now, channel=report_channel)
         self.snapshot_bindings = SnapshotBindings(host=host, store=store, authority=self.authority, access=self.access, now=now)
 
-        # the one way in, and the clock
+        # the one way in, and the clock; both refuse a campaign that left this side (F116-A2)
+        self.move = Move(store, side=getattr(host, "move_side", "box"), now=now)
         self.dispatcher = (dispatcher_class or Dispatcher)(
             store, now, host=host, access=self.access, authority=self.authority,
-            work_orders=self.work_orders, next_step=self._next_step, modules=(
+            work_orders=self.work_orders, next_step=self._next_step, move=self.move, modules=(
                 self.approvals, self.intake, self.full_funnel, self.routes, self.skill71, self.skill06,
                 self.skill44, self.skill48_selection, self.skill48_creative, self.skill49, self.skill38,
                 self.graphics, self.media, self.forms, self.form_builder, self.ads, self.history,
@@ -191,7 +193,7 @@ class Engine:
                                      dispatcher=self.dispatcher, authority=self.authority, now=now)
         self.scheduler = DailyImport(host=host, store=store, recovery=self.recovery, reconciliation=self.reconciliation,
                                      reports=self.reports, approvals=self.approvals, report_delivery=self.report_delivery, now=now,
-                                     counting=self.counting)
+                                     counting=self.counting, move=self.move)
 
     def started_at_of(self, experiment):
         """When this test's split started (F42 writes it as the split starts), or None."""

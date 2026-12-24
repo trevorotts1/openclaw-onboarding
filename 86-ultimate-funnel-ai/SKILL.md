@@ -118,12 +118,13 @@ python3 -m ufa.campaign.commands.run --client <id> --run <id> --action <name> --
 - The script goes to the same dispatcher chat and Command Center use, with no model call and no
   network of its own.
 
-Three other forms of the same command:
+Four other forms of the same command:
 
 ```bash
 python3 -m ufa.campaign.commands.run connect --client <id> --location <id> --domain <host>
 python3 -m ufa.campaign.commands.run prove --client <id>
 python3 -m ufa.campaign.commands.run count --client <id> --run <id> --kind sign_up|payment|booking|attendance --file <json>
+python3 -m ufa.campaign.commands.run move --client <id> [--campaigns-only]
 ```
 
 - `connect` stores the client's one Convert & Flow account as its binding. It is the first command
@@ -132,6 +133,8 @@ python3 -m ufa.campaign.commands.run count --client <id> --run <id> --kind sign_
   second command for a new client, before `campaign.start`.
 - `count` hands one real sign-up, payment, booking or attendance to the engine's counts; the JSON
   file holds the record, and the same record handed in twice is counted once.
+- `move` moves the company's campaigns from this box into the app, once, before the company is switched
+  on there. It copies and never deletes, and is safe to run again; afterwards this box writes none of them.
 
 ## Long-run rule
 
