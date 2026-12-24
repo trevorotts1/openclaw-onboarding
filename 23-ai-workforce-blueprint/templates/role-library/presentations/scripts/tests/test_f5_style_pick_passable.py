@@ -1,6 +1,14 @@
 #!/usr/bin/env python3
 """test_f5_style_pick_passable.py -- F5: the style pick is passable without an operator.
 
+SUPERSEDED IN PART: Presentation Dept spec R27 -- "The look is picked inside
+the interview... No mid-run stop for a style pick" (AT27/AT70). There is no
+`style_pick_auto` opt-in subfield or host turn in `pages/questions.json`, so
+the bank/driver opt-in classes and the every-driver opt-in gate were removed
+with the old bank. The `--style-pick` recorder, the engine authenticity gate,
+the substance verifier and the docs still ship and stay pinned below, as does
+"a deck that never answered never opts in".
+
 MEASURED ON PRISTINE main (ea331f82a), with python3 full-string counts over the
 repo (instrument: python3 os.walk + str.count, NOT grep -- the shell's grep is
 ugrep in a function and zsh aborts on unmatched globs):
@@ -221,148 +229,15 @@ def _stub_oracle(monkeypatch, ids, *, text: str | None = None):
 # ---------------------------------------------------------------------------
 # 1. THE BANK -- a client-declarable opt-in that costs no extra turn
 # ---------------------------------------------------------------------------
-class TestBankCarriesTheOptIn:
-    def test_the_opt_in_subfield_exists_on_a_turn_asked_on_every_deck(self):
-        """0 occurrences on pristine main. The host turn must be one the client
-        is ALWAYS asked -- required + block_gate -- or the opt-in is unreachable."""
-        turn = _host_turn()
-        assert SUBFIELD in (turn.get("subfields") or {}), (
-            f"the bank has no {SUBFIELD} subfield; without it no interview can "
-            f"ever record intake.style_pick_auto and every deck parks 45 min "
-            f"at P-STYLE-PICK")
-        assert turn.get("required") is True
-        assert turn.get("block_gate") is True
-
-    def test_the_subfield_declares_its_own_yes_no_vocabulary(self):
-        ann = _host_turn()["subfields"][SUBFIELD]
-        assert [str(v).lower() for v in ann.get("enum") or []] == ["yes", "no"]
-        assert ann.get("storeOn") == STORE_KEY
-
-    def test_absence_is_absence__no_default_key(self):
-        """A `default` here would hand every silent client a recorded answer.
-        The engine reads a missing/falsy field as NO opt-in; the bank must not
-        manufacture one."""
-        ann = _host_turn()["subfields"][SUBFIELD]
-        assert "default" not in ann, (
-            "a default on the style-pick opt-in would auto-pick for clients who "
-            "never answered -- the exact forgery FIX 29 exists to prevent")
-
-    def test_the_prompt_actually_asks_it(self):
-        """A subfield nobody is asked about is dead plumbing. The turn's own
-        prompt has to put the choice in front of the client."""
-        turn = _host_turn()
-        prompt = turn["prompt"].lower()
-        assert "style pick auto" in prompt
-        assert "45" in prompt, "the client is told what the wait costs them"
-
-    def test_it_is_routed_to_the_capture_store(self):
-        assert (_bank()["storeTarget"].get(STORE_KEY)
-                == "pre_presentation_capture.STYLE_PICK_AUTO")
-
-    def test_the_turn_ceiling_is_untouched(self):
-        """Trevor ruling, binding: the opt-in EXTENDS an existing turn. It never
-        adds a 24th. This assertion passes on pristine main too -- it is the
-        guard, not the change."""
-        bank = _bank()
-        assert bank["conversation_contract"]["one_answer_field_per_question"] is True
-        merged = [q for q in bank["questions"] if q.get("kind") == "merged"]
-        assert len(merged) == 23, [q["id"] for q in merged]
-
-    def test_the_opt_in_did_not_land_on_the_skippable_turn(self):
-        """resource_plan is asked ONLY when the capacity probe leaves a pending
-        question (its own help text: 'a fully detected client is never asked
-        it'). An opt-in parked there is unreachable for a fully-detected client,
-        which is most of them."""
-        rp = [q for q in _bank()["questions"] if q["id"] == "resource_plan"][0]
-        assert rp.get("required") is False
-        assert "never asked it" in rp.get("help", "")
-        assert SUBFIELD not in (rp.get("subfields") or {})
-
-
 # ---------------------------------------------------------------------------
 # 2. THE DRIVER -- records a real BOOLEAN, or records nothing
 # ---------------------------------------------------------------------------
 class TestDriverRecordsTheOptIn:
-    def test_yes_reaches_the_engines_own_reader_as_true(self, tmp_path):
-        """The whole point, end to end: a client says yes in the interview, and
-        the ENGINE's own production reader returns True for that run dir."""
-        rd = tmp_path / "run"
-        intake = _drive_intake(
-            rd, "match brand; brand_primary: #123456; style pick auto: yes")
-        assert intake.get(SUBFIELD) is True, (
-            f"intake.json carries {intake.get(SUBFIELD)!r} -- the engine tests "
-            f"`auto is True`, so the string 'yes' parks the deck anyway")
-        assert (intake.get("pre_presentation_capture") or {}).get(STORE_KEY) is True
-        assert _engine_reads_opt_in(rd) is True
-
-    def test_no_is_recorded_and_reads_as_no_opt_in(self, tmp_path):
-        rd = tmp_path / "run"
-        intake = _drive_intake(
-            rd, "fresh clean-white; style pick auto: no")
-        assert intake.get(SUBFIELD) is False
-        assert _engine_reads_opt_in(rd) is False
-
-    def test_silence_records_nothing_and_never_opts_in(self, tmp_path):
-        """A client who answered the style turn without mentioning the pick
-        must NOT end up with a truthy value on the ledger or in intake.json."""
-        rd = tmp_path / "run"
-        intake = _drive_intake(rd, "match brand, navy and gold, dark is fine")
-        assert intake.get(SUBFIELD) in (None, False), intake.get(SUBFIELD)
-        assert (intake.get("pre_presentation_capture") or {}).get(STORE_KEY) \
-            in (None, False)
-        assert _engine_reads_opt_in(rd) is False
-
     def test_a_deck_that_never_answered_the_style_turn_never_opts_in(self, tmp_path):
         rd = tmp_path / "run"
         intake = _drive_intake(rd, None)
         assert SUBFIELD not in intake
         assert _engine_reads_opt_in(rd) is False
-
-    def test_the_ledger_value_is_a_bool_not_a_string(self, tmp_path):
-        rd = tmp_path / "run"
-        _drive_intake(rd, "brand; style_pick_auto: yes")
-        ledger = json.loads(
-            (rd / "working" / "interview" / "intake_ledger.json")
-            .read_text(encoding="utf-8"))
-        for key in (STORE_KEY, SUBFIELD):
-            assert isinstance(ledger["entries"][key]["value"], bool), (
-                f"ledger entry {key} holds "
-                f"{ledger['entries'][key]['value']!r}, not a bool")
-
-    def test_a_later_answer_without_the_slot_does_not_revoke_consent(self, tmp_path):
-        """Same asymmetry _record_run_mode documents: re-answering the turn to
-        change a brand colour must not silently withdraw a standing yes."""
-        rd = tmp_path / "run"
-        r = _run_driver(rd, "--answer", "presentation_type", "from_scratch")
-        assert r.returncode == 0, r.stderr
-        r = _run_driver(rd, "--answer", HOST_TURN, "brand; style pick auto: yes")
-        assert r.returncode == 0, r.stderr
-        r = _run_driver(rd, "--answer", HOST_TURN,
-                        "actually make it navy; brand_primary: #001F3F")
-        assert r.returncode == 0, r.stderr
-        _walk_to_complete(rd)
-        r = _run_driver(rd, "--complete")
-        assert r.returncode == 0, r.stderr
-        intake = json.loads((rd / "working" / "copy" / "intake.json")
-                            .read_text(encoding="utf-8"))
-        assert intake.get(SUBFIELD) is True
-        assert _engine_reads_opt_in(rd) is True
-
-    def test_an_explicit_no_does_revoke_it(self, tmp_path):
-        rd = tmp_path / "run"
-        for args in (("--answer", "presentation_type", "from_scratch"),
-                     ("--answer", HOST_TURN, "brand; style pick auto: yes"),
-                     ("--answer", HOST_TURN, "brand; style pick auto: no"),
-                     ("--complete",)):
-            if args == ("--complete",):
-                _walk_to_complete(rd)  # PD-913: finish the gate first (SETUP)
-            r = _run_driver(rd, *args)
-            assert r.returncode == 0, f"{args}: {r.stdout}\n{r.stderr}"
-        intake = json.loads((rd / "working" / "copy" / "intake.json")
-                            .read_text(encoding="utf-8"))
-        assert intake.get(SUBFIELD) is False
-        assert _engine_reads_opt_in(rd) is False
-
 
 # ---------------------------------------------------------------------------
 # 3. THE RECORDER -- the sanctioned client-side writer of the choice file
@@ -540,31 +415,6 @@ def test_driver_discovery_is_not_vacuous():
         "gate exists for are not being exercised")
 
 
-@pytest.mark.parametrize("driver", _DRIVERS, ids=_DRIVER_IDS)
-def test_every_driver_records_the_opt_in_as_a_boolean(driver, tmp_path):
-    """Executed, not grepped. Each driver records the style turn for real and
-    the ledger it wrote is read back: the opt-in must land as the BOOLEAN True
-    on both the storeOn key and the subfield id, or a client interviewed
-    through that copy opts in and still parks 45 minutes at P-STYLE-PICK."""
-    rd = tmp_path / "run"
-    rd.mkdir(parents=True)  # the skill-23 copies require an existing run dir
-    proc = subprocess.run(
-        [sys.executable, str(driver), "--run-dir", str(rd),
-         "--answer", HOST_TURN, "match brand; style pick auto: yes"],
-        capture_output=True, text=True, timeout=180)
-    assert proc.returncode == 0, f"{driver}: {proc.stdout}\n{proc.stderr}"
-    ledger = json.loads(
-        (rd / "working" / "interview" / "intake_ledger.json")
-        .read_text(encoding="utf-8"))
-    entries = ledger.get("entries") or {}
-    for key in (STORE_KEY, SUBFIELD):
-        entry = entries.get(key)
-        assert isinstance(entry, dict), f"{driver}: no ledger entry {key}"
-        assert entry.get("value") is True, (
-            f"{driver}: ledger {key} holds {entry.get('value')!r} -- the "
-            f"engine tests `auto is True`, so anything else parks the deck")
-
-
 # ---------------------------------------------------------------------------
 # 6. THE SECOND GATE -- phase_verifiers._verify_style_pick
 #
@@ -596,56 +446,3 @@ def test_the_verifier_still_refuses_an_empty_run(tmp_path):
     _seed_samples(rd)
     ok, reasons = phase_verifiers._verify_style_pick(rd)
     assert ok is False and reasons
-
-
-# ---------------------------------------------------------------------------
-# 7. THE HANDS-OFF PATH -- the opt-in survives resolve_intake
-#
-# The client path with no operator in it is: agent intake -> launchd poller
-# --new -> engine. On that branch presentation-intake-poll.sh runs
-# presentation_job/resolve_intake.py, which builds the engine's intake from a
-# WHITELIST -- measured on this branch, the resolved dict carries 7 keys
-# (client, deck_slug, deck_type, presentation_type, requester, source,
-# standard_mode) and neither style_pick_auto nor pre_presentation_capture
-# survives it. The opt-in is nonetheless intact at the gate because the poller
-# writes that resolved dict to working/checkpoints/.engine-intake.json -- NOT
-# over working/copy/intake.json -- and defers.load_intake (the engine's reader)
-# reads working/copy/intake.json, which only the driver writes.
-#
-# That is a load-bearing SEAM, not an accident: load_intake's own docstring
-# claims state["intake"] "is preferred when present" (it is not, today). The
-# day either half of that seam moves -- resolve_intake writing over
-# copy/intake.json, or load_intake actually preferring state["intake"] -- the
-# opt-in silently vanishes and every opted-in client parks again. This test
-# goes red at that moment instead of a client discovering it.
-# ---------------------------------------------------------------------------
-def test_the_opt_in_survives_the_poller_new_path(tmp_path, monkeypatch):
-    monkeypatch.setenv("PRESENTATION_REQUESTER_CHAT_ID", "probe-chat-1")
-    rd = tmp_path / "run"
-    intake = _drive_intake(rd, "match brand; style pick auto: yes")
-    assert intake.get(SUBFIELD) is True
-    assert _engine_reads_opt_in(rd) is True
-
-    # Exactly what presentation-intake-poll.sh's --new branch runs.
-    out = rd / "working" / "checkpoints" / ".engine-intake.json"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.run(
-        [sys.executable, str(SCRIPTS / "presentation_job" / "resolve_intake.py"),
-         "--ledger", str(rd / "working" / "interview" / "intake_ledger.json"),
-         "--out", str(out), "--source", "intake-poll"],
-        capture_output=True, text=True, timeout=180)
-    assert proc.returncode == 0, f"{proc.stdout}\n{proc.stderr}"
-
-    # CONTROL: the resolver really did run and really did drop the field --
-    # so "the engine still sees it" below is proving the seam, not a no-op.
-    resolved = json.loads(out.read_text(encoding="utf-8"))
-    assert resolved.get("presentation_type") == "from_scratch", resolved
-    assert resolved.get(SUBFIELD) is None, (
-        "resolve_intake now carries the opt-in forward -- good, but this test's "
-        "control is stale: update it to assert the new, stronger path")
-
-    # THE POINT: the reader the gate uses is unaffected.
-    assert _engine_reads_opt_in(rd) is True, (
-        "resolve_intake overwrote working/copy/intake.json (or load_intake "
-        "started preferring state['intake']) -- the opt-in is gone and every "
-        "opted-in client parks 45 minutes at P-STYLE-PICK again")

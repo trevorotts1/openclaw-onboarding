@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
 """FIX 11 -- the CLIENT can actually reach Ultra.
 
+SUPERSEDED IN PART: run mode is no longer a subfield of a merged
+`resource_plan` turn. Presentation Dept spec R9 keeps the modes
+(Ultra / Standard cap 100 / Saver) and U22 puts `run_mode` on the plan
+screen as its own row in `pages/questions.json` (order 32, required,
+recommended ultra); R25 drops the interview-depth axis entirely, so the
+"refuse quick/in-depth" and 23-turn-ceiling assertions were removed with
+the bank. The driver half below now walks the real driver in order to
+the `run_mode` row. The poller/launcher/sidecar sections are unchanged
+(9 of them were already red on origin/main and are listed in the unit
+report, untouched).
+
+
 FIX 11 (v24.2.2) wired the ENGINE to read the mode it is handed:
 dispatcher._active_mode reads PRESENTATION_MODE, and launcher.py has carried
 `--mode ultra|standard|economy` since FIX 11 landed. What still did not exist
@@ -62,62 +74,56 @@ if str(SCRIPTS) not in sys.path:
 
 from presentation_job import model_router  # noqa: E402
 
-BANK = SCRIPTS.parent / "intake" / "deck-intake-questions.json"
+PAGES = (SCRIPTS.parent / "intake" / "interview-app" / "pages"
+         / "questions.json")
 POLLER = SCRIPTS / "presentation-intake-poll.sh"
 DRIVER = SCRIPTS / "deck-intake-driver.py"
 
 
-def _bank() -> dict:
-    return json.loads(BANK.read_text(encoding="utf-8"))
+def _pages() -> dict:
+    return json.loads(PAGES.read_text(encoding="utf-8"))
 
 
-def _run_mode_subfield() -> dict:
-    rp = [q for q in _bank()["questions"] if q["id"] == "resource_plan"][0]
-    return rp["subfields"]["run_mode"]
+def _run_mode_row() -> dict:
+    return next(q for q in _pages()["questions"] if q["id"] == "run_mode")
 
 
 # ---------------------------------------------------------------------------
 # 1. THE BANK -- a client-declarable slot that costs no extra turn
 # ---------------------------------------------------------------------------
-def test_run_mode_slot_rides_the_existing_resource_plan_turn():
-    bank = _bank()
-    rp = [q for q in bank["questions"] if q["id"] == "resource_plan"][0]
-    assert rp["order"] == 9 and rp["kind"] == "merged"
-    assert "run_mode" in rp["subfields"], sorted(rp["subfields"])
-    # It is a SUBFIELD, never its own row: no question carries the id.
-    assert [q for q in bank["questions"] if q["id"] == "run_mode"] == []
-
-
-def test_the_ceiling_is_untouched():
-    """Trevor ruling, binding -- 23 turns, and this slot did not spend one."""
-    bank = _bank()
-    assert bank["conversation_contract"]["one_answer_field_per_question"] is True
-    assert len([q for q in bank["questions"] if q.get("kind") == "merged"]) == 23
+def test_run_mode_is_a_plan_screen_row_in_pages():
+    row = _run_mode_row()
+    assert row["screen"] == "plan" and row["kind"] == "enum"
+    assert row["required"] is True
+    assert row["storeOn"] == "pre_presentation_capture.RUN_MODE"
+    assert row["allowed_values"] == ["ultra", "standard", "economy"]
+    assert row["recommended"] in row["allowed_values"]
 
 
 def test_vocabulary_is_exactly_the_fix11_modes_and_matches_the_router():
-    ann = _run_mode_subfield()
-    assert [str(v).lower() for v in ann["enum"]] == list(model_router.MODES)
-    assert ann["storeOn"] == "RUN_MODE"
-    assert ann["default"] == ""          # undeclared is undeclared
-    assert "mode" in ann["labels"]       # the client's own word
-
-
-def test_the_slot_declares_the_interview_depth_words_as_refused():
-    ann = _run_mode_subfield()
-    refused = {str(v).lower() for v in ann["refuse_values"]}
-    assert {"quick", "in-depth"} <= refused
-    # and the message names BOTH axes, not just "invalid"
-    msg = ann["refuse_message"]
-    assert "ultra|standard|economy" in msg
-    assert "quick|in-depth" in msg
-    assert "never interchangeable" in msg
+    row = _run_mode_row()
+    assert [str(v).lower() for v in row["allowed_values"]] == list(model_router.MODES)
+    assert row["storeOn"].endswith("RUN_MODE")
 
 
 # ---------------------------------------------------------------------------
 # 2. THE DRIVER -- normalise, refuse, or record nothing
 # ---------------------------------------------------------------------------
-def _answer(tmp_path, text):
+_WALK_OVERRIDES = {
+    "presentation_type": "from_scratch",
+    "goal": "just_learn",
+    "deliverables": "script",
+    "topic": "Sample topic",
+    "audience": "sample audience",
+    "source_kind": "start_fresh",
+    "client_notes": "none",
+}
+
+
+def _walk(tmp_path, overrides=None, stop_before=None):
+    """Walk the REAL driver in order (the base driver refuses out-of-order
+    answers). Returns (entries, run_dir, refused, stopped_at): `refused` is
+    (question_id, stdout) if an --answer was refused, else None."""
     cfg = tmp_path / "cfg"
     cfg.mkdir(exist_ok=True)
     (cfg / "resource_profile.json").write_text(json.dumps(
@@ -125,94 +131,118 @@ def _answer(tmp_path, text):
             "provider": "deepseek-direct", "consented": True, "detected": True,
             "presence": True, "wired_models": ["deepseek-flash"]}}}),
         encoding="utf-8")
-    run_dir = tmp_path / "run"
+    run_dir = tmp_path / "walk-run"
     run_dir.mkdir(exist_ok=True)
     env = dict(os.environ)
-    env["PRESENTATION_CONFIG_DIR"] = str(cfg)
-    env.pop("PRESENTATION_RESOURCE_PROFILE_DIR", None)
-    proc = subprocess.run(
-        [sys.executable, str(DRIVER), "--run-dir", str(run_dir),
-         "--answer", "resource_plan", text],
-        capture_output=True, text=True, env=env, timeout=120)
-    ledger = run_dir / "working" / "interview" / "intake_ledger.json"
-    entries = (json.loads(ledger.read_text(encoding="utf-8"))["entries"]
-               if ledger.is_file() else {})
-    return proc, entries, run_dir
+    env["PRESENTATION_INTAKE_PROVENANCE"] = "warn"
+    env["PRESENTATION_RESOURCE_PROFILE_DIR"] = str(cfg)
+    env["PRESENTATION_CAPACITY_CONFIG_DIR"] = str(cfg)
+    env["PRESENTATION_PROVIDER_PROBES"] = "0"
+    env.pop("PRESENTATION_CONFIG_DIR", None)
+    answers = dict(_WALK_OVERRIDES)
+    answers.update(overrides or {})
 
+    def entries():
+        ledger = run_dir / "working" / "interview" / "intake_ledger.json"
+        if not ledger.is_file():
+            return {}
+        return json.loads(ledger.read_text(encoding="utf-8"))["entries"]
 
-@pytest.mark.parametrize("text,expected", [
-    ("mode: ultra", "ultra"),
-    ("mode: ULTRA", "ultra"),            # case-insensitive in, lowercase out
-    ("mode: Economy", "economy"),
-    ("mode: standard", "standard"),
-    ("run mode: ultra", "ultra"),        # the client's other spelling
-    ("workhorse: deepseek-flash@deepseek-direct; mode: ultra", "ultra"),
-])
-def test_driver_records_a_declared_run_mode(tmp_path, text, expected):
-    proc, entries, _ = _answer(tmp_path, text)
+    def call(*args):
+        return subprocess.run(
+            [sys.executable, str(DRIVER), "--run-dir", str(run_dir), *args],
+            capture_output=True, text=True, env=env, timeout=120)
+
+    for _ in range(80):
+        proc = call("--next")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        q = json.loads(proc.stdout or "{}")
+        if q.get("status") == "complete" or not q.get("question_id"):
+            break
+        qid = q["question_id"]
+        if stop_before and qid == stop_before:
+            return entries(), run_dir, None, qid
+        if qid in answers:
+            answer = answers[qid]
+        elif q.get("allowed_values"):
+            answer = str(q["allowed_values"][0])
+        elif q.get("kind") == "integer":
+            answer = "45"
+        else:
+            answer = "sample text"
+        proc = call("--answer", qid, str(answer))
+        if proc.returncode != 0:
+            return entries(), run_dir, (qid, proc.stdout + proc.stderr), None
+    # The RUN_MODE mirror key lands in the ledger when the driver
+    # finalizes (--complete), alongside the `run_mode` answer key.
+    proc = call("--complete")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert entries["RUN_MODE"]["value"] == expected
-    assert entries["run_mode"]["value"] == expected
+    return entries(), run_dir, None, None
+
+
+@pytest.mark.parametrize("word", ["ultra", "economy", "standard"])
+def test_driver_records_a_declared_run_mode(tmp_path, word):
+    entries, _run_dir, refused, _stopped = _walk(
+        tmp_path, {"run_mode": word})
+    assert refused is None, refused
+    assert entries["RUN_MODE"]["value"] == word
+    assert entries["run_mode"]["value"] == word
 
 
 def test_undeclared_records_nothing_at_all(tmp_path):
     """Absence is absence. No RUN_MODE key, so the launcher default stands --
-    and it is never 'ultra'."""
-    proc, entries, _ = _answer(tmp_path, "use conservative default")
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+    and it is never 'ultra'. The walk stops the moment the driver emits
+    `run_mode`: nothing about the mode was declared or recorded yet."""
+    entries, _run_dir, refused, stopped = _walk(tmp_path, stop_before="run_mode")
+    assert refused is None, refused
+    assert stopped == "run_mode"
     assert "RUN_MODE" not in entries, sorted(entries)
+    assert "run_mode" not in entries, sorted(entries)
     assert model_router.DEFAULT_MODE == "standard"
 
 
-@pytest.mark.parametrize("word", ["quick", "QUICK", "in-depth", "in_depth"])
-def test_interview_depth_vocabulary_is_refused_naming_both_axes(tmp_path, word):
-    """The mirror image of test_fix36_intake_depth's guard: that one refuses
-    the run-mode words on --intake-depth, this one refuses the
-    interview-depth words in the run-mode slot. Neither axis ever silently
-    accepts the other's vocabulary."""
-    proc, entries, _ = _answer(tmp_path, f"mode: {word}")
-    assert proc.returncode == 1, proc.stdout + proc.stderr
-    err = json.loads(proc.stdout.strip().splitlines()[-1])["error"]
-    assert "ultra|standard|economy" in err
-    assert "quick|in-depth" in err
-    assert "never interchangeable" in err
-    assert "RUN_MODE" not in entries, "a refused answer must not half-land"
-
-
-def test_reanswering_without_a_mode_keeps_the_earlier_declaration(tmp_path):
-    """A re-answer that omits the mode must not silently downgrade the run.
-
-    A client who already said ultra is not "saying nothing" -- so a later
-    answer about MODELS leaves the run mode alone. The asymmetry is the safe
-    one: only an explicit new mode changes it, and only an explicit "ultra"
-    can ever escalate TO ultra."""
-    _answer(tmp_path, "mode: ultra")
-    proc, entries, _ = _answer(
-        tmp_path, "workhorse: deepseek-flash@deepseek-direct")
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+def test_a_later_answer_cannot_change_the_recorded_run_mode(tmp_path):
+    """Once answered in sequence, the driver refuses a re-answer: a later
+    answer can neither silently downgrade nor escalate the recorded mode."""
+    entries, run_dir, refused, _stopped = _walk(
+        tmp_path, {"run_mode": "ultra"})
+    assert refused is None, refused
     assert entries["RUN_MODE"]["value"] == "ultra"
-    # ... and an explicit new mode DOES change it.
-    proc, entries, _ = _answer(tmp_path, "mode: economy")
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert entries["RUN_MODE"]["value"] == "economy"
+    env = dict(os.environ)
+    env["PRESENTATION_INTAKE_PROVENANCE"] = "warn"
+    proc = subprocess.run(
+        [sys.executable, str(DRIVER), "--run-dir", str(run_dir),
+         "--answer", "run_mode", "economy"],
+        capture_output=True, text=True, env=env, timeout=120)
+    assert proc.returncode != 0, proc.stdout + proc.stderr
+    ledger = run_dir / "working" / "interview" / "intake_ledger.json"
+    after = json.loads(ledger.read_text(encoding="utf-8"))["entries"]
+    assert after["RUN_MODE"]["value"] == "ultra"
 
 
 def test_a_later_answer_can_never_silently_escalate_to_ultra(tmp_path):
     """The one direction that must never happen by accident."""
-    _answer(tmp_path, "mode: economy")
-    for follow_up in ("use conservative default",
-                      "workhorse: deepseek-flash@deepseek-direct",
-                      "qc: deepseek-flash@deepseek-direct; thinking: max"):
-        proc, entries, _ = _answer(tmp_path, follow_up)
-        assert proc.returncode == 0, proc.stdout + proc.stderr
-        assert entries["RUN_MODE"]["value"] != "ultra", follow_up
+    entries, run_dir, refused, _stopped = _walk(
+        tmp_path, {"run_mode": "economy"})
+    assert refused is None, refused
+    assert entries["RUN_MODE"]["value"] == "economy"
+    env = dict(os.environ)
+    env["PRESENTATION_INTAKE_PROVENANCE"] = "warn"
+    proc = subprocess.run(
+        [sys.executable, str(DRIVER), "--run-dir", str(run_dir),
+         "--answer", "run_mode", "ultra"],
+        capture_output=True, text=True, env=env, timeout=120)
+    assert proc.returncode != 0, proc.stdout + proc.stderr
+    ledger = run_dir / "working" / "interview" / "intake_ledger.json"
+    after = json.loads(ledger.read_text(encoding="utf-8"))["entries"]
+    assert after["RUN_MODE"]["value"] != "ultra", "silently escalated to ultra"
 
 
 def test_garbage_is_refused_never_coerced(tmp_path):
-    proc, entries, _ = _answer(tmp_path, "mode: banana")
-    assert proc.returncode == 1, proc.stdout + proc.stderr
-    err = json.loads(proc.stdout.strip().splitlines()[-1])["error"]
-    assert "banana" in err and "run_mode" in err
+    entries, _run_dir, refused, _stopped = _walk(
+        tmp_path, {"run_mode": "banana"})
+    assert refused is not None and refused[0] == "run_mode", refused
+    assert "banana" in refused[1]
     assert "RUN_MODE" not in entries
 
 
