@@ -1,0 +1,357 @@
+"""Managed Skill 44 draft writer and independent native workflow + trigger reader.
+
+Only a newly allocated draft in the current fenced journal can receive steps.
+The example is a schema reference, never an installation or a bot selection.
+"""
+from __future__ import annotations
+
+import os
+import json
+from pathlib import Path
+import sys
+import time
+from urllib.parse import quote, urlencode
+from uuid import NAMESPACE_URL, uuid5
+
+from .fence import require_fence
+from .highlevel import native_id
+from .journal import InstallationBlocked, digest
+from .routes import verify_saved_graph, workflow_values
+
+DRIVER = "skill44-draft"
+ROLES = ("guard", "eligible", "attribute", "assignment", "claimedEnd", "declinedEnd")
+TRIGGER = {"name": "Customer Replied", "type": "customer_reply", "conditions": [
+    {"operator": "==", "field": "message.type", "value": 2, "title": "Reply channel", "type": "select"},
+    {"operator": "string-contains-any-of", "field": "message.body", "value": ["$ATS.PREFIX"],
+     "title": "Message body", "type": "string", "id": "message-body"},
+]}
+ASSIGNMENT = {"type": "update_conversation_ai_status", "workflowsActionType": "INTERNAL",
+              "attributes": {"assignedEmployeeId": "$ATS.AGENT_ID", "status": "$ATS.ACTIVE",
+                             "type": "update_conversation_ai_status", "__customInputs__": {}}}
+
+
+def require(condition, reason):
+    if not condition:
+        raise InstallationBlocked("Skill 44: " + reason)
+
+
+def load_engine():
+    root = Path(os.environ.get("AD_TO_TEXT_SKILL44_ROOT") or
+                Path(__file__).resolve().parents[2] / "44-convert-and-flow-operator")
+    engine = (root / "tools" / "engine").resolve()
+    require(root.is_absolute() and engine.is_dir(), "install the managed workflow engine")
+    sys.path.insert(0, str(engine))
+    try:
+        from cli_anything.gohighlevel.internal import adapter, endpoints, transport, contract, degrade
+        from cli_anything.gohighlevel.utils import write_lock, snapshot_manager, safety_gate
+        for module in (adapter, endpoints, transport, contract, degrade, write_lock, snapshot_manager, safety_gate):
+            require(Path(module.__file__).resolve().is_relative_to(engine), "conflicting workflow engine")
+    finally:
+        sys.path.remove(str(engine))
+    require(hasattr(safety_gate, "_require_approval"), "the workflow engine lacks bound approvals")
+    # Some packaged installations omit the web key. The worker is per-client.
+    web_key = os.environ.get("GOHIGHLEVEL_FIREBASE_API_KEY")
+    if web_key:
+        transport.FIREBASE_TOKEN_URL = "https://securetoken.googleapis.com/v1/token?key=" + quote(web_key, safe="")
+    require(os.environ.get("GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN"), "missing managed workflow connection")
+    return adapter, endpoints, contract, write_lock, snapshot_manager, safety_gate, degrade
+
+
+def read_reference(client, identifier):
+    """Refresh observed controls only. Never copy an example code, bot ID or access URL."""
+    client.check_location()
+    identifier = native_id(identifier)
+    adapter, paths, *_ = load_engine()
+    op = adapter.InternalAdapter(client.location)
+    answer = op.get_workflow(identifier)
+    require(answer.ok, "reference workflow not readable")
+    row = answer.data
+    require(row.get("id") == identifier and row.get("locationId") == client.location
+            and row.get("companyId") == client._section("target")["providerCompanyId"]
+            and row.get("status") == "draft" and row.get("deleted") is False,
+            "reference is outside the selected location or no longer a draft")
+    path = paths.trigger_create(client.location) + "?" + urlencode({"workflowId": identifier})
+    triggers = op.transport.request("GET", path)
+    require(isinstance(triggers, list) and len(triggers) == 1, "ambiguous reference trigger")
+    tr = triggers[0]
+    require(tr.get("workflow_id") == identifier and tr.get("location_id") == client.location
+            and tr.get("masterType") == "highlevel" and tr.get("type") == TRIGGER["type"]
+            and tr.get("active") is False and tr.get("deleted") is False
+            and tr.get("actions") == [{"workflow_id": identifier, "type": "add_to_workflow"}],
+            "reference trigger mismatch")
+    conditions = tr["conditions"]
+    require(isinstance(conditions, list) and len(conditions) == 2
+            and isinstance(conditions[1].get("value"), list) and len(conditions[1]["value"]) == 1
+            and isinstance(conditions[1]["value"][0], str) and conditions[1]["value"][0].strip()
+            and [conditions[0], dict(conditions[1], value=["$ATS.PREFIX"])] == TRIGGER["conditions"],
+            "reference no longer uses the SMS contains filter")
+    steps = row["workflowData"]["templates"]
+    require(len(steps) == 1, "ambiguous reference actions")
+    node = steps[0]
+    attrs = node["attributes"]
+    native_id(attrs.get("assignedEmployeeId"))
+    require(node.get("workflowsActionType") == ASSIGNMENT["workflowsActionType"]
+            and node.get("type") == ASSIGNMENT["type"] and attrs.get("status") == "active"
+            and dict(attrs, assignedEmployeeId="$ATS.AGENT_ID", status="$ATS.ACTIVE") == ASSIGNMENT["attributes"],
+            "reference assignment changed")
+    return {"schema": "ats.skill44.reference.v1", "locationId": client.location, "workflowId": identifier,
+            "providerCompanyId": row["companyId"], "version": row["version"], "status": row["status"],
+            "observedAt": int(time.time()), "triggerRead": "skill44-managed", "trigger": TRIGGER,
+            "assignment": ASSIGNMENT, "activeValue": "active", "writeVerified": False}
+
+
+def bind_reference(client, plan, capture):
+    proof = client._section("skill44")
+    ref = proof.get("reference", {})
+    stamp = ref.get("observedAt")
+    require(ref.get("schema") == "ats.skill44.reference.v1" and ref.get("triggerRead") == "skill44-managed"
+            and ref.get("locationId") == client.location
+            and ref.get("providerCompanyId") == client._section("target")["providerCompanyId"]
+            and type(stamp) in (int, float) and 0 <= time.time() - stamp <= 86400
+            and ref.get("assignment") == ASSIGNMENT and ref.get("activeValue") == "active"
+            and ref.get("trigger") == TRIGGER, "refresh the same-location native trigger and assignment capture")
+    native_id(ref.get("workflowId"))
+    require(capture.get("schema") == "ats.ghl.workflow-capture.v1"
+            and capture.get("locationId") == plan["locationId"]
+            and capture.get("version") == "managed"
+            and proof.get("scope") == client.scope and proof.get("line") == plan["number"]
+            and proof.get("prefix") == plan["prefix"] and proof.get("formIds") == []
+            and proof.get("guardDominatesAssignment") is True and proof.get("soleRoute") is True
+            and proof.get("captureEvidenceRef") and proof.get("folderEvidenceRef")
+            and proof.get("workflowFolderName") == plan["folder"], "missing scoped folder or guard evidence")
+    native_id(proof.get("workflowFolderId"))
+    nodes = dict(capture["nodes"])
+    require(nodes.get("assignment", ASSIGNMENT) == ASSIGNMENT and capture.get("trigger", TRIGGER) == TRIGGER,
+            "native trigger or assignment conflicts with the observed reference")
+    nodes["assignment"] = ASSIGNMENT
+    return dict(capture, nodes=nodes, trigger=TRIGGER, driver=DRIVER)
+
+
+def render(item, values):
+    if isinstance(item, str) and item.startswith("$ATS."):
+        require(item[5:] in values, "unbound template input")
+        return values[item[5:]]
+    if isinstance(item, dict):
+        return {k: render(v, values) for k, v in item.items()}
+    if isinstance(item, list):
+        return [render(v, values) for v in item]
+    return item
+
+
+def definition(templates, trigger, allow):
+    actions, edges = [], []
+    for row in templates:
+        actions.append({k: row[k] for k in ("id", "type", "attributes", "workflowsActionType") if k in row})
+        if row.get("next"):
+            edges.append({"from": row["id"], "to": row["next"]})
+        for label, target in sorted(row.get("branches", {}).items()):
+            edges.append({"from": row["id"], "to": target, "branch": label})
+    return {"actions": actions, "edges": edges, "triggers": [trigger], "settings": {"allowReEntry": allow}}
+
+
+def compile_draft(client, plan, bindings):
+    if plan.get("reentry") == "pilot-every-message" and (plan.get("pilot") is not True or plan.get("pilotEveryMessage") is not True):
+        raise InstallationBlocked("Every-message restart is restricted to a private pilot")
+    capture = client.workflow_capture(plan, bindings)
+    values = workflow_values(plan, bindings, capture["guardBinding"])
+    values["ACTIVE"] = "active"
+    nodes = capture["nodes"]
+    ids = {role: str(uuid5(NAMESPACE_URL, digest([client.scope, role]))) for role in ROLES}
+    parents = (None, "guard", "eligible", "attribute", "assignment", "eligible")
+    templates = []
+    for order, (role, parent) in enumerate(zip(ROLES, parents)):
+        node = nodes[role]
+        require(set(node) <= {"type", "attributes", "name", "workflowsActionType"}
+                and isinstance(node.get("attributes"), dict), "unsupported native action settings")
+        step = dict(node, id=ids[role], order=order, parentKey=ids.get(parent),
+                    attributes=render(node["attributes"], values))
+        if role == "eligible":
+            step["branches"] = {capture["claimedBranch"]: ids["attribute"], "no": ids["declinedEnd"]}
+        elif not role.endswith("End"):
+            step["next"] = ids[ROLES[order + 1]]
+        templates.append(step)
+    trigger = render(TRIGGER, values)
+    graph = definition(templates, trigger, plan["reentry"] in ("repeat", "pilot-every-message"))
+    root = verify_saved_graph(plan, bindings, capture, capture["guardBinding"], graph, managed=True)
+    require(root == ids["guard"], "the trigger must target the guard")
+    client.check_workflow_graph(plan, bindings, graph)
+    return {"name": plan["name"], "folderId": client._section("skill44")["workflowFolderId"],
+            "templates": templates, "trigger": trigger, "allowMultiple": plan["reentry"] in ("repeat", "pilot-every-message")}
+
+
+def approval_intent(client, plan, bindings):
+    """Return exactly what the local Command Center automation_write record must cover."""
+    return {"scope": client.scope, "installationId": plan["installationId"],
+            "permissionRevision": plan["permissionRevision"], "draft": compile_draft(client, plan, bindings),
+            "translationReceipt": bindings["translationReceipt"], "line": plan["number"]}
+
+
+def operator_input(client, plan, bindings):
+    """Assemble the exact approval and Skill 44 inputs from the leased, frozen plan."""
+    native_id(bindings.get("agentId"))
+    require(bindings.get("translationReceipt") and
+            bindings["translationReceipt"] == client.agent_action_capture(plan, bindings["agentId"])["translationReceipt"],
+            "unbound agent translation")
+    intent = approval_intent(client, plan, bindings)
+    action = "workflow-create"
+    obj = intent["draft"]["name"]
+    expected = digest(intent)
+    scope = {"location_id": client.location, "action": action, "object_key": obj}
+    return {"schema": "ats.skill44.operator.v1", "enabled": False,
+            "intent": intent, "approval": {"kind": "automation_write", "plan_hash": "sha256:" + expected,
+                                           "scope": json.dumps(scope, separators=(",", ":"))},
+            "operatorSettings": {"CAF_WRITE_ACTION": action, "CAF_OBJECT_KEY": obj,
+                                 "CAF_PLAN_SHA256": expected, "CAF_DRAFT_ONLY": "true"}}
+
+
+class Workflow:
+    def __init__(self, client):
+        self.client = client
+        self.location = client.location
+        self.company = client._section("target")["providerCompanyId"]
+        self.reference = client._section("skill44")["reference"]["workflowId"]
+        adapter, self.paths, self.contract, self.locks, self.snapshots, self.gate, self.degrade = load_engine()
+        self.op = adapter.InternalAdapter(self.location)
+
+    def read(self, identifier):
+        identifier = native_id(identifier)
+        require(identifier != self.reference, "reference workflow is read-only")
+        result = self.op.get_workflow(identifier)
+        require(result.ok, "cannot reopen the campaign workflow")
+        row = result.data
+        require(row.get("locationId") == self.location and row.get("companyId") == self.company
+                and row.get("id") == identifier and row.get("type") == "workflow"
+                and row.get("deleted") is False and row.get("status") in ("draft", "published"),
+                "workflow identity or status mismatch")
+        # Separate read emitted by the managed advanced canvas. The workflow GET
+        # alone does not include the actual saved trigger filters.
+        path = self.paths.trigger_create(self.location) + "?" + urlencode({"workflowId": identifier})
+        triggers = self.op.transport.request("GET", path)
+        require(isinstance(triggers, list), "trigger inventory unavailable")
+        return row, triggers
+
+    def observed(self, identifier):
+        row, triggers = self.read(identifier)
+        require(len(triggers) == 1, "expected one native trigger")
+        tr = triggers[0]
+        require(tr.get("workflow_id") == identifier and tr.get("location_id") == self.location
+                and tr.get("deleted") is False and tr.get("masterType") == "highlevel"
+                and tr.get("active") is (row["status"] == "published")
+                and tr.get("actions") == [{"workflow_id": identifier, "type": "add_to_workflow"}]
+                and tr.get("name") == TRIGGER["name"] and tr.get("schedule_config") == {},
+                "incorrect native trigger routing or status")
+        templates = row["workflowData"]["templates"]
+        require(len(templates) == 6 and tr.get("targetActionId") == templates[0]["id"]
+                and row.get("stopOnResponse") is False and row.get("autoMarkAsRead") is False
+                and type(row.get("allowMultiple")) is bool, "unknown execution order or workflow settings")
+        by_id = {item["id"]: item for item in templates}
+        for ix, item in enumerate(templates):
+            require(item.get("order") == ix and not item.get("goto")
+                    and set(item) <= {"id", "name", "type", "attributes", "workflowsActionType", "order",
+                                     "parentKey", "next", "branches", "advanceCanvasMeta", "cat"},
+                    "unexpected action metadata")
+            links = list(item.get("branches", {}).values()) + ([item["next"]] if item.get("next") else [])
+            require(all(target in by_id and by_id[target].get("parentKey") == item["id"] for target in links),
+                    "changed native branch ownership")
+        require(not templates[0].get("parentKey"), "invalid root")
+        graph = definition(templates, {k: tr[k] for k in TRIGGER}, row["allowMultiple"])
+        graph.update(name=row["name"], folderId=native_id(row["parentId"]), targetActionId=tr["targetActionId"])
+        return {"id": identifier, "status": row["status"], "workflowFolderId": graph["folderId"], "definition": graph}
+
+    def create(self, plan, bindings, journal):
+        from .provider import workflow_digest
+        packet = operator_input(self.client, plan, bindings)
+        intent = packet["intent"]
+        draft = intent["draft"]
+        expected = digest(intent)
+        root = draft["templates"][0]["id"]
+        wanted = dict(definition(draft["templates"], draft["trigger"], draft["allowMultiple"]),
+                      name=draft["name"], folderId=draft["folderId"], targetActionId=root)
+
+        def observe(identifier, key):
+            rows = self.client.api.request("GET", "/workflows/", query={"locationId": self.location}).get("workflows")
+            require(isinstance(rows, list), "missing location workflow inventory")
+            matches = [row for row in rows if row.get("name") == draft["name"]]
+            if not matches:
+                return None
+            require(len(matches) == 1 and identifier and matches[0].get("id") == identifier,
+                    "unbound or duplicate workflow, reconcile before continuing")
+            current = self.observed(identifier)
+            require(current["status"] == "draft" or "workflow-published" in journal.state["operations"],
+                    "unexpected active campaign")
+            require(digest(current["definition"]) == digest(wanted), "saved draft differs from the approved graph")
+            return {"id": identifier, "workflowFolderId": draft["folderId"], "workflowDigest": workflow_digest(wanted)}
+
+        def authorize():
+            require(not self.degrade.is_write_disabled() and os.environ.get("CAF_DRY_RUN", "").lower() in ("", "0", "false")
+                    and os.environ.get("CAF_WRITE_ACTION") == "workflow-create"
+                    and os.environ.get("CAF_OBJECT_KEY") == draft["name"]
+                    and os.environ.get("CAF_PLAN_SHA256", "").removeprefix("sha256:") == expected,
+                    "missing approved draft identity")
+            try:
+                self.gate.check_write("POST", self.paths.BASE_URL + self.paths.workflow_create(self.location),
+                                      location_id=self.location, workflow_name=draft["name"])
+            except self.gate.SafetyRefused:
+                raise InstallationBlocked("Skill 44 needs the matching automation_write approval and location grant") from None
+            reference = read_reference(self.client, self.reference)
+            require(reference["version"] == self.client._section("skill44")["reference"]["version"],
+                    "reference changed after approval")
+
+        def write(key):
+            self.client.check_location()
+            require_fence()
+            created = self.op.create_workflow(draft["name"], draft["folderId"])
+            require(created.ok, "workflow allocation uncertain, reconcile the create intent")
+            identifier = native_id(created.data.get("id"))
+            require(identifier != self.reference, "unexpected workflow allocation")
+            from .journal import write_json
+            journal.state["operations"]["workflow"]["id"] = identifier
+            write_json(journal.path, journal.state)
+            row, triggers = self.read(identifier)
+            require(row["name"] == draft["name"] and row.get("parentId") == draft["folderId"]
+                    and row["status"] == "draft" and type(row.get("version")) is int
+                    and not triggers and not row.get("workflowData", {}).get("templates"),
+                    "the allocated draft is not empty")
+            # Avoid persisting provider-signed storage URLs or user profile data.
+            snap = {k: row[k] for k in ("name", "version", "workflowData", "allowMultiple", "status") if k in row}
+            self.snapshots.capture_payload(self.location, identifier, snap, "before-steps")
+            body = self.contract.save_steps_body(draft["name"], draft["templates"], row["version"])
+            body["allowMultiple"] = draft["allowMultiple"]
+            require_fence()
+            require(self.op.put_workflow(identifier, body).ok, "could not confirm guarded draft save")
+            saved, triggers = self.read(identifier)
+            require(saved["status"] == "draft" and saved["name"] == draft["name"] and not triggers
+                    and saved.get("allowMultiple") is draft["allowMultiple"]
+                    and saved.get("parentId") == draft["folderId"]
+                    and digest(definition(saved["workflowData"]["templates"], draft["trigger"], saved["allowMultiple"]))
+                    == digest(definition(draft["templates"], draft["trigger"], draft["allowMultiple"])),
+                    "saved steps changed, trigger withheld")
+            self.snapshots.capture_payload(self.location, identifier, {
+                k: saved[k] for k in ("name", "version", "workflowData", "allowMultiple", "status")
+            }, "before-trigger")
+            tr = {**draft["trigger"], "status": "draft", "active": False, "workflowId": identifier,
+                  "location_id": self.location, "masterType": "highlevel", "schedule_config": {},
+                  "actions": [{"workflow_id": identifier, "type": "add_to_workflow"}], "triggersChanged": True}
+            require_fence()
+            result = self.op.create_trigger(self.contract.trigger_link_body(tr, root))
+            require(result.ok and result.data.get("id"), "trigger outcome uncertain, reconcile without another write")
+            return identifier
+
+        data_dir = Path(os.environ.get("CAF_DATA_DIR", ""))
+        require(data_dir.is_absolute() and data_dir.is_dir() and not data_dir.is_symlink()
+                and data_dir.stat().st_uid == os.getuid() and not data_dir.stat().st_mode & 0o077,
+                "private Skill 44 lock and snapshot directory required")
+        def apply():
+            return journal.apply("workflow", intent, write, observe, ("workflowFolderId", "workflowDigest"))
+
+        if "workflow" in journal.state["operations"]:
+            with self.locks.WriteLock(self.location):
+                return apply()
+        from .approval import live_reader, request_draft
+        from .journal import write_json
+        write_json(journal.path.parent / ("skill44-" + expected + ".json"), packet)
+        require_fence()
+        approval_id = request_draft(plan, packet)
+        with self.locks.WriteLock(self.location), live_reader(plan, packet, approval_id):
+            authorize()
+            return apply()

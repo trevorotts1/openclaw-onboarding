@@ -1,0 +1,307 @@
+"""Client-private Unix HTTP receiver. No public TCP bind or SMS writer."""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import hmac
+import json
+import os
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+import re
+import socketserver
+import threading
+import time
+
+from crm.inbound import _timestamp, inbound_sms_event
+from crm.journal import digest
+from ghl_ingress import IDENTITY, classify, identity_of, live_routes, lookup_event, process, verified_event
+from provider_feed import (MAX_PAYLOAD, allowed_contact, database, pilot_contacts, parse, receive, reference, require, retention,
+                           source_key, state_dir)
+
+GUARD = set(IDENTITY) | {"campaignId", "revision", "pilot"}
+
+
+def initialize():
+    with closing(database()) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS webhook(
+            key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, state TEXT NOT NULL,
+            received INTEGER NOT NULL, expires INTEGER NOT NULL,
+            raw BLOB, kid TEXT, signature TEXT, request TEXT)""")
+        db.execute("CREATE INDEX IF NOT EXISTS webhook_work ON webhook(state,received)")
+        # A crash or lost reply cannot establish that no claim was made.
+        db.execute("UPDATE webhook SET state='uncertain' WHERE state='processing'")
+
+
+def event_key(event):
+    return digest(["ghl", event["locationId"], reference(event["messageId"])])
+
+
+def enqueue(raw, signature, kid):
+    event, _ = verified_event(raw, signature, kid)
+    if not inbound_sms_event(event):
+        return
+    if not allowed_contact(event):
+        # The business may receive unrelated real SMS on the same account.
+        # Acknowledge generically without storing any part of those deliveries.
+        return
+    routes = live_routes()
+    original = event
+    try:
+        event = lookup_event(original, routes)
+    except (KeyError, ValueError, RuntimeError, TypeError):
+        return
+    if pilot_contacts() and not any(route["number"] == event.get("to") for route in routes):
+        return
+    now = int(time.time())
+    fingerprint = digest({key: original.get(key) for key in
+                          (*IDENTITY, "from", "body", "dateAdded", "conversationProviderId", "status",
+                           "messageType", "messageTypeId", "messageTypeString")})
+    request = None
+    expires = now
+    try:
+        key = event_key(event)
+    except (KeyError, ValueError):
+        key = "unresolved-" + hashlib.sha256(raw).hexdigest()
+        state = "missing-id"
+    else:
+        try:
+            identity = identity_of(event)
+            at = _timestamp(event["dateAdded"])
+            expires = at // 1000 + 120
+            state, route = classify(event, routes)
+            if not now < expires <= now + 125:
+                state = "outside-window"
+            elif route:
+                request = json.dumps({**identity, "campaignId": route["campaignId"],
+                                      "revision": route["revision"], "pilot": route["pilot"]})
+        except (ValueError, KeyError, TypeError, RuntimeError):
+            state = "malformed"
+    with closing(database()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT fingerprint FROM webhook WHERE key=?", (key,)).fetchone()
+        if row:
+            if row[0] != fingerprint:
+                db.execute("UPDATE webhook SET state='conflict' WHERE key=?", (key,))
+            return
+        db.execute("INSERT INTO webhook VALUES(?,?,?,?,?,?,?,?,?)",
+                   (key, fingerprint, state, now, expires, raw, kid, signature, request))
+
+
+def dispatch(request, *, observe=False):
+    require(set(request) == GUARD and type(request["revision"]) is int and request["pilot"] is bool(pilot_contacts())
+            and allowed_contact(request)
+            and request["locationId"] == os.environ["AD_TO_TEXT_LOCATION_ID"])
+    identity_of(request)
+    reference(request["campaignId"])
+    key = event_key(request)
+    expected_state = "observe" if observe else "waiting"
+    deadline = time.monotonic() + 5
+    while True:
+        with closing(database()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT state,request,expires,raw,kid,signature FROM webhook WHERE key=?", (key,)).fetchone()
+            if row:
+                if row[0] != expected_state or row[2] <= time.time():
+                    return {"decision": "review", "reason": "not-claimable"}
+                require(parse(row[1]) == request)
+                db.execute("UPDATE webhook SET state='processing' WHERE key=?", (key,))
+                break
+        if time.monotonic() >= deadline:
+            return {"decision": "review", "reason": "missing-provider-proof"}
+        time.sleep(0.2)
+    try:
+        result = process(row[3], row[5], row[4], request["campaignId"], expected=request, observe=observe)
+        decision = result["decision"]
+        require(decision in ("ignore", "review", "record-only", "claimed"))
+        if decision == "claimed":
+            require(not observe and result["campaignId"] == request["campaignId"]
+                    and result["revision"] == request["revision"]
+                    and (result.get("pilotRestart") is not True or request["pilot"] is True))
+            response = {key: result[key] for key in ("decision", "campaignId", "revision", "code", "variant")}
+        else:
+            response = {"decision": decision}
+        with closing(database()) as db, db:
+            require(db.execute("""UPDATE webhook SET state=?,raw=NULL,kid=NULL,signature=NULL,request=NULL
+                                  WHERE key=? AND state='processing'""", (decision, key)).rowcount == 1)
+        return response
+    except Exception:
+        with closing(database()) as db, db:
+            db.execute("UPDATE webhook SET state='uncertain' WHERE key=? AND state='processing'", (key,))
+        raise
+
+
+def maintain():
+    now = int(time.time())
+    with closing(database()) as db, db:
+        db.execute("UPDATE webhook SET state='missed' WHERE state IN ('waiting','observe') AND expires<=?", (now,))
+        # Keep a digest and the result, never the conversation, past the short live window.
+        db.execute("""UPDATE webhook SET raw=NULL,signature=NULL,kid=NULL,request=NULL
+                      WHERE received<=? AND raw IS NOT NULL AND state!='processing'""", (now - 180,))
+        db.execute("DELETE FROM snapshot WHERE sent<?", (now - 15,))
+        db.execute("DELETE FROM webhook WHERE received<? AND state!='processing'", (now - retention(),))
+        row = db.execute("SELECT request FROM webhook WHERE state='observe' ORDER BY received LIMIT 1").fetchone()
+    if row:
+        dispatch(parse(row[0]), observe=True)
+    return bool(row)
+
+
+def observe_loop():
+    while True:
+        try:
+            if maintain():
+                continue
+        except Exception:
+            # Keep this queue isolated from new intake. The private health
+            # endpoint reports ambiguous and unconfirmed records for review.
+            time.sleep(2)
+        time.sleep(1)
+
+
+def status():
+    with closing(database()) as db:
+        counts = dict(db.execute("SELECT state,count(*) FROM webhook GROUP BY state"))
+    return {"activeRoutes": len(live_routes()), "states": counts}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        self.request.settimeout(10)
+        super().setup()
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, code, value):
+        body = json.dumps(value, separators=(",", ":")).encode()
+        self.close_connection = True
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def only(self, name):
+        values = self.headers.get_all(name, [])
+        require(len(values) == 1 and "\n" not in values[0] and "\r" not in values[0])
+        return values[0]
+
+    def authorize(self):
+        expected = "Bearer " + os.environ["AD_TO_TEXT_GUARD_SECRET"]
+        require(hmac.compare_digest(self.only("Authorization"), expected))
+
+    def do_POST(self):
+        try:
+            require(self.path in ("/v1/webhook", "/v1/guard", "/v1/source", "/v1/status")
+                    and self.requestline.split()[1] == self.path and not self.headers.defects
+                    and "Transfer-Encoding" not in self.headers and "Content-Encoding" not in self.headers)
+            require(self.only("Content-Type").split(";")[0].strip().lower() == "application/json")
+            size = self.only("Content-Length")
+            maximum = 2 * MAX_PAYLOAD if self.path == "/v1/source" else 65536
+            require(re.fullmatch("[0-9]{1,8}", size) and 0 < int(size) <= maximum)
+            if self.path in ("/v1/guard", "/v1/status"):
+                self.authorize()
+            raw = self.rfile.read(int(size))
+            require(len(raw) == int(size))
+            if self.path == "/v1/webhook":
+                enqueue(raw, self.only("X-GHL-Signature"), self.only("X-GHL-Signature-Kid"))
+                response = {"received": True}
+            elif self.path == "/v1/guard":
+                response = dispatch(parse(raw))
+            elif self.path == "/v1/source":
+                response = receive(parse(raw))
+            else:
+                require(parse(raw) == {})
+                response = status()
+        except (ValueError, TypeError, KeyError):
+            self.reply(400, {"decision": "review", "reason": "invalid-proof"})
+            return
+        except Exception:
+            self.reply(503, {"decision": "review", "reason": "source-unavailable"})
+            return
+        self.reply(200, response)
+
+
+class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    request_queue_size = 32
+
+    def __init__(self, *args):
+        self.slots = threading.BoundedSemaphore(16)
+        super().__init__(*args)
+
+    def process_request(self, request, address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, address)
+        except Exception:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, address):
+        try:
+            super().process_request_thread(request, address)
+        finally:
+            self.slots.release()
+
+    def handle_error(self, request, address):
+        pass
+
+
+def route_reports():
+    from connection import post
+    from provider_feed import private_file
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    while True:
+        try:
+            keys = private_file(os.environ["AD_TO_TEXT_GHL_KEYRING"])["keys"]
+            now = time.time()
+            active = []
+            for kid, record in keys.items():
+                if record.get("active") is not True or record["expiresAt"] <= now or record["kid"] != kid:
+                    continue
+                if (record["algorithm"]=="Ed25519" and
+                        isinstance(serialization.load_pem_public_key(record["publicKey"].encode("ascii")),Ed25519PublicKey)):
+                    active.append(record["expiresAt"])
+            contacts = sorted(pilot_contacts())
+            routes = []
+            for route in live_routes() if active else []:
+                expiry = min(max(active),route["expiresAt"],route["observedAt"]+86400)
+                routes.append({**{k:route[k] for k in ("campaignId","revision","number","prefix")},
+                               "expires":int(expiry*1000)})
+            post("receiver-status",{"observed":int(now*1000),"pilot":bool(contacts),
+                                    "contactDigest":hashlib.sha256(json.dumps(contacts,separators=(",",":")).encode()).hexdigest(),
+                                    "routes":routes},timeout=10)
+        except Exception:
+            # Stale reports automatically close publication. A reporting issue
+            # must not interfere with opt-out processing on existing routes.
+            pass
+        time.sleep(25)
+
+
+def main():
+    path = Path(os.environ["AD_TO_TEXT_RECEIVER_SOCKET"])
+    guard = os.environ["AD_TO_TEXT_GUARD_SECRET"].encode("ascii")
+    require(len(guard) >= 32 and guard not in (source_key(), os.environ["AD_TO_TEXT_EVENT_SECRET"].encode()))
+    require(path.is_absolute() and path.parent == state_dir() and not path.is_symlink())
+    retention()
+    live_routes()
+    with (state_dir() / "receiver.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if path.exists():
+            require(path.is_socket() and path.stat().st_uid == os.getuid())
+            path.unlink()
+        initialize()
+        with Server(str(path), Handler) as server:
+            path.chmod(0o600)
+            threading.Thread(target=observe_loop, daemon=True).start()
+            threading.Thread(target=route_reports, daemon=True).start()
+            server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

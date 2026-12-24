@@ -238,6 +238,56 @@
         ]
       },
       "notes": "Registered with higher priority than Skill 56 so a launch request is composed by the launcher (the page plan, product selection, signature pages) instead of the direct-response asset stack. A bare 'launch' alone does not clear the threshold; it needs corroborating launch/page signals, so a plain 'signature funnel' or 'sales page' request still routes to 49 / 56. Client runtime uses the CLIENT's own configured providers (never Anthropic, never operator keys)."
+    },
+    {
+      "id": "ad-to-text-system",
+      "skill": "87-ad-to-text-system",
+      "name": "Ad to Text System",
+      "summary": "Build an approved page that opens a text message. Route an eligible reply to one native agent.",
+      "entry": "87-ad-to-text-system/ad-to-text-entry.sh",
+      "entry_contract": "Private owner launch with trusted transport and JSON on stdin. No draft for questions. Save answers in Command Center. Write only from an approved leased job.",
+      "delivery_rail": "06-ghl-install-pages",
+      "delivery_delegation": "Skill 6 installs one native full-width Code block. Skill 44 coordinates one guarded workflow.",
+      "priority": 15,
+      "confidence_threshold": 0.55,
+      "match": {
+        "names": [
+          "skill 87",
+          "skill #87",
+          "skill eighty seven",
+          "skill eighty-seven",
+          "skill87",
+          "ad2text",
+          "ad to text system",
+          "ad to text",
+          "ad-to-text",
+          "text me now campaign",
+          "priority code campaign"
+        ],
+        "keywords": [
+          "text me now funnel",
+          "ad opens a text",
+          "text me from my ad",
+          "ad that lets people text me",
+          "tap my ad and text me",
+          "ad to sms campaign",
+          "text me now page",
+          "priority code funnel"
+        ],
+        "signals": [
+          "priority code",
+          "sms draft",
+          "text us from our ad",
+          "text me now",
+          "texting campaign"
+        ],
+        "anti_signals": [
+          "explain only",
+          "ten ads only",
+          "signature funnel only",
+          "ultimate funnel ai"
+        ]
+      }
     }
   ]
 }

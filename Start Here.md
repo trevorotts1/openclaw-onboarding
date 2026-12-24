@@ -39,9 +39,9 @@
 If you are reading this file, the user has triggered onboarding by saying something like:
 - "Begin onboarding installation"
 - "Start onboarding"
-- "Install the 81 active skills"
+- "Install the 82 numbered skill folders"
 
-**Your task:** Install all 81 active skills using the 5-Wave Parallel Orchestration below.
+**Your task:** Install all 82 numbered skill folders using the 5-Wave Parallel Orchestration below.
 
 ### First onboarding: collect the owner and company names before setup
 
@@ -91,10 +91,10 @@ Before starting Wave 2, verify you can spawn sub-agents:
 # Try to spawn a test sub-agent (this is a capability check, not actual install)
 ```
 If `sessions_spawn` works: Use 5-Wave Parallel Orchestration (Waves 2 and 4 use parallel sub-agents).  
-If `sessions_spawn` fails: Use Sequential Mode (install 01→86 one at a time, skipping the archived numbers 11, 13, 21, 33 and 34).
+If `sessions_spawn` fails: Use Sequential Mode for shipped numbered skill folders in order through Skill 87, skipping archived numbers 11, 13, 21, 33 and 34. Process Skill 85 before Skill 87; honor the prerequisites and rollout holds below.
 
 **0.4: Announce your strategy**
-Tell user: "Onboarding triggered. I will install 81 active skills using [5-Wave Parallel / Sequential] strategy. Checking for existing installations..."
+Tell user: "Onboarding triggered. I will install 82 numbered skill folders using [5-Wave Parallel / Sequential] strategy. Checking for existing installations..."
 
 ---
 
@@ -228,7 +228,7 @@ It powers the persona search in Skill 22 and the persona detection in Skill 23.
 - Install time: Gemini Engine installed, collections (clawd, master-files) created, initial indexing run
 - After Skill 22: coaching-personas collection added and indexed
 - After Skill 23: workforce files indexed
-- After all 81 active skills: final complete index
+- After all 82 numbered skill folders: final complete index
 
 **Gemini Engine INDEXING happens at strategic points - see Gemini Engine INDEXING PROTOCOL below.**
 
@@ -300,7 +300,7 @@ Every skill has a specific install sequence. Follow it exactly:
 - [ ] Confirm TYP was applied (core files updated with lightweight summary)
 - [ ] Explicitly state: "[Skill-name] installation verified complete"
 
-### STEP 5: NO GLOBAL "DONE" UNTIL ALL 30 ARE DONE
+### STEP 5: RECORD A STATUS FOR EVERY SKILL BEFORE COMPLETION
 - Do NOT say "onboarding complete" after finishing one skill
 - Do NOT skip skills because they "seem optional"
 - Install skills 01-30 in order, confirm each one individually
@@ -480,14 +480,14 @@ Check onboarding status:
 2. Count how many skills are INSTALLED vs remaining
 3. If skills remain and you are not currently installing one, resume from the next unfinished skill
 4. If you are stuck on a skill for more than 10 minutes, skip it, mark it FAILED, and move to the next
-5. Report progress: "[X] of 81 active skills installed. Currently on: [skill name]."
+5. Report progress: "[X] of 82 numbered skill folders installed. Currently on: [skill name]."
 
-DO NOT REMOVE this block until all 81 active skills are installed or attempted.
+DO NOT REMOVE this block until all 82 numbered skill folders are installed or attempted.
 ```
 
 **Step 3: After onboarding completes, clean up**
 
-When all 81 active skills are installed (or attempted), the agent MUST:
+When all 82 numbered skill folders are installed (or attempted), the agent MUST:
 1. Remove the "ONBOARDING IN PROGRESS" block from HEARTBEAT.md
 2. Reset the heartbeat interval back to the sane default (6h, main-only):
 ```json
@@ -535,17 +535,17 @@ After onboarding finishes, the heartbeat goes back to hourly and the watchdog ta
 ### Progress Reporting
 
 After every 5 skills completed, send the user a brief progress update:
-"Onboarding progress: [X] of 81 active skills installed. Currently on: [skill name]. [Y] skills remaining."
+"Onboarding progress: [X] of 82 numbered skill folders installed. Currently on: [skill name]. [Y] skills remaining."
 
 ### Completion
 
-When all 81 active skills are installed:
-1. Count and verify: all 81 active skill folders should exist in ~/.openclaw/skills/ (11, 13, 21, 33, and 34 are archived)
+When all 82 numbered skill folders are installed:
+1. Verify the shipped numbered skill folders and their status, including Skill 87 after Skill 85. Account for archived, held, skipped, and prerequisite-dependent skills; copying files does not enable a held skill or publish a campaign.
 2. Check the status file for any FAILED skills
 3. If any failed, attempt to re-install them one more time
 4. Send the user the final report with pass/fail for each skill
 5. If a gateway restart is needed for any changes to take effect, tell the user:
-   "All 81 active skills are installed. To activate the changes, please type /restart in Telegram."
+   "Report each skill’s actual status, including any held or incomplete skill. Restart the gateway when required and verify readiness."
 
 ### 🔴 MANDATORY FILE READING BEFORE INSTALLATION
 
@@ -579,7 +579,7 @@ If you cannot list the files you read, you did not read them. Go back and read t
 - Agent forgetting where it was after compaction
 - Agent triggering restarts on its own (NEVER do this)
 
-**ZERO TOLERANCE: The onboarding does not end until all 81 active skills have been attempted. If you stop early, you failed.**
+**ZERO TOLERANCE: The onboarding does not end until all 82 numbered skill folders have been attempted. If you stop early, you failed.**
 
 ---
 
@@ -801,7 +801,7 @@ After every skill install, verify:
 | **Initial** | After Gemini Engine install (step 3) | Base index of workspace |
 | **Personas** | After Skill 22 (Book-to-Persona) complete | 32+ persona blueprints now searchable |
 | **AI Workforce** | After Skill 23 (AI Workforce Blueprint) complete | Workforce definitions, department workspaces, persona-matrix.md, persona-categories.json, ORG-CHART.md indexed |
-| **Final** | After ALL 81 active skills complete | Complete system index |
+| **Final** | After ALL 82 numbered skill folders complete | Complete system index |
 | **Ongoing** | After any NEW skill installed post-onboarding | Keep index current |
 
 ### What to Index at Each Milestone
@@ -1590,6 +1590,9 @@ If any step in a skill's installation fails:
 
    **NOT installed by this wave, deliberately:** 46 (a single Cloudflare Worker deployed once to the OPERATOR's own account for the whole fleet, not a per-client install), 58, 59, 60 and 61 (fleet rollout is HELD at repo-only until the operator's explicit OK — "a repo merge is not a roll"), and 62 (skeleton unit; its front door correctly refuses to certify any run because no phase-gate scripts exist yet). A box lacking these is in the correct state, not a defective one.
 
+
+**Ad to Text System (Skill 87):** After Skill 85 has been processed, read [Skill 87 installation](87-ad-to-text-system/INSTALL.md). Check the paired Command Center and the listed prerequisites before enabling access. A client without the required connection or explicit rollout approval can finish onboarding while Ad to Text stays off. Installing the skill files alone leaves campaigns untouched.
+
 > **The canonical, machine-checked wave rosters live in `lib-onboarding-state.sh`** (`OC_WAVE1_SKILLS` … `OC_WAVE6_SKILLS`) — that is what the per-wave goal check and the onboarding watchdog actually read, and `scripts/qc-assert-wave-list-integrity.py` enforces that every name in it resolves to a real, non-archived skill folder. The numbered prose waves on this page are an install guide with their own historical numbering; where the two differ, the library wins.
 
 **Sequential Dependencies (Never Parallelize These):**
@@ -2056,7 +2059,7 @@ label: "wave4-agent-f"
    - Delete the ONBOARDING PENDING block
 
 4. **Write ONBOARDING COMPLETE to MEMORY.md**
-   - Add entry: "OpenClaw onboarding completed on [date]. All 81 active skills installed."
+   - Add entry: "OpenClaw onboarding completed on [date]. All 82 numbered skill folders installed."
 
 5. **Install Skill 31** (Upgraded Memory System): Read SKILL.md, check prerequisites, follow INSTALL.md
 
@@ -2074,17 +2077,17 @@ label: "wave4-agent-f"
 
 ### SEQUENTIAL MODE (Fallback)
 
-If `sessions_spawn` doesn't work, install 81 active skills one at a time:
+If `sessions_spawn` doesn't work, install 82 numbered skill folders one at a time:
 
 ```
-For skill in every numbered skill folder 01–86 except 11, 13, 21, 33 and 34 (archived):
+For each shipped numbered skill folder in order through Skill 87:
   Read ALL .md files in ~/.openclaw/onboarding/[skill-folder]/
   Execute installation steps
   Mark: SKILL-XX: INSTALLED
   Report: "Skill XX complete"
 ```
 
-Skip 11, 13 and 21 (archived) and 33 and 34 (archived, merged into Skill 23).
+The retired skills are 11, 13, 21, 33 and 34. Skill 87 follows Skill 85. Use the setup order and requirements above.
 
 ---
 
@@ -2106,7 +2109,7 @@ Valid statuses: INSTALLED, ALREADY_INSTALLED, FAILED, SKIPPED
 
 ## PARALLEL INSTALLATION ORCHESTRATION
 
-The OpenClaw onboarding uses a **5-WAVE PARALLEL STRATEGY** to install 81 active skills efficiently.
+The OpenClaw onboarding uses a **5-WAVE PARALLEL STRATEGY** to install 82 numbered skill folders efficiently.
 
 ### Conflict Prevention (IMPORTANT)
 
@@ -2443,7 +2446,7 @@ wait_for_wave() {
 
 The install script has already downloaded all skills to disk. Your job is to install them in order, one by one, automatically.
 
-- Install Skill 01 → confirm it worked → install Skill 02 → confirm → continue through all 30
+- Install Skill 01 → confirm it worked → install Skill 02 → confirm → continue through the remaining numbered skill folders in the documented order
 - Only pause when you need something the user must provide (API key not in any env file, 2FA code, first-time browser login)
 - When you need a key: ask clearly, wait for answer, then continue
 - When a skill is optional and the user wants to skip: mark SKIPPED, move to next - do not stop the whole install
@@ -2473,13 +2476,13 @@ SKILL-02: INSTALLED
 ## PROGRESS UPDATES
 
 Every 5 skills completed, send a brief status update via the user's configured messaging channel:
-"Onboarding in progress: [X] of 81 active skills complete. Currently on: [skill name]."
+"Onboarding in progress: [X] of 82 numbered skill folders complete. Currently on: [skill name]."
 
 ---
 
 ## FINAL STEP - SET UP WEEKLY AUTO-UPDATE (Agent Runs This)
 
-After all 81 active skills are installed, run this as the final step.
+After all 82 numbered skill folders are installed, run this as the final step.
 The agent executes these commands - the human does nothing.
 
 ```bash
@@ -2524,7 +2527,7 @@ If the block is not present, continue without error.
 
 ### Final Gemini Engine Indexing (MANDATORY)
 
-After all 81 active skills are installed, run the final Gemini Engine indexing:
+After all 82 numbered skill folders are installed, run the final Gemini Engine indexing:
 
 ```bash
 # Final index update
@@ -2547,12 +2550,12 @@ python3 ~/.openclaw/scripts/gemini-indexer.py --status
 - If running in an active chat session: post the summary in that chat.
 - If running as a background or sub-agent task: send the summary via the configured
   messaging channel (detected in prerequisites).
-- Format the 65-skill status report as a table: Skill | Name | Status | Notes
+- Format the skill status report as a table: Skill | Name | Status | Notes
 
-Then write to MEMORY.md: "ONBOARDING COMPLETE - [date] - All 81 active skills processed"
+Then write to MEMORY.md: "ONBOARDING COMPLETE - [date] - All 82 numbered skill folders processed"
 
 When every skill on the list above is installed and verified, tell the user:
-1. Everything that was install 65 skills with status: INSTALLED / ALREADY_INSTALLED / SKIPPED / FAILED)
+1. The status of each skill (INSTALLED / ALREADY_INSTALLED / SKIPPED / FAILED)
 2. Everything that was added to each workspace file (AGENTS.md, TOOLS.md, MEMORY.md, etc.)
 3. Which workspace files were updated and which were not touched
 4. Where the full documentation for each skill is saved (the master files folder path)

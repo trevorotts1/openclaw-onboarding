@@ -1830,6 +1830,52 @@
    "execution_sops": [
     "funnel-optimization"
    ]
+  },
+  {
+   "skill": "87",
+   "slug": "ad-to-text-system",
+   "name": "ad-to-text-system",
+   "client_facing": true,
+   "description": "Opens a private Command Center interview to plan, build, and track a customer texting campaign. The owner can review one mobile page, one scoped Conversation AI route, and four ads with tracking links.",
+   "departments": [
+    "funnels",
+    "crm",
+    "paid-advertisement",
+    "sales"
+   ],
+   "roles": [
+    {
+     "dept": "funnels",
+     "slug": "ghl-funnel-build-specialist",
+     "primary": true
+    },
+    {
+     "dept": "crm",
+     "slug": "automation-workflow-specialist",
+     "primary": false
+    },
+    {
+     "dept": "paid-advertisement",
+     "slug": "facebook-instagram-ad-run-producer",
+     "primary": false
+    },
+    {
+     "dept": "sales",
+     "slug": "appointment-setter",
+     "primary": false
+    }
+   ],
+   "intent_triggers": [
+    "start an ad to text campaign",
+    "open my ad to text campaign",
+    "resume my ad to text campaign",
+    "export my ad to text campaign",
+    "download my ad to text playbook",
+    "build a text me now campaign"
+   ],
+   "execution_sops": [
+    "funnel-craft"
+   ]
   }
  ]
 }

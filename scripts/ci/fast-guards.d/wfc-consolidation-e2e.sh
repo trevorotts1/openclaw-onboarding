@@ -5,6 +5,11 @@
 set -e
 cd "${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
 # job: wfc-consolidation-e2e
+( # step: Promoted alias evidence mutation tests
+echo "--- step: Promoted alias evidence mutation tests"
+export PYTHONDONTWRITEBYTECODE=1
+python3 -I -B scripts/test-wfc-alias-evidence.py
+)
 ( # step: End-to-end migration proof (fixture only)
 echo "--- step: "'End-to-end migration proof (fixture only)'
 set -e
