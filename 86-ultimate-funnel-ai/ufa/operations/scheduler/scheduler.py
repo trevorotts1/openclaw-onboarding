@@ -23,7 +23,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from ufa.core.contracts import records, validate
-from ufa.core.contracts.interfaces import LostLease, NoClient, Refusal
+from ufa.core.contracts.interfaces import LostLease, NoClient, NotAvailable, Refusal
 from ufa.core.contracts.records import time_text
 
 from . import times
@@ -364,7 +364,12 @@ class Scheduler:
             entry["approval_id"] = asked["details"]["approval_id"]
             run.results.setdefault(REPORT, "ok")
             run.ran.append(_line(f"{REPORT} {entry['report_id']}: the owner is asked for a yes to send it."))
-        approval = self.approvals.read(run.client_id, entry["approval_id"])
+        try:
+            approval = self.approvals.read(run.client_id, entry["approval_id"])
+        except NotAvailable:
+            run.results[REPORT] = "failed"
+            run.ran.append(_line(f"{REPORT} {entry['report_id']}: the owner's answer could not be read; it is read again at the next run."))
+            return None
         if approval is None or approval["status"] == "pending":
             return None
         if approval["status"] != "approved":

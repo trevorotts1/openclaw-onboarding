@@ -24,7 +24,7 @@ from datetime import timedelta
 
 from ufa.adapters.skill44.caf import WRITE_SETTINGS, Caf, safe_line
 from ufa.core.contracts import records, validate
-from ufa.core.contracts.interfaces import NotAuthorized, Refusal
+from ufa.core.contracts.interfaces import NotAuthorized, NotAvailable, Refusal
 from ufa.installation import snapshot
 
 from .compare import ACTIONS, EMPTY, REASONS, bind, compare, settle, template_assets, why_not_retire
@@ -156,6 +156,12 @@ class SnapshotBindings:
         except NotAuthorized as why:
             raise _Stop(self._refused(command, "not_authorized", f"This needs the owner's yes for exactly this: {why}",
                                       "Ask the owner for a yes, then send the request again.", retry="after_owner", **more)) from None
+        except NotAvailable as why:
+            raise self._not_read(command, why) from None
+
+    def _not_read(self, command, why):
+        """The yes could not be read: that is not a missing yes, and the owner is not asked again."""
+        return _Stop(self._refused(command, "unavailable", str(why), "Send the request again in a few minutes.", retry="same_request"))
 
     def _gate_yes(self, command, grant):
         """The yes as Skill 44's gate compares it, read again now, just before the write child starts.
@@ -167,6 +173,8 @@ class SnapshotBindings:
                                       "Ask the owner for a yes, then send the request again.", retry="after_owner"))
         try:
             return read(command["client_id"], command["run_id"], grant["approval_id"])
+        except NotAvailable as why:
+            raise self._not_read(command, why) from None
         except Refusal as exc:
             raise _Stop(self._refused(command, "not_authorized", " ".join(str(exc).split()),
                                       "Ask the owner for a yes, then send the request again.", retry="after_owner")) from None

@@ -416,6 +416,9 @@ class Skill48Selection:
                 return None
             except NotAuthorized:
                 continue
+            except NotAvailable as exc:  # the yes could not be read: that is not a missing yes
+                return self._refused(command, str(exc), failure_code="unavailable", retry="same_request",
+                                     recovery_action="Send the request again in a few minutes.")
             except Refusal:
                 continue
         return self._refused(
