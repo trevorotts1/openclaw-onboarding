@@ -16,7 +16,6 @@ from ufa.adapters.plai.video import placement
 from ufa.adapters.skill06 import Skill06
 from ufa.adapters.skill44 import Skill44Adapter
 from ufa.adapters.skill48.creative_records import Skill48Creative
-from ufa.adapters.skill48.selection import Skill48Selection
 from ufa.adapters.skill49 import Skill49Adapter
 from ufa.adapters.skill71 import Skill71Adapter
 from ufa.campaign.audiences import Suppression
@@ -63,7 +62,7 @@ from ufa.reports.delivery import ReportDelivery
 
 from .joins import AudienceMetrics, Counting, DailyImport, Learning, LiveRecommendations, Reports, Sources
 from .looks import Skill71WithStoredLook
-from .own_actions import OwnActions
+from .own_actions import OwnActions, OwnersPicks
 from .search_ads import AdsDoor
 
 
@@ -121,8 +120,8 @@ class Engine:
         self.skill06 = Skill06(host, store, self.approvals, self.authority, self.skill71, now=now)
         self.skill44 = Skill44Adapter(host=host, store=store, authority=self.authority, work_orders=self.work_orders,
                                       full_funnel_gate=self.full_funnel_gate, now=now)
-        self.skill48_selection = Skill48Selection(host=host, intake=self.intake, playbooks=self.playbooks,
-                                                  authority=self.authority, now=now)
+        self.skill48_selection = OwnersPicks(self, host=host, intake=self.intake, playbooks=self.playbooks,
+                                             authority=self.authority, now=now)
         self.skill48_creative = Skill48Creative(host, store, now)
         self.skill49 = Skill49Adapter(host, store, full_funnel_gate=self.full_funnel_gate, routes=self.routes, now=now)
         self.skill38 = Skill38(host=host, store=store, routes=self.routes, conversation_rules=conversation_rules, now=now)
@@ -170,15 +169,17 @@ class Engine:
         self.ad_tests = _ready(combinations, ad_tests, now=now, store=store)
         self.counting = Counting(store, self.outcomes, self.experiments, self.payments, self.events, now)
 
+        # which side writes each campaign: the reports, the one way in and the clock leave a moved one alone (F116-A2)
+        self.move = Move(store, side=getattr(host, "move_side", "box"), now=now)
+
         # what the owner is told
         self.recommendations = LiveRecommendations(store, metrics=self.metrics, experiments=self.experiments,
                                                    creative_mix=self.creative_mix, now=now)
-        self.reports = Reports(store, self.metrics, self.reconciliation, self.recommendations, host, now)
+        self.reports = Reports(store, self.metrics, self.reconciliation, self.recommendations, host, now, self.move)
         self.report_delivery = ReportDelivery(host=host, store=store, authority=self.authority, now=now, channel=report_channel)
         self.snapshot_bindings = SnapshotBindings(host=host, store=store, authority=self.authority, access=self.access, now=now)
 
-        # the one way in, and the clock; both refuse a campaign that left this side (F116-A2)
-        self.move = Move(store, side=getattr(host, "move_side", "box"), now=now)
+        # the one way in, and the clock
         self.dispatcher = (dispatcher_class or Dispatcher)(
             store, now, host=host, access=self.access, authority=self.authority,
             work_orders=self.work_orders, next_step=self._next_step, move=self.move, modules=(

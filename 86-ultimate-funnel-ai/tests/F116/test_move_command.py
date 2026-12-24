@@ -8,6 +8,7 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -18,7 +19,7 @@ from ufa.campaign.commands import move as move_command  # noqa: E402
 from ufa.campaign.commands import count, run  # noqa: E402
 from ufa.campaign.composition import compose  # noqa: E402
 from ufa.campaign.move.move import COMPANY_MARK  # noqa: E402
-from ufa.core.contracts import records  # noqa: E402
+from ufa.core.contracts import records, stand_ins, tables  # noqa: E402
 
 CLIENT = "client-a"
 NO = {"ok": False, "refusal": "not_paired", "message": "This box is not paired with the app."}
@@ -114,6 +115,53 @@ class TestMoveCommand(unittest.TestCase):
             code = count.main(["count", "--client", CLIENT, "--run", "run-a", "--kind", "sign_up", "--file", str(records_file)])
         self.assertEqual(3, code)
         self.assertIn("moved to the app", json.loads(printed.getvalue())["why"])
+
+    def weekly(self):
+        """The same box with a clock the test sets, its weekly report on, and an owner the test answers for."""
+        self.clock = fx.Clock(datetime(2026, 12, 22, 14, 30, tzinfo=timezone.utc))
+        self.engine = compose(self.host, now=self.clock)
+        self.engine.store.put("binding", tables.examples()["contracts"]["binding"])
+        self.seed()
+        self.approvals = self.engine.scheduler.approvals = stand_ins.ApprovalsStandIn(now=self.clock)
+        self.engine.scheduler.configure(CLIENT)
+
+    def monday(self, day=28, hour=15):
+        self.clock.time = datetime(2026, 12, day, hour, tzinfo=timezone.utc)
+        return " ".join(self.engine.scheduler.tick(CLIENT)["ran"])
+
+    def reports(self):
+        return [report["run_ids"] for report in self.engine.store.find(CLIENT, "report")]
+
+    def awaiting(self):
+        return self.engine.scheduler.schedule(CLIENT)["body"]["awaiting_yes"]
+
+    def test_the_weekly_report_writes_and_asks_nothing_for_a_moved_campaign(self):
+        self.weekly()
+        self.ask()
+        self.assertIn("weekly_report: there is nothing to report on.", self.monday())
+        self.assertEqual(([], [], {}), (self.reports(), self.awaiting(), self.approvals._approvals))
+
+    def test_the_weekly_report_leaves_out_the_moved_campaign_and_keeps_the_one_that_stayed(self):
+        self.weekly()
+        move_file = self.engine.move.export_move(CLIENT, to="app")
+        self.app.move.import_move(move_file)
+        self.engine.move.finish_move(move_file)
+        self.seed("run-b")
+        self.assertEqual((False, True), (self.writes("run-a"), self.writes("run-b")))
+        self.assertIn("the owner is asked for a yes", self.monday())
+        self.assertEqual([["run-b"]], self.reports())
+        self.assertEqual(["run-b"], [request["run_id"] for request in self.approvals._approvals.values()])
+
+    def test_a_report_that_waits_for_its_yes_is_not_sent_once_its_campaign_has_moved(self):
+        self.weekly()
+        self.assertIn("the owner is asked for a yes", self.monday())
+        [entry], before = self.awaiting(), self.engine.store.find(CLIENT, "report")
+        self.assertEqual([["run-a"]], self.reports())
+        self.ask()
+        self.approvals.owner_decides(CLIENT, entry["approval_id"], "approved")
+        self.engine.scheduler.report_delivery = None  # nothing may reach the sender
+        self.assertIn("a campaign in it has left this side, so it was not sent.", self.monday(hour=16))
+        self.assertEqual(([], before), (self.awaiting(), self.engine.store.find(CLIENT, "report")))
 
     def test_a_box_with_no_campaign_is_moved_too_and_starts_none_afterwards(self):
         self.assertEqual([], self.ask()["run_ids"])

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from ufa.adapters.skill48.selection import Skill48Selection
 from ufa.campaign.admatch import build_brief
 from ufa.campaign.commands import events
 from ufa.campaign.commands.connect import CONNECT_COMMAND
@@ -73,6 +74,34 @@ def page_set_problems(store, client_id, run_id):
             if version == "B" and not body.get("version_b"):
                 found.append(f"Page {page['page_key']} version B has no Version B record.")
     return found
+
+
+class OwnersPicks(Skill48Selection):
+    """F11's module, with ads.choose carried out on the owner's word, as offer.answer and audiences.decide are."""
+
+    def __init__(self, engine, **given):
+        super().__init__(**given)
+        self.engine = engine
+
+    def handle(self, command):
+        if command["action"] != "ads.choose" or command["principal"]["kind"] == "owner":
+            return super().handle(command)
+        looked = self._look(command)
+        if looked["state"] != "done":  # what could not be kept is told before the owner is asked
+            return looked
+
+        def read():
+            looked = self._look(command)
+            if looked["state"] != "done":
+                raise Refusal(looked["message"])
+            [ad_set] = looked["object_refs"]
+            return ad_set, f"Make the ads of ad set {ad_set['id']} from these ideas: {', '.join(command['inputs']['creative_ids'])}"
+        # the yes is read there, before the store is held, so the module does not read it again
+        return self.engine.dispatcher.on_the_owners_word(command, read, lambda owner: self._choose({**command, "principal": owner, "approval_refs": []}))
+
+    def _look(self, command):
+        """What keeping this choice would answer now. The yes itself is read by `on_the_owners_word`."""
+        return self._choose({**command, "principal": {"kind": "owner", "id": "owner"}, "approval_refs": []}, keep=False)
 
 
 class OwnActions:

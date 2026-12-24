@@ -4,8 +4,8 @@ Entry point: `Media.handle(command)`. Source: `ufa/adapters/media/library.py`.
 Output: a checked Result whose `details.picture` and `pictures` carry the same media-library
 reference (stored file, its digest, the Convert & Flow media id and public address), plus one
 `stored_record` of kind `media_upload` holding the image QC decision, digest, usage rights and
-placement. Failure paths: a binding or media account of another client, invalid usage rights or
-placement, a missing or non-independent review, an automatic failure, a misspelled overlay, a
+placement. The creative the picture was made for carries the same reference as its `image`.
+Failure paths: a binding or media account of another client, invalid usage rights or placement, a missing or non-independent review, an automatic failure, a misspelled overlay, a
 stale digest, a broken returned link, a provider refusal, and an unknown upload answer.
 
 Uploads go by API only, through the canonical `06-ghl-install-pages/tools/ghl_media.py` run by
@@ -28,6 +28,7 @@ from ufa.core.contracts.interfaces import NotAvailable, Refusal
 from . import quality
 
 RECORD_KIND = "media_upload"
+ORDER_KIND = "picture_job"  # F13's record of one ordered picture
 REVIEW_SCRIPT = "media_review.py"
 UPLOAD_SCRIPT = "media_upload.py"
 UPLOAD_SETTINGS = ("GOHIGHLEVEL_API_KEY", "GOHIGHLEVEL_LOCATION_ID")
@@ -133,11 +134,13 @@ class Media:
         if digest_problem:
             raise _stop("check_failed", f"File digest refused: {digest_problem}.",
                         retry="after_fresh_diff", recovery="Hash the picture again and send its real digest.")
-        expected_overlay = self._expected_overlay(command, actual)
+        orders = [job["body"] for job in self.store.find(client_id, ORDER_KIND, run_id=run_id) if job["body"].get("sha256") == actual]
+        creative_id = command["target"]["id"] if command["target"]["kind"] == "creative" else orders[0]["creative_id"] if orders else None
+        expected_overlay = self._expected_overlay(command, actual, creative_id, orders)
 
         existing = self._existing_upload(client_id, location_id, actual, inputs["placement"], inputs["usage_rights"])
         if existing is not None:
-            return self._from_existing(command, existing, expected_overlay, at)
+            return self._from_existing(command, existing, expected_overlay, creative_id, at)
 
         skill = self.host.skill_folder(6)
         if not skill:
@@ -167,12 +170,14 @@ class Media:
         checked_by = image_qc["reviewer_session"]
         body = self._body(command, inputs, actual, "complete", picture, checked_by, folder_info, media_info, liveness, image_qc, at)
         try:
-            self._put_record(command, body)
+            with self.store.transaction(client_id):
+                self._put_record(command, body)
+                creative = self._put_on_creative(command, creative_id, picture)
         except (records.ContractError, Refusal, ValueError) as exc:
             raise _stop("unknown_outcome", f"The picture was uploaded but its media record could not be kept: {exc}",
                         state="unknown", retry="after_reconcile",
                         recovery="Read the client's media library before anything is sent again.")
-        return self._done(command, picture, checked_by, at, "Stored the picture in this client's media library.")
+        return self._done(command, picture, checked_by, at, "Stored the picture in this client's media library.", creative)
 
     # ---- checks -------------------------------------------------------------------------------------
     def _require_binding(self, command):
@@ -187,15 +192,16 @@ class Media:
             raise _stop("not_authorized", "The binding belongs to another client, workspace or location.")
         return binding
 
-    def _expected_overlay(self, command, actual):
+    def _expected_overlay(self, command, actual, creative_id, orders):
         """Exact words the picture must carry, from its Creative record when one owns it."""
-        client_id, run_id, target = command["client_id"], command["run_id"], command["target"]
-        if target["kind"] == "creative":
-            creative = self.store.get(client_id, "creative", target["id"])
-            if not creative:
-                raise _stop("missing_prerequisite", "The creative this picture belongs to is not stored for this client.")
+        client_id, run_id = command["client_id"], command["run_id"]
+        if creative_id:
+            creative = self.store.get(client_id, "creative", creative_id)
+            if not creative or creative["run_id"] != run_id:
+                raise _stop("missing_prerequisite", "The creative this picture belongs to is not stored for this client's campaign.")
             image = creative.get("image")
-            if isinstance(image, dict) and image.get("sha256") != actual:
+            made_for_it = any(order["creative_id"] == creative_id for order in orders)  # a newer picture may take the old one's place
+            if isinstance(image, dict) and image.get("sha256") != actual and not made_for_it:
                 raise _stop("check_failed", "This picture does not match the digest stored on the creative.",
                             retry="after_fresh_diff", recovery="Use the picture made for this creative.")
             return creative["overlay"]
@@ -217,7 +223,7 @@ class Media:
                 return record
         return None
 
-    def _from_existing(self, command, record, expected_overlay, at):
+    def _from_existing(self, command, record, expected_overlay, creative_id, at):
         body, qc = record.get("body") or {}, (record.get("body") or {}).get("image_qc") or {}
         if body.get("state") != "complete":
             raise _stop("unknown_outcome", "This picture was sent to the media library before and its answer is not confirmed.",
@@ -235,7 +241,8 @@ class Media:
         checked_by = body.get("checked_by") or qc.get("reviewer_session")
         if not _id_ok(checked_by):
             raise _stop("conflict", "The stored media record names no valid reviewer.")
-        return self._done(command, picture, checked_by, at, "The picture is already in this client's media library.")
+        creative = self._put_on_creative(command, creative_id, picture)
+        return self._done(command, picture, checked_by, at, "The picture is already in this client's media library.", creative)
 
     # ---- the independent vision review ----------------------------------------------------------------
     def _reviewer_connection(self):
@@ -433,6 +440,16 @@ class Media:
         with self.store.transaction(command["client_id"]):
             return self.store.put(RECORD_KIND, record)
 
+    def _put_on_creative(self, command, creative_id, picture):
+        """The creative carries its stored picture from here on: the ad drafts, the ad mix and the page brief read it there."""
+        if not creative_id:
+            return None
+        with self.store.transaction(command["client_id"]):
+            creative = self.store.get(command["client_id"], "creative", creative_id)
+            if creative["image"] and creative["image"]["sha256"] == picture["sha256"]:
+                return creative
+            return self.store.put("creative", {**creative, "revision": creative["revision"] + 1, "image": picture})
+
     def _remember_unverified(self, command, inputs, actual, image_qc, folder, media, liveness, at):
         body = self._body(command, inputs, actual, "unverified", None, image_qc["reviewer_session"],
                           folder, media, liveness, image_qc, at)
@@ -441,7 +458,8 @@ class Media:
         except (records.ContractError, Refusal, ValueError):
             pass  # best effort: the unknown Result still stops a resend
 
-    def _done(self, command, picture, checked_by, at, message):
+    def _done(self, command, picture, checked_by, at, message, creative):
         return records.result_for(command, "done", _line(message), at,
                                   details={"picture": picture, "checked_by": checked_by},
-                                  pictures=[picture], object_refs=[{"kind": "picture", "id": picture["media_id"]}])
+                                  pictures=[picture], object_refs=[{"kind": "picture", "id": picture["media_id"]}, *(
+                                      [{"kind": "creative", "id": creative["creative_id"], "revision": creative["revision"]}] if creative else [])])
