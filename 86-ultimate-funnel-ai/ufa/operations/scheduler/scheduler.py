@@ -243,6 +243,10 @@ class Scheduler:
         """Timed work never writes a campaign that has left this side."""
         return self.move is None or self.move.is_writable(run.client_id, campaign["run_id"])
 
+    def _report_stays(self, run, report):
+        """No campaign the report names has left this side."""
+        return all(self._writable(run, {"run_id": run_id}) for run_id in report["run_ids"])
+
     def _emit(self, scope, event_id, event_type, at, body):
         self.store.emit(records.new("named_event", **{key: scope[key] for key in records.SCOPE}, event_id=_id(event_id),
                                     occurred_at=at, event_type=event_type, body=body))
@@ -349,6 +353,8 @@ class Scheduler:
             return None
         if report["client_id"] != run.client_id:
             raise Refusal("the report is another client's")
+        if not self._report_stays(run, report):
+            return None
         return self.store.get(run.client_id, "report", report["report_id"]) or self.store.put("report", report)
 
     # ---- the owner's yes, and the one send -------------------------------------------------------------------
@@ -364,6 +370,8 @@ class Scheduler:
                 run.ran.append(_line(f"{REPORT} {entry['report_id']}: {text}"))
         if REPORT in body["opt_outs"] or report is None or report["provider_status"] != "not_sent":
             return finish()
+        if not self._report_stays(run, report):
+            return finish("a campaign in it has left this side, so it was not sent.")
         if entry["expires_at"] <= time_text(run.now):
             return finish("no yes came in time, so it was not sent.")
         if entry["approval_id"] is None:
