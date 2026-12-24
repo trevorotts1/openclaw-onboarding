@@ -72,14 +72,32 @@ class HeavyJobTimeout(LoadGovernorError):
     pass
 
 
+_COUNTER_LOCK = threading.Lock()
+
+
 def _counter():
     """shared-utils/kie_counter.py (repo checkout or installed skills tree).
 
     Missing: refuse, never send uncounted. Loaded on first KIE use only, so
     merely importing this module never requires it."""
+    # ponytail: never hand out a partially initialized module. The three song
+    # lanes reach this on first use together; one lane importing while another
+    # reads sys.modules got the half-built module (no kie_acquire yet), died
+    # before its generation, and the other two broke their barrier after 60 s.
+    # The import below takes the module import lock, so a racing lane waits
+    # for the real module instead. __getattr__ is defined last in
+    # kie_counter, so its presence means the module finished loading.
     mod = sys.modules.get("kie_counter")
-    if mod is not None:
+    if mod is not None and "__getattr__" in mod.__dict__:
         return mod
+    with _COUNTER_LOCK:
+        mod = sys.modules.get("kie_counter")
+        if mod is not None and "__getattr__" in mod.__dict__:
+            return mod
+        return _load_counter()
+
+
+def _load_counter():
     dirs = [p / "shared-utils" for p in Path(__file__).resolve().parents]
     if os.environ.get("OPENCLAW_SKILLS_DIR"):
         dirs.append(Path(os.environ["OPENCLAW_SKILLS_DIR"]) / "shared-utils")
