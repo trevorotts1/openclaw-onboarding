@@ -23,6 +23,33 @@ defaults:
   daily_cap: 0
   poll_counts_toward_rps: true
 
+# The new runner's writer client reads its starting values and limits from here (R61:
+# none are typed into the runner's code). These are the spec's starting values (02 R9,
+# R10, R14); U2 measures them, U34 tunes them.
+writer:
+  output_room_tokens: 64000      # output room every writing, planning and checking call asks for
+  stall_first_seconds: 30        # R14: nothing at all before the first streamed piece
+  stall_between_seconds: 20      # R14: nothing new in the middle of a stream
+  start_width: 100               # R9: a provider with no published limit, on a box never seen
+  ramp_clean_answers: 50         # R9: double after this many clean answers in a row
+  brake_cut: 0.5                 # R9: a 429 or 402 caused by calls in flight halves the width
+  brake_wait_seconds: 5          # R9: wait this long when the provider names no time
+  grow_back: 1.10                # R9: after a brake, add 10 percent...
+  grow_every_clean_answers: 20   # ...every this many clean answers
+  standard_cap: 100              # R9: at most this many writers at once in Standard mode
+  unreachable_wait_seconds: 60   # R3: a service that cannot be reached is a wait, not a failure
+  u2_results: results/u2-writer-measure.json   # relative to the runner folder
+  # R16 starting values, used only when a provider is recorded as not streaming its thinking
+  # (R14). When U7's ladder.py is present its silence_limit() is the one source of truth.
+  silence_seconds:
+    bulk: 180
+    strong: 480
+    check: 180
+    picture: 600
+    voice: 600
+    page_install: 600
+    local: 900
+
 kie:
   # KIE takes 20 new createTask calls in any 10 s for the whole account
   # (https://docs.kie.ai/1973359m0; 07-kie-setup/references/kie-common-rules.md).
@@ -42,14 +69,18 @@ kie:
   poll_counts_toward_rps: false
 
 deepseek:
-  # Part 7: DeepSeek direct, account-wide concurrency: Pro 500, Flash 2500.
-  # declared from published limit: https://api-docs.deepseek.com/quick_start/rate_limit (Flash 2500 / V4-Pro 500 concurrent per account)
-  # FIX 61.6 (D4): rps 100, burst 400, max_inflight 400.
+  # DeepSeek Direct, account-wide concurrency, from the published limit
+  # (https://api-docs.deepseek.com/quick_start/rate_limit): Flash 2,500 calls at once per
+  # account, Pro 500 calls at once per account. U8 (02 R61, AT72b): these are the
+  # numbers the writer client reads; Flash is this row, Pro is the nested `pro` row.
   rps: 100
-  burst: 400
-  max_inflight: 400
+  burst: 2500
+  max_inflight: 2500
   daily_cap: 0
   poll_counts_toward_rps: true
+  pro:
+    burst: 500
+    max_inflight: 500
 
 openai:
   rps: 1.0
@@ -101,6 +132,12 @@ openrouter:
   max_inflight: 400
   daily_cap: 0
   poll_counts_toward_rps: true
+  # U8 (02 R49, 05 4c): every OpenRouter call the new writer client makes carries this
+  # provider rule and price ceiling (dollars per million tokens). The ceiling is DeepSeek
+  # Direct's own peak price, a starting value; read here, never typed into runner code.
+  provider_sort: throughput
+  max_price_prompt: 0.30
+  max_price_completion: 1.20
 
 anthropic:
   rps: 1.0
@@ -173,7 +210,7 @@ zai:
 
 # Part 7 rate-limit derivations (verified [R12]):
 #   kie          KIE limit 20 new tasks / 10 s = 2 rps, counted for every skill in shared-utils/kie_counter.py; no published hard cap on running tasks -> none set
-#   deepseek     Pro 500 / Flash 2500 account-wide concurrent; text units Pro 400, Flash 2000 -> shared bucket max_inflight 400
+#   deepseek     Pro 500 / Flash 2500 account-wide concurrent (U8): Flash burst/max_inflight 2500, Pro 500 under deepseek.pro
 #   openrouter   free 20 RPM, paid cap UNPUBLISHED -> no measurable ceiling exists;
 #                the 20/50 was our own unmeasured opening bid. Operator ruling
 #                2026-09-07 declares the allocation: window 100, inflight 100.
