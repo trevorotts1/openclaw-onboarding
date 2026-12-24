@@ -48,7 +48,9 @@ QUESTION_SHA256 = {
     "music": "774ace65739dcd05d0262f09552c8b5ad9522ee59ecdcc780adb54a923baeabc",
     # Re-pinned for S75-074, which replaces "I start as soon as the card is
     # approved." with plain client words on the CHECKPOINTS screen.
-    "checkpoints": "ddd7d0c083f4276a3e6896eab1e13a64c7e6108b844e61e00bd59f209612c812",
+    # Re-pinned for U02b (R-POP-5): the recommendation now says the first
+    # choice instead of a numbered option name.
+    "checkpoints": "7d19b3b1a530ff3e00ec6d390aaaba48a0f0e3bc442098313612bc82a7e93882",
     # Re-pinned for N-36/N-37: Lifelike 3D is described as clearly animated
     # (never "realistic" / "look real"), and the sixth look, Stylized 3D
     # animation (stylized-3d), joins the screen.

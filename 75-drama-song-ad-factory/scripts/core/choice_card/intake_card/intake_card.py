@@ -339,7 +339,7 @@ def _checkpoints_q():
                 "2. Just the storyboard.",
                 "3. Nothing - just make it.",
                 "",
-                "I recommend option 1 because fixing a script or a song is cheap, "
+                "I recommend the first choice because fixing a script or a song is cheap, "
                 "and fixing a finished video is not.",
                 'Reply with a number, or say "recommended". You can also say '
                 '"custom" to choose each one.',
@@ -1376,7 +1376,7 @@ def _question_step(i, total, q):
         return "\n".join(lines)
     lines.append("")
     if q.get("reason"):                     # a question may only mark its pick
-        lines.append("I recommend option %d (%s) because %s" % (r + 1, q["options"][r][0], q["reason"]))
+        lines.append("I recommend %s because %s" % (q["options"][r][0], q["reason"]))
     if q.get("id") == "music":
         # S75-T23: the plain help for every offered style is one word away; the
         # question, its options and its recommendation are unchanged.
