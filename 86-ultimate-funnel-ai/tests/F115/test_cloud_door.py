@@ -1,14 +1,16 @@
 """F115 rows: the cloud door for Skill 86.
 
-Offline only: every neighbour is a stand-in, nothing opens a socket, no message
+Offline only: every neighbour is a stand-in (one is a door route on this machine's own loopback), no message
 is sent to any person, and no test reads a credential.
 """
 import contextlib
 import copy
+import http.server
 import io
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -610,6 +612,39 @@ class TestTheBoxsOwnScripts(unittest.TestCase):
         code, result = self.ask("--run", "run-a")
         self.assertEqual((4, "unknown", "after_reconcile"), (code, result["state"], result["retry"]))
         self.assertEqual(["start_chat", "read_events"], [c["call"] for c in self.host.sent])
+
+    def test_a2_an_answer_cut_off_on_its_way_back_is_a_status_read_and_no_second_send(self):
+        """The real host's HTTP against a door route that takes start_chat and breaks its answer."""
+        for broken in (b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n{\"ok\": tr",
+                       b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n40\r\n{\"ok\": tr",
+                       b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 500\r\n\r\n{\"ok\"", b"not an answer\r\n"):
+            with self.subTest(broken):
+                self.setUp()
+                self.move_to_the_app()
+                got = []
+
+                class DoorRoute(http.server.BaseHTTPRequestHandler):
+                    def do_POST(self):
+                        got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                        whole = b'HTTP/1.1 200 OK\r\nContent-Length: 26\r\n\r\n{"ok": true, "events": []}'
+                        self.wfile.write(broken if got[-1]["call"] == "start_chat" else whole)
+                        self.close_connection = True
+
+                    def log_message(self, *args):
+                        pass
+
+                server = http.server.HTTPServer(("127.0.0.1", 0), DoorRoute)
+                self.addCleanup(server.server_close)
+                self.addCleanup(server.shutdown)
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                self.host._cc_url = f"http://127.0.0.1:{server.server_port}"
+                played = self.host.cc_request
+                self.host.cc_request = lambda method, path, body=None: (
+                    OpenClawHost.cc_request(self.host, method, path, body) if path == DOOR_PATH else played(method, path, body))
+                self.host.queued = [command("page.undo", 9, source_channel="command_center")]
+                turns = [[r["state"] for r in pending.run_pending(self.engine.dispatcher, "client-a")] for _ in range(2)]
+                self.assertEqual([["unknown"], []], turns)
+                self.assertEqual(["start_chat", "read_events"], [call["call"] for call in got])
 
     def test_a3_with_the_app_off_the_run_script_and_the_queue_work_here_and_the_door_route_is_not_called(self):
         self.assertEqual((0, "done"), (lambda code, result: (code, result["state"]))(*self.ask("--run", "run-a")))

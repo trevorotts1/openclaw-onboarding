@@ -36,6 +36,7 @@ sends no message to any person.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import socket
 import urllib.error
 from datetime import datetime, timezone
@@ -54,7 +55,9 @@ INTERFACE_CALLS = ("start_chat", "read_chat", "answer_question", "owner_link", "
 DOORS = ("chat", "app", "claude-nine", "schedule")
 _START_CHAT_KEYS = {"version", "call", "request_key", "door", "chat_id", "words", "page_ref"}
 _READ_EVENTS_KEYS = {"version", "call", "request_key", "door", "after", "run_id"}
-_LOST_KINDS = (TimeoutError, socket.timeout, ConnectionResetError, BrokenPipeError, ConnectionAbortedError)
+# The last two: the answer began and was cut off or garbled, so the call did arrive.
+_LOST_KINDS = (TimeoutError, socket.timeout, ConnectionResetError, BrokenPipeError, ConnectionAbortedError,
+               http.client.IncompleteRead, http.client.BadStatusLine)
 
 
 class ConnectionLost(Exception):
