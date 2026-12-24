@@ -143,7 +143,8 @@ Every message the app hands over begins with one fixed first line, the header li
 owner and never part of their words: `origin=<origin tag> | campaign=<run id or no campaign yet> | mode=<working mode> | Use Skill 86 for this campaign.`
 Read that line before anything else. The `origin` value is the tag (`studio:<chat id>`); pass the origin
 unchanged on every command you run for that turn, as `{"door": "app", "ref": "<origin tag>"}`: add
-`--origin <origin tag>` to the command in section 8. The `campaign` value
+`--origin <origin tag>` to the end of the command in section 8, on every command of an app message and on no
+other. The `campaign` value
 names the campaign in hand; when it says `no campaign yet`, start the campaign with phase one's own commands
 first, then do what the owner asked. The `mode` value is the stored way of working. A section is written
 only when the owner asks for one.
@@ -158,13 +159,12 @@ Every action named in this file is asked for with one command, run from the skil
 `86-ultimate-funnel-ai/` as `INSTALL.md` places it:
 
 ```bash
-python3 -m ufa.campaign.commands.run --client <id> --run <id> --action <name> --inputs-file <json> [--target-file <json>] [--approval <id>] [--origin <tag>]
+python3 -m ufa.campaign.commands.run --client <id> --run <id> --action <name> --inputs-file <json> [--target-file <json>] [--approval <id>]
 ```
 
 `--inputs-file <json>` names a JSON file holding the action's inputs; `--target-file <json>` names
 the target when it is not the campaign; `--approval <id>` names the owner's yes when the action
-needs one; `--origin <tag>` is the header line's origin tag, given on every command of an app message and
-on no other. The command prints the Result as one JSON line: its `state`, `message` (the plain line
+needs one. The command prints the Result as one JSON line: its `state`, `message` (the plain line
 to tell the owner), `details`, `recovery_action` and `next_actions`. Exit codes: `0` done or
 waiting, `3` refused, `4` failed.
 
