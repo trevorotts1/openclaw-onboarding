@@ -21,6 +21,9 @@ from .guards import (APP_ORIGIN, CURRENT_KIND, INSTALL_KIND, LIFTED_BYTES, PUBLI
                      check_direct, https_ok, id_ok, read_back_split, recipe_error, require_id, safe_name, seo_payload,
                      steps_of, time_ok, utcnow)
 
+# The same words ufa.studio.quizview marks; it imports this package, so the rule is written here too.
+PLACEHOLDER_WORDS = re.compile(r"\bto\s+be\s+written\b", re.I)
+
 
 class Skill06:
     """The `skill06` module: page installation, publishing gate, put-back and the other Skill 6 calls."""
@@ -107,6 +110,20 @@ class Skill06:
             raise Skill6CallError("refused", clip("A design system 2 revision is not installed until its look has passed." + tail),
                                   failure_code="missing_prerequisite", retry="never",
                                   recovery="Have Skill 71 finish the look and pass it, then install the revision again.")
+
+    def _paste_code(self, ctx, body):
+        """The revision's paste-ready code. A quiz page that still carries placeholder words goes nowhere (F72-A4)."""
+        try:
+            code = self.host.fetch_file(ctx.client_id, ctx.run_id, body["paste_ready_file"]).decode("utf-8")
+        except (Refusal, UnicodeDecodeError):
+            raise Skill6CallError("refused", "The stored paste-ready code of this revision cannot be read.",
+                                  failure_code="missing_prerequisite", retry="never",
+                                  recovery="Store the revision's paste-ready code again before installing it.") from None
+        if body["page_kind"] == "quiz" and PLACEHOLDER_WORDS.search(code):
+            raise Skill6CallError("refused", "The quiz still carries placeholder words marked 'to be written', so it is not "
+                                  "installed or published.", failure_code="missing_prerequisite", retry="never",
+                                  recovery="Replace the placeholder words in the quiz, then ask again.")
+        return code
 
     def _guard(self, operation, inputs):
         if operation == "pages." + "install" + "_embed":
@@ -464,12 +481,7 @@ class Skill06:
         rec = self._page_revision(ctx, command)
         body = rec["body"]
         self._require_passing_look(body)
-        try:
-            code = self.host.fetch_file(ctx.client_id, ctx.run_id, body["paste_ready_file"]).decode("utf-8")
-        except (Refusal, UnicodeDecodeError):
-            raise Skill6CallError("refused", "The stored paste-ready code of this revision cannot be read.",
-                                  failure_code="missing_prerequisite", retry="never",
-                                  recovery="Store the revision's paste-ready code again before installing it.") from None
+        code = self._paste_code(ctx, body)
         prefix = ""
         if inputs.get("chooser_file") is not None:
             try:
@@ -602,6 +614,7 @@ class Skill06:
             raise Skill6CallError("refused", "Publishing is refused: the look of the live pictures has not passed.",
                                   failure_code="missing_prerequisite", retry="never",
                                   recovery="Pass the look on the live pictures before asking to publish.")
+        self._paste_code(ctx, self._page_revision(ctx, command)["body"])
         object_ref = {"kind": "page", "id": f"{ctx.run_id}:{page_key}:{version}", "revision": revision}
         grant = self.authority.check(command, "publish", object_ref)
         approval_ref = grant["approval_id"]
