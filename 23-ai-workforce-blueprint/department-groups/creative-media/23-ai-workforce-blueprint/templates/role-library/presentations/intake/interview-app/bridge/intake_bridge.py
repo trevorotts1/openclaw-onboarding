@@ -1836,6 +1836,24 @@ def drive_operator_contract(contract: dict, run_dir: pathlib.Path, *,
 #      bridge; --company-id duplicate-argument bug repaired — only the
 #      required=True instance is kept)
 
+def _payload_needs_dual_page(payload) -> bool:
+    """True when the payload is the new question set, which only the dual-set
+    page can show (screen/with/hidden row marks, an `any` conditional, or a
+    `multi` kind — none of which the old page reads)."""
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("source") == "pages/questions.json":
+        return True
+    for q in payload.get("questions") or []:
+        if not isinstance(q, dict):
+            continue
+        cond = q.get("conditional_on") or {}
+        if (q.get("screen") or q.get("with") or q.get("hidden")
+                or q.get("kind") == "multi" or "any" in cond):
+            return True
+    return False
+
+
 def _mint_session(worker_url: str, *, token: str, run_id: str, box_id: str,
                   company_id: str, installation_id: str, presentation_id: str,
                   questions_payload: dict, confirm_code: bool = False,
@@ -1872,6 +1890,7 @@ def _mint_session(worker_url: str, *, token: str, run_id: str, box_id: str,
         "token": resp.get("token"),
         "session_id": resp.get("session_id"),
         "capability_url": resp.get("capability_url"),
+        "dual_set_page": resp.get("dual_set_page") is True,
         "reused": resp.get("reused", False),
         "run_id": resp.get("run_id"),
         "intake_session_id": resp.get("intake_session_id"),
@@ -1881,6 +1900,20 @@ def _mint_session(worker_url: str, *, token: str, run_id: str, box_id: str,
     }
     if resp.get("confirm_code"):
         out["confirm_code"] = resp["confirm_code"]  # box speaks this in chat if used
+    # R58 gate: a new-set payload may be handed out as a link only when the
+    # worker's mint answer says its served page shows both sets. An old
+    # worker (or a roll-back to one) lacks the word: hand out no link, no
+    # token, and send the person to the chat interview — the deck-intake
+    # driver, which reads the same question file one question at a time.
+    # The worker has no call to end the just-minted session, so none is
+    # left linked; it expires unused and its token is never printed.
+    if _payload_needs_dual_page(questions_payload) and not out["dual_set_page"]:
+        return 4, {"error": (
+            "no interview link was sent: the interview page that answered "
+            "does not show the new questions. Do this interview in chat "
+            "instead, one question at a time, with "
+            "scripts/deck-intake-driver.py (the chat driver), which reads "
+            "the same question file.")}
     return 0, out
 
 

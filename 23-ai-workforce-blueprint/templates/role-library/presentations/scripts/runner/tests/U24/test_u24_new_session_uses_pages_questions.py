@@ -46,6 +46,7 @@ class FakeWorker:
                         "session_id": "sess-d1",
                         "intake_session_id": "intake-d1",
                         "capability_url": "https://worker.test/s/tok-d1",
+                        "dual_set_page": True,
                         "run_id": body.get("presentation_id"),
                     }).encode("utf-8")
                     self.send_response(201)

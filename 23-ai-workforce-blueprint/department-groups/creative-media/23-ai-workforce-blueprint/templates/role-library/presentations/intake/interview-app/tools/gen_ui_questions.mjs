@@ -12,9 +12,9 @@
 //
 // DISJOINT-OWNERSHIP NOTE: deployed-r2/public/index.html is deliberately NOT
 // regenerated here. As of the FIX-PLAN Item 13/14 reconciliation it is the
-// deployed copy of pages/index.html (byte-identical; the guard workflow's
-// cmp step enforces the identity), so it carries the same generated block
-// this tool splices into pages/index.html. Sync it by copying the
+// deployed copy of pages/index.html (byte-identical; the U47 runner test
+// and test_one_question_intake.py pin the identity), so it carries the same
+// generated block this tool splices into pages/index.html. Sync it by copying the
 // regenerated pages/index.html, never by editing it in place.
 //
 // Usage:

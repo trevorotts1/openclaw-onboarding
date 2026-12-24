@@ -24,6 +24,15 @@ def test_u47_node_suite_passes():
     assert "pass 4" in proc.stdout and "fail 0" in proc.stdout, proc.stdout
 
 
+def test_u47_pages_and_deployed_copy_are_byte_identical():
+    # GitHub sweeps runner/tests test_*.py: this pins the copy the sweep
+    # reaches, so a ./public deploy or a roll-back asset serves the same
+    # dual-set page as pages/index.html.
+    app = WRANGLER.parent.parent
+    assert (app / "pages/index.html").read_bytes() == (
+        app / "deployed-r2/public/index.html").read_bytes()
+
+
 def test_u47_go_live_config_one_command_each_way():
     text = WRANGLER.read_text(encoding="utf-8")
     cfg = tomllib.loads(text)
