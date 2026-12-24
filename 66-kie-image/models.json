@@ -5,9 +5,19 @@
   "registry_policy": {
     "role": "CURATED POLICY and verified-override registry (routing defaults, owner-confirmed caps, per-family rules). Not the exhaustive KIE catalog and not the live source of limits or prices: Skill 74 (live schema, price) is, with its generated snapshot as fallback. A model missing here is DISCOVERED, never an automatic default.",
     "encoding_source": "First-party KIE.ai research dated 2026-08-26 (docs.kie.ai market pages + kie.ai playground pages, curl-verified). Every numeric limit is traceable to a quoted vendor value. NOT_EXPOSED/NOT_PUBLISHED is stored as null, never invented.",
-    "house_band_chars": { "min": 16000, "target": 19000, "max": 20000 },
+    "house_band_chars": {
+      "min": 16000,
+      "target": 19000,
+      "max": 20000
+    },
     "owner_preferred_default": "GPT Image 2.6 Sunburst when compatible",
     "owner_preferred_default_note": "GPT Image 2.6 Sunburst is the current operator default since #2860; the live default is resolved by Skill 74 latest-family, with this registry default as the fallback when the adapter is absent or unreachable. Operator ruling 2026-09-09 (Ruling 6) is retained as history: at that time it made GPT Image 2.5 Sunburst the default for everything. GPT Image 2.5 Sunburst is RETAINED, not retired, and is no longer the default. GPT Image 2 (legacy) is RETAINED, not retired, and is the required route for aspect ratios 3:1, 1:3, and 9:21 only.",
+    "gpt_image_2_6_versions": {
+      "sunburst": "for refined, higher-quality output and consistent edits",
+      "flare": "the fast version, which OpenAI says improves layout quality",
+      "note": "The vendor's own words, read 2026-12-23. Sunburst is what this list serves; Flare (gpt-image-2-6/flare-text-to-image and gpt-image-2-6/flare-image-to-image) has no row here, is validated by Skill 74, takes the same fields and the same token rates, and inherits the owner's 20,000-character limit through the family.",
+      "source_url": "https://kie.ai/gpt-image-2-6"
+    },
     "cap_status_legend": {
       "VERIFIED": "quoted from a vendor page verbatim; hard cap, hard-fail",
       "OWNER_OBSERVED": "owner-observed live behavior; no vendor figure; warn-only, never hard-fail",
@@ -23,9 +33,15 @@
       "display_name": "GPT Image 2 (Text-to-Image)",
       "family": "gpt-image-2",
       "canonical_model_id": "gpt-image-2-text-to-image",
-      "aliases": ["gpt image 2", "gpt-img2", "gpt-image 2.0"],
+      "aliases": [
+        "gpt image 2",
+        "gpt-img2",
+        "gpt-image 2.0"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image"],
+      "tasks": [
+        "text-to-image"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -41,10 +57,40 @@
       "reference_images_max": null,
       "reference_image_max_mb": null,
       "reference_image_formats": null,
-      "resolutions": ["1K", "2K", "4K"],
-      "aspect_ratios": ["auto", "1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "2:1", "1:2", "3:1", "1:3", "21:9", "9:21", "5:4", "4:5"],
-      "ratio_resolution_exclusions": ["5:4", "4:5", "3:1", "1:3", "9:21"],
-      "control_fields": ["aspect_ratio", "resolution"],
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ],
+      "aspect_ratios": [
+        "auto",
+        "1:1",
+        "3:2",
+        "2:3",
+        "4:3",
+        "3:4",
+        "16:9",
+        "9:16",
+        "2:1",
+        "1:2",
+        "3:1",
+        "1:3",
+        "21:9",
+        "9:21",
+        "5:4",
+        "4:5"
+      ],
+      "ratio_resolution_exclusions": [
+        "5:4",
+        "4:5",
+        "3:1",
+        "1:3",
+        "9:21"
+      ],
+      "control_fields": [
+        "aspect_ratio",
+        "resolution"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,
@@ -63,9 +109,17 @@
       "display_name": "GPT Image 2 (Image-to-Image)",
       "family": "gpt-image-2",
       "canonical_model_id": "gpt-image-2-image-to-image",
-      "aliases": ["gpt image 2", "gpt-img2", "gpt-image 2.0"],
+      "aliases": [
+        "gpt image 2",
+        "gpt-img2",
+        "gpt-image 2.0"
+      ],
       "modality": "image",
-      "tasks": ["image-to-image", "edit", "reference-composition"],
+      "tasks": [
+        "image-to-image",
+        "edit",
+        "reference-composition"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -80,11 +134,47 @@
       "house_prompt_max_chars": 25000,
       "reference_images_max": 16,
       "reference_image_max_mb": 30,
-      "reference_image_formats": ["JPEG", "PNG", "WEBP", "JPG"],
-      "resolutions": ["1K", "2K", "4K"],
-      "aspect_ratios": ["auto", "1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "2:1", "1:2", "3:1", "1:3", "21:9", "9:21", "5:4", "4:5"],
-      "ratio_resolution_exclusions": ["5:4", "4:5", "3:1", "1:3", "9:21"],
-      "control_fields": ["input_urls", "aspect_ratio", "resolution"],
+      "reference_image_formats": [
+        "JPEG",
+        "PNG",
+        "WEBP",
+        "JPG"
+      ],
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ],
+      "aspect_ratios": [
+        "auto",
+        "1:1",
+        "3:2",
+        "2:3",
+        "4:3",
+        "3:4",
+        "16:9",
+        "9:16",
+        "2:1",
+        "1:2",
+        "3:1",
+        "1:3",
+        "21:9",
+        "9:21",
+        "5:4",
+        "4:5"
+      ],
+      "ratio_resolution_exclusions": [
+        "5:4",
+        "4:5",
+        "3:1",
+        "1:3",
+        "9:21"
+      ],
+      "control_fields": [
+        "input_urls",
+        "aspect_ratio",
+        "resolution"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,
@@ -104,9 +194,17 @@
       "display_name": "GPT Image 2.5 (Text-to-Image)",
       "family": "gpt-image-2-5-sunburst",
       "canonical_model_id": "gpt-image-2-5-sunburst-text-to-image",
-      "aliases": ["gpt image 2.5", "gpt-img2.5", "gpt-image 2.5", "gpt image 2.5 sunburst", "sunburst"],
+      "aliases": [
+        "gpt image 2.5",
+        "gpt-img2.5",
+        "gpt-image 2.5",
+        "gpt image 2.5 sunburst",
+        "sunburst"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image"],
+      "tasks": [
+        "text-to-image"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -121,10 +219,36 @@
       "reference_images_max": null,
       "reference_image_max_mb": null,
       "reference_image_formats": null,
-      "resolutions": ["1K", "2K", "4K"],
-      "aspect_ratios": ["auto", "1:1", "3:2", "2:3", "16:9", "9:16", "4:3", "3:4", "21:9", "27:16", "16:27", "9:8", "8:9"],
-      "ratio_resolution_exclusions": ["27:16", "16:27", "9:8", "8:9"],
-      "control_fields": ["aspect_ratio", "resolution"],
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ],
+      "aspect_ratios": [
+        "auto",
+        "1:1",
+        "3:2",
+        "2:3",
+        "16:9",
+        "9:16",
+        "4:3",
+        "3:4",
+        "21:9",
+        "27:16",
+        "16:27",
+        "9:8",
+        "8:9"
+      ],
+      "ratio_resolution_exclusions": [
+        "27:16",
+        "16:27",
+        "9:8",
+        "8:9"
+      ],
+      "control_fields": [
+        "aspect_ratio",
+        "resolution"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,
@@ -144,9 +268,17 @@
       "display_name": "GPT Image 2.6 (Text-to-Image)",
       "family": "gpt-image-2-6/sunburst",
       "canonical_model_id": "gpt-image-2-6/sunburst-text-to-image",
-      "aliases": ["gpt image 2.6", "gpt-img2.6", "gpt-image 2.6", "gpt image 2.6 sunburst", "sunburst"],
+      "aliases": [
+        "gpt image 2.6",
+        "gpt-img2.6",
+        "gpt-image 2.6",
+        "gpt image 2.6 sunburst",
+        "sunburst"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image"],
+      "tasks": [
+        "text-to-image"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -162,12 +294,36 @@
       "reference_images_max": null,
       "reference_image_max_mb": null,
       "reference_image_formats": null,
-      "resolutions": ["1K", "2K", "4K"],
-      "aspect_ratios": ["auto", "1:1", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "16:9", "9:16", "2:1", "1:2", "21:9", "9:21", "3:1", "1:3"],
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ],
+      "aspect_ratios": [
+        "auto",
+        "1:1",
+        "3:2",
+        "2:3",
+        "4:3",
+        "3:4",
+        "5:4",
+        "4:5",
+        "16:9",
+        "9:16",
+        "2:1",
+        "1:2",
+        "21:9",
+        "9:21",
+        "3:1",
+        "1:3"
+      ],
       "ratio_resolution_exclusions": [],
-      "control_fields": ["aspect_ratio", "resolution", "quality"],
+      "control_fields": [
+        "aspect_ratio",
+        "resolution",
+        "quality"
+      ],
       "output_formats": null,
-      "pricing": { "unit": "per-1m-tokens", "usd_by_token_type": { "text_in": 4.50, "image_in": 7.20, "image_out": 27.00 }, "usd_per_image": null, "source_url": "https://kie.ai/gpt-image-2-6" },
       "sync": false,
       "active": true,
       "status": "default",
@@ -176,20 +332,40 @@
       "source_url": "https://docs.kie.ai/market/gpt/gpt-image-2-6-sunburst-text-to-image.md",
       "known_inconsistencies": [
         "RESOLVED 2026-12-23 (KIE-066): the vendor prompt limit for 2.6 Sunburst is 32,000 characters (vendor_hard_cap_chars; https://docs.kie.ai/market/gpt/gpt-image-2-6-sunburst-text-to-image.md, input.prompt maxLength 32000). It replaces the 20,000 carried forward from GPT Image 2.5 Sunburst. owner_prompt_cap_chars stays 20,000: that is the owner ruling of 2026-11-08, a separate field, and it still governs what Skills 66, 71 and 74 send until the owner changes it.",
-"Aspect ratio enum is the vendor live schema (verified 2026-11-09 against 74-kie-live-adapter/references/kie-model-registry.json -> gpt-image-2-6/sunburst-text-to-image input_fields.aspect_ratio.enum, 16 members: auto, 1:1, 3:2, 2:3, 4:3, 3:4, 5:4, 4:5, 16:9, 9:16, 2:1, 1:2, 21:9, 9:21, 3:1, 1:3). No per-ratio resolution exclusions are published for 2.6; the retired GPT Image 2 'auto -> 1K only' and '1:1 cannot convert to 4K' rules do NOT apply here.",
-"SUPERSEDED 2026-11-09: the 2026-09-09 Ruling 6 dual-route ratio split was written against the 2.5 enum and is INVALID for 2.6. The vendor 2.6 enum serves 3:1, 1:3, 9:21, 5:4, 4:5, 2:1 and 1:2 literally; no substitution and no legacy dispatch applies.",
+        "Aspect ratio enum is the vendor live schema (verified 2026-11-09 against 74-kie-live-adapter/references/kie-model-registry.json -> gpt-image-2-6/sunburst-text-to-image input_fields.aspect_ratio.enum, 16 members: auto, 1:1, 3:2, 2:3, 4:3, 3:4, 5:4, 4:5, 16:9, 9:16, 2:1, 1:2, 21:9, 9:21, 3:1, 1:3). No per-ratio resolution exclusions are published for 2.6; the retired GPT Image 2 'auto -> 1K only' and '1:1 cannot convert to 4K' rules do NOT apply here.",
+        "SUPERSEDED 2026-11-09: the 2026-09-09 Ruling 6 dual-route ratio split was written against the 2.5 enum and is INVALID for 2.6. The vendor 2.6 enum serves 3:1, 1:3, 9:21, 5:4, 4:5, 2:1 and 1:2 literally; no substitution and no legacy dispatch applies.",
         "Price (https://kie.ai/gpt-image-2-6, read 2026-12-23): billed by tokens, not per picture. The cost of one picture is UNDETERMINED (usd_per_image null) until one real job shows its creditsConsumed."
       ],
-      "notes": "Operator default general KIE image route (operator ruling 2026-09-09; supersedes GPT Image 2 as the preferred default). High-fidelity general generation, editing, product/brand images, detailed long-form creative instructions. House band at the owner cap: hard floor 16,000 (80 percent), target 19,000 (95 percent), ceiling 20,000; below 16,000 is a hard failure and 16,000-18,999 warns and expands (shared-utils/prompt_policy.py). Quality setting: low, medium, high, xhigh, max, auto."
+      "notes": "Operator default general KIE image route (operator ruling 2026-09-09; supersedes GPT Image 2 as the preferred default). High-fidelity general generation, editing, product/brand images, detailed long-form creative instructions. House band at the owner cap: hard floor 16,000 (80 percent), target 19,000 (95 percent), ceiling 20,000; below 16,000 is a hard failure and 16,000-18,999 warns and expands (shared-utils/prompt_policy.py). Quality setting: low, medium, high, xhigh, max, auto.",
+      "pricing": {
+        "unit": "per-1m-tokens",
+        "usd_by_token_type": {
+          "text_in": 4.5,
+          "image_in": 7.2,
+          "image_out": 27.0
+        },
+        "usd_per_image": null,
+        "source_url": "https://kie.ai/gpt-image-2-6"
+      }
     },
     {
       "provider": "kie",
       "display_name": "GPT Image 2.5 (Image-to-Image)",
       "family": "gpt-image-2-5-sunburst",
       "canonical_model_id": "gpt-image-2-5-sunburst-image-to-image",
-      "aliases": ["gpt image 2.5", "gpt-img2.5", "gpt-image 2.5", "gpt image 2.5 sunburst", "sunburst"],
+      "aliases": [
+        "gpt image 2.5",
+        "gpt-img2.5",
+        "gpt-image 2.5",
+        "gpt image 2.5 sunburst",
+        "sunburst"
+      ],
       "modality": "image",
-      "tasks": ["image-to-image", "edit", "reference-composition"],
+      "tasks": [
+        "image-to-image",
+        "edit",
+        "reference-composition"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -203,11 +379,43 @@
       "house_prompt_max_chars": 20000,
       "reference_images_max": 16,
       "reference_image_max_mb": 30,
-      "reference_image_formats": ["JPEG", "PNG", "WEBP", "JPG"],
-      "resolutions": ["1K", "2K", "4K"],
-      "aspect_ratios": ["auto", "1:1", "3:2", "2:3", "16:9", "9:16", "4:3", "3:4", "21:9", "27:16", "16:27", "9:8", "8:9"],
-      "ratio_resolution_exclusions": ["27:16", "16:27", "9:8", "8:9"],
-      "control_fields": ["input_urls", "aspect_ratio", "resolution"],
+      "reference_image_formats": [
+        "JPEG",
+        "PNG",
+        "WEBP",
+        "JPG"
+      ],
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ],
+      "aspect_ratios": [
+        "auto",
+        "1:1",
+        "3:2",
+        "2:3",
+        "16:9",
+        "9:16",
+        "4:3",
+        "3:4",
+        "21:9",
+        "27:16",
+        "16:27",
+        "9:8",
+        "8:9"
+      ],
+      "ratio_resolution_exclusions": [
+        "27:16",
+        "16:27",
+        "9:8",
+        "8:9"
+      ],
+      "control_fields": [
+        "input_urls",
+        "aspect_ratio",
+        "resolution"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,
@@ -228,9 +436,19 @@
       "display_name": "GPT Image 2.6 (Image-to-Image)",
       "family": "gpt-image-2-6/sunburst",
       "canonical_model_id": "gpt-image-2-6/sunburst-image-to-image",
-      "aliases": ["gpt image 2.6", "gpt-img2.6", "gpt-image 2.6", "gpt image 2.6 sunburst", "sunburst"],
+      "aliases": [
+        "gpt image 2.6",
+        "gpt-img2.6",
+        "gpt-image 2.6",
+        "gpt image 2.6 sunburst",
+        "sunburst"
+      ],
       "modality": "image",
-      "tasks": ["image-to-image", "edit", "reference-composition"],
+      "tasks": [
+        "image-to-image",
+        "edit",
+        "reference-composition"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -245,13 +463,43 @@
       "house_prompt_max_chars": 20000,
       "reference_images_max": 16,
       "reference_image_max_mb": 30,
-      "reference_image_formats": ["JPEG", "PNG", "WEBP", "JPG"],
-      "resolutions": ["1K", "2K", "4K"],
-      "aspect_ratios": ["auto", "1:1", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "16:9", "9:16", "2:1", "1:2", "21:9", "9:21", "3:1", "1:3"],
+      "reference_image_formats": [
+        "JPEG",
+        "PNG",
+        "WEBP",
+        "JPG"
+      ],
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ],
+      "aspect_ratios": [
+        "auto",
+        "1:1",
+        "3:2",
+        "2:3",
+        "4:3",
+        "3:4",
+        "5:4",
+        "4:5",
+        "16:9",
+        "9:16",
+        "2:1",
+        "1:2",
+        "21:9",
+        "9:21",
+        "3:1",
+        "1:3"
+      ],
       "ratio_resolution_exclusions": [],
-      "control_fields": ["input_urls", "aspect_ratio", "resolution", "quality"],
+      "control_fields": [
+        "input_urls",
+        "aspect_ratio",
+        "resolution",
+        "quality"
+      ],
       "output_formats": null,
-      "pricing": { "unit": "per-1m-tokens", "usd_by_token_type": { "text_in": 4.50, "image_in": 7.20, "image_out": 27.00 }, "usd_per_image": null, "source_url": "https://kie.ai/gpt-image-2-6" },
       "sync": false,
       "active": true,
       "status": "default",
@@ -261,20 +509,35 @@
       "known_inconsistencies": [
         "RESOLVED 2026-12-23 (KIE-066): the vendor prompt limit for 2.6 Sunburst is 32,000 characters (vendor_hard_cap_chars; https://docs.kie.ai/market/gpt/gpt-image-2-6-sunburst-image-to-image.md, input.prompt maxLength 32000). It replaces the 20,000 carried forward from GPT Image 2.5 Sunburst. owner_prompt_cap_chars stays 20,000: that is the owner ruling of 2026-11-08, a separate field, and it still governs what Skills 66, 71 and 74 send until the owner changes it.",
         "References: up to 16 input_urls (https://docs.kie.ai/market/gpt/gpt-image-2-6-sunburst-image-to-image.md). The 30MB per file and the format list are on the model page (https://kie.ai/gpt-image-2-6, verbatim: \"Supported formats: JPEG, PNG, WEBP, JPG Maximum file size: 30MB; Maximum files: 16\").",
-"Aspect ratio enum is the vendor live schema (verified 2026-11-09 against 74-kie-live-adapter/references/kie-model-registry.json -> gpt-image-2-6/sunburst-image-to-image input_fields.aspect_ratio.enum, 16 members: auto, 1:1, 3:2, 2:3, 4:3, 3:4, 5:4, 4:5, 16:9, 9:16, 2:1, 1:2, 21:9, 9:21, 3:1, 1:3). No per-ratio resolution exclusions are published for 2.6; the retired GPT Image 2 'auto -> 1K only' and '1:1 cannot convert to 4K' rules do NOT apply here.",
-"SUPERSEDED 2026-11-09: the 2026-09-09 Ruling 6 dual-route ratio split was written against the 2.5 enum and is INVALID for 2.6. The vendor 2.6 enum serves 3:1, 1:3, 9:21, 5:4, 4:5, 2:1 and 1:2 literally; no substitution and no legacy dispatch applies.",
+        "Aspect ratio enum is the vendor live schema (verified 2026-11-09 against 74-kie-live-adapter/references/kie-model-registry.json -> gpt-image-2-6/sunburst-image-to-image input_fields.aspect_ratio.enum, 16 members: auto, 1:1, 3:2, 2:3, 4:3, 3:4, 5:4, 4:5, 16:9, 9:16, 2:1, 1:2, 21:9, 9:21, 3:1, 1:3). No per-ratio resolution exclusions are published for 2.6; the retired GPT Image 2 'auto -> 1K only' and '1:1 cannot convert to 4K' rules do NOT apply here.",
+        "SUPERSEDED 2026-11-09: the 2026-09-09 Ruling 6 dual-route ratio split was written against the 2.5 enum and is INVALID for 2.6. The vendor 2.6 enum serves 3:1, 1:3, 9:21, 5:4, 4:5, 2:1 and 1:2 literally; no substitution and no legacy dispatch applies.",
         "Price (https://kie.ai/gpt-image-2-6, read 2026-12-23): billed by tokens, not per picture. The cost of one picture is UNDETERMINED (usd_per_image null) until one real job shows its creditsConsumed."
       ],
-      "notes": "Operator default general KIE image route (operator ruling 2026-09-09; supersedes GPT Image 2 as the preferred default). Logo/brand requests MUST use this route (reference the logo image, never text-to-image). up to 16 refs @ 30MB each. Live probe 2026-09-10: input_urls and image_input both accepted (tasks 975252ea + 8fcde518, success); input_urls preferred per vendor page. Quality setting: low, medium, high, xhigh, max, auto."
+      "notes": "Operator default general KIE image route (operator ruling 2026-09-09; supersedes GPT Image 2 as the preferred default). Logo/brand requests MUST use this route (reference the logo image, never text-to-image). up to 16 refs @ 30MB each. Live probe 2026-09-10: input_urls and image_input both accepted (tasks 975252ea + 8fcde518, success); input_urls preferred per vendor page. Quality setting: low, medium, high, xhigh, max, auto.",
+      "pricing": {
+        "unit": "per-1m-tokens",
+        "usd_by_token_type": {
+          "text_in": 4.5,
+          "image_in": 7.2,
+          "image_out": 27.0
+        },
+        "usd_per_image": null,
+        "source_url": "https://kie.ai/gpt-image-2-6"
+      }
     },
     {
       "provider": "kie",
       "display_name": "GPT Image 2.6 Flare (Text-to-Image)",
       "family": "gpt-image-2-6/flare",
       "canonical_model_id": "gpt-image-2-6/flare-text-to-image",
-      "aliases": ["gpt image 2.6 flare", "flare"],
+      "aliases": [
+        "gpt image 2.6 flare",
+        "flare"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image"],
+      "tasks": [
+        "text-to-image"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -290,12 +553,52 @@
       "reference_images_max": null,
       "reference_image_max_mb": null,
       "reference_image_formats": null,
-      "resolutions": ["1K", "2K", "4K"],
-      "aspect_ratios": ["auto", "1:1", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "16:9", "9:16", "2:1", "1:2", "21:9", "9:21", "3:1", "1:3"],
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ],
+      "aspect_ratios": [
+        "auto",
+        "1:1",
+        "3:2",
+        "2:3",
+        "4:3",
+        "3:4",
+        "5:4",
+        "4:5",
+        "16:9",
+        "9:16",
+        "2:1",
+        "1:2",
+        "21:9",
+        "9:21",
+        "3:1",
+        "1:3"
+      ],
       "ratio_resolution_exclusions": [],
-      "control_fields": ["aspect_ratio", "resolution", "quality"],
-      "output_formats": ["png", "jpeg", "webp", "gif", "svg"],
-      "pricing": { "unit": "per-1m-tokens", "usd_by_token_type": { "text_in": 4.50, "image_in": 7.20, "image_out": 27.00 }, "usd_per_image": null, "source_url": "https://kie.ai/gpt-image-2-6" },
+      "control_fields": [
+        "aspect_ratio",
+        "resolution",
+        "quality"
+      ],
+      "output_formats": [
+        "png",
+        "jpeg",
+        "webp",
+        "gif",
+        "svg"
+      ],
+      "pricing": {
+        "unit": "per-1m-tokens",
+        "usd_by_token_type": {
+          "text_in": 4.5,
+          "image_in": 7.2,
+          "image_out": 27.0
+        },
+        "usd_per_image": null,
+        "source_url": "https://kie.ai/gpt-image-2-6"
+      },
       "sync": false,
       "active": true,
       "status": "default",
@@ -313,9 +616,16 @@
       "display_name": "GPT Image 2.6 Flare (Image-to-Image)",
       "family": "gpt-image-2-6/flare",
       "canonical_model_id": "gpt-image-2-6/flare-image-to-image",
-      "aliases": ["gpt image 2.6 flare", "flare"],
+      "aliases": [
+        "gpt image 2.6 flare",
+        "flare"
+      ],
       "modality": "image",
-      "tasks": ["image-to-image", "edit", "reference-composition"],
+      "tasks": [
+        "image-to-image",
+        "edit",
+        "reference-composition"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -330,13 +640,59 @@
       "house_prompt_max_chars": 20000,
       "reference_images_max": 16,
       "reference_image_max_mb": 30,
-      "reference_image_formats": ["JPEG", "PNG", "WEBP", "JPG"],
-      "resolutions": ["1K", "2K", "4K"],
-      "aspect_ratios": ["auto", "1:1", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "16:9", "9:16", "2:1", "1:2", "21:9", "9:21", "3:1", "1:3"],
+      "reference_image_formats": [
+        "JPEG",
+        "PNG",
+        "WEBP",
+        "JPG"
+      ],
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ],
+      "aspect_ratios": [
+        "auto",
+        "1:1",
+        "3:2",
+        "2:3",
+        "4:3",
+        "3:4",
+        "5:4",
+        "4:5",
+        "16:9",
+        "9:16",
+        "2:1",
+        "1:2",
+        "21:9",
+        "9:21",
+        "3:1",
+        "1:3"
+      ],
       "ratio_resolution_exclusions": [],
-      "control_fields": ["input_urls", "aspect_ratio", "resolution", "quality"],
-      "output_formats": ["png", "jpeg", "webp", "gif", "svg"],
-      "pricing": { "unit": "per-1m-tokens", "usd_by_token_type": { "text_in": 4.50, "image_in": 7.20, "image_out": 27.00 }, "usd_per_image": null, "source_url": "https://kie.ai/gpt-image-2-6" },
+      "control_fields": [
+        "input_urls",
+        "aspect_ratio",
+        "resolution",
+        "quality"
+      ],
+      "output_formats": [
+        "png",
+        "jpeg",
+        "webp",
+        "gif",
+        "svg"
+      ],
+      "pricing": {
+        "unit": "per-1m-tokens",
+        "usd_by_token_type": {
+          "text_in": 4.5,
+          "image_in": 7.2,
+          "image_out": 27.0
+        },
+        "usd_per_image": null,
+        "source_url": "https://kie.ai/gpt-image-2-6"
+      },
       "sync": false,
       "active": true,
       "status": "default",
@@ -355,9 +711,13 @@
       "display_name": "GPT Image 2.6 Economy (Text-to-Image)",
       "family": "gpt-image-2-6/economy",
       "canonical_model_id": "gpt-image-2-6/economy-text-to-image",
-      "aliases": ["gpt image 2.6 economy"],
+      "aliases": [
+        "gpt image 2.6 economy"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image"],
+      "tasks": [
+        "text-to-image"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -373,12 +733,34 @@
       "reference_images_max": null,
       "reference_image_max_mb": null,
       "reference_image_formats": null,
-      "resolutions": ["1K"],
-      "aspect_ratios": ["auto", "1:1", "16:9", "9:16", "3:2", "2:3", "21:9", "4:3"],
+      "resolutions": [
+        "1K"
+      ],
+      "aspect_ratios": [
+        "auto",
+        "1:1",
+        "16:9",
+        "9:16",
+        "3:2",
+        "2:3",
+        "21:9",
+        "4:3"
+      ],
       "ratio_resolution_exclusions": [],
-      "control_fields": ["aspect_ratio"],
-      "output_formats": ["png", "gif"],
-      "pricing": { "unit": "per-image", "usd_by_resolution": { "1K": 0.025 }, "source_url": "https://kie.ai/gpt-image-2-6" },
+      "control_fields": [
+        "aspect_ratio"
+      ],
+      "output_formats": [
+        "png",
+        "gif"
+      ],
+      "pricing": {
+        "unit": "per-image",
+        "usd_by_resolution": {
+          "1K": 0.025
+        },
+        "source_url": "https://kie.ai/gpt-image-2-6"
+      },
       "sync": false,
       "active": true,
       "status": "default",
@@ -396,9 +778,15 @@
       "display_name": "GPT Image 2.6 Economy (Image-to-Image)",
       "family": "gpt-image-2-6/economy",
       "canonical_model_id": "gpt-image-2-6/economy-image-to-image",
-      "aliases": ["gpt image 2.6 economy"],
+      "aliases": [
+        "gpt image 2.6 economy"
+      ],
       "modality": "image",
-      "tasks": ["image-to-image", "edit", "reference-composition"],
+      "tasks": [
+        "image-to-image",
+        "edit",
+        "reference-composition"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -413,13 +801,40 @@
       "house_prompt_max_chars": 20000,
       "reference_images_max": 16,
       "reference_image_max_mb": 30,
-      "reference_image_formats": ["JPEG", "PNG", "WEBP", "JPG"],
-      "resolutions": ["1K"],
-      "aspect_ratios": ["auto", "1:1", "16:9", "9:16", "3:2", "2:3", "21:9", "4:3"],
+      "reference_image_formats": [
+        "JPEG",
+        "PNG",
+        "WEBP",
+        "JPG"
+      ],
+      "resolutions": [
+        "1K"
+      ],
+      "aspect_ratios": [
+        "auto",
+        "1:1",
+        "16:9",
+        "9:16",
+        "3:2",
+        "2:3",
+        "21:9",
+        "4:3"
+      ],
       "ratio_resolution_exclusions": [],
-      "control_fields": ["input_urls", "aspect_ratio"],
-      "output_formats": ["png"],
-      "pricing": { "unit": "per-image", "usd_by_resolution": { "1K": 0.025 }, "source_url": "https://kie.ai/gpt-image-2-6" },
+      "control_fields": [
+        "input_urls",
+        "aspect_ratio"
+      ],
+      "output_formats": [
+        "png"
+      ],
+      "pricing": {
+        "unit": "per-image",
+        "usd_by_resolution": {
+          "1K": 0.025
+        },
+        "source_url": "https://kie.ai/gpt-image-2-6"
+      },
       "sync": false,
       "active": true,
       "status": "default",
@@ -438,9 +853,17 @@
       "display_name": "Qwen Image 3.0",
       "family": "qwen-image-3.0",
       "canonical_model_id": "qwen3/text-to-image",
-      "aliases": ["quinn", "quinn image 3.0", "qwen image 3.0"],
+      "aliases": [
+        "quinn",
+        "quinn image 3.0",
+        "qwen image 3.0"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image", "structured-layout", "multilingual"],
+      "tasks": [
+        "text-to-image",
+        "structured-layout",
+        "multilingual"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -455,16 +878,40 @@
       "reference_images_max": null,
       "reference_image_max_mb": null,
       "reference_image_formats": null,
-      "resolutions": ["1K", "2K"],
-      "aspect_ratios": ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9"],
-      "control_fields": ["prompt_extend", "negative_prompt", "seed", "nsfw_checker", "image_size", "output_format", "resolution"],
-      "output_formats": ["png", "jpeg"],
+      "resolutions": [
+        "1K",
+        "2K"
+      ],
+      "aspect_ratios": [
+        "1:1",
+        "3:2",
+        "2:3",
+        "4:3",
+        "3:4",
+        "16:9",
+        "9:16",
+        "21:9"
+      ],
+      "control_fields": [
+        "prompt_extend",
+        "negative_prompt",
+        "seed",
+        "nsfw_checker",
+        "image_size",
+        "output_format",
+        "resolution"
+      ],
+      "output_formats": [
+        "png",
+        "jpeg"
+      ],
       "sync": false,
       "active": true,
       "last_verified_at": "2026-08-26",
       "source_url": "https://docs.kie.ai/market/qwen3/text-to-image",
       "known_inconsistencies": [
-        "Marketing page https://kie.ai/qwen-image-3 (2026-08-26, verbatim): \"Qwen Image 3.0 API supports up to 4.5K token inputs\", TOKENS. Docs schema says prompt maxLength 5000 CHARS. Unreconciled; likely same limit described differently. Per spec rule D: token cap, NOT a char cap, do not convert; token-aware validation only. Docs char figure (5000 maxLength) is the only documented numeric and is NOT stored as a cap per rule D.",
+        "Marketing page https://kie.ai/qwen-image-3 (2026-08-26, verbatim): \"Qwen Image 3.0 API supports up to 4.5K token inputs\", TOKENS. Docs schema says prompt maxLength 5000 CHARS. Per spec rule D: token cap, NOT a char cap, do not convert; token-aware validation only.",
+        "Prompt limit SETTLED 2026-12-23: the docs schema says maxLength 5000 characters and kie.ai/qwen-image-3 says verbatim \"up to 5,000 characters per request\"; no page read gives 19,000. The 4.5K-token figure is the Qwen team's own model figure. Skill 74 enforces the 5,000. The character cap fields here stay null (rule D: this family is recorded in tokens here).",
         "nsfw_checker default: docs pages say default false; playground says \"Defaults to true in the Playground\". Playground default vs API default differ; UNDETERMINED.",
         "image_size enum here is named image_size (not aspect_ratio), 8 values, no auto, default 16:9."
       ],
@@ -474,10 +921,18 @@
       "provider": "kie",
       "display_name": "Qwen Image 3.0 Pro",
       "family": "qwen-image-3.0",
-      "canonical_model_id": "qwen3-pro/text-to-image",
-      "aliases": ["quinn", "quinn image 3.0", "qwen image 3.0 pro"],
+      "canonical_model_id": "qwen3/pro-text-to-image",
+      "aliases": [
+        "quinn",
+        "quinn image 3.0",
+        "qwen image 3.0 pro"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image", "structured-layout", "multilingual"],
+      "tasks": [
+        "text-to-image",
+        "structured-layout",
+        "multilingual"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -492,18 +947,40 @@
       "reference_images_max": null,
       "reference_image_max_mb": null,
       "reference_image_formats": null,
-      "resolutions": ["1K", "2K"],
-      "aspect_ratios": ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9"],
-      "control_fields": ["prompt_extend", "negative_prompt", "seed", "nsfw_checker", "image_size", "output_format", "resolution"],
-      "output_formats": ["png", "jpeg"],
+      "resolutions": [
+        "1K",
+        "2K"
+      ],
+      "aspect_ratios": [
+        "1:1",
+        "3:2",
+        "2:3",
+        "4:3",
+        "3:4",
+        "16:9",
+        "9:16",
+        "21:9"
+      ],
+      "control_fields": [
+        "prompt_extend",
+        "negative_prompt",
+        "seed",
+        "nsfw_checker",
+        "image_size",
+        "output_format",
+        "resolution"
+      ],
+      "output_formats": [
+        "png",
+        "jpeg"
+      ],
       "sync": false,
       "active": true,
       "last_verified_at": "2026-08-26",
       "source_url": "https://docs.kie.ai/market/qwen3-pro/text-to-image",
       "known_inconsistencies": [
-        "Model ID split: docs route qwen3-pro/text-to-image consistently returns model enum \"qwen3-pro/text-to-image\", but ONE docs extraction variant showed \"qwen3/pro-text-to-image\". Store qwen3-pro/text-to-image (consistent route). LIVE_PROBE_REQUIRED to confirm the enum string over the wire.",
-        "Marketing page names it \"Qwen-Image-3.0-Pro\" but never shows an API model field value.",
-        "Same 4.5K tokens marketing vs 5000 chars docs conflict as base Qwen; token-based per rule D."
+        "Model id SETTLED 2026-12-23: the API model value is \"qwen3/pro-text-to-image\". The docs page's model enum, the kie.ai/qwen-image-3 parameter table and the Skill 74 live catalog snapshot of 2026-10-06 all say so; \"qwen3-pro/text-to-image\" is only the address of the docs page.",
+        "Prompt limit SETTLED 2026-12-23: the docs schema says maxLength 5000 characters and kie.ai/qwen-image-3 says verbatim \"up to 5,000 characters per request\"; no page read gives 19,000. The 4.5K-token figure is the Qwen team's own model figure. Skill 74 enforces the 5,000. The character cap fields here stay null (rule D: this family is recorded in tokens here)."
       ],
       "notes": "Pro variant, premium Qwen route when structured/multilingual composition matters and the pin is explicit."
     },
@@ -512,9 +989,16 @@
       "display_name": "Qwen Image 3.0 (Image-to-Image)",
       "family": "qwen-image-3.0",
       "canonical_model_id": "qwen3/image-to-image",
-      "aliases": ["quinn", "quinn image 3.0"],
+      "aliases": [
+        "quinn",
+        "quinn image 3.0"
+      ],
       "modality": "image",
-      "tasks": ["image-to-image", "edit", "multi-reference"],
+      "tasks": [
+        "image-to-image",
+        "edit",
+        "multi-reference"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -528,18 +1012,49 @@
       "house_prompt_max_chars": null,
       "reference_images_max": 3,
       "reference_image_max_mb": 10,
-      "reference_image_formats": ["image/jpeg", "image/png", "image/webp", "image/bmp", "image/gif", "image/tiff"],
-      "resolutions": ["1K", "2K"],
-      "aspect_ratios": ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9"],
-      "control_fields": ["image_urls", "prompt_extend", "negative_prompt", "seed", "nsfw_checker", "image_size", "output_format", "resolution"],
-      "output_formats": ["png", "jpeg"],
+      "reference_image_formats": [
+        "image/jpeg",
+        "image/png",
+        "image/webp",
+        "image/bmp",
+        "image/gif",
+        "image/tiff"
+      ],
+      "resolutions": [
+        "1K",
+        "2K"
+      ],
+      "aspect_ratios": [
+        "1:1",
+        "3:2",
+        "2:3",
+        "4:3",
+        "3:4",
+        "16:9",
+        "9:16",
+        "21:9"
+      ],
+      "control_fields": [
+        "image_urls",
+        "prompt_extend",
+        "negative_prompt",
+        "seed",
+        "nsfw_checker",
+        "image_size",
+        "output_format",
+        "resolution"
+      ],
+      "output_formats": [
+        "png",
+        "jpeg"
+      ],
       "sync": false,
       "active": true,
       "last_verified_at": "2026-08-26",
       "source_url": "https://docs.kie.ai/market/qwen3/image-to-image",
       "known_inconsistencies": [
         "image_urls: minItems 1, maxItems 3 (docs). \"Maximum file size: 10 MB per image\" (docs verbatim).",
-        "Same 4.5K tokens vs 5000 chars conflict; token-based per rule D."
+        "Prompt limit SETTLED 2026-12-23: the docs schema says maxLength 5000 characters and kie.ai/qwen-image-3 says verbatim \"up to 5,000 characters per request\"; no page read gives 19,000. The 4.5K-token figure is the Qwen team's own model figure. Skill 74 enforces the 5,000. The character cap fields here stay null (rule D: this family is recorded in tokens here)."
       ],
       "notes": "Up to 3 reference images @ 10MB each, formats JPEG/PNG/WEBP/BMP/GIF/TIFF."
     },
@@ -547,10 +1062,18 @@
       "provider": "kie",
       "display_name": "Qwen Image 3.0 Pro (Image-to-Image)",
       "family": "qwen-image-3.0",
-      "canonical_model_id": "qwen3-pro/image-to-image",
-      "aliases": ["quinn", "quinn image 3.0", "qwen image 3.0 pro"],
+      "canonical_model_id": "qwen3/pro-image-to-image",
+      "aliases": [
+        "quinn",
+        "quinn image 3.0",
+        "qwen image 3.0 pro"
+      ],
       "modality": "image",
-      "tasks": ["image-to-image", "edit", "multi-reference"],
+      "tasks": [
+        "image-to-image",
+        "edit",
+        "multi-reference"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -564,17 +1087,49 @@
       "house_prompt_max_chars": null,
       "reference_images_max": 3,
       "reference_image_max_mb": 10,
-      "reference_image_formats": ["image/jpeg", "image/png", "image/webp", "image/bmp", "image/gif", "image/tiff"],
-      "resolutions": ["1K", "2K"],
-      "aspect_ratios": ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9"],
-      "control_fields": ["image_urls", "prompt_extend", "negative_prompt", "seed", "nsfw_checker", "image_size", "output_format", "resolution"],
-      "output_formats": ["png", "jpeg"],
+      "reference_image_formats": [
+        "image/jpeg",
+        "image/png",
+        "image/webp",
+        "image/bmp",
+        "image/gif",
+        "image/tiff"
+      ],
+      "resolutions": [
+        "1K",
+        "2K"
+      ],
+      "aspect_ratios": [
+        "1:1",
+        "3:2",
+        "2:3",
+        "4:3",
+        "3:4",
+        "16:9",
+        "9:16",
+        "21:9"
+      ],
+      "control_fields": [
+        "image_urls",
+        "prompt_extend",
+        "negative_prompt",
+        "seed",
+        "nsfw_checker",
+        "image_size",
+        "output_format",
+        "resolution"
+      ],
+      "output_formats": [
+        "png",
+        "jpeg"
+      ],
       "sync": false,
       "active": true,
       "last_verified_at": "2026-08-26",
       "source_url": "https://docs.kie.ai/market/qwen3-pro/image-to-image",
       "known_inconsistencies": [
-        "Same Pro model-ID split as the Pro T2I entry (qwen3-pro/ vs qwen3/pro-); LIVE_PROBE_REQUIRED."
+        "Model id SETTLED 2026-12-23: the API model value is \"qwen3/pro-image-to-image\". The docs page's model enum, the kie.ai/qwen-image-3 parameter table and the Skill 74 live catalog snapshot of 2026-10-06 all say so; \"qwen3-pro/image-to-image\" is only the address of the docs page.",
+        "Prompt limit SETTLED 2026-12-23: the docs schema says maxLength 5000 characters and kie.ai/qwen-image-3 says verbatim \"up to 5,000 characters per request\"; no page read gives 19,000. The 4.5K-token figure is the Qwen team's own model figure. Skill 74 enforces the 5,000. The character cap fields here stay null (rule D: this family is recorded in tokens here)."
       ],
       "notes": "Pro I2I variant."
     },
@@ -583,9 +1138,15 @@
       "display_name": "Seedream 5.0 Pro (Text-to-Image)",
       "family": "seedream-5.0-pro",
       "canonical_model_id": "seedream/5-pro-text-to-image",
-      "aliases": ["seedream 5 pro", "c dream", "seed dream"],
+      "aliases": [
+        "seedream 5 pro",
+        "c dream",
+        "seed dream"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image"],
+      "tasks": [
+        "text-to-image"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -600,11 +1161,35 @@
       "reference_images_max": null,
       "reference_image_max_mb": null,
       "reference_image_formats": null,
-      "quality_tiers": { "Basic": "1K", "High": "2K" },
-      "resolutions": ["1K", "2K"],
-      "aspect_ratios": ["1:1", "4:3", "3:4", "16:9", "9:16", "2:3", "3:2", "21:9"],
-      "control_fields": ["prompt", "aspect_ratio", "quality", "output_format", "nsfw_checker"],
-      "output_formats": ["png", "jpeg"],
+      "quality_tiers": {
+        "Basic": "1K",
+        "High": "2K"
+      },
+      "resolutions": [
+        "1K",
+        "2K"
+      ],
+      "aspect_ratios": [
+        "1:1",
+        "4:3",
+        "3:4",
+        "16:9",
+        "9:16",
+        "2:3",
+        "3:2",
+        "21:9"
+      ],
+      "control_fields": [
+        "prompt",
+        "aspect_ratio",
+        "quality",
+        "output_format",
+        "nsfw_checker"
+      ],
+      "output_formats": [
+        "png",
+        "jpeg"
+      ],
       "sync": false,
       "active": true,
       "last_verified_at": "2026-08-26",
@@ -620,9 +1205,17 @@
       "display_name": "Seedream 5.0 Pro (Image-to-Image)",
       "family": "seedream-5.0-pro",
       "canonical_model_id": "seedream/5-pro-image-to-image",
-      "aliases": ["seedream 5 pro", "c dream", "seed dream"],
+      "aliases": [
+        "seedream 5 pro",
+        "c dream",
+        "seed dream"
+      ],
       "modality": "image",
-      "tasks": ["image-to-image", "edit", "multi-reference"],
+      "tasks": [
+        "image-to-image",
+        "edit",
+        "multi-reference"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -636,12 +1229,41 @@
       "house_prompt_max_chars": null,
       "reference_images_max": 10,
       "reference_image_max_mb": 30,
-      "reference_image_formats": ["JPEG", "PNG", "WEBP"],
-      "quality_tiers": { "Basic": "1K", "High": "2K" },
-      "resolutions": ["1K", "2K"],
-      "aspect_ratios": ["1:1", "4:3", "3:4", "16:9", "9:16", "2:3", "3:2", "21:9"],
-      "control_fields": ["prompt", "image_urls", "aspect_ratio", "quality", "output_format", "nsfw_checker"],
-      "output_formats": ["png", "jpeg"],
+      "reference_image_formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "quality_tiers": {
+        "Basic": "1K",
+        "High": "2K"
+      },
+      "resolutions": [
+        "1K",
+        "2K"
+      ],
+      "aspect_ratios": [
+        "1:1",
+        "4:3",
+        "3:4",
+        "16:9",
+        "9:16",
+        "2:3",
+        "3:2",
+        "21:9"
+      ],
+      "control_fields": [
+        "prompt",
+        "image_urls",
+        "aspect_ratio",
+        "quality",
+        "output_format",
+        "nsfw_checker"
+      ],
+      "output_formats": [
+        "png",
+        "jpeg"
+      ],
       "sync": false,
       "active": true,
       "last_verified_at": "2026-08-26",
@@ -657,9 +1279,15 @@
       "display_name": "Seedream 5.0 Pro (Layer Decomposition)",
       "family": "seedream-5.0-pro",
       "canonical_model_id": "seedream/5-pro-layer-decomposition",
-      "aliases": ["seedream 5 pro", "c dream", "seed dream"],
+      "aliases": [
+        "seedream 5 pro",
+        "c dream",
+        "seed dream"
+      ],
       "modality": "image",
-      "tasks": ["layer-decomposition"],
+      "tasks": [
+        "layer-decomposition"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -674,9 +1302,24 @@
       "reference_images_max": null,
       "reference_image_max_mb": null,
       "reference_image_formats": null,
-      "quality_tiers": { "Basic": "1K", "High": "2K" },
-      "resolutions": ["1K", "2K"],
-      "aspect_ratios": ["1:1", "4:3", "3:4", "16:9", "9:16", "2:3", "3:2", "21:9"],
+      "quality_tiers": {
+        "Basic": "1K",
+        "High": "2K"
+      },
+      "resolutions": [
+        "1K",
+        "2K"
+      ],
+      "aspect_ratios": [
+        "1:1",
+        "4:3",
+        "3:4",
+        "16:9",
+        "9:16",
+        "2:3",
+        "3:2",
+        "21:9"
+      ],
       "control_fields": [],
       "output_formats": null,
       "sync": false,
@@ -693,9 +1336,15 @@
       "display_name": "Seedream 5.0 Lite (Text-to-Image)",
       "family": "seedream-5.0-lite",
       "canonical_model_id": "seedream/5-lite-text-to-image",
-      "aliases": ["seedream 5 lite", "c dream", "seed dream"],
+      "aliases": [
+        "seedream 5 lite",
+        "c dream",
+        "seed dream"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image"],
+      "tasks": [
+        "text-to-image"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -710,11 +1359,37 @@
       "reference_images_max": null,
       "reference_image_max_mb": null,
       "reference_image_formats": null,
-      "quality_tiers": { "Basic": "2K", "High": "3K", "Ultra": "4K" },
-      "resolutions": ["2K", "3K", "4K"],
-      "aspect_ratios": ["1:1", "4:3", "3:4", "16:9", "9:16", "2:3", "3:2", "21:9"],
-      "control_fields": ["prompt", "aspect_ratio", "quality", "output_format", "nsfw_checker"],
-      "output_formats": ["png", "jpeg"],
+      "quality_tiers": {
+        "Basic": "2K",
+        "High": "3K",
+        "Ultra": "4K"
+      },
+      "resolutions": [
+        "2K",
+        "3K",
+        "4K"
+      ],
+      "aspect_ratios": [
+        "1:1",
+        "4:3",
+        "3:4",
+        "16:9",
+        "9:16",
+        "2:3",
+        "3:2",
+        "21:9"
+      ],
+      "control_fields": [
+        "prompt",
+        "aspect_ratio",
+        "quality",
+        "output_format",
+        "nsfw_checker"
+      ],
+      "output_formats": [
+        "png",
+        "jpeg"
+      ],
       "sync": false,
       "active": true,
       "last_verified_at": "2026-08-26",
@@ -730,9 +1405,17 @@
       "display_name": "Seedream 5.0 Lite (Image-to-Image)",
       "family": "seedream-5.0-lite",
       "canonical_model_id": "seedream/5-lite-image-to-image",
-      "aliases": ["seedream 5 lite", "c dream", "seed dream"],
+      "aliases": [
+        "seedream 5 lite",
+        "c dream",
+        "seed dream"
+      ],
       "modality": "image",
-      "tasks": ["image-to-image", "edit", "multi-reference"],
+      "tasks": [
+        "image-to-image",
+        "edit",
+        "multi-reference"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -746,12 +1429,43 @@
       "house_prompt_max_chars": null,
       "reference_images_max": 14,
       "reference_image_max_mb": 30,
-      "reference_image_formats": ["JPEG", "PNG", "WEBP"],
-      "quality_tiers": { "Basic": "2K", "High": "3K", "Ultra": "4K" },
-      "resolutions": ["2K", "3K", "4K"],
-      "aspect_ratios": ["1:1", "4:3", "3:4", "16:9", "9:16", "2:3", "3:2", "21:9"],
-      "control_fields": ["prompt", "image_urls", "aspect_ratio", "quality", "output_format", "nsfw_checker"],
-      "output_formats": ["png", "jpeg"],
+      "reference_image_formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "quality_tiers": {
+        "Basic": "2K",
+        "High": "3K",
+        "Ultra": "4K"
+      },
+      "resolutions": [
+        "2K",
+        "3K",
+        "4K"
+      ],
+      "aspect_ratios": [
+        "1:1",
+        "4:3",
+        "3:4",
+        "16:9",
+        "9:16",
+        "2:3",
+        "3:2",
+        "21:9"
+      ],
+      "control_fields": [
+        "prompt",
+        "image_urls",
+        "aspect_ratio",
+        "quality",
+        "output_format",
+        "nsfw_checker"
+      ],
+      "output_formats": [
+        "png",
+        "jpeg"
+      ],
       "sync": false,
       "active": true,
       "last_verified_at": "2026-08-26",
@@ -767,9 +1481,15 @@
       "display_name": "Seedream 4.5 (Text-to-Image)",
       "family": "seedream-4.5",
       "canonical_model_id": "seedream/4.5-text-to-image",
-      "aliases": ["seedream 4.5", "c dream", "seed dream"],
+      "aliases": [
+        "seedream 4.5",
+        "c dream",
+        "seed dream"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image"],
+      "tasks": [
+        "text-to-image"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -784,10 +1504,30 @@
       "reference_images_max": null,
       "reference_image_max_mb": null,
       "reference_image_formats": null,
-      "quality_tiers": { "Basic": "2K", "High": "4K" },
-      "resolutions": ["2K", "4K"],
-      "aspect_ratios": ["1:1", "4:3", "3:4", "16:9", "9:16", "2:3", "3:2", "21:9"],
-      "control_fields": ["prompt", "aspect_ratio", "quality", "nsfw_checker"],
+      "quality_tiers": {
+        "Basic": "2K",
+        "High": "4K"
+      },
+      "resolutions": [
+        "2K",
+        "4K"
+      ],
+      "aspect_ratios": [
+        "1:1",
+        "4:3",
+        "3:4",
+        "16:9",
+        "9:16",
+        "2:3",
+        "3:2",
+        "21:9"
+      ],
+      "control_fields": [
+        "prompt",
+        "aspect_ratio",
+        "quality",
+        "nsfw_checker"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,
@@ -805,9 +1545,17 @@
       "display_name": "Seedream 4.5 (Edit)",
       "family": "seedream-4.5",
       "canonical_model_id": "seedream/4.5-edit",
-      "aliases": ["seedream 4.5", "c dream", "seed dream"],
+      "aliases": [
+        "seedream 4.5",
+        "c dream",
+        "seed dream"
+      ],
       "modality": "image",
-      "tasks": ["image-to-image", "edit", "multi-reference"],
+      "tasks": [
+        "image-to-image",
+        "edit",
+        "multi-reference"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -821,11 +1569,36 @@
       "house_prompt_max_chars": null,
       "reference_images_max": 14,
       "reference_image_max_mb": 30,
-      "reference_image_formats": ["JPEG", "PNG", "WEBP"],
-      "quality_tiers": { "Basic": "2K", "High": "4K" },
-      "resolutions": ["2K", "4K"],
-      "aspect_ratios": ["1:1", "4:3", "3:4", "16:9", "9:16", "2:3", "3:2", "21:9"],
-      "control_fields": ["prompt", "image_urls", "aspect_ratio", "quality", "nsfw_checker"],
+      "reference_image_formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "quality_tiers": {
+        "Basic": "2K",
+        "High": "4K"
+      },
+      "resolutions": [
+        "2K",
+        "4K"
+      ],
+      "aspect_ratios": [
+        "1:1",
+        "4:3",
+        "3:4",
+        "16:9",
+        "9:16",
+        "2:3",
+        "3:2",
+        "21:9"
+      ],
+      "control_fields": [
+        "prompt",
+        "image_urls",
+        "aspect_ratio",
+        "quality",
+        "nsfw_checker"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,
@@ -843,9 +1616,16 @@
       "display_name": "Nano Banana 3",
       "family": "nano-banana-3",
       "canonical_model_id": "nano-banana-3",
-      "aliases": ["nano banana 3"],
+      "aliases": [
+        "nano banana 3"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image", "image-to-image", "edit", "reference-composition"],
+      "tasks": [
+        "text-to-image",
+        "image-to-image",
+        "edit",
+        "reference-composition"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -853,19 +1633,58 @@
       "vendor_hard_cap_chars": 20000,
       "vendor_hard_cap_tokens": null,
       "owner_observed_cap_chars": null,
+      "owner_prompt_cap_chars": 20000,
       "cap_status": "DOCS",
       "house_prompt_min_chars": 16000,
       "house_prompt_target_chars": 19000,
       "house_prompt_max_chars": 20000,
       "reference_images_max": 14,
-      "reference_images_max_by_kind": { "object": 10, "character": 4 },
       "reference_image_max_mb": 50,
-      "reference_image_formats": ["JPEG", "PNG", "WEBP"],
-      "resolutions": ["1K", "2K", "4K", "8K"],
-      "aspect_ratios": ["1:1", "2:3", "3:2", "1:4", "4:1", "3:4", "4:3", "4:5", "5:4", "1:8", "8:1", "9:16", "16:9", "21:9", "auto"],
-      "control_fields": ["prompt", "image_input", "aspect_ratio", "resolution", "background", "video_url", "mask_url", "output_format"],
-      "output_formats": ["auto", "png", "jpeg", "jpg", "webp"],
-      "pricing": { "unit": "per-image", "usd_by_resolution": { "1K": 0.02, "2K": 0.03, "4K": 0.045, "8K": 0.09 }, "source_url": "https://kie.ai/nano-banana-3" },
+      "reference_image_formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K",
+        "8K"
+      ],
+      "aspect_ratios": [
+        "1:1",
+        "2:3",
+        "3:2",
+        "1:4",
+        "4:1",
+        "3:4",
+        "4:3",
+        "4:5",
+        "5:4",
+        "1:8",
+        "8:1",
+        "9:16",
+        "16:9",
+        "21:9",
+        "auto"
+      ],
+      "control_fields": [
+        "prompt",
+        "image_input",
+        "aspect_ratio",
+        "resolution",
+        "background",
+        "video_url",
+        "mask_url",
+        "output_format"
+      ],
+      "output_formats": [
+        "auto",
+        "png",
+        "jpeg",
+        "jpg",
+        "webp"
+      ],
       "sync": false,
       "active": true,
       "last_verified_at": "2026-12-23",
@@ -875,16 +1694,38 @@
         "References (https://docs.kie.ai/market/google/nano-banana-3.md, verbatim): \"Up to 14 images: up to 10 object images reproduced with high fidelity and up to 4 character images for character consistency\"; \"max 50 MB per file\". With mask_url the maximum is 13 images; with background transparent or opaque only PNG and JPEG references are accepted.",
         "Price (https://kie.ai/nano-banana-3, read 2026-12-23, verbatim): \"4 credits ($0.02) for 1K, 6 credits ($0.03) for 2K, 9 credits ($0.045) for 4K, and 18 credits ($0.09) for 8K\"."
       ],
-      "notes": "The route for a picture of 2 to 4 known characters together: 4 character slots. No quality setting."
+      "notes": "The route for a picture of 2 to 4 known characters together: 4 character slots. No quality setting.",
+      "reference_images_max_by_kind": {
+        "object": 10,
+        "character": 4
+      },
+      "pricing": {
+        "unit": "per-image",
+        "usd_by_resolution": {
+          "1K": 0.02,
+          "2K": 0.03,
+          "4K": 0.045,
+          "8K": 0.09
+        },
+        "source_url": "https://kie.ai/nano-banana-3"
+      }
     },
     {
       "provider": "kie",
       "display_name": "Nano Banana 2",
       "family": "nano-banana-2",
       "canonical_model_id": "nano-banana-2",
-      "aliases": ["nano banana 2", "nano banana"],
+      "aliases": [
+        "nano banana 2",
+        "nano banana"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image", "image-to-image", "edit", "reference-composition"],
+      "tasks": [
+        "text-to-image",
+        "image-to-image",
+        "edit",
+        "reference-composition"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -898,11 +1739,44 @@
       "house_prompt_max_chars": null,
       "reference_images_max": 14,
       "reference_image_max_mb": 30,
-      "reference_image_formats": ["JPEG", "PNG", "WEBP"],
-      "resolutions": ["1K", "2K", "4K"],
-      "aspect_ratios": ["1:1", "2:3", "3:2", "1:4", "4:1", "3:4", "4:3", "4:5", "5:4", "1:8", "8:1", "9:16", "16:9", "21:9", "auto"],
-      "control_fields": ["prompt", "image_input", "aspect_ratio", "resolution", "output_format"],
-      "output_formats": ["JPG", "PNG"],
+      "reference_image_formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ],
+      "aspect_ratios": [
+        "1:1",
+        "2:3",
+        "3:2",
+        "1:4",
+        "4:1",
+        "3:4",
+        "4:3",
+        "4:5",
+        "5:4",
+        "1:8",
+        "8:1",
+        "9:16",
+        "16:9",
+        "21:9",
+        "auto"
+      ],
+      "control_fields": [
+        "prompt",
+        "image_input",
+        "aspect_ratio",
+        "resolution",
+        "output_format"
+      ],
+      "output_formats": [
+        "JPG",
+        "PNG"
+      ],
       "sync": false,
       "active": true,
       "last_verified_at": "2026-08-26",
@@ -920,9 +1794,16 @@
       "display_name": "Nano Banana 2 Lite",
       "family": "nano-banana-2-lite",
       "canonical_model_id": "nano-banana-2-lite",
-      "aliases": ["nano banana 2 lite", "nano banana light"],
+      "aliases": [
+        "nano banana 2 lite",
+        "nano banana light"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image", "image-to-image", "reference-composition"],
+      "tasks": [
+        "text-to-image",
+        "image-to-image",
+        "reference-composition"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -936,10 +1817,36 @@
       "house_prompt_max_chars": null,
       "reference_images_max": 10,
       "reference_image_max_mb": 30,
-      "reference_image_formats": ["JPEG", "PNG", "WEBP"],
-      "resolutions": ["1K"],
-      "aspect_ratios": ["1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9", "auto"],
-      "control_fields": ["prompt", "image_urls", "aspect_ratio"],
+      "reference_image_formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "resolutions": [
+        "1K"
+      ],
+      "aspect_ratios": [
+        "1:1",
+        "1:4",
+        "1:8",
+        "2:3",
+        "3:2",
+        "3:4",
+        "4:1",
+        "4:3",
+        "4:5",
+        "5:4",
+        "8:1",
+        "9:16",
+        "16:9",
+        "21:9",
+        "auto"
+      ],
+      "control_fields": [
+        "prompt",
+        "image_urls",
+        "aspect_ratio"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,
@@ -959,9 +1866,17 @@
       "display_name": "Nano Banana Pro",
       "family": "nano-banana-pro",
       "canonical_model_id": "nano-banana-pro",
-      "aliases": ["nano banana pro"],
+      "aliases": [
+        "nano banana pro"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image", "image-to-image", "edit", "reference-composition", "multi-turn-edit"],
+      "tasks": [
+        "text-to-image",
+        "image-to-image",
+        "edit",
+        "reference-composition",
+        "multi-turn-edit"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -975,11 +1890,40 @@
       "house_prompt_max_chars": null,
       "reference_images_max": 8,
       "reference_image_max_mb": 30,
-      "reference_image_formats": ["JPEG", "PNG", "WEBP"],
-      "resolutions": ["1K", "2K", "4K"],
-      "aspect_ratios": ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9", "auto"],
-      "control_fields": ["prompt", "image_input", "aspect_ratio", "resolution", "output_format"],
-      "output_formats": ["PNG", "JPG"],
+      "reference_image_formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ],
+      "aspect_ratios": [
+        "1:1",
+        "2:3",
+        "3:2",
+        "3:4",
+        "4:3",
+        "4:5",
+        "5:4",
+        "9:16",
+        "16:9",
+        "21:9",
+        "auto"
+      ],
+      "control_fields": [
+        "prompt",
+        "image_input",
+        "aspect_ratio",
+        "resolution",
+        "output_format"
+      ],
+      "output_formats": [
+        "PNG",
+        "JPG"
+      ],
       "sync": false,
       "active": true,
       "last_verified_at": "2026-08-26",
@@ -998,9 +1942,16 @@
       "display_name": "Legacy Nano Banana (Nano Banana Edit)",
       "family": "nano-banana-legacy",
       "canonical_model_id": "google/nano-banana",
-      "aliases": ["nano banana", "legacy nano banana"],
+      "aliases": [
+        "nano banana",
+        "legacy nano banana"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image", "image-to-image", "edit"],
+      "tasks": [
+        "text-to-image",
+        "image-to-image",
+        "edit"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -1014,11 +1965,38 @@
       "house_prompt_max_chars": null,
       "reference_images_max": 10,
       "reference_image_max_mb": 10,
-      "reference_image_formats": ["JPEG", "PNG", "WEBP"],
-      "resolutions": ["1K"],
-      "aspect_ratios": ["1:1", "9:16", "16:9", "3:4", "4:3", "3:2", "2:3", "5:4", "4:5", "21:9", "auto"],
-      "control_fields": ["prompt", "image_urls", "aspect_ratio", "output_format", "nsfw_checker"],
-      "output_formats": ["png", "jpeg"],
+      "reference_image_formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "resolutions": [
+        "1K"
+      ],
+      "aspect_ratios": [
+        "1:1",
+        "9:16",
+        "16:9",
+        "3:4",
+        "4:3",
+        "3:2",
+        "2:3",
+        "5:4",
+        "4:5",
+        "21:9",
+        "auto"
+      ],
+      "control_fields": [
+        "prompt",
+        "image_urls",
+        "aspect_ratio",
+        "output_format",
+        "nsfw_checker"
+      ],
+      "output_formats": [
+        "png",
+        "jpeg"
+      ],
       "sync": false,
       "active": true,
       "active_note": "legacy/lightweight compatibility only, prefer nano-banana-2 or nano-banana-pro when not explicitly pinned",
@@ -1037,9 +2015,18 @@
       "display_name": "Wan 2.7 Image",
       "family": "wan-2.7-image",
       "canonical_model_id": "wan/2-7-image",
-      "aliases": ["wan 2.7 image", "wan2.7"],
+      "aliases": [
+        "wan 2.7 image",
+        "wan2.7"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image", "image-to-image", "edit", "multi-reference", "bbox-edit"],
+      "tasks": [
+        "text-to-image",
+        "image-to-image",
+        "edit",
+        "multi-reference",
+        "bbox-edit"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -1053,11 +2040,41 @@
       "house_prompt_max_chars": 5000,
       "reference_images_max": 9,
       "reference_image_max_mb": 10,
-      "reference_image_formats": ["JPEG", "PNG", "WEBP", "JPG"],
+      "reference_image_formats": [
+        "JPEG",
+        "PNG",
+        "WEBP",
+        "JPG"
+      ],
       "reference_image_min_px": 240,
-      "resolutions": ["1K", "2K"],
-      "aspect_ratios": ["1:1", "3:4", "4:3", "1:8", "8:1", "9:16", "16:9", "21:9"],
-      "control_fields": ["prompt", "input_urls", "bbox_list", "enable_sequential", "thinking_mode", "n", "color_palette", "resolution", "aspect_ratio", "watermark", "seed", "nsfw_checker"],
+      "resolutions": [
+        "1K",
+        "2K"
+      ],
+      "aspect_ratios": [
+        "1:1",
+        "3:4",
+        "4:3",
+        "1:8",
+        "8:1",
+        "9:16",
+        "16:9",
+        "21:9"
+      ],
+      "control_fields": [
+        "prompt",
+        "input_urls",
+        "bbox_list",
+        "enable_sequential",
+        "thinking_mode",
+        "n",
+        "color_palette",
+        "resolution",
+        "aspect_ratio",
+        "watermark",
+        "seed",
+        "nsfw_checker"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,
@@ -1078,9 +2095,18 @@
       "display_name": "Wan 2.7 Image Pro",
       "family": "wan-2.7-image",
       "canonical_model_id": "wan/2-7-image-pro",
-      "aliases": ["wan 2.7 image pro", "wan2.7-pro"],
+      "aliases": [
+        "wan 2.7 image pro",
+        "wan2.7-pro"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image", "image-to-image", "edit", "multi-reference", "bbox-edit"],
+      "tasks": [
+        "text-to-image",
+        "image-to-image",
+        "edit",
+        "multi-reference",
+        "bbox-edit"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -1094,11 +2120,42 @@
       "house_prompt_max_chars": 5000,
       "reference_images_max": 9,
       "reference_image_max_mb": 10,
-      "reference_image_formats": ["JPEG", "PNG", "WEBP", "JPG"],
+      "reference_image_formats": [
+        "JPEG",
+        "PNG",
+        "WEBP",
+        "JPG"
+      ],
       "reference_image_min_px": 240,
-      "resolutions": ["1K", "2K", "4K"],
-      "aspect_ratios": ["1:1", "3:4", "4:3", "1:8", "8:1", "9:16", "16:9", "21:9"],
-      "control_fields": ["prompt", "input_urls", "bbox_list", "enable_sequential", "thinking_mode", "n", "color_palette", "resolution", "aspect_ratio", "watermark", "seed", "nsfw_checker"],
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ],
+      "aspect_ratios": [
+        "1:1",
+        "3:4",
+        "4:3",
+        "1:8",
+        "8:1",
+        "9:16",
+        "16:9",
+        "21:9"
+      ],
+      "control_fields": [
+        "prompt",
+        "input_urls",
+        "bbox_list",
+        "enable_sequential",
+        "thinking_mode",
+        "n",
+        "color_palette",
+        "resolution",
+        "aspect_ratio",
+        "watermark",
+        "seed",
+        "nsfw_checker"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,
@@ -1116,9 +2173,14 @@
       "display_name": "FLUX.2 Pro (Text-to-Image)",
       "family": "flux-2",
       "canonical_model_id": "flux-2/pro-text-to-image",
-      "aliases": ["flux.2 pro", "flux 2"],
+      "aliases": [
+        "flux.2 pro",
+        "flux 2"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image"],
+      "tasks": [
+        "text-to-image"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -1135,7 +2197,12 @@
       "reference_image_formats": null,
       "resolutions": null,
       "aspect_ratios": null,
-      "control_fields": ["prompt", "aspect_ratio", "resolution", "nsfw_checker"],
+      "control_fields": [
+        "prompt",
+        "aspect_ratio",
+        "resolution",
+        "nsfw_checker"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,
@@ -1153,9 +2220,16 @@
       "display_name": "FLUX.2 Pro (Image-to-Image)",
       "family": "flux-2",
       "canonical_model_id": "flux-2/pro-image-to-image",
-      "aliases": ["flux.2 pro", "flux 2"],
+      "aliases": [
+        "flux.2 pro",
+        "flux 2"
+      ],
       "modality": "image",
-      "tasks": ["image-to-image", "edit", "reference-composition"],
+      "tasks": [
+        "image-to-image",
+        "edit",
+        "reference-composition"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -1172,7 +2246,13 @@
       "reference_image_formats": null,
       "resolutions": null,
       "aspect_ratios": null,
-      "control_fields": ["input_urls", "prompt", "aspect_ratio", "resolution", "nsfw_checker"],
+      "control_fields": [
+        "input_urls",
+        "prompt",
+        "aspect_ratio",
+        "resolution",
+        "nsfw_checker"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,
@@ -1189,9 +2269,14 @@
       "display_name": "FLUX.2 Flex (Text-to-Image)",
       "family": "flux-2",
       "canonical_model_id": "flux-2/flex-text-to-image",
-      "aliases": ["flux.2 flex", "flux 2"],
+      "aliases": [
+        "flux.2 flex",
+        "flux 2"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image"],
+      "tasks": [
+        "text-to-image"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -1208,7 +2293,12 @@
       "reference_image_formats": null,
       "resolutions": null,
       "aspect_ratios": null,
-      "control_fields": ["prompt", "aspect_ratio", "resolution", "nsfw_checker"],
+      "control_fields": [
+        "prompt",
+        "aspect_ratio",
+        "resolution",
+        "nsfw_checker"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,
@@ -1225,9 +2315,16 @@
       "display_name": "FLUX.2 Flex (Image-to-Image)",
       "family": "flux-2",
       "canonical_model_id": "flux-2/flex-image-to-image",
-      "aliases": ["flux.2 flex", "flux 2"],
+      "aliases": [
+        "flux.2 flex",
+        "flux 2"
+      ],
       "modality": "image",
-      "tasks": ["image-to-image", "edit", "reference-composition"],
+      "tasks": [
+        "image-to-image",
+        "edit",
+        "reference-composition"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -1244,7 +2341,13 @@
       "reference_image_formats": null,
       "resolutions": null,
       "aspect_ratios": null,
-      "control_fields": ["input_urls", "prompt", "aspect_ratio", "resolution", "nsfw_checker"],
+      "control_fields": [
+        "input_urls",
+        "prompt",
+        "aspect_ratio",
+        "resolution",
+        "nsfw_checker"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,
@@ -1260,9 +2363,14 @@
       "display_name": "Z-Image",
       "family": "z-image",
       "canonical_model_id": "z-image",
-      "aliases": ["z image", "z-image turbo"],
+      "aliases": [
+        "z image",
+        "z-image turbo"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image"],
+      "tasks": [
+        "text-to-image"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -1278,8 +2386,18 @@
       "reference_image_max_mb": null,
       "reference_image_formats": null,
       "resolutions": null,
-      "aspect_ratios": ["1:1", "4:3", "3:4", "16:9", "9:16"],
-      "control_fields": ["prompt", "aspect_ratio", "nsfw_checker"],
+      "aspect_ratios": [
+        "1:1",
+        "4:3",
+        "3:4",
+        "16:9",
+        "9:16"
+      ],
+      "control_fields": [
+        "prompt",
+        "aspect_ratio",
+        "nsfw_checker"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,
@@ -1299,9 +2417,16 @@
       "display_name": "Ideogram V3 (Text-to-Image)",
       "family": "ideogram-v3",
       "canonical_model_id": "ideogram/v3-text-to-image",
-      "aliases": ["idiogram", "ideogram v3"],
+      "aliases": [
+        "idiogram",
+        "ideogram v3"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image", "typography", "design"],
+      "tasks": [
+        "text-to-image",
+        "typography",
+        "design"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -1317,8 +2442,23 @@
       "reference_image_max_mb": null,
       "reference_image_formats": null,
       "resolutions": null,
-      "aspect_ratios": ["square", "square_hd", "portrait_4_3", "portrait_16_9", "landscape_4_3", "landscape_16_9"],
-      "control_fields": ["prompt", "negative_prompt", "rendering_speed", "style", "expand_prompt", "image_size", "seed"],
+      "aspect_ratios": [
+        "square",
+        "square_hd",
+        "portrait_4_3",
+        "portrait_16_9",
+        "landscape_4_3",
+        "landscape_16_9"
+      ],
+      "control_fields": [
+        "prompt",
+        "negative_prompt",
+        "rendering_speed",
+        "style",
+        "expand_prompt",
+        "image_size",
+        "seed"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,
@@ -1338,9 +2478,16 @@
       "display_name": "Ideogram V3 (Edit)",
       "family": "ideogram-v3",
       "canonical_model_id": "ideogram/v3-edit",
-      "aliases": ["idiogram", "ideogram v3"],
+      "aliases": [
+        "idiogram",
+        "ideogram v3"
+      ],
       "modality": "image",
-      "tasks": ["image-to-image", "edit", "inpainting"],
+      "tasks": [
+        "image-to-image",
+        "edit",
+        "inpainting"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -1354,10 +2501,21 @@
       "house_prompt_max_chars": 5000,
       "reference_images_max": 1,
       "reference_image_max_mb": 10,
-      "reference_image_formats": ["image/jpeg", "image/png", "image/webp"],
+      "reference_image_formats": [
+        "image/jpeg",
+        "image/png",
+        "image/webp"
+      ],
       "resolutions": null,
       "aspect_ratios": null,
-      "control_fields": ["prompt", "image_url", "mask_url", "rendering_speed", "expand_prompt", "seed"],
+      "control_fields": [
+        "prompt",
+        "image_url",
+        "mask_url",
+        "rendering_speed",
+        "expand_prompt",
+        "seed"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,
@@ -1376,9 +2534,15 @@
       "display_name": "Ideogram V3 (Remix)",
       "family": "ideogram-v3",
       "canonical_model_id": "ideogram/v3-remix",
-      "aliases": ["idiogram", "ideogram v3"],
+      "aliases": [
+        "idiogram",
+        "ideogram v3"
+      ],
       "modality": "image",
-      "tasks": ["image-to-image", "remix"],
+      "tasks": [
+        "image-to-image",
+        "remix"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -1392,10 +2556,31 @@
       "house_prompt_max_chars": 5000,
       "reference_images_max": 1,
       "reference_image_max_mb": 10,
-      "reference_image_formats": ["image/jpeg", "image/png", "image/webp"],
+      "reference_image_formats": [
+        "image/jpeg",
+        "image/png",
+        "image/webp"
+      ],
       "resolutions": null,
-      "aspect_ratios": ["square", "square_hd", "portrait_4_3", "portrait_16_9", "landscape_4_3", "landscape_16_9"],
-      "control_fields": ["prompt", "image_url", "strength", "rendering_speed", "expand_prompt", "image_size", "num_images", "seed", "negative_prompt"],
+      "aspect_ratios": [
+        "square",
+        "square_hd",
+        "portrait_4_3",
+        "portrait_16_9",
+        "landscape_4_3",
+        "landscape_16_9"
+      ],
+      "control_fields": [
+        "prompt",
+        "image_url",
+        "strength",
+        "rendering_speed",
+        "expand_prompt",
+        "image_size",
+        "num_images",
+        "seed",
+        "negative_prompt"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,
@@ -1415,9 +2600,14 @@
       "display_name": "Imagen 4 Fast",
       "family": "imagen-4",
       "canonical_model_id": "google/imagen4-fast",
-      "aliases": ["imagen 4 fast", "imagine 4"],
+      "aliases": [
+        "imagen 4 fast",
+        "imagine 4"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image"],
+      "tasks": [
+        "text-to-image"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -1433,8 +2623,20 @@
       "reference_image_max_mb": null,
       "reference_image_formats": null,
       "resolutions": null,
-      "aspect_ratios": ["1:1", "16:9", "9:16", "3:4", "4:3", "auto"],
-      "control_fields": ["prompt", "negative_prompt", "aspect_ratio", "seed"],
+      "aspect_ratios": [
+        "1:1",
+        "16:9",
+        "9:16",
+        "3:4",
+        "4:3",
+        "auto"
+      ],
+      "control_fields": [
+        "prompt",
+        "negative_prompt",
+        "aspect_ratio",
+        "seed"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,
@@ -1453,9 +2655,14 @@
       "display_name": "Imagen 4",
       "family": "imagen-4",
       "canonical_model_id": "google/imagen4",
-      "aliases": ["imagen 4", "imagine 4"],
+      "aliases": [
+        "imagen 4",
+        "imagine 4"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image"],
+      "tasks": [
+        "text-to-image"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -1471,8 +2678,20 @@
       "reference_image_max_mb": null,
       "reference_image_formats": null,
       "resolutions": null,
-      "aspect_ratios": ["1:1", "16:9", "9:16", "3:4", "4:3", "auto"],
-      "control_fields": ["prompt", "negative_prompt", "aspect_ratio", "seed"],
+      "aspect_ratios": [
+        "1:1",
+        "16:9",
+        "9:16",
+        "3:4",
+        "4:3",
+        "auto"
+      ],
+      "control_fields": [
+        "prompt",
+        "negative_prompt",
+        "aspect_ratio",
+        "seed"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,
@@ -1491,9 +2710,14 @@
       "display_name": "Imagen 4 Ultra",
       "family": "imagen-4",
       "canonical_model_id": "google/imagen4-ultra",
-      "aliases": ["imagen 4 ultra", "imagine 4"],
+      "aliases": [
+        "imagen 4 ultra",
+        "imagine 4"
+      ],
       "modality": "image",
-      "tasks": ["text-to-image"],
+      "tasks": [
+        "text-to-image"
+      ],
       "api_family": "kie-market",
       "create_endpoint": "/api/v1/jobs/createTask",
       "query_endpoint": "/api/v1/jobs/recordInfo",
@@ -1509,8 +2733,20 @@
       "reference_image_max_mb": null,
       "reference_image_formats": null,
       "resolutions": null,
-      "aspect_ratios": ["1:1", "16:9", "9:16", "3:4", "4:3", "auto"],
-      "control_fields": ["prompt", "negative_prompt", "aspect_ratio", "seed"],
+      "aspect_ratios": [
+        "1:1",
+        "16:9",
+        "9:16",
+        "3:4",
+        "4:3",
+        "auto"
+      ],
+      "control_fields": [
+        "prompt",
+        "negative_prompt",
+        "aspect_ratio",
+        "seed"
+      ],
       "output_formats": null,
       "sync": false,
       "active": true,

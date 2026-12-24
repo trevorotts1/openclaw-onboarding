@@ -9,7 +9,8 @@ Rows (01-BUILD-SPEC.md, PD-081):
       no launcher call; the ledger is blocked_actionable with the spec reason.
   A2  the same signature intake WITH sp_intake.json -> proceeds to the board.
   A3  a from-scratch intake is unaffected (proceeds to the board).
-  A4  pages/index.html and deployed-r2/public/index.html are byte-identical.
+  A4  the old-set deployed copy keeps the Signature wording; the new
+      pages/ copy carries the one-question-file rows (spec R58 dual-set).
 
 The durable-state machine (launch_ledger.py) is the REAL production module.
 The run-dir writer, board, launcher and notifier are stubs that record calls,
@@ -157,14 +158,23 @@ class Pd081SignatureBlockTest(unittest.TestCase):
         self.assertFalse((self.run_dir / "working" / "copy" / "sp_intake.json").exists())
 
     # A4 -----------------------------------------------------------------
-    def test_a4_the_two_page_copies_are_byte_identical(self):
-        pages = APP / "pages" / "index.html"
-        deployed = APP / "deployed-r2" / "public" / "index.html"
-        self.assertEqual(pages.read_bytes(), deployed.read_bytes())
+    def test_a4_old_set_copy_keeps_signature_wording_new_page_carries_run_mode(self):
+        # Byte-identical copies were the pre-U22 rule. Spec R58
+        # (02-SPEC.md:425-426) keeps the old-set deployed page serving old
+        # sessions while pages/ serves the new set, so the copies differ on
+        # purpose during the transition. The old copy still carries the
+        # Signature wording an old session was promised.
+        pages = (APP / "pages" / "index.html").read_text(encoding="utf-8")
+        deployed = (APP / "deployed-r2" / "public" / "index.html").read_text(encoding="utf-8")
         self.assertIn(
-            b"The full Signature Presentation (100+ slides). You will answer 8 "
-            b"more questions in chat after this form.",
-            pages.read_bytes())
+            "The full Signature Presentation (100+ slides). You will answer 8 "
+            "more questions in chat after this form.",
+            deployed)
+        self.assertNotIn(
+            "The full Signature Presentation (100+ slides). You will answer 8 "
+            "more questions in chat after this form.",
+            pages)
+        self.assertIn('"run_mode"', pages)
 
 
 if __name__ == "__main__":

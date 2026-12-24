@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  presentation-runner-watchdog.plist.template: the second net after a reboot
+  (R4, Part 2 section 6). On a Mac, the installer renders this file for each run
+  (or for the run root's watcher) and writes it to
+  ~/Library/LaunchAgents/com.blackceo.presentation-runner-watchdog.RUN_ID.plist.
+
+  The timer asks the runner watchdog every 60 seconds to check the run. When the
+  twin or the runner is missing, watchdog.py starts the twin and the twin starts
+  the runner again. The same command also covers a login or reboot because
+  RunAtLoad is true.
+
+  PLACEHOLDERS replaced by runner.watchdog.render_launchd() (or by the
+  installer):
+    1. PYTHON_PATH      absolute path to python3
+    2. SCRIPTS_DIR      the presentations scripts folder (holds runner/)
+    3. RUN_DIR          the one run folder this timer watches
+    4. RUN_ID           a safe name made from the run id and the run folder
+    5. LOG_PATH         where this job's own stdout and stderr go
+    6. PATH_VALUE       the PATH launchd must give the job
+
+  Linux uses a systemd user timer or a crontab line made by the same module
+  (runner.watchdog.render_systemd / render_crontab). Inside Docker, the
+  container's start script does not yet call this net; the OpenClaw gateway's
+  own start-up runs the watchdog ensure command once and the twin covers the
+  time after that.
+
+  Uninstall (Named Stop, do not run unattended):
+    launchctl unload ~/Library/LaunchAgents/com.blackceo.presentation-runner-watchdog.RUN_ID.plist
+    rm ~/Library/LaunchAgents/com.blackceo.presentation-runner-watchdog.RUN_ID.plist
+
+  Verify it is loaded:
+    launchctl list | grep com.blackceo.presentation-runner-watchdog
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.blackceo.presentation-runner-watchdog.&lt;RUN_ID&gt;</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>&lt;PYTHON_PATH&gt;</string>
+        <string>-m</string>
+        <string>runner.watchdog</string>
+        <string>ensure</string>
+        <string>--run-dir</string>
+        <string>&lt;RUN_DIR&gt;</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>&lt;SCRIPTS_DIR&gt;</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>&lt;PATH_VALUE&gt;</string>
+    </dict>
+    <key>StartInterval</key>
+    <integer>60</integer>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>&lt;LOG_PATH&gt;</string>
+    <key>StandardErrorPath</key>
+    <string>&lt;LOG_PATH&gt;</string>
+</dict>
+</plist>

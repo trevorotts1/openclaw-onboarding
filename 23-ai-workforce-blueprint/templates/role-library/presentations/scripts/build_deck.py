@@ -97,9 +97,11 @@ WHAT IT DOES (zero AI judgement at runtime):
        2 minutes, 20s for the next 3 minutes, then 40s (BUILD_DECK_POLL_* env), with an
        absolute hard cap of 900s (BUILD_DECK_POLL_MAX_SECONDS, 15 minutes) and no grace
        window: a task still non-terminal at the cap raises RenderPollTimeout, a terminal
-       FAIL. Batch path (render_slides_batch): submit every slide 0.6s apart, then poll all
-       task ids together every 10s up to the same 900s cap. On HTTP 429 at submit, sleep
-       20s and retry, at most 15 consecutive times (KIE_SUBMIT_MAX_429), then fail the slide.
+       FAIL. Batch path (render_slides_batch): every submit waits for a turn at the ONE KIE
+       counter every skill shares (20 new jobs in any 10 s, shared-utils/kie_counter.py); tasks
+       are looked at right away and then every 5 s, up to a 900 s cap. A 429 at submit goes
+       back to the front of the line and never fails a slide; 402, 401 and 403 open a decision
+       for the person and the rest of the run keeps working.
     4. Downloads resultUrls[0] with an AUTHENTICATED GET (Authorization: Bearer <key> plus
        a browser User-Agent; an unauthenticated GET returns 403) to <renders_dir>/slide-NN.png.
     5. VERIFIES each PNG: real PNG magic bytes AND non-zero size.
@@ -408,33 +410,25 @@ POLL_MAX_SECONDS = _poll_max_seconds()
 # derived value so any external reader still resolves a sane number.
 POLL_INTERVAL_S = POLL_FAST_S
 
-# 429 backoff.
+# Kept as names for older callers and tests. A 429 no longer sleeps a flat 20 s
+# and no count of 429s fails a slide (spec 02 R18): the submit waits for a turn
+# at the shared counter and goes back to the front of the line.
 RATE_LIMIT_SLEEP_S = 20
-
-# F07 — cap on CONSECUTIVE 429 backoffs inside a single submit. The old loops
-# (`while True: try submit except RateLimited: sleep`) had NO bound: a sustained
-# rate limit (account throttled, quota exhausted, KIE incident) spun the submit
-# stage forever and the run hung in 'in_progress' with no failure surfaced.
-# KIE's window is 20 req / 10s; RATE_LIMIT_SLEEP_S=20 means ~1 attempt/slot, so
-# N consecutive 429s ≈ N*20s of continuous throttling before we give up.
 KIE_SUBMIT_MAX_429 = max(1, int(os.environ.get("KIE_SUBMIT_MAX_429", "15")))
 
 # ---------------------------------------------------------------------------
-# BATCH-RENDER cadence (FIX-5 / D22 root cause B). KIE allows 20 new generation
-# requests per 10s per account and 100+ concurrent tasks. The old path submitted
-# ONE slide and polled it to completion before submitting the next (or ran a
-# small thread pool), which serialized submit+poll+download and wasted 20+ min.
-# The batch path submits ALL prompts once at BATCH_SUBMIT_INTERVAL_S (0.6s),
-# so a 20-slide deck lands its 20 createTask calls in ~12s — inside the 20/10s
-# window, empirically proven 200 for a burst of 8 (see ERRORS-DETECTED D22) —
-# then polls all taskIds together every BATCH_POLL_INTERVAL_S and downloads each
-# image the moment ITS task completes (downloads do not wait for the slowest
-# slide). These are the DEFAULTS; render_slides_batch accepts them as parameters
-# so a box can tune the cadence at the call site without a code edit. The
-# defaults implement the documented 20/10s + concurrent-task model.
-BATCH_SUBMIT_INTERVAL_S = 0.6   # seconds between consecutive createTask calls
-BATCH_POLL_INTERVAL_S = 10.0    # seconds between poll passes over ALL pending tasks
+# BATCH-RENDER cadence. KIE allows 20 new generation requests per 10 s for the
+# whole account; the shared counter (shared-utils/kie_counter.py) is what keeps
+# every skill under it, so submits go out as fast as it allows, with no extra
+# spacing of their own. Each task is looked at right away and then every
+# BATCH_POLL_INTERVAL_S (spec 02 R19: every 5 s); a finished picture is saved
+# the moment its task is seen ready. BATCH_MAX_POLL_SECONDS caps how long a task
+# may stay unfinished after the last submit before it is surfaced as a failure.
+BATCH_SUBMIT_INTERVAL_S = 0.0   # extra spacing between submits; the shared counter does the pacing
+BATCH_POLL_INTERVAL_S = 5.0     # seconds between looks at each task (spec 02 R19)
 BATCH_MAX_POLL_SECONDS = 900    # hard cap (15 min) — a stuck task surfaces FAIL, no hang
+POLL_429_SLOW_S = 2 * 40        # a status check answered 429 doubles the slowest look gap
+CREDITS_PAUSE_S = 4.0           # wait before trying a picture again after KIE said the credits are out
 
 # Per-slide retries (full re-submit) on any failure.
 # A KIE failCode 400 "Internal Error, Please try again later" is a VERIFIED
@@ -1711,7 +1705,11 @@ def load_rich_prompt(slide: dict, run_dir: Path) -> str:
 # ---------------------------------------------------------------------------
 
 class RateLimited(Exception):
-    pass
+    """KIE said 429, or the reply body carried code 429 (HTTP 200 outside)."""
+
+
+class CreditsOut(RuntimeError):
+    """KIE said 402: the account's credits are out (a person decides what next)."""
 
 
 class AuthError(Exception):
@@ -1724,6 +1722,16 @@ class AuthError(Exception):
     exponential-backoff re-submit path."""
 
 
+class KieStartError(RuntimeError):
+    """KIE answered a start with a body code that is not 200 and gave no task id."""
+    code = None
+
+
+class KieTaskFailed(RuntimeError):
+    """A task KIE took ended with no picture: a failed state, or a result with no usable link."""
+    credits = None      # what KIE says the task used, when it says
+
+
 class RenderPollTimeout(Exception):
     """Terminal FAIL surfaced when a kie task did not reach a terminal state within
     the poll hard cap (POLL_MAX_SECONDS, ~15 min by default). Raised by poll_task
@@ -1733,39 +1741,45 @@ class RenderPollTimeout(Exception):
 
 
 # ---------------------------------------------------------------------------
-# FIX 23a [FIX 14] — GOVERNOR HELPERS: every KIE submit and every KIE poll
-# acquires a slot from presentation_job/governor.py. The governor owns the
-# 20-requests-per-10-seconds rate window (burst=20 from providers.yaml.kie),
-# the max_inflight=100 concurrent-task ceiling, and the daily cap; report_429
-# halves the refill rate for 60 s on a live HTTP 429 and report_ok recovers
-# it faster than the penalty expiry. The helpers are fail-soft: with the
-# governor module absent (_governor None) every path is a no-op passthrough,
-# and an acquire timeout degrades to an UNTHROTTLED call rather than failing
-# the slide — the rate window is a courtesy to KIE, never a render gate.
+# GOVERNOR HELPERS (presentation_job/governor.py, spec 02 R17).
+# A submit (createTask POST) waits at governor.acquire("kie") for a turn at the
+# ONE KIE counter every skill on this computer shares: 20 new jobs in any
+# rolling 10 s, for the whole account. Inside this department's line the kinds
+# go in the order KIE_KINDS: look samples, re-renders, slides, page designs,
+# workbook. A status check (poll=True) is free and never counted.
+# report_429 / report_ok remain telemetry only. The helpers are fail-soft when
+# the governor module is absent (_governor None): a legacy checkout still
+# renders. A submit-side governor timeout is re-raised (FIX 10): the phase
+# parks instead of spending unthrottled.
 # ---------------------------------------------------------------------------
 
 _GOV_PROVIDER = "kie"
-# Bounded wait for an acquisition slot. The rate bucket refills at 2/s
-# (providers.yaml.kie.rps) so even a fully drained 20-token bucket admits a
-# submit inside ~10 s; 90 s covers that plus a 429-halved window (x32 penalty
-# => ~2 min worst case gets capped at this ceiling) without ever hanging a
-# submit on a wedged bucket.
-_GOV_ACQUIRE_TIMEOUT_S = 90.0
+# Longest wait for a turn before a submit gives up with GovernorTimeout.
+_GOV_ACQUIRE_TIMEOUT_S = 600.0
 
 
-def _gov_acquire(poll: bool = False) -> Optional[object]:
+def _gov_acquire(poll: bool = False, kind: str = "slide", front: bool = False,
+                 key: Optional[str] = None, sleeper: Optional[object] = None) -> Optional[object]:
     """Acquire one kie slot from the governor. Returns a lease, or None when
     the governor is absent (fail-soft — log and go).
 
     FIX 10: daily-cap exhaustion (GovernorDailyCapReached) and submit-side
     (poll=False) rate timeouts are NEVER fail-soft — they are re-raised so
     the phase parks instead of spending unthrottled.
+
+    ``kind`` orders this department's own line; ``front`` puts a job KIE said
+    429 to back at the front; ``key`` is the KIE key the job uses; ``sleeper``
+    is called while the submit waits for its turn (the batch looks at tasks
+    that are due in that time).
     """
     if _governor is None:
         return None
     try:
+        if poll:
+            return _governor.acquire(_GOV_PROVIDER, n=1, timeout_s=_GOV_ACQUIRE_TIMEOUT_S, poll=True)
         return _governor.acquire(
-            _GOV_PROVIDER, n=1, timeout_s=_GOV_ACQUIRE_TIMEOUT_S, poll=poll)
+            _GOV_PROVIDER, n=1, timeout_s=_GOV_ACQUIRE_TIMEOUT_S, poll=False,
+            kind=kind, front=front, key=key, sleep=sleeper)
     except Exception as exc:  # noqa: BLE001 — classified below, never masked blindly
         daily_cap_cls = getattr(_governor, "GovernorDailyCapReached", None)
         if daily_cap_cls is not None and isinstance(exc, daily_cap_cls):
@@ -1773,10 +1787,26 @@ def _gov_acquire(poll: bool = False) -> Optional[object]:
         timeout_cls = getattr(_governor, "GovernorTimeout", None)
         if not poll and timeout_cls is not None and isinstance(exc, timeout_cls):
             raise
-        kind = "poll" if poll else "submit"
-        print(f"    [governor] {kind} acquire unavailable ({exc.__class__.__name__}: "
+        if isinstance(exc, ImportError):
+            # The shared KIE counter is missing or unusable: fail closed beside
+            # GovernorTimeout so submits never run uncounted across skills.
+            raise
+        kind_name = "poll" if poll else "submit"
+        print(f"    [governor] {kind_name} acquire unavailable ({exc.__class__.__name__}: "
               f"{exc}) — proceeding unthrottled", file=sys.stderr, flush=True)
         return None
+
+
+def _gov_kie_answer(code: int, key: Optional[str] = None) -> None:
+    """Tell the governor what KIE said to a start (200, 429, 401, 403, 402).
+    402 opens credits_out, 401/403 key_refused, ten minutes of 429 with room in
+    the window key_cap; each answer can open its decision once."""
+    if _governor is None:
+        return
+    try:
+        _governor.kie_answer(code, key=key)
+    except Exception:  # noqa: BLE001 — telemetry must never raise into the render
+        pass
 
 
 def _gov_release(lease: Optional[object]) -> None:
@@ -1863,10 +1893,12 @@ def _http_json(method: str, url: str, api_key: str, body: Optional[dict] = None)
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
-            return json.loads(resp.read().decode())
+            reply = json.loads(resp.read().decode())
     except urllib.error.HTTPError as exc:
         if exc.code == 429:
             raise RateLimited(f"HTTP 429 from {url}")
+        if exc.code == 402:
+            raise CreditsOut(f"HTTP 402 from {url}: KIE credits are out")
         if exc.code in (401, 403):
             # PERMANENT auth failure (FIX-6): never transient, never retried. The
             # key/header/account is wrong and an identical re-submit fails forever —
@@ -1883,6 +1915,20 @@ def _http_json(method: str, url: str, api_key: str, body: Optional[dict] = None)
     except urllib.error.URLError as exc:
         # Network unreachable — fail loud (no substitution).
         raise RuntimeError(f"NETWORK ERROR reaching {url}: {exc}. KIE is unreachable.") from exc
+    # KIE answers HTTP 200 and still puts 429, 402, 401 or 403 inside the body's
+    # `code` (spec 02 R17, 03 §1). Always read it.
+    _body_code = reply.get("code") if isinstance(reply, dict) else None
+    if _body_code == 429:
+        raise RateLimited(f"KIE code 429 from {url}")
+    if _body_code == 402:
+        raise CreditsOut(f"KIE code 402 from {url}: KIE credits are out")
+    if _body_code in (401, 403):
+        raise AuthError(
+            f"KIE code {_body_code} {method} {url}\nResponse: {json.dumps(reply)}\n"
+            "Permanent auth failure — do NOT re-submit. Check the KIE_API_KEY, "
+            "the Authorization: Bearer header format, and that the key is not "
+            "locked/rate-blocked by the provider.")
+    return reply
 
 
 def _import_scanners():
@@ -2063,8 +2109,81 @@ def _slide_reference_urls(slide) -> list:
             f"{MAX_SLIDE_REFERENCE_URLS} input images per generation")
     return refs
 
+
+def picture_payload(prompt: str, input_urls: Optional[list] = None, *, models: Optional[tuple] = None,
+                    refs_field: str = "input_urls", quality: Optional[str] = None,
+                    output_format: Optional[str] = None) -> dict:
+    """The createTask body for one 16:9 / 2K picture. Any input picture picks the
+    image-to-image id, none picks text-to-image. ``models`` is a (text-to-image,
+    image-to-image) pair; without it the catalog is read again (FIX 13), so a catalog
+    bump changes what renders WITHOUT editing this pipeline code."""
+    model_t2i, model_i2i = models or _resolve_image_models()
+    fields = {"prompt": prompt}
+    if input_urls:
+        fields[refs_field] = list(input_urls)
+    fields["aspect_ratio"] = ASPECT_RATIO
+    fields["resolution"] = RESOLUTION
+    if quality:
+        fields["quality"] = quality
+    if output_format:
+        fields["output_format"] = output_format
+    return {"model": model_i2i if input_urls else model_t2i, "input": fields}
+
+
+def create_task(payload: dict, api_key: str) -> str:
+    """ONE createTask POST; returns KIE's task id. The caller holds a turn at the KIE
+    counter. Raises RateLimited on 429, AuthError on 401/403, CreditsOut on 402, and
+    otherwise the error itself; start_was_refused() says whether a task can exist."""
+    try:
+        resp = _http_json("POST", CREATE_URL, api_key, body=payload)
+    except RateLimited:
+        _gov_kie_answer(429, api_key)
+        raise
+    except AuthError:
+        _gov_kie_answer(401, api_key)
+        raise
+    except CreditsOut:
+        _gov_kie_answer(402, api_key)
+        raise
+    except Exception:
+        _gov_kie_answer(200, api_key)  # not KIE refusing the key or the pace
+        raise
+    code = resp.get("code")
+    if code == 429:
+        _gov_kie_answer(429, api_key)
+        raise RateLimited("createTask code 429")
+    if code in (401, 403):
+        _gov_kie_answer(401, api_key)
+        raise AuthError(
+            f"createTask code {code}. Full response: {json.dumps(resp)}\n"
+            "Permanent auth failure — do NOT re-submit.")
+    if code == 402:
+        _gov_kie_answer(402, api_key)
+        raise CreditsOut(f"createTask code 402: KIE credits are out. {json.dumps(resp)}")
+    _gov_kie_answer(200, api_key)
+    if code != 200:
+        exc = KieStartError(f"createTask non-200 code. Full response: {json.dumps(resp)}")
+        exc.code = code
+        raise exc
+    task_id = (resp.get("data") or {}).get("taskId")
+    if not task_id:
+        raise RuntimeError(f"createTask 200 but no taskId. Full response: {json.dumps(resp)}")
+    return task_id
+
+
+def start_was_refused(exc: BaseException) -> bool:
+    """True only when KIE cannot hold a task for this start: KIE said no to it (a 4xx),
+    or the request never got out. No answer, or a 5xx, is never proof of that."""
+    cause = exc.__cause__
+    code = getattr(exc, "code", None) or getattr(cause, "code", None)
+    if isinstance(code, int):
+        return 400 <= code < 500 and code != 408
+    return isinstance(cause, urllib.error.URLError)  # urllib raises this only while connecting or sending
+
+
 def submit_task(prompt: str, api_key: str, logo_url: Optional[str] = None,
-                reference_urls: Optional[list] = None) -> str:
+                reference_urls: Optional[list] = None, *, kind: str = "slide",
+                front: bool = False, sleeper: Optional[object] = None) -> str:
     # Make the English/Latin anti-garble pin REAL: append it (belt-and-braces) if the
     # authored rich prompt does not already carry it. Before this, ENGLISH_PIN was a dead
     # constant — defined and appended nowhere — so the #1 defense against garbled/CJK baked
@@ -2076,8 +2195,6 @@ def submit_task(prompt: str, api_key: str, logo_url: Optional[str] = None,
     # PD-091: the client's own photos (reference_urls) ride the same channel, after
     # the logo, so the payload order is [logo, ref1, ref2, ...].
     # No logo_url and no references -> plain text-to-image, byte for byte as before.
-    # FIX 13: re-resolve the alias per submit so a catalog bump changes what renders
-    # WITHOUT editing this pipeline code.
     refs = [str(u).strip() for u in (reference_urls or []) if str(u).strip()]
     if len(refs) > MAX_SLIDE_REFERENCE_URLS:
         raise ValueError(
@@ -2085,51 +2202,20 @@ def submit_task(prompt: str, api_key: str, logo_url: Optional[str] = None,
             f"{MAX_SLIDE_REFERENCE_URLS} input images per generation")
     for u in refs:
         assert_url_scheme_allowed(u, what="slide reference_urls")
-    model_t2i, model_i2i = _resolve_image_models()
-    input_urls = ([logo_url] if logo_url else []) + refs
-    if input_urls:
-        payload = {
-            "model": model_i2i,
-            "input": {
-                "prompt": prompt,
-                "input_urls": input_urls,
-                "aspect_ratio": ASPECT_RATIO,
-                "resolution": RESOLUTION,
-            },
-        }
-    else:
-        payload = {
-            "model": model_t2i,
-            "input": {
-                "prompt": prompt,
-                "aspect_ratio": ASPECT_RATIO,
-                "resolution": RESOLUTION,
-            },
-        }
-    # FIX 23a [FIX 14]: the createTask POST acquires a kie slot from the governor
-    # first — the rate bucket enforces <= 20 new-generation requests per rolling
-    # 10 s (providers.yaml.kie.burst) and max_inflight caps the concurrent task
-    # count. A None lease = governor absent or timed out (fail-soft, see
-    # _gov_acquire). report_ok / report_429 feed the governor's 429 telemetry so
-    # a live HTTP 429 halves the refill rate for the next 60 s.
-    lease = _gov_acquire(poll=False)
-    try:
-        resp = _http_json("POST", CREATE_URL, api_key, body=payload)
-    except RateLimited:
-        _gov_report("429")
-        raise
-    except Exception:
-        _gov_report("ok")  # a non-429 transport failure is not throttling; recover rate
-        raise
-    finally:
-        _gov_release(lease)
-    _gov_report("ok")
-    if resp.get("code") != 200:
-        raise RuntimeError(f"createTask non-200 code. Full response: {json.dumps(resp)}")
-    task_id = (resp.get("data") or {}).get("taskId")
-    if not task_id:
-        raise RuntimeError(f"createTask 200 but no taskId. Full response: {json.dumps(resp)}")
-    return task_id
+    payload = picture_payload(prompt, ([logo_url] if logo_url else []) + refs)
+    # Every start waits for a turn at the ONE KIE counter (spec 02 R17). A 429
+    # goes back to the front of the line and is sent again when there is room;
+    # no count of 429s fails a slide (R18). 402, 401 and 403 open a decision for
+    # the person (governor.kie_answer) and are raised to the caller.
+    while True:
+        lease = _gov_acquire(poll=False, kind=kind, front=front, key=api_key,
+                             sleeper=sleeper)
+        try:
+            return create_task(payload, api_key)
+        except RateLimited:
+            front = True
+        finally:
+            _gov_release(lease)
 
 
 def _poll_interval_for_elapsed(elapsed_s: float) -> int:
@@ -2174,23 +2260,16 @@ def poll_task(task_id: str, api_key: str) -> str:
                 "Render FAILED — the kie task never reached a terminal state."
             )
         passes += 1
-        # FIX 23a [FIX 14]: every recordInfo GET acquires a kie slot too.
-        # poll=True marks a poll GET — the governor bypasses the rate bucket for
-        # polls (providers.yaml.kie.poll_counts_toward_rps=false) but still
-        # enforces max_inflight and the daily cap, so a poll storm can never
-        # exceed the provider's concurrent-task model.
-        lease = _gov_acquire(poll=True)
+        # A status check uses no KIE start and no governor slot (spec 02 R17).
         try:
             resp = _http_json("GET", url, api_key)
         except RateLimited:
-            _gov_report("429")
+            # A look answered 429: slow down and keep looking; no slide fails.
+            time.sleep(max(_poll_interval_for_elapsed(time.time() - started), POLL_429_SLOW_S))
+            continue
+        except AuthError:
+            _gov_kie_answer(401, api_key)
             raise
-        except Exception:
-            _gov_report("ok")
-            raise
-        finally:
-            _gov_release(lease)
-        _gov_report("ok")
         data = resp.get("data") or {}
         state = str(data.get("state", "")).lower()
         last_state = state
@@ -2227,53 +2306,53 @@ def poll_task_once(task_id: str, api_key: str) -> dict:
 
         {"state": "success", "result_url": "<first resultUrls[0]>"}
         {"state": "<in-flight>", "result_url": None}   # generating/waiting/queuing/etc.
-        raises RuntimeError on a terminal FAIL state
+        raises KieTaskFailed (a RuntimeError) on a terminal FAIL state or a broken result
 
-    The batch loop calls this for every pending task on a shared 10s cadence, so one
+    A finished task also carries ``credits`` when KIE says what it used.
+
+    The batch loop calls this for every pending task on a shared 5 s cadence, so one
     slow slide never delays the download of a fast one and a failed slide surfaces
     immediately instead of holding the pass. 429 is surfaced as RateLimited (the
-    caller retries that task on the next pass).
+    caller looks again later, more slowly); it never fails a slide.
 
-    FIX 23a [FIX 14]: the recordInfo GET acquires a kie slot from the governor
-    first (poll=True — bypasses the rate bucket per providers.yaml.kie.
-    poll_counts_toward_rps=false but still respects max_inflight=100 and the
-    daily cap). report_ok / report_429 feed the governor's 429 telemetry."""
+    A status check uses no KIE start and no governor slot (spec 02 R17)."""
     url = f"{POLL_URL}?taskId={task_id}"
-    lease = _gov_acquire(poll=True)
     try:
         resp = _http_json("GET", url, api_key)
     except RateLimited:
-        _gov_report("429")
+        _gov_kie_answer(429, api_key)
         raise
-    except Exception:
-        _gov_report("ok")
+    except AuthError:
+        _gov_kie_answer(401, api_key)
         raise
-    finally:
-        _gov_release(lease)
-    _gov_report("ok")
     data = resp.get("data") or {}
     state = str(data.get("state", "")).lower()
+    used = data.get("creditsConsumed")
+
+    def _failed(why: str) -> KieTaskFailed:
+        exc = KieTaskFailed(f"taskId {task_id}: {why}")
+        exc.credits = used
+        return exc
 
     if state == "success":
         result_json_str = data.get("resultJson")
         if not result_json_str:
-            raise RuntimeError(
-                f"taskId {task_id}: success but no resultJson: {json.dumps(resp)}")
+            raise _failed(f"success but no resultJson: {json.dumps(resp)}")
         try:
             result_obj = json.loads(result_json_str)
         except (TypeError, ValueError) as exc:
-            raise RuntimeError(
-                f"taskId {task_id}: resultJson is not valid JSON: {exc}") from exc
+            raise _failed(f"resultJson is not valid JSON: {exc}") from exc
         urls = result_obj.get("resultUrls", []) or []
         if not urls:
-            raise RuntimeError(f"taskId {task_id}: empty resultUrls: {json.dumps(result_obj)}")
-        return {"state": "success", "result_url": urls[0]}
+            raise _failed(f"empty resultUrls: {json.dumps(result_obj)}")
+        done = {"state": "success", "result_url": urls[0]}
+        if used is not None:
+            done["credits"] = used
+        return done
 
     if state in ("fail", "failed", "error", "cancelled"):
-        raise RuntimeError(
-            f"taskId {task_id}: terminal state '{state}' "
-            f"failCode={data.get('failCode')} failMsg={data.get('failMsg')}"
-        )
+        raise _failed(f"terminal state '{state}' "
+                      f"failCode={data.get('failCode')} failMsg={data.get('failMsg')}")
 
     # Any other state = still in flight (generating/waiting/queuing/queued/processing/
     # running/pending). Return it verbatim so the batch loop can log + keep polling.
@@ -2292,19 +2371,13 @@ def download_image(url: str, dest: Path, api_key: str) -> int:
     # Refuse anything that is not http(s) before opening it (a file:// result URL
     # would otherwise read an arbitrary local file into the slide PNG).
     assert_url_scheme_allowed(url, what="KIE result URL")
-    # FIX 23a [FIX 14]: the CDN GET is an outbound kie call too — acquire a slot
-    # (poll=True: rate-bucket-exempt per providers.yaml.kie, max_inflight-bound)
-    # so result downloads cannot stack past the provider's concurrent ceiling.
-    lease = _gov_acquire(poll=True)
-    try:
-        req = urllib.request.Request(url, headers={
-            "Authorization": f"Bearer {api_key}",
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
-        })
-        with urllib.request.urlopen(req, timeout=180) as resp:
-            dest.write_bytes(resp.read())
-    finally:
-        _gov_release(lease)
+    # Downloading a finished picture is not a KIE start and uses no counter turn.
+    req = urllib.request.Request(url, headers={
+        "Authorization": f"Bearer {api_key}",
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+    })
+    with urllib.request.urlopen(req, timeout=180) as resp:
+        dest.write_bytes(resp.read())
     return dest.stat().st_size
 
 
@@ -2428,7 +2501,8 @@ def slide_name(ordinal: int) -> str:
 
 
 def render_slide(slide: dict, api_key: str, renders_dir: Path, run_dir: Path,
-                 has_official_logo: bool = False, logo_url: Optional[str] = None) -> dict:
+                 has_official_logo: bool = False, logo_url: Optional[str] = None,
+                 kind: str = "slide") -> dict:
     """
     Render a single slide. Returns {"slide", "file", "taskId"} on success.
     Raises RuntimeError if all SLIDE_MAX_ATTEMPTS fail.
@@ -2465,23 +2539,11 @@ def render_slide(slide: dict, api_key: str, renders_dir: Path, run_dir: Path,
     for attempt in range(1, SLIDE_MAX_ATTEMPTS + 1):
         print(f"  [{name}] attempt {attempt}/{SLIDE_MAX_ATTEMPTS}", flush=True)
         try:
-            # submit (429-aware). F07: bounded — see KIE_SUBMIT_MAX_429.
-            _rl_streak = 0
-            while True:
-                try:
-                    task_id = submit_task(prompt, api_key, logo_url=logo_url,
-                                          reference_urls=_slide_reference_urls(slide))
-                    break
-                except RateLimited:
-                    _rl_streak += 1
-                    if _rl_streak >= KIE_SUBMIT_MAX_429:
-                        raise RuntimeError(
-                            f"[submit] rate-limited {KIE_SUBMIT_MAX_429} consecutive "
-                            f"times ({KIE_SUBMIT_MAX_429 * RATE_LIMIT_SLEEP_S}s of "
-                            "sustained throttling) — giving up on this slide (F07)")
-                    print(f"    [submit] 429 — sleeping {RATE_LIMIT_SLEEP_S}s "
-                          f"({_rl_streak}/{KIE_SUBMIT_MAX_429})", flush=True)
-                    time.sleep(RATE_LIMIT_SLEEP_S)
+            # submit_task waits for its turn at the shared counter and sends a
+            # 429 back to the front of the line; it never fails the slide for it.
+            _kind_kw = {"kind": kind} if kind != "slide" else {}   # older callers/patches pass 4 args
+            task_id = submit_task(prompt, api_key, logo_url=logo_url,
+                                  reference_urls=_slide_reference_urls(slide), **_kind_kw)
             print(f"    submitted -> taskId={task_id}", flush=True)
             _checkpoint_pending_task(run_dir, ordinal, task_id, attempt)
             result_url = poll_task(task_id, api_key)
@@ -2497,11 +2559,10 @@ def render_slide(slide: dict, api_key: str, renders_dir: Path, run_dir: Path,
             print(f"    downloaded+verified -> {out_path} ({size:,} bytes)", flush=True)
             _record_completed_task(run_dir, ordinal, task_id, out_path)
             return {"slide": ordinal, "file": str(out_path), "taskId": task_id}
-        except AuthError:
-            # FIX-6 — fail-fast on auth errors. A 401/403 is PERMANENT: the identical
-            # request can never succeed, so backoff-re-submitting is a token furnace
-            # (the observed 164x "backing off" 401 tailspin). Re-raise immediately —
-            # zero backoff, zero re-submits — so the slide fails fast (< 2s).
+        except (AuthError, CreditsOut):
+            # FIX-6 — fail-fast on auth errors (and credits out): the key refused or
+            # the account has no credits, so re-sending is a token furnace. Raised at
+            # once for the caller; the decision is opened by the governor.
             raise
         except RenderPollTimeout:
             # FIX-7 (D14): a task that never reaches a terminal state within the
@@ -2548,63 +2609,41 @@ def render_slides_batch(slides: list, api_key: str, renders_dir: Path, run_dir: 
                         has_official_logo: bool = False, logo_url: Optional[str] = None,
                         submit_interval: float = BATCH_SUBMIT_INTERVAL_S,
                         poll_interval: float = BATCH_POLL_INTERVAL_S,
-                        max_seconds: float = BATCH_MAX_POLL_SECONDS) -> dict:
-    """Batch-render every slide against KIE.ai, the way D22's live fix proved works.
+                        max_seconds: float = BATCH_MAX_POLL_SECONDS,
+                        kind: str = "slide") -> dict:
+    """Batch-render every slide against KIE.ai, paced by the ONE shared KIE counter.
 
-    Phase A — SUBMIT ALL: every prompt is submitted once to createTask, spaced
-      BATCH_SUBMIT_INTERVAL_S (0.6s) apart. KIE allows 20 requests per 10s and 100+
-      concurrent tasks (verified live: a burst of 8 rapid submits all returned 200;
-      a 17-slide batch rendered + downloaded in ~3 min), so a 20-slide deck lands its
-      whole submission window in ~12s — far under the 20/10s cap. A 429 (rate limit)
-      is the ONLY submission error that retries, with the existing RATE_LIMIT_SLEEP_S
-      backoff; any other error is recorded against that slide and submission continues,
-      so one bad prompt never blocks the other 19 (the run still FAILS LOUD at the end
-      if any slide failed — never a silently-partial deck).
+    Submits: every createTask waits for a turn at the shared counter
+      (shared-utils/kie_counter.py: 20 new jobs in any rolling 10 s for the whole
+      account, shared with every other skill on this computer). Inside this
+      department's line the kinds go in the order look samples, re-renders,
+      slides, page designs, workbook. ``submit_interval`` only adds optional
+      extra spacing; the default is 0 and the counter alone sets the pace.
 
-    Phase B — POLL ALL + DOWNLOAD AS FINISHED: every submitted taskId is polled on
-      one shared cadence (BATCH_POLL_INTERVAL_S = 10s). The moment a task's state
-      turns 'success' its image is downloaded + verified + recorded, and that task is
-      removed from the poll set — so a fast slide is never held hostage by the slowest
-      one. Terminal states (fail/failed/error/cancelled) are recorded as failures and
-      also removed. A hard wall-clock cap (BATCH_MAX_POLL_SECONDS = 15 min) makes a
-      genuinely-stuck task surface FAIL instead of hanging the run forever (D14).
+    A 429 (outside or inside the body code) puts the slide back at the front of
+      the line and is sent again when there is room. No count of 429s fails a
+      slide. Ten minutes of nothing but 429 while the window has room opens the
+      ``key_cap`` decision. A 402 opens ``credits_out`` and the slide waits to be
+      tried again; a 401/403 opens ``key_refused`` and that slide is not retried.
+      In all three the rest of the run keeps working.
 
-    The per-slide rich-prompt gate (load_rich_prompt), the English pin, logo compositing
-    (i2i via input_urls), post-download aspect/OCR verification, and the U028 task-id
-    checkpoint all still run per slide — batch does NOT weaken a single gate; it only
-    changes WHEN submission happens (all up front) and WHEN polling happens (all at once).
+    Looks: each task is looked at right away and then every ``poll_interval``
+      seconds (5 s by default, spec 02 R19); one pass looks at every task that is
+      due, and a finished picture is downloaded, verified and recorded at once.
+      A look answered 429 just waits longer; it never fails a slide and uses no
+      start. A task still unfinished ``max_seconds`` after the last submit is
+      surfaced as a failure (no hang).
 
-    PD-070 — RETRY INSIDE THE BATCH: a slide that fails at submit, poll, or
-    download/verify is re-submitted with the IDENTICAL request up to
-    SLIDE_MAX_ATTEMPTS (the render_slide ladder) instead of being parked as a
-    failure while its siblings finish. One exhausted ladder contributes exactly
-    ONE failure row. An AuthError (HTTP 401/403) is permanent and is NEVER
-    retried — zero re-submits.
-
-    Returns the same contract main() consumed from the thread pool:
-      {"rendered": [ {slide,file,taskId} ... ], "failures": [ {slide,error} ... ]}
+    Retries (PD-070): a slide that fails at submit, look, or download/verify is
+      sent again with the IDENTICAL request up to SLIDE_MAX_ATTEMPTS. AuthError
+      is never retried. Returns {"rendered": [...], "failures": [...]}.
     """
     ordered = sorted(slides, key=lambda s: s["slide"])
     n = len(ordered)
     renders_dir.mkdir(parents=True, exist_ok=True)
-
-    # ---- Phase A: submit every prompt once, 0.6s apart ----
-    submitted = {}  # ordinal -> (slide, task_id)
-    # FIX 23a: failures can also surface during the in-flight-cap DRAIN pass
-    # (below) while Phase A is still submitting, and PD-070 retries live here
-    # too, so this ONE list is the batch's failure ledger from start to finish.
-    poll_failures: list = []
     start = time.time()
-
-    # F08 — RESUME REUSE: before re-submitting ANY slide, check the completed-task
-    # ledger (pending_tasks.json records written by _record_completed_task) for an
-    # existing VERIFIED render of this slide. A crash mid-batch used to re-bill ALL
-    # slides on resume even though most PNGs were already rendered, verified, and
-    # recorded with their sha256. A ledger entry counts ONLY when: completed=True,
-    # the recorded output_path still exists, and its sha256 matches the recorded
-    # one — i.e., exactly the evidence a fresh download+verify would produce.
-    # Anything else falls through to a fresh submit. The runner's FIX-E2E gate
-    # re-verifies the full set afterwards either way.
+    poll_failures: list = []       # the batch's failure ledger
+    _rendered: list = []
     _reused: list = []
     pending_submit: list = []
 
@@ -2626,6 +2665,8 @@ def render_slides_batch(slides: list, api_key: str, renders_dir: Path, run_dir: 
             return None
         return p
 
+    # F08 — RESUME REUSE: a slide whose verified PNG is already on disk (sha256
+    # matching the ledger) is never paid for again.
     for slide in ordered:
         ordinal = int(slide["slide"])
         name = slide_name(ordinal)  # FIX 108: one two-digit convention, everywhere
@@ -2648,196 +2689,195 @@ def render_slides_batch(slides: list, api_key: str, renders_dir: Path, run_dir: 
               f"slide(s) {_reused}; submitting only the remaining "
               f"{len(pending_submit)} ===", flush=True)
 
-    print(f"=== BATCH SUBMIT: {len(pending_submit)} prompts, {submit_interval:.1f}s apart "
-          f"(kie 20/10s cap + {len(pending_submit)} max concurrent tasks) ===", flush=True)
-    # FIX 23a [FIX 14] IN-FLIGHT CAP: `submitted` (Phase A) + the pending set is the
-    # deck's true KIE in-flight count — every createTask is one live task from submit
-    # until its terminal poll. The batch gate here blocks the loop from pushing the
-    # count past providers.yaml.kie.max_inflight (100); the submit itself re-checks
-    # through the governor. 100 when the governor is absent (the documented ceiling).
-    _kie_max_inflight = _gov_max_inflight()
-    _inflight_cap_wait_s = 30.0  # per-iteration wait for a slot to free up
+    print(f"=== BATCH SUBMIT: {len(pending_submit)} prompts; the shared KIE counter sets the "
+          f"pace (20 starts per 10 s for the whole account) ===", flush=True)
 
-    # FIX 23a: when the in-flight cap is reached DURING Phase A, polling has not
-    # started yet (Phase B runs after the whole submit loop), so waiting for a
-    # slot would deadlock on any deck larger than the cap — nothing frees a slot
-    # because nothing is being polled. The drain pass polls the live tasks
-    # (poll_task_once already acquires a poll=True governor slot per GET) and
-    # removes terminal tasks from `submitted`: a finished render is downloaded +
-    # verified + recorded exactly as Phase B would do it, and Phase B then finds
-    # it already landed (it is neither in `submitted` nor re-polled); a failed
-    # task is surfaced as a failure. Non-terminal tasks stay live and the gate
-    # waits for the next drain.
-    _rendered_pre: list = []
-
-    # PD-070 — RETRY A FAILED SLIDE INSIDE THE BATCH. A slide that fails mid-batch
-    # (submit, poll, or download/verify) is re-submitted with the IDENTICAL request
-    # up to SLIDE_MAX_ATTEMPTS — the same ladder render_slide uses — instead of being
-    # parked as a failure while its siblings finish their polls. A permanent
-    # AuthError is NEVER retried (FIX-6: an identical 401/403 fails forever, so a
-    # re-submit is a token furnace). `_attempts` counts SUBMISSIONS per slide
-    # ordinal; the first submit is attempt 1.
     _attempts: dict = {}
+    waiting: list = []             # slides waiting for a turn to be sent (front of line first)
+    inflight: dict = {}            # ordinal -> {"slide", "task_id", "looks", "next_look"}
+    done: set = set()
+    poll_start = [None]            # when nothing was left to submit: the cap counts from here
+    next_submit_at = [0.0]
+    pass_no = [0]
 
-    def _submit_slide(slide: dict, ordinal: int, attempt: int) -> str:
-        """One 429-aware createTask for `slide`; records the attempt count.
-        Raises AuthError (the caller never retries it) and any other submit error
-        to the caller."""
-        prompt = load_rich_prompt(slide, run_dir)
-        # F07: bounded — KIE_SUBMIT_MAX_429 consecutive backoffs then this slide
-        # FAILS (batch continues; the failure is surfaced, never a silent hang).
-        _rl_streak = 0
-        while True:
-            try:
-                task_id = submit_task(prompt, api_key, logo_url=logo_url,
-                                      reference_urls=_slide_reference_urls(slide))
-                break
-            except RateLimited:
-                _rl_streak += 1
-                if _rl_streak >= KIE_SUBMIT_MAX_429:
-                    raise RuntimeError(
-                        f"[submit] rate-limited {KIE_SUBMIT_MAX_429} consecutive "
-                        f"times ({KIE_SUBMIT_MAX_429 * RATE_LIMIT_SLEEP_S}s of "
-                        "sustained throttling) — giving up on this slide (F07)")
-                print(f"    [submit] 429 — sleeping {RATE_LIMIT_SLEEP_S}s "
-                      f"({_rl_streak}/{KIE_SUBMIT_MAX_429})", flush=True)
-                time.sleep(RATE_LIMIT_SLEEP_S)
-        _attempts[ordinal] = attempt
-        print(f"  [{slide_name(ordinal)}] submitted (attempt "
-              f"{attempt}/{SLIDE_MAX_ATTEMPTS}) -> taskId={task_id}", flush=True)
-        return task_id
-
-    def _retry_or_fail(ordinal: int, slide: dict, exc: Exception) -> Optional[str]:
-        """Return a FRESH taskId after re-submitting the identical request, or None
-        when the slide is terminal — in which case EXACTLY ONE failure row has been
-        appended to poll_failures. AuthError and an exhausted attempt ladder are
-        terminal; every other error backs off and re-submits."""
-        name = slide_name(ordinal)
-        # The dead task's checkpoint record must never be resumed again.
+    def _fail(ordinal: int, slide: dict, error: str) -> None:
+        poll_failures.append({"slide": ordinal, "error": error})
         _clear_pending_task(run_dir, ordinal)
+        done.add(ordinal)
+
+    def _enqueue(slide: dict, front: bool = False) -> None:
+        if front:
+            waiting.insert(0, slide)
+        else:
+            waiting.append(slide)
+
+    def _retry_or_fail(ordinal: int, slide: dict, exc: Exception) -> None:
+        """PD-070: send the identical request again after a backoff, up to
+        SLIDE_MAX_ATTEMPTS; AuthError and an exhausted ladder are terminal and
+        add EXACTLY ONE failure row."""
+        name = slide_name(ordinal)
+        _clear_pending_task(run_dir, ordinal)  # the dead task's record must never be resumed
         if isinstance(exc, AuthError):
             print(f"  [{name}] AUTH ERROR — not retried: {exc}",
                   file=sys.stderr, flush=True)
-            poll_failures.append({"slide": ordinal, "error": str(exc)})
-            return None
-        while True:
-            attempt = _attempts.get(ordinal, 1)
-            if attempt >= SLIDE_MAX_ATTEMPTS:
-                print(f"  [{name}] FAILED after {attempt} attempts: {exc}",
-                      file=sys.stderr, flush=True)
-                poll_failures.append({"slide": ordinal, "error": str(exc)})
-                return None
-            backoff = min(SLIDE_BACKOFF_CAP_S, SLIDE_BACKOFF_BASE * (2 ** (attempt - 1)))
-            print(f"  [{name}] attempt {attempt}/{SLIDE_MAX_ATTEMPTS} failed: {exc} — "
-                  f"re-submitting the identical request in {backoff:.0f}s (PD-070)",
+            _fail(ordinal, slide, str(exc))
+            return
+        attempt = _attempts.get(ordinal, 1)
+        if attempt >= SLIDE_MAX_ATTEMPTS:
+            print(f"  [{name}] FAILED after {attempt} attempts: {exc}",
                   file=sys.stderr, flush=True)
-            time.sleep(backoff)
-            # Count the attempt BEFORE issuing it so a submit that itself fails
-            # advances the ladder instead of re-trying at the same rung forever.
-            _attempts[ordinal] = attempt + 1
-            try:
-                task_id = _submit_slide(slide, ordinal, attempt + 1)
-            except AuthError as aexc:
-                print(f"  [{name}] AUTH ERROR — not retried: {aexc}",
-                      file=sys.stderr, flush=True)
-                poll_failures.append({"slide": ordinal, "error": str(aexc)})
-                return None
-            except Exception as aexc:  # noqa: BLE001 — next rung of the ladder
-                exc = aexc
-                continue
-            _checkpoint_pending_task(run_dir, ordinal, task_id, attempt + 1)
-            return task_id
+            _fail(ordinal, slide, str(exc))
+            return
+        backoff = min(SLIDE_BACKOFF_CAP_S, SLIDE_BACKOFF_BASE * (2 ** (attempt - 1)))
+        print(f"  [{name}] attempt {attempt}/{SLIDE_MAX_ATTEMPTS} failed: {exc} — "
+              f"re-submitting the identical request in {backoff:.0f}s (PD-070)",
+              file=sys.stderr, flush=True)
+        time.sleep(backoff)
+        _attempts[ordinal] = attempt + 1   # count the attempt BEFORE issuing it
+        _enqueue(slide, front=True)
 
-    def _drain_finished_inflight() -> None:
-        """Poll every live in-flight task once; free the slots of the ones that
-        reached a terminal state. Runs ONLY inside the in-flight-cap wait, so it
-        cannot race Phase B (which has not started)."""
-        for _ord, (_sl, _tid) in list(submitted.items()):
-            _nm = slide_name(_ord)
+    def _serve_due_looks() -> None:
+        """Look once at every task whose turn to be looked at has come, and save
+        each finished picture at once. Also called while a submit waits for its
+        turn at the counter, so a picture that finishes during a long submit run
+        is still saved within one look interval."""
+        now = time.time()
+        due = sorted(o for o, st in inflight.items() if st["next_look"] <= now)
+        if not due:
+            return
+        pass_no[0] += 1
+        for ordinal in due:
+            st = inflight.get(ordinal)
+            if st is None:
+                continue
+            slide, task_id = st["slide"], st["task_id"]
+            name = slide_name(ordinal)  # FIX 108: one two-digit convention, everywhere
             try:
-                _st = poll_task_once(_tid, api_key)
+                status = poll_task_once(task_id, api_key)
             except RateLimited:
-                print(f"    [drain] {_nm} 429 — retry next drain pass", flush=True)
+                # A look answered 429: wait longer and look again. No slide fails.
+                print(f"    [poll {pass_no[0]}] {name} 429 — look again later, slower", flush=True)
+                st["next_look"] = time.time() + max(poll_interval, POLL_429_SLOW_S)
+                continue
+            except AuthError as exc:
+                inflight.pop(ordinal, None)
+                _retry_or_fail(ordinal, slide, exc)
                 continue
             except Exception as exc:  # noqa: BLE001 — retry inside the batch (PD-070)
-                print(f"  [{_nm}] DRAIN POLL FAILED: {exc}", file=sys.stderr, flush=True)
-                _new_tid = _retry_or_fail(_ord, _sl, exc)
-                if _new_tid is None:
-                    submitted.pop(_ord, None)
-                else:
-                    submitted[_ord] = (_sl, _new_tid)
+                inflight.pop(ordinal, None)
+                print(f"  [{name}] POLL FAILED: {exc}", file=sys.stderr, flush=True)
+                _retry_or_fail(ordinal, slide, exc)
                 continue
-            if _st.get("state") != "success":
-                continue  # still in flight — keep the slot, poll again next pass
+            st["looks"] += 1
+            st["next_look"] = time.time() + poll_interval
+            if status.get("state") != "success":
+                # Still in flight (generating/waiting/queuing/...): keep it and look again.
+                print(f"    [poll {pass_no[0]}] {name} state={status.get('state')!r}", flush=True)
+                continue
+            inflight.pop(ordinal, None)
             try:
-                _out = renders_dir / f"{_nm}.png"
-                download_image(_st.get("result_url"), _out, api_key)
-                verify_png(_out)
-                _verify_aspect_and_readback(_out, _sl, _ord)
-                _record_completed_task(run_dir, _ord, _tid, _out)
-                _rendered_pre.append({"slide": _ord, "file": str(_out), "taskId": _tid})
-                print(f"  [{_nm}] drained + verified during in-flight wait "
-                      f"({_out})", flush=True)
+                out_path = renders_dir / f"{name}.png"
+                download_image(status.get("result_url"), out_path, api_key)
+                verify_png(out_path)
+                _verify_aspect_and_readback(out_path, slide, ordinal)
+                size = out_path.stat().st_size
+                print(f"  [{name}] downloaded+verified -> {out_path} ({size:,} bytes)",
+                      flush=True)
+                _record_completed_task(run_dir, ordinal, task_id, out_path)
+                _rendered.append({"slide": ordinal, "file": str(out_path), "taskId": task_id})
+                done.add(ordinal)
+            except AuthError as exc:
+                _retry_or_fail(ordinal, slide, exc)
             except Exception as exc:  # noqa: BLE001 — retry inside the batch (PD-070)
-                print(f"  [{_nm}] DRAIN DOWNLOAD/VERIFY FAILED: {exc}",
+                print(f"  [{name}] DOWNLOAD/VERIFY FAILED: {exc}", file=sys.stderr, flush=True)
+                _retry_or_fail(ordinal, slide, exc)
+
+    def _submit(slide: dict, ordinal: int) -> None:
+        """One createTask for `slide`; submit_task waits for its turn at the
+        shared counter and sends 429s back to the front of the line."""
+        prompt = load_rich_prompt(slide, run_dir)
+        def _look_and_rest(seconds):
+            _serve_due_looks()      # in the wait for a turn: look at tasks that are due
+            time.sleep(seconds)
+
+        task_id = submit_task(prompt, api_key, logo_url=logo_url,
+                              reference_urls=_slide_reference_urls(slide), kind=kind,
+                              sleeper=_look_and_rest)
+        print(f"  [{slide_name(ordinal)}] submitted (attempt "
+              f"{_attempts.get(ordinal, 1)}/{SLIDE_MAX_ATTEMPTS}) -> taskId={task_id}",
+              flush=True)
+        inflight[ordinal] = {"slide": slide, "task_id": task_id, "looks": 0,
+                             "next_look": time.time()}
+
+    while len(done) < n:
+        now = time.time()
+        # (1) The cap counts from the moment nothing was left to submit.
+        if poll_start[0] is not None and now - poll_start[0] >= max_seconds:
+            for ordinal, st in sorted(inflight.items()):
+                name = slide_name(ordinal)  # FIX 108: one two-digit convention, everywhere
+                poll_failures.append({"slide": ordinal,
+                                      "error": f"taskId {st['task_id']} still pending after "
+                                               f"{max_seconds:.0f}s — surfaced FAIL (no hang)"})
+                print(f"  [{name}] POLL CAP REACHED ({max_seconds:.0f}s) — FAIL: {st['task_id']}",
                       file=sys.stderr, flush=True)
-                _new_tid = _retry_or_fail(_ord, _sl, exc)
-                if _new_tid is None:
-                    submitted.pop(_ord, None)
-                else:
-                    submitted[_ord] = (_sl, _new_tid)
-                continue
-            submitted.pop(_ord, None)
+                _clear_pending_task(run_dir, ordinal)
+                done.add(ordinal)
+            inflight.clear()
+            for slide in list(waiting) + list(pending_submit):
+                ordinal = int(slide["slide"])
+                poll_failures.append({"slide": ordinal,
+                                      "error": f"slide still waiting to be sent after "
+                                               f"{max_seconds:.0f}s — surfaced FAIL (no hang)"})
+                done.add(ordinal)
+            waiting.clear()
+            pending_submit.clear()
+            break
+        # (2) One submit when it is time and there is a slide to send.
+        if (pending_submit or waiting) and now >= next_submit_at[0]:
+            slide = pending_submit.pop(0) if pending_submit else waiting.pop(0)
+            ordinal = int(slide["slide"])
+            name = slide_name(ordinal)  # FIX 108: one two-digit convention, everywhere
+            _attempts[ordinal] = _attempts.get(ordinal, 1)
+            try:
+                _submit(slide, ordinal)
+            except AuthError as exc:
+                # Permanent auth failure — the identical request fails forever.
+                print(f"  [{name}] SUBMIT AUTH ERROR — not retried: {exc}",
+                      file=sys.stderr, flush=True)
+                _fail(ordinal, slide, str(exc))
+            except CreditsOut as exc:
+                # credits_out is opened by the governor. The slide is not failed:
+                # it waits at the front and is tried again; the rest keeps going.
+                print(f"  [{name}] KIE credits are out — will try again: {exc}",
+                      file=sys.stderr, flush=True)
+                _enqueue(slide, front=True)
+                time.sleep(CREDITS_PAUSE_S)
+            except Exception as exc:  # noqa: BLE001 — one bad prompt must not block 19
+                print(f"  [{name}] SUBMIT FAILED: {exc}", file=sys.stderr, flush=True)
+                _retry_or_fail(ordinal, slide, exc)
+            next_submit_at[0] = time.time() + submit_interval
+            continue
+        # (3) Once nothing is left to send, the cap's clock starts.
+        if poll_start[0] is None and not pending_submit and not waiting:
+            poll_start[0] = time.time()
+        # (4) Look at every task whose turn has come.
+        _serve_due_looks()
+        # (5) Rest until the next submit or look is due (never long, so the cap is prompt).
+        if len(done) < n:
+            now = time.time()
+            wake = [now + 0.25]
+            if inflight:
+                wake.append(min(st["next_look"] for st in inflight.values()))
+            if pending_submit or waiting:
+                wake.append(max(now, next_submit_at[0]))
+            if poll_start[0] is not None:
+                wake.append(poll_start[0] + max_seconds)
+            delay = min(wake) - now
+            if delay > 0:
+                time.sleep(min(delay, 0.25))
 
-    for slide in pending_submit:
-        ordinal = int(slide["slide"])
-        name = slide_name(ordinal)  # FIX 108: one two-digit convention, everywhere
-        # FIX 23a: gate BEFORE the submit — len(submitted) is tasks awaiting a
-        # terminal state (they only leave `submitted` when Phase B removes them;
-        # within Phase A it is exactly the live in-flight count). Wait for a slot,
-        # draining terminal tasks so the wait can actually end (FIX 23a deadlock:
-        # on a deck larger than the cap, Phase A alone never frees a slot).
-        while len(submitted) >= _kie_max_inflight:
-            print(f"  [{name}] in-flight cap {_kie_max_inflight} reached "
-                  f"({len(submitted)} live kie tasks) — draining + waiting "
-                  f"{_inflight_cap_wait_s:.0f}s before submit (FIX 23a)", flush=True)
-            _drain_finished_inflight()
-            if len(submitted) < _kie_max_inflight:
-                break
-            time.sleep(_inflight_cap_wait_s)
-        try:
-            task_id = _submit_slide(slide, ordinal, 1)
-        except AuthError as exc:
-            # Permanent auth failure — the identical request fails forever.
-            print(f"  [{name}] SUBMIT AUTH ERROR — not retried: {exc}",
-                  file=sys.stderr, flush=True)
-            poll_failures.append({"slide": ordinal, "error": str(exc)})
-            task_id = None
-        except Exception as exc:  # noqa: BLE001 — one bad prompt must not block 19
-            print(f"  [{name}] SUBMIT FAILED: {exc}", file=sys.stderr, flush=True)
-            task_id = _retry_or_fail(ordinal, slide, exc)
-        if task_id is not None:
-            submitted[ordinal] = (slide, task_id)
-            _checkpoint_pending_task(run_dir, ordinal, task_id,
-                                     attempt=_attempts.get(ordinal, 1))
-        # Space submissions inside the 20/10s window.
-        if submit_interval > 0:
-            time.sleep(submit_interval)
-    submit_wall = time.time() - start
-    # FIX 23a: `submitted` now excludes tasks the drain pass already finished
-    # during the in-flight wait — the true submit count includes them.
-    _submitted_total = len(submitted) + len(_rendered_pre)
-    print(f"=== BATCH SUBMIT DONE: {_submitted_total}/{n} submitted in "
-          f"{submit_wall:.1f}s "
-          f"({len(_rendered_pre)} completed during in-flight-cap drain) ===",
-          flush=True)
-
-    # ---- Phase B: poll every submitted task together, download as each finishes ----
-    rendered = list(_rendered_pre)
-    pending = {ordinal: (slide, task_id) for ordinal, (slide, task_id) in submitted.items()}
-    # F08: reused slides never re-billed — seed them straight into `rendered`
-    # (with their recorded taskId) so Phase B polls only genuinely new tasks and
-    # the returned contract counts every slide exactly once.
+    rendered = list(_rendered)
+    # F08: reused slides never re-billed — listed with their recorded taskId.
     for _ord in _reused:
         _rec = _read_pending_tasks(run_dir).get(str(_ord)) or {}
         _slide = next((s for s in ordered if int(s["slide"]) == _ord), None)
@@ -2845,89 +2885,8 @@ def render_slides_batch(slides: list, api_key: str, renders_dir: Path, run_dir: 
             rendered.append({"slide": _ord,
                              "file": str(_ledger_verified_png(_ord)),
                              "taskId": str(_rec.get("task_id") or "resumed")})
-    poll_start = time.time()
-    pass_no = 0
-    while pending:
-        elapsed = time.time() - poll_start
-        if elapsed >= max_seconds:
-            # Hard cap: whatever is still pending is STUCK — surface FAIL, no hang.
-            for ordinal, (slide, task_id) in list(pending.items()):
-                name = slide_name(ordinal)  # FIX 108: one two-digit convention, everywhere
-                poll_failures.append({"slide": ordinal,
-                                      "error": f"taskId {task_id} still pending after "
-                                               f"{max_seconds:.0f}s — surfaced FAIL (no hang)"})
-                print(f"  [{name}] POLL CAP REACHED ({max_seconds:.0f}s) — FAIL: {task_id}",
-                      file=sys.stderr, flush=True)
-                _clear_pending_task(run_dir, ordinal)
-            pending.clear()
-            break
-
-        pass_no += 1
-        done_this_pass = []
-        # FIX 23a [FIX 14]: every per-task poll GET inside this pass acquires its
-        # own kie slot inside poll_task_once (poll=True — rate-bucket-exempt but
-        # max_inflight- and daily-cap-bound), so a 100-task pass can never burst
-        # past the provider's concurrent-task ceiling. Report the pass once for
-        # the run log; the per-call telemetry lives in the governor's own log.
-        for ordinal, (slide, task_id) in list(pending.items()):
-            name = slide_name(ordinal)  # FIX 108: one two-digit convention, everywhere
-            try:
-                status = poll_task_once(task_id, api_key)
-            except RateLimited:
-                # Transient 429 on the poll — retry the same task on the next pass.
-                print(f"    [poll {pass_no}] {name} 429 — retry next pass", flush=True)
-                continue
-            except Exception as exc:  # noqa: BLE001 — retry inside the batch (PD-070)
-                print(f"  [{name}] POLL FAILED: {exc}", file=sys.stderr, flush=True)
-                _new_tid = _retry_or_fail(ordinal, slide, exc)
-                if _new_tid is None:
-                    done_this_pass.append(ordinal)
-                else:
-                    pending[ordinal] = (slide, _new_tid)
-                continue
-
-            if status.get("state") != "success":
-                # Still in flight (generating/waiting/queuing/...). Leave it in the
-                # pending set and let the next shared pass check it again — a slow
-                # slide never delays a fast one.
-                print(f"    [poll {pass_no}] {name} state={status.get('state')!r}", flush=True)
-                continue
-
-            result_url = status.get("result_url")
-            try:
-                out_path = renders_dir / f"{name}.png"
-                download_image(result_url, out_path, api_key)
-                verify_png(out_path)
-                _verify_aspect_and_readback(out_path, slide, ordinal)
-                size = out_path.stat().st_size
-                print(f"  [{name}] downloaded+verified -> {out_path} ({size:,} bytes)",
-                      flush=True)
-                _record_completed_task(run_dir, ordinal, task_id, out_path)
-                rendered.append({"slide": ordinal, "file": str(out_path), "taskId": task_id})
-            except Exception as exc:  # noqa: BLE001 — retry inside the batch (PD-070)
-                print(f"  [{name}] DOWNLOAD/VERIFY FAILED: {exc}", file=sys.stderr, flush=True)
-                _new_tid = _retry_or_fail(ordinal, slide, exc)
-                if _new_tid is None:
-                    done_this_pass.append(ordinal)
-                else:
-                    pending[ordinal] = (slide, _new_tid)
-                continue
-            done_this_pass.append(ordinal)
-
-        for ordinal in done_this_pass:
-            pending.pop(ordinal, None)
-
-        if pending:
-            remaining = ", ".join(f"slide-{o:02d}" for o in sorted(pending))
-            print(f"    [poll pass {pass_no}] waiting on: {remaining} "
-                  f"(next poll in {poll_interval:.0f}s)", flush=True)
-            time.sleep(poll_interval)
-
-    poll_wall = time.time() - poll_start
     print(f"=== BATCH RENDER DONE: {len(rendered)}/{n} rendered in "
-          f"{time.time() - start:.1f}s total (submit {submit_wall:.1f}s + "
-          f"poll/download {poll_wall:.1f}s) ===", flush=True)
-
+          f"{time.time() - start:.1f}s total ===", flush=True)
     rendered.sort(key=lambda r: r["slide"])
     poll_failures.sort(key=lambda f: (f.get("slide") is None, f.get("slide")))
     return {"rendered": rendered, "failures": poll_failures}
@@ -14741,7 +14700,7 @@ def run_style_preview_samples(slides_path: Path, run_dir: Path,
                       if directive else base_prompt)
             png = out_dir / f"variant-{vid}-slide-{ordn:02d}.png"
             print(f"  [sample] variant {vid} / slide {ordn} -> {png.name}", flush=True)
-            task_id = submit_task(prompt, api_key, logo_url=logo_url)
+            task_id = submit_task(prompt, api_key, logo_url=logo_url, kind="look_sample")
             result_url = poll_task(task_id, api_key)
             download_image(result_url, png, api_key)
             verify_png(png)

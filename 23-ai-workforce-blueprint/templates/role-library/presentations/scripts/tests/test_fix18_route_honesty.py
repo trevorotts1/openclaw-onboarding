@@ -1,6 +1,14 @@
 #!/usr/bin/env python3
 """test_fix18_route_honesty.py -- the numeric honesty block (FIX 18).
 
+SUPERSEDED IN PART: the block is no longer attached to a `resource_plan`
+intake turn -- Presentation Dept spec R49 "The person is never asked which
+one" and R25 "No question that needs a model id typed in" drop the
+turn-attached client block, and `pages/questions.json` has no such row. The
+two real-driver surface tests (records-from-a-merged-turn, emits-once-with-
+the-turn) were removed with the turn; every module-direct test below still
+guards `route_honesty.py` as it ships.
+
 WHAT THIS FILE PINS, mechanically:
 
   1. THE NUMBERS COME FROM THE TABLES. The block renders the concurrency
@@ -394,72 +402,6 @@ def _driver_answer(cfg: Path, run_dir: Path, text: str):
         [sys.executable, str(DRIVER), "--run-dir", str(run_dir),
          "--answer", "resource_plan", text],
         capture_output=True, text=True, timeout=180, env=_driver_env(cfg))
-
-
-def test_driver_records_the_decision_and_never_reasks(tmp_path):
-    cfg = tmp_path / "cfg"
-    cfg.mkdir()
-    prof = rp.new_profile()
-    prof["providers"][OLLAMA] = _wired(OLLAMA, ["glm-5.3-flash"])
-    rp.save_profile(prof, cfg)
-
-    answer = "$100/month; workhorse: glm-5.3-flash@ollama-cloud"
-    proc = _driver_answer(cfg, tmp_path / "run1", answer)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    stored = rp.load_profile(cfg)
-    rec = rh.current_record(stored)
-    assert rec is not None and rec["status"] == "declined"
-    assert rec["plan_tier"] == TIER_100
-    assert rec["concurrency_ceiling"] == CEIL_100
-    assert rp.model_plan(stored)["workhorse"]["provider"] == OLLAMA
-    decisions = [r for r in stored["interview"]["route_honesty"]
-                 if r["event"] == "decision"]
-    assert len(decisions) == 1
-
-    # A later run on the same account, the same answer: the plan recorders
-    # run again (their own audit logs grow), but the honesty decision is
-    # NOT re-taken -- ask-once is a property of the account, not the run.
-    proc2 = _driver_answer(cfg, tmp_path / "run2", answer)
-    assert proc2.returncode == 0, proc2.stdout + proc2.stderr
-    stored2 = rp.load_profile(cfg)
-    decisions2 = [r for r in stored2["interview"]["route_honesty"]
-                  if r["event"] == "decision"]
-    assert len(decisions2) == 1
-    assert rh.block_owed(stored2) is False
-
-
-def test_driver_emits_the_block_once_with_the_turn(tmp_path, monkeypatch,
-                                                   capsys):
-    cfg = tmp_path / "cfg"
-    cfg.mkdir()
-    _seed(cfg, tier=TIER_100)
-    monkeypatch.setenv("PRESENTATION_RESOURCE_PROFILE_DIR", str(cfg))
-    monkeypatch.setenv("PRESENTATION_CAPACITY_CONFIG_DIR", str(cfg))
-    monkeypatch.setenv("PRESENTATION_PROVIDER_PROBES", "0")
-
-    spec = importlib.util.spec_from_file_location("deck_intake_driver",
-                                                  DRIVER)
-    driver = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(driver)
-    bank = json.loads(BANK.read_text(encoding="utf-8"))
-    qdef = next(q for q in bank["questions"] if q["id"] == "resource_plan")
-
-    assert driver._emit_question(qdef, {}) == 0
-    out = json.loads(capsys.readouterr().out)
-    assert EXPECTED_RECOMMENDATION in out["route_honesty"]
-    assert out["help"].endswith(out["route_honesty"])
-    # The showing was recorded as an offer, not a decision.
-    prof = rp.load_profile(cfg)
-    assert rh.current_record(prof)["status"] == "offered"
-    assert rh.block_owed(prof) is True  # offered is not decided
-
-    # The client answers keeping Ollama (through the module's decision
-    # writer, the same call cmd_answer makes): the block never emits again.
-    sig = rh.selection_signature(prof)
-    rh.record_route_decision(pre_signature=sig, pre_owed=True, config_dir=cfg)
-    assert driver._emit_question(qdef, {}) == 0
-    out2 = json.loads(capsys.readouterr().out)
-    assert "route_honesty" not in out2
 
 
 def test_launch_summary_and_sidecar_carry_the_record(tmp_path, monkeypatch):

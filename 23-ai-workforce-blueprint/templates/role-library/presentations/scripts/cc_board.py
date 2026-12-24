@@ -124,6 +124,14 @@ PUBLIC API
       # once task_deliverables holds a row (POST 2xx -> row created).
   count_successful_advances(run_dir) -> int
   assert_min_one_advance(run_dir) -> bool
+  start_card(run_dir, title, description="", person_chat_id="", interview_url="",
+             env=None, notify=None, clock=time.monotonic) -> task_id str | None
+      # U32 card-start hook (R41): one card; the interview link is on the card
+      # and in the person's chat within 15 seconds.
+  ledger_says_done(run_dir) -> bool
+  sync_card(run_dir, task_id="", env=None) -> bool
+      # U32 (R43): one sync from the run folder; closes the card to done when the
+      # ledger says done, without a certificate. A board outage never blocks.
 """
 
 from __future__ import annotations
@@ -132,6 +140,7 @@ import hashlib
 import hmac
 import json
 import os
+import subprocess
 import sys
 import time
 import urllib.error
@@ -1828,6 +1837,202 @@ def reconcile(run_dir) -> int:
     except Exception as exc:  # noqa: BLE001 — reconcile is best-effort, never a gate
         _log(f"reconcile raised ({exc}) — non-fatal.")
         return 0
+
+
+# ---------------------------------------------------------------------------
+# U32 — a card can start a run; the board never blocks the run.
+# ---------------------------------------------------------------------------
+_INTERVIEW_LINK_SECONDS = 15  # R41: link on the card and in chat within 15 seconds
+
+
+def _read_json(path: Path) -> Optional[dict]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def interview_link(run_dir, interview_url: str = "") -> str:
+    """The given link, or the capability link the bridge minted into session.json."""
+    if (interview_url or "").strip():
+        return interview_url.strip()
+    record = _read_json(Path(run_dir) / "session.json") if run_dir is not None else None
+    return str((record or {}).get("capability_url") or "").strip()
+
+
+def _send_chat_notice(chat_id: str, message: str, timeout: float) -> bool:
+    """One plain chat message through presentation-notify.py. Never raises."""
+    payload = json.dumps({"chat_id": chat_id, "kind": "interview link", "message": message})
+    script = Path(__file__).resolve().parent / "presentation-notify.py"
+    try:
+        proc = subprocess.run([sys.executable or "python3", str(script)], input=payload,
+                              capture_output=True, text=True, timeout=max(0.1, timeout))
+        return proc.returncode == 0
+    except (OSError, subprocess.SubprocessError) as exc:
+        _log(f"could not send the interview link to chat ({type(exc).__name__}).")
+        return False
+
+
+def start_card(run_dir, title: str, description: str = "", person_chat_id: str = "",
+               interview_url: str = "", env: Optional[dict] = None,
+               notify=None, clock=time.monotonic) -> Optional[str]:
+    """Card-start hook (R41): create one card with the person's interview link on
+    it and in their chat within 15 seconds. Never raises: a board outage still
+    sends the link to chat, and a chat failure still leaves the card."""
+    started = clock()
+    try:
+        if run_dir is None:
+            return None
+        root = Path(run_dir)
+        link = interview_link(root, interview_url)
+        if not link:
+            _log("no interview link is ready for this card; no card was made.")
+            return None
+        if str(person_chat_id or "").strip():
+            chat_id, channel = str(person_chat_id).strip(), "telegram"
+        else:
+            chat_id, channel = resolve_requester(root, env)
+        card_description = (f"{description}\n\nInterview link: {link}" if description
+                            else f"Interview link: {link}")
+        slug = root.name
+        task_id = ingest_deck_task(root, slug, title, card_description, priority="normal",
+                                   env=env, requester_chat_id=chat_id or None,
+                                   requester_channel=channel or None, run_id=slug)
+        if chat_id:
+            remaining = max(0.1, _INTERVIEW_LINK_SECONDS - (clock() - started))
+            sender = notify or (lambda cid, msg, wait: _send_chat_notice(cid, msg, wait))
+            try:
+                sent = sender(chat_id, f"Here is your interview link: {link}", remaining)
+                if sent is False:
+                    _log("the interview link did not go out in chat; it is still on the card.")
+            except Exception as exc:  # noqa: BLE001 — chat trouble never undoes the card
+                _log(f"could not send the interview link to chat ({type(exc).__name__}).")
+        else:
+            _log("no chat id is known for this request; the interview link is on the card only.")
+        return str(task_id) if task_id else None
+    except Exception as exc:  # noqa: BLE001 — the hook never raises into the caller
+        _log(f"start_card raised ({type(exc).__name__}); no card was made.")
+        return None
+
+
+def _inside_file(root: Path, rel) -> Optional[Path]:
+    """A non-empty file strictly inside the run folder, or None."""
+    try:
+        path = (root / str(rel)).resolve()
+        if root.resolve() in path.parents and path.is_file() and path.stat().st_size > 0:
+            return path
+    except OSError:
+        pass
+    return None
+
+
+def _ledger_done_files(root: Path):
+    """Files of every unit when all are done; None when the folder has no unit
+    list yet, [] when any unit is not done or its file is missing."""
+    units = (_read_json(root / "units.json") or {}).get("units")
+    if isinstance(units, dict) and units:
+        files = []
+        for rec in units.values():
+            if not isinstance(rec, dict) or rec.get("state") != "done":
+                return []
+            path = _inside_file(root, rec.get("file"))
+            if path is None:
+                return []
+            files.append(path)
+        return files
+    ledger = root / "ledger.jsonl"
+    if ledger.is_file():
+        last = {}
+        try:
+            for raw in ledger.read_bytes().splitlines():
+                try:
+                    line = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(line, dict) and line.get("unit") and line.get("event"):
+                    last[line["unit"]] = line
+        except OSError:
+            return []
+        files = []
+        for line in last.values():
+            if line.get("event") not in ("done", "skipped_done"):
+                return []
+            path = _inside_file(root, line.get("file"))
+            if path is None:
+                return []
+            files.append(path)
+        return files if last else None
+    return None
+
+
+def ledger_says_done(run_dir) -> bool:
+    """True when the run's ledger says done: every unit in units.json or the
+    ledger's last line for it is done with its file on disk. When the folder
+    holds no unit list at all, RUN.json's state is the only record, and must say
+    done."""
+    try:
+        root = Path(run_dir)
+        if not root.is_dir():
+            return False
+        files = _ledger_done_files(root)
+        if files is not None:
+            return bool(files)
+        run = _read_json(root / "RUN.json")
+        return bool(run is not None and run.get("state") == "done")
+    except OSError:
+        return False
+
+
+def _movement_list(run_dir) -> list:
+    movements = (_read_json(_movements_path(run_dir)) or {}).get("movements")
+    return movements if isinstance(movements, list) else []
+
+
+def _register_run_evidence(run_dir, task_id: str, files, env=None) -> bool:
+    """The board needs one reachable deliverable before a card may be done:
+    register the first finished file once (a retry adds no second row)."""
+    if any(isinstance(m, dict) and m.get("kind") == "deliverable"
+           and m.get("task_id") == task_id and m.get("ok") for m in _movement_list(run_dir)):
+        return True
+    if not files:
+        return False
+    path = files[0]
+    ok = register_deliverable(task_id, str(path), meta={"title": path.name, "type": "run_file"},
+                              env=env, deliverable_type="file")
+    _record_movement(run_dir, {
+        "phase_id": "LEDGER", "kind": "deliverable", "task_id": task_id,
+        "target": path.name, "endpoint": "POST /api/tasks/{id}/deliverables",
+        "http_status": None, "ok": bool(ok), "detail": "OK" if ok else "not registered",
+    })
+    return bool(ok)
+
+
+def sync_card(run_dir, task_id: str = "", env: Optional[dict] = None) -> bool:
+    """One sync from the run folder to the card. When the ledger says done, close
+    the card to done: the ledger is the proof, so no certificate is needed and
+    one is recorded when present. With the board unset or down this is a clean
+    no-op that never raises, so the run still reaches done."""
+    try:
+        if run_dir is None or not ledger_says_done(run_dir):
+            return False
+        root = Path(run_dir)
+        if any(isinstance(m, dict) and m.get("kind") == "status"
+               and m.get("target") == "done" and m.get("ok") for m in _movement_list(root)):
+            return True
+        if board_config(env) is None:
+            _log("the run is finished but the board address is not set; nothing to close.")
+            return False
+        tid = (task_id or "").strip() or str(_read_manifest(root).get("cc_task_id") or "").strip()
+        if not tid:
+            _log("the run is finished but no card id is known for it; board sync skipped.")
+            return False
+        _register_run_evidence(root, tid, _ledger_done_files(root) or [], env=env)
+        return bool(patch_phase(root, tid, "LEDGER", "done",
+                                note="Every piece in the run is finished.", env=env))
+    except Exception as exc:  # noqa: BLE001 — the board is a view; it never blocks the run
+        _log(f"sync_card raised ({type(exc).__name__}); the run is unaffected.")
+        return False
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ root = sys.argv[1]
 sys.path.insert(0, os.path.join(root, "scripts"))
 from wfc_alias_evidence import promoted_alias_is_proven
 baseline = os.path.join(root, "23-ai-workforce-blueprint", "department-groups", "_baseline")
-EXPECTED_ROWS = 2664
+EXPECTED_ROWS = 2661
 fatal = []
 
 

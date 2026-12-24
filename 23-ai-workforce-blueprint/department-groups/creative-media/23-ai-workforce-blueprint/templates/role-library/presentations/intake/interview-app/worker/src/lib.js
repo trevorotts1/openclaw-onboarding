@@ -130,9 +130,22 @@ function _askIfSatisfied(cond, answers) {
 function _conditionMet(question, answers) {
   const cond = question.conditional_on;
   if (!cond) return true;
+  if (Array.isArray(cond.any)) {
+    // One of several is enough; an unanswered controller keeps the row
+    // undetermined (null) exactly as a single condition does.
+    let undetermined = false;
+    for (const sub of cond.any) {
+      const r = _conditionMet({ conditional_on: sub }, answers);
+      if (r === true) return true;
+      if (r === null) undetermined = true;
+    }
+    return undetermined ? null : false;
+  }
   const ctrlValue = answers[cond.id];
   if (ctrlValue === undefined) return null;
-  return String(ctrlValue).trim().toLowerCase() === String(cond.equals).trim().toLowerCase();
+  const got = String(ctrlValue).trim().toLowerCase();
+  if (Array.isArray(cond.in)) return cond.in.map((v) => String(v).trim().toLowerCase()).includes(got);
+  return got === String(cond.equals).trim().toLowerCase();
 }
 
 export function isQuestionActive(question, answers) {

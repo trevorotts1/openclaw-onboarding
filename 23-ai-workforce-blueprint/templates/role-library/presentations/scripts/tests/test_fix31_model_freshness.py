@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
 """test_fix31_model_freshness.py -- FIX 31: the pre-run model freshness
+
+SUPERSEDED IN PART: the client freshness offer on the `resource_plan`
+turn (Hook A below, removed) is dropped -- Presentation Dept spec R38
+"ultra picks a replacement by this rule... It says so in one line and
+goes" and R49 "The person is never asked which one". Model names are still
+read live, never typed into product code (R61): the successor each test
+asserts comes from the injected catalog list (FT-02/FT-03/FT-08), so a
+hardcoded successor in `model_freshness` fails here.
+
 check (B11 design, acceptance tests FT-01 to FT-20).
 
 Every catalog response is injected through capacity's transport seam
@@ -718,54 +727,3 @@ def test_ft18_launch_paths_leave_the_same_record(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 # Hook A on the real driver surface
 # ---------------------------------------------------------------------------
-def _load_driver():
-    spec = importlib.util.spec_from_file_location("deck_intake_driver_ft31",
-                                                  DRIVER)
-    driver = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(driver)
-    return driver
-
-
-def test_driver_hook_a_presents_pending_and_records_the_decision(
-        tmp_path, monkeypatch, capsys):
-    cfg = tmp_path / "cfg"
-    _seed(cfg, {DS: ["deepseek-v4.1-flash", "deepseek-flash"]}, DS_PLAN)
-    monkeypatch.setenv("PRESENTATION_RESOURCE_PROFILE_DIR", str(cfg))
-    monkeypatch.setenv("PRESENTATION_CAPACITY_CONFIG_DIR", str(cfg))
-    monkeypatch.setattr(cap, "probe_transport",
-                        _transport({DS: DS_CATALOG}))
-    # Detection at an earlier surface leaves the offer pending.
-    _intake(cfg, _transport({DS: DS_CATALOG}))
-    assert mf.pending_offers(rp.load_profile(cfg))
-    driver = _load_driver()
-    bank = json.loads(BANK.read_text(encoding="utf-8"))
-    qdef = next(q for q in bank["questions"] if q["id"] == "resource_plan")
-
-    # The turn presents the pending offer in its own output object,
-    # attached after the route_honesty block's position.
-    assert driver._emit_question(qdef, {}) == 0
-    out = json.loads(capsys.readouterr().out)
-    assert "model_freshness" in out
-    assert "Model update available." in out["model_freshness"]["text"]
-    assert "Model update available." in out["help"]
-
-    # The client answers the turn and declines the offer with the
-    # explicit label: the decision is recorded in the same turn, the
-    # saved plan is untouched, and the turn's response carries the
-    # decision back.
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    args = SimpleNamespace(
-        run_dir=run_dir, question_id="resource_plan",
-        text="resource_plan: v4-flash; "
-             "workhorse: deepseek-v4.1-flash@deepseek-direct; "
-             "model_freshness: keep")
-    assert driver.cmd_answer(args) == 0
-    payload = json.loads(capsys.readouterr().out)
-    assert payload["model_freshness"]["decision"]["outcome"] == "keep"
-    prof = rp.load_profile(cfg)
-    decisions = [r for r in prof["interview"]["model_freshness"]
-                 if r["kind"] == "decision"]
-    assert decisions[-1]["outcome"] == "keep"
-    assert rp.model_plan(prof)["workhorse"]["model"] == "deepseek-v4.1-flash"
-    assert mf.pending_offers(prof) == []

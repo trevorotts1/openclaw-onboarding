@@ -6,17 +6,15 @@ WORK-ITEM-06: Un-hardcode deck_type. This driver is the SINGLE place deck_type
 is written -- via derive_legacy_fields() from the ONE presentation_type answer.
 Never hand-typed. Never defaulted to "webinar" by a hardcoded write.
 
-Reads its question schema from intake/deck-intake-questions.json (the canonical
-source of truth). Supports two interview modes:
+Reads its question list from intake/interview-app/pages/questions.json -- the
+one question file the mini app and the chat both ask from. Supports two
+interview modes:
 
   STANDARD  (--next / --answer / --complete)
-    Each response asks for one independent answer field. The canonical bank's
-    subfield.question copy is projected by intake/question_sequence.py for the
-    agent and hosted payload. Legacy merged rows remain readable for saved
-    sessions and answer imports; they are never active client prompts. Each
-    field keeps its existing ledger/storeTarget mapping, conditional branch,
-    deterministic derivation and waiver provenance. Neither the old rollback
-    flag nor an interaction target may combine client questions.
+    Asks the rows of that one question file one at a time, each with the
+    recommended answer, fills the rows the mini app fills by itself, and at
+    --complete writes the same intake file the mini app writes (through the
+    app's own writer under intake/interview-app/bridge/).
 
   SIGNATURE (--signature --sig-next / --signature --sig-answer ID TEXT)
     Choice-first (QUICK vs IN-DEPTH), then the SACRED 8 Questions +
@@ -47,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import sys
@@ -61,7 +60,7 @@ from typing import Any, Dict, List, Optional, Tuple
 SCRIPTS_DIR = Path(__file__).resolve().parent
 DEPT_ROOT = SCRIPTS_DIR.parent
 INTAKE_DIR = DEPT_ROOT / "intake"
-QUESTIONS_PATH = INTAKE_DIR / "deck-intake-questions.json"
+QUESTIONS_PATH = INTAKE_DIR / "interview-app" / "pages" / "questions.json"
 
 # ---------------------------------------------------------------------------
 # PRESENTATION_INTAKE_V2 controls legacy-bank compatibility only. A bank's
@@ -152,32 +151,20 @@ def derive_legacy_fields(presentation_type: str,
 # question schema loader
 # ---------------------------------------------------------------------------
 def load_question_schema() -> Dict[str, Any]:
-    """Read the canonical question schema from intake/deck-intake-questions.json.
+    """Read the one question file (the mini app's pages/questions.json).
     Returns the full parsed document. Exits 2 if missing."""
     if not QUESTIONS_PATH.is_file():
-        print(f"FATAL: question schema not found at {QUESTIONS_PATH}",
+        print("FATAL: the one question file is missing.",
               file=sys.stderr)
-        print("  This is the canonical source of truth for intake questions. "
-              "Re-materialize the Presentations department.", file=sys.stderr)
+        print("  Re-materialize the Presentations department.", file=sys.stderr)
         sys.exit(2)
     with open(QUESTIONS_PATH, "r", encoding="utf-8") as fh:
         return json.load(fh)
 
 
 def get_questions(schema: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Extract the ordered question list from the schema.
-
-    Current banks project one field per question. Older banks retain their
-    alias filtering for compatibility; current-bank questions never batch.
-    """
-    if (schema.get("conversation_contract") or {}).get("one_question_per_message"):
-        if str(INTAKE_DIR) not in sys.path:
-            sys.path.insert(0, str(INTAKE_DIR))
-        from question_sequence import atomic_questions
-        return atomic_questions(schema)
+    """The ordered rows of the one question file. Every row is one answer."""
     questions = list(schema.get("questions", []))
-    if intake_v2_enabled():
-        questions = [q for q in questions if not q.get("alias")]
     questions.sort(key=lambda q: q.get("order", 999))
     return questions
 
@@ -191,9 +178,12 @@ def should_ask(question: Dict[str, Any],
 
     Returns (should_ask, skip_reason).
     """
-    # conditional_on: {id, equals} or {id, in: [...]}
+    # conditional_on: {id, equals}, {id, in: [...]} or {any: [cond, ...]}
+    # (one of several is enough; _condition_met owns that shape).
     cond = question.get("conditional_on")
     if cond:
+        if "any" in cond and not _condition_met(cond, answers):
+            return False, f"conditional_on none of {cond.get('any')}"
         cond_id = cond.get("id", "")
         cond_val = answers.get(cond_id)
         if "equals" in cond:
@@ -561,8 +551,725 @@ def _first_unanswered_progressive(questions: List[Dict[str, Any]],
     return None
 
 
+# ---------------------------------------------------------------------------
+# THE CHAT INTERVIEW ON THE ONE QUESTION FILE (R57, U46)
+#
+# pages/questions.json is the only question set. Standard mode asks its rows
+# one at a time with the recommended answer, fills the rows the mini app fills
+# itself, and at --complete builds the record the page and worker build and
+# hands it to the app's own writer so both doors write the same intake file.
+# ---------------------------------------------------------------------------
+_INTAKE_WRITER_MODULE = None
+
+
+def _intake_writer_module():
+    global _INTAKE_WRITER_MODULE
+    if _INTAKE_WRITER_MODULE is None:
+        import importlib.util as _ilu
+        path = (DEPT_ROOT / "intake" / "interview-app" / "bridge"
+                / "intake_writer.py")
+        spec = _ilu.spec_from_file_location("intake_writer_u46", str(path))
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _INTAKE_WRITER_MODULE = mod
+    return _INTAKE_WRITER_MODULE
+
+
+_ENGINE_SWITCH_MODULE = None
+_ENGINE_SWITCH_TRIED = False
+
+
+def _engine_is_old() -> bool:
+    """True while today's engine makes the decks -- runner/engine_switch.py,
+    called not edited. Loading the file directly avoids importing the runner
+    package (and everything its __init__ might pull in) for one env read."""
+    global _ENGINE_SWITCH_MODULE, _ENGINE_SWITCH_TRIED
+    if not _ENGINE_SWITCH_TRIED:
+        _ENGINE_SWITCH_TRIED = True
+        try:
+            import importlib.util as _ilu
+            path = SCRIPTS_DIR / "runner" / "engine_switch.py"
+            spec = _ilu.spec_from_file_location("engine_switch_for_driver", str(path))
+            mod = _ilu.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _ENGINE_SWITCH_MODULE = mod
+        except Exception:  # noqa: BLE001 -- no switch file: old is today's default
+            _ENGINE_SWITCH_MODULE = None
+    if _ENGINE_SWITCH_MODULE is None:
+        return True
+    return _ENGINE_SWITCH_MODULE.engine() != "new"
+
+
+def _has_offer(answers: Dict[str, Any]) -> bool:
+    """The one offer rule (the same predicate that sets pitch_included)."""
+    return (answers.get("needs_offer") == "yes"
+            or answers.get("goal") == "buy_offer"
+            or answers.get("presentation_type") == "signature")
+
+
+def _stated_offer_time(answers: Dict[str, Any]) -> Optional[str]:
+    iw = _intake_writer_module()
+    return iw.stated_time_duration(answers.get("offer_stack"))
+
+
+def _time_question_active(answers: Dict[str, Any]) -> bool:
+    """M8: the time question is shown and required only when all three hold:
+    a deck with an offer, today's engine making the decks, and no time
+    already stated in the offer list."""
+    return (_has_offer(answers) and _engine_is_old()
+            and not _stated_offer_time(answers))
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _rows_sorted(schema: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return sorted(schema.get("questions", []),
+                  key=lambda q: q.get("order", 999))
+
+
+def _answers_from_entries(entries: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for k, v in entries.items():
+        if str(k).startswith("_"):
+            continue
+        out[k] = v.get("value") if isinstance(v, dict) else v
+    return out
+
+
+def _rec_label_of(q: Dict[str, Any], value: Any) -> str:
+    text = str(value if value is not None else "").strip()
+    joiner = q.get("joiner")
+    parts = [p.strip() for p in text.split(joiner)] if joiner else [text]
+    labels = q.get("value_labels") or {}
+    return ", ".join(str(labels.get(p, p)) for p in parts)
+
+
+def _rec_state(q: Dict[str, Any],
+               answers: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    # shortcut: chat has no helper source yet, so on_file/ready rules count as
+    # unmet; feed them from the helper source when the chat door has one.
+    for rule in q.get("recommended_when") or []:
+        ok = True
+        if rule.get("on_file"):
+            ok = False
+        if rule.get("ready"):
+            ok = False
+        if rule.get("id"):
+            # Same evaluation as pages/index.html recState: the id condition
+            # is added to any on_file/ready conditions above, never replacing
+            # them. pages_kind needs ready AND goal=buy_offer; chat has no
+            # ready source yet, so it falls back to its recommended value.
+            val = str(answers.get(rule["id"], "") or "")
+            if rule.get("in"):
+                ok = ok and val.lower() in [str(x).lower() for x in rule["in"]]
+            else:
+                ok = ok and val.lower() == str(rule.get("equals", "")).lower()
+        if ok:
+            return {"value": rule.get("value")}
+    recommended = q.get("recommended")
+    if isinstance(recommended, dict):
+        return None
+    if recommended is None:
+        return None
+    return {"value": recommended}
+
+
+def _rec_shown(q: Dict[str, Any], rec: Dict[str, Any]) -> str:
+    value = rec.get("value")
+    quick = q.get("quick") or {}
+    if quick and quick.get("value") == value:
+        return str(quick.get("label", value))
+    if q.get("kind") in ("multi", "enum", "integer", "logo", "look"):
+        return _rec_label_of(q, value)
+    return str(value if value is not None else "").strip()
+
+
+def _tap_record(root: str, answers: Dict[str, Any], tap_meta: Dict[str, Any],
+                asked_at: Dict[str, Any]) -> Dict[str, Any]:
+    if root in tap_meta:
+        m = tap_meta[root]
+        return {"origin": m.get("origin", "client"), "value": m.get("value", ""),
+                "shown": m.get("shown", ""),
+                "asked_at": m.get("asked_at") or asked_at.get(root) or _now_iso(),
+                "at": m.get("at") or _now_iso()}
+    if root in answers:
+        val = str(answers[root])
+        return {"origin": "client", "value": val, "shown": val,
+                "asked_at": asked_at.get(root) or _now_iso(), "at": _now_iso()}
+    return {"origin": "client", "value": "", "shown": "",
+            "asked_at": asked_at.get(root) or _now_iso(), "at": _now_iso()}
+
+
+def _auto_row_value(row: Dict[str, Any], answers: Dict[str, Any],
+                    tap_meta: Dict[str, Any], asked_at: Dict[str, Any]) -> str:
+    qid = row["id"]
+    if qid == "needs_offer":
+        return "yes" if (answers.get("goal") == "buy_offer"
+                         or answers.get("presentation_type") == "signature") else "no"
+    if row.get("from_tick"):
+        ticks = [t.strip() for t in str(answers.get("deliverables") or "").split(",")]
+        return "yes" if row["from_tick"] in ticks else "no"
+    if qid.endswith("_tap"):
+        return json.dumps(_tap_record(qid[:-4], answers, tap_meta, asked_at),
+                          separators=(",", ":"))
+    if qid == "plan_decisions":
+        return ""
+    return ""
+
+
+def _row_is_active(row: Dict[str, Any], answers: Dict[str, Any]) -> bool:
+    if row.get("id") == "time_to_result":
+        return _time_question_active(answers)
+    should, _reason = should_ask(row, answers)
+    return should
+
+
+def _next_visible_row(entries: Dict[str, Any], rows: List[Dict[str, Any]],
+                      ledger: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], bool]:
+    """Fill the rows the mini app fills itself and return the next row a person
+    answers. Returns (row_or_None, entries_changed)."""
+    answers = _answers_from_entries(entries)
+    asked_at = ledger.setdefault("asked_at", {})
+    tap_meta = ledger.setdefault("tap_meta", {})
+    rows_by_id = {q["id"]: q for q in rows}
+    changed = False
+    for _ in range(len(rows) * 4 + 10):
+        progressed = False
+        for row in rows:
+            qid = row["id"]
+            if qid in answers:
+                continue
+            if row.get("hidden"):
+                val = _auto_row_value(row, answers, tap_meta, asked_at)
+                now = _now_iso()
+                entries[qid] = {"value": val, "validated": True,
+                                "source": "derived", "answered_at": now,
+                                "normalized": val, "answer": str(val)}
+                answers[qid] = val
+                progressed = True
+                changed = True
+                continue
+            if qid == "time_to_result" and _has_offer(answers) \
+                    and _engine_is_old() and _stated_offer_time(answers):
+                # A time was already stated in the offer list: the question is
+                # not asked. Record the same empty answer the page posts for
+                # this row, so both doors write the same intake file; the
+                # writer derives the stated time from the offer list.
+                now = _now_iso()
+                entries[qid] = {"value": "", "validated": True,
+                                "source": "derived", "answered_at": now,
+                                "normalized": "", "answer": ""}
+                answers[qid] = ""
+                progressed = True
+                changed = True
+                continue
+            if not _row_is_active(row, answers):
+                continue
+            if row.get("with") and row.get("box_prompts"):
+                root_value = answers.get(row["with"])
+                if root_value is not None and not row["box_prompts"].get(str(root_value)):
+                    parent = rows_by_id.get(row["with"]) or {}
+                    val = (_rec_label_of(parent, root_value)
+                           if qid == "cta_action" else "")
+                    now = _now_iso()
+                    entries[qid] = {"value": val, "validated": True,
+                                    "source": "derived", "answered_at": now,
+                                    "normalized": val, "answer": str(val)}
+                    answers[qid] = val
+                    progressed = True
+                    changed = True
+                    continue
+            return row, changed
+        if not progressed:
+            break
+    return None, changed
+
+
+def _emit_new_question(qdef: Dict[str, Any], answers: Dict[str, Any]) -> int:
+    prompt = qdef.get("prompt", "")
+    if qdef.get("with") and qdef.get("box_prompts"):
+        root_value = answers.get(qdef["with"])
+        if root_value is not None and qdef["box_prompts"].get(str(root_value)):
+            prompt = qdef["box_prompts"][str(root_value)]
+    output: Dict[str, Any] = {
+        "question_id": qdef["id"],
+        "order": qdef.get("order"),
+        "prompt": prompt,
+        "kind": qdef.get("kind", "text"),
+        "required": qdef.get("required", False),
+        "label": qdef.get("label", ""),
+    }
+    for key in ("help", "why", "allowed_values", "value_labels", "value_help",
+                "joiner", "max_picks", "quick", "examples", "no_recommendation",
+                "screen", "with", "switch", "conditional_on", "ask_if",
+                "recommended_label", "accept_label", "none_label", "ideas",
+                "required_box", "box_prompts"):
+        if qdef.get(key) is not None:
+            output[key] = qdef[key]
+    rec = _rec_state(qdef, answers)
+    if rec is not None:
+        output["recommended"] = rec["value"]
+        shown = _rec_shown(qdef, rec)
+        row_rec = qdef.get("recommended")
+        label = (qdef.get("recommended_label")
+                 if isinstance(row_rec, str) and row_rec == rec["value"]
+                 and qdef.get("recommended_label") else shown)
+        output["recommended_label"] = label
+        output["recommended_shown"] = shown
+    print(json.dumps(output, indent=2))
+    return 0
+
+
+def _new_cmd_next(args) -> int:
+    run_dir = args.run_dir.expanduser().resolve()
+    schema = load_question_schema()
+    rows = _rows_sorted(schema)
+    ledger = read_intake_ledger(run_dir)
+    entries = ledger.setdefault("entries", {})
+    next_q, changed = _next_visible_row(entries, rows, ledger)
+    if changed:
+        ledger["entries"] = entries
+        ledger.setdefault("status", "in_progress")
+        ledger["updated_at"] = _now_iso()
+        write_intake_ledger(run_dir, ledger)
+    if next_q is None:
+        print(json.dumps({"status": "complete",
+                          "message": "All questions answered. Run --complete to finalize."}))
+        return 0
+    ledger.setdefault("asked_at", {})[next_q["id"]] = _now_iso()
+    ledger["entries"] = entries
+    ledger.setdefault("status", "in_progress")
+    ledger["updated_at"] = _now_iso()
+    write_intake_ledger(run_dir, ledger)
+    return _emit_new_question(next_q, _answers_from_entries(entries))
+
+
+def _normalize_new_answer(row: Dict[str, Any], text: Any,
+                          answers: Dict[str, Any],
+                          rows_by_id: Dict[str, Dict[str, Any]]):
+    raw = str(text if text is not None else "").strip()
+    qid = row["id"]
+    kind = row.get("kind", "text")
+    required = bool(row.get("required"))
+    if kind == "logo" and not raw:
+        rec = _rec_state(row, answers)
+        raw = str(rec["value"]) if rec else "none"
+    if raw == "":
+        if qid == "named_methodology" and _has_offer(answers):
+            return None, ("For a deck with an offer I need the name of what "
+                          "you teach -- type a name, or type \"It has no "
+                          "name. Go on without one.\" if it has no name.")
+        if qid == "time_to_result" and _time_question_active(answers):
+            return None, ("I need a rough time here -- for example, about "
+                          "2 weeks. How soon your buyer sees the result is "
+                          "written on the deck, and without a time the "
+                          "build stops later.")
+        if required:
+            return None, "an answer is required"
+        return "", None
+    if qid == "time_to_result" and _time_question_active(answers) \
+            and not _intake_writer_module().has_time_duration(raw):
+        return None, ("I need a rough time here -- for example, about "
+                      "2 weeks. How soon your buyer sees the result is "
+                      "written on the deck, and without a time the "
+                      "build stops later.")
+    if qid == "cta_action":
+        goal = answers.get("goal")
+        parent = rows_by_id.get("goal") or {}
+        return f"{_rec_label_of(parent, goal)}: {raw}", None
+    if kind in ("enum", "look"):
+        allowed = [str(a) for a in (row.get("allowed_values") or [])]
+        labels = row.get("value_labels") or {}
+        for a in allowed:
+            if a.lower() == raw.lower():
+                return a, None
+        for a in allowed:
+            if str(labels.get(a, "")).strip().lower() == raw.lower():
+                return a, None
+        quick = row.get("quick") or {}
+        if quick and str(quick.get("label", "")).strip().lower() == raw.lower():
+            return quick.get("value"), None
+        return None, f"{raw!r} is not one of: {', '.join(allowed)}"
+    if kind == "integer":
+        allowed = [str(a) for a in (row.get("allowed_values") or [])]
+        labels = row.get("value_labels") or {}
+        for a in allowed:
+            if a == raw or str(labels.get(a, "")).strip().lower() == raw.lower():
+                return a, None
+        if not allowed and re.fullmatch(r"-?\d+", raw):
+            return raw, None
+        return None, f"{raw!r} is not one of: {', '.join(allowed)}"
+    if kind == "multi":
+        allowed = [str(a) for a in (row.get("allowed_values") or [])]
+        labels = row.get("value_labels") or {}
+        joiner = row.get("joiner") or ","
+        tokens = [t.strip() for t in
+                  (raw.split(joiner) if joiner in raw else raw.split(","))]
+        picked = set()
+        for tok in tokens:
+            if not tok:
+                continue
+            hit = None
+            for a in allowed:
+                if (a.lower() == tok.lower()
+                        or str(labels.get(a, "")).strip().lower() == tok.lower()):
+                    hit = a
+                    break
+            if hit is None:
+                return None, f"{tok!r} is not one of: {', '.join(allowed)}"
+            picked.add(hit)
+        for v, also in (row.get("ticks_too") or {}).items():
+            if v in picked:
+                picked.add(also)
+        if not picked:
+            return (None, "an answer is required") if required else ("", None)
+        vals = [a for a in allowed if a in picked]
+        return (joiner.join(vals) if row.get("joiner") else ", ".join(vals)), None
+    if kind == "logo":
+        low = raw.lower()
+        if (low == "none"
+                or low == str(row.get("recommended_label", "")).strip().lower()):
+            return "none", None
+        if low == "on_file":
+            return "on_file", None
+        if low.startswith("link:"):
+            return "link: " + raw[5:].strip(), None
+        if raw.startswith("http://") or raw.startswith("https://"):
+            return "link: " + raw, None
+        return raw, None
+    quick = row.get("quick") or {}
+    if quick and str(quick.get("label", "")).strip().lower() == raw.lower():
+        return str(quick.get("value")), None
+    return raw, None
+
+
+def _new_cmd_answer(args) -> int:
+    run_dir = args.run_dir.expanduser().resolve()
+    qid = args.question_id
+    schema = load_question_schema()
+    rows = _rows_sorted(schema)
+    rows_by_id = {q["id"]: q for q in rows}
+    ledger = read_intake_ledger(run_dir)
+    entries = ledger.setdefault("entries", {})
+    next_q, _changed = _next_visible_row(entries, rows, ledger)
+    post_completion = False
+    if next_q is None:
+        row = rows_by_id.get(qid)
+        if row is None:
+            print(json.dumps({"error": "All questions are already answered."}))
+            return 1
+        # FAULT-21: a known row answered after completion appends to the raw
+        # log and re-signs below (mirrors _sig_answer); unknown ids stay
+        # refused above.
+        next_q = row
+        post_completion = True
+    if next_q["id"] != qid:
+        print(json.dumps({"error": f"Out-of-order answer: expected "
+                                   f"{next_q['id']!r}, got {qid!r}. One "
+                                   f"question at a time."}))
+        return 1
+    answers = _answers_from_entries(entries)
+    value, err = _normalize_new_answer(next_q, args.text, answers, rows_by_id)
+    if err:
+        print(json.dumps({"error": err}))
+        return 1
+    now = _now_iso()
+    owner_msg_id = str(getattr(args, "owner_msg_id", None) or "").strip()
+    operator_contract = bool(getattr(args, "operator_contract", False))
+    prov_stamp: Dict[str, Any] = {}
+    if operator_contract and owner_msg_id:
+        print(json.dumps({"error": "--operator-contract replaces "
+                                   "--owner-msg-id; give one, not both"}))
+        return 1
+    if operator_contract:
+        verified, _vc, digest_or_reason = _verify_operator_contract(run_dir)
+        if not verified:
+            print(json.dumps({"error": "--operator-contract needs a signed "
+                                       "working/interview/operator_contract.json: "
+                                       + str(digest_or_reason)}))
+            return 1
+        prov_stamp = {"source": "operator-contract",
+                      "contract_sha256": digest_or_reason}
+    elif owner_msg_id:
+        prov_stamp = {"owner_msg_id": owner_msg_id}
+    tap_row = rows_by_id.get(qid + "_tap")
+    if tap_row is not None:
+        rec = _rec_state(next_q, answers)
+        untouched = bool(rec) and str(value) == str(rec["value"])
+        ledger.setdefault("tap_meta", {})[qid] = {
+            "origin": "client_confirmed" if untouched else "client",
+            "value": value,
+            "shown": _rec_shown(next_q, rec) if untouched else value,
+            "asked_at": ledger.setdefault("asked_at", {}).get(qid) or now,
+            "at": now,
+        }
+    entries[qid] = {"value": value, "validated": True,
+                    "source": "deck-intake-driver", "answered_at": now,
+                    "normalized": value, "answer": str(value), **prov_stamp}
+    ledger["entries"] = entries
+    ledger["status"] = "in_progress"
+    ledger["updated_at"] = now
+    write_intake_ledger(run_dir, ledger)
+    prompt = next_q.get("prompt", qid)
+    if next_q.get("with") and next_q.get("box_prompts"):
+        rv = answers.get(next_q["with"])
+        if rv is not None and next_q["box_prompts"].get(str(rv)):
+            prompt = next_q["box_prompts"][str(rv)]
+    raw_turns = read_intake_transcript_raw(run_dir)
+    raw_turns.append({"role": "assistant", "text": prompt, "qid": qid})
+    raw_turns.append({"role": "owner", "text": str(value), "qid": qid})
+    write_intake_transcript_raw(run_dir, raw_turns)
+    if post_completion:
+        envelope, warning = _finalize_transcript_envelope(run_dir)
+        print("  NOTICE  [POST-COMPLETION-APPEND] this answer was recorded "
+              "after the intake already completed. The signed driver "
+              "envelope at working/interview/intake_transcript.json was "
+              "RE-SIGNED to include this new turn -- provenance was "
+              "preserved and extended, never overwritten.",
+              file=sys.stderr)
+        if warning:
+            print(f"  WARN  {warning}", file=sys.stderr)
+        ledger["entries"] = entries
+        ledger["updated_at"] = _now_iso()
+        write_intake_ledger(run_dir, ledger)
+        print(json.dumps({"status": "complete", "question_id": qid,
+                          "post_completion_append": True,
+                          "envelope_resigned": envelope is not None},
+                         indent=2))
+        return 0
+    next2, changed = _next_visible_row(entries, rows, ledger)
+    ledger["entries"] = entries
+    if next2 is None:
+        ledger["updated_at"] = _now_iso()
+        write_intake_ledger(run_dir, ledger)
+        print(json.dumps({"status": "complete",
+                          "message": "All questions answered. Run --complete "
+                                     "to finalize."}))
+        return 0
+    ledger.setdefault("asked_at", {})[next2["id"]] = _now_iso()
+    ledger["updated_at"] = _now_iso()
+    write_intake_ledger(run_dir, ledger)
+    return _emit_new_question(next2, _answers_from_entries(entries))
+
+
+def _assemble_app_intake(answers: Dict[str, Any],
+                         rows: List[Dict[str, Any]],
+                         run_dir: Path) -> Dict[str, Any]:
+    """Build the same record the mini app's page + worker build for these
+    answers, ready for the app's own writer (intake_writer.py)."""
+    iw = _intake_writer_module()
+    schema = load_question_schema()
+    by_id = {q["id"]: q for q in rows}
+    brief: Dict[str, Any] = {}
+    pre: Dict[str, Any] = {}
+    intake_flat: Dict[str, Any] = {}
+    out_answers: Dict[str, Any] = {}
+    for qid, value in answers.items():
+        row = by_id.get(qid, {})
+        store_on = row.get("storeOn") or ("deck_brief." + str(qid).upper())
+        out_answers[qid] = value
+        parts = str(store_on).split(".")
+        section = parts[0] if len(parts) > 1 else "deck_brief"
+        key = parts[1] if len(parts) > 1 else str(qid).upper()
+        if section == "pre_presentation_capture":
+            pre[key] = value
+        elif section == "intake":
+            intake_flat[key] = value
+        else:
+            brief[key] = value
+    ptype = out_answers.get("presentation_type")
+    mapping = iw.LEGACY_FIELD_MAPPING.get(str(ptype))
+    if not mapping:
+        raise ValueError("deck type could not be grounded: presentation_type "
+                         "is missing or unrecognized")
+    duration_min: Optional[Any] = None
+    raw_duration = out_answers.get("duration_min")
+    if raw_duration is not None and str(raw_duration).strip() != "":
+        try:
+            num = float(str(raw_duration))
+            if math.isfinite(num):
+                duration_min = int(num) if num.is_integer() else num
+        except ValueError:
+            duration_min = None
+    session: Dict[str, Any] = {}
+    sp = run_dir / "session.json"
+    if sp.is_file():
+        try:
+            loaded = json.loads(sp.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                session = loaded
+        except (OSError, json.JSONDecodeError):
+            session = {}
+    intake_session_id = (os.environ.get("PRESENTATION_INTAKE_SESSION_ID")
+                         or str(session.get("intake_session_id") or "")
+                         or run_dir.name)
+    company_id = (os.environ.get("INTAKE_COMPANY_ID")
+                  or str(session.get("company_id") or ""))
+    installation_id = (os.environ.get("INTAKE_INSTALLATION_ID")
+                       or str(session.get("installation_id") or ""))
+    presentation_id = (os.environ.get("PRESENTATION_PRESENTATION_ID")
+                       or str(session.get("presentation_id") or ""))
+    run_id = (os.environ.get("PRESENTATION_RUN_ID")
+              or str(session.get("run_id") or ""))
+    record: Dict[str, Any] = {}
+    record["interview_confirmed"] = True
+    if duration_min is not None:
+        record["target_talk_minutes"] = duration_min
+    recipient = out_answers.get("recipient_name")
+    record["recipient_name"] = "" if recipient is None else str(recipient)
+    record["created_at"] = _now_iso()
+    record["source"] = "presentation-interview-app"
+    record["intake_session_id"] = intake_session_id
+    record["company_id"] = company_id
+    record["installation_id"] = installation_id
+    record["presentation_id"] = presentation_id
+    record["run_id"] = run_id
+    record["question_set"] = str(schema.get("question_set") or "standard")
+    record["presentation_type"] = ptype
+    for k in ("deck_type", "creation_mode", "presentation_mode", "audience_mode"):
+        if k in mapping:
+            record[k] = mapping[k]
+    pre_out = {
+        "REPRESENTATION_MIX": ("100% of the stated audience"
+                               if brief.get("AUDIENCE") else ""),
+        "AUDIENCE_COMPOSITION_NOTE": brief.get("AUDIENCE") or "",
+        "GROUNDED_CONTENT": brief.get("OFFER_NAME") or "",
+        "VISUAL_MIX": "mix",
+        "DARK_OK": False,
+        "HOOK_SEED": brief.get("TRANSFORMATION_PROMISE") or "",
+    }
+    pre_out.update(pre)
+    record["pre_presentation_capture"] = pre_out
+    provenance = getattr(iw, "_DERIVED_PRE_CAPTURE_PROVENANCE", {})
+    record["derived_field_provenance"] = {
+        k: dict(provenance[k]) for k in provenance if k not in pre}
+    record["deck_brief"] = brief
+    record["intake"] = intake_flat
+    record["answers"] = out_answers
+    return record
+
+
+def _new_cmd_complete(args) -> int:
+    run_dir = args.run_dir.expanduser().resolve()
+    ledger = read_intake_ledger(run_dir)
+    if not ledger.get("entries"):
+        print(json.dumps({"error": "No intake answers recorded. Run "
+                                   "--next / --answer first."}))
+        return 1
+    schema = load_question_schema()
+    rows = _rows_sorted(schema)
+    entries = ledger.get("entries", {})
+    next_q, changed = _next_visible_row(entries, rows, ledger)
+    if changed:
+        ledger["entries"] = entries
+        write_intake_ledger(run_dir, ledger)
+    if next_q is not None:
+        print(json.dumps({
+            "status": "incomplete",
+            "error": "the interview is not finished: a turn is still unanswered",
+            "missing": [next_q["id"]],
+        }))
+        return 3
+    # PD-004b (same check main's cmd_complete runs): no answer reaches a
+    # "complete" intake without proof of where it came from. Runs BEFORE
+    # anything is written, so an `enforce` refusal leaves intake.json and
+    # the ledger exactly as they were.
+    prov_rc = _provenance_gate(run_dir, ledger, door="--complete")
+    if prov_rc:
+        return prov_rc
+    answers = _answers_from_entries(entries)
+    iw = _intake_writer_module()
+    try:
+        record = _assemble_app_intake(answers, rows, run_dir)
+    except (ValueError, OSError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    # Carry a requester already on disk onto the fresh record so
+    # _stamp_requester() no-clobbers and mirrors it instead of letting the
+    # box fallback win by omission (main's cmd_complete stamped the on-disk
+    # intake dict itself).
+    _existing_intake = read_intake_json(run_dir)
+    for _key in ("requester_chat_id", "requester_channel", "requester"):
+        if not record.get(_key) and _existing_intake.get(_key):
+            record[_key] = _existing_intake[_key]
+    _stamp_requester(record)
+    try:
+        iw.migrate_intake(record)
+        missing = iw.validate_intake_completeness(record)
+        if missing:
+            raise iw.IntakeIncompleteError(
+                "intake incomplete: required fields missing: "
+                + ", ".join(missing))
+        iw.write_intake_file(run_dir, record)
+    except (iw.UngroundedDeckTypeError, iw.RunModeVocabularyError,
+            iw.IntakeIncompleteError, iw.SignatureIntakeError,
+            iw.ContractMigrationError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    # PD-011 (main's cmd_complete): sign BEFORE the ledger is marked
+    # complete; a --complete that cannot sign is BLOCKED (exit 5, no
+    # reconstruction transcript) instead of failing soft unsigned.
+    envelope, warning = _finalize_transcript_envelope(run_dir)
+    if envelope is None:
+        _signer, searched = _import_skill51_module("intake_trace_check")
+        if _signer is None:
+            error = ("The interview transcript could not be signed because "
+                     "Skill 51 (51-signature-presentation/scripts/"
+                     "intake_trace_check.py) was not found. The build door "
+                     "will refuse this run. Install or update Skill 51, then "
+                     "run --complete again.")
+        else:
+            error = ("The interview transcript could not be signed because no "
+                     "interview turns were recorded for this run. Answer the "
+                     "intake with --answer first, then run --complete again.")
+        print(json.dumps({"status": "blocked", "error": error,
+                          "searched": searched}, indent=2))
+        return 5
+    if warning:
+        print(f"  WARN  {warning}", file=sys.stderr)
+    try:
+        iw.write_ledger(run_dir, record)
+    except (iw.UngroundedDeckTypeError, iw.RunModeVocabularyError,
+            iw.IntakeIncompleteError, iw.SignatureIntakeError,
+            iw.ContractMigrationError) as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 1
+    try:
+        iw.emit_configuration_pending_events(
+            run_dir, record, str(record.get("intake_session_id") or ""))
+    except Exception:  # noqa: BLE001 -- visibility only
+        pass
+    result = {
+        "status": "complete",
+        "deck_type": record.get("deck_type"),
+        "creation_mode": record.get("creation_mode"),
+        "presentation_type": record.get("presentation_type"),
+        "intake_path": str(run_dir / "working" / "copy" / "intake.json"),
+        "intake_transcript_signed": envelope is not None,
+    }
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+def _new_cmd_question_set(args) -> int:
+    schema = load_question_schema()
+    questions = _rows_sorted(schema)
+    output = {
+        "schema_version": schema.get("version", "unknown"),
+        "question_set": schema.get("question_set"),
+        "description": schema.get("description", ""),
+        "total_questions": len(questions),
+        "questions": questions,
+    }
+    print(json.dumps(output, indent=2))
+    return 0
+
+
 def cmd_next(args) -> int:
     """Return exactly ONE question -- the next unanswered one."""
+    return _new_cmd_next(args)
     run_dir = args.run_dir.expanduser().resolve()
     schema = load_question_schema()
     questions = get_questions(schema)
@@ -816,6 +1523,10 @@ def _truthy_value(cval: Any) -> bool:
     return str(cval).strip().lower() not in ("", "no", "false", "none", "0")
 
 def _condition_met(cond: Dict[str, Any], answers: Dict[str, Any]) -> bool:
+    if "any" in cond:
+        # One of several conditions is enough ({any: [cond, ...]}, the
+        # material box): every conditional_on reader reads this shape alike.
+        return any(_condition_met(c, answers) for c in cond.get("any") or [])
     cid = cond.get("id", "")
     cval = answers.get(cid)
     if "equals" in cond:
@@ -2311,6 +3022,7 @@ def _record_style_pick_auto(qdef: Dict[str, Any], derived: Dict[str, Any],
 
 def cmd_answer(args) -> int:
     """Record one answer and return the next question."""
+    return _new_cmd_answer(args)
     run_dir = args.run_dir.expanduser().resolve()
     qid = args.question_id
     text = args.text
@@ -2986,6 +3698,7 @@ def _provenance_block_problems(block: Any) -> List[str]:
 def cmd_complete(args) -> int:
     """Finalize the intake: write merged intake.json, run SP claim gate,
     mark ledger complete."""
+    return _new_cmd_complete(args)
     run_dir = args.run_dir.expanduser().resolve()
     ledger = read_intake_ledger(run_dir)
 
@@ -4598,16 +5311,35 @@ def review_summary(schema, answers):
         if _stage_of(q) != 1:
             continue
         sub = q.get("subfields") or {}
+        if not sub:
+            # One-question-file rows carry no subfields: the row itself is
+            # the field, with its own label and storeOn.
+            key = q["id"]
+            store_on = str(q.get("storeOn") or key)
+            val = answers.get(key, answers.get(store_on))
+            if isinstance(val, dict):
+                val = val.get("value")
+            if val is None or (isinstance(val, str) and not val.strip()):
+                rows.append({"field": key, "label": q.get("label") or key,
+                             "storeOn": store_on, "value": None,
+                             "state": "missing"})
+            else:
+                rows.append({"field": key, "label": q.get("label") or key,
+                             "storeOn": store_on, "value": val,
+                             "state": "captured"})
+            continue
         for key, ann in sub.items():
             store_on = str(ann.get("storeOn") or key)
             val = answers.get(key, answers.get(store_on))
             if isinstance(val, dict):
                 continue
             if val is None or (isinstance(val, str) and not val.strip()):
-                rows.append({"field": key, "storeOn": store_on,
+                rows.append({"field": key, "label": ann.get("label") or key,
+                             "storeOn": store_on,
                              "value": None, "state": "missing"})
             else:
-                rows.append({"field": key, "storeOn": store_on,
+                rows.append({"field": key, "label": ann.get("label") or key,
+                             "storeOn": store_on,
                              "value": val, "state": "captured"})
     return {"beats": list(STAGE1_BEAT_ORDER), "fields": rows,
             "missing": [r["field"] for r in rows if r["state"] == "missing"]}
@@ -4961,6 +5693,7 @@ def cmd_advanced_settings(args):
 
 def cmd_question_set(args) -> int:
     """Export the full question bank (all modes). Read-only."""
+    return _new_cmd_question_set(args)
     schema = load_question_schema()
     questions = get_questions(schema)
 
