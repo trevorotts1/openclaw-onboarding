@@ -1,7 +1,7 @@
 {
   "pack": "ultimate-funnel-ai",
   "format": 1,
-  "description": "The engine pack the Funnel Studio cloud app pins: the engine, Skills 6, 44 and 71, the shared helper files they import, and the engine's test folders. Paths are relative to the repository root and stay relative inside the archive. Built by scripts/build_pack.py from one commit; the same input always gives the same archive digest.",
+  "description": "The engine pack the Funnel Studio cloud app pins: the engine, Skills 6, 44 and 71, the shared helper files they import or load by path, and the engine's test folders. Paths are relative to the repository root and stay relative inside the archive. Built by scripts/build_pack.py from one commit; the same input always gives the same archive digest.",
   "version_file": "86-ultimate-funnel-ai/skill-version.txt",
   "archive_file": "ultimate-funnel-pack-{version}.tar.gz",
   "file_list_file": "ultimate-funnel-pack-{version}.files.json",
@@ -118,8 +118,9 @@
         "06-ghl-install-pages/**/test_*.py",
         "06-ghl-install-pages/**/acceptance/**",
         "06-ghl-install-pages/**/*.skill",
-        "06-ghl-install-pages/tools/ghl_vps_mount_proof.py",
-        "06-ghl-install-pages/tools/ghl_env_matrix_ground_truth.py"
+        "06-ghl-install-pages/scripts/prove_skill6_block_u22.py",
+        "06-ghl-install-pages/tools/ghl_env_matrix_ground_truth.py",
+        "06-ghl-install-pages/tools/ghl_vps_provision_check.py"
       ]
     },
     {
@@ -130,7 +131,9 @@
         "44-convert-and-flow-operator/tests/**",
         "44-convert-and-flow-operator/**/tests/**",
         "44-convert-and-flow-operator/**/test_*.py",
-        "44-convert-and-flow-operator/**/acceptance/**"
+        "44-convert-and-flow-operator/**/acceptance/**",
+        "44-convert-and-flow-operator/wire.sh",
+        "44-convert-and-flow-operator/tools/engine/install.sh"
       ]
     },
     {
@@ -145,28 +148,44 @@
     },
     {
       "kind": "shared_helper",
-      "note": "Shared helpers imported by the engine, by Skills 6, 44 and 71, or by the engine's test folders, plus their own imports.",
+      "note": "Shared helpers imported, or loaded by path, by the engine, by Skills 6, 44 and 71, or by the engine's test folders, plus their own imports.",
       "paths": [
+        "shared-utils/adaptive_weights.py",
         "shared-utils/anti_copy_guard.py",
         "shared-utils/bonus",
+        "shared-utils/canonical_slug.py",
+        "shared-utils/cc_loopback_host.py",
         "shared-utils/client_intake",
         "shared-utils/cron-lib.sh",
+        "shared-utils/decision_engine/retrieval",
         "shared-utils/delivery",
+        "shared-utils/detect_platform.py",
+        "shared-utils/durable-data-root.sh",
+        "shared-utils/embedding_engine.py",
         "shared-utils/exemplar_injection.py",
         "shared-utils/fab_artifact.py",
         "shared-utils/fab_qc.py",
         "shared-utils/ghl",
         "shared-utils/ghl_creds.py",
         "shared-utils/key_resolver.py",
+        "shared-utils/kie_counter.py",
         "shared-utils/kie_prompt_enforcer.py",
+        "shared-utils/llm_score.py",
+        "shared-utils/mechanical-gate.py",
+        "shared-utils/owner_approval/contract.json",
+        "shared-utils/owner_approval/owner_approval.py",
         "shared-utils/page_qc.py",
+        "shared-utils/persona-crosswalk.json",
         "shared-utils/persona_crosswalk.py",
         "shared-utils/prompt_policy.py",
+        "shared-utils/resolve_db.py",
+        "shared-utils/resolve-oc-root.sh",
+        "shared-utils/resolve-owner-chat.sh",
         "shared-utils/secret_helper.py",
         "shared-utils/secret_names.json",
+        "shared-utils/semantic_task_fit.py",
         "shared-utils/signature_launch",
-        "shared-utils/signature_launch_contract",
-        "platform/common.sh"
+        "shared-utils/signature_launch_contract"
       ],
       "exclude": [
         "shared-utils/**/tests/**",
@@ -180,6 +199,94 @@
       "exclude": [
         "48-facebook-ad-generator/scripts/test_*.py",
         "48-facebook-ad-generator/scripts/__pycache__/**"
+      ]
+    },
+    {
+      "kind": "shared_helper",
+      "note": "Files outside the engine and Skills 6, 44 and 71 that a packed file imports inside a function, loads by path or reads, and the files those name in turn. Skill 71 finds a neighbour skill by its SKILL.md. tests/F114 fails when packed code names a repository file that is not packed; the files left out on purpose are listed there, each with its reason. One is a link in the repository; the builder packs a link to a repository file as that file.",
+      "paths": [
+        "22-book-to-persona-coaching-leadership-system/persona-categories.json",
+        "23-ai-workforce-blueprint/department-groups.d",
+        "23-ai-workforce-blueprint/department-groups.json",
+        "23-ai-workforce-blueprint/full-funnel-pipeline/funnel_rollback.py",
+        "23-ai-workforce-blueprint/scripts/decompose-task.py",
+        "23-ai-workforce-blueprint/scripts/department_groups.py",
+        "23-ai-workforce-blueprint/scripts/gemini-search.py",
+        "23-ai-workforce-blueprint/scripts/infer-task-category.py",
+        "23-ai-workforce-blueprint/scripts/persona-selector-v2.py",
+        "23-ai-workforce-blueprint/scripts/persona_blend.py",
+        "23-ai-workforce-blueprint/scripts/verify-persona-adherence.py",
+        "23-ai-workforce-blueprint/templates/presentation-render/kie_generate.py",
+        "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/__init__.py",
+        "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/capacity.py",
+        "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/hardware_budget.py",
+        "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/model_catalog.json",
+        "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/model_catalog.py",
+        "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/model_router.py",
+        "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/oc_paths.py",
+        "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/resource_profile.py",
+        "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/prompt_gate.py",
+        "45-design-intelligence-library/library/_system/NEGATIVE-PROMPTING-SOP.md",
+        "45-design-intelligence-library/library/_system/prompt-bands.json",
+        "45-design-intelligence-library/scripts/_kie_prompt_enforcer_embedded.py",
+        "45-design-intelligence-library/scripts/diu_validator.py",
+        "45-design-intelligence-library/scripts/prompt_policy.py",
+        "49-signature-funnel/SKILL.md",
+        "49-signature-funnel/schema/delivery-rail-receipt.schema.json",
+        "49-signature-funnel/scripts/compile_launch_route.py",
+        "49-signature-funnel/scripts/copy_persona_blend_seam.py",
+        "49-signature-funnel/scripts/delegation_receipt.py",
+        "49-signature-funnel/scripts/kie74_receipt.py",
+        "49-signature-funnel/scripts/launch_persona_adapter.py",
+        "49-signature-funnel/scripts/mc_board.py",
+        "49-signature-funnel/scripts/page_set.py",
+        "49-signature-funnel/scripts/prove_sf_cert.py",
+        "49-signature-funnel/structure/funnel_structure.json",
+        "49-signature-funnel/structure/page_types.json",
+        "56-sales-page-assets/structure/sales_page_structure.json",
+        "66-kie-image/models.json",
+        "66-kie-image/scripts/adapter_bridge.py",
+        "66-kie-image/scripts/select_image_model.py",
+        "74-kie-live-adapter/references/kie-default-price-evidence.json",
+        "74-kie-live-adapter/references/kie-model-registry.json",
+        "74-kie-live-adapter/scripts/kie_live_adapter.py",
+        "75-drama-song-ad-factory/references/speed-limits.json",
+        "75-drama-song-ad-factory/scripts/two_strike",
+        "78-signature-product-selection/references/stop-explanations.json",
+        "78-signature-product-selection/scripts/build_selection_plan.py",
+        "78-signature-product-selection/scripts/explain_stop.py",
+        "78-signature-product-selection/scripts/selection_core.py",
+        "82-signature-thank-you/SKILL.md",
+        "82-signature-thank-you/scripts/purchase_event_adapter.py",
+        "82-signature-thank-you/scripts/render_thank_you.py",
+        "82-signature-thank-you/scripts/run_manifest.py",
+        "82-signature-thank-you/scripts/semantic_scan.py",
+        "82-signature-thank-you/scripts/thank_you_resolver.py",
+        "82-signature-thank-you/scripts/validate_access.py",
+        "82-signature-thank-you/scripts/validate_entitlements.py",
+        "82-signature-thank-you/scripts/validate_thank_you.py",
+        "scripts/lib/swarm_controls.py",
+        "universal-sops/fb-ad-craft/AD-PIPELINE-MANIFEST.json"
+      ]
+    },
+    {
+      "kind": "shared_helper",
+      "note": "Repository files only the engine's test folders read (F08, F13, F22, F28, F43, K06), so those tests find them inside the pack. One is a link in the repository.",
+      "paths": [
+        "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/funnel-optimization/UFA-01-CAMPAIGN-SETUP.md",
+        "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/funnel-optimization/UFA-02-ADS-AND-LAUNCH-GATE.md",
+        "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/funnel-optimization/UFA-03-PAGES-IN-CONVERT-AND-FLOW.md",
+        "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/funnel-optimization/UFA-04-FORMS-FIELDS-TAGS-WORKFLOWS.md",
+        "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/funnel-optimization/UFA-05-TRACKING-TESTS-WEEKLY-REPORT.md",
+        "23-ai-workforce-blueprint/department-groups/marketing-growth/universal-sops/funnel-optimization/UFA-06-ALERTS-UNDO-RECOVERY.md",
+        "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/signature-page-craft/UFA-07-1-CHOOSE-THE-LOOK.md",
+        "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/signature-page-craft/UFA-07-2-THE-LOOK-AND-REPAIR.md",
+        "23-ai-workforce-blueprint/department-groups/technology-automation/universal-sops/signature-page-craft/UFA-07-3-VERSION-B-AND-LEARNING.md",
+        "23-ai-workforce-blueprint/master-orchestrator-dept/SOP-07-Full-Funnel-Build-Orchestration.md",
+        "38-conversational-ai-system/tools/playbook_engine.py",
+        "48-facebook-ad-generator/SKILL.md",
+        "80-signature-upsell/components/pages/upsell1/default.html",
+        "scripts/ci/no_client_names_guard.py"
       ]
     }
   ],
@@ -221,6 +328,11 @@
       "argv": ["python3", "tools/validate_graph.py", "--help"]
     },
     {
+      "skill": "44-convert-and-flow-operator",
+      "cwd": "44-convert-and-flow-operator",
+      "argv": ["python3", "tools/siglaunch/thank_you_host.py", "--help"]
+    },
+    {
       "skill": "71-blackceo-signature-page",
       "cwd": "71-blackceo-signature-page",
       "argv": ["python3", "scripts/write_intake.py", "--help"],
@@ -230,6 +342,11 @@
       "skill": "71-blackceo-signature-page",
       "cwd": "71-blackceo-signature-page",
       "argv": ["python3", "scripts/validate_copy_structure.py", "--help"]
+    },
+    {
+      "skill": "71-blackceo-signature-page",
+      "cwd": "71-blackceo-signature-page",
+      "argv": ["python3", "scripts/two_strike_adapter.py", "--message", "Build my page.", "--json"]
     },
     {
       "skill": "71-blackceo-signature-page",
