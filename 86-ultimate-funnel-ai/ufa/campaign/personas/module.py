@@ -211,7 +211,8 @@ class Personas:
         category = self._restricted(client_id, run_id, offer_body, rules_record)
         candidates, left_out = rules.audience_candidates(offer_body)
         if not candidates:
-            raise Refusal("the confirmed intake names no audience to propose; confirm who the offer is for first (F06)")
+            raise Refusal("the confirmed intake names no audience to propose; ask the owner who the offer is for, "
+                          "then send offer.answer with the name audience_profile and the groups as its value, separated by commas")
         for candidate in candidates:
             problems = rules.audience_problems(candidate, category)
             if problems:
