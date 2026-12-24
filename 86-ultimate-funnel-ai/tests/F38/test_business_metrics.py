@@ -249,6 +249,17 @@ class TestF38A1PartialRefund(unittest.TestCase):
         self.assertEqual(0.3, found["return_on_ad_spend"]["value"])
         self.assertEqual(20000.0, found["cost_per_verified_outcome"]["value"])
 
+    def test_a_period_with_only_a_refund_has_net_sales_below_nought(self):
+        ledger = stand_ins.OutcomesStandIn()
+        ledger.record(assignment(1))
+        ledger.record(plain(2, outcome_kind="refund", outcome_key="refund-1", status="refunded", value=money(4000)))
+        for name, recon, value in (("spend unknown", None, None), ("spend zero", spending(0), None),
+                                   ("other currency", spending(20000, "EUR"), None), ("spend known", spending(20000), -0.2)):
+            with self.subTest(name):
+                found, _ = show(ledger, recon)
+                self.assertEqual(-4000, found["net_sales"]["value"])
+                self.assertEqual((value, None), (found["return_on_ad_spend"]["value"], found["return_on_ad_spend"]["count"]))
+
     def test_full_refund_by_status_change_removes_the_sale(self):
         ledger = stand_ins.OutcomesStandIn()
         ledger.record(assignment(1))

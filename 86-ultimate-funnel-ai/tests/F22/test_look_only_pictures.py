@@ -307,7 +307,7 @@ class TestTheRealLookOfOnePageRevision(unittest.TestCase):
 
 
 class TestTheOtherLooksStayAsTheyWere(unittest.TestCase):
-    def test_a4_the_look_at_a_page_skill_71_built_is_asked_for_as_before(self):
+    def test_a4_every_look_at_a_page_skill_71_built_names_its_builder_session(self):
         r = rig.Rig(self)
         run_dir = r.host.run_folder(rig.CLIENT, rig.RUN)
         r.host.keep_file(rig.CLIENT, rig.RUN, "page/solo/version-b-changes.json",

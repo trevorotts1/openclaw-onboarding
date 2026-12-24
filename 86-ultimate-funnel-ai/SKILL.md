@@ -1,7 +1,7 @@
 ---
 name: ultimate-funnel-ai
 description: "Plan, connect, measure and improve a client's ad-to-outcome campaign as one campaign record: confirm the offer and audiences, match every ad promise to its page, give each audience page two versions, count what visitors saw and did once, keep undo points, run Convert & Flow's own split tests, send named alerts, reconcile the numbers daily, write the weekly report and give one plain next recommendation. Use when the owner asks for ads matched to pages, wants to know which ads brought people who showed up or booked, or wants an ad-to-result campaign improved step by step. A request for ads alone stays with Skill 48, a focused page with Skill 71, a multi-step funnel with Skill 49, and a seasonal sale launch with Skill 83."
-version: 1.0.2
+version: 1.0.4
 ---
 
 # Ultimate Funnel AI (Skill 86)
@@ -123,6 +123,7 @@ python3 -m ufa.campaign.commands.run --client <id> --run <id> --action <name> --
 The engine speaks for the agent, so five actions are decided by the owner alone: `offer.answer`,
 `audiences.decide`, `ads.choose`, `recipe.keep` and `test.give_numbers`. Send the action first with no approval. Nothing is saved: the
 Result is `waiting_on_owner`, and its `details` hold the `approval_id` and, in `plan`, the exact words.
+`offer.answer` takes one `name` and `value`, or `answers`: a list of them, for one yes to all.
 
 1. Show the owner the words in `plan`, all of them and unchanged, also when they are long (up to 2,500
    characters), and the code: the first 6 characters of the `approval_id`.
@@ -137,12 +138,13 @@ once: when the words, the offer or the proposed audiences changed, send the acti
 ask again. One decision at a time, because each saved answer makes a new version of the offer.
 `ads.choose` also needs the owner's own `PICK:` reply, kept first with Skill 48's `scripts/ad_selection.py`.
 
-Three other forms of the same command:
+Four other forms of the same command:
 
 ```bash
 python3 -m ufa.campaign.commands.run connect --client <id> --location <id> --domain <host>
 python3 -m ufa.campaign.commands.run prove --client <id>
 python3 -m ufa.campaign.commands.run count --client <id> --run <id> --kind sign_up|payment|booking|attendance --file <json>
+python3 -m ufa.campaign.commands.run move --client <id> [--campaigns-only]
 ```
 
 - `connect` stores the client's one Convert & Flow account as its binding. It is the first command
@@ -157,6 +159,8 @@ python3 -m ufa.campaign.commands.run count --client <id> --run <id> --kind sign_
   attendance names its booking with `booking_record_id`.
 - When Skill 6 cannot read a split test's numbers, `test.give_numbers` takes the two lines of Convert
   & Flow's Stats tab from the owner.
+- `move` moves the company's campaigns from this box into the app, once, before the company is switched
+  on there. It copies and never deletes, and is safe to run again; afterwards this box writes none of them.
 
 Three steps put an agent's own work on record, and the next step waits for them:
 
@@ -179,6 +183,10 @@ or real proof (B8); the idea after it is accepted too.
 
 A `page.restore` that did not verify locks the page. Read the live page, settle it, then send
 `page.unlock` (`page_key`).
+
+`page.picture` (`destination_id`) opens the pages a destination names and nobody made here, as a visitor, and keeps
+their 390 and 1440 pictures. It changes and sends nothing. A page that sends its visitors to another site gets no picture,
+and that site is never opened.
 
 ## Long-run rule
 

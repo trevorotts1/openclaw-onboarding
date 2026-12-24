@@ -460,7 +460,7 @@ def known_company_roots(platform, workspace):
       1. <master-files>/zero-human-company  where build-workforce.py writes
          (Mac ~/Downloads/openclaw-master-files, VPS /data/openclaw-master-files,
          $MASTER_FILES_DIR when set)
-      2. <workspace>/zero-human-company      Contabo /home/node and older VPS builds
+      2. <workspace>/zero-human-company      Contabo (the container account's home) and older VPS builds
       3. legacy clawd tree                   ~/clawd (Mac) or /data/clawd (VPS)
     """
     mf = os.environ.get("MASTER_FILES_DIR", "").strip()

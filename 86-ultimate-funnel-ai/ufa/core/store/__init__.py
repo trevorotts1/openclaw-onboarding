@@ -43,6 +43,8 @@ class StoreVersionMismatch(Refusal):
 class Store:
     """Records, the command log, the emitter, the job queue and leases, in one store (F04)."""
 
+    origin = None  # of the command being carried out; a step or card event that names none is stored with it
+
     def __init__(self, *, host, now, stage_reporter=None):
         self.host, self.now, self.stage_reporter = host, now, stage_reporter
         self._conn = host.store_connection()
@@ -283,10 +285,12 @@ class Store:
                     raise Conflict("this event id is already used for another event")
                 return records.decode(known["kind"], known["text"])
             stored = event
+            if self.origin and kind in ("step_event", "card_event") and "origin" not in event:
+                stored = {**event, "origin": copy.deepcopy(self.origin)}
             if kind == "step_event" and self.stage_reporter:
                 row = self._execute(queries.RECORD_LATEST, (client_id, "campaign", event["run_id"])).fetchone()
                 campaign = records.decode("campaign", row["text"]) if row else None
-                stored = self.stage_reporter.add_stage(event, campaign, self.events(client_id, event["run_id"]))
+                stored = self.stage_reporter.add_stage(stored, campaign, self.events(client_id, event["run_id"]))
             text = records.encode(kind, stored)
             seq = self._next_seq(queries.NEXT_EVENT_SEQ, client_id)
             self._execute(queries.INSERT_EVENT, (client_id, event["event_id"], event["run_id"], kind, seq, given, text))

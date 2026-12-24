@@ -22,7 +22,7 @@ if __package__:
     from .native_payment_policy import validate_payment_inputs
     from .route import decide, recovery
     from .intake import captured_script_mode
-    from .skill6_playwright import Stop, execute, run_on_page, secure_json, validate_job
+    from .skill6_playwright import PreviewNotOpened, Stop, execute, run_on_page, secure_json, validate_job
 else:
     from recipe_cli import compile_recipe
     from evidence_lease import evidence_lease, journal_present, read_journal
@@ -30,7 +30,7 @@ else:
     from native_payment_policy import validate_payment_inputs
     from route import decide, recovery
     from intake import captured_script_mode
-    from skill6_playwright import Stop, execute, run_on_page, secure_json, validate_job
+    from skill6_playwright import PreviewNotOpened, Stop, execute, run_on_page, secure_json, validate_job
 
 
 def _terminal_auth_stop(operation, inputs, root, error_type, *, contract=False, browser_used=None):
@@ -491,6 +491,8 @@ def run_recipe(operation, inputs, probes, evidence_root, *, input_dir, page=None
             'state_file': str(blocked_state),
             'instruction': 'Inspect recorded objects and the failed step. Do not rerun a create/save until its persisted outcome is reconciled.',
         }
+        if isinstance(exc, PreviewNotOpened):
+            handoff['reason'] = str(exc)  # names only the address of the Preview link
         if handoff['route'].get('native_payment_policy'):
             policy = handoff['route']['native_payment_policy']
             handoff['instruction'] += ' ' + policy['instruction'] + ' ' + policy['verification']

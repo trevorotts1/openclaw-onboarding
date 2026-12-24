@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from ufa.campaign.handoffs.sop07 import finished_by
 from ufa.core.contracts import records, tables, validate
 from ufa.core.contracts.interfaces import Conflict, LostLease, NotAvailable, Refusal
+from ufa.studio import registry as studio_registry
 
 from . import events, recall
 from .own_actions import OwnActions
@@ -62,10 +63,13 @@ class Dispatcher(OwnActions):
     module = "dispatcher"
 
     def __init__(self, store, now, *, host=None, access=None, authority=None, work_orders=None, modules: Iterable[Any] = (),
-                 next_step: Optional[Callable[[Dict, Dict, Dict], Optional[Dict]]] = None):
+                 next_step: Optional[Callable[[Dict, Dict, Dict], Optional[Dict]]] = None, move=None):
         self.store, self.now, self.host, self.access = store, now, host, access
-        self.authority, self.work_orders, self.next_step = authority, work_orders, next_step
-        self.modules = {module.module: module for module in modules}
+        self.authority, self.work_orders, self.next_step, self.move = authority, work_orders, next_step, move
+        modules = list(modules)
+        # A studio module that declares its own commands answers those, not the table's actions; F39's history
+        # keeps the name "history" even when F69's PageHistory is passed beside it.
+        self.modules = {module.module: module for module in modules if not callable(getattr(module, "register", None))}
         self._handlers: Dict[str, Callable] = {}
         self._inputs: Dict[str, Dict] = {}
         self._no_model: List[str] = []
@@ -76,6 +80,7 @@ class Dispatcher(OwnActions):
                 self.register(name, action["inputs"], handler or self._not_here, no_model=action["no_model"])
         for name, (schema, handler) in own.items():
             self.register(name, schema, handler)
+        studio_registry.register_all(self, modules)
 
     # ---- the registry ----------------------------------------------------------------------------------
     def register(self, action, input_schema, handler, *, no_model=False):
@@ -106,6 +111,11 @@ class Dispatcher(OwnActions):
         campaign = self.store.get(client_id, "campaign", command["run_id"])
         if campaign and any(command[name] != campaign[name] for name in records.SCOPE):
             return self.refuse(command, "conflict", "This campaign belongs to another account, so nothing was done.")
+        if self.move is not None:
+            try:
+                self.move.require_writable(client_id, command["run_id"])
+            except Refusal as exc:
+                return self._refused_at_the_door(command, self.refuse(command, "conflict", str(exc), "Open this campaign on the side it moved to."))
         if action not in self._handlers:
             return self._refused_at_the_door(command, self.refuse(command, "unsupported", "I do not know how to do that."))
         broken = validate.problems(command["inputs"], self._inputs[action], "actions.json", "inputs")
@@ -139,16 +149,31 @@ class Dispatcher(OwnActions):
         return tables.actions().get(action, {}).get("words", action)
 
     def _carry_out(self, command):
+        # A module's own events do not name the command's origin, so the emitter is told it while the command runs.
+        outer = self.store.origin
+        self.store.origin = command.get("origin") or outer
         try:
             return records.check("result", self._handlers[command["action"]](command))
         except Refusal as why:
             return self.refuse(command, why.code, why, "Put right what is named here, then ask again.")
         except Exception:  # noqa: BLE001  it may already have sent something, so nobody may just try again
             return records.result_for(command, "unknown", "It stopped half way and I do not know how far it came.", self.at())
+        finally:
+            self.store.origin = outer
+
+    def _may_report(self, command):
+        """False when this side no longer writes the campaign, so no event is written for it either."""
+        try:
+            if self.move is not None:
+                self.move.require_writable(command["client_id"], command["run_id"])
+        except Refusal:
+            return False
+        return True
 
     def _refused_at_the_door(self, command, result):
-        self._step(command, "now", f"{self.words(command['action'])}: asked for.", step=events.INSTRUCTION)
-        self._ended(command, result, step=events.INSTRUCTION)
+        if self._may_report(command):
+            self._step(command, "now", f"{self.words(command['action'])}: asked for.", step=events.INSTRUCTION)
+            self._ended(command, result, step=events.INSTRUCTION)
         self.store.deliver(command["client_id"])
         return result
 
@@ -175,11 +200,13 @@ class Dispatcher(OwnActions):
             request = command["inputs"]["request"]
             step = "page.approve" if request["object"]["kind"] == "page" else events.STEP_OF.get(request["action"], events.INSTRUCTION)
             state, more["approval_id"] = "waiting", result["details"]["approval_id"]
+        elif result["state"] == "refused" and result["details"].get("by_hand"):
+            state = "waiting"  # nothing broke: the next click is the owner's
         return self._step(command, state, result["message"], step=step, **more)
 
     def report(self, command, result):
         """Tell Command Center what came of a queued command, once. An unknown outcome stays pending."""
-        if result["state"] in FINAL and not self.reported(command):
+        if result["state"] in FINAL and not self.reported(command) and self._may_report(command):
             self._ended(command, result, step=events.INSTRUCTION, queued=True)
 
     def reported(self, command):

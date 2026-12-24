@@ -51,13 +51,33 @@ __all__ = [
 # importing presentation_job — shared-utils must stay dependency-free).
 # VPS containers put the root at /data/.openclaw; Mac boxes at ~/.openclaw.
 # ---------------------------------------------------------------------------
+def _node_home() -> str:
+    """Home folder of the account named 'node', the user an OpenClaw container runs as, asked of this
+    server; "" when it has none: a folder named 'node' with no such account is not looked in.
+    Linux only: a Mac has no such container and never looked there. The same function
+    stands in ghl_creds.py, secret_helper.py, llm_score.py and Skill 6's cc_board.py, and
+    86-ultimate-funnel-ai/tests/F114 holds the four to one answer."""
+    import sys
+    if not sys.platform.startswith("linux"):
+        return ""
+    try:
+        import pwd
+    except ImportError:
+        return ""
+    try:
+        return pwd.getpwnam("node").pw_dir or ""
+    except Exception:
+        return ""
+
+
 def _extra_store_candidates() -> List[str]:
     """Every other place a box keeps a key (INF002): workspace/.env,
     workspace/secrets/.env, clawd/secrets/.env under each root (Mac ~/.openclaw,
-    VPS /data/.openclaw, container /home/node/.openclaw) plus the gateway
+    VPS /data/.openclaw, the container account's home when there is one) plus the gateway
     service-env files. Lowest priority; the original list below still wins."""
     import glob
-    roots = ["/home/node/.openclaw", "/data/.openclaw", os.path.expanduser("~/.openclaw")]
+    node = _node_home()
+    roots = ([node + "/.openclaw"] if node else []) + ["/data/.openclaw", os.path.expanduser("~/.openclaw")]
     out = []
     for r in roots:
         out += [r + "/workspace/.env", r + "/workspace/secrets/.env"]
@@ -71,8 +91,10 @@ ENV_FILE_CANDIDATES = _extra_store_candidates() + [
     # secrets.env some boxes (e.g. a client VPS) keep a key in (KEF001).
     "/data/.openclaw/workspace/secrets.env",
     os.path.expanduser("~/.openclaw/workspace/secrets.env"),
-    "/home/node/.openclaw/secrets/.env",
-    "/home/node/.openclaw/.env",
+] + [
+    # the container account's own store, on a server that has that account
+    _node_home() + tail for tail in ("/.openclaw/secrets/.env", "/.openclaw/.env") if _node_home()
+] + [
     "/data/.openclaw/secrets/.env",
     "/data/.openclaw/secrets/secrets.env",
     "/data/.openclaw/.env",
