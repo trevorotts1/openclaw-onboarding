@@ -1017,7 +1017,7 @@ send the four-part message ("When something stops the work").
   up to the rate limit; a drip split across passes refuses `RETAKE_DRIP`
   (`core/never_again.py::check_blast`, wired in `retake_manager.plan` and
   `kie_dispatch.refuse_drip`).
-- **KIE rate limit:** new generation submits are paced to **20 per rolling 15 s** per KIE key (the governor's `KIE_MAX = 20`, `KIE_WINDOW_S = 15.0`, a little under KIE's documented 20 per 10 s, so no test batch is needed - one number everywhere, S-13); a 429 means not run and not queued, so resubmit after a wait. See `references/kie-rate-limit.md`.
+- **KIE rate limit:** new generation submits are paced to **20 per rolling 10 s** per KIE key, KIE's documented limit (written once, in `references/speed-limits.json`, and counted by `shared-utils/kie_counter.py` for every skill, so no test batch is needed - one number everywhere, S-13); a 429 means not run and not queued, so resubmit after a wait. See `references/kie-rate-limit.md`.
 
 ## Agnes path (optional)
 
