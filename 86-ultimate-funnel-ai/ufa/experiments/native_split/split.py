@@ -166,6 +166,9 @@ class Split:
         return records.result_for(command, state, text, self._at(), **more)
 
     def _not_authorized(self, command, proven_live, reason, message="This needs the owner's current yes for traffic routing."):
+        if isinstance(reason, NotAvailable):  # the yes could not be read: that is not a missing yes
+            return self._answer(command, "refused", str(reason), proven_live=proven_live, failure_code="unavailable",
+                                retry="same_request", recovery_action="Send the request again in a few minutes.")
         return self._answer(command, "refused", message, proven_live=proven_live, failure_code="not_authorized",
                             retry="after_owner", recovery_action=_line("Ask the owner for a traffic_routing yes: " + reason))
 
@@ -198,6 +201,8 @@ class Split:
             return self.authority.check(command, "traffic_routing", object_ref), None
         except NotAuthorized as exc:
             return None, _line(str(exc)) or "no current approval"
+        except NotAvailable as exc:
+            return None, exc
 
     def _destination(self, command, exp):
         destination_id = (exp.get("route") or {}).get("destination_id")
