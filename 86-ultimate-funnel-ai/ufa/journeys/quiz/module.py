@@ -212,6 +212,10 @@ class Quiz:
         design_raw = records.canonical(design_doc).encode("utf-8")
         design_file = self.host.keep_file(
             client, run_id, f"{rules.QUIZ_PAGE_KEY}/{rules.VERSION}/r{revision}-design-record.json", design_raw)
+        # the quiz's own words, where page.check looks for them: without these it is held to the landing page's words
+        words = [title, intro] + [text for one in normalized for text in (one["question"], *(o["label"] for o in one["options"]))]
+        self.host.keep_file(client, run_id, f"{rules.QUIZ_PAGE_KEY}/{rules.VERSION}/r{revision}-words/copy/public-copy.md",
+                            ("\n\n".join(filter(None, words)) + "\n").encode("utf-8"))
         design_record = records.check_shape("design_record", {
             "layout": design_doc["layout"], "direction": design_doc["direction"],
             "token_version": design_doc["token_version"], "sections": list(design_doc["sections"]),
