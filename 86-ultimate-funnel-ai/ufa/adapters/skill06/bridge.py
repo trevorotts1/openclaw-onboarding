@@ -102,21 +102,44 @@ def _readback(a):
             "screenshots": shots, "dom_path": result.get("dom_path"), "png_path": result.get("png_path")}
 def _visit(a):
     import browser_manager
-    shots = {}
+    shots, left, allowed, away = {}, [], tuple(a["allowed"]), "the page sends its visitors to another site"
     # Skill 6's own browser with an empty profile: a visitor, not the signed-in account.
     with browser_manager.PlaywrightSession("placed-page") as session:
         page = session.pages[0] if session.pages else session.new_page()
-        # The page may load, and may send nothing: no form, no counter, no sign-up.
-        page.route("**/*", lambda route: route.continue_() if route.request.method in ("GET", "HEAD") else route.abort())
+        if page.context.browser is None:
+            raise RuntimeError("this machine's Playwright is too old to keep a page on its own address")
+        main = page.context.new_cdp_session(page).send("Page.getFrameTree")["frameTree"]["frame"]["id"]
+        # Asked at the browser itself: page.route is not asked about a redirect's next address, nor about a new window.
+        door = page.context.browser.new_browser_cdp_session()
+        def ask(event):
+            url, opens = event["request"]["url"], event["resourceType"] == "Document"
+            outside = opens and not url.startswith(allowed)
+            if outside and event["frameId"] == main:
+                left.append(url)
+            # The page may load, and may send nothing: no form, no counter, no sign-up.
+            goes = not outside and event["request"]["method"] in ("GET", "HEAD")
+            try:
+                door.send("Fetch.continueRequest" if goes else "Fetch.failRequest",
+                          {"requestId": event["requestId"], **({} if goes else {"errorReason": "Aborted"})})
+            except Exception:
+                pass  # the request is already gone; one that is not answered is never sent
+        door.on("Fetch.requestPaused", ask)
+        door.send("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
         for view, width, height in (("phone", 390, 844), ("desktop", 1440, 900)):
             page.set_viewport_size({"width": width, "height": height})
-            answer = page.goto(a["address"], wait_until="load", timeout=45000)
-            if not page.url.startswith(tuple(a["allowed"])):
-                raise RuntimeError("the page sends its visitors to another site")
+            try:
+                answer = page.goto(a["address"], wait_until="load", timeout=45000)
+            except Exception:
+                if not left:
+                    raise
+            if left or not page.url.startswith(allowed):
+                raise RuntimeError(away)
             if answer is None or not answer.ok:
                 raise RuntimeError("the page answered HTTP " + str(answer.status if answer else "nothing"))
             shots[view] = os.path.join(a["folder"], view + ".png")
             page.screenshot(path=shots[view])
+            if left or not page.url.startswith(allowed):  # it can move on while the picture is taken
+                raise RuntimeError(away)
     return shots
 def _value(op, args):
     if op == "probe":

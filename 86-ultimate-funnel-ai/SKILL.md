@@ -184,7 +184,8 @@ A `page.restore` that did not verify locks the page. Read the live page, settle 
 `page.unlock` (`page_key`).
 
 `page.picture` (`destination_id`) opens the pages a destination names and nobody made here, as a visitor, and keeps
-their 390 and 1440 pictures. It changes and sends nothing.
+their 390 and 1440 pictures. It changes and sends nothing. A page that sends its visitors to another site gets no picture,
+and that site is never opened.
 
 ## Long-run rule
 
