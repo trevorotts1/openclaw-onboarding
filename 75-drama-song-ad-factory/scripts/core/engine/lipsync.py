@@ -345,9 +345,11 @@ def _leave(run, item, why):
 # ── the lines go into the clip ──────────────────────────────────────────────
 
 def _stream(n, frames, size, more):
-    """FFmpeg's filter that makes input n so many frames of this size, as join.py makes a clip."""
-    return "[%d:v:0]fps=%d:start_time=0,tpad=stop_mode=clone:stop=%d,trim=end_frame=%d,%s,format=%s%s" % (
-        n, join.FPS, frames, frames, join.cover_crop_filter(*size), join.PIXELS, more)
+    """FFmpeg's filter that makes input n so many frames of this size, as join.py makes a clip.
+    settb+setpts=N puts every frame on its frame number: an older FFmpeg's fps leaves another
+    timebase, and the overlay's setpts=PTS+at would then land frames early or late in seconds."""
+    return "[%d:v:0]fps=%d:start_time=0,tpad=stop_mode=clone:stop=%d,trim=end_frame=%d,%s,format=%s,settb=1/%d,setpts=N%s" % (
+        n, join.FPS, frames, frames, join.cover_crop_filter(*size), join.PIXELS, join.FPS, more)
 
 
 def _insert(run, name, plan):
