@@ -61,6 +61,7 @@ import base64
 import hashlib
 import io
 import json
+import math
 import re
 import shutil
 import sys
@@ -557,9 +558,10 @@ def composition_pixel_failures(page):
         return []
 
     def shot(box):
-        clip = {"x": max(0, int(box["left"])), "y": max(0, int(box["top"])),
-                "width": max(1, int(box["right"] - box["left"])),
-                "height": max(1, min(4000, int(box["bottom"] - box["top"])))}
+        # whole pixels inside the box only: a box that starts at 735.98 took one row of the section above it
+        left, top = max(0, math.ceil(box["left"])), max(0, math.ceil(box["top"]))
+        clip = {"x": left, "y": top, "width": max(1, math.floor(box["right"]) - left),
+                "height": max(1, min(4000, math.floor(box["bottom"]) - top))}
         return Image.open(io.BytesIO(page.screenshot(full_page=True, clip=clip))).convert("RGB")
 
     out = []

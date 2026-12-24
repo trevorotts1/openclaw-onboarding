@@ -789,6 +789,14 @@ class BuiltPageTests(unittest.TestCase):
         out = self.checks(self.field("field_dark"), "light")[1]
         self.assertTrue(any("field-to-surface contrast" in line for line in out), out)
 
+    def test_a_field_is_not_judged_by_the_section_above_it(self):
+        above = '<section style="height:300.98px;background:rgb(20,24,30)"></section>'
+        self.assertEqual(self.checks(above + self.field("field_light"))[1], [])
+        # a dark line of the field's own is still refused, in its very first rows
+        lined = self.field("field_light").replace("var(--brand-surface) url", "linear-gradient(rgb(20,24,30),rgb(20,24,30)) 0 0/100% 3px no-repeat, url")
+        out = self.checks(above + lined)[1]
+        self.assertTrue(any("field-to-surface contrast" in line for line in out), out)
+
     def test_a_full_bleed_image_field_is_not_mistaken_for_foreground(self):
         body = (f'<section data-treatment="band-light-field" style="position:relative;padding:60px 80px">'
                 f'<img data-image-slot="IMG-7" src="{self.field_light}" style="position:absolute;inset:0;'
