@@ -51,7 +51,7 @@ Usage:
     ghl.before("save")
     ghl.note_429(retry_after_header)
 
-    limit = model_concurrency(openclaw_config="/root/.openclaw/config",
+    limit = model_concurrency(openclaw_config="/data/.openclaw/config",
                               provider="ollama-cloud", ollama_plan=20)["agents"]
     gate = ModelConcurrencyGate("/data/locks/model-slots.json", limit=limit)
     gate.acquire("worker-3")

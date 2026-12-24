@@ -21,7 +21,7 @@ STYLE = "<style>.hero{color:#112233}.close{color:#112233}</style>\n"
 
 
 def section(name, size):
-    body = ("lorem ipsum dolor sit amet " * (size // 27 + 1))[:size]
+    body = ("evening class solo owners outline your book " * (size // 27 + 1))[:size]
     return f'<section id="{name}"><h2>Heading {name} for the visitor</h2><p>{body}</p></section>\n'
 
 

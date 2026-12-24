@@ -53,6 +53,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import openclaw_worker  # noqa: E402
 import stage_gate  # noqa: E402
 import visual_check  # noqa: E402
 import write_review  # noqa: E402
@@ -869,7 +870,7 @@ def reviewer_template(args):
         runtime = "claude-nine" if (os.environ.get("CLAUDE_CODE_SESSION_ID")
                                     or os.environ.get("CLAUDE_SESSION_ID")) else "openclaw"
     if runtime == "openclaw":
-        return "openclaw agent --local --session-id {session} --message-file {brief}"
+        return openclaw_worker.command("{session}")
     if runtime in ("claude-nine", "claude-code"):
         return "claude --print --session-id {session_uuid} {brief_text}"
     return None
@@ -900,6 +901,7 @@ def build_brief(run_dir, stage, round_no, packet, flag, follow_up=False, new_ses
         "",
         "You are the independent reviewer: a different session from the builder.",
         "Never edit the page, its copy, its pictures or any other run file; write only the review receipts your steps name.",
+        "Send no message to anyone.",
         "The sight test comes first: read the word on sight_test.picture and run the sight-test command before scoring anything.",
         "",
         f"<run_dir> is {Path(run_dir).resolve()}. The packet is {(folder / 'packet.json').resolve()}, and every path in it "
@@ -1083,7 +1085,11 @@ def main(argv=None):
               "stopped_after_round": 0}
     prior_lines = None
     used_blocks = {}
-    template = reviewer_template(args)
+    no_reviewer = "no reviewer command is configured for this runtime"
+    try:
+        template = reviewer_template(args)
+    except openclaw_worker.TooOld as exc:
+        template, no_reviewer = None, str(exc)
     for round_no in range(1, MAX_ROUNDS + 1):
         packet = make_packet(run_dir, stage, flags, args, prior_lines)
         if packet is None:
@@ -1096,10 +1102,10 @@ def main(argv=None):
             return 1
         builder = str(packet.get("builder_session") or "")
         if template is None:
-            report.update(status="refused", failing_lines=["no reviewer command is configured for this runtime"],
+            report.update(status="refused", failing_lines=[no_reviewer],
                           stopped_after_round=round_no - 1)
             write_report(run_dir, stage, report)
-            print("FAIL: no reviewer command is configured (set SKILL71_REVIEWER_CMD or pass --reviewer-cmd)")
+            print(f"FAIL: {no_reviewer} (or set SKILL71_REVIEWER_CMD or pass --reviewer-cmd)")
             return 1
         session = reviewer_session_id(stage, round_no, builder, template)
         sessions = [session]  # one for every start of this round, in order

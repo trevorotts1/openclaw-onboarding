@@ -110,7 +110,7 @@ class PlainNamesTests(unittest.TestCase):
         self.assertGreaterEqual(tuple(int(part) for part in version[1:].split('.')), OLDEST_VERSION, 'Skill 6 went back a version')
         frontmatter = (skill6 / 'SKILL.md').read_text(encoding='utf-8').split('\n---\n')[0]
         stated = {value.strip(' "\'') for value in re.findall(r'(?m)^[ \t]*version:(.*)$', frontmatter)}
-        # the line is nested under metadata:, which scripts/batch-prep.sh does not rewrite: bump it by hand with the file
+        # the line is nested under metadata:; scripts/batch-prep.sh moves it with the file, a bump by hand must move both
         self.assertEqual({version}, stated, "SKILL.md's version line and skill-version.txt disagree: bump both")
 
 

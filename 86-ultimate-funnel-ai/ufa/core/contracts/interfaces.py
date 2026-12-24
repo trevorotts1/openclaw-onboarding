@@ -164,6 +164,8 @@ class CommandLog(Protocol):
 class Emitter(Protocol):
     """The one sender of step, card and every other named event."""
 
+    origin: Optional[Record]  # of the command being carried out: a step or card event that names none is stored with it
+
     def emit(self, event: Record) -> Record:
         """Store the event and its place in the outbound queue together, a step event with the board
         fields the stage reporter adds. The same event id is stored once; changed content is a Conflict."""

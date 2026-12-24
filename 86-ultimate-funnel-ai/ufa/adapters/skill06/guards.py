@@ -89,6 +89,10 @@ def recipe_error(operation, result, prefix=""):
         return Skill6CallError("failed", clip(f"{prefix}Skill 6 left the change waiting for verification ({detail})."),
                                failure_code="check_failed", retry="after_reconcile",
                                recovery="Read the page back through Skill 6 and reconcile before trying again.")
+    if result.get("error_type") == "PreviewNotOpened":
+        return Skill6CallError("failed", clip(prefix + reason), failure_code="check_failed", retry="after_owner",
+                               recovery="In Convert & Flow, the agency's link address must point to brand.ludicrous.cloud, as its "
+                                        "own guide for link addresses asks. Then ask for the page again.")
     return Skill6CallError("failed", clip(f"{prefix}Skill 6 stopped before finishing ({detail})."),
                            failure_code="provider_refused", retry="after_reconcile",
                            recovery="Read what Skill 6 recorded, fix the reason it gave and try again.")
@@ -158,6 +162,15 @@ def check_direct(host, code, label, max_direct_bytes):
 
 
 def seo_payload(seo, visible):
+    # Skill 6 asks this too, but only once the page exists: said first, a wrong list leaves no empty page in the account.
+    words = {word.casefold() for word in seo["keywords"]}
+    if len(words) < 3 or any(word not in visible.casefold() for word in words):
+        raise Skill6CallError("refused", "The page needs three different search keywords, each written out in its own visible words.",
+                              failure_code="invalid_input", retry="never",
+                              recovery="Send at least three keywords that can be read on the page.")
+    if len(seo["title"]) > 70 or len(seo["description"]) > 155:
+        raise Skill6CallError("refused", "The page's search title is at most 70 characters and its search description at most 155.",
+                              failure_code="invalid_input", retry="never", recovery="Send a shorter search title or description.")
     hostname = urlsplit(seo["canonical"]).hostname or ""
     return {"title": seo["title"], "description": seo["description"], "keywords": list(seo["keywords"]),
             "author": seo["author"], "canonical": seo["canonical"], "canonical_host": hostname,

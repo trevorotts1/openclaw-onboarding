@@ -60,7 +60,7 @@
 }
 
 .sl-offer .sl-offer-panel {
-  padding: var(--sl-space-5);
+  padding: var(--sl-space-5) var(--sl-space-4);
   border: var(--sl-offer-rule);
   border-radius: var(--sl-radius-lg);
 }
@@ -191,7 +191,14 @@
   gap: var(--sl-space-5);
 }
 
+/* Each step carries its own piece of the rail. */
 .sl-offer[data-block="steps-rail"] .sl-offer-list {
+  gap: 0;
+}
+
+.sl-offer[data-block="steps-rail"] .sl-offer-item {
+  box-sizing: border-box;
+  padding-block-end: var(--sl-space-6);
   padding-inline-start: var(--sl-space-5);
   border-inline-start: var(--sl-space-2) solid var(--sl-color-accent);
 }
@@ -273,7 +280,7 @@
   grid-template-rows: calc(var(--sl-space-10) * 2) auto;
 }
 
-.sl-offer .sl-offer-figure > .sl-offer-photo {
+.sl-offer .sl-offer-figure .sl-offer-photo {
   position: absolute;
   inset: 0;
   height: 100%;
@@ -299,7 +306,7 @@
 
 .sl-offer[data-block="benefit-overlap-card"] .sl-offer-panel {
   position: relative;
-  margin: calc(var(--sl-space-8) * -1) var(--sl-space-3) 0;
+  margin: calc(var(--sl-space-8) * -1) 0 0;
   box-shadow: var(--sl-shadow-3);
 }
 
@@ -307,7 +314,8 @@
 .sl-offer[data-block="what-grouped-panels"] .sl-offer-photo {
   position: relative;
   z-index: 1;
-  margin-block-end: calc((var(--sl-section-rhythm) + var(--sl-space-6)) * -1);
+  top: var(--sl-space-6);
+  margin-block-end: calc(var(--sl-section-rhythm) * -1);
 }
 
 /* ---------- Wider screens */
@@ -412,11 +420,8 @@
     margin: 0;
   }
 
-  .sl-offer[data-block="steps-rail"] .sl-offer-list {
-    padding-inline-start: var(--sl-space-6);
-  }
-
   .sl-offer[data-block="steps-rail"] .sl-offer-item {
+    padding-inline-start: var(--sl-space-6);
     grid-template-columns: var(--sl-space-10) minmax(0, 1fr);
   }
 
@@ -441,6 +446,78 @@
   }
 
   .sl-offer[data-block="steps-rail"] .sl-offer-list {
+    justify-self: end;
+    width: calc(100% - var(--sl-space-10) * 2);
+  }
+}
+
+/* ---------- A light field the page's builder draws fills its whole section (a photographed one stays behind the intro).
+   The page check takes any box that fills most of such a section for the field itself, so none of the words' own boxes may:
+   the section is the grid, and the boxes between it and the entries are not drawn. */
+
+.sl-offer[data-treatment="band-light-field"] {
+  position: relative;
+  padding-inline: var(--sl-space-5);
+}
+
+.sl-offer[data-treatment="band-light-field"] .sl-offer-on-field,
+.sl-offer[data-treatment="band-light-field"] .sl-offer-inner,
+.sl-offer[data-treatment="band-light-field"] .sl-offer-groups,
+.sl-offer[data-treatment="band-light-field"] .sl-offer-inner > .sl-offer-list {
+  display: contents;
+}
+
+.sl-offer[data-treatment="band-light-field"] .sl-offer-on-field > .sl-offer-words {
+  display: grid;
+  grid-column: 1 / -1;
+  max-width: none;
+  margin-inline: 0;
+  padding-inline: 0;
+}
+
+.sl-offer[data-treatment="band-light-field"] .sl-offer-end {
+  position: relative;
+  grid-column: 1 / -1;
+}
+
+.sl-offer[data-treatment="band-light-field"] .sl-offer-item,
+.sl-offer[data-treatment="band-light-field"] .sl-offer-panel {
+  position: relative;
+}
+
+.sl-offer[data-treatment="band-light-field"] .sl-offer-field {
+  inset-block-start: 0;
+  height: 100%;
+}
+
+.sl-offer[data-treatment="band-light-field"][data-block="steps-rail"] {
+  row-gap: 0;
+}
+
+.sl-offer[data-treatment="band-light-field"][data-block="steps-rail"] .sl-offer-words {
+  margin-block-end: var(--sl-space-7);
+}
+
+.sl-offer[data-treatment="band-light-field"][data-block="steps-rail"] .sl-offer-end {
+  margin-block-start: var(--sl-space-7);
+}
+
+@media (min-width: 48rem) {
+  .sl-offer[data-treatment="band-light-field"] {
+    grid-template-columns: minmax(0, calc(var(--sl-measure-desktop) * 2));
+    justify-content: center;
+    padding-inline: var(--sl-space-9);
+  }
+
+  .sl-offer[data-treatment="band-light-field"][data-block="what-icon-rows"],
+  .sl-offer[data-treatment="band-light-field"][data-block="steps-two-groups"] {
+    grid-template-columns: repeat(2, minmax(0, calc(var(--sl-measure-desktop) - var(--sl-space-8) / 2)));
+    gap: var(--sl-space-8);
+  }
+}
+
+@media (min-width: 64rem) {
+  .sl-offer[data-treatment="band-light-field"][data-block="steps-rail"] .sl-offer-item {
     justify-self: end;
     width: calc(100% - var(--sl-space-10) * 2);
   }

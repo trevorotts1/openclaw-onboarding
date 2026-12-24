@@ -331,9 +331,9 @@ class LiveRecommendations(Recommendations):
 class Reports:
     """F48's composer for whichever client is asked for, in that client's own time zone and currency."""
 
-    def __init__(self, store, metrics, reconciliation, recommendations, host, now):
+    def __init__(self, store, metrics, reconciliation, recommendations, host, now, move):
         self.store, self.now = store, now
-        self._make = partial(ReportComposer, store, metrics, reconciliation, recommendations, host, now=now)
+        self._make = partial(ReportComposer, store, metrics, reconciliation, recommendations, host, now=now, move=move)
 
     def _of(self, client_id):
         bindings = self.store.find(client_id, "binding")

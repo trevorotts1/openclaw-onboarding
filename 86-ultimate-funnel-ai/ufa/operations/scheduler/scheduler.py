@@ -78,10 +78,11 @@ class Scheduler:
     """`recovery`, `reconciliation`, `reports`, `approvals` and `report_delivery` are the modules of F46,
     F37, F48, F53 and F49 behind their frozen interfaces."""
 
-    def __init__(self, *, host, store, recovery, reconciliation, reports, approvals, report_delivery, now=None, lease_seconds=300):
+    def __init__(self, *, host, store, recovery, reconciliation, reports, approvals, report_delivery, now=None, lease_seconds=300,
+                 move=None):
         self.host, self.store, self.recovery, self.reconciliation = host, store, recovery, reconciliation
         self.reports, self.approvals, self.report_delivery = reports, approvals, report_delivery
-        self.now, self.lease_seconds = now or (lambda: datetime.now(timezone.utc)), lease_seconds
+        self.now, self.lease_seconds, self.move = now or (lambda: datetime.now(timezone.utc)), lease_seconds, move
         self.worker = f"tick-{uuid.uuid4().hex[:12]}"  # never a process id: two containers can share one
 
     # ---- the schedule ------------------------------------------------------------------------------------
@@ -234,8 +235,17 @@ class Scheduler:
                     self.store.put(day["kind"], {**day, "revision": known["revision"] + 1 if known else 1})
             if run.results:
                 for campaign in self.store.find(run.client_id, "campaign"):
-                    self._emit(campaign, f"check_in:{campaign['run_id']}:{at}", "check_in", at,
-                               {"worker": self.worker, "next_due_at": self._next_due(run.client_id)})
+                    if self._writable(run, campaign):
+                        self._emit(campaign, f"check_in:{campaign['run_id']}:{at}", "check_in", at,
+                                   {"worker": self.worker, "next_due_at": self._next_due(run.client_id)})
+
+    def _writable(self, run, campaign):
+        """Timed work never writes a campaign that has left this side."""
+        return self.move is None or self.move.is_writable(run.client_id, campaign["run_id"])
+
+    def _report_stays(self, run, report):
+        """No campaign the report names has left this side."""
+        return all(self._writable(run, {"run_id": run_id}) for run_id in report["run_ids"])
 
     def _emit(self, scope, event_id, event_type, at, body):
         self.store.emit(records.new("named_event", **{key: scope[key] for key in records.SCOPE}, event_id=_id(event_id),
@@ -257,7 +267,8 @@ class Scheduler:
     # ---- the three jobs --------------------------------------------------------------------------------------
     def _health_check(self, run, body, slots):
         for campaign in self.store.find(run.client_id, "campaign"):
-            self._guard(run, HEALTH, f" {campaign['run_id']}", lambda: self._check_campaign(run, campaign))
+            if self._writable(run, campaign):
+                self._guard(run, HEALTH, f" {campaign['run_id']}", lambda: self._check_campaign(run, campaign))
 
     def _check_campaign(self, run, campaign):
         changed = self.recovery.run_checks(run.client_id, campaign["run_id"]) or []
@@ -273,6 +284,8 @@ class Scheduler:
     def _daily_import(self, run, body, slots):
         tz = self._zone(run.client_id, body)
         for campaign in self.store.find(run.client_id, "campaign"):
+            if not self._writable(run, campaign):
+                continue
             for slot in slots[-MOST_DAYS:]:
                 self._guard(run, IMPORT, f" {campaign['run_id']}", lambda: self._import_day(run, campaign, *times.day_before(slot, tz)))
 
@@ -340,6 +353,8 @@ class Scheduler:
             return None
         if report["client_id"] != run.client_id:
             raise Refusal("the report is another client's")
+        if not self._report_stays(run, report):
+            return None
         return self.store.get(run.client_id, "report", report["report_id"]) or self.store.put("report", report)
 
     # ---- the owner's yes, and the one send -------------------------------------------------------------------
@@ -355,6 +370,8 @@ class Scheduler:
                 run.ran.append(_line(f"{REPORT} {entry['report_id']}: {text}"))
         if REPORT in body["opt_outs"] or report is None or report["provider_status"] != "not_sent":
             return finish()
+        if not self._report_stays(run, report):
+            return finish("a campaign in it has left this side, so it was not sent.")
         if entry["expires_at"] <= time_text(run.now):
             return finish("no yes came in time, so it was not sent.")
         if entry["approval_id"] is None:

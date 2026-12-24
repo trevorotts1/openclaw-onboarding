@@ -1,0 +1,37 @@
+{
+  "name": "Demo class file",
+  "lastModified": "2026-12-20T10:00:00Z",
+  "version": "1234567890",
+  "role": "owner",
+  "document": {
+    "id": "0:0",
+    "name": "Document",
+    "type": "DOCUMENT",
+    "children": [
+      {
+        "id": "0:1",
+        "name": "Page 1",
+        "type": "CANVAS",
+        "children": [
+          {"id": "1:2", "name": "Landing frame", "type": "FRAME", "visible": true,
+           "absoluteBoundingBox": {"x": 0, "y": 0, "width": 1440, "height": 900}},
+          {"id": "1:20", "name": "Offer frame", "type": "FRAME", "visible": true,
+           "absoluteBoundingBox": {"x": 1600, "y": 0, "width": 1440, "height": 900}},
+          {"id": "1:30", "name": "Tiny note", "type": "TEXT", "visible": true,
+           "absoluteBoundingBox": {"x": 0, "y": 1000, "width": 100, "height": 20}},
+          {"id": "1:31", "name": "Prototype link", "type": "CONNECTOR", "visible": true,
+           "absoluteBoundingBox": {"x": 0, "y": 1100, "width": 10, "height": 10}}
+        ]
+      },
+      {
+        "id": "0:2",
+        "name": "Page 2",
+        "type": "CANVAS",
+        "children": [
+          {"id": "2:1", "name": "Thank-you frame", "type": "FRAME", "visible": true,
+           "absoluteBoundingBox": {"x": 0, "y": 0, "width": 1440, "height": 700}}
+        ]
+      }
+    ]
+  }
+}

@@ -102,6 +102,24 @@ def test_check_page_images_flags_unmapped_src_and_changed_bytes():
     assert "neither" in other_src[0]
 
 
+def test_check_page_images_takes_the_web_copies_the_page_shows():
+    good, small, copy_url = b"qc'd bytes", b"small copy", URL.rsplit("/", 1)[0] + "/hero-desktop.webp"
+    digest = hashlib.sha256(good).hexdigest()
+
+    def said(made_from, served=small, src=copy_url, **fingerprint):
+        slots = image_slots.build_slots([{"id": "IMG-001", "ghl_media_url": URL, "sha256": digest, "alt_text": "hero", "derivatives": [
+            {"ghl_media_url": copy_url, "made_from": made_from, **(fingerprint or {"sha256": hashlib.sha256(small).hexdigest()})}]}])
+        return image_slots.check_page_images(slots, [{"src": src, "slot": "IMG-001"}], lambda s: served)
+
+    assert said(digest) == []
+    assert "differ from the QC'd file" in said(digest, b"other bytes")[0]
+    assert "neither" in said("0" * 64)[0]  # a copy of another picture than the one that passed
+    assert "differ from the QC'd file" in said(digest, sha256="0" * 64)[0]  # the list has another fingerprint
+    assert "differ from the QC'd file" in said(digest, sha256=None)[0]  # the list has no fingerprint
+    assert "neither" in said(digest, src=copy_url.replace("desktop", "other"))[0]  # a picture that is not listed
+    assert "differ from the QC'd file" in said(digest, src=URL)[0]  # the approved picture's own address with other bytes
+
+
 # ------------------------------------------------------------------ tokens
 
 def test_page_css_carries_the_brand_and_never_a_banned_font():

@@ -390,8 +390,31 @@ def test_letter_fixture_short_inline_block_anchor_fails():
         assert report["checks"]["copy_parity_checked"] > 0
 
 
+def _composition_lines(style, photo_css=""):
+    """The COMPOSITION failures of a page with six photo sections, for one design style."""
+    with tempfile.TemporaryDirectory() as td:
+        page = Path(td) / "index.html"
+        shutil.copy(GOOD / "hero.png", td)
+        photo = f'<section><h2>Words</h2><img src="hero.png" alt="Room" style="width:300px;height:300px;{photo_css}"></section>'
+        page.write_text(f"<!doctype html><title>Six photos</title><body>{photo * 6}</body>", encoding="utf-8")
+        (Path(td) / "intake.json").write_text(json.dumps({"design_style": style}), encoding="utf-8")
+        validate(page, GOOD / "brand-fixture.json", ["--run-dir", td, "--intake", Path(td) / "intake.json", "--widths", "1440"])
+        return [e for e in report_from(td)["errors"] if e.startswith("COMPOSITION")]
+
+
+def test_the_page_check_knows_the_clients_design_style():
+    _require_playwright()
+    plain_a, round_a, plain_b = _composition_lines("A"), _composition_lines("A", "border-radius:50%"), _composition_lines("B")
+    # style A forbids shaped photos, so a page without them is right and a page with them is refused
+    assert not any("shaped crops" in e or "mask-circle" in e for e in plain_a), plain_a
+    assert any("'mask-circle' is forbidden" in e for e in round_a), round_a
+    # style B still has to have them
+    assert any("0 shaped crops, need at least 2" in e for e in plain_b), plain_b
+
+
 def main():
     tests = [
+        test_the_page_check_knows_the_clients_design_style,
         test_copy_candidates_mid_sentence_link_uses_label,
         test_copy_candidates_standalone_link_line_unchanged,
         test_letter_fixture_passes,

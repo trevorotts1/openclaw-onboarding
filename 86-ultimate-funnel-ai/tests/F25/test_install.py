@@ -266,6 +266,25 @@ class TestMediaAndLook(unittest.TestCase):
                     self.assertEqual({"ok": True, "value": {"url": "https://media.example.com/file-1", "fileId": "file-1"}}, upload("location-a"))
                     self.assertIn(b"location-a", (Path(folder) / "sent").read_bytes())
 
+    def test_keywords_skill_6_would_refuse_are_refused_before_a_page_is_made(self):
+        for keywords in (["evening class", "solo owners"], ["evening class", "Evening Class", "solo owners"], ["evening class", "solo owners", "baking"]):
+            with self.subTest(keywords=keywords), World() as w:
+                w.seed_page_revision(SMALL)
+                ask = w.install_ask()
+                ask["inputs"]["seo"] = {**ask["inputs"]["seo"], "keywords": keywords}
+                res = w.module.handle(ask)
+                self.assertEqual(("refused", "invalid_input"), (res["state"], res["failure_code"]))
+                self.assertIn("three different search keywords", res["message"])
+                self.assertEqual([], recipe_ops(w), "no empty page is left in the account")
+        for long in ({"title": "t" * 71}, {"description": "d" * 156}):
+            with self.subTest(long=list(long)), World() as w:
+                w.seed_page_revision(SMALL)
+                ask = w.install_ask()
+                ask["inputs"]["seo"] = {**ask["inputs"]["seo"], **long}
+                res = w.module.handle(ask)
+                self.assertEqual(("refused", "invalid_input"), (res["state"], res["failure_code"]))
+                self.assertEqual([], recipe_ops(w), "no empty page is left in the account")
+
     def test_a_design_system_2_page_without_its_image_map_is_not_installed_copies_missing(self):
         with World() as w:
             w.seed_page_revision(SMALL)

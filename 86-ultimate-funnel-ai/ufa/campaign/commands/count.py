@@ -100,6 +100,7 @@ def main(argv=None):
 
     counted, repeated, refused, results = [], [], [], []
     try:
+        engine.move.require_writable(options.client_id, options.run_id)
         campaign = engine.store.get(options.client_id, "campaign", options.run_id)
         scope = {"client_id": options.client_id, "run_id": options.run_id,
                  **({name: campaign[name] for name in ("workspace_id", "location_id")} if campaign else {})}

@@ -137,7 +137,23 @@ Register the result file as this card's deliverable.
 This work order is tucked under its stage card and covers this stage once, never once per step.
 <!-- END WORK-ORDER-TEXT -->
 
-## 7. How to ask the engine
+## 7. Messages from the app, and the cloud door
+
+Every message the app hands over begins with one fixed first line, the header line; it is hidden from the
+owner and never part of their words: `origin=<origin tag> | campaign=<run id or no campaign yet> | mode=<working mode> | Use Skill 86 for this campaign.`
+Read that line before anything else. The `origin` value is the tag (`studio:<chat id>`); pass the origin
+unchanged on every command you run for that turn, as `{"door": "app", "ref": "<origin tag>"}`: add
+`--origin <origin tag>` to the end of the command in section 8, on every command of an app message and on no
+other. The `campaign` value
+names the campaign in hand; when it says `no campaign yet`, start the campaign with phase one's own commands
+first, then do what the owner asked. The `mode` value is the stored way of working. A section is written
+only when the owner asks for one.
+
+When Command Center reports that this company's app is on, hand every campaign command to the cloud door and
+say the app's answer. Do not run the same campaign job here beside it; the app's keeper is the one clock for
+that company, and the box's engine is read-only for its campaigns.
+
+## 8. How to ask the engine
 
 Every action named in this file is asked for with one command, run from the skill folder
 `86-ultimate-funnel-ai/` as `INSTALL.md` places it:
@@ -164,7 +180,13 @@ For a new client the first two commands are `connect` and then `prove`, before `
 python3 -m ufa.campaign.commands.run connect --client <id> --location <id> --domain <host>
 python3 -m ufa.campaign.commands.run prove --client <id>
 python3 -m ufa.campaign.commands.run count --client <id> --run <id> --kind sign_up|payment|booking|attendance --file <json>
+python3 -m ufa.campaign.commands.run move --client <id> [--campaigns-only]
 ```
+
+`move` moves the company's campaigns from this box into the app, once, before the company is switched on
+there. It asks Command Center first, copies and never deletes, and is safe to run again after a cut. From
+then on this box reads those campaigns and never writes one, and starts no new one. Only campaign records
+move: when the box also holds pages or quizzes it says so and stops until `--campaigns-only` is added.
 
 `count` hands one real sign-up, payment, booking or attendance to the engine's counts; the same
 record handed in twice is counted once. A booking of an event the engine does not know yet also carries

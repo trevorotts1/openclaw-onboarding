@@ -1,0 +1,8 @@
+{
+  "err": null,
+  "images": {
+    "1:2": "https://s3.example.com/frame.png",
+    "1:8": "https://s3.example.com/pic2-render.png",
+    "9:9": "https://s3.example.com/other-frame.png"
+  }
+}
