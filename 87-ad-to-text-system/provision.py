@@ -9,7 +9,7 @@ import secrets
 import sys
 from urllib.parse import urlsplit
 from relay_edge import visit_settings
-from owner_binding import verify_host, plugin_entry, unique, verify_pilot_line
+from owner_binding import read_environment, verify_host, plugin_entry, unique, verify_pilot_line
 from crm.registered_lines import RECORD, ROLES, provision_lines
 from isolation import ACTIONS, EDGE_FILE, FIELDS, LANES, access_record, check_lane, private, scope
 
@@ -112,6 +112,28 @@ def state_path(path, target, socket_path):
     return state, marker, bound
 
 
+def nonpilot_session_anchor(config, profile, inputs, grant):
+    """Bind an optional approved session capture into writer settings."""
+    if 'nonpilotSessionScope' not in config:
+        return None
+    require(profile['pilotOnly'] is False and grant is None)
+    from crm.registry import approved_session_binding
+    from crm.principal_binding import validate_session
+    from crm.journal import digest
+    selected=config['nonpilotSessionScope']
+    require(isinstance(selected,dict) and all(selected.get(k)==profile[k] for k in ('companyId','workspaceId','locationId')))
+    session,approval_id=approved_session_binding(Path(inputs['writer']['AD_TO_TEXT_CRM_CAPTURE_REGISTRY']),selected,profile['permissionRevision'],with_approval=True)
+    from crm.session_decision import verify
+    board=read_environment(Path(config['commandCenterEnvFile']),pilot_pin=True)['DATABASE_PATH']
+    verify(board,approval_id,session,profile['tenantId'],profile['ownerSubject'])
+    validate_session(session,scope=selected,permission=profile['permissionRevision'],company=session['observed']['providerCompanyId'],
+                     tenant=profile['tenantId'],installation=profile['installationId'],owner=profile['ownerSubject'])
+    session_hash=digest(session)
+    require(config.get('nonpilotSessionSha256')==session_hash)
+    return {'AD_TO_TEXT_MANAGED_SESSION_SHA256':session_hash,
+            'AD_TO_TEXT_SESSION_APPROVAL_ID':approval_id,'AD_TO_TEXT_SESSION_BOARD_DB':board}
+
+
 def stage(config,root):
     central=config["centralOrigin"]
     require(secure(central) and central=="https://"+urlsplit(central).hostname)
@@ -124,6 +146,7 @@ def stage(config,root):
     require(all(config["registration"].get(k)==target[k] for k in ("tenantId","companyId","installationId")))
     require(config["registration"]["kind"]=="self" and config["registration"]["host"]==urlsplit(target["origin"]).hostname)
     require(config["registration"]["ownerSubject"]==p["ownerSubject"])
+    grant = None
     if p["pilotOnly"]:
         if p.get("pilotEveryMessage") is True or "pilotGrantDir" in config:
             from pilot_grant import reviewed_directory, validate_candidate
@@ -152,13 +175,15 @@ def stage(config,root):
     if p["pilotOnly"]:
         pinned = read(profile.with_name("state-paths.json"))
         require(pinned == {"stateDir":str(state),"receiverSocket":socket_path})
+    session_anchor = nonpilot_session_anchor(config,p,inputs,grant)
     for lane in ("writer","receiver","backfill"):
         require(inputs[lane].get("AD_TO_TEXT_CRM_STATE_DIR",str(state)) == str(state))
     if not marker.exists():
         save(marker,bound)
     keys = {role:secrets.token_hex(32) for role in ACTIONS}
     settings = {}
-    reserved = {RECORD,"AD_TO_TEXT_LINE_VERIFY_KEY","AD_TO_TEXT_PILOT_ONLY","AD_TO_TEXT_PILOT_CONTACT_IDS"}
+    reserved = {RECORD,"AD_TO_TEXT_LINE_VERIFY_KEY","AD_TO_TEXT_PILOT_ONLY","AD_TO_TEXT_PILOT_CONTACT_IDS",
+                "AD_TO_TEXT_PILOT_GRANT_SHA256","AD_TO_TEXT_MANAGED_SESSION_SHA256","AD_TO_TEXT_SESSION_BOARD_DB","AD_TO_TEXT_SESSION_APPROVAL_ID"}
     access = config.get("accessFiles", {})
     require(isinstance(access,dict) and set(access)<=set(LANES))
     seen_tokens, seen_clients, seen_secrets = set(), set(), set()
@@ -167,6 +192,11 @@ def stage(config,root):
         require(not set(custom).intersection(set(env)|reserved|{"AD_TO_TEXT_"+k+"_SECRET" for k in ACTIONS}))
         require(EDGE_FILE not in custom)
         lane = {**custom,**env,"AD_TO_TEXT_"+role+"_SECRET":keys[role]}
+        if name == "writer" and session_anchor is not None:
+            lane.update(session_anchor)
+        if name == "writer" and grant is not None:
+            from crm.journal import digest
+            lane["AD_TO_TEXT_PILOT_GRANT_SHA256"] = digest(grant)
         if name in access:
             lane[EDGE_FILE] = access[name]
             record = access_record(lane, role)

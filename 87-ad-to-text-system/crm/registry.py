@@ -205,6 +205,27 @@ def assemble(directory, packet, *, now=None):
     return path
 
 
+def approved_session_binding(directory, scope, permission, *, now=None, with_approval=False):
+    """Return only an explicitly approved, current installation capture."""
+    now=time.time() if now is None else now
+    if identity(scope)!=scope:
+        raise InstallationBlocked("Managed session scope is malformed")
+    record=_record(_record_path(directory,scope,_permission(permission)),scope,permission)
+    entry=record['entries'].get(_key('skill44',None,None))
+    if (not isinstance(entry,dict) or entry.get('section')!='skill44' or entry.get('approved') is not True
+            or entry.get('operation') is not None or entry.get('commandRevision') is not None
+            or not _fresh(entry.get('observedAt'),now)
+            or not isinstance(entry.get('approvalRef'),str) or not entry['approvalRef'].strip()
+            or not isinstance(entry.get('evidenceRef'),str) or not entry['evidenceRef'].strip()
+            or not isinstance(entry.get('value'),dict)):
+        raise InstallationBlocked("Managed session capture is not approved or current")
+    binding=entry['value'].get('principalBinding')
+    if (not isinstance(binding,dict) or binding.get('scope')!=scope
+            or binding.get('observedAt')!=entry['observedAt'] or binding.get('evidenceRef')!=entry['evidenceRef']):
+        raise InstallationBlocked("Managed session evidence differs from approved capture")
+    return (binding,entry['approvalRef']) if with_approval else binding
+
+
 def profile(directory, scope, permission, command_revision=None, *, now=None, allow_empty=False):
     """Select one revision, composing only currently observed sections."""
     now = time.time() if now is None else now

@@ -1,3 +1,7 @@
+## [2.0.231] - 2026-12-24 - Priority Code workflow verification
+
+- Record reviewed SMS Priority Code triggers in workflow contracts.
+
 ## [2.0.230] - 2026-12-23 - version level with the 999 edition
 
 Version stamp only: the 999 edition of this skill already carries v2.0.230, and the launch-family parity check wants the version files byte-equal in both repositories, so this repository moves up to the same number. No skill 38 behavior changed.
