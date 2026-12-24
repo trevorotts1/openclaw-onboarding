@@ -101,7 +101,7 @@ export const BRIEF_REQUIRED_IDS = ['offer', 'link', 'audience', 'character'];
 /** U19 — the 16-question card asks who stars and how many people there are
  *  instead of one typed `character` line, and "make them up for me" is a full
  *  answer there. An order that answered it is not short of a character. */
-const STAR_QUESTION_ID = 'who_stars';
+const CASTING_QUESTION_ID = 'who_stars';
 
 /**
  * @param {string[]} replies the client's answers, in card order
@@ -131,8 +131,8 @@ export function readBrief(replies, replyIds) {
   } else {
     BRIEF_QUESTION_IDS.forEach((id, i) => take(id, list[i]));
   }
-  const starred = Array.isArray(replyIds) && replyIds.some((id, i) => id === STAR_QUESTION_ID && list[i]);
-  const missing = BRIEF_REQUIRED_IDS.filter((id) => !brief[id] && !(id === 'character' && starred));
+  const castingAnswered = Array.isArray(replyIds) && replyIds.some((id, i) => id === CASTING_QUESTION_ID && list[i]);
+  const missing = BRIEF_REQUIRED_IDS.filter((id) => !brief[id] && !(id === 'character' && castingAnswered));
   return { brief, complete: missing.length === 0, missing };
 }
 

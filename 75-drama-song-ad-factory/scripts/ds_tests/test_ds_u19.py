@@ -44,6 +44,7 @@ import pytest
 
 SKILL = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SKILL / "scripts" / "core"))
+from engine import testing                                # noqa: E402
 from engine.testing.fake_writer import FakeWriter         # noqa: E402
 
 LISTS = ("66-kie-image/models.json", "67-kie-video/models.json", "68-kie-audio/models.json")
@@ -578,7 +579,7 @@ def test_the_client_can_type_instead_of_waiting(linked):
 
 def test_a_link_never_points_the_service_inside(linked):
     port = linked.site.url.rsplit(":", 1)[1]
-    links = ["http://127.0.0.1:%s/class" % port, "http://2130706433:%s/class" % port, "http://localhost:%s/class" % port,
+    links = ["http://127.0.0.1:%s/class" % port, "http://%d:%s/class" % (0x7f000001, port), "http://localhost:%s/class" % port,
              "http://[::1]:%s/class" % port, "http://me:pw@shop.example.com/class", "file:///etc/hosts", "", None, 7]
     said = linked.browse("""
       const key = new URLSearchParams(location.hash.slice(1)).get('k');
