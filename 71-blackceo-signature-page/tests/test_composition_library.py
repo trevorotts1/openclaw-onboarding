@@ -741,6 +741,16 @@ class BuiltPageTests(unittest.TestCase):
         self.assertEqual(comp.classify_section(data["sections"][0]), "OVERLAY")
         self.assertEqual(out, [])
 
+    def test_a_round_button_on_a_dark_photo_is_measured_behind_its_label(self):
+        def pill(label):
+            return self.overlay("color:rgb(250,246,237)", treatment="overlay-dark-scrim", photo=self.photo_dark).replace(
+                "</section>", '<a style="position:relative;display:inline-block;margin:20px 0 0 90px;padding:14px 32px;border-radius:999px;'
+                f'background:rgb(170,136,0);color:{label};font-weight:700">Begin step 2</a></section>')
+
+        self.assertEqual(self.checks(pill("rgb(16,24,40)"))[1], [])
+        out = self.checks(pill("rgb(190,150,20)"))[1]
+        self.assertTrue(any("over its backdrop" in line for line in out), out)
+
     def test_text_over_a_face_fails(self):
         body = self.overlay(h1_style="margin-left:700px;width:400px;color:rgb(240,240,240)",
                             zone='data-subject-zone="62,5,98,95"')
