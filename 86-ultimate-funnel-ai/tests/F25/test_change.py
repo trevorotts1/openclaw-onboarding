@@ -213,8 +213,10 @@ class TestPublishGate(unittest.TestCase):
             details = res["details"]
             self.assertEqual({"page_key": "solo", "version": "A", "revision": 1, "page_id": "page-1",
                               "address": "https://www.example.com/solo", "read_back_at": "2026-12-22T14:30:00Z"}, details)
-            gate = w.fake.requests[-2]
-            self.assertEqual("require_publish", gate["op"])
+            seen, gate = w.fake.requests[-3:-1]
+            self.assertEqual(("readback", "require_publish"), (seen["op"], gate["op"]))
+            self.assertEqual("page-1", seen["args"]["page_id"])
+            self.assertEqual(seen["args"]["run_dir"], gate["args"]["evidence_root"], "the gate reads the proof just made")
             self.assertEqual({"approval_ref": "approval-1", "location_id": "location-a", "page_id": "page-1",
                               "store_dir": "runs/client-a/run-a/publish-approvals"},
                              {k: gate["args"][k] for k in ("approval_ref", "location_id", "page_id", "store_dir")})
@@ -259,7 +261,15 @@ class TestPublishGate(unittest.TestCase):
             res = w.module.handle(w.publish_ask(revision=1, page_id="page-1"))
             self.assertEqual(("refused", "not_authorized"), (res["state"], res["failure_code"]))
             self.assertIn("publish gate refused", res["message"])
-            self.assertEqual([r["op"] for r in w.fake.requests], ["require_publish"])
+            self.assertEqual([r["op"] for r in w.fake.requests], ["readback", "require_publish"])
+        with World() as w:
+            w.seed_page_revision(code)
+            w.seed_installed(code, page_id="page-1")
+            w.approve_publish()
+            w.fake.readback_override = {"ok": False, "render_errors": ["http 500"]}
+            res = w.module.handle(w.publish_ask(revision=1, page_id="page-1"))
+            self.assertEqual(("failed", "check_failed"), (res["state"], res["failure_code"]))
+            self.assertEqual([r["op"] for r in w.fake.requests], ["readback"], "a page that no longer reads back is not published")
         with World() as w:
             w.seed_page_revision(code)
             w.seed_installed(code, page_id="page-1")
