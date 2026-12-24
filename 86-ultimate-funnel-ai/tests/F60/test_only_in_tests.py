@@ -154,7 +154,7 @@ class TestWhatOnlyATestWroteBefore(entry.TestARealClientsWalk):
         self.ask("page.install", {
             "page_key": "solo", "version": "A", "revision": 1, "funnel_id": None, "funnel_name": "Steady week", "page_id": None,
             "page_name": "Solo owners", "path": "/solo", "chooser_file": None,
-            "seo": {"title": "The steady week", "description": "Own your week.", "keywords": ["steady week"], "author": "Example Company",
+            "seo": {"title": "The steady week", "description": "Own your week.", "keywords": ["eyebrow words", "headline words", "section 1"], "author": "Example Company",
                     "canonical": "https://www.example.com/solo"}})
 
     def live(self):

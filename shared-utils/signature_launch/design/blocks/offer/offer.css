@@ -273,7 +273,7 @@
   grid-template-rows: calc(var(--sl-space-10) * 2) auto;
 }
 
-.sl-offer .sl-offer-figure > .sl-offer-photo {
+.sl-offer .sl-offer-figure .sl-offer-photo {
   position: absolute;
   inset: 0;
   height: 100%;
@@ -307,7 +307,8 @@
 .sl-offer[data-block="what-grouped-panels"] .sl-offer-photo {
   position: relative;
   z-index: 1;
-  margin-block-end: calc((var(--sl-section-rhythm) + var(--sl-space-6)) * -1);
+  top: var(--sl-space-6);
+  margin-block-end: calc(var(--sl-section-rhythm) * -1);
 }
 
 /* ---------- Wider screens */
