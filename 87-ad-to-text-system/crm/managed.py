@@ -442,6 +442,16 @@ class ManagedClient:
             raise InstallationBlocked("The installed Skill 44 graph validator does not load")
         mod = module_from_spec(spec)
         spec.loader.exec_module(mod)
+        if self.routes.get("workflowDriver") == "skill44-draft":
+            from inspect import Parameter, signature
+            try:
+                callback = signature(mod.validate_build_contract).parameters.get("ats_saved_graph_check")
+                compatible = (callback is not None and callback.kind in (Parameter.KEYWORD_ONLY, Parameter.POSITIONAL_OR_KEYWORD)
+                              and getattr(mod, "ATS_SAVED_TRIGGER_GUARD", None) == "ats_saved_trigger_guard")
+            except (AttributeError, TypeError, ValueError):
+                compatible = False
+            if not compatible:
+                raise InstallationBlocked("The installed Skill 44 validator lacks saved ATS graph verification; install the matching approved version")
         # Check the compiled intent and independently read saved graph using
         # the same branch, dependency and termination rules.
         from .routes import verify_saved_graph
@@ -481,6 +491,9 @@ class ManagedClient:
         managed_ats = self.routes.get("workflowDriver") == "skill44-draft"
         kwargs = {}
         if managed_ats:
+            if "reviewedPlaybook" in proof:
+                from .ats_contract import produce_contract
+                contract = produce_contract(plan, proof, self.agent_action_capture(plan, bindings.get("agentId")), bindings)
             # ATS intent and scope are bound to the frozen plan even before a
             # saved workflow exists; this is not evidence of saved behavior.
             from .ats_bridge import expected_ats_trigger, saved_graph_check

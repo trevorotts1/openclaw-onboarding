@@ -1,4 +1,4 @@
-import copy,importlib.util,os,sys,unittest
+import copy,importlib.util,os,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 root=Path(__file__).resolve().parents[3];sys.path.insert(0,str(root/'87-ad-to-text-system'))
@@ -27,6 +27,26 @@ class SavedWorkflowIntegration(unittest.TestCase):
   self.client=client
  def run_check(self,draft=False,obs=None):
   with patch.dict(os.environ,{'AD_TO_TEXT_SKILL44_ROOT':str(verifier)}):return self.client.check_workflow_graph(self.f.plan,self.bindings,self.f.graph,draft=draft,saved_observed=obs)
+ def test_full_draft_compiler_and_saved_handoff_use_the_same_graph(self):
+  from crm import skill44
+  self.f.plan['name']='Synthetic workflow';self.proof['workflowFolderId']='folder'
+  self.f.capture.update(guardBinding=self.f.guard,driver='skill44-draft',trigger=skill44.TRIGGER)
+  self.f.capture['nodes']['assignment']=skill44.ASSIGNMENT
+  with patch.dict(os.environ,{'AD_TO_TEXT_SKILL44_ROOT':str(verifier)}):
+   draft=skill44.compile_draft(self.client,self.f.plan,self.bindings)
+   self.assertEqual(len(draft['templates']),6)
+   graph=skill44.definition(draft['templates'],draft['trigger'],draft['allowMultiple'])
+   self.bindings['workflowDigest']=workflow_digest(graph)
+   observed={'id':'workflow','status':'draft','workflowFolderId':'folder','definition':graph}
+   _,result=self.client.check_workflow_graph(self.f.plan,self.bindings,graph,saved_observed=observed)
+   self.assertEqual((result['verdict'],result['ats_saved_trigger_guard']),('PASS','passed'))
+ def test_older_skill44_fails_closed_with_clear_compatibility_error(self):
+  with tempfile.TemporaryDirectory() as temp:
+   tool=Path(temp)/'tools';tool.mkdir();(tool/'validate_graph.py').write_text('def validate_build_contract(contract, manifest, manifest_missing, contract_path): return {}\n')
+   with patch.dict(os.environ,{'AD_TO_TEXT_SKILL44_ROOT':temp}):
+    for draft,obs in ((True,None),(False,self.obs)):
+     with self.subTest(draft=draft),self.assertRaisesRegex(InstallationBlocked,'lacks saved ATS graph verification'):
+      self.client.check_workflow_graph(self.f.plan,self.bindings,self.f.graph,draft=draft,saved_observed=obs)
  def test_draft_unverified_and_saved_pass(self):
   graph,deps=self.run_check(draft=True);self.assertEqual(deps['verdict'],'UNVERIFIED');self.assertEqual(deps['ats_saved_trigger_guard'],'unverified')
   graph,deps=self.run_check(obs=self.obs);self.assertEqual(deps['verdict'],'PASS');self.assertEqual(deps['ats_saved_trigger_guard'],'passed')
