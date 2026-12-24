@@ -47,7 +47,7 @@ CORE = SKILL / "scripts" / "core"
 SKILL_74 = SKILL.parent / "74-kie-live-adapter" / "scripts" / "kie_live_adapter.py"
 sys.path[:0] = [str(CORE), str(SKILL.parent / "shared-utils")]
 
-from engine import ledger, meter, sender, song                        # noqa: E402
+from engine import delivery_check, ledger, meter, sender, song, timings  # noqa: E402
 from engine.testing.fake_kie import FakeKie                          # noqa: E402
 
 GB = 1024 ** 3
@@ -432,6 +432,96 @@ def test_r_song_7_with_one_take_per_request_three_requests_leave(tmp_path, monke
     assert sorted(end.items) == ["song-01", "song-02", "song-03"]
     takes = json.loads((run_folder / "sound" / "takes.json").read_text(encoding="utf-8"))
     assert len(takes["takes"]) == 3 and len({t["file"] for t in takes["takes"]}) == 3
+
+
+# ── Wave-4 walk D1/D2: a map for every sheet, a brief for every sheet ───────
+
+#: Three distinct valid sheets: the same sung body, a different spoken opener and close each.
+SHEETS = [
+    LYRICS,
+    LYRICS.replace("The phone rang at midnight and I almost let it go.",
+                   "My brother called at midnight and I picked up fast.")
+          .replace("And that is where the story starts for us.",
+                   "And by sunrise the whole street smells of cinnamon."),
+    LYRICS.replace("The phone rang at midnight and I almost let it go.",
+                   "The oven clicked at midnight and the kitchen woke.")
+          .replace("And that is where the story starts for us.",
+                   "And every neighbour knocks before the coffee brews."),
+]
+
+
+class _AllSungDetector:
+    """The fake singing detector: every part comes back sung, planted misses included."""
+
+    def score_stem_window(self, file, start, end):
+        return {"sung": True, "appendix_a_sung": True, "pcr": 0.9, "notes": 9}
+
+
+def test_walk_three_sheets_each_mapped_and_briefed_and_sheet3_miss_counted(
+        tmp_path, monkeypatch):
+    room_to_work(monkeypatch)
+    assert "Your change: sing lower." in song.lyrics_brief(
+        60, "Song words. Your change: sing lower.")
+    folder = tmp_path / "run-sheets"
+    order = {"video": "music", "length_s": 60, "takes_per_request": 2,
+             "song": {"style": STYLE, "title": "Rise", "negative_tags": "",
+                      "vocal_gender": "f"}}
+    items = [{"id": "lyrics-%02d" % n, "kind": "text", "counted": True,
+              "note": "The song words, version %d" % n, "waits_for": []}
+             for n in (1, 2, 3)] + song_items(1)
+    with FakeKie(seconds=0.0) as kie:
+        kie.on("ai-music-api/generate", songs=2, ext=".mp3", data=b"la la la")
+        run_folder = start_song_run(folder, monkeypatch, kie, order, items)
+        run = ledger.Ledger(run_folder)
+        # D2: the briefs land on the waiting sheets before any sheet is written
+        song.Song().work(run)
+        for n in (1, 2, 3):
+            brief = run.items["lyrics-%02d" % n].get("brief") or ""
+            assert "Spoken Intro" in brief and "2 choruses" in brief \
+                and "120 sung words" in brief, brief
+        for n, text in enumerate(SHEETS, 1):
+            path = run_folder / "words" / ("lyrics-%02d.txt" % n)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+            run.move("lyrics-%02d" % n, "writing")
+            run.land("lyrics-%02d" % n, file=str(path))
+        end = drive(run_folder, monkeypatch)
+        sends = sends_ok(kie)
+
+    assert len(sends) == 2
+    assert sends[0]["input"]["lyrics"] == SHEETS[0]      # the sheet in use, as today
+    # D1: every landed sheet has its map, and delivery.json is still the sheet in use
+    for n, text in enumerate(SHEETS, 1):
+        path = run_folder / "sound" / ("delivery-%02d.json" % n)
+        assert json.loads(path.read_text(encoding="utf-8")) == song.make_map(text), n
+    assert song.load_map(run_folder) == song.make_map(SHEETS[0])
+    assert song.load_map(run_folder, "sound/delivery-03.json") == song.make_map(SHEETS[2])
+
+    # A planted miss on sheet 3 (its spoken opener and ending sung) is caught and counted
+    monkeypatch.setitem(sys.modules, "singing_detector", _AllSungDetector())
+    lines = [ln for ln in SHEETS[2].splitlines() if ln and not ln.startswith("[")]
+    flat = [w for ln in lines for w in ln.split()]
+    step = 60.0 / len(flat)
+    words = [{"word": w, "start": round(i * step, 3), "end": round((i + 1) * step, 3)}
+             for i, w in enumerate(flat)]
+    got = delivery_check.verdict(delivery_check.listen(
+        "take.wav", song.load_map(run_folder, "sound/delivery-03.json"), words))
+    assert got["off"] == 2 and "opening" in got["line"] and "ending" in got["line"], got
+
+    # ...and the remake count for a landed request stops at two
+    end.add([{"id": "song-99", "kind": "sound", "counted": True,
+              "note": "Song request 99", "waits_for": []}])
+    take_file = end.items["song-01"]["files"][0]
+    for want in (1, 2):
+        end.move("song-99", "ready")
+        end.land("song-99", file=take_file, job={"task_id": "again-%d" % want})
+        assert timings.remake(end, "song-99", "delivery: planted miss") is True, \
+            end.items["song-99"]["status"]
+        assert end.items["song-99"]["remade"] == want
+    end.move("song-99", "ready")
+    end.land("song-99", file=take_file, job={"task_id": "again-3"})
+    assert timings.remake(end, "song-99", "delivery: planted miss") is False
+    assert end.items["song-99"]["remade"] == 2
 
 
 if __name__ == "__main__":
