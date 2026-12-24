@@ -84,7 +84,7 @@ class OwnersPicks(Skill48Selection):
         self.engine = engine
 
     def handle(self, command):
-        if command["action"] != "ads.choose":
+        if command["action"] != "ads.choose" or command["principal"]["kind"] == "owner":
             return super().handle(command)
         looked = self._look(command)
         if looked["state"] != "done":  # what could not be kept is told before the owner is asked
@@ -96,7 +96,8 @@ class OwnersPicks(Skill48Selection):
                 raise Refusal(looked["message"])
             [ad_set] = looked["object_refs"]
             return ad_set, f"Make the ads of ad set {ad_set['id']} from these ideas: {', '.join(command['inputs']['creative_ids'])}"
-        return self.engine.dispatcher.on_the_owners_word(command, read, lambda owner: self._choose({**command, "principal": owner}))
+        # the yes is read there, before the store is held, so the module does not read it again
+        return self.engine.dispatcher.on_the_owners_word(command, read, lambda owner: self._choose({**command, "principal": owner, "approval_refs": []}))
 
     def _look(self, command):
         """What keeping this choice would answer now. The yes itself is read by `on_the_owners_word`."""

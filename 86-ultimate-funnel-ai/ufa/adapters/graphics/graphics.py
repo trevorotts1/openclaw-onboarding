@@ -449,7 +449,8 @@ class Graphics:
         if (job.get("location_id"), job.get("workspace_id")) != (command["location_id"], command["workspace_id"]):
             return self._refused(command, at, "missing_prerequisite", "This picture belongs to another workspace or location.",
                                  recovery_action="Collect the picture for its own campaign.")
-        if target.get("kind") != "creative" or target.get("id") != body.get("creative_id"):
+        # the stored step, sent by campaign.go, holds the task id alone: its target is worked out as the campaign's id
+        if target.get("kind") != "creative" or target.get("id") not in (body.get("creative_id"), run):
             return self._refused(command, at, "invalid_input", "picture.collect targets the creative this task belongs to.")
         creative = self.store.get(client, "creative", body["creative_id"])
         if creative is None:

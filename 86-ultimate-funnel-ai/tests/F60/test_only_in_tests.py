@@ -299,9 +299,10 @@ class TestWhatOnlyATestWroteBefore(entry.TestARealClientsWalk):
 
     def test_an_ad_goes_from_the_owners_pick_to_a_draft_that_carries_its_picture(self):
         """Ideas, the owner's pick and yes, Skill 48's words and prompt, one picture ordered, stored and drafted. Real: Skills 45, 48 and 66."""
-        for folder, played in (("48-facebook-ad-generator/scripts", {}), ("45-design-intelligence-library/scripts", {}), ("66-kie-image/scripts", {}),
-                               ("74-kie-live-adapter/scripts", {"kie_live_adapter.py": KIE}), ("74-kie-live-adapter/references", {})):
-            self.lay(folder, played)
+        self.lay("74-kie-live-adapter/scripts", {"kie_live_adapter.py": KIE})
+        self.lay("74-kie-live-adapter/references", {})
+        for whole in ("45-design-intelligence-library", "48-facebook-ad-generator", "66-kie-image"):
+            (self.box / "skills" / whole).symlink_to(entry.REPO / whole)
         media = self.box / "skills" / entry.SKILL6 / "tools/ghl_media.py"
         media.unlink()
         media.write_text(GHL_MEDIA, encoding="utf-8")
@@ -310,7 +311,8 @@ class TestWhatOnlyATestWroteBefore(entry.TestARealClientsWalk):
         self.connect("--ad-workspace-id", "plai-1", "--ad-account-id", "account-1", "--channel", "meta")
         self.ask("campaign.start", {"goal": "Fill the steady week."})
         self.ask("offer.read_profile", {})
-        answers = {"offer_name": "The steady week", "primary_action": "Register", "quality_outcome": "Attended", "terms": "No card needed today.",
+        # an offer whose own words name one playbook, as ads.propose asks
+        answers = {"offer_name": "The steady week online class", "primary_action": "Register", "quality_outcome": "Attended", "terms": "No card needed today.",
                    "start_date": "2027-02-04"}
         name, value = "audience_profile", "Solo"
         while name:
