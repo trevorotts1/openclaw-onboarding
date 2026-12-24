@@ -250,6 +250,30 @@ test("the helpers route: only this business's box may show, only known fields, a
   assert.equal((await helpersAt(h, token)).status, 410);
 });
 
+test("ready flags from the box travel the real helpers route to the page read (walk-W3 D3)", async () => {
+  const env = makeEnv(), h = new WorkerHarness(worker, env), site = await serve(env);
+  const notes = mkdtempSync(path.join(tmpdir(), "u45-ready-notes-"));
+  try {
+    const { token } = await mint(h, "u45-ready-wire");
+    const first = await box({ worker_url: site.url, token, notes_dir: notes, price: null });
+    assert.equal(first.shown, true, JSON.stringify(first));
+    assert.deepEqual((await helpersAt(h, token)).body.ready, ["signature_pages"],
+      "signature_ready_flags() reached the route the page reads");
+    const at = "/api/sessions/" + token + "/helpers";
+    const post = (body) => h.handle("POST", at, { token: BOX, body });
+    for (const bad of [{ ready: "signature_pages" }, { ready: ["nope"] }, { ready: [1] },
+      { ready: ["signature_pages", "signature_pages"] }, { ready: { signature_pages: true } }]) {
+      assert.equal((await post(bad)).status, 400, JSON.stringify(bad));
+    }
+    assert.deepEqual((await helpersAt(h, token)).body.ready, ["signature_pages"], "bad ready posts stored nothing");
+    assert.equal((await post({ plan: { cost_guess: "about 9 dollars" } })).status, 200);
+    assert.deepEqual((await helpersAt(h, token)).body.ready, ["signature_pages"],
+      "an older box that sends no ready part leaves the stored flags");
+    assert.equal((await post({ ready: [] })).status, 200);
+    assert.deepEqual((await helpersAt(h, token)).body.ready, []);
+  } finally { await site.close(); }
+});
+
 test("a link with a confirmation code guards what is on file, and the page still works", async () => {
   const env = makeEnv(), h = new WorkerHarness(worker, env);
   const minted = await mint(h, "u45-code", { want_confirm_code: true });

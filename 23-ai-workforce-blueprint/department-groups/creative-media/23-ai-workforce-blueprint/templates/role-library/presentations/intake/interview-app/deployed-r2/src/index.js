@@ -43,8 +43,8 @@
 //   POST /api/progress                            -> push the run's bars for the progress page (box auth)
 //   GET  /s/<token>                               -> interview page; after Submit, the progress page
 //   GET  /api/sessions/<token>/progress           -> the progress page's live refresh (JSON)
-//   POST /api/sessions/<token>/helpers            -> the box shows on-file answers, drafts and the
-//                                                    cost guess on the open interview (U45; box auth)
+//   POST /api/sessions/<token>/helpers            -> the box shows on-file answers, ready flags,
+//                                                    drafts and the cost guess on the open interview (U45; box auth)
 //   GET  /api/sessions/<token>/helpers            -> the interview page reads them (capability)
 //   POST /api/sessions/<token>/look               -> the box saves the look state and landed sample names (U24; box auth)
 //   GET  /api/sessions/<token>/look               -> the look screen's live read (U24; capability, examples when the box is away)
@@ -2063,6 +2063,9 @@ async function postProgress(request, env) {
   if (!isValidTokenShape(token)) return errorResponse("bad session token", 400);
   const row = await loadSession(env.STORE, token);
   if (!row || !row.value) return errorResponse("session not found", 404);
+  const { value: session } = row;
+  const scopeErr = boxScopeError(auth, session.company_id, session.installation_id);
+  if (scopeErr) return errorResponse(scopeErr, 403);
   const made = normalizeProgress(body);
   if (made.error) return errorResponse(made.error, 400);
   await storePutJson(env, PROGRESS_PREFIX + (await sha256Hex(token)) + ".json", made.snapshot);
@@ -2180,6 +2183,7 @@ const HELPER_FIELDS = {
   on_file: ["audience", "offer_name", "final_price", "offer_stack", "brand_primary"],
   drafts: ["pain_points", "teaching_steps", "title", "named_methodology"],
   plan: ["cost_guess"],
+  ready: ["signature_pages"],
 };
 const HELPER_TEXT_MAX = 4000;
 const HELPER_IDEAS_MAX = 3;
@@ -2191,6 +2195,16 @@ function normalizeHelpers(body) {
   const value = {};
   for (const [part, fields] of Object.entries(body)) {
     if (!Object.hasOwn(HELPER_FIELDS, part)) return { error: "unknown helper part" };
+    if (part === "ready") {
+      if (!Array.isArray(fields) || fields.length > HELPER_FIELDS.ready.length) return { error: "ready must be a short list of known flags" };
+      const seen = new Set();
+      for (const flag of fields) {
+        if (typeof flag !== "string" || !HELPER_FIELDS.ready.includes(flag) || seen.has(flag)) return { error: "unknown flag in ready" };
+        seen.add(flag);
+      }
+      value.ready = [...fields];
+      continue;
+    }
     if (!fields || typeof fields !== "object" || Array.isArray(fields)) return { error: part + " must be an object" };
     value[part] = {};
     for (const [id, v] of Object.entries(fields)) {
