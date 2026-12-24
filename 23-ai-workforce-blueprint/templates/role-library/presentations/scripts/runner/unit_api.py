@@ -26,7 +26,7 @@ EVENTS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "resent": (("tag", "task_id"), ("model",)),
     "found_by_tag": (("tag", "task_id"), ()),
     "possible_double_pay": (("tag",), ()),
-    "provider_slow_down": (("provider",), ("wait_seconds",)),
+    "provider_slow_down": (("provider",), ("wait_seconds", "tag")),
     "thinking_used_all_room": (("level",), ()),
 }
 
@@ -98,8 +98,6 @@ class Unit:
     at_once: Optional[Callable[[], int]] = None
 
     def __post_init__(self) -> None:
-        if isinstance(self.needs, str):
-            raise ValueError(f"{self.name}: needs must be a tuple of names, not one string")
         object.__setattr__(self, "needs", tuple(self.needs))
         for name in (self.name, *self.needs):
             if not _NAME.fullmatch(name):

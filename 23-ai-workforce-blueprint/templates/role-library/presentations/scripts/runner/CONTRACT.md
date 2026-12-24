@@ -66,10 +66,10 @@ The kind tells the runner which limit holds the unit back, how long it may be si
 | `new_tag()` | A fresh tag for one paid start. |
 | `run_program(argv)` | Runs a program and waits. You get `returncode`, `stdout` and `stderr`. |
 | `alive()` | "I am still working." Call it in long work that sends no line and streams no words. Asking a service "is it done yet?" is not a reason to call it. |
-| `overdue()` | True when the job you paid for has been silent too long. Start it once more, send `resent`, and ask about both. It is never True twice on one rung. |
+| `overdue()` | True when the job you started has been silent too long and was not started again yet. Start it once more, send `resent`, and ask about both. |
 | `rung` | 1: first try and plain repeats. 2: repair your input using `last_reason`. 3: you hold the next writer; a picture unit uses the other picture model. 4: you hold the strong writer. Only writing units see 2 and 4. |
 | `last_reason` | Why the last try failed, or why a check sent you back. Empty the first time. |
-| `task_ids` | Ids of paid jobs already started on this rung. If there are any, ask about them. Do not start a new one. |
+| `task_ids` | Ids of paid jobs you started that may still answer. If there are any, ask about them. Do not start a new one. Empty again after `done`, `failed` or `rung_up`. |
 | `open_tag` | The tag of a start that was written down and never answered. The runner died, or the call went silent. |
 | `answer` | The decision, once the person has answered it. Its fields are under "What the Command Center card reads". |
 | `write_line` | The ledger queue behind `send`. Use `send`, never this. |
@@ -87,7 +87,7 @@ Or `Failed("the plain reason")`. A person reads the reason: plain words, no code
 | `reason` | On its own, it sends the unit to its next try or rung. After the last rung the runner asks the person. |
 | `detail` | Codes and errors, for the log only. Never a key. |
 | `tag` | The tag of a start the service clearly refused, so nothing was paid. Leave it out when you are not sure. |
-| `hold` | The name of a service that is down or says slow down, such as `kie`. No rung is used. The unit goes to the front of the line, and the ledger says `provider_slow_down`, not `failed`. |
+| `hold` | The name of a service that is down or says slow down, such as `kie`. No rung is used. The unit goes to the front of the line, and the runner writes `provider_slow_down` with your `tag`, not `failed`. |
 | `wait_seconds` | How long the service asked you to wait. The runner waits that long first. |
 | `redo` | For a check: the name in `needs` that must be made again. That unit gets your reason and its next try. Then you run again. If the person keeps it as it is, you run with that `answer`: write your file and pass. |
 | `ask` | Only the person can fix it. The id of the decision to open, such as `credits_out`. The unit is `asking`. After the answer you run again. |
@@ -114,12 +114,12 @@ These are all the events a unit may send:
 | `resent` | In place of `submitted`, when `overdue()` made you start again. | `tag`, `task_id` | `model` |
 | `found_by_tag` | You looked up `open_tag` and found the job. Ask about it. | `tag`, `task_id` | |
 | `possible_double_pay` | `open_tag` cannot be looked up, so you start the job once more. | `tag` | |
-| `provider_slow_down` | The service said slow down and you wait inside `work`. | `provider` | `wait_seconds` |
+| `provider_slow_down` | The service said slow down and you wait inside `work`. | `provider` | `wait_seconds`, `tag` |
 | `thinking_used_all_room` | Never by you. The writer client sends it for your unit. | `level` | |
 
 The writer client sends `submitting` for its own calls. A tag stays open until a later line of the same unit carries it, or the unit is `done`.
 
-The runner and the decision module write the rest: `ready`, `started`, `done` (with `file`, `credits`, `dollars`), `failed` (with `reason`, `tag`, `credits`, `dollars`), `lost`, `rung_up`, `width_changed`, `computer_busy`, `decision_opened`, `decision_answered`, `picked_for_you`, `reminder_sent`, `runner_restarted`, `skipped_done`.
+The runner and the decision module write the rest: `ready`, `started`, `done` (with `file`, `credits`, `dollars`), `failed` (with `reason`, `tag`, `redo`, `credits`, `dollars`), `lost`, `rung_up`, `width_changed`, `computer_busy`, `decision_opened`, `decision_answered`, `picked_for_you`, `reminder_sent`, `runner_restarted`, `skipped_done`.
 
 A unit is always in one of five states: `waiting`, `ready`, `started`, `done`, `asking`. There is no failed state. A failed try is an event, and the unit goes back to `ready`.
 
@@ -203,14 +203,14 @@ The card, the progress page and the terminal line read the run folder and show t
 
 **`RUN.json`** has `run`, `title` and `state`. The state is `asking`, `working`, `working_and_waiting_on_you`, `done` or `stopped_by_you`.
 
-**`units.json`** has every unit as it is now:
+**`units.json`** has every unit as it is now. `file` is `null` until the file is made:
 
 ```json
 {"run": "run-1", "units": {
   "copy/slide-001": {"lane": "deck", "state": "done", "file": "copy/slide-001.json"},
   "copy/slide-002": {"lane": "deck", "state": "done", "file": "copy/slide-002.json"},
   "picture/slide-001": {"lane": "deck", "state": "done", "file": "renders/slide-001.png"},
-  "picture/slide-002": {"lane": "deck", "state": "asking", "file": "renders/slide-002.png"}}}
+  "picture/slide-002": {"lane": "deck", "state": "asking", "file": null}}}
 ```
 
 To draw the bars, take the first part of each name and find its bar in the table above. The total is every unit of that bar. The done number is those whose state is `done`. Keep the order of the table. Leave out a bar with no units. The four units here give `Copy 2/2` and `Pictures 1/2`. In Python this is `unit_api.bars(units)`.
