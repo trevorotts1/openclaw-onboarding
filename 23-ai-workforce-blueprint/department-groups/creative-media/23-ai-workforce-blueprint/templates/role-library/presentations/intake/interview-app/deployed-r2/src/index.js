@@ -270,7 +270,7 @@ async function mintSession(request, env) {
     if (ptr && ptr.token && Number(ptr.expires_at) > created && ptr.status === "open") {
       const ex = await loadSession(bucket, ptr.token);
       if (ex && ex.value && ex.value.status === "open" && Number(ex.value.expires_at) > created) {
-        return jsonResponse({ status: "exists", token: ptr.token, capability_url: capabilityUrl(request, ptr.token), reused: true });
+        return jsonResponse({ status: "exists", token: ptr.token, capability_url: capabilityUrl(request, ptr.token), reused: true, dual_set_page: true });
       }
     }
   }
@@ -296,10 +296,15 @@ async function mintSession(request, env) {
   if (!claimed) return errorResponse("session slot busy — retry", 503);
   if (claimed.value && claimed.value.token !== newToken) {
     await bucket.delete(sessionKey(newToken));
-    return jsonResponse({ status: "exists", token: claimed.value.token, capability_url: capabilityUrl(request, claimed.value.token), reused: true });
+    return jsonResponse({ status: "exists", token: claimed.value.token, capability_url: capabilityUrl(request, claimed.value.token), reused: true, dual_set_page: true });
   }
   await saveRunIndex(env, session.run_id, [{ token: newToken, session_id: sessionId, status: "open", expires_at: expires }]);
-  return jsonResponse({ status: "created", token: newToken, session_id: sessionId, capability_url: capabilityUrl(request, newToken), confirm_code: confirmCode, expires_at: expires, run_id: session.run_id, intake_session_id: session.intake_session_id, company_id: companyId, installation_id: installationId, presentation_id: presentationId }, 201);
+  // dual_set_page: the mint answer's word about the served page (R58 gate).
+  // This build serves the dual-set page from ../pages (and public/ is pinned
+  // byte-identical to it), which shows both question sets on either switch
+  // value. The bridge hands out a link for the new set only on this word; an
+  // old worker's answer lacks it, so the bridge falls back to chat instead.
+  return jsonResponse({ status: "created", token: newToken, session_id: sessionId, capability_url: capabilityUrl(request, newToken), confirm_code: confirmCode, expires_at: expires, run_id: session.run_id, intake_session_id: session.intake_session_id, company_id: companyId, installation_id: installationId, presentation_id: presentationId, dual_set_page: true }, 201);
 }
 
 function runActivePointerKey(runId) {

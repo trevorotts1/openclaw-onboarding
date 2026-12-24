@@ -223,10 +223,9 @@ def test_conditionals_are_individual_and_still_apply():
 
 def test_hosted_embedded_and_signature_prompts_are_single_questions():
     # R57: the hosted standard payload is built from the one question file
-    # (build_pages_payload), not the retired curated bank list. The old
-    # byte-equality pin against deployed-r2/public/index.html is dropped:
-    # that deployed snapshot no longer matches pages/index.html at the base
-    # (verified byte differ) and is not a file this test may change.
+    # (build_pages_payload), not the retired curated bank list. The deployed
+    # copy is pinned byte-identical to the page it serves (main's pin).
+    assert (APP / "pages/index.html").read_bytes() == (APP / "deployed-r2/public/index.html").read_bytes()
     embedded = json.loads((APP / "pages/questions.json").read_text())
     payload = BUILDER.build_pages_payload("atomic", embedded)
     signature = BUILDER.build_signature_payload("atomic", BUILDER.load_signature_spec(ROOT))

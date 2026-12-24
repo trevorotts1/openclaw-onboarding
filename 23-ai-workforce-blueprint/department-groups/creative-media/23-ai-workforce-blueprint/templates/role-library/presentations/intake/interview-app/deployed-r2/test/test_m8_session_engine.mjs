@@ -144,6 +144,21 @@ test("material box: a content deck that starts fresh still owes its material", a
   assert.equal((await complete(h, s.token)).status, 200);
 });
 
+test("mint answer says the served page shows both sets, on either switch; an old session still finishes", async () => {
+  for (const extra of [{}, { INTAKE_NEW_SESSION_SET: "new" }, { INTAKE_NEW_SESSION_SET: "old" }]) {
+    const h = new WorkerHarness(worker, makeEnv(extra));
+    const s = await mint(h, "run-dual-" + (extra.INTAKE_NEW_SESSION_SET || "unset"), payloadWith("old"));
+    assert.equal(s.dual_set_page, true, "mint answer word for switch " + JSON.stringify(extra));
+  }
+  // An old-set session already open still finishes on its stored set.
+  const h = new WorkerHarness(worker, makeEnv({ INTAKE_NEW_SESSION_SET: "old" }));
+  const s = await mint(h, "run-dual-old-finish", payloadWith(undefined));
+  assert.equal((await answer(h, s.token, "offer_name", "The Momentum Method")).status, 200);
+  assert.equal((await answer(h, s.token, "time_to_result", "8 weeks")).status, 200);
+  assert.equal((await answer(h, s.token, "audience", "garden club")).status, 200);
+  assert.equal((await h.handle("POST", `/api/sessions/${s.token}/complete`, { body: {} })).status, 200);
+});
+
 test("M8 legacy stored session stamped new after mint: GET still drops the time row", async () => {
   const env = makeEnv();
   const h = new WorkerHarness(worker, env);
