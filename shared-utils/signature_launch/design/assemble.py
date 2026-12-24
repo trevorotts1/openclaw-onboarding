@@ -125,6 +125,15 @@ _FIELD_CSS = (
     "    linear-gradient(90deg, var(--sl-field-line) 1px, transparent 1px);\n"
     "  background-size: 96px 96px, 48px 48px, 48px 48px;\n"
     "}\n"
+    # A section seldom starts on a whole pixel, and the page check samples from the pixel it starts in: that one is the band's too.
+    'section[data-treatment="band-light-field"] {\n'
+    "  box-shadow: 0 -1px 0 var(--sl-color-ground-light);\n"
+    "}\n"
+    # A portrait that breaks out of the next section stands on plain ground under the band, never with its shadow on the band.
+    'section[data-treatment="band-light-field"]:has(+ .sl-letter-portrait) {\n'
+    "  margin-bottom: var(--sl-space-10);\n"
+    "  box-shadow: 0 -1px 0 var(--sl-color-ground-light), 0 var(--sl-space-10) 0 var(--sl-color-ground-light);\n"
+    "}\n"
 )
 LEAD_MOST_EM = 0.41  # an average letter wider than this leaves a phone's lead text under the fewest characters of a line
 

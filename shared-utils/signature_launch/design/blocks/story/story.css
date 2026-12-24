@@ -376,6 +376,11 @@
     box-shadow: var(--sl-space-5) var(--sl-space-5) 0 var(--sl-color-accent);
   }
 
+  /* A layout can show this design three times, and three sections of one size are a card grid to the page check. */
+  .sl-solution-split[data-section="3A"] .sl-story-photo {
+    aspect-ratio: 4 / 5;
+  }
+
   .sl-solution-split .sl-story-words {
     grid-area: 1 / 1 / 2 / 2;
   }

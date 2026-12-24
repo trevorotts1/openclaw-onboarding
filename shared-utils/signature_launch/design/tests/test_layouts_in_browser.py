@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -25,7 +26,9 @@ class LayoutsInABrowser(unittest.TestCase):
 
     def page_of(self, folder, layout, form, face=None):
         """One page of this layout with copy of a real length, its light fields left to the builder."""
-        run = made.Fixture(folder, form=form, layout_id=layout["id"], style="A" if "A" in layout["suits_styles"] else "B")
+        style = "A" if "A" in layout["suits_styles"] else "B"
+        run = made.Fixture(folder, form=form, layout_id=layout["id"], style=style,
+                           brand=dict(made.BRAND if style == "A" else made.WARM_BRAND, fonts=made.FONT_FAMILIES))
         gone, new = set(), []
         for row in run.rows:
             spec, words = made._block(row["block"]), run.copy_map[row["section"]]
@@ -69,11 +72,11 @@ class LayoutsInABrowser(unittest.TestCase):
             browser = playwright.chromium.launch(executable_path=SHELL)
             for face in faces:
                 context = browser.new_context(reduced_motion="reduce")
-                context.route("http*://**", self.play(face))
+                context.route(re.compile("^https?://"), self.play(face))
                 page = context.new_page()
                 for layout in assemble.recipes.load()["layouts"]:
                     for form in ("standard", "long-form"):
-                        name = f"{layout['id']}-{form}-{face.stem if face else 'plain'}"
+                        name = f"{layout['id']}-{form}-{face.stem.replace(' ', '-') if face else 'plain'}"
                         look(page, self.page_of(Path(folder) / name, layout, form, face), name)
                 context.close()
             browser.close()
@@ -86,6 +89,9 @@ class LayoutsInABrowser(unittest.TestCase):
             style = json.loads((Path(address.removeprefix("file://")).parents[1] / "intake.json").read_text())["design_style"]
             page.set_viewport_size({"width": 1440, "height": 900})
             page.goto(address)
+            page.evaluate(validate_page.EAGER_JS)
+            page.evaluate(validate_page.SCROLL_JS)
+            page.wait_for_function(validate_page.ALL_IMAGES_LOADED_JS)
             page.evaluate("document.fonts.ready.then(() => true)")
             drawn.append(page.locator(".sl-field-drawn").count())
             seen = page.evaluate(validate_page.LAYOUT_JS)
@@ -108,6 +114,7 @@ class LayoutsInABrowser(unittest.TestCase):
                 page.set_viewport_size({"width": width, "height": design.PHONE_HEIGHT})
                 page.goto(address)
                 page.evaluate("document.fonts.ready.then(() => true)")
+                self.assertIn("loaded", page.evaluate("Array.from(document.fonts, one => one.status)"), "the typeface is on the page")
                 screens[device] = page.evaluate(design.MEASURE_JS, design.GAPS)
                 screens[device]["sections"] = [section["rect"] for section in page.evaluate(validate_page.LAYOUT_JS)["sections"]]
                 for text in screens[device]["texts"]:
