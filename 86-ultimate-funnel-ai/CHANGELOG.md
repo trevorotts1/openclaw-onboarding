@@ -2,6 +2,13 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.7] - December 24, 2026
+
+### Fixed
+- A page the look keeps refusing always ends with an answer in the app. A job that reaches its time limit goes on in a new computer, and the two rewrites are now counted across all of them.
+- A rewrite that was cut off goes on with what the look had named, instead of looking at the same words again.
+- A look that is cut off three times ends the job and the owner is told so, instead of beginning again without end.
+
 ## [v1.0.6] - December 24, 2026
 
 ### Fixed

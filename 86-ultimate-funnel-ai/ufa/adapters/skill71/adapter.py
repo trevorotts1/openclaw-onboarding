@@ -28,7 +28,7 @@ import re
 import shutil
 import sys
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -43,6 +43,8 @@ WRITE_SECONDS = 7200  # the swarm runner's own limits (900 seconds a writer, 600
 WRITTEN = ("copy/internal-manuscript.md", "copy/public-copy.md", "copy/copy-manifest.json",
            "font-action-plan/font-map.json", "font-action-plan/action-plan.md")
 REWRITES = 2  # how often a refused look sends the page back to its writer; each time the copy's own checks and a whole new look follow
+MOST_LOOKS = 3  # how often one look may be begun: a look a computer's time limit cuts off every time would begin again without end
+LOOK_COUNT = "writing/look-count.json"  # the rewrites used and the looks begun, for a page job that goes on in another computer
 RETURNED = "The reviewer failed this item. Defects:"  # Skill 71's runner says it so (swarm_runner.py), and the page worker reads it so
 LOOK_SECONDS = 6000  # three rounds of two reviewer sessions, which visual_repair.py gives 900 seconds each, and the pictures
 
@@ -472,6 +474,16 @@ class Skill71Adapter:
         self._keep_client_choices(client_id, run_id, kept)
         if answer.get("exit_code"):
             raise skill71.SkillRefused("write_intake.py", skill71.output_lines(answer), answer.get("exit_code"))
+        try:
+            return self._write_and_look(command, folder, client_id, run_id, run_dir, brief, writes, record_id)
+        finally:  # it ended by itself, whatever came of it, so the next ask counts anew; a computer that is cut off never gets here
+            if writes:
+                with suppress(Refusal, OSError):
+                    self.host.keep_file(client_id, run_id, LOOK_COUNT, b"{}")
+
+    def _write_and_look(self, command, folder, client_id, run_id, run_dir, brief, writes, record_id):
+        """The words, the layout, the look with its repairs, and the stored revision."""
+        inputs = command["inputs"]
         if writes:
             self._write_words(folder, client_id, run_id, run_dir)
         fonts = "font-action-plan/font-map.json"
@@ -485,7 +497,7 @@ class Skill71Adapter:
         self._lay_out(command, folder, client_id, run_id, run_dir, brief)
         only_owner = self._look_and_repair(command, folder, client_id, run_id, run_dir, brief, writes)
         return self._finish_page(command, folder, client_id, run_id, run_dir, record_id=record_id,
-                                 page_key=page_key, version=version, inputs=inputs, brief=brief,
+                                 page_key=inputs["page_key"], version=VERSION_A, inputs=inputs, brief=brief,
                                  expect_version_b=False, only_owner=only_owner)
 
     def _lay_out(self, command, folder, client_id, run_id, run_dir, brief):
@@ -505,8 +517,21 @@ class Skill71Adapter:
     def _look_and_repair(self, command, folder, client_id, run_id, run_dir, brief, writes):
         """The look, and after a refused one the repair of what it named. Skill 71's own repair rounds only move the design (visual_repair.py
         may not touch a word), so words and choices of picture go back to the page's writer here: the copy's checks and review, the layout, the
-        page checks and a whole new look follow. Returns the one sentence for the owner when only the owner can help."""
-        for turn in range(REWRITES + 1):
+        page checks and a whole new look follow. Returns the one sentence for the owner when only the owner can help.
+        What is used up is kept with the run before each step, because a job at its time limit goes on in a new computer."""
+        count = {"rewrites": 0, "looks": 0, **((self._json_first(client_id, run_id, LOOK_COUNT)[2] or {}) if writes else {})}
+
+        def keep(**now):
+            count.update(now)
+            if writes:
+                self.host.keep_file(client_id, run_id, LOOK_COUNT, json.dumps(count).encode("utf-8"))
+
+        while True:
+            turn = count["rewrites"]
+            if count["looks"] >= MOST_LOOKS:
+                raise skill71.SkillRefused("the look", [f"the page is written and laid out, but the look at it was cut off {MOST_LOOKS} times before it ended"],
+                                           code="unavailable")
+            keep(looks=count["looks"] + 1)
             answer = self._look(folder, client_id, run_id, run_dir, look_only=False, builder=f"ufa-skill71-{command['command_id']}")
             reports = skill71.read_look_reports(self.host, client_id, run_id, "responsive-html") if writes else []
             if not reports or skill71.look_status(reports[-1]["doc"], reports[-1]["round"]) != "blocked":
@@ -514,8 +539,9 @@ class Skill71Adapter:
                 return stopped and f"The page is written and laid out, but its reviewer stopped twice before it gave a score: {stopped.rstrip('.')}."
             self._desk("look", folder, run_dir, str(turn))
             asked = json.loads(self._fetch(client_id, run_id, "writing/look-repair.json"))
-            if turn == REWRITES or not asked["defects"]:
+            if turn >= REWRITES or not asked["defects"]:
                 return asked["owner"]
+            keep(rewrites=turn + 1, looks=0)
             self._send_back(client_id, run_id, asked["defects"])
             self._write_words(folder, client_id, run_id, run_dir)
             self._lay_out(command, folder, client_id, run_id, run_dir, brief)
@@ -570,12 +596,17 @@ class Skill71Adapter:
         # Emptied and not deleted, because a deleted file would come back from the company's files.
         state = self._json_first(client_id, run_id, "private/runner-state.json")[2] or {}
         nodes = {name: node for name, node in (state.get("nodes") or {}).items() if node.get("status") not in ("running", "blocked")}
+        for name, node in (state.get("nodes") or {}).items():
+            told = self._sent_back(client_id, run_id, name, node) if node.get("status") == "running" else ""
+            if told:
+                nodes[name] = {**node, "status": "pending", "retry_context": told}
         self.host.keep_file(client_id, run_id, "private/runner-state.json",
                             json.dumps({**state, "nodes": nodes} if again else {}).encode("utf-8"))
         if not again:
             self.host.keep_file(client_id, run_id, "private/state.json", b"{}")
             for name in WRITTEN:
                 self.host.keep_file(client_id, run_id, name, b"\n")
+            self.host.keep_file(client_id, run_id, LOOK_COUNT, b"{}")
             self.host.keep_file(client_id, run_id, "writing/facts.json", raw)
         self._desk("answers", folder, run_dir)
         flags = ["--answers-file", "intake/answers.json"]  # from the run folder, which is in another place at every start
@@ -583,6 +614,14 @@ class Skill71Adapter:
             price = json.loads(self._fetch(client_id, run_id, "writing/attestation.json"))["price"]
             flags += ["--approved-price", f"{price['amount']}:{price['currency']}", "--checkout-attestation-json", "writing/attestation.json"]
         return flags
+
+    def _sent_back(self, client_id, run_id, name, node):
+        """What a piece of writing that was cut off had been sent back for: the runner takes it out of its state when the writer starts,
+        and the writer's brief still holds it."""
+        stage, kind, item = name.split(":")
+        brief = self._fetch(client_id, run_id, f"private/briefs/{stage}-{item}-{kind}-attempt{len(node.get('attempts') or []) + 1}.md") or b""
+        _, returned, defects = brief.decode("utf-8", errors="replace").partition(RETURNED)
+        return returned and f"\n{RETURNED}\n{defects.strip().split(chr(10) * 2)[0]}\n"
 
     def _write_words(self, folder, client_id, run_id, run_dir):
         """Skill 71's copy and font stages through its own swarm runner, then its conversion plan."""
