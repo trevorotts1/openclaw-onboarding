@@ -39,20 +39,26 @@ def _request(run, item, lists):
         return None
     prompt = reference_planner._prompt(run, item)
     text, given, order = story._item_text(prompt), clips.facts(run, prompt), run.order
-    files = [ladder._value(picture) for picture in item["reference_pictures"]]
+    files = [ladder._value(picture) for picture in item.get("reference_pictures") or []]
     window = [float(n) for n in re.findall(r"\d+(?:\.\d+)?", re.sub(       # "4-15s (default 6)"
-        r"\(.*?\)", "", str(row["duration_window_seconds"])))]
+        r"\(.*?\)", "", str(row.get("duration_window_seconds") or "")))]
+    sizes, most = row.get("resolutions") or [], row.get("max_reference_images")
+    if not window or not sizes or type(most) is not int:
+        return None
     seconds = int(max(min(window), given["piece"]["ask_s"]))
-    if (not text or not files or None in files or len(files) > row["max_reference_images"]
+    if (not text or not files or None in files or len(files) > most
             or seconds > max(window)):
         return None
     size = order.get("resolution") or reference_planner._quality(run).get("resolution")
     asks = {"prompt": _words(text, given), "reference_image_urls": files, "duration": seconds,
-            "resolution": size if size in row["resolutions"] else row["resolutions"][0],
+            "resolution": size if size in sizes else sizes[0],
             # shortcut: "both" is made tall; the wide one needs a second set of clips or a new cut
             "aspect_ratio": "16:9" if order.get("shape") == "16:9" else "9:16"}
-    sound = next(run.items[w] for w in item["waits_for"] if w.startswith(cut_plan.SOUND_PIECE))
     if given["sound"]:                             # clips.py leaves it out for a maker without ears
+        sound = next((run.items.get(w) for w in item.get("waits_for") or ()
+                      if w.startswith(cut_plan.SOUND_PIECE)), None)
+        if sound is None:
+            return None
         asks["reference_audio_urls"] = [
             {"file": sound["file" if given["sound"] == clips.MUSIC else "voice_file"]}]
     return {"model": MODEL, "input": asks}

@@ -602,7 +602,8 @@ def policy_owner_cap_family(model_id, here=None):
     the family cap, so a sibling route can never quietly fall back to the
     vendor figure merely because it was added after the ruling.
     """
-    cap, owner = policy_owner_cap(model_id, here)
+    # The market id veo-3-1 is the dedicated veo3_fast tier (Skill 75 prompt_limits.MARKET_ALIASES).
+    cap, owner = policy_owner_cap({"veo-3-1": "veo3_fast"}.get(model_id, model_id), here)
     if cap is not None:
         return cap, owner
     family = model_id.rsplit("/", 1)[0]
