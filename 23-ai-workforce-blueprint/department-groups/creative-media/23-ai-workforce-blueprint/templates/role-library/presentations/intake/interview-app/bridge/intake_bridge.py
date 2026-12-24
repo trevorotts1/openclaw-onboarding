@@ -1284,7 +1284,7 @@ def _operator_row_active(row: dict, answers: dict) -> bool:
 
 def _operator_rec_value(row: dict, answers: dict):
     """_rec_state() from the driver: on_file/ready rules count as unmet in
-    chat (no helper source); an id rule's result stands for the whole rule."""
+    chat (no helper source); every part of a rule must hold."""
     for rule in row.get("recommended_when") or []:
         if not isinstance(rule, dict):
             continue
@@ -1296,9 +1296,9 @@ def _operator_rec_value(row: dict, answers: dict):
         if rule.get("id"):
             val = str(answers.get(rule["id"], "") or "")
             if rule.get("in"):
-                ok = val.lower() in [str(x).lower() for x in rule["in"]]
+                ok = ok and val.lower() in [str(x).lower() for x in rule["in"]]
             else:
-                ok = val.lower() == str(rule.get("equals", "")).lower()
+                ok = ok and val.lower() == str(rule.get("equals", "")).lower()
         if ok:
             return rule.get("value")
     recommended = row.get("recommended")
