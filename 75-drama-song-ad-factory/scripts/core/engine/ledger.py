@@ -175,7 +175,7 @@ class Ledger:
                     "tries": 0, "jobs": [], "file": None, "cost": 0, "note": "",
                     "since": line["at"], **item}
         elif event == "decision":
-            self.decisions.setdefault(line["id"], {}).update(facts)
+            self.decisions.setdefault(line["id"], {"id": line["id"]}).update(facts)
         elif event in ("move", "note"):
             item = self.items[line["item"]]
             item.update(facts)

@@ -19,8 +19,8 @@ Ledger.note(waits_for=...): extra pictures, a TV drama's voice lines, an extra p
 
 `waits_for` names items, or a question to the client that must be answered first: "script-ok",
 "song-choice", "sound-ok", "pictures-ok". A look also names the item it `checks`. Items that are
-free and take seconds (looks at words, cuts, the join) are marked `counted: false`: they are in
-the list and not in the "15 of 44 parts done" the client reads.
+free and take seconds (looks at words, the cut plan, the sound pieces, the join) are marked
+`counted: false`: they are in the list and not in the "15 of 44 parts done" the client reads.
 """
 from __future__ import annotations
 
