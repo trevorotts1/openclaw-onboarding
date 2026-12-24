@@ -435,19 +435,19 @@ def test_r_lg_2_r_eng_3_killed_at_twenty_moments_then_resume_all_ten_at_once(tmp
                PYTHONDONTWRITEBYTECODE="1")
 
     with FakeKie(seconds=0.2) as kie:
-        def launch(*args):
+        def start_engine(*args):
             return subprocess.Popen([sys.executable, str(child), str(CORE), kie.url]
                                     + list(args), env=env, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, text=True)
 
         rng = random.Random(9)
         for _ in range(20):
-            proc = launch()
+            proc = start_engine()
             assert proc.stdout.readline().strip() == "started"
             time.sleep(rng.uniform(0.01, 0.30))
             proc.kill()
             proc.wait(timeout=20)
-        out, err = launch().communicate(timeout=120)
+        out, err = start_engine().communicate(timeout=120)
         assert json.loads(out.strip().splitlines()[-1]) is not None   # the last engine ran
 
         state = state_of(run_dir)
