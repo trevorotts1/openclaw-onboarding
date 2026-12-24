@@ -12,10 +12,12 @@ import re
 import sys
 from urllib.request import Request, build_opener, ProxyHandler
 
-from isolation import LANES, private
+from isolation import EDGE_FILE, FIELDS, LANES, access_record, private
 from owner_binding import require, unique
 from owner_install import collect, fingerprint, line_receipt, require_reservation, service_roster
-from owner_routes import NoRedirect, check_service_apps, inventory, service_destinations
+from owner_routes import (NoRedirect, app_targets, check_service_apps, hosted_uris, inventory,
+                          service_destinations, service_destinations_map, verify_routes,
+                          verify_service_binding)
 from provision import encode, identity, read, save
 
 ROLES = {**LANES, "portal":"PORTAL"}
@@ -125,8 +127,8 @@ def reserved_apps(plan, target, direct, dns, apps):
     app, = [a for a in apps if a["id"]==receipt["ownerAppId"]]
     owner = read(target.parent/"identity.json")["ownerSubject"]
     policy, = app["policies"]
-    require(app["domain"]==host and app["type"]=="self_hosted" and app["self_hosted_domains"]==[host]
-            and app["destinations"]==[{"type":"public","uri":host}]
+    require(app["domain"]==host and app["type"]=="self_hosted"
+            and sorted(hosted_uris(app))==[host]
             and policy["decision"]=="allow" and not policy.get("exclude")
             and policy["include"]==[{"email":{"email":owner}}])
     return app
@@ -144,9 +146,7 @@ def guard_inactive(plan, direct, audience, names, target):
     for app in apps:
         if app is reservation:
             continue
-        targets = [app.get("domain"),*(app.get("self_hosted_domains") or [])]
-        targets += [item.get("uri") for item in app.get("destinations") or []]
-        for dest in targets:
+        for dest in app_targets(app):
             base = str(dest).split("/")[0]
             require(base != "*."+plan["zone"])
             if base == host:
@@ -163,10 +163,14 @@ def verify_credential(record, role, scope, token):
     require(re.fullmatch(r"(?:[a-fA-F0-9]{64}|cfast_[a-zA-Z0-9]{48})",record["clientSecret"]))
 
 
+def service_names(plan):
+    return {lane:"Skill87-"+plan["installationId"]+"-"+lane for lane in ROLES}
+
+
 def provision(folder,target,operator,inputs):
     plan,direct,audience,actions,scope,digest = inputs
     host = plan["requestedHost"]
-    names = {lane:"Skill87-"+plan["installationId"]+"-"+lane for lane in ROLES}
+    names = service_names(plan)
     work = target/"access-staging"
     work.mkdir(mode=0o700,exist_ok=True)
     private(work,True)
@@ -228,14 +232,300 @@ def provision(folder,target,operator,inputs):
     immutable(work/"complete.json",{"digest":digest,"enabled":False,"activationApproved":False})
 
 
+def _optional(path):
+    try:
+        return read(path)
+    except Exception:
+        return None
+
+
+def access_state(folder, target, operator, digest):
+    """Local Access preparation state; never returns a credential value."""
+    work = target / "access-staging"
+    state = {
+        "installationReceipt": next((p.name for p in (target/"owner-only.json", target/"prepared.json")
+                                     if p.exists()), None),
+        "registeredLine": (target/"registered-line.json").exists(),
+        "pilotScope": (folder/"pilot-scope.json").exists(),
+        "pilotGrantPointer": (folder/"pilot-grant-path.json").exists(),
+        "reservation": (target/"network"/"reservation.json").exists(),
+        "disabledHost": (target/"disabled-host"/"receipt.json").exists(),
+        "accessStaging": ("absent" if not work.exists()
+                          else "complete" if (work/"complete.json").exists() else "partial"),
+        "serviceAccessFile": (folder/"service-access.json").exists(),
+        "portalAccessFile": (folder/"portal-access.json").exists(),
+        "portalCredential": (operator/"portal.json").exists(),
+        "workerCredentials": sum(1 for lane in LANES if (work/(lane+".json")).exists()),
+        "applicationReceipts": sum(1 for lane in ROLES if (work/(lane+".application")).exists()),
+        "tokenIntents": sum(1 for lane in ROLES if (work/(lane+".token-intent")).exists()),
+        "applicationIntents": sum(1 for lane in ROLES if (work/(lane+".app-intent")).exists()),
+        "registration": (target/"registration").exists(),
+    }
+    fields = _optional(folder/"pilot-services.json")
+    revision = fields.get("permissionRevision") if isinstance(fields, dict) else None
+    state["permissionRevisionClass"] = ("setup" if isinstance(revision, str) and revision.startswith("setup-")
+                                        else "reviewed" if isinstance(revision, str) else None)
+    state["pilotEveryMessage"] = isinstance(fields, dict) and fields.get("pilotEveryMessage") is True
+    if work.exists():
+        record = _optional(work/"scope.json")
+        state["stagingDigest"] = ("match" if isinstance(record, dict) and record.get("digest") == digest
+                                  else "missing" if record is None else "mismatch")
+    else:
+        state["stagingDigest"] = None
+    return state
+
+
+def resolve(folder, target, operator):
+    """Offline resolution: the exact seven services, 21 destinations and state."""
+    inputs = plan_inputs(folder, target, operator, applying=False)
+    plan, direct, audience, actions, scope, digest = inputs
+    host = plan["requestedHost"]
+    names = service_names(plan)
+    expected = service_destinations_map(host)
+    services = []
+    for lane, role in ROLES.items():
+        destinations = [item["uri"] for item in actions[lane]["destinations"]]
+        require(destinations == expected[lane])
+        services.append({"lane": lane, "role": role, "applicationName": names[lane],
+                         "destinationCount": len(destinations), "destinations": destinations})
+    require(len(services) == 7 and sum(row["destinationCount"] for row in services) == 21)
+    state = access_state(folder, target, operator, digest)
+    try:
+        plan_inputs(folder, target, operator, applying=True)
+        strict = {"ok": True}
+    except Exception as exc:
+        strict = {"ok": False, "error": (type(exc).__name__ + ": " + str(exc))[:300]}
+    token_env = bool(os.environ.get("CLOUDFLARE_ZHW_APPS_API_TOKEN"))
+    blockers = []
+    if state["accessStaging"] != "absent":
+        blockers.append("access-staging already exists: run --readiness; never delete intent records")
+    if state["permissionRevisionClass"] == "setup":
+        blockers.append("permissionRevision is setup-: a reviewed pilot grant with a non-setup revision is required")
+    if state["installationReceipt"] == "owner-only.json" and not state["registeredLine"]:
+        blockers.append("line proof pending: complete owner_install.py register-line first")
+    if (state["pilotScope"] or state["pilotEveryMessage"]) and not state["pilotGrantPointer"]:
+        blockers.append("pilot grant pointer pilot-grant-path.json is absent: a reviewed candidate is required")
+    if not token_env:
+        blockers.append("CLOUDFLARE_ZHW_APPS_API_TOKEN is not set in this operator environment")
+    if not strict["ok"]:
+        blockers.append("strict applying plan does not validate: " + strict["error"])
+    report = {
+        "schema": "ats.access-resolution.v1",
+        "installationId": plan["installationId"],
+        "host": host,
+        "planDigest": digest,
+        "enabled": False,
+        "serviceCount": 7,
+        "destinationCount": 21,
+        "services": services,
+        "state": state,
+        "strictPlanValid": strict["ok"],
+        "createReady": bool(strict["ok"] and state["accessStaging"] == "absent" and token_env),
+        "blockers": blockers,
+    }
+    if report["createReady"]:
+        report["nextAction"] = ("Review all 7 services and 21 destinations, then run --create-disabled "
+                                + digest + " with CLOUDFLARE_ZHW_APPS_API_TOKEN in the protected operator environment.")
+    elif state["accessStaging"] == "complete":
+        report["nextAction"] = "Staging exists: run --readiness for read-only live verification of the 7 bindings and 21 destinations."
+    elif state["accessStaging"] == "partial":
+        report["nextAction"] = "access-staging is partial: preserve every intent marker and credential file, reconcile first, never delete intents."
+    else:
+        report["nextAction"] = "Resolve the blockers above, then re-run --resolve."
+    return report
+
+
+def _verify_access(folder, target, operator, post_activation=False):
+    """Shared read-only gate for the 7 bound services.
+
+    post_activation=False is the pre-activation readiness gate (tokens disabled);
+    post_activation=True is the post-activation gate (all seven tokens enabled).
+    """
+    report = {"schema": ("ats.access-post-activation.v1" if post_activation
+                         else "ats.access-readiness.v1"),
+              "ready": False, "stage": "plan", "checks": [], "blockers": []}
+    if post_activation:
+        report["postActivation"] = True
+    mode = "--verify-enabled" if post_activation else "--readiness"
+    token_state = "enabled" if post_activation else "disabled"
+
+    def step(name, ok):
+        report["checks"].append({"id": name, "ok": bool(ok)})
+        return bool(ok)
+
+    try:
+        inputs = plan_inputs(folder, target, operator, applying=True)
+    except Exception as exc:
+        step("local.plan", False)
+        report["blockers"].append("local.plan: strict applying plan failed (" + type(exc).__name__ + ": " + str(exc)[:200] + ")")
+        report["nextAction"] = "Fix the local prerequisites shown by --resolve, then re-run " + mode + "."
+        return report
+    plan, direct, audience, actions, scope, digest = inputs
+    report["planDigest"] = digest
+    host = plan["requestedHost"]
+    names = service_names(plan)
+    expected = service_destinations_map(host)
+    for lane in ROLES:
+        if [item["uri"] for item in actions[lane]["destinations"]] != expected[lane]:
+            step("local.services", False)
+            report["blockers"].append("local.services: service-paths.json does not match the 7-service/21-destination table")
+            return report
+    step("local.plan", True)
+    step("local.services", True)
+
+    work = target / "access-staging"
+    try:
+        require(read(work/"scope.json") == {"digest": digest, "enabled": False})
+        require(read(work/"complete.json") == {"digest": digest, "enabled": False, "activationApproved": False})
+        step("staging.complete", True)
+    except Exception as exc:
+        step("staging.complete", False)
+        report["stage"] = "staging"
+        report["blockers"].append("staging.complete: no complete access-staging receipt for this plan digest ("
+                                   + ("absent" if not work.exists() else "partial or digest mismatch")
+                                   + ", " + type(exc).__name__ + ")")
+        report["nextAction"] = ("Restore the preserved access-staging evidence for this plan digest, then re-run --verify-enabled."
+                                if post_activation else
+                                "Run --create-disabled after the offline review when all prerequisites are valid; "
+                                "if staging is partial, preserve intent markers and reconcile before any retry.")
+        return report
+
+    try:
+        access_paths = read(folder/"service-access.json")
+        require(isinstance(access_paths, dict) and set(access_paths) == set(LANES))
+        env = {key: scope[field] for field, key in FIELDS.items()}
+        records = {}
+        for lane in LANES:
+            records[lane] = access_record({**env, EDGE_FILE: str(private(access_paths[lane]))}, LANES[lane])
+        portal = read(folder/"portal-access.json")
+        require(set(portal) == {"portalTokenId"} and re.fullmatch(UUID, portal["portalTokenId"]))
+        portal_record = read(operator/"portal.json")
+        require(set(portal_record) == {"scope","role","tokenId","clientId","clientSecret"}
+                and portal_record["scope"] == scope and portal_record["role"] == "PORTAL"
+                and portal_record["tokenId"] == portal["portalTokenId"])
+        require(re.fullmatch(UUID, portal_record["tokenId"])
+                and re.fullmatch(r"[a-zA-Z0-9_-]{8,128}[.]access", portal_record["clientId"])
+                and re.fullmatch(r"(?:[a-fA-F0-9]{64}|cfast_[a-zA-Z0-9]{48})", portal_record["clientSecret"]))
+        records["portal"] = portal_record
+        for field in ("tokenId","clientId","clientSecret"):
+            require(len({records[lane][field] for lane in ROLES}) == 7)
+        step("credentials.valid", True)
+    except Exception as exc:
+        step("credentials.valid", False)
+        report["credentialError"] = type(exc).__name__
+        report["stage"] = "credentials"
+        report["blockers"].append("credentials.valid: service-access.json, portal-access.json or a credential file is missing or invalid")
+        report["nextAction"] = "Restore the exact staged credential files from access-staging (never invent token values), then re-run " + mode + "."
+        return report
+
+    if not os.environ.get("CLOUDFLARE_ZHW_APPS_API_TOKEN"):
+        step("live.binding", False)
+        report["stage"] = "binding"
+        report["blockers"].append("live.binding: CLOUDFLARE_ZHW_APPS_API_TOKEN is not set in this protected operator environment")
+        report["nextAction"] = "Run " + mode + " in the protected operator environment with the Access API token exported; no GET was made."
+        return report
+
+    try:
+        apps = inventory(f"accounts/{plan['accountId']}/access/apps")
+        tokens = inventory(f"accounts/{plan['accountId']}/access/service_tokens")
+        verify_service_binding(apps, tokens, host, records, names, enabled=post_activation)
+        step("live.binding", True)
+    except Exception as exc:
+        step("live.binding", False)
+        report["bindingError"] = type(exc).__name__
+        report["stage"] = "binding"
+        report["blockers"].append("live.binding: the live Cloudflare inventory does not match the 7 applications, 21 destinations and " + token_state + " token bindings")
+        if post_activation:
+            report["nextAction"] = ("Read the live inventory again in the protected operator environment and reconcile any mismatch; "
+                                    "--verify-enabled requires all seven tokens enabled. This check changes nothing.")
+        else:
+            report["nextAction"] = ("Read the live inventory again in the protected operator environment and reconcile any mismatch; "
+                                    "never enable a token, repeat a create intent or invent token status.")
+        return report
+
+    try:
+        _, who, _, _, _, old = collect(folder)
+        access = {lane: records[lane] for lane in LANES}
+        access["portal"] = {"role": "PORTAL", "tokenId": portal["portalTokenId"]}
+        verify_routes(plan, direct, old, who["ownerSubject"], access)
+        dns = inventory(f"zones/{plan['zoneId']}/dns_records")
+        require(not any(row.get("name") == "*." + plan["zone"] for row in dns))
+        step("routes.verified", True)
+    except Exception as exc:
+        step("routes.verified", False)
+        report["routeError"] = type(exc).__name__
+        report["stage"] = "routes"
+        report["blockers"].append("routes.verified: host DNS, tunnel ingress or the owner-only Access application is not yet in the exact verified state")
+        if post_activation:
+            report["nextAction"] = "Complete the separately authorized host route and owner application, then re-run --verify-enabled."
+        else:
+            report["nextAction"] = "Complete the separately authorized host route and owner application, then re-run --readiness; do not bind on partial proof."
+        return report
+
+    report["ready"] = True
+    report["stage"] = "ready"
+    report["verified"] = ({"services": 7, "destinations": 21, "tokensEnabled": 7} if post_activation
+                          else {"services": 7, "destinations": 21, "tokensDisabled": 7})
+    if post_activation:
+        report["nextAction"] = ("Post-activation Access state verified: seven enabled service tokens bound to the "
+                                "seven required applications and 21 destinations. Record this report as "
+                                "post-activation access evidence; no change was made.")
+    else:
+        report["nextAction"] = ("Access is bound and verified. Run owner_install.py bind, then provision.py; "
+                                "keep every service disabled until separate release approval.")
+    return report
+
+
+def readiness(folder, target, operator):
+    """Read-only, fail-closed install readiness for the 7 bound services.
+
+    Requires every service token to still be disabled (pre-activation gate).
+    """
+    return _verify_access(folder, target, operator, post_activation=False)
+
+
+def verify_enabled(folder, target, operator):
+    """Read-only post-activation gate: same state, all seven tokens enabled."""
+    return _verify_access(folder, target, operator, post_activation=True)
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     for arg in ("evidence","installation","operator"):
         parser.add_argument(arg,type=Path)
     parser.add_argument("--create-disabled",metavar="REVIEWED_SHA256")
+    parser.add_argument("--resolve",action="store_true",
+                        help="Offline: print the exact 7 services, 21 destinations and prerequisite state as JSON.")
+    parser.add_argument("--readiness",action="store_true",
+                        help="Read-only fail-closed gate: verify the staged bindings against live inventory.")
+    parser.add_argument("--verify-enabled",action="store_true",
+                        help="Read-only post-activation gate: same state, all seven Access tokens must be enabled.")
     args = parser.parse_args()
+    if sum((args.resolve, args.readiness, args.verify_enabled, args.create_disabled is not None)) > 1:
+        parser.error("choose at most one of --resolve, --readiness, --verify-enabled, --create-disabled")
     folder,target,operator = (private(p,True) for p in (args.evidence,args.installation,args.operator))
+    if args.resolve:
+        try:
+            report = resolve(folder,target,operator)
+        except Exception as exc:
+            print(json.dumps({"schema":"ats.access-resolution.v1","resolved":False,
+                              "error":(type(exc).__name__+": "+str(exc))[:400]},sort_keys=True))
+            sys.exit(2)
+        print(json.dumps(report,sort_keys=True))
+        return
+    if args.readiness:
+        report = readiness(folder,target,operator)
+        print(json.dumps(report,sort_keys=True))
+        if not report["ready"]:
+            sys.exit(2)
+        return
+    if args.verify_enabled:
+        report = verify_enabled(folder,target,operator)
+        print(json.dumps(report,sort_keys=True))
+        if not report["ready"]:
+            sys.exit(2)
+        return
     inputs = plan_inputs(folder,target,operator,args.create_disabled is not None)
     if args.create_disabled is None:
         print("Offline only. Disabled Access plan SHA256",inputs[-1])

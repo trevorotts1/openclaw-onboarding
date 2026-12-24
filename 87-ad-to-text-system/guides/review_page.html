@@ -3,313 +3,530 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Skill 87 Guide Review</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'none'">
+<title>Ad to Text guide review — private local page</title>
 <style>
-  :root { color-scheme: dark; --bg: #11171e; --panel: #1a2430; --text: #f0f3f7; --muted: #b4c1d0; --line: #405267; --accent: #ffbc75; }
-  * { box-sizing: border-box; }
-  body { margin: 0 auto; padding: 1.5rem; max-width: 76rem; background: var(--bg); color: var(--text); font: 1rem/1.5 system-ui, sans-serif; }
-  header, .panel { margin-bottom: 1rem; }
-  h1, h2, h3, p { margin: 0 0 .65rem; }
-  h1 { font-size: 1.8rem; }
-  h2 { font-size: 1.3rem; }
-  h3 { font-size: 1.05rem; }
-  .muted, small { color: var(--muted); }
-  .bar { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
-  .grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
-  .panel { min-width: 0; padding: 1rem; background: var(--panel); border: 1px solid var(--line); border-radius: .7rem; }
-  #guide { flex: 1 1 18rem; }
-  #screen { display: flex; justify-content: center; background: #0a1016; }
-  video { width: min(100%, 28rem); aspect-ratio: 1; object-fit: contain; }
-  button, input, select, textarea, .download { font: inherit; padding: .42rem .55rem; border: 1px solid var(--line); border-radius: .35rem; color: var(--text); background: var(--bg); }
-  button, .download, summary { cursor: pointer; }
-  button:disabled { opacity: .5; cursor: default; }
-  button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .primary { background: var(--accent); color: #28180b; border-color: var(--accent); font-weight: 650; }
-  .field { display: grid; gap: .2rem; margin-bottom: .65rem; }
-  .bar .field { flex: 1 1 14rem; margin: 0; }
-  fieldset { border: 1px solid var(--line); margin: 0 0 .7rem; }
-  .check { display: flex; gap: .5rem; align-items: baseline; margin: .28rem 0; }
-  .cue { display: grid; grid-template-columns: auto minmax(4rem, 1fr) minmax(4rem, 1fr); gap: .4rem; padding: .48rem 0; border-bottom: 1px solid var(--line); }
-  .cue p { grid-column: 1 / -1; margin: 0; white-space: pre-line; }
-  .cue input { width: 100%; }
-  #status { min-height: 1.5rem; margin: .65rem 0 0; }
-  @media (max-width: 780px) { .grid { grid-template-columns: 1fr; } body { padding: .85rem; } }
+:root { color-scheme: light dark; --bg:#f6f5f2; --panel:#fff; --ink:#1d1f22; --muted:#6b6f76; --line:#d9d7d2; --accent:#1f5fbf; --ok:#146c43; --warn:#9a6700; --bad:#b42318; }
+@media (prefers-color-scheme: dark) { :root { --bg:#15171a; --panel:#1f2328; --ink:#eceff4; --muted:#9aa0a6; --line:#3a3f45; --accent:#7aa7ff; --ok:#56d39a; --warn:#e0a800; --bad:#ff7b72; } }
+* { box-sizing: border-box; }
+body { margin:0; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); line-height:1.45; }
+header, footer { padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+header h1 { font-size: 20px; margin: 0 0 4px; }
+header p { margin:2px 0; color:var(--muted); font-size:13px; }
+.small { font-size:12px; color:var(--muted); }
+main { display:grid; grid-template-columns: 310px minmax(0,1fr); gap:16px; padding:16px 20px 40px; max-width: 1500px; margin: 0 auto; }
+aside, section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+label { display:block; font-size:12px; font-weight:600; margin:10px 0 3px; }
+input[type=text], textarea { width:100%; font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); }
+textarea { min-height: 54px; resize: vertical; }
+button { font:inherit; border:1px solid var(--line); border-radius:7px; padding:6px 11px; background:var(--bg); color:var(--ink); cursor:pointer; }
+button:disabled { opacity:.45; cursor:not-allowed; }
+button.primary { background:var(--accent); color:white; border-color:var(--accent); }
+button.ok { border-color:var(--ok); color:var(--ok); }
+button.danger { border-color:var(--bad); color:var(--bad); }
+#clip-list { list-style:none; margin:8px 0 0; padding:0; max-height: 70vh; overflow:auto; }
+#clip-list li { margin:0 0 4px; }
+#clip-list button { width:100%; display:flex; gap:8px; align-items:baseline; text-align:left; }
+#clip-list .n { width:20px; color:var(--muted); font-variant-numeric:tabular-nums; }
+#clip-list .t { flex:1; }
+.badge { font-size:11px; border-radius:99px; padding:1px 7px; border:1px solid var(--line); white-space:nowrap; }
+.badge.pending { color:var(--muted); }
+.badge.approved { color:var(--ok); border-color:var(--ok); }
+.badge.changes-requested { color:var(--warn); border-color:var(--warn); }
+.badge.rejected { color:var(--bad); border-color:var(--bad); }
+#clip-list li.active button { outline:2px solid var(--accent); }
+#video { width:100%; max-height: 56vh; background:#000; border-radius:8px; display:block; position:relative; }
+.videowrap { position:relative; }
+#caption-overlay { position:absolute; left:6%; right:6%; bottom:12%; text-align:center; pointer-events:none; font-weight:650; font-size:clamp(14px, 2.2vw, 24px); color:#fff; text-shadow:0 1px 3px #000, 0 1px 6px #000; background:rgba(0,0,0,.25); border-radius:6px; padding:2px 6px; display:none; }
+h2 { margin:0; font-size:20px; }
+.row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+.split { display:grid; grid-template-columns: 1fr 1fr; gap:12px; }
+@media (max-width: 700px) { .split { grid-template-columns: 1fr; } }
+#transcript { white-space:pre-wrap; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:8px; font-size:14px; }
+.checks { display:grid; grid-template-columns: 1fr 1fr; gap:4px 14px; margin-top:4px; }
+.check { display:flex; gap:7px; align-items:flex-start; font-size:13px; font-weight:400; margin:4px 0; }
+.check input { margin-top:3px; }
+#cues { width:100%; border-collapse:collapse; font-size:13px; }
+#cues th, #cues td { padding:3px 4px; border-bottom:1px solid var(--line); }
+#cues input[type=number] { width:86px; }
+#cues input[type=text] { width:100%; }
+#reasons { color:var(--warn); font-size:13px; white-space:pre-wrap; margin:8px 0; min-height:1.2em; }
+#message { margin:8px 0; font-size:13px; white-space:pre-wrap; }
+#message.error { color:var(--bad); }
+#message.good { color:var(--ok); }
+.pill { display:inline-block; border:1px solid var(--line); border-radius:99px; padding:1px 8px; font-size:12px; }
+hr { border:0; border-top:1px solid var(--line); margin:14px 0; }
+details { margin-top:8px; }
+summary { cursor:pointer; font-size:13px; }
+code { font-size:12px; }
+#auth-block { border:1px solid var(--warn); border-radius:8px; padding:8px 10px; margin-top:10px; }
+footer { border-top:1px solid var(--line); border-bottom:0; font-size:13px; }
+footer button { margin-right:6px; }
 </style>
 </head>
 <body>
 <header>
-  <h1>Skill 87 guide review</h1>
-  <p class="muted">Skill 87 · Final 480p edits · Private offline review</p>
+  <h1>Ad to Text guide review</h1>
+  <p>Private local page. <strong>Nothing is uploaded.</strong> Review each of the 13 clips against its exact script, then save the review record to the private portable directory.</p>
+  <p id="meta" class="small"></p>
 </header>
-<section class="panel bar" aria-label="Guide navigation">
-  <button id="previous" type="button">Previous</button>
-  <select id="guide" aria-label="Guide"></select>
-  <button id="next" type="button">Next</button>
-  <span id="progress" aria-live="polite"></span>
-</section>
-<div class="grid">
-  <section class="panel" aria-labelledby="title">
-    <h2 id="title"></h2>
-    <div id="screen"></div>
-    <p id="media-info" class="muted"></p>
-    <h3>Transcript</h3>
-    <p id="transcript"></p>
-    <details id="cue-panel">
-      <summary>Review and correct cue timing</summary>
-      <p class="muted">Times are in seconds. Use each cue’s Seek button to compare it with the spoken audio.</p>
-      <div id="cues"></div>
-    </details>
-  </section>
-  <section class="panel" aria-labelledby="decision-title">
-    <h2 id="decision-title">Independent decision</h2>
-    <fieldset>
-      <legend>Confirm after inspection</legend>
-      <label class="check"><input type="checkbox" data-check="identity">Presenter identity</label>
-      <label class="check"><input type="checkbox" data-check="spokenMeaning">Spoken words, meaning and audio</label>
-      <label class="check"><input type="checkbox" data-check="timing">Duration, lip sync and transitions</label>
-      <label class="check"><input type="checkbox" data-check="framing">Framing and poster</label>
-      <label class="check"><input type="checkbox" data-check="captions">Caption text and cue timing</label>
-      <label class="check"><input type="checkbox" data-check="rights">Presenter, image and voice rights</label>
-    </fieldset>
-    <label class="field">Independent evidence reference<input id="reference" maxlength="500" autocomplete="off"></label>
-    <label class="field">Findings<textarea id="notes" rows="3" maxlength="8000"></textarea></label>
-    <div class="bar">
-      <button class="primary" id="approve" type="button">Record approval</button>
-      <button id="changes" type="button">Request changes</button>
-      <button id="pending" type="button">Set pending</button>
+<main>
+  <aside>
+    <label for="reviewer">Independent reviewer reference (reviewerRef)</label>
+    <input id="reviewer" type="text" autocomplete="off" placeholder="Independent reviewer or review-evidence identifier (not TBD/pending)" spellcheck="false">
+    <p class="small">Enter the independent reviewer or review-evidence identifier; placeholders such as TBD, pending, todo or none are refused.</p>
+    <div id="auth-block">
+      <label for="authref">Owner distribution authorization reference (owner only)</label>
+      <input id="authref" type="text" autocomplete="off" placeholder="Existing authorization reference — never invent" spellcheck="false">
+      <p class="small">The owner enters the separate distribution decision reference here. This page never suggests, derives or defaults it.</p>
     </div>
-    <p id="decision" aria-live="polite"></p>
+    <p id="progress" class="small" aria-live="polite"></p>
+    <ol id="clip-list" aria-label="Guides"></ol>
+    <p class="small">Staged draft is preserved below. Use “Download reviewed record” when the review is complete.</p>
+  </aside>
+  <section aria-live="polite">
+    <div class="row" style="justify-content:space-between">
+      <div><h2 id="clip-title"></h2><div id="clip-sub" class="small"></div></div>
+      <span id="clip-state" class="badge"></span>
+    </div>
+    <div class="videowrap" style="margin-top:10px">
+      <video id="video" controls playsinline preload="metadata"></video>
+      <div id="caption-overlay" aria-hidden="true"></div>
+    </div>
+    <div class="split" style="margin-top:10px">
+      <div><label>Exact approved script (transcript)</label><div id="transcript"></div></div>
+      <div><label>Independent checks — all six are required for approval</label><div id="checks" class="checks"></div></div>
+    </div>
+    <hr>
+    <div class="row"><strong style="font-size:14px">Measured caption cues</strong><span class="small">start/end in milliseconds; text must use the exact script words in order</span></div>
+    <table id="cues" aria-label="Caption cues"><thead><tr><th>#</th><th>start ms</th><th>end ms</th><th>text</th><th></th></tr></thead><tbody></tbody></table>
+    <div class="row"><button id="add-cue" type="button">Add cue</button><button id="seek-first" type="button">Seek to first cue</button></div>
+    <div class="split">
+      <div><label for="review-ref">Review evidence reference for this clip (reviewRef)</label>
+        <input id="review-ref" type="text" autocomplete="off" placeholder="Independent evidence reference for this clip" spellcheck="false"></div>
+      <div><label for="note">Reviewer note (optional)</label><textarea id="note" placeholder="Record a change request or anything the owner should know"></textarea></div>
+    </div>
+    <div class="small" id="decided"></div>
+    <div id="reasons" aria-live="polite"></div>
+    <div class="row">
+      <button id="approve" type="button" class="ok">Approve this clip</button>
+      <button id="changes" type="button">Request changes</button>
+      <button id="reject" type="button" class="danger">Reject</button>
+      <button id="reset-clip" type="button">Reset this clip to pending</button>
+    </div>
+    <div id="message" role="status"></div>
   </section>
-</div>
-<section class="panel" aria-labelledby="record-title">
-  <h2 id="record-title">Review record</h2>
-  <div class="bar">
-    <label class="field">Independent reviewer<input id="reviewer" autocomplete="off" maxlength="250"></label>
-    <label class="field">Owner’s distribution authorization reference<input id="authority" autocomplete="off" maxlength="500"></label>
-  </div>
-  <p class="muted">Enter the owner’s reference after the separate distribution decision. Save the record in the private portable guide folder.</p>
-  <div class="bar">
-    <button id="save" type="button">Save review record</button>
-    <label>Resume a saved review <input id="resume" type="file" accept="application/json,.json"></label>
-    <a id="download" class="download" hidden download="skill-87-reviewed-guides.json">Download review record</a>
-  </div>
-  <p id="status" aria-live="polite"></p>
-</section>
-<script type="application/json" id="data">__PRIVATE_REVIEW_DATA__</script>
+</main>
+<footer>
+  <button id="download" type="button" class="primary">Download reviewed record (JSON)</button>
+  <label for="load" style="display:inline;font-weight:400">Resume from saved record:</label>
+  <input id="load" type="file" accept="application/json,.json">
+  <button id="restore" type="button">Restore browser draft</button>
+  <button id="reset-all" type="button">Reset all to staged draft</button>
+  <p class="small">Save the JSON file to a new path in the private portable directory. The assembler reads that path as <code>$REVIEWED</code>; do not edit the staged review.json.</p>
+</footer>
+<script id="review-data" type="application/json">__PRIVATE_REVIEW_DATA__</script>
 <script>
-  const byId = (id) => document.getElementById(id);
-  const data = JSON.parse(byId("data").textContent);
-  const original = data.review;
-  let review = JSON.parse(JSON.stringify(original));
-  let index = 0;
-  let video;
-  let track;
-  let downloadUrl;
-  const checks = [...document.querySelectorAll("[data-check]")];
-  const select = byId("guide");
-  const reviewer = byId("reviewer");
-  const authority = byId("authority");
-  const status = byId("status");
-  const records = () => Object.values(review.clips);
-  const current = () => review.clips[data.clips[index].id];
-  const states = { pending: "Pending", approved: "Approved", "changes-required": "Changes required" };
+(function () {
+  "use strict";
+  var DATA = JSON.parse(document.getElementById("review-data").textContent);
+  var CHECK_DEFS = [
+    ["identity", "Identity", "Same approved presenter and identity"],
+    ["spokenMeaning", "Spoken meaning", "Spoken words match the approved script"],
+    ["timing", "Timing", "Pace, pauses and cue timing are acceptable"],
+    ["framing", "Framing", "Framing is stable and suitable for portrait playback"],
+    ["captions", "Captions", "English captions match the words and timing"],
+    ["rights", "Rights", "Independent rights and use review supports distribution"]
+  ];
+  var STORAGE = "ats.guide.review." + DATA.preReleaseSha256;
+  var byId = {};
+  DATA.clips.forEach(function (c) { byId[c.id] = c; });
+  var original = JSON.parse(JSON.stringify(DATA.review));
+  var state = JSON.parse(JSON.stringify(DATA.review));
+  state.preReleaseSha256 = DATA.preReleaseSha256;
+  if (typeof state.reviewerRef !== "string") state.reviewerRef = "";
+  if (typeof state.authorizationRef !== "string") state.authorizationRef = "";
+  var current = DATA.clips[0].id;
+  var video = document.getElementById("video");
+  var overlay = document.getElementById("caption-overlay");
+  var track = null;
+  var namedReviewer = typeof state.reviewerRef === "string" ? state.reviewerRef : "";
+  if (typeof VTTCue === "function") {
+    try { track = video.addTextTrack("captions", "English draft", "en"); track.mode = "showing"; } catch (err) { track = null; }
+  }
 
-  function updateStatus() {
-    data.clips.forEach(({ id, title }, position) => {
-      select.options[position].text = `${title} · ${states[review.clips[id].state]}`;
+  function el(id) { return document.getElementById(id); }
+  function words(text) { return String(text).trim().split(/\s+/).filter(Boolean); }
+  function scriptWords(id) { return words(byId[id].transcript); }
+  function copy(x) { return JSON.parse(JSON.stringify(x)); }
+  var PLACEHOLDERS = ["pending", "todo", "tbd", "none", "n/a", "null", "unset"];
+  function placeholder(v) { return PLACEHOLDERS.indexOf(String(v || "").trim().toLowerCase()) !== -1; }
+  function message(text, kind) {
+    var node = el("message");
+    node.className = kind || "";
+    node.textContent = text || "";
+  }
+  function setState(id, value) {
+    state.clips[id].state = value;
+    if (value === "approved" || value === "changes-requested" || value === "rejected") {
+      state.clips[id].decidedAt = new Date().toISOString();
+    }
+    if (value === "pending") state.clips[id].decidedAt = "";
+  }
+  function baseline(id) {
+    var c = state.clips[id];
+    if (!c.checks) c.checks = {};
+    CHECK_DEFS.forEach(function (pair) { if (typeof c.checks[pair[0]] !== "boolean") c.checks[pair[0]] = false; });
+    if (!Array.isArray(c.cues)) c.cues = [];
+  }
+  function cueProblems(id) {
+    var clip = state.clips[id], cues = clip.cues || [], out = [], prev = 0, got = [];
+    if (!cues.length) return ["No caption cues are recorded."];
+    cues.forEach(function (cue, i) {
+      var a = Number(cue.startMs), b = Number(cue.endMs), text = String(cue.text || "").trim();
+      var n = i + 1;
+      if (!Number.isInteger(a) || !Number.isInteger(b)) out.push("Cue " + n + ": start and end must be whole milliseconds.");
+      else if (a < 0 || a >= b || b > clip.durationMs) out.push("Cue " + n + ": timing is outside the clip or not increasing.");
+      else if (a < prev) out.push("Cue " + n + ": overlaps the previous cue.");
+      if (!text) out.push("Cue " + n + ": text is empty.");
+      if (/[<>&]/.test(text)) out.push("Cue " + n + ": text cannot contain <, > or &.");
+      if (text.split("\n").length > 2) out.push("Cue " + n + ": text may use at most two lines.");
+      if (Number.isInteger(a) && Number.isInteger(b) && Number.isInteger(prev) && a >= prev) prev = Math.max(prev, b);
+      got = got.concat(words(text));
     });
-    byId("progress").textContent = `${records().filter(({ state }) => state === "approved").length} of ${data.clips.length} approved`;
-    byId("decision").textContent = states[current().state];
+    if (out.length) return out;
+    if (got.join(" ") !== scriptWords(id).join(" ")) out.push("Caption words must exactly match the approved script, in order.");
+    return out;
   }
-
-  function discardDownload() {
-    if (downloadUrl) URL.revokeObjectURL(downloadUrl);
-    downloadUrl = undefined;
-    byId("download").hidden = true;
+  function approvalProblems(id) {
+    var c = state.clips[id], out = [];
+    out = out.concat(cueProblems(id));
+    CHECK_DEFS.forEach(function (pair) { if (c.checks[pair[0]] !== true) out.push("Check “" + pair[1] + "” is not set."); });
+    if (!String(c.reviewRef || "").trim()) out.push("This clip has no review evidence reference.");
+    if (!String(state.reviewerRef || "").trim()) out.push("Enter the independent reviewer reference first.");
+    return out;
   }
-
-  function clearDecision(clip) {
-    clip.state = "pending";
-    clip.decidedAt = null;
+  function counts() {
+    var out = { approved: 0, pending: 0, "changes-requested": 0, rejected: 0 };
+    DATA.clips.forEach(function (c) {
+      var s = state.clips[c.id].state || "pending";
+      if (out[s] === undefined) out[s] = 0;
+      out[s] += 1;
+    });
+    return out;
   }
-
-  function edited() {
-    clearDecision(current());
-    discardDownload();
-    updateStatus();
+  function badgeClass(s) {
+    if (s === "approved" || s === "pending" || s === "changes-requested" || s === "rejected") return "badge " + s;
+    return "badge";
   }
-
-  function validCues(cues, duration) {
-    return cues.every(({ startMs, endMs }, position) => Number.isInteger(startMs) && Number.isInteger(endMs) &&
-      startMs >= (position ? cues[position - 1].endMs : 0) && endMs > startMs && endMs <= duration);
+  function updateProgress() {
+    var c = counts();
+    el("progress").textContent = c.approved + " of " + DATA.clips.length + " clips approved. " +
+      (c["changes-requested"] ? c["changes-requested"] + " change requests. " : "") +
+      (c.rejected ? c.rejected + " rejected. " : "") + (c.pending ? c.pending + " pending." : "");
   }
-
   function updateTrack() {
     if (!track) return;
-    for (const cue of [...track.cues]) track.removeCue(cue);
-    const { cues, durationMs } = current();
-    if (validCues(cues, durationMs)) {
-      cues.forEach(({ startMs, endMs, text }) => track.addCue(new VTTCue(startMs / 1000, endMs / 1000, text)));
+    if (track.cues) {
+      for (var i = track.cues.length - 1; i >= 0; i--) track.removeCue(track.cues[i]);
     }
-  }
-
-  function cueInput(cue, key, label, durationMs) {
-    const field = document.createElement("label");
-    field.textContent = label;
-    const input = document.createElement("input");
-    input.type = "number";
-    input.step = "0.001";
-    input.min = "0";
-    input.max = String(durationMs / 1000);
-    input.value = String(cue[key] / 1000);
-    input.addEventListener("input", () => {
-      cue[key] = Number.isFinite(input.valueAsNumber) ? Math.round(input.valueAsNumber * 1000) : null;
-      edited();
-      updateTrack();
+    var clip = state.clips[current];
+    (clip.cues || []).forEach(function (cue) {
+      var a = Number(cue.startMs), b = Number(cue.endMs), text = String(cue.text || "");
+      if (Number.isInteger(a) && Number.isInteger(b) && a >= 0 && a < b && b <= clip.durationMs) {
+        try { track.addCue(new VTTCue(a / 1000, b / 1000, text)); } catch (err) { /* ignore invalid preview cue */ }
+      }
     });
-    field.append(input);
-    return field;
   }
 
-  function show(position) {
-    index = position;
-    const { title, id, transcript, presenterSeconds } = data.clips[index];
-    const clip = current();
-    select.selectedIndex = index;
-    byId("previous").disabled = index === 0;
-    byId("next").disabled = index === data.clips.length - 1;
-    byId("title").textContent = title;
-    byId("transcript").textContent = transcript;
-    byId("media-info").textContent = presenterSeconds * 1000 === clip.durationMs ?
-      `Recorded edit duration ${clip.durationMs / 1000} seconds.` :
-      `Recorded edit duration ${clip.durationMs / 1000} seconds. Graphic transition at ${presenterSeconds} seconds.`;
-    if (video) video.pause();
-    video = document.createElement("video");
-    video.controls = true;
-    video.playsInline = true;
-    video.preload = "metadata";
-    video.poster = `${id}.jpg`;
-    video.src = `${id}.mp4`;
-    byId("screen").replaceChildren(video);
-    track = typeof VTTCue === "function" ? video.addTextTrack("captions", "English draft", "en") : null;
-    if (track) track.mode = "showing";
-    updateTrack();
-    byId("cues").replaceChildren(...clip.cues.map((cue) => {
-      const row = document.createElement("div");
-      row.className = "cue";
-      const seek = document.createElement("button");
-      seek.type = "button";
-      seek.textContent = "Seek";
-      seek.addEventListener("click", () => { video.currentTime = Math.max(0, (cue.startMs || 0) / 1000); });
-      const text = document.createElement("p");
-      text.textContent = cue.text;
-      row.append(seek, cueInput(cue, "startMs", "Start", clip.durationMs),
-        cueInput(cue, "endMs", "End", clip.durationMs), text);
-      return row;
-    }));
-    checks.forEach((box) => { box.checked = clip.checks[box.dataset.check] === true; });
-    byId("reference").value = clip.reviewRef || "";
-    byId("notes").value = clip.findings || "";
-    updateStatus();
+  function renderList() {
+    var list = el("clip-list");
+    list.textContent = "";
+    DATA.clips.forEach(function (c, i) {
+      var li = document.createElement("li");
+      if (c.id === current) li.className = "active";
+      var b = document.createElement("button");
+      b.type = "button";
+      var n = document.createElement("span"); n.className = "n"; n.textContent = String(i + 1);
+      var t = document.createElement("span"); t.className = "t"; t.textContent = c.title + " (" + c.id + ")";
+      var s = document.createElement("span"); s.className = badgeClass(state.clips[c.id].state); s.textContent = state.clips[c.id].state;
+      b.appendChild(n); b.appendChild(t); b.appendChild(s);
+      b.addEventListener("click", function () { current = c.id; renderClip(); renderList(); });
+      li.appendChild(b); list.appendChild(li);
+    });
   }
-
-  function decide(state) {
-    const clip = current();
-    if (state === "approved" && (!reviewer.value.trim() || !clip.reviewRef || !Object.values(clip.checks).every(Boolean) ||
-        !validCues(clip.cues, clip.durationMs))) {
-      byId("decision").textContent = "Enter the reviewer and evidence reference, confirm all six checks, and correct any invalid cue times.";
+  function renderCues() {
+    var body = el("cues").querySelector("tbody");
+    body.textContent = "";
+    var cues = state.clips[current].cues || [];
+    cues.forEach(function (cue, i) {
+      var tr = document.createElement("tr");
+      var td0 = document.createElement("td"); td0.textContent = String(i + 1);
+      var td1 = document.createElement("td");
+      var a = document.createElement("input"); a.type = "number"; a.min = "0"; a.step = "1"; a.value = String(cue.startMs); a.setAttribute("aria-label", "Cue " + (i + 1) + " start milliseconds");
+      var td2 = document.createElement("td");
+      var b = document.createElement("input"); b.type = "number"; b.min = "0"; b.step = "1"; b.value = String(cue.endMs); b.setAttribute("aria-label", "Cue " + (i + 1) + " end milliseconds");
+      var td3 = document.createElement("td");
+      var t = document.createElement("input"); t.type = "text"; t.value = cue.text || ""; t.setAttribute("aria-label", "Cue " + (i + 1) + " text");
+      var td4 = document.createElement("td");
+      var seek = document.createElement("button"); seek.type = "button"; seek.textContent = "Play";
+      seek.addEventListener("click", function () { video.currentTime = Number(state.clips[current].cues[i].startMs) / 1000; video.play().catch(function () {}); });
+      var rm = document.createElement("button"); rm.type = "button"; rm.textContent = "Delete"; rm.setAttribute("aria-label", "Delete cue " + (i + 1));
+      rm.addEventListener("click", function () {
+        state.clips[current].cues.splice(i, 1); dirty(); renderCues();
+      });
+      td1.appendChild(a); td2.appendChild(b); td3.appendChild(t); td4.appendChild(seek); td4.appendChild(rm);
+      tr.appendChild(td0); tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3); tr.appendChild(td4);
+      body.appendChild(tr);
+      function changed() {
+        cue.startMs = Number(a.value); cue.endMs = Number(b.value); cue.text = t.value;
+        dirty();
+      }
+      a.addEventListener("input", changed); b.addEventListener("input", changed); t.addEventListener("input", changed);
+    });
+  }
+  function renderChecks() {
+    var box = el("checks"); box.textContent = "";
+    CHECK_DEFS.forEach(function (pair) {
+      var label = document.createElement("label"); label.className = "check";
+      var cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = state.clips[current].checks[pair[0]] === true;
+      cb.setAttribute("data-check", pair[0]);
+      cb.addEventListener("change", function () {
+        state.clips[current].checks[pair[0]] = cb.checked;
+        clearApprovalIfDirty();
+        refresh();
+      });
+      var span = document.createElement("span");
+      var strong = document.createElement("strong"); strong.textContent = pair[1] + ". ";
+      span.appendChild(strong); span.appendChild(document.createTextNode(pair[2]));
+      label.appendChild(cb); label.appendChild(span); box.appendChild(label);
+    });
+  }
+  function clearApprovalIfDirty() {
+    if (state.clips[current].state === "approved") {
+      state.clips[current].state = "pending";
+      state.clips[current].decidedAt = "";
+      message("Evidence changed after approval — this clip was reset to pending and must be decided again.", "error");
+    }
+  }
+  function refresh() {
+    var c = state.clips[current];
+    el("clip-state").className = badgeClass(c.state);
+    el("clip-state").textContent = c.state;
+    var reasons = c.state === "approved" ? [] : approvalProblems(current);
+    el("reasons").textContent = reasons.length ? "To approve, first resolve:\n• " + reasons.join("\n• ") : "Ready to approve.";
+    el("approve").disabled = reasons.length > 0;
+    updateProgress(); renderList(); saveDraft(); updateTrack();
+  }
+  function dirty() {
+    clearApprovalIfDirty();
+    refresh();
+  }
+  function renderClip() {
+    baseline(current);
+    var c = state.clips[current], info = byId[current];
+    el("clip-title").textContent = info.title + " — " + current;
+    var mediaInfo = "Duration " + (c.durationMs / 1000).toFixed(1) + " s · script digest " + String(c.scriptSha256 || "").slice(0, 12) + "… · model " + c.model;
+    if (typeof info.presenterSeconds === "number") {
+      mediaInfo += " · recorded edit duration " + (c.durationMs / 1000) + " s" + (info.presenterSeconds * 1000 === c.durationMs ? "" : " · graphic transition at " + info.presenterSeconds + " s");
+    }
+    el("clip-sub").textContent = mediaInfo;
+    el("transcript").textContent = info.transcript.replace(/\n$/, "");
+    el("review-ref").value = c.reviewRef || "";
+    el("note").value = c.note || c.findings || "";
+    el("decided").textContent = c.decidedAt ? "Last decision: " + c.decidedAt : "No decision recorded for this clip yet.";
+    video.pause();
+    video.src = current + ".mp4";
+    video.poster = current + ".jpg";
+    video.load();
+    overlay.style.display = "none";
+    renderChecks(); renderCues();
+    el("clip-state").className = badgeClass(c.state);
+    el("clip-state").textContent = c.state;
+    refresh();
+  }
+  function saveDraft() {
+    try { localStorage.setItem(STORAGE, JSON.stringify(buildRecord())); } catch (e) { /* local draft is best-effort */ }
+  }
+  function buildRecord() {
+    var out = copy(state);
+    out.preReleaseSha256 = DATA.preReleaseSha256;
+    out.reviewerRef = String(out.reviewerRef || "").trim();
+    out.authorizationRef = String(out.authorizationRef || "").trim();
+    var all = 0, changes = 0, rejected = 0;
+    DATA.clips.forEach(function (item) {
+      var c = out.clips[item.id];
+      c.state = c.state || "pending";
+      c.authorizationRef = out.authorizationRef;
+      c.cues = (c.cues || []).map(function (cue) {
+        return { startMs: Number(cue.startMs), endMs: Number(cue.endMs), text: String(cue.text || "") };
+      });
+      if (c.state === "approved") all += 1;
+      if (c.state === "changes-requested") changes += 1;
+      if (c.state === "rejected") rejected += 1;
+    });
+    out.state = all === DATA.clips.length ? "approved" : (changes || rejected ? "changes-requested" : "pending");
+    return out;
+  }
+  function loadRecord(record, source) {
+    if (!record || typeof record !== "object" || !record.clips) throw new Error("Not a review record.");
+    if (record.preReleaseSha256 !== DATA.preReleaseSha256) throw new Error("That review record belongs to a different pre-release. It was not loaded.");
+    var keys = Object.keys(record.clips);
+    if (keys.length !== DATA.clips.length || !DATA.clips.every(function (c) { return record.clips[c.id]; })) throw new Error("The review record does not cover exactly the thirteen clips.");
+    var beforeState = state;
+    state = copy(record);
+    state.preReleaseSha256 = DATA.preReleaseSha256;
+    if (typeof state.reviewerRef !== "string") state.reviewerRef = "";
+    if (typeof state.authorizationRef !== "string") state.authorizationRef = "";
+    var invalid = [];
+    DATA.clips.forEach(function (c) {
+      var clip = state.clips[c.id];
+      if (!clip || typeof clip !== "object") { invalid.push(c.id + ": clip is not an object"); return; }
+      if (clip.state === "changes-required" || clip.state === "changes_requested") clip.state = "changes-requested";
+      if (clip.state === undefined || clip.state === null || clip.state === "") clip.state = "pending";
+      baseline(c.id);
+      if (["pending", "approved", "changes-requested", "rejected"].indexOf(clip.state) === -1) invalid.push(c.id + ": unknown state");
+      if (clip.state === "approved") {
+        if (!clip.decidedAt) invalid.push(c.id + ": no decision date");
+        var problems = approvalProblems(c.id);
+        if (problems.length) invalid.push(c.id + ": " + problems.join(" "));
+      }
+    });
+    if (invalid.length) { state = beforeState; throw new Error("The review record is not valid: " + invalid.join("; ")); }
+    namedReviewer = state.reviewerRef;
+    el("reviewer").value = state.reviewerRef;
+    el("authref").value = state.authorizationRef;
+    message("Loaded " + source + ". Review the counts below before continuing.", "good");
+    renderClip();
+  }
+  function download() {
+    var record = buildRecord();
+    if (record.reviewerRef && placeholder(record.reviewerRef)) {
+      message("Reviewer reference cannot be a placeholder (TBD/pending/todo/none). Enter the independent reviewer or review-evidence identifier.", "error");
       return;
     }
-    if (state === "changes-required" && !clip.findings?.trim()) {
-      byId("decision").textContent = "Describe the required changes in Findings.";
-      return;
-    }
-    clip.state = state;
-    clip.decidedAt = state === "pending" ? null : new Date().toISOString();
-    discardDownload();
-    updateStatus();
+    var text = JSON.stringify(record, null, 2) + "\n";
+    var name = "reviewed-" + String(record.version || "guide") + ".json";
+    if (window.showSaveFilePicker) {
+      window.showSaveFilePicker({ suggestedName: name, types: [{ description: "Review JSON", accept: { "application/json": [".json"] } }] })
+        .then(function (handle) { return handle.createWritable().then(function (w) { return w.write(text).then(function () { return w.close(); }); }); })
+        .then(function () { message("Review record saved. Keep it in the private portable directory and pass its path as $REVIEWED.", "good"); })
+        .catch(function (err) { if (err && err.name !== "AbortError") fallbackDownload(text, name); });
+    } else { fallbackDownload(text, name); }
+  }
+  function fallbackDownload(text, name) {
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 10000);
+    message("Downloaded " + name + ". Move it to the private portable directory and pass its path as $REVIEWED.", "good");
   }
 
-  function exportRecord() {
-    const result = JSON.parse(JSON.stringify(review));
-    result.preReleaseSha256 = data.preReleaseSha256;
-    result.reviewerRef = reviewer.value.trim() || null;
-    result.authorizationRef = authority.value.trim() || null;
-    for (const clip of Object.values(result.clips)) clip.authorizationRef = result.authorizationRef;
-    result.state = result.authorizationRef && records().every(({ state }) => state === "approved") ? "approved" : "pending";
-    return result;
-  }
-
-  async function save() {
-    const text = JSON.stringify(exportRecord(), null, 2) + "\n";
-    const filename = "skill-87-reviewed-guides.json";
-    discardDownload();
-    if (typeof window.showSaveFilePicker === "function") {
-      try {
-        const file = await window.showSaveFilePicker({ suggestedName: filename,
-          types: [{ description: "Review JSON", accept: { "application/json": [".json"] } }] });
-        const writable = await file.createWritable();
-        await writable.write(text);
-        await writable.close();
-        status.textContent = "Review record saved.";
-        return;
-      } catch (error) {
-        if (error.name === "AbortError") return;
+  el("reviewer").addEventListener("input", function () { state.reviewerRef = el("reviewer").value; saveDraft(); });
+  el("reviewer").addEventListener("change", function () {
+    if (el("reviewer").value !== namedReviewer) {
+      var changed = DATA.clips.some(function (c) { return (state.clips[c.id].state || "pending") !== "pending"; });
+      namedReviewer = el("reviewer").value;
+      if (changed) {
+        DATA.clips.forEach(function (c) { state.clips[c.id].state = "pending"; state.clips[c.id].decidedAt = ""; });
+        message("Reviewer reference changed — prior clip decisions were reset to pending.", "error");
+        renderClip();
+      } else {
+        refresh();
       }
     }
-    downloadUrl = URL.createObjectURL(new Blob([text], { type: "application/json" }));
-    const link = byId("download");
-    link.href = downloadUrl;
-    link.hidden = false;
-    status.textContent = "Set your browser to ask where to save downloads, then choose the private portable guide folder.";
-  }
+  });
+  el("authref").addEventListener("input", function () { state.authorizationRef = el("authref").value; saveDraft(); });
+  el("review-ref").addEventListener("input", function () {
+    state.clips[current].reviewRef = el("review-ref").value; clearApprovalIfDirty(); refresh();
+  });
+  el("note").addEventListener("input", function () { state.clips[current].note = el("note").value; state.clips[current].findings = el("note").value; saveDraft(); });
+  el("approve").addEventListener("click", function () {
+    var problems = approvalProblems(current);
+    if (problems.length) { message("Cannot approve: " + problems.join(" "), "error"); return; }
+    setState(current, "approved");
+    state.clips[current].reviewRef = el("review-ref").value;
+    message("Approved " + current + ". Decision recorded at " + state.clips[current].decidedAt + ".", "good");
+    renderClip();
+  });
+  el("changes").addEventListener("click", function () {
+    var c = state.clips[current];
+    var note = el("note").value.trim();
+    if (!note && !el("review-ref").value.trim()) { message("A change request needs a reviewer note or evidence reference.", "error"); return; }
+    setState(current, "changes-requested");
+    state.clips[current].note = note;
+    state.clips[current].findings = note;
+    state.clips[current].reviewRef = el("review-ref").value;
+    message("Change request recorded for " + current + ". Approval is withheld.", "good");
+    renderClip();
+  });
+  el("reject").addEventListener("click", function () {
+    if (!el("note").value.trim() && !el("review-ref").value.trim()) { message("A rejection needs a reviewer note or evidence reference.", "error"); return; }
+    state.clips[current].note = el("note").value;
+    state.clips[current].findings = el("note").value;
+    state.clips[current].reviewRef = el("review-ref").value;
+    setState(current, "rejected");
+    message("Rejection recorded for " + current + ". Approval is withheld.", "good");
+    renderClip();
+  });
+  el("reset-clip").addEventListener("click", function () {
+    var c = state.clips[current];
+    c.state = "pending"; c.decidedAt = "";
+    CHECK_DEFS.forEach(function (pair) { c.checks[pair[0]] = false; });
+    message("Clip reset to pending. Previous checks were cleared.", "good");
+    renderClip();
+  });
+  el("add-cue").addEventListener("click", function () {
+    var cues = state.clips[current].cues;
+    var last = cues.length ? Number(cues[cues.length - 1].endMs) : 0;
+    cues.push({ startMs: last, endMs: Math.min(state.clips[current].durationMs, last + 3000), text: "" });
+    dirty(); renderCues();
+  });
+  el("seek-first").addEventListener("click", function () {
+    var cues = state.clips[current].cues; if (cues.length) { video.currentTime = Number(cues[0].startMs) / 1000; }
+  });
+  el("download").addEventListener("click", download);
+  el("load").addEventListener("change", function () {
+    var file = el("load").files && el("load").files[0]; if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () { try { loadRecord(JSON.parse(String(reader.result)), file.name); } catch (err) { message(String(err.message || err), "error"); } };
+    reader.onerror = function () { message("Could not read that file.", "error"); };
+    reader.readAsText(file);
+    el("load").value = "";
+  });
+  el("restore").addEventListener("click", function () {
+    try { var raw = localStorage.getItem(STORAGE); if (!raw) throw new Error("No browser draft for this pre-release."); loadRecord(JSON.parse(raw), "the browser draft"); }
+    catch (err) { message(String(err.message || err), "error"); }
+  });
+  el("reset-all").addEventListener("click", function () {
+    if (!window.confirm("Discard every decision on this page and reset to the staged pending draft?")) return;
+    state = copy(original); state.preReleaseSha256 = DATA.preReleaseSha256;
+    state.reviewerRef = ""; state.authorizationRef = ""; namedReviewer = "";
+    el("reviewer").value = ""; el("authref").value = "";
+    DATA.clips.forEach(function (c) { baseline(c.id); });
+    message("Reset to the staged pending draft.", "good"); renderClip();
+  });
+  video.addEventListener("timeupdate", function () {
+    if (track) { overlay.style.display = "none"; return; }
+    var ms = video.currentTime * 1000, found = null;
+    (state.clips[current].cues || []).forEach(function (cue) { if (ms >= Number(cue.startMs) && ms < Number(cue.endMs)) found = cue; });
+    if (found) { overlay.textContent = String(found.text); overlay.style.display = "block"; } else { overlay.style.display = "none"; }
+  });
+  video.addEventListener("error", function () { message("This browser could not load the staged clip file. Check that review.html sits beside the staged MP4, poster and VTT files.", "error"); });
 
-  async function resume(file) {
-    if (!file) return;
-    try {
-      const saved = JSON.parse(await file.text());
-      if (saved.preReleaseSha256 !== data.preReleaseSha256 || typeof saved.clips !== "object") throw new Error();
-      const restored = JSON.parse(JSON.stringify(original));
-      for (const [id, before] of Object.entries(restored.clips)) {
-        const after = saved.clips[id];
-        if (!Object.hasOwn(states, after.state) || before.cues.length !== after.cues.length) throw new Error();
-        before.reviewRef = typeof after.reviewRef === "string" ? after.reviewRef.trim() : null;
-        before.findings = typeof after.findings === "string" ? after.findings : "";
-        before.cues.forEach((cue, i) => {
-          for (const key of ["startMs", "endMs"]) cue[key] = Number.isInteger(after.cues[i][key]) ? after.cues[i][key] : null;
-        });
-        for (const key of Object.keys(before.checks)) before.checks[key] = after.checks[key] === true;
-        before.state = after.state;
-        before.decidedAt = typeof after.decidedAt === "string" ? after.decidedAt : null;
-        if (before.state === "approved" && (!saved.reviewerRef?.trim() || !before.reviewRef || !before.decidedAt ||
-            !Object.values(before.checks).every(Boolean) || !validCues(before.cues, before.durationMs))) throw new Error();
-      }
-      reviewer.value = saved.reviewerRef || "";
-      authority.value = saved.authorizationRef || "";
-      review = restored;
-      discardDownload();
-      show(index);
-      status.textContent = "Saved review loaded.";
-    } catch {
-      status.textContent = "Choose a review record saved from this pre-release.";
-    }
+  el("meta").textContent = "version " + DATA.review.version + " · presenter " + DATA.review.presenterRevision + " · pre-release sha256 " + DATA.preReleaseSha256.slice(0, 16) + "… · " + DATA.clips.length + " clips";
+  el("reviewer").value = state.reviewerRef || "";
+  el("authref").value = state.authorizationRef || "";
+  DATA.clips.forEach(function (c) { baseline(c.id); });
+  renderClip();
+  var saved = null;
+  try { saved = localStorage.getItem(STORAGE); } catch (e) { saved = null; }
+  if (saved && saved !== JSON.stringify(buildRecord())) {
+    var stillPending = counts().approved === 0 && counts()["changes-requested"] === 0 && counts().rejected === 0;
+    if (!stillPending) message("A browser draft differs from the staged pending review. Use “Restore browser draft” to resume it.", "good");
   }
-
-  data.clips.forEach(({ id }) => select.add(new Option(id, id)));
-  select.addEventListener("change", () => show(select.selectedIndex));
-  byId("previous").addEventListener("click", () => show(index - 1));
-  byId("next").addEventListener("click", () => show(index + 1));
-  checks.forEach((box) => box.addEventListener("change", () => { current().checks[box.dataset.check] = box.checked; edited(); }));
-  byId("reference").addEventListener("input", (event) => { current().reviewRef = event.target.value.trim() || null; edited(); });
-  byId("notes").addEventListener("input", (event) => { current().findings = event.target.value; edited(); });
-  reviewer.addEventListener("change", () => { records().forEach(clearDecision); discardDownload(); updateStatus(); });
-  authority.addEventListener("input", discardDownload);
-  byId("approve").addEventListener("click", () => decide("approved"));
-  byId("changes").addEventListener("click", () => decide("changes-required"));
-  byId("pending").addEventListener("click", () => decide("pending"));
-  byId("save").addEventListener("click", save);
-  byId("resume").addEventListener("change", (event) => resume(event.target.files[0]));
-  show(0);
+})();
 </script>
 </body>
 </html>
