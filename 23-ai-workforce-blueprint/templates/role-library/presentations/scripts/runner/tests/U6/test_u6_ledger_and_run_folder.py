@@ -379,6 +379,7 @@ def test_done_means_the_file_is_there(folder, tmp_path):
         folder.update(state="done")
     folder.resume([])
     assert folder.ledger.units[PIC]["state"] == "ready"  # made again
+    assert folder.ledger.units[PIC]["file"] is None
     for event in ("finished", "blocked"):
         with pytest.raises(ValueError):
             folder.ledger.send(event, DECK, PIC)

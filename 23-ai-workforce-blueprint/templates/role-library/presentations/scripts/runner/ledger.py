@@ -202,6 +202,8 @@ class Ledger:
         rec = self._record(line.get("lane"), unit)
         rec.update({key: line[key] for key in ("t", "event", "rung", "file") if key in line})
         rec["state"] = STATE_AFTER.get(event, rec["state"])
+        if rec["state"] != "done":
+            rec["file"] = None
         if event in _NEW_TASK:
             rec["task_ids"] = rec["task_ids"] + [line.get("task_id")]
         elif event in _TRY_OVER:
