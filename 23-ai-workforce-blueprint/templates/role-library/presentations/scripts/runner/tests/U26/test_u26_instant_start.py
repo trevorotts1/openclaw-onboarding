@@ -1051,6 +1051,13 @@ def test_end_to_end_new_starts_a_real_watch_that_starts_the_unit_within_10s(worl
         assert len([r for r in rows if r["run_dir"].endswith("/" + sid)]) == 1
         log_text = (w.runs / "intake-watch.log").read_text(encoding="utf-8")
         assert "poll_failed" not in log_text and "Traceback" not in log_text, log_text
+        # Removing the runs folder must happen at a quiescent point: the tick
+        # that just ingested still writes its checkpoint tail into the folder,
+        # and removing it mid-tail lets those writes resurrect the folder, so
+        # the watch never sees it gone (the slow-runner failure). Once the
+        # worker index is acked, no tick writes into the folder again.
+        wait_for(lambda: not w.worker.intakes, 60.0, "the watch's ack flush")
+        assert procs[0].poll() is None
     finally:
         # Removing the runs folder ends the watch on its next tick.
         shutil.rmtree(w.runs, ignore_errors=True)
