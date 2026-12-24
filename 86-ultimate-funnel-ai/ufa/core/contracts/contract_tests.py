@@ -383,6 +383,21 @@ class EmitterContract(StoreBase):
         store.deliver("client-a")
         self.assertEqual([full], self.host.sent)
 
+    def test_the_running_commands_origin_goes_on_a_step_or_card_that_names_none_ahead_of_the_campaigns(self):
+        store = self.store(stage_reporter=stand_ins.StageReporterStandIn())
+        store.put("campaign", example("campaign", origin={"door": "chat", "ref": "turn-1"}))
+        app = {"door": "app", "ref": "tab-1"}
+        store.origin = app
+        given = [example(kind) for kind in self.KINDS]
+        for event in given:
+            self.assertNotIn("origin", event)
+        self.assertEqual([app, app, None], [store.emit(event).get("origin") for event in given])
+        own = {"door": "claude-nine", "ref": "terminal-1"}
+        self.assertEqual(own, store.emit(example("step_event", event_id="event-own", origin=own))["origin"])
+        store.origin = None
+        self.assertEqual(app, store.emit(given[0])["origin"], "told again later, it is the same event")
+        self.assertEqual("chat", store.emit(example("step_event", event_id="event-later"))["origin"]["door"])
+
     def test_a_view_that_is_down_or_absent_loses_nothing(self):
         for view, answer in (("down", "unreachable"), ("absent", "absent")):
             store = self.ready(view=view)

@@ -126,6 +126,16 @@ class TestInstructions(unittest.TestCase):
         self.assertIn("phase one's own commands first", self.examples)
         self.assertIn("origin=studio:chat_demo_1", self.examples)
 
+    def test_nothing_outside_section_7_differs_from_the_text_without_f92(self):
+        # The saved text is the build's own file at 2d3f6c620 with section 7 cut out; only the piece that owns another
+        # section changes it, together with that section.
+        start = self.instr.index("## 7. Messages from the app, and the cloud door\n")
+        end = self.instr.index("\n## ", start) + 1
+        saved = (fx.SAVED / "instructions_outside_section_7.txt").read_text(encoding="utf-8")
+        self.maxDiff = None
+        self.assertEqual(saved, self.instr[:start] + self.instr[end:])
+        self.assertIn("`--origin <origin tag>` to the end of the command in section 8", norm(self.instr[start:end]))
+
     def test_no_version_stamp_was_edited(self):
         version_file = (fx.ENGINE / "skill-version.txt").read_text(encoding="utf-8")
         self.assertTrue(version_file.endswith("\n"))
