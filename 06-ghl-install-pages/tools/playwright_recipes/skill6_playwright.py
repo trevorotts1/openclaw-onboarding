@@ -644,6 +644,17 @@ def fill(locator, value):
     locator.fill(str(value))
 
 
+def replace_code(locator, value):
+    """The native code editor (CodeMirror 5) puts a fill beside the code it holds, so that code is selected first.
+    Only an editor that then holds the new code and nothing else may be saved."""
+    locator.wait_for(state="visible", timeout=45000)
+    locator.press("ControlOrMeta+a")
+    fill(locator, value)
+    lines = lambda text: str(text).replace("\r\n", "\n").replace("\r", "\n")
+    wait_until(lambda: lines(locator.evaluate("e => e.closest('.CodeMirror')?.CodeMirror?.getValue() ?? null")) == lines(value),
+               "The code editor does not hold exactly the new code; nothing was saved")
+
+
 def wait_until(fn, message, timeout=45):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -1238,7 +1249,7 @@ def install_html(page, step):
         section_id = target_info['section_id']
     click(frame.get_by_role("button", name="Open Code Editor", exact=True))
     modal = frame.get_by_role("dialog", name="UI Modal", exact=True)
-    fill(modal.get_by_role("textbox"), step["html"])
+    replace_code(modal.get_by_role("textbox"), step["html"])
     click(modal.get_by_role("button", name="Save", exact=True))
     modal.wait_for(state="hidden")
     close = frame.get_by_role("button", name="Close", exact=True)

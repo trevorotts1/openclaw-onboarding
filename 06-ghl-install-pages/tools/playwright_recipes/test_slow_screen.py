@@ -215,11 +215,32 @@ class InstallPage:
         self.context = Context(marker)
 
 
+class CodeEditor:
+    """CodeMirror 5 as it is: a fill replaces only what is selected, and lands beside the rest."""
+    def __init__(self, frame):
+        self.frame, self.selected = frame, False
+
+    def wait_for(self, **kwargs):
+        return None
+
+    def press(self, key):
+        self.selected = key == 'ControlOrMeta+a'
+
+    def fill(self, value):
+        self.frame.code = value if self.selected else value + self.frame.code
+        self.selected = False
+
+    def evaluate(self, script):
+        return self.frame.code + self.frame.code_left
+
+
 class Modal:
     def __init__(self, clock, frame):
         self.clock, self.frame = clock, frame
 
     def get_by_role(self, role, name=None, **kwargs):
+        if role == 'textbox':
+            return CodeEditor(self.frame)
         return Locator(self.clock, lambda: True, f'modal {role} {name}', frame=self.frame, key=f'modal {role} {name}')
 
     def wait_for(self, **kwargs):
@@ -232,6 +253,7 @@ class InstallFrame:
         self.section_count_after, self.code_blocks = section_count_after, list(code_blocks)
         self.clicks, self.fills, self.reads = [], {}, []
         self.read_before_ready = 0
+        self.code, self.code_left = '', ''
 
     def blank_ready(self):
         return self.blank_at is not None and self.clock.t >= self.blank_at
@@ -275,7 +297,8 @@ class InstallWaitTests(unittest.TestCase):
         stack.enter_context(clocked(clock))
         stack.enter_context(patch.object(runner, 'builder', return_value=frame))
         stack.enter_context(patch.object(runner, 'click', side_effect=lambda loc: seen['click'].append(clock.t)))
-        stack.enter_context(patch.object(runner, 'fill', side_effect=lambda loc, value: seen['fill'].append((clock.t, value))))
+        stack.enter_context(patch.object(runner, 'fill', side_effect=lambda loc, value: (
+            seen['fill'].append((clock.t, value)), loc.fill(value) if isinstance(loc, CodeEditor) else None)))
         stack.enter_context(patch.object(runner, 'full_width', side_effect=lambda *a, **k: seen['full_width'].append(clock.t)))
         stack.enter_context(patch.object(runner, 'add_tile', side_effect=lambda *a, **k: seen['add_tile'].append(clock.t)))
         stack.enter_context(patch.object(runner, 'save_page', side_effect=lambda *a, **k: seen['save'].append(clock.t)))
@@ -333,6 +356,22 @@ class InstallWaitTests(unittest.TestCase):
                 self.assertEqual(changed, selected[-1], 'the block that is changed is the one selected last')
                 self.assertEqual((changed, 'section-1'), (result['element_id'], result['section_id']))
                 self.assertEqual([html_step()['html']], [value for _, value in seen['fill']])
+
+    def test_a_changed_block_holds_the_new_code_once_and_an_editor_with_more_is_never_saved(self):
+        for left in ('', '<p>old</p>'):
+            with self.subTest(left=left):
+                clock = Clock()
+                frame = InstallFrame(clock, blank_at=0.0)
+                frame.code, frame.code_left = '<p>old</p>', left
+                stack, seen = self.seen_harness(clock, frame)
+                with stack:
+                    if left:
+                        with self.assertRaisesRegex(runner.Stop, 'nothing was saved'):
+                            runner.install_html(InstallPage(), html_step())
+                        self.assertEqual([], seen['save'])
+                    else:
+                        runner.install_html(InstallPage(), html_step())
+                        self.assertEqual((html_step()['html'], 1), (frame.code, len(seen['save'])))
 
     def test_old_page_with_several_sections_and_no_named_target_still_stops(self):
         clock = Clock()
