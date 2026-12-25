@@ -25,9 +25,10 @@
 #                                       proof (Trevor, 2026-12-25): the live tree
 #                                       is compared with the release, and a file
 #                                       that is an old shipped one, unedited
-#                                       (scripts/s75-shipped-files.txt), is left
-#                                       out, so it goes. A file of unknown origin
-#                                       is kept. Exit 3 when
+#                                       (scripts/s75-shipped-files.py says how
+#                                       that is known), is left out, so it goes.
+#                                       A file of unknown origin, or an empty
+#                                       folder, is kept. Exit 3 when
 #                                       it cannot prove the set: unreadable
 #                                       path, link escape, or a manifest record
 #                                       that is there but unreadable / not a list. A
@@ -87,7 +88,7 @@ if [ "${1:-}" = "preserve-plan" ]; then
   # decisions belong to the callers, which hold on a non-zero exit.
   command -v python3 >/dev/null 2>&1 || { echo "  [x11-gate] HOLD: python3 not on PATH, the preserve inventory cannot run" >&2; exit 3; }
   python3 -I - "$RECORDS/reviewed-manifest.json" "${2:-}" "${3:-}" "$HERE/../../../scripts/s75-shipped-files.txt" <<'PYEOF'
-import hashlib, json, os, stat, sys
+import hashlib, json, os, re, stat, sys
 
 rec, live, rel, shipped_list = sys.argv[1:5]
 if not (os.path.isdir(live) and os.path.isdir(rel)):
@@ -139,17 +140,20 @@ except Exception:
 
 
 # Without a reviewed manifest: what this skill ever shipped, by path and bytes.
-# No list (this script run outside the release) = nothing is known = all is kept.
+# The release brings the list up to 2026-12-25; install.sh and update-skills.sh
+# note every later release beside the skill. Neither = nothing known = all kept.
 known = set()
-if not reviewed and os.path.isfile(shipped_list):
-    known = set(open(shipped_list).read().split())
+folder, name = os.path.split(os.path.abspath(live))
+for listed in (shipped_list, os.path.join(folder, ".%s.x11-shipped" % name)):
+    if not reviewed and os.path.isfile(listed):
+        known.update(open(listed).read().split())
 
 
 def not_the_clients(relpath, digest):
-    """True for an unedited file of an older release and for the updater's own marks."""
+    """True for an unedited file of an older release, the updater's own marks and Python's bytecode."""
     if reviewed:
         return False
-    if relpath.startswith(".wired-") or relpath == ".needs-client-input":
+    if re.search(r"\A\.wired-v[0-9.]+\Z|\A\.needs-client-input\Z|(\A|/)__pycache__/[^/]+\.pyc\Z", relpath):
         return True
     key = os.fsencode(relpath) + b"\n" + digest.encode()
     return hashlib.sha256(key).hexdigest()[:32] in known
@@ -172,8 +176,8 @@ def unreadable(exc):
 for base, dirs, files in os.walk(live, topdown=True, onerror=unreadable, followlinks=False):
     # .venv-skill75 is the skill's own Python environment (preflight.py builds
     # it); its links lead outside by nature. The caller moves it across whole.
-    dirs[:] = sorted(d for d in dirs if d != "__pycache__" and
-                     (reviewed or os.path.join(base, d) != os.path.join(live, ".venv-skill75")))
+    dirs[:] = sorted(d for d in dirs if (d != "__pycache__" if reviewed else
+                                         os.path.join(base, d) != os.path.join(live, ".venv-skill75")))
     for name in dirs + sorted(files):
         full = os.path.join(base, name)
         relpath = os.path.relpath(full, live)
@@ -188,6 +192,8 @@ for base, dirs, files in os.walk(live, topdown=True, onerror=unreadable, followl
         if os.path.isdir(full):
             if relpath in manifest and not os.path.exists(shipped):
                 emit(relpath, "-", "dir", "manifest")
+            elif not reviewed and not os.path.lexists(shipped) and not os.listdir(full):
+                emit(relpath, "-", "dir", "client-add")  # an empty folder: git never ships one
             continue
         if not os.path.isfile(full):
             die("not a plain file: %s" % relpath)

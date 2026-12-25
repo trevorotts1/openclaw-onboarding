@@ -206,8 +206,11 @@ directory.
 What that means on a real box:
 
 - Default (warn-and-preserve): exit 10. The gate logs `REFUSED MISSING_TARGET`
-  plus the fact above, keeps the manifest-targeted files, never deletes, and the
-  roll continues.
+  plus the fact above and the roll continues. An older installed Skill 75 is
+  replaced by the release. Every file the client added stays; of a shipped file
+  the client changed, the release's copy is used and the client's stays beside it
+  as `<name>.x11-kept`; the old folder stays as `.75-drama-song-ad-factory.x11-old-<time>`.
+  Only when that inventory cannot be taken is the old folder left as it is.
 - Refuse mode (`backup-authorization.json` present, or `S75_X11_GATE_MODE=refuse`):
   exit 20. Skill 75 is left untouched.
 

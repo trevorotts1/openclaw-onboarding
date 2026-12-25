@@ -11685,7 +11685,10 @@ PYEOF
     # 75, and its whole old folder, client files included, under the .x11-old-
     # name. Put that back first, so this roll updates it instead of installing fresh.
     if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ]; then
-      rm -rf "$(dirname "$SKILLS_DIR")"/oc-x11-stage.??????  # a cut-off run's staged copy; the update lock is ours
+      for _x11_left in "$(dirname "$SKILLS_DIR")"/oc-x11-stage.??????; do
+        # A cut-off run's staged copy, known by the mark inside: the name alone does not prove it is ours.
+        if [ ! -L "$_x11_left" ] && [ -f "$_x11_left/.made-by-update-skills" ]; then rm -rf "$_x11_left"; fi
+      done
       if [ ! -e "$SKILLS_DIR/$SKILL_NAME" ]; then
         _x11_old="$(find "$SKILLS_DIR" -mindepth 1 -maxdepth 1 -name ".$SKILL_NAME.x11-old-[0-9]*" 2>/dev/null | LC_ALL=C sort | tail -1)"
         if [ -n "$_x11_old" ] && mv "$_x11_old" "$SKILLS_DIR/$SKILL_NAME"; then
@@ -11838,6 +11841,7 @@ X11PLANEOF
           _x11_tab="$(printf '\t')"
           while IFS="$_x11_tab" read -r _x11_rel _x11_sha _x11_mode _x11_why; do
             [ -n "$_x11_rel" ] || continue
+            if [ "$_x11_mode" = "dir" ]; then mkdir -p "$_x11_keep/$_x11_rel" || { _x11_skip=1; break; }; continue; fi
             [ -f "$_x11_live/$_x11_rel" ] || [ -L "$_x11_live/$_x11_rel" ] || continue
             mkdir -p "$_x11_keep/$(dirname "$_x11_rel")" 2>/dev/null || true
             # -R/-P: copy the LINK, never what it points at, or a stash follows
@@ -11864,13 +11868,14 @@ X11EOF
     _x11_stage=""
     if [ "$_x11_skip" = "0" ] && [ "$_x11_populated" = "1" ] && [ -n "$_x11_keep" ]; then
       _x11_stage="$(mktemp -d "$(dirname "$SKILLS_DIR")/oc-x11-stage.XXXXXX" 2>/dev/null || true)"
-      if [ -z "$_x11_stage" ]; then
+      if [ -z "$_x11_stage" ] || ! touch "$_x11_stage/.made-by-update-skills" 2>/dev/null; then
         echo "  ✗ [x11-gate] could not stage beside $SKILLS_DIR (no space or no write permission) - skill 75 left untouched this roll"
-        _x11_skip=1
+        [ -z "$_x11_stage" ] || rm -rf "$_x11_stage"
+        _x11_stage=""; _x11_skip=1
       elif ! cp -R "${SKILL_DIR%/}" "$_x11_stage/" 2>/dev/null; then
         echo "  ✗ [x11-gate] staging copy failed - skill 75 left untouched this roll"
         rm -rf "$_x11_stage"; _x11_stage=""; _x11_skip=1
-      elif ! ( cd "$_x11_keep" && find . \( -type f -o -type l \) -print0 ) \
+      elif ! ( cd "$_x11_keep" && find . -mindepth 1 \( -type f -o -type l -o -type d -empty \) -print0 ) \
              | ( cd "$_x11_stage/$SKILL_NAME" && while IFS= read -r -d '' _x11_rel; do
                    _x11_rel="${_x11_rel#./}"
                    if [ -e "$_x11_rel" ] || [ -L "$_x11_rel" ]; then
@@ -11899,6 +11904,11 @@ X11EOF
     fi
     [ "$_x11_skip" = "0" ] || [ -z "$_x11_keep" ] || rm -rf "$_x11_keep"  # held: the live folder is whole, drop the copy
     if [ "$_x11_skip" = "0" ]; then
+    if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ]; then
+      # The next update then knows these files as shipped, not the client's (install.sh does the same).
+      python3 -I "${SKILL_DIR%/}/../scripts/s75-shipped-files.py" --note "$SKILL_DIR" "$SKILLS_DIR/.$SKILL_NAME.x11-shipped" \
+        || echo "  ⚠ [x11-gate] could not note what this release ships; the next update may keep a few old files as the client's"
+    fi
     # The staged tree already carries the box state (it is in the inventory). A
     # save here would let the exit trap rebuild a stub folder after a cut-off swap.
     [ -n "$_x11_stage" ] || oc_skill_box_state_save "$SKILL_NAME" "$SKILLS_DIR/$SKILL_NAME" || true

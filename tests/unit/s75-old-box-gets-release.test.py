@@ -56,7 +56,8 @@ def make_release():
     """The files of this checkout, as the box downloads them."""
     out = WORK / "release"
     names = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "--", NAME, "shared-utils",
-                            "scripts/s75-shipped-files.txt", "scripts/skill-content-hash.sh"],
+                            "scripts/s75-shipped-files.txt", "scripts/s75-shipped-files.py",
+                            "scripts/skill-content-hash.sh"],
                            check=True, stdout=subprocess.PIPE).stdout.decode().split("\0")
     for name in filter(None, names):
         if (REPO / name).is_file():
@@ -84,11 +85,11 @@ def new_box():
     return Path(tempfile.mkdtemp(prefix="box-", dir=str(WORK)))
 
 
-def update(box, inject="", **env):
+def update(box, inject="", release=RELEASE, **env):
     for d in ("home", "tmp"):
         (box / d).mkdir(exist_ok=True)
     keep = {k: v for k, v in os.environ.items() if not k.startswith(("S75_", "OC_", "OPENCLAW_"))}
-    keep.update(HOME=str(box / "home"), TMPDIR=str(box / "tmp"), RELEASE=str(RELEASE),
+    keep.update(HOME=str(box / "home"), TMPDIR=str(box / "tmp"), RELEASE=str(release),
                 SKILLS_DIR=str(box / "skills"), LOG_FILE=str(box / "log"), **env)
     p = subprocess.run(["bash", "-c", HARNESS.replace("@INJECT@", inject)], env=keep, text=True,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -130,6 +131,8 @@ ADDED = {
     "scripts/core/state_store.py.part": b"half",
     "assets/face_landmarker.task": b"the face model",
     "back\\slash.txt": b"odd name",
+    "scripts/core/__pycache__/notes.txt": b"beside Python's own files\n",
+    ".wired-notes.txt": b"named almost like the updater's mark\n",
 }
 
 
@@ -151,7 +154,9 @@ def client_changes(live, release_files):
         (live / rel).write_bytes(body)
     (live / "client/settings.json").chmod(0o600)
     os.symlink("client/logo.png", str(live / "logo-link"))
+    (live / "inbox/new orders").mkdir(parents=True)        # an empty folder
     (live / ".wired-v0.0.1").write_bytes(b"")
+    (live / "scripts/core/__pycache__/gone.cpython-311.pyc").write_bytes(b"old bytecode")
     return added, edited
 
 
@@ -165,6 +170,7 @@ def check_replaced(box, live, added, edited, before):
         assert now.get(rel + ".x11-kept") == body, "a client edit is lost: " + rel
     assert now.get("logo-link") == ("link", "client/logo.png")
     assert (live / "client/settings.json").stat().st_mode & 0o777 == 0o600
+    assert (live / "inbox/new orders").is_dir(), "a client's empty folder is lost"
     mine = set(added) | {r + ".x11-kept" for r in edited} | {"logo-link"}
     extra = set(now) - set(release_files) - mine
     assert not extra, "old shipped files stayed behind: %s" % sorted(extra)[:8]
@@ -186,8 +192,6 @@ def pace_works(box):
 def replaced(ref):
     box = new_box()
     live = old_skill(ref, box)
-    already = {} if not ref.startswith("/") else {
-        r: b for r, b in tree(live).items() if r == "SKILL.md" and b != tree(RELEASE / NAME).get(r)}
     added, edited = client_changes(live, tree(RELEASE / NAME))
     before = tree(live)
     was = (live / "skill-version.txt").read_text().strip()
@@ -201,8 +205,8 @@ def replaced(ref):
     rc, out = update(box)
     assert rc == 0 and tree(live) == again, out[-1500:]
     assert digest(box / "skills") == digest(RELEASE)
-    print("    from %s to %s, %d client files%s" % (
-        was, (live / "skill-version.txt").read_text().strip(), len(added) + len(edited), " + 1" if already else ""))
+    print("    from %s to %s, %d client files" % (
+        was, (live / "skill-version.txt").read_text().strip(), len(added) + len(edited)))
 
 
 def test_the_version_before_november_24():
@@ -228,6 +232,66 @@ def dec_box():
         (live / rel).parent.mkdir(parents=True, exist_ok=True)
         (live / rel).write_bytes(body)
     return box, live
+
+
+def newer_release():
+    """This release with one more version: a file changed, a file dropped."""
+    out = Path(tempfile.mkdtemp(prefix="newer-", dir=str(WORK))) / "release"
+    shutil.copytree(str(RELEASE), str(out), symlinks=True)
+    (out / NAME / "skill-version.txt").write_text("v99.0.0\n")
+    (out / NAME / "SKILL.md").write_bytes((out / NAME / "SKILL.md").read_bytes() + b"\nnewer\n")
+    (out / NAME / "QC.md").unlink()
+    return out
+
+
+def fresh_install(box):
+    """The copy step of install.sh, for Skill 75."""
+    text = (REPO / "install.sh").read_text(encoding="utf-8")
+    a = text.index('    mkdir -p "$SKILLS_DIR/$SKILL_NAME"\n\n    for ITEM in')
+    step = text[a:text.index("    # >>> X11-GATE-RESTORE-BEGIN", a)]
+    (box / "skills").mkdir()
+    subprocess.run(["bash", "-euc", "_oc_prepare_overlay_links() { :; }\n" + step], check=True, env=dict(
+        os.environ, SKILL_DIR="%s/%s/" % (RELEASE, NAME), SKILL_NAME=NAME, SKILLS_DIR=str(box / "skills")))
+    return box / "skills" / NAME
+
+
+def test_the_release_after_this_one_leaves_no_old_file_behind():
+    """No list is regenerated for it: the box noted what it got, from the updater or from install.sh."""
+    newer = newer_release()
+    updated, live = dec_box()
+    assert update(updated)[0] == 0
+    installed = new_box()
+    fresh_install(installed)
+    for box in (updated, installed):
+        live = box / "skills" / NAME
+        for rel, body in ADDED.items():
+            (live / rel).parent.mkdir(parents=True, exist_ok=True)
+            (live / rel).write_bytes(body)
+        rc, out = update(box, release=newer)
+        assert rc == 0 and "swapped in the staged tree" in out, out[-1500:]
+        now, want = tree(live), dict(tree(newer / NAME), **ADDED)
+        assert now == want, sorted(k for k in set(now) | set(want) if now.get(k) != want.get(k))[:8]
+
+
+def test_only_the_updaters_own_stage_folder_is_removed():
+    recover = between("    # >>> X11-SWAP-RECOVER-BEGIN", "# <<< X11-SWAP-RECOVER-END")
+    box = new_box()
+    for name, files in (("oc-x11-stage.abcdef", ("mine.txt", NAME + "/order.txt")),
+                        ("oc-x11-stage.ours01", (".made-by-update-skills", NAME + "/SKILL.md"))):
+        for rel in files:
+            (box / name / rel).parent.mkdir(parents=True, exist_ok=True)
+            (box / name / rel).write_bytes(b"x")
+    os.symlink("oc-x11-stage.ours01", str(box / "oc-x11-stage.linked"))
+    (box / "skills dir").mkdir()
+    theirs = tree(box / "oc-x11-stage.abcdef")
+    for skills in (None, "/", "", str(box / "skills dir")):       # "" looks in the current folder: the box
+        env = {"PATH": os.environ["PATH"], "SKILL_NAME": NAME}
+        env.update({} if skills is None else {"SKILLS_DIR": skills})
+        subprocess.run(["bash", "-c", "set -euo pipefail\n" + recover], env=env, cwd=str(box),
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        assert tree(box / "oc-x11-stage.abcdef") == theirs, "a client's folder went, SKILLS_DIR=%r" % skills
+    assert not (box / "oc-x11-stage.ours01").exists(), "the updater's own left-over stayed"
+    assert (box / "oc-x11-stage.linked").is_symlink()
 
 
 def assert_held(box, live, before, said, inject="", **env):
@@ -332,7 +396,7 @@ def test_a_broken_manifest_and_refuse_mode_still_hold():
 def test_a_reviewed_manifest_works_as_before():
     """With a manifest every old file is protected, unedited ones too: the list is not asked."""
     box, live = dec_box()
-    before = tree(live)
+    before = {r: b for r, b in tree(live).items() if "__pycache__" not in r}     # never looked into, as before
     rec = box / "records"
     rec.mkdir()
     (rec / "reviewed-manifest.json").write_text(json.dumps({"files": []}))
@@ -359,7 +423,7 @@ def test_a_long_list_of_client_files_passes_the_content_check():
     assert digest(box / "skills") != "empty"
 
 
-def test_the_list_of_shipped_files_is_current():
+def test_the_list_of_shipped_files_is_whole():
     p = subprocess.run([sys.executable, str(REPO / "scripts/s75-shipped-files.py"), "--check"], text=True,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     assert p.returncode == 0, p.stdout

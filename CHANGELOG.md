@@ -1,3 +1,11 @@
+## [Unreleased]  -  2026-12-25  -  the update replaces an older Drama Studio (Skill 75, v2.9.263) and keeps every client file
+
+- `update-skills.sh`: a box with an older Skill 75 kept it for good, because the update held whenever no reviewed manifest was there, and nothing ever writes one. The installed folder is now compared with the release: what the client added or changed is kept (a changed shipped file as `<name>.x11-kept` beside the release's own), an old shipped file nobody changed goes, and the two folders are swapped as before. The hold stays for a folder whose inventory cannot be taken, and for refuse mode; a readable manifest works as before.
+- A box cut off between the two renames of the swap gets its old folder back at the next update and is updated then. The updater removes a left-over stage folder only when its own mark is inside.
+- `scripts/s75-shipped-files.py` and `.txt` (new): the hashes of every file Skill 75 shipped up to today. `install.sh` and `update-skills.sh` note each later release on the box itself, beside the skill.
+- `scripts/skill-content-hash.sh`: reads the names of the client's own files from the record the swap leaves beside the skill, so a later content check does not call them drift. The skill's own Python environment (`.venv-skill75`) is left out and moves across whole.
+- Test: `tests/unit/s75-old-box-gets-release.test.py` (`s75-old-box-gets-release`), with real versions from November and December. Risk: MEDIUM.
+
 ## [Unreleased]  -  2026-12-25  -  a held Skill 75 gets the missing KIE pace file
 
 - `update-skills.sh`: the shared KIE counter refuses every paid KIE job without `references/speed-limits.json` of Skill 75. A box whose existing Skill 75 is held by the x11 gate, or an `--only` run for another skill, got the counter and never the file. The updater now adds that one file when it is missing, before the counter is delivered. A file, link or linked folder already there is not touched, the hold is unchanged, and no other file in the folder changes. If it cannot be written the updater says so in one line and goes on. With no Skill 75 on the box (an `--only` run for another skill) the file goes to `drama-song-ad-factory/references/`, the second place the counter reads, because one file in the Skill 75 folder would make the gate hold it on the next full update.
