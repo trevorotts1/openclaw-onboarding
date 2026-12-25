@@ -115,6 +115,56 @@ class TestNothingIsPublicBeforeTheYes(unittest.TestCase):
             w.fake.funnel = DOMAIN
             self.assertFalse([line for line in w.module.handle(solo)["details"]["by_hand"] if "choose your domain" in line])
 
+    def test_a_publish_yes_already_given_closes_its_funnel_to_every_page_and_change_without_the_exact_yes(self):
+        code = two_blocks()
+        with World() as w:
+            for page_key, revision in (("solo", 1), ("solo", 2), ("teams", 1)):
+                w.seed_page_revision(code, page_key=page_key, revision=revision)
+            w.seed_installed(code)
+            w.fake.funnel = {"domain": False, "pages": ["page-1"]}
+            w.fake.publish_proof_run_required = True
+            w.approve_publish("solo-yes")
+            res = w.module.handle(w.publish_ask(approval_refs=["solo-yes"]))
+            self.assertIn("choose your domain under Domain", res["details"]["by_hand"][1], res["message"])
+            second = w.install_ask(page_key="teams", funnel_id="funnel-1", funnel_name=None, page_name="Teams", path="/teams")
+            for ask in (second, w.install_ask(page_key="teams", page_name="Teams"), w.install_ask(revision=2, page_id="page-1"), w.put_back_ask()):
+                res = w.module.handle(ask)
+                self.assertEqual(("refused", "not_authorized", []), (res["state"], res["failure_code"], wrote(w)), res["message"])
+                self.assertIn("You already gave a publish yes in this funnel, and its clicks choose the funnel's domain.", res["details"]["plan"])
+                self.assertTrue(res["message"].endswith("search engines may list it."), "the whole sentence is told, not cut off")
+            plan = w.module.handle(second)["details"]["plan"]
+            w.approve_publish("teams-yes", kind="automation_write", action="page.install", page_key="teams", plan=plan)
+            res = w.module.handle({**second, "approval_refs": ["teams-yes"]})
+            self.assertEqual("done", res["state"], res["message"])
+            self.assertIn("no domain yet; by your yes anyone may be able to open the page as soon as you choose it", res["message"])
+
+    def test_the_domain_is_asked_of_the_funnel_the_page_is_in(self):
+        code = two_blocks()
+        with World() as w:
+            for version, revision in (("A", 1), ("A", 2), ("B", 1)):
+                w.seed_page_revision(code, version=version, revision=revision)
+            w.seed_installed(code)
+            res = w.module.handle(w.install_ask(revision=2, page_id="page-1", funnel_id="funnel-other"))
+            self.assertEqual(("refused", "invalid_input", []), (res["state"], res["failure_code"], w.fake.requests), res["message"])
+            w.fake.funnel = {"domain": False, "pages": ["page-1"]}  # page-7 is somewhere else
+            for ask in (w.install_ask(version="B", page_id="page-7"), w.put_back_ask(page_id="page-7")):
+                res = w.module.handle(ask)
+                self.assertEqual(("refused", "missing_prerequisite", []), (res["state"], res["failure_code"], wrote(w)), res["message"])
+            for named in ({}, {"funnel_id": "funnel-1"}):
+                res = w.module.handle(w.install_ask(revision=2, page_id="page-1", command_id=f"command-{len(named)}",
+                                                    request_key=f"request-{len(named)}", **named))
+                self.assertEqual("done", res["state"], res["message"])
+
+    def test_a_new_page_goes_in_by_the_name_the_domain_was_asked_under(self):
+        with World() as w:
+            w.seed_page_revision(two_blocks(), page_key="teams")
+            w.seed_installed(two_blocks())
+            res = w.module.handle(w.install_ask(page_key="teams", funnel_id="funnel-1", funnel_name=None))
+            self.assertEqual("done", res["state"], res["message"])
+            asked = next(r["args"] for r in w.fake.requests if r["op"] == "funnel")
+            self.assertEqual(("funnel-1", "Evening class"), (asked["funnel_id"], asked["funnel_name"]))
+            self.assertEqual("Evening class", w.recipe_calls("funnels.add_page")[0]["inputs"]["container_name"])
+
 
 if __name__ == "__main__":
     unittest.main()

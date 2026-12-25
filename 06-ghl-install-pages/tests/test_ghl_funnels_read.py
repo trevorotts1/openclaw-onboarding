@@ -217,9 +217,11 @@ class TestFunnelDomain:
         assert self.ask(funnel_id="two") == {"domain": False, "pages": ["page-3"]}
         assert self.ask(page_id="page-2")["domain"] is True
         assert self.ask(name=" class ")["domain"] is True  # Skill 6 opens a funnel of that name again
+        assert self.ask(funnel_id="two", name="Other")["domain"] is False
         assert self.ask(name="Gone") == {"domain": False, "pages": []}  # none of that name is left
 
-    @pytest.mark.parametrize("named", [{"funnel_id": "three"}, {"page_id": "page-9"}, {"funnel_id": "mute"}, {"funnel_id": "no-steps"}, {"name": "No word"}, {}])
+    @pytest.mark.parametrize("named", [{"funnel_id": "three"}, {"page_id": "page-9"}, {"funnel_id": "mute"}, {"funnel_id": "no-steps"}, {"funnel_id": "two", "name": "Class"},
+                                       {"name": "No word"}, {}])
     def test_not_known_is_never_no_domain(self, named):
         with pytest.raises(fr.FunnelsReadError):
             self.ask(**named)

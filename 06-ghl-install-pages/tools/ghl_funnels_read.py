@@ -562,7 +562,8 @@ def funnel_domain(location_id: str, *, funnel_id: Optional[str] = None, page_id:
     Convert and Flow serves a page at its public address as soon as its funnel has a
     domain, although nobody pressed Publish (seen live December 24, 2026). So this is
     asked before a page goes in. Name the funnel by its id, by one of its pages, or by
-    its name; under a name no funnel need exist yet. An id the list does not hold, or a
+    its name; under a name no funnel need exist yet. A name beside the id must be that
+    funnel's own: a page goes in by the name. An id the list does not hold, or a
     row that does not say, raises: "not known" is never "no domain".
     """
     def plain(text: Any) -> str:
@@ -576,6 +577,8 @@ def funnel_domain(location_id: str, *, funnel_id: Optional[str] = None, page_id:
                  else plain(row.get("name")) == plain(name))]
     if (funnel_id or page_id or not plain(name)) and not rows:
         raise FunnelsReadError("the account's funnel list does not name this funnel, so nobody knows whether it has a domain")
+    if funnel_id and name and any(" ".join(str(row.get("name") or "").split()) != " ".join(name.split()) for row in rows):
+        raise FunnelsReadError("the funnel of this id has another name in the account, so the page would go into another funnel")
     if any(not isinstance(row.get("domainId"), str) or not isinstance(row.get("steps"), list) for row in rows):
         raise FunnelsReadError("the account's funnel list does not say whether this funnel has a domain, or which pages it holds")
     return {"domain": any(row["domainId"].strip() for row in rows), "pages": [page for row in rows for page in page_ids(row)]}

@@ -365,7 +365,7 @@ class Skill6Bridge:
                 raise
             raise Skill6CallError("failed", clip("Convert & Flow did not say whether this funnel has a domain, so nobody knows whether its pages "
                                                  "are public. Nothing was written. " + exc.message), failure_code="unavailable", retry="same_request",
-                                  recovery="Check the client's Convert & Flow access key, then send the same request again.") from None
+                                  recovery="Check the funnel's id and name and the client's Convert & Flow access key, then send the same request again.") from None
 
     def record_ids(self, client_id, run_id, run_dir, *, funnel_id, page_id, page_name, run_name, location_ref):
         folder = str(self.host.run_folder(client_id, run_id))

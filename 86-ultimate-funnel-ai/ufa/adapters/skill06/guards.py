@@ -121,10 +121,13 @@ def take_out(signal):
     return name.replace("_", " ") or "what Skill 6 named"
 
 
-def public_at_once(path):
-    """The one sentence an owner says yes to before a page goes into a funnel that has a domain. Clear of any address: only its id is known."""
-    return (f"This funnel already has a domain, so Convert & Flow can show this page to everyone at once, before anybody presses Publish: "
-            f"at that domain, under {path}, and search engines may list it.")
+def public_at_once(path, domain=True):
+    """The one sentence an owner says yes to before a page goes into a funnel that has a domain, or gets one with the first click of a
+    publish yes already given. Clear of any address: only its id is known."""
+    return (("This funnel already has a domain, so Convert & Flow can show this page to everyone at once, before anybody presses Publish: " if domain else
+             "You already gave a publish yes in this funnel, and its clicks choose the funnel's domain. From then on Convert & Flow can show this "
+             "page to everyone, before anybody presses Publish for it: ")
+            + f"at that domain, under {path}, and search engines may list it.")
 
 
 class Ctx:
