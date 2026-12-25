@@ -82,6 +82,10 @@ CHANNELS = ("telegram", "webchat")
 #: Approval from any channel is valid; the channel is recorded for the audit trail, never rejected.
 _CHANNEL_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 DECISIONS = ("approve", "changes")
+#: The owner's answer "may one person go through this follow-up more than once?", in the owner's words
+#: (Command Center shows the same two lines). The other PLAN MODE answer is always "draft".
+RE_ENTRY = {"ONCE": "Re-entry: one person can go through it once.",
+            "ALLOW-MULTIPLE": "Re-entry: one person can go through it more than once."}
 _TEXT_SUFFIXES = (".txt", ".md", ".markdown", ".json", ".csv", ".html", ".htm")
 _MEDIA_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf")
 _REF_RE = re.compile(r"^([a-z0-9_-]{1,32}):[^:\s]{1,128}:[^:\s]{1,128}$")
@@ -258,6 +262,8 @@ def _save(rec: dict) -> None:
 
 def _idem_key(a: dict) -> str:
     raw = "|".join(str(a.get(k, "")) for k in ("kind", "location_id", "action", "object_key", "plan_sha256"))
+    if a.get("plan_answers"):       # another answer is another question, not a reuse of the last yes
+        raw += "|" + a["plan_answers"]["reentry"]
     return hashlib.sha256(raw.encode()).hexdigest()[:24]
 
 
@@ -376,7 +382,7 @@ def request_approval(*, kind: str, location_id: str, action: str, object_key: st
                      preview_url: str = "", skill: str = "", requested_by: str = "agent",
                      title: str = "", valid_until: str = "", owner_hours: int = 0,
                      attachments: list | None = None, view_urls: list | None = None,
-                     dry_run: bool = False, cap_minor: int = 0, currency: str = "") -> dict:  # BOX-HOTFIX 20261211: paid_asset_budget needs a cap
+                     dry_run: bool = False, cap_minor: int = 0, currency: str = "", re_entry: str = "") -> dict:  # BOX-HOTFIX 20261211: paid_asset_budget needs a cap
     """Register a pending request (idempotent for the same plan) and return its record.
 
     dry_run=True sends the same body with `dry_run: true`: Command Center runs
@@ -388,6 +394,8 @@ def request_approval(*, kind: str, location_id: str, action: str, object_key: st
         raise ApprovalError("kind, action, plan_sha256 and summary are required.")
     if kind not in KINDS:
         raise ApprovalError(f"unknown approval kind {kind!r}; use one of {', '.join(KINDS)}.")
+    if re_entry and (kind != "plan_build" or re_entry not in RE_ENTRY):
+        raise ApprovalError("re_entry goes with kind plan_build only and is ONCE or ALLOW-MULTIPLE.")
     pv = {}
     if preview_text:
         pv["text"] = preview_text
@@ -403,6 +411,8 @@ def request_approval(*, kind: str, location_id: str, action: str, object_key: st
     if cap_minor:  # BOX-HOTFIX 20261211: Command Center requires cap_minor + currency for paid_asset_budget and refuses them for every other kind
         body["cap_minor"] = int(cap_minor)
         body["currency"] = currency or "USD"
+    if re_entry:                    # the two PLAN MODE answers Skill 44 checks before it builds a follow-up
+        body["plan_answers"] = {"publish": "DRAFT", "reentry": re_entry}
     if valid_until:
         body["valid_until"] = valid_until
     if owner_hours:
@@ -443,6 +453,8 @@ def request_approval(*, kind: str, location_id: str, action: str, object_key: st
            "summary": summary, "preview_text": _chat_preview(kind, preview_text), "preview_url": preview_url,
            "attachments": list(attachments or []), "view_urls": views, "short_code": short_code(str(rid)),
            "kind": kind, "action": action, "skill": skill}
+    if re_entry:
+        rec["re_entry"] = re_entry
     _save(rec)
     rec["reused"] = False
     return rec
@@ -579,6 +591,8 @@ def owner_message(rec: dict, *, reminder: bool = False, chat_said_approved: bool
         lines.append("I have something ready for your OK.")
     if rec.get("summary"):
         lines += ["", "What will happen:", str(rec["summary"]).strip()]
+    if rec.get("re_entry"):
+        lines += ["", "Follow-up: drafted only, not switched on.", RE_ENTRY[rec["re_entry"]]]
     if rec.get("preview_text"):
         lines += ["", "Preview:", str(rec["preview_text"]).strip()]
     atts = [Path(a).name for a in rec.get("attachments") or []]
@@ -710,6 +724,9 @@ def main(argv=None) -> int:
     r.add_argument("--valid-until", default="", help="ISO end of the window being approved (e.g. end of the week)")
     r.add_argument("--owner-hours", type=int, default=0, help="hours the owner has to answer (default: server 7d)")
     r.add_argument("--message", action="store_true", help="print the owner message instead of JSON")
+    r.add_argument("--re-entry", choices=tuple(RE_ENTRY), default="",
+                   help="kind plan_build for a follow-up (Skill 44 PLAN MODE): the client's re-entry answer; the "
+                        "publish answer that goes with it is always DRAFT")
     r.add_argument("--dry-run", action="store_true",
                    help="send the body with dry_run=true: Command Center checks it and writes nothing")
     r.add_argument("--deliver", choices=CHANNELS, default="",
@@ -763,7 +780,8 @@ def main(argv=None) -> int:
                                    summary=a.summary, preview_text=preview,
                                    preview_url=a.preview_url, skill=a.skill, title=a.title,
                                    valid_until=a.valid_until, owner_hours=a.owner_hours,
-                                   attachments=attachments, view_urls=a.view_url, dry_run=a.dry_run)
+                                   attachments=attachments, view_urls=a.view_url, dry_run=a.dry_run,
+                                   re_entry=a.re_entry)
             if a.dry_run:
                 print(json.dumps(rec, indent=2))
                 return EXIT_OK if rec.get("accepted") else EXIT_CC

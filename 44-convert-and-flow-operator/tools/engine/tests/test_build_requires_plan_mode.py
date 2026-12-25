@@ -52,6 +52,8 @@ class Authority:
     @classmethod
     def verify(cls, approval_id, kind, plan_hash, scope, **kw):
         cls.calls.append((approval_id, kind, plan_hash, tuple(scope)))
+        if kw != {"request": {"location_id": LOC}}:  # --location-id of the command, never another account
+            raise RuntimeError("APPROVAL-SCOPE")
         if (approval_id, kind, plan_hash) != ("appr-good-0001", "launch_plan_build", "abcd1234"):
             raise RuntimeError("APPROVAL-NOT-FROM-AUTHORITY")
         if not set(scope) <= {"publish:DRAFT", "reentry:ONCE"}:

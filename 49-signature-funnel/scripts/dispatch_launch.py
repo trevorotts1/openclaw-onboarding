@@ -403,9 +403,11 @@ def _check_scoped_approvals(launch: Dict[str, Any],
     if paid_images:  # IMG-03: a paid provider run is its own approval type
         needed = needed + ["paid_asset_budget"]
     for need in needed:
+        # Command Center calls going live "publish"; the verifier's own table says which kind a word means
+        canonical = vlp._approval_verifier().canonical_kind
         candidates = [a for a in approvals
                       if isinstance(a, dict)
-                      and a.get("kind") == need]
+                      and canonical(a.get("kind")) == need]
         if not candidates:
             raise DispatchError(
                 f"write target {target} requires a {need} approval bound to "
@@ -423,7 +425,9 @@ def _check_scoped_approvals(launch: Dict[str, Any],
                     # gate refuses a budget without one and checks it against the Command Center record
                     # ponytail: the requested cap is the record's own, so this proves a verified, capped budget
                     # exists; the per-picture ceiling is enforced by image_cap in the swarm
-                    cap=(cand.get("cap") if need == "paid_asset_budget" else None))
+                    # (Command Center's record writes it flat: cap_minor and currency)
+                    cap=((cand.get("cap") or {k: cand.get(k) for k in ("cap_minor", "currency")})
+                         if need == "paid_asset_budget" else None))
                 break
             except vlp.ApprovalError as exc:
                 if first_error is None:

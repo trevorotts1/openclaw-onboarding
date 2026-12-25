@@ -478,9 +478,9 @@ def adapt(session: Dict[str, Any], launch: Dict[str, Any],
 
     # --- approval gate (S49 discipline, replicated in the shape module) ----
     try:
-        s49.check_plan_build_approval(
+        approval = s49.check_plan_build_approval(
             launch, approval, client_identity_ref=client_ref,
-            worker_identity_ref=worker_identity_ref or "")
+            worker_identity_ref=worker_identity_ref or "")["record"]
     except s49.ShapeError as exc:
         raise Refusal(str(exc))
     if launch.get("plan_approval_ref") != approval.get("approval_id"):

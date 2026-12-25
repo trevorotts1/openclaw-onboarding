@@ -13,18 +13,25 @@
 #                                       <records>/reviewed-manifest.json, one per
 #                                       line. Exit 0 = a manifest WAS READ (the
 #                                       list may be empty and that is a proof);
-#                                       exit 3 = NO READABLE manifest, so nothing
-#                                       is proven and the caller must HOLD any
-#                                       replacement of a populated install.
+#                                       exit 3 = NO READABLE manifest: this list
+#                                       proves nothing; preserve-plan decides.
 #   x11_install_gate.sh preserve-plan <live-dir> <release-dir>
 #                                       Z18 inventory: one
 #                                       <rel>\t<sha256>\t<mode>\t<why> line per
 #                                       installed path the release does NOT own
 #                                       byte-for-byte (why = manifest,
-#                                       client-add, edited-shipped). Exit 3 when
+#                                       client-add, edited-shipped). With NO
+#                                       reviewed manifest the box itself is the
+#                                       proof (Trevor, 2026-12-25): the live tree
+#                                       is compared with the release, and a file
+#                                       that is an old shipped one, unedited
+#                                       (scripts/s75-shipped-files.py says how
+#                                       that is known), is left out, so it goes.
+#                                       A file of unknown origin, or an empty
+#                                       folder, is kept. Exit 3 when
 #                                       it cannot prove the set: unreadable
 #                                       path, link escape, or a manifest record
-#                                       that is unreadable / not a list. A
+#                                       that is there but unreadable / not a list. A
 #                                       manifest-targeted file whose live hash
 #                                       drifted since review is still protected
 #                                       (its live digest is printed), per the
@@ -40,12 +47,9 @@
 #   10  warn-and-preserve: no s75.x11.backup-authorization/v1 record and no
 #       explicit refuse flag. Logged only; the caller must NOT fail, and must
 #       keep every file in `preserve-list` (the manifest's targeted files) even
-#       if the new release does not ship it. With no manifest the list is empty
-#       and the update behaves exactly as it always did. Both callers do this:
-#       update-skills.sh sets the listed files aside before it replaces the
-#       tree, and install.sh sets them aside before its overlay copy; each puts
-#       back only what the release does not ship. Never change one caller and
-#       leave the other -- the WARN sentence below is a promise to the files.
+#       if the new release does not ship it. install.sh does not call this
+#       gate. update-skills.sh sets the files `preserve-plan` names aside, puts
+#       them into the staged release, and swaps the two folders.
 #   20  REFUSED: refuse mode is on and the gate said no (or could not run).
 #
 # Refuse mode is on only when <records>/backup-authorization.json exists or
@@ -83,10 +87,10 @@ if [ "${1:-}" = "preserve-plan" ]; then
   # and prints what must survive. It NEVER writes, copies or deletes; the
   # decisions belong to the callers, which hold on a non-zero exit.
   command -v python3 >/dev/null 2>&1 || { echo "  [x11-gate] HOLD: python3 not on PATH, the preserve inventory cannot run" >&2; exit 3; }
-  python3 -I - "$RECORDS/reviewed-manifest.json" "${2:-}" "${3:-}" <<'PYEOF'
-import hashlib, json, os, stat, sys
+  python3 -I - "$RECORDS/reviewed-manifest.json" "${2:-}" "${3:-}" "$HERE/../../../scripts/s75-shipped-files.txt" <<'PYEOF'
+import hashlib, json, os, re, stat, sys
 
-rec, live, rel = sys.argv[1], sys.argv[2], sys.argv[3]
+rec, live, rel, shipped_list = sys.argv[1:5]
 if not (os.path.isdir(live) and os.path.isdir(rel)):
     sys.exit(3)
 
@@ -107,9 +111,17 @@ def sha(path):
     return h.hexdigest()
 
 
+def emit(relpath, *fields):
+    """One plan row, as bytes: a client's file name may hold any character."""
+    if "\t" in relpath or "\n" in relpath:
+        die("a file name holds a tab or a line break: %r" % relpath)
+    sys.stdout.buffer.write(b"\t".join(map(os.fsencode, (relpath,) + fields)) + b"\n")
+
+
 manifest = {}
+reviewed = os.path.lexists(rec)
 try:
-    doc = json.load(open(rec))
+    doc = json.load(open(rec)) if reviewed else {}
     # Z18-D2: a present but wrong-shaped document is a FAILED keep list, not
     # an empty proof. `files` as an object would iterate its keys (strings)
     # and silently yield an empty plan at exit 0; preserve-list exits 3 on
@@ -122,9 +134,33 @@ try:
 except SystemExit:
     raise
 except Exception:
-    # No readable manifest = nothing is proven = the caller must hold. This is
-    # the exit 3 the callers branch on, never a silent empty plan.
+    # A manifest that is there but cannot be read = the caller must hold. This
+    # is the exit 3 the callers branch on, never a silent empty plan.
     die("no readable reviewed manifest at %s" % rec)
+
+
+# Without a reviewed manifest: what this skill ever shipped, by path and bytes.
+# The release brings the list up to 2026-12-25; install.sh and update-skills.sh
+# note every later release beside the skill. Neither = nothing known = all kept.
+known = set()
+folder, name = os.path.split(os.path.abspath(live))
+for listed in (shipped_list, os.path.join(folder, ".%s.x11-shipped" % name)):
+    if not reviewed and os.path.isfile(listed):
+        known.update(open(listed).read().split())
+
+
+if not reviewed and os.path.islink(live):
+    die("the skill folder itself is a link to %s" % os.readlink(live))
+
+
+def not_the_clients(relpath, digest):
+    """True for an unedited file of an older release, the updater's own marks and Python's bytecode."""
+    if reviewed:
+        return False
+    if re.search(r"\A\.wired-v[0-9.]+\Z|\A\.needs-client-input\Z|(\A|/)__pycache__/[^/]+\.pyc\Z", relpath):
+        return True
+    key = os.fsencode(relpath) + b"\n" + digest.encode()
+    return hashlib.sha256(key).hexdigest()[:32] in known
 
 
 def bounded(where, relpath):
@@ -137,8 +173,15 @@ def bounded(where, relpath):
         die("link escape: %s -> %s" % (relpath, target))
 
 
-for base, dirs, files in os.walk(live, topdown=True, followlinks=False):
-    dirs[:] = sorted(d for d in dirs if d != "__pycache__")
+def unreadable(exc):
+    die("unreadable folder %s" % exc)
+
+
+for base, dirs, files in os.walk(live, topdown=True, onerror=unreadable, followlinks=False):
+    # .venv-skill75 is the skill's own Python environment (preflight.py builds
+    # it); its links lead outside by nature. The caller moves it across whole.
+    dirs[:] = sorted(d for d in dirs if (d != "__pycache__" if reviewed else
+                                         os.path.join(base, d) != os.path.join(live, ".venv-skill75")))
     for name in dirs + sorted(files):
         full = os.path.join(base, name)
         relpath = os.path.relpath(full, live)
@@ -148,13 +191,16 @@ for base, dirs, files in os.walk(live, topdown=True, followlinks=False):
             # A link is protected whenever the release does not ship that same
             # link itself; its exact target is what the caller copies back.
             if not os.path.islink(shipped):
-                print("%s\t%s\t%s\t%s" % (
-                    relpath, "-", "link", "manifest" if relpath in manifest else "client-add"))
+                emit(relpath, "-", "link", "manifest" if relpath in manifest else "client-add")
             continue
         if os.path.isdir(full):
             if relpath in manifest and not os.path.exists(shipped):
-                print("%s\t%s\t%s\tmanifest" % (relpath, "-", "dir"))
+                emit(relpath, "-", "dir", "manifest")
+            elif not reviewed and not os.path.lexists(shipped) and not os.listdir(full):
+                emit(relpath, "-", "dir", "client-add")  # an empty folder: git never ships one
             continue
+        if not os.path.isfile(full):
+            die("not a plain file: %s" % relpath)
         digest = sha(full)
         mode = "%04o" % stat.S_IMODE(os.lstat(full).st_mode)
         if relpath in manifest:
@@ -162,11 +208,15 @@ for base, dirs, files in os.walk(live, topdown=True, followlinks=False):
             # the file looked at review time. A file that changed since then is
             # MORE reason to protect it, not a reason to abort the roll, so the
             # live digest is what the caller copies and verifies against.
-            print("%s\t%s\t%s\tmanifest" % (relpath, digest, mode))
+            emit(relpath, digest, mode, "manifest")
+        elif os.path.isfile(shipped) and sha(shipped) == digest:
+            continue
+        elif not_the_clients(relpath, digest):
+            continue
         elif not os.path.isfile(shipped):
-            print("%s\t%s\t%s\tclient-add" % (relpath, digest, mode))
-        elif sha(shipped) != digest:
-            print("%s\t%s\t%s\tedited-shipped" % (relpath, digest, mode))
+            emit(relpath, digest, mode, "client-add")
+        else:
+            emit(relpath, digest, mode, "edited-shipped")
 PYEOF
   exit $?
 fi

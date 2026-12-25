@@ -55,7 +55,7 @@ def main(argv=None) -> int:
 # (shared-utils/signature_launch_contract/approval_record.py); it never
 # accepts a hash the requester computed itself.
 APPROVAL_KIND = "launch_plan_build"
-APPROVAL_SCOPE = ("workflows_draft_build",)
+APPROVAL_ACTION = "workflows_draft_build"  # the action the owner's request must name
 _APPROVAL_RECORD_PATH = (Path(__file__).resolve().parents[4] / "shared-utils"
                          / "signature_launch_contract"
                          / "approval_record.py")
@@ -294,8 +294,8 @@ class Receiver:
         # the request is requester-computed and proves integrity only.
         try:
             verified = self.approval_verifier(
-                approval.get("ref"), APPROVAL_KIND, plan_hash(request["plan"]),
-                list(APPROVAL_SCOPE))
+                approval.get("ref"), APPROVAL_KIND, plan_hash(request["plan"]), None,
+                request={"location_id": request["location_id"], "action": APPROVAL_ACTION})
         except _VerifierUnavailable as e:
             return self._refuse(request, EXIT_BLOCKED,
                                 "APPROVAL_UNAVAILABLE", str(e))

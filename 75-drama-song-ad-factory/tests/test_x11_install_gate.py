@@ -5,7 +5,7 @@ Run directly:  python3 -I tests/test_x11_install_gate.py   (also collects as pyt
 
 Two modes are proven. Default (no s75.x11.backup-authorization/v1 record, no env
 flag) is warn-and-preserve: logged, never a hard fail, files named in the reviewed
-manifest are kept (no manifest = update behaves exactly as before). Refuse
+manifest are kept (no manifest = the installed folder itself is the proof). Refuse
 mode (record present, or S75_X11_GATE_MODE=refuse) leaves skill 75 untouched when
 the gate says no. The real shell blocks are extracted between X11-GATE markers
 and executed, so this tests the shipped call sites, not a copy. The
@@ -159,17 +159,16 @@ def tree_bytes(root):
     return out
 
 
-def test_update_default_no_manifest_holds_a_populated_install():
-    """Z18 B1/B2 (main law, kept): no record, no manifest, and a POPULATED
-    install. The release cannot prove what must survive, so it must not
-    replace the tree. The folder stays byte-identical and the roll does
-    not fail. (B8 removed the gate from install.sh only; update-skills.sh
-    still consults it on rolls.)"""
+def test_update_default_no_manifest_replaces_and_keeps_the_clients_file():
+    """No record, no manifest, and a POPULATED install (Trevor, 2026-12-25: the
+    update puts the new Drama Studio on the box; what the client added is kept).
+    Until then this case was a HOLD."""
     proc, live = run_update({}, tempfile.mkdtemp())
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "HOLD" in proc.stdout, proc.stdout
+    assert "HOLD" not in proc.stdout and "swapped in the staged tree" in proc.stdout, proc.stdout
     assert "REMOVED_TREE" not in proc.stdout, proc.stdout
-    assert tree_bytes(live) == {"stale-local.txt": b"keep me"}, tree_bytes(live)
+    after = tree_bytes(live)
+    assert after["stale-local.txt"] == b"keep me" and after["new.txt"] == b"new", after
 
 
 def test_update_default_keeps_manifest_targeted_file_release_does_not_ship():

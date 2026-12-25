@@ -536,7 +536,7 @@ def _check_approval_record(launch: Dict[str, Any], approval: Any, *,
     gate and every scoped approval. What the caller hands in is NEVER trusted:
     only its approval_id is used, and approval_record.verify fetches the record
     from Command Center (minted from the client's own reply carrying the plan
-    hash prefix) and checks kind, scope, plan hash, client identity, cap,
+    hash prefix) and checks kind, the plan's own account, plan hash, client identity, cap,
     revocation and expiry. A hand-written JSON file or dict cannot satisfy it.
     test_only=True (explicit argument, and the plan must itself be test_only)
     lets verify read a local record; the result is then labeled
@@ -564,9 +564,10 @@ def _check_approval_record(launch: Dict[str, Any], approval: Any, *,
     ver = _approval_verifier()
     try:
         out = ver.verify(approval_id, expected_type, plan_document_hash(launch),
-                         [expected_type], client_identity=client_identity_ref,
-                         cap=cap, test_only=test_only,
-                         record=record if test_only else None)
+                         [expected_type] if test_only else None,
+                         client_identity=client_identity_ref, cap=cap, test_only=test_only,
+                         record=record if test_only else None,
+                         request=None if test_only else {"location_id": launch.get("location_id")})
     except (ver.ApprovalRefused, ver.ApprovalUnavailable) as exc:
         raise ApprovalError(
             f"approval not verified against platform record: {exc}") from exc
@@ -721,7 +722,7 @@ def _self_test() -> int:
         pass
 
     def _verify(aid, kind, plan_hash, scope, *, client_identity=None, cap=None,
-                test_only=False, record=None):
+                test_only=False, record=None, request=None):
         if aid != "MINTED-0001":
             raise _Refused("no such approval")
         return {"approval_id": aid, "plan_hash": plan_hash,
