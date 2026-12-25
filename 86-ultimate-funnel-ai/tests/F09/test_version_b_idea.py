@@ -1,6 +1,7 @@
 """What version B is built as is the idea the owner's card named, in plain words."""
 import sys
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from world import World, command, shape, tables, unittest  # noqa: E402
@@ -63,6 +64,38 @@ class TestTheIdeaOfVersionB(World):
         writers = self.yes_to(f"{ideas.SAY}{ideas.IDEAS['B4']}. {ideas.WRITER}", 6)
         self.assertEqual("refused", self.build("B4", 7, writers, words="Come along")["state"])
         self.assertEqual("done", self.build("B4", 8, writers)["state"])
+
+    def test_new_words_with_a_quote_inside_are_taken_whole(self):
+        """'Get "fit" now' was refused with 'send them as words, exactly: Get', and 'Get' was built."""
+        claim, number = f"{ideas.SAY}{ideas.IDEAS['B3']}: ", 0
+        for shown, whole, piece in (('"Get "fit" now." The "Start" button stays.', 'Get "fit" now.', "Get"),
+                                    ('"Say "yes"". All else stays.', 'Say "yes"', 'Say "yes'),
+                                    ('""Fit" is a feeling" instead of "Train more".', '"Fit" is a feeling', "Fit"),
+                                    ('"Get \u201cfit\u201d now."', "Get \u201cfit\u201d now.", "Get"),
+                                    ("\u201cGet \u201cfit\u201d now.\u201d All else stays.", "Get \u201cfit\u201d now.", "Get"),
+                                    ('\u201cLose 3" in four weeks.\u201d The "Start" button stays.', 'Lose 3" in four weeks.', "Lose 3")):
+            with self.subTest(shown):
+                approval, number = self.yes_to(claim + shown, number + 1), number + 3
+                refused = self.build("B3", number - 1, approval, words=piece)
+                self.assertEqual("refused", refused["state"], "a cut-off piece is not what the owner said yes to")
+                self.assertTrue(refused["message"].endswith(f"exactly: {whole}"), refused["message"])
+                self.assertEqual("done", self.build("B3", number, approval, words=whole)["state"])
+
+    def test_a_card_that_does_not_show_where_the_new_words_end_is_not_shown_and_not_built(self):
+        claim, number = f"{ideas.SAY}{ideas.IDEAS['B3']}: ", 0
+        for shown in ('"Lose 3" in four weeks." All else stays.', '"Frame 5" prints and 7" prints"', '"Get "fit now." All else stays.', '"Get fit now.'):
+            with self.subTest(shown):
+                refused, number = self.dispatcher.submit(ask_for(claim + shown, number + 1)), number + 3
+                self.assertEqual("refused", refused["state"])
+                self.assertIn("Put \u201c before them and \u201d after them", refused["message"])
+                with mock.patch.object(ideas, "check"):  # a yes given before such a card was refused
+                    approval = self.yes_to(claim + shown, number - 1)
+                refused = self.build("B3", number, approval, words="Get")
+                self.assertEqual("refused", refused["state"])
+                self.assertIn("ask for a new yes", refused["message"])
+                self.assertNotIn("exactly:", refused["message"])
+        approval = self.yes_to(claim + '"Fit" is "now"', number + 1)  # the owner's own quotes, and none around the words
+        self.assertIn("ask for a new yes", self.build("B3", number + 2, approval, words='"Fit" is "now"')["message"])
 
     def test_the_agent_is_told_there_is_no_promise_to_look_for(self):
         for inputs in (tables.actions()["page.build"]["inputs"], tables.actions()["destination.save"]["inputs"], own_actions.INPUTS["pages.plan"]):
