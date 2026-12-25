@@ -653,7 +653,8 @@ class Writing(unittest.TestCase):
             self.assertIn("the look at it was cut off 3 times before it ended", ended["message"])
             self.assertEqual(desk.read(run / adapter_module.LOOK_COUNT), {})
 
-    def test_a_reviewer_that_stopped_is_asked_once_more_and_its_reason_is_told(self):
+    def test_the_look_is_asked_once_and_the_last_reviewers_reason_is_told(self):
+        """Skill 71 starts the second reviewer itself, in every round; one more here would be more tries at the code word."""
         from unittest import mock
 
         stopped = {"exit_code": 1, "output": "REVIEWER round 1: exit 1 (session r1)\nThe model answer was cut off after 3 tries.\nFAIL: the look is refused"}
@@ -675,10 +676,14 @@ class Writing(unittest.TestCase):
                     return adapter._reviewer_stopped(adapter._look(folder, rig.CLIENT, rig.RUN, Path(folder))), len(left)
 
             passed = {"exit_code": 0, "output": "REVIEWER round 1: exit 0 (session r1)\nPASS"}
-            self.assertEqual(look([stopped, passed]), ("", 0))
-            self.assertEqual(look([stopped, stopped, passed]), ("The model answer was cut off after 3 tries.", 1))
+            self.assertEqual(look([stopped, passed]), ("The model answer was cut off after 3 tries.", 1))
             self.assertEqual(look([stopped, passed], writes=True)[1], 1, "a score that was given stands")
-            self.assertEqual(look([passed, passed])[1], 1)
+            self.assertEqual(look([passed, passed]), ("", 1))
+            second = {"exit_code": 0, "output": "REVIEWER round 3: exit 1 (session r3)\nno model here can see pictures\nPACKET: p\n"
+                                                "REVIEWER round 3: exit 0 (session r3-second)\nPASS"}
+            self.assertEqual(look([second, passed]), ("", 1), "the second reviewer finished")
+            silent = {"exit_code": 1, "output": "REVIEWER round 1: exit 0 (session r1)\nPASS\nREVIEWER round 2: exit None (session r2)\nFAIL: the look is no sight"}
+            self.assertEqual(look([silent, passed]), ("it gave no reason", 1))
 
     def test_the_words_set_aside_come_back_once(self):
         with tempfile.TemporaryDirectory() as folder:

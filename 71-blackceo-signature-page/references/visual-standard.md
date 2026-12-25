@@ -177,7 +177,8 @@ the round before did not count takes the counted look's scores for the lines not
 - **The sight test comes first.** Each packet holds a freshly drawn picture of a code word. The
   reviewer reads the word back before scoring. A wrong or missing word closes the packet: the answer is
   "no model here can see pictures", and no score is accepted for it. Only a new packet, with a new word,
-  opens the look again.
+  opens the look again. `scripts/visual_repair.py` makes one such packet in a round, for a second reviewer,
+  when the first one stopped before its first score; a second stop ends the look.
 - **The pictures are pinned.** The receipt holds the packet's hash and the packet holds the hash of
   every picture. If a picture or the page changes, the look no longer counts and must be taken again.
 - **No made-up score.** The script calls no model. It reads receipts that `scripts/write_review.py`

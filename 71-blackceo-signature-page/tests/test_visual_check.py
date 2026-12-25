@@ -126,7 +126,7 @@ class LookCase(unittest.TestCase):
         word = ""
         with Image.open(self.folder / "sight-test.png") as im:
             grey = im.convert("L")
-        for i in range(6):
+        for i in range((grey.width // 18 - 3) // 6):
             rows = ["".join("1" if grey.getpixel(((2 + 6 * i + x) * 18 + 9, (2 + y) * 18 + 9)) < 128 else "0"
                             for x in range(5)) for y in range(7)]
             word += next(letter for letter, shape in LETTERS.items() if shape == rows)
@@ -264,6 +264,14 @@ class SightTestTest(LookCase):
         self.assertGreater(len(words), 1)
         self.assertEqual(self.sight_test("--word", " ".join(self.word().lower()))[0], 0)
         self.assertNotIn(self.word(), (self.folder / "sight-test.json").read_text())
+
+    def test_no_letter_stands_twice_in_a_row_and_two_tries_are_harder_to_guess_than_one_was(self):
+        words = [visual_check.new_word() for _ in range(3000)]
+        self.assertEqual([w for w in words if len(w) != 7 or any(a == b for a, b in zip(w, w[1:]))], [])
+        self.assertEqual({x for w in words for x in w}, set(LETTERS))
+        self.assertLess(2 / (13 * 12 ** 6), 1 / 13 ** 6)
+        self.make_packet()
+        self.assertEqual(len(self.word()), 7)
 
     def test_a_session_with_no_name_cannot_take_the_sight_test(self):
         self.make_packet()

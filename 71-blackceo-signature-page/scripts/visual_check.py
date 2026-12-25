@@ -194,6 +194,15 @@ def draw_word(word, path):
     im.save(path)
 
 
+def new_word():
+    """Seven letters, never the same one twice in a row, which a model that sees can read as one letter.
+    Two tries at such a word are harder to guess than one try at any six letters."""
+    letters, word = sorted(load_json(LETTERS)), ""
+    while len(word) < 7:
+        word += secrets.choice([x for x in letters if x != word[-1:]])
+    return word
+
+
 def word_hash(salt, word):
     return hashlib.sha256((salt + "".join(word.split()).upper()).encode("utf-8")).hexdigest()
 
@@ -267,7 +276,7 @@ def cmd_packet(args, run_dir, stage):
                       "conversion plan (--conversion-plan FILE)")
     ad_match = brief(run_dir, args.ad_match, intake(run_dir).get("ad_match"))
 
-    word = "".join(secrets.choice(sorted(load_json(LETTERS))) for _ in range(6))
+    word = new_word()
     salt = secrets.token_hex(16)
     draw_word(word, folder / "sight-test.png")
     standard = load_json(STANDARD)

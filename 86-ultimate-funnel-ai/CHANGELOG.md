@@ -2,6 +2,11 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.9] - December 24, 2026
+
+### Fixed
+- One misread code word no longer ends a page's look. Skill 71 1.3.51 starts the second reviewer of a round itself, on a new packet with a new word, so page.build and page.check ask for the look once. The look of a step page does the same. A second misread word ends it as before.
+
 ## [v1.0.8] - December 24, 2026
 
 ### Fixed

@@ -88,6 +88,10 @@ stops: `round-3.json` reads `blocked` (its `reported_status` keeps D11's `failed
 repair report names the exact lines still failing, and the look reads blocked. A page never
 passes by running out of rounds.
 
+A reviewer that stopped before its first score, a misread sight-test word included, is followed
+once in that round by a second reviewer in a session of its own, on a new packet with a new
+word. Each packet still takes one try, and a second stop ends the look.
+
 The paid-picture approval is a recorded approval under `private/approvals/` (or the keys
 `picture_approval`, `paid_picture_approval`, `paid_picture_approvals` in `intake.json`)
 with a decision of `approved` and a paid-picture kind (`paid_asset_budget` or
