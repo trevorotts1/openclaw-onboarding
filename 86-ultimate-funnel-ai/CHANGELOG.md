@@ -2,6 +2,11 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.9] - December 24, 2026
+
+### Added
+- `move --look` says how many campaigns, pages and quizzes this box holds and whether they are already in the app. It changes nothing. Command Center uses it so the owner moves the campaigns with a press in Settings and types no command.
+
 ## [v1.0.8] - December 24, 2026
 
 ### Fixed
