@@ -54,6 +54,42 @@ OUR_NAME = "UltimateFunnelBot/1.0 (plain HTTPS request; no browser)"
 # "name, email and phone" and "phone number", but not a page's own words about a phone
 ASKS_PHONE = re.compile(r"\b(?:name|e-?mail)\b(?:[\s,&]|\b(?:and|or|your|an?|the|first|last|name|e-?mail|address)\b)*\bphone\b(?=\W*$|\s*[.,;:!?)]|\s+(?:and|or|so|number)\b)"
                         r"|\bphone numbers?\b", re.I)
+# What a founder letter's claims that code can compare surely against the owner's own story: a length of time, a clock
+# time, a weekday or month, and how often. A thought or a feeling the reviewer marks against the owner's own words.
+FIRST_PERSON = re.compile(r"\b(?:I|I'm|I've|I'd|I'll|me|my|mine|myself|we|we're|we've|we'd|we'll|us|our|ours|ourselves)\b", re.I)
+TIME_SPAN = re.compile(r"\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|"
+                       r"eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-]+(years?|months?|weeks?|days?|hours?|minutes?|seconds?|times?)\b", re.I)
+CLOCK_TIME = re.compile(r"\b(?:at|by|around|until|till)\s+(?:\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b", re.I)
+WEEKDAY_OR_MONTH = re.compile(r"\b(?:Mondays?|Tuesdays?|Wednesdays?|Thursdays?|Fridays?|Saturdays?|Sundays?|January|February|March|April|June|July|August|September|October|November|December)\b")
+EVERY_TIME = re.compile(r"\bevery\s+(?:day|morning|evening|night|week|weekend|month|year|time|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b", re.I)
+NUMBER_WORDS = {**{word: str(number) for number, word in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split())},
+    **{word: str(number) for number, word in zip(range(30, 100, 10), "thirty forty fifty sixty seventy eighty ninety".split())}}
+TIME_UNITS = {"years": "year", "months": "month", "weeks": "week", "days": "day", "hours": "hour", "minutes": "minute", "seconds": "second", "times": "time"}
+
+
+def plain_words(text):
+    """The words of a text with small numbers as digits and time units singular, so 'nine years' and '9-year' compare."""
+    return [TIME_UNITS.get(word, word) for word in (NUMBER_WORDS.get(one, one) for one in re.findall(r"[a-z0-9]+", str(text).casefold()))]
+
+
+def says_phrase(phrase, owner):
+    """True when the words of `phrase` stand together, in order, in the owner's own words."""
+    want, have = plain_words(phrase), plain_words(owner)
+    return any(have[at:at + len(want)] == want for at in range(len(have) - len(want) + 1)) if want else True
+
+
+def owner_claim_faults(letter, founder_story):
+    """What code can compare surely between the founder letter and the owner's own story: a first-person claim when no
+    story was given at all, or a length of time, clock time, weekday, month or 'every ...' the owner never told."""
+    said, text = " ".join(str(founder_story or "").split()), " ".join(letter)
+    if not said:
+        line = next((one.strip() for one in re.split(r"(?<=[.!?])\s+", text) if FIRST_PERSON.search(one)), "")
+        return ([f"the owner gave no founder story, so the letter makes no first-person claim: {line[:120]!r}. "
+                 "Write it only from what the owner said"] if line else [])
+    return [f"the letter says {one!r}, and the owner never told that: {said!r} is the owner's own story. Leave it out, or ask the owner"
+            for one in (match.group(0) for pattern in (TIME_SPAN, CLOCK_TIME, WEEKDAY_OR_MONTH, EVERY_TIME) for match in pattern.finditer(text))
+            if not says_phrase(one, said)]
 ROUND, ROUND_WIDTHS = ("mask-circle", "mask-pill", "mask-arch"), (144, 240, 480, 640)  # how wide a round picture stands on a page, in pixels
 # where the page's own large words stand on the picture; hero-type-led's caption holds the small line over the headline only, on a plate of its own
 OVER_PICTURE, SMALL_WORDS_ONLY = ("overlay-light", "overlay-dark-scrim", "band-over-texture", "caption-over-photo"), ("hero-type-led",)
@@ -75,7 +111,7 @@ LOOK_ASKS = {
     "path_down": "The last sentence of each section makes the reader want the next one, most of all in the long sections that have no button.",
     "offer_clear": "Section 7 says all of the offer in one place: each thing by its plain name first, then what it does for the reader.",
     "doubts_answered": "Write the line under every button new. Each is one finished sentence that answers another doubt the reader has at that place, with one of the owner's facts.",
-    "form_short_safe": "The lines under the first and the last button tell the reader what they get next and what is asked for it, in a visitor's words, never how the page is built.",
+    "form_short_safe": "The sign-up popup's heading and its one line (copy/copy-manifest.json parts.popup, word for word in copy/public-copy.md) tell the reader what happens with the email and phone the form asks for and how what they asked for arrives, in a visitor's words and only from what the owner told.",
     "phone_design": "Shorter headlines and paragraphs of at most two or three short sentences.",
     "ad_match": "The first section holds the ad's promise word for word.",
     "one_action": "Nothing on the page asks for another step, names another offer or gives another address.",
@@ -598,7 +634,9 @@ class Desk:
             "copy": {"<section>": {"<block>": "<words, as the layout below asks for them>"}},
             "pictures": {row["section"]: {slot: ["<picture id>"] * 3 if rule.get("per_entry") else "<picture id>"
                                           for slot, rule in row["pictures"].items()} for row in rows if row["pictures"]},
-            "parts": {"closing": {"headline": "<one last invitation>"}, "footer": {"name": said["business_name"]}}}
+            "parts": {"closing": {"headline": "<one last invitation>"}, "footer": {"name": said["business_name"]},
+                      **({} if sales else {"popup": {"heading": "<the sign-up popup's heading>",
+                                                     "line": "<one whole sentence about the email, phone and how what they asked for arrives>"}})}}
         write(self.run / WRITING / "copy.md", "\n\n".join([
             "# This page",
             f"One {'sales page' if sales else 'sign-up page'} in the {form} form. Visitors arrive {temperature}. "
@@ -607,7 +645,7 @@ class Desk:
             json.dumps(said, indent=2, ensure_ascii=False),
             *([f"The owner's promise stands on the page word for word, whole and in one text, in the first section where it fits: \"{said['promise']}\" It is the "
                "owner's own sentence, so the reviewer finds no fault with its wording."] if said.get("promise") else []),
-            "Claim nothing the owner did not say: no result, number, guarantee, deadline, quote, name or event. "
+            "Claim nothing the owner did not say: no thought, habit, feeling, result, number, guarantee, deadline, quote, name, day or event. "
             + ("" if said.get("proof") else "No proof was given, so the page shows none. ")
             + (f"The letter in section 12 speaks in the first person and is signed with the founder's own name, {said['founder_name']}, and no other. "
                if said.get("founder_name") else "The owner gave no name of the founder: the letter is signed with the business's name, and no name, title or "
@@ -615,6 +653,10 @@ class Desk:
             + ("" if said.get("founder_story") else "No founder story was given, so the letter speaks only from the answers above and invents no scene. ")
             + "What the owner did not give is left out, and no line says so: never write `[MISSING INPUT ...]`, 'not supplied' or any other "
             "stand-in in a file, whatever a guide below says.",
+            *([] if sales else ["The sign-up popup has a heading and one line of its own: they stand in `parts.popup` of copy/copy-manifest.json and word for word "
+               "in copy/public-copy.md. The heading names what the reader gets; the line says in one whole sentence, from what the owner said and nothing "
+               "else, what happens with the email and phone the form asks for and how what they asked for arrives (the owner's answer is under "
+               "`form_reassurance` above). Where the owner told nothing of it, the line leaves it out."]),
             "## The sections, their work and their limits",
             json.dumps(limits, indent=1, ensure_ascii=False),
             "## copy/internal-manuscript.md",
@@ -629,12 +671,13 @@ class Desk:
             self.finished(sales),
             self.criteria(form),
             "The manuscript, the public copy and the manifest hold the same sentences, word for word, and as many steps and items: what one has, all have. "
-            "Only the closing headline and the footer's name are not in the manuscript.",
+            "Only the closing headline, the sign-up popup's heading and line, and the footer's name are not in the manuscript.",
             "## copy/public-copy.md",
             "The same public words without a section heading, a part heading, a CTA marker or any note. One text on each paragraph, in page order: "
             "an item's title and its text are two paragraphs, never `<title>: <text>` on one line. "
             f"every line the copy manifest uses stands here word for word. Each button is `[<its words>]({link})` on its own line, its short line under it. "
-            "A numbered step is `1. <text>`, and its `number` in the manifest is then `1.`. The closing headline and the footer's name stand at the end."
+            "A numbered step is `1. <text>`, and its `number` in the manifest is then `1.`. The closing headline, the sign-up popup's heading and line (on a "
+            "sign-up page) and the footer's name stand at the end, in that order."
             + (f" One whole sentence outside section 1 names {offer}." if temperature in ("warm", "hot") else ""),
             "## copy/copy-manifest.json",
             "Exactly these keys, every <...> filled in. Every sentence in `copy` and `parts` is a whole sentence of copy/public-copy.md. "
@@ -737,9 +780,11 @@ class Desk:
             "'secure', no 'no spam'.",
             "- The next step looks short and safe: " + ("the visitor pays on the checkout page, so the lines under the first and the last button each say in a "
                                                          "visitor's own words what they get when they do, like 'Pay next, and your place is yours.'" if sales else
-                                                         f"the visitor only leaves {writing.in_words(self.asked())} next, so the lines under the first and "
-                                                         "the last button each say in a visitor's own words what is asked of them there, and no line of the page names another. "
-                                                         "Nothing about what comes after that: the owner was not asked.")
+                                                         f"the visitor only leaves {writing.in_words(self.asked())} next, so their sign-up popup has a heading and "
+                                                         "one line of its own (copy-manifest.json parts.popup): in a visitor's own words what is asked of them there, "
+                                                         "what happens with the email and phone they give and how what they asked for arrives, only from what the owner "
+                                                         "told. The lines under the first and the last button each settle another doubt of the reader there, and no line "
+                                                         "of the page names another. Nothing further about what follows: the owner was not asked.")
             + (" Never is our checkout page or the next page all that a line under a button says, like 'You pay on the next page.' or 'Your next step is the "
                "checkout page.': the reader wants to know what they get." if sales else " Never is the next page all that a line under a button says."),
             "- The steps of section 11 stand in the order in which they happen, from the button to the last day: nothing that comes later in time stands before "
@@ -760,7 +805,7 @@ class Desk:
         """The rule for every word that the writer holds before and the reviewer after; the page's plan refuses the plainest breaks of it itself."""
         return "\n".join([
             "## Finished words",
-            "The writer writes by these two rules, and the reviewer refuses words that break one:",
+            "The writer writes by these rules, and the reviewer refuses words that break one:",
             "- Every word speaks to the visitor. What the owner says about the page itself, how it is built or how it works (that it has no form, what a button "
             "opens, its layout, pictures, colors or length), is an order to you and never copy. Never "
             + ("'No form; opens the checkout page.' or 'Opens the checkout page.'" if sales else "'Opens a short form.' or 'The button opens a form.'")
@@ -769,6 +814,8 @@ class Desk:
             "or a short phrase people really say, about one thing. No word is left out to save room, and no two scraps are joined by a semicolon, a colon or a "
             "dash. Never 'Missed it; recording yours.', 'Two hours; workbook kept.' or 'One page; Friday checklist.' Finished, where the owner's facts say so: "
             "'You get the recording if you miss it.', 'The workbook is yours to keep.', 'Recording included.'",
+            "- A headline or a numbered step line is one finished sentence too, and the code refuses the same two scraps joined by a mark there: no "
+            "semicolon, a colon or a dash in a headline or a step line. Those two places only: never body text.",
             f"The reviewer reads each line of {SMALL_TEXTS} by itself, as a visitor would, beside the rest of the copy, and scores them all in one criterion named "
             "finished_words. One line that breaks a rule makes it 5 at most and the verdict fail, and the defects quote that line and say what is wrong with it. "
             "A line that is only short, or that says in a visitor's words what they get next, breaks no rule."])
@@ -776,7 +823,10 @@ class Desk:
     def criteria(self, form):
         """The copy guide's own checks, each by a name the page worker holds the reviewer to: left to choose, it judged one try on what it left out of the next."""
         checks = read(self.skill / "references" / "copy-specs" / f"{form}-v6.json")["emotional_quality_criteria"]["criteria"]
-        rows = [(re.sub(r"\W+", "_", one["name"].casefold()), one["must_be_visible"]) for one in checks]
+        rows = [(re.sub(r"\W+", "_", one["name"].casefold()),
+                 one["must_be_visible"] + (". Only what the owner told: where the owner gave no private admission, decision or comeback, none is written, "
+                                            "and this is scored on what the owner did give" if one["name"] == "Founder vulnerability and rise" else ""))
+                for one in checks]
         rows.append(("section_writing_tests", "Every section passes its own observable writing test; the note names the weakest section and quotes it"))
         founder = (self.facts.get("answers") or {}).get("founder_name")
         rows += [
@@ -786,7 +836,17 @@ class Desk:
              + ("our checkout page or " if self.facts.get("page_kind") == "sales" else "") + "the next page makes it 5 at most, and the note quotes it"),
             ("letter_signature", (f"The letter speaks in the first person and is signed with the founder's own name, {founder}" if founder else
                                   "The owner gave no name of the founder, so the letter is signed with the business's name, which is no fault")
-             + "; a name, title or story that the owner did not give makes it 5 at most")]
+             + "; a name, title or story that the owner did not give makes it 5 at most"),
+            ("owner_words", "Every first-person claim, habit, feeling and promise in the copy, the founder letter above all, is marked against the owner's own "
+             "words in 'What the owner said (the only facts there are)': the note lists each one beside the owner's words that say it, and names any the owner "
+             "never told. One the owner never told makes it 5 at most, and the note quotes it; where the owner told nothing, the copy leaves it out"),
+            ("promises_agree", "Every promise on the page is compared with what the owner said they offer (in 'What the owner said (the only facts there are)') "
+             "and with the page's other sentences: a sentence that contradicts another sentence of the page, a promise that makes what the owner gives everyone "
+             "conditional, or a promise bigger than the owner's offer makes it 5 at most, and the note quotes the two sentences or the promise and the "
+             "owner's words"),
+            ("time_promises", "Every time or duration the page promises (how long a step takes, how long anything lasts) comes from what the owner said and "
+             "stands with the thing it promises: a line under a button answers the doubt of the button above it, never another. A time promise the owner never "
+             "told, or a line under a button about a different thing than its button, makes it 5 at most, and the note quotes it")]
         return "\n".join([
             "## What the review of the words scores", "The reviewer scores every one of these by exactly this name, and may add others. Where the owner gave nothing "
             "for a point, as with no founder story, it is scored on what the owner did give.",
@@ -881,6 +941,15 @@ class Desk:
     def headlines(manifest):
         every = [*(manifest.get("copy") or {}).values(), (manifest.get("parts") or {}).get("closing") or {}]
         return [one["headline"] for one in every if isinstance(one, dict) and isinstance(one.get("headline"), str)]
+
+    @staticmethod
+    def wording(value):
+        """Every text inside a manifest block, in order."""
+        if isinstance(value, dict):
+            return [text for one in value.values() for text in Desk.wording(one)]
+        if isinstance(value, list):
+            return [text for one in value for text in Desk.wording(one)]
+        return [value.replace(" ", " ")] if isinstance(value, str) and value.strip() else []
 
     def face(self):
         """The width of the page's own body typeface, measured on the page's own words and written into the font map, where the
@@ -1055,6 +1124,8 @@ class Desk:
             lines.append(f"{names[0]} does not hold the owner's promise. It stands on the page word for word, whole and in one text, in all three files: '{promised}'")
         parts = held.get("parts") or {}
         missing(f"{names[0]}, the closing headline,", (parts.get("closing") or {}).get("headline"), names[1:2])
+        if isinstance(parts, dict) and isinstance(parts.get("popup"), dict):
+            missing(f"{names[0]}, the popup,", parts["popup"], names[1:2])
         for unit in units:
             if unit.kind != "row" and f" {in_words(unit.text)} " not in within[names[1]]:  # a table's cells stand apart in the public words
                 for one in re.split(r"(?<=[.!?])\s+", unit.text):
@@ -1093,11 +1164,36 @@ class Desk:
                     if founder and f" {in_words(founder)} " not in f" {in_words(' '.join(words.get('signature') or []))} ":
                         long.append(f"the letter is not signed with the founder's own name. End it with {founder}, in every file")
                 manuscript = copy / "copy" / "internal-manuscript.md"
+                headlines = [one for one in self.headlines(held) if isinstance(one, str)]
+                parts = held.get("parts") if isinstance(held.get("parts"), dict) else {}
+                popup = parts.get("popup") if isinstance(parts.get("popup"), dict) else None
+                if popup and isinstance(popup.get("heading"), str):
+                    headlines.append(popup["heading"])
+                steps = [item["text"] for blocks in (held.get("copy") or {}).values() if isinstance(blocks, dict)
+                         for value in blocks.values() if isinstance(value, list) for item in value
+                         if isinstance(item, dict) and "number" in item and isinstance(item.get("text"), str)]
                 if manuscript.is_file():  # told together with the rest, for the writer has only a few tries
+                    import validate_copy_structure
+                    text = manuscript.read_text(encoding="utf-8")
+                    steps += [unit.text for unit in validate_copy_structure.parse_manuscript(text)[0] if unit.kind == "step"]
                     try:
-                        assemble.cp.refuse_unfit_small_print(re.findall(r"\[CTA MICROCOPY:\s*(.*?)\]", manuscript.read_text(encoding="utf-8")))
+                        assemble.cp.refuse_unfit_small_print(re.findall(r"\[CTA MICROCOPY:\s*(.*?)\]", text))
                     except assemble.cp.PlanError as why:
                         long.append(f"{why}. Change it in every file that holds it")
+                for what, lines in (("the headline", headlines), ("the step line", steps)):
+                    try:
+                        assemble.cp.refuse_half_sentences(lines, what)
+                    except assemble.cp.PlanError as why:
+                        long.append(f"{why}. Change it in every file that holds it")
+                if self.facts.get("page_kind") == "opt_in" and not (
+                        popup and all(isinstance(popup.get(name), str) and popup.get(name).strip() for name in ("heading", "line"))):
+                    long.append("copy/copy-manifest.json: parts.popup needs the popup's heading and its one line telling the reader what happens with the "
+                                "email and phone the form asks for and how what they asked for arrives, only from what the owner said")
+                letter = [one for row in rows if "signature" in (row.get("copy") or {})
+                          for one in self.wording((held.get("copy") or {}).get(row["section"]))]
+                if letter:
+                    for fault in owner_claim_faults(letter, (self.facts.get("answers") or {}).get("founder_story")):
+                        long.append(f"copy/copy-manifest.json: {fault}. Change it in every file that holds it")
                 if long:
                     return long
                 empty = [f"section {row['section']} slot {slot}" for row in rows for slot in row["pictures"]
