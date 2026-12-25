@@ -1,0 +1,257 @@
+{
+  "schema": "client-intake-answers/v1",
+  "meta": {
+    "mode": "page",
+    "phase": "pre_build",
+    "page_kind": "sales",
+    "brand_version": 8
+  },
+  "answers": {
+    "audience": {
+      "value": "Solo founders who do every job in their business themselves and end most weeks tired and behind.",
+      "status": "provided",
+      "source": "client"
+    },
+    "business_name": {
+      "value": "Steady Week Studio",
+      "status": "provided",
+      "source": "client"
+    },
+    "deliverables": {
+      "value": [
+        "One live online class of two hours",
+        "The Own Your Week workbook",
+        "A one page weekly plan",
+        "A recording of the class",
+        "A list of ready answers for requests that can wait",
+        "A Friday closing checklist",
+        "A short follow up call for questions one week later"
+      ],
+      "status": "provided",
+      "source": "client",
+      "source_message_ref": "fact:deliverables"
+    },
+    "design_style": {
+      "value": "A",
+      "status": "provided",
+      "source": "client"
+    },
+    "founder_story": {
+      "value": "I ran my small studio alone for six years. I answered every message the minute it came, and my own work waited until night. One Friday I closed the laptop at nine and saw that nothing I had planned was done. I started to write one page every Monday that said what the week was for. After some weeks my evenings were mine again. Now I teach that one page.",
+      "status": "provided",
+      "source": "client"
+    },
+    "funnel_shape": {
+      "value": "single_simple",
+      "status": "provided",
+      "source": "client",
+      "source_message_ref": "fact:funnel_shape"
+    },
+    "offer_description": {
+      "value": "A two hour live online class where people who run a business alone learn to plan one steady week, with a workbook they keep.",
+      "status": "provided",
+      "source": "client"
+    },
+    "offer_name": {
+      "value": "Own Your Week",
+      "status": "provided",
+      "source": "client"
+    },
+    "offer_transformation": {
+      "value": "They know what this week is for, they have time set aside for the work that matters, and they can stop on Friday without guilt.",
+      "status": "provided",
+      "source": "client"
+    },
+    "pains": {
+      "value": [
+        "Every day starts with other people's requests",
+        "The important work keeps moving to next week",
+        "Evenings and weekends fill up with leftovers"
+      ],
+      "status": "provided",
+      "source": "client"
+    },
+    "price": {
+      "value": {
+        "amount_minor": 9700,
+        "currency": "USD"
+      },
+      "status": "provided",
+      "source": "client",
+      "source_message_ref": "fact:price",
+      "confirmation_ref": "owner:yes"
+    },
+    "voice": {
+      "value": "calm, plain, kind",
+      "status": "provided",
+      "source": "client"
+    },
+    "brand_colors": {
+      "value": [
+        "#101828",
+        "#FFFFFF"
+      ],
+      "status": "provided",
+      "source": "client"
+    },
+    "brand_primary": {
+      "value": "#101828",
+      "status": "provided",
+      "source": "client"
+    },
+    "brand_text": {
+      "value": "#101828",
+      "status": "provided",
+      "source": "client"
+    },
+    "brand_background": {
+      "value": [
+        "#FFFFFF"
+      ],
+      "status": "provided",
+      "source": "client"
+    },
+    "interview_mode": {
+      "value": "B: Guide me through each decision (explain options, help them choose)",
+      "status": "default_to_confirm",
+      "source": "safe-default",
+      "note": "Most people want a guide through the decisions; you can change this any time."
+    },
+    "billing": {
+      "value": "All at once",
+      "status": "default_to_confirm",
+      "source": "safe-default",
+      "note": "The simplest checkout until you choose."
+    },
+    "logo": {
+      "value": {
+        "mode": "wordmark",
+        "text": "Steady Week Studio"
+      },
+      "status": "default_to_confirm",
+      "source": "safe-default",
+      "note": "Your business name is shown as a text logo until you send a file."
+    },
+    "fonts": {
+      "value": {
+        "mode": "derive",
+        "suggested": {
+          "name": "Classic editorial",
+          "display": "Playfair Display",
+          "body": "Source Sans 3",
+          "accent": "Source Sans 3",
+          "reason": "Elegant headlines with very readable text."
+        }
+      },
+      "status": "default_to_confirm",
+      "source": "safe-default",
+      "note": "Fonts are chosen to suit your brand and shown to you to confirm."
+    },
+    "photos_founder": {
+      "value": "empty_frame",
+      "status": "default_to_confirm",
+      "source": "safe-default",
+      "note": "An empty photo frame is used; no likeness is generated."
+    },
+    "image_provider": {
+      "value": "kie",
+      "status": "default_to_confirm",
+      "source": "safe-default",
+      "note": "The standard connected image service."
+    },
+    "image_cap": {
+      "value": 264,
+      "status": "default_to_confirm",
+      "source": "safe-default",
+      "note": "The largest funnel's ceiling, so no page is skipped; it is a limit, not a purchase, and paid pictures still need your separate OK."
+    },
+    "copy_profile": {
+      "value": "standard",
+      "status": "default_to_confirm",
+      "source": "safe-default",
+      "note": "Standard length for a sales page until you choose; an opt-in landing page is long-form only."
+    },
+    "payment_plans": {
+      "value": false,
+      "status": "default_to_confirm",
+      "source": "derived-billing",
+      "note": "Derived from your billing answer (All at once); this is never asked."
+    }
+  },
+  "to_confirm": [
+    {
+      "id": "interview_mode",
+      "value": "B: Guide me through each decision (explain options, help them choose)",
+      "reason": "Most people want a guide through the decisions; you can change this any time.",
+      "how_to_change": "Tell me your new answer to \"What is the best way for me to help you with your launch\" (question interview_mode) and I will update it."
+    },
+    {
+      "id": "billing",
+      "value": "All at once",
+      "reason": "The simplest checkout until you choose.",
+      "how_to_change": "Tell me your new answer to \"How do buyers pay: all at once, monthly, or in parts\" (question billing) and I will update it."
+    },
+    {
+      "id": "logo",
+      "value": {
+        "mode": "wordmark",
+        "text": "Steady Week Studio"
+      },
+      "reason": "Your business name is shown as a text logo until you send a file.",
+      "how_to_change": "Tell me your new answer to \"Do you have a logo file we can use\" (question logo) and I will update it."
+    },
+    {
+      "id": "fonts",
+      "value": {
+        "mode": "derive",
+        "suggested": {
+          "name": "Classic editorial",
+          "display": "Playfair Display",
+          "body": "Source Sans 3",
+          "accent": "Source Sans 3",
+          "reason": "Elegant headlines with very readable text."
+        }
+      },
+      "reason": "Fonts are chosen to suit your brand and shown to you to confirm.",
+      "how_to_change": "Tell me your new answer to \"Do you have brand fonts, the typefaces on your logo or website\" (question fonts) and I will update it."
+    },
+    {
+      "id": "photos_founder",
+      "value": "empty_frame",
+      "reason": "An empty photo frame is used; no likeness is generated.",
+      "how_to_change": "Tell me your new answer to \"Do you want a real photo of you on the page\" (question photos_founder) and I will update it."
+    },
+    {
+      "id": "image_provider",
+      "value": "kie",
+      "reason": "The standard connected image service.",
+      "how_to_change": "Tell me your new answer to \"Which image service should make your pictures\" (question image_provider) and I will update it."
+    },
+    {
+      "id": "image_cap",
+      "value": 264,
+      "reason": "The largest funnel's ceiling, so no page is skipped; it is a limit, not a purchase, and paid pictures still need your separate OK.",
+      "how_to_change": "Tell me your new answer to \"What is the most pictures I should make for this launch\" (question image_cap) and I will update it."
+    },
+    {
+      "id": "copy_profile",
+      "value": "standard",
+      "reason": "Standard length for a sales page until you choose; an opt-in landing page is long-form only.",
+      "how_to_change": "Tell me your new answer to \"Should the main page be the standard length, or the long, detailed version\" (question copy_profile) and I will update it."
+    },
+    {
+      "id": "payment_plans",
+      "value": false,
+      "reason": "Derived from your billing answer (All at once); this is never asked.",
+      "how_to_change": "Tell me your new answer to \"Will this offer be paid in full, or do you offer payment plans\" (question payment_plans) and I will update it."
+    }
+  ],
+  "run_id": "run-kept",
+  "pictures_short": {
+    "gallery-walk": 3,
+    "circle-of-trust": 2,
+    "portrait-frame": 2,
+    "front-row": 3,
+    "open-air": 2
+  }
+}

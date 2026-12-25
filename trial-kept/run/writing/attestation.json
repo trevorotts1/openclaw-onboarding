@@ -1,0 +1,9 @@
+{
+  "url": "https://www.example.com/",
+  "attested_by": "the owner",
+  "product": "Own Your Week",
+  "price": {
+    "amount": 97,
+    "currency": "USD"
+  }
+}
