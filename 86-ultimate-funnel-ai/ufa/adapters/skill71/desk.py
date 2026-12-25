@@ -59,7 +59,7 @@ ASKS_PHONE = re.compile(r"\b(?:name|e-?mail)\b(?:[\s,&]|\b(?:and|or|your|an?|the
 FIRST_PERSON = re.compile(r"\b(?:I|I'm|I've|I'd|I'll|me|my|mine|myself|we|we're|we've|we'd|we'll|us|our|ours|ourselves)\b", re.I)
 TIME_SPAN = re.compile(r"\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|"
                        r"eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-]+(years?|months?|weeks?|days?|hours?|minutes?|seconds?|times?)\b", re.I)
-CLOCK_TIME = re.compile(r"\b(?:at|by|around|until|till)\s+(?:\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b", re.I)
+CLOCK_TIME = re.compile(r"\b(?:at|by|around|until|till)\s+(?:\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b", re.I)
 WEEKDAY_OR_MONTH = re.compile(r"\b(?:Mondays?|Tuesdays?|Wednesdays?|Thursdays?|Fridays?|Saturdays?|Sundays?|January|February|March|April|June|July|August|September|October|November|December)\b")
 EVERY_TIME = re.compile(r"\bevery\s+(?:day|morning|evening|night|week|weekend|month|year|time|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b", re.I)
 NUMBER_WORDS = {**{word: str(number) for number, word in enumerate(
