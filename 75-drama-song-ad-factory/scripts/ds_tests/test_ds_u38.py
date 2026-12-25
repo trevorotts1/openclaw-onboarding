@@ -219,6 +219,145 @@ def test_a_word_too_long_for_the_picture_is_drawn_smaller_and_the_others_are_not
     assert usual == 58 and small * 0.6 * len(long) < 720 <= usual * 0.6 * len(long)
 
 
+# ── where will it run: the answer sets the safe margins ─────────────────────
+
+PLACES = ["Facebook or Instagram ad", "TikTok ad", "LinkedIn ad", "A free post", "My own page"]
+
+
+def _asked_where(place):
+    return {"title": "Her Last Dollar", "answers": {**ASKED["answers"], "where": place}}
+
+
+def test_no_where_and_an_unknown_where_are_todays_margins_word_for_word():
+    from final_assembler import captions_burn
+    doc = {"words": [{"word": "hello", "start": 1, "end": 2}]}
+    for wide, high in ((720, 1280), (1280, 720)):                # tall and wide, one after the other
+        today = captions_burn.caption_style(wide, high)
+        assert today["bottom_margin_px"] == high * (0.20 if high >= wide else 0.10) + 24
+        assert today["edge_margin_px"] == 24 and "left_margin_px" not in today
+        for unknown in (None, "", [], "Somewhere else entirely", ["Nope", ""]):
+            assert captions_burn.caption_style(wide, high, where=unknown) == today
+        base = polish.screen({}, doc, 20, wide, high)
+        assert polish.screen({"answers": {"where": "Somewhere else entirely"}}, doc, 20, wide, high) == base
+        unknown = polish.screen(_asked_where("Somewhere else entirely"), doc, 20, wide, high)
+        plain = polish.screen(ASKED, doc, 20, wide, high)
+        for way in (HYPERFRAMES, REMOTION, PLAIN):
+            assert polish.page(way, plain, 480, wide, high) == polish.page(way, unknown, 480, wide, high)
+            assert polish.page(way, base, 480, wide, high, where="Somewhere else entirely") == \
+                polish.page(way, base, 480, wide, high)
+        assert polish.ass(plain, wide, high) == polish.ass(unknown, wide, high) == \
+            polish.ass(plain, wide, high, where="Somewhere else entirely")  # byte for byte
+
+
+@pytest.mark.parametrize("place,left,right,top,bottom", [
+    # tall 720x1280 today: bottom 256+24 = 280
+    ("Facebook or Instagram ad", 50.4, 115.2, 153.6, 382.4),
+    ("TikTok ad", 50.4, 129.6, 179.2, 433.6),
+    ("LinkedIn ad", 50.4, 50.4, 102.4, 280.0),
+    ("A free post", 50.4, 115.2, 179.2, 408.0),
+    ("My own page", 36.0, 36.0, 64.0, 280.0),
+])
+def test_each_place_gets_its_own_margins_on_a_tall_picture(place, left, right, top, bottom):
+    from final_assembler import captions_burn
+    style = captions_burn.caption_style(720, 1280, where=place)
+    assert style["left_margin_px"] == pytest.approx(left)
+    assert style["right_margin_px"] == pytest.approx(right)
+    assert style["top_margin_px"] == pytest.approx(top)
+    assert style["bottom_margin_px"] == pytest.approx(bottom)
+    assert style["bottom_margin_px"] >= 280 and min(left, right, top) >= 24
+
+
+@pytest.mark.parametrize("place,left,right,top,bottom", [
+    # wide 1280x720 today: bottom 72+24 = 96; the picture at hand rules, never the order's shape
+    ("Facebook or Instagram ad", 89.6, 204.8, 86.4, 153.6),
+    ("TikTok ad", 89.6, 230.4, 100.8, 153.6),
+    ("LinkedIn ad", 89.6, 89.6, 57.6, 96.0),
+    ("A free post", 89.6, 204.8, 100.8, 153.6),
+    ("My own page", 64.0, 64.0, 36.0, 96.0),
+])
+def test_each_place_gets_its_own_margins_on_a_wide_picture(place, left, right, top, bottom):
+    from final_assembler import captions_burn
+    style = captions_burn.caption_style(1280, 720, where=place)
+    assert style["left_margin_px"] == pytest.approx(left)
+    assert style["right_margin_px"] == pytest.approx(right)
+    assert style["top_margin_px"] == pytest.approx(top)
+    assert style["bottom_margin_px"] == pytest.approx(bottom)
+    assert style["bottom_margin_px"] >= 96
+
+
+def test_more_than_one_place_ticked_takes_the_widest_margin_of_each_side():
+    from final_assembler import captions_burn
+    got = captions_burn.caption_style(720, 1280, where=["My own page", "TikTok ad", "LinkedIn ad"])
+    assert got["left_margin_px"] == pytest.approx(50.4)
+    assert got["right_margin_px"] == pytest.approx(129.6)
+    assert got["top_margin_px"] == pytest.approx(179.2)
+    assert got["bottom_margin_px"] == pytest.approx(433.6)
+    joined = captions_burn.caption_style(720, 1280, where="TikTok ad, LinkedIn ad")
+    assert joined["right_margin_px"] == pytest.approx(129.6)
+
+
+def test_titles_captions_and_end_card_stay_inside_the_places_margins_and_words_still_fit():
+    from final_assembler import captions_burn
+    doc = {"words": [{"word": "hello", "start": 1, "end": 2},
+                     {"word": "Unbelievablymorethanusual", "start": 3, "end": 5}]}
+    for wide, high in ((720, 1280), (1280, 720)):
+        for place in PLACES:
+            order = dict(_asked_where(place), title="Unbelievablymorethanusual title words here",
+                         shape="both")          # both: the picture at hand still rules
+            texts = polish.screen(order, doc, 20, wide, high)
+            look = captions_burn.caption_style(wide, high, where=place)
+            usable = wide - look["left_margin_px"] - look["right_margin_px"]
+            for text in texts:                                   # title, name, card and captions alike
+                for line in text["lines"]:
+                    longest = max(len(w) for w in line["text"].split())
+                    assert line["size"] * 0.65 * longest <= usable + 1
+            css = polish.page(HYPERFRAMES, texts, 480, wide, high, where=place)[1]
+            assert ".clip{position:absolute;left:%dpx;right:%dpx" % (
+                look["left_margin_px"], look["right_margin_px"]) in css
+            assert ".words{bottom:%dpx}" % look["bottom_margin_px"] in css
+            pad = "padding:0 %dpx;" % look["right_margin_px"] if look["left_margin_px"] == \
+                look["right_margin_px"] else "padding:0 %dpx 0 %dpx" % (
+                    look["right_margin_px"], look["left_margin_px"])
+            assert pad in css
+            assert ".title{top:%dpx" % max(high * 0.16, look["top_margin_px"]) in css
+            words = polish.ass(texts, wide, high, where=place)
+            style = next(x for x in words.splitlines() if x.startswith("Style: words,"))
+            assert style.split(",")[-3:] == ["%d" % look["left_margin_px"],
+                                             "%d" % look["right_margin_px"],
+                                             "%d" % look["bottom_margin_px"]]
+            card = next(x for x in words.splitlines() if x.startswith("Style: card,"))
+            assert card.split(",")[-3:] == ["%d" % look["left_margin_px"],
+                                            "%d" % look["right_margin_px"], "0"]
+
+
+def test_the_answer_travels_from_the_order_through_make_to_the_drawn_page(tools, tmp_path):
+    tools.install(HYPERFRAMES)
+    video = paper(tmp_path / "join.mp4")
+    video.write_text("720 1280 240 0")                            # a tall picture the stand-ins can read
+    told = polish.make(video, _asked_where("TikTok ad"), DOC, tmp_path / "made", HYPERFRAMES)
+    assert Path(told["file"]).is_file()
+    made = (tmp_path / "made" / "page" / "index.html").read_text()
+    assert ".clip{position:absolute;left:50px;right:129px" in made
+    assert ".words{bottom:433px}" in made
+    assert "padding:0 129px 0 50px" in made
+    told = polish.make(video, ASKED, DOC, tmp_path / "none", HYPERFRAMES)
+    assert Path(told["file"]).is_file()
+    plain_page = (tmp_path / "none" / "page" / "index.html").read_text()
+    assert ".clip{position:absolute;left:36px;right:36px" in plain_page
+    assert ".words{bottom:280px}" in plain_page
+
+
+def test_the_answer_travels_to_plain_captions_too(tools, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_FILTERS", "ass")
+    video = paper(tmp_path / "join.mp4")
+    video.write_text("720 1280 240 0")
+    told = polish.make(video, _asked_where("TikTok ad"), DOC, tmp_path / "made", PLAIN)
+    assert told["engine"] == PLAIN and Path(told["captioned"]).is_file()
+    style = next(x for x in (tmp_path / "made" / "captioned.ass").read_text().splitlines()
+                 if x.startswith("Style: words,"))
+    assert style.split(",")[-3:] == ["50", "129", "433"]
+
+
 # ── stand-ins for the programs ──────────────────────────────────────────────
 
 #: A stand-in for every program. What it "makes" says its width, its height, its frames and whether
