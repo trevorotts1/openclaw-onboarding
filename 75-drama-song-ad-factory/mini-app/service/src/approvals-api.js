@@ -177,8 +177,9 @@ export function validatePublish(body) {
     }
     if (names.has(f.name)) return bad('file names must be unique.');
     names.add(f.name);
-    if (typeof f.content_type !== 'string' || !/^(audio|image)\//.test(f.content_type)) {
-      return bad('approval files must be audio or image.');
+    if (typeof f.content_type !== 'string'
+      || !(/^(audio|image)\//.test(f.content_type) || f.content_type === 'video/mp4')) {
+      return bad('approval files must be audio, image or video/mp4.');
     }
     if (!Number.isSafeInteger(f.bytes) || f.bytes <= 0 || f.bytes > MAX_APPROVAL_FILE_BYTES) {
       return bad('each file must be a whole number of bytes, under 25 MB.');

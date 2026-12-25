@@ -636,11 +636,23 @@ function decisionControls(ctx, item) {
   const gate = { pending: 0, failed: false, answerButtons: [] };
   const files = Array.isArray(item.files) ? item.files : [];
   const rows = files.map((file, i) => {
-    const audio = /^audio\//.test(String(file.content_type || ""));
-    const node = audio ? el("audio", { controls: true, preload: "metadata" }) : el("img", { alt: `Picture ${i + 1}` });
+    const type = String(file.content_type || "");
+    const audio = /^audio\//.test(type);
+    const video = type === "video/mp4";
+    // A video's file name carries its `show` label (see decisions.py): the
+    // person who cannot see it still gets its name, as hint text and aria-label.
+    const videoName = video
+      ? String(file.name || "").replace(/^\d+-/, "").replace(/\.[^.]+$/, "")
+          .replace(/[-_]+/g, " ").trim()
+      : "";
+    const node = video
+      ? el("video", { controls: true, preload: "metadata", playsinline: true,
+        style: "max-width:100%", "aria-label": videoName || `Video ${i + 1}` })
+      : audio ? el("audio", { controls: true, preload: "metadata" }) : el("img", { alt: `Picture ${i + 1}` });
     gate.pending += 1;
-    ctx.jobs.push({ item, file, node, button: null, gate, kind: audio ? "audio" : "image" });
-    return el("div", { class: "media-row" }, [el("p", { class: "hint", text: `Number ${i + 1}` }), node]);
+    ctx.jobs.push({ item, file, node, button: null, gate, kind: video ? "video" : audio ? "audio" : "image" });
+    return el("div", { class: "media-row" }, [
+      el("p", { class: "hint", text: videoName || `Number ${i + 1}` }), node]);
   });
 
   const change = choicesOf(item).find((c) => /\bchange\b/i.test(c.label));

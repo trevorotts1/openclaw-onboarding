@@ -17,10 +17,11 @@ FFmpeg cuts the sound and joins the test and the full video. Pictures, songs and
 other units' work: a small stand-in lands them. Time is a planted clock that moves only when no call is
 open.
 
-What this cannot prove: that a real maker takes these requests or looks like this; that the mini app
-plays the test video inside its page (its approval route takes image and audio only, so the card there
-shows the words and buttons and the video rides the chat); that a real studio page accepted the
-needs_you post over the network (a local server takes it here, and the page's own code opens the plan).
+What this cannot prove: that a real maker takes these requests or looks like this; that a real
+browser plays the test video (the page check and test_ds_u21.py drive the shipped page code over
+the shipped service with a video shim, and the chat carries the file too); that a real studio page
+accepted the needs_you post over the network (a local server takes it here, and the page's own code
+opens the plan).
 
 Run: python3 -m pytest 75-drama-song-ad-factory/scripts/ds_tests/test_ds_u49.py
 """
@@ -38,6 +39,7 @@ if _s75o.path.isfile(_s75f):
 del _s75u, _s75o
 # --- end s75 test isolation ---
 import copy
+import hashlib
 import http.server
 import itertools
 import json
@@ -907,7 +909,11 @@ def test_u49_a2_t04_21_the_test_is_made_and_shown_in_chat_and_mini_app_and_yes_w
             {"n": 1, "label": "Yes (recommended)"}, {"n": 2, "label": "Change something"},
             {"n": 3, "label": "Stop here"}]
         assert post["text"].startswith("Here is your quick test. Make the full video?")
-        assert post["files"] == []                     # the page's route takes image and audio only
+        # the joined test itself rides the card, the way an audio file goes today
+        assert post["files"] == [{
+            "name": "1-Your-quick-test.mp4", "content_type": "video/mp4",
+            "bytes": Path(video).stat().st_size,
+            "sha256": hashlib.sha256(Path(video).read_bytes()).hexdigest()}]
 
     message, = [a for a in sent if "--media" in a]
     assert message[1:3] == ["message", "send"]
@@ -929,6 +935,83 @@ def test_u49_a2_t04_21_the_test_is_made_and_shown_in_chat_and_mini_app_and_yes_w
     sends = clip_sends(made_sends(studio))
     assert len(sends) == 3 and [s["input"]["resolution"] for s in sends] == ["480P", "720P", "720P"]
     assert Path(run.items["join"]["file"]).is_file()
+
+
+class Refused(Exception):
+    """The bridge's refusal, stood in for here: a code and the service's words."""
+
+    code = "APPROVAL_PUBLISH_REFUSED"
+
+
+def page_card(install, tmp_path, monkeypatch, shown, send, number=4):
+    """decisions._page for one card, with the studio send stood in here."""
+    folder = tmp_path / ("run%d" % number)
+    folder.mkdir(parents=True)
+    studio_order(folder, "http://127.0.0.1:9")
+    monkeypatch.setattr(install.card, "studio_send", send)
+    d = {"id": "quick-test", "number": number, "status": "open",
+         "ask": "Here is your quick test. Make the full video?",
+         "options": [{"label": "Yes"}, {"label": "Change something"}, {"label": "Stop here"}],
+         "recommended": "Yes", "round": 1, "parts": None, "show": shown}
+    return install.decisions._page(folder, d, {})
+
+
+def test_u49_a2_the_card_carries_a_small_mp4_and_leaves_a_big_or_other_video_off(install, tmp_path, monkeypatch):
+    sent = []
+    small = tmp_path / "joined.mp4"
+    small.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"v" * 100)
+    mark = page_card(install, tmp_path, monkeypatch,
+                     [{"label": "Your quick test", "file": str(small)}],
+                     lambda *a, **kw: sent.append((a, kw)) or {})
+    assert sent[0][1]["files"][0]["name"] == "1-Your-quick-test.mp4"
+    assert sent[0][1]["files"][0]["content_type"] == "video/mp4"
+    assert len(sent[0][1]["choices"]) == 3 and mark == {}
+
+    big = tmp_path / "big.mp4"
+    with big.open("wb") as fh:
+        fh.truncate(25 * 1024 * 1024 + 1)
+    sent.clear()
+    mark = page_card(install, tmp_path, monkeypatch,
+                     [{"label": "Your quick test", "file": str(big)}],
+                     lambda *a, **kw: sent.append((a, kw)) or {}, number=5)
+    assert sent[0][1]["files"] == [] and len(sent[0][1]["choices"]) == 3
+    assert mark == {"video_left_off": ["big.mp4"]}
+
+    webm = tmp_path / "clip.webm"
+    webm.write_bytes(b"webm" * 10)
+    sent.clear()
+    mark = page_card(install, tmp_path, monkeypatch,
+                     [{"label": "Your quick test", "file": str(webm)}],
+                     lambda *a, **kw: sent.append((a, kw)) or {}, number=6)
+    assert sent[0][1]["files"] == [] and mark == {"video_left_off": ["clip.webm"]}
+
+    # the delivery card's video goes the same way, under its own label
+    sent.clear()
+    mark = page_card(install, tmp_path, monkeypatch,
+                     [{"label": "The video", "file": str(small)}],
+                     lambda *a, **kw: sent.append((a, kw)) or {}, number=7)
+    assert sent[0][1]["files"][0]["name"] == "1-The-video.mp4" and mark == {}
+
+
+def test_u49_a2_an_older_service_refusing_video_gets_the_same_card_without_it(install, tmp_path, monkeypatch):
+    small = tmp_path / "joined.mp4"
+    small.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"v" * 8)
+    calls = []
+
+    def old_service(*a, **kw):
+        calls.append((a, kw))
+        if len(calls) == 1:
+            raise Refused("approval files must be audio or image.")
+        return {}
+
+    mark = page_card(install, tmp_path, monkeypatch,
+                     [{"label": "Your quick test", "file": str(small)}], old_service)
+    assert len(calls) == 2
+    assert calls[0][0][1:3] == calls[1][0][1:3]          # same stage and version: one card
+    assert calls[0][1]["files"][0]["content_type"] == "video/mp4"
+    assert calls[1][1]["files"] == [] and len(calls[1][1]["choices"]) == 3
+    assert calls[0][1]["choices"] == calls[1][1]["choices"]
+    assert mark == {"video_left_off": ["1-Your-quick-test.mp4"]}   # noted once, in the shown mark
 
 
 def test_u49_a2_t04_21_change_something_ends_the_run_and_asks_the_page_to_open_the_plan(studio):

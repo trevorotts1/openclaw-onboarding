@@ -35,9 +35,11 @@ After the answer:
     Change something the same, and the studio page is told needs_you (one plain sentence, no code) so
                      the client's plan screen opens again with their answers.
 
-shortcut: the test's joined video is attached to the chat like the delivery file; the mini app's
-approval route takes image and audio only, so its card shows the question and its three buttons until
-the service and the page carry a video.
+shortcut: none for the card now: the joined MP4 rides the mini app card like an audio file goes
+today (same upload, digest and address), plays inside the card with the browser's own controls and
+no autoplay, and the chat carries it too. When the service is older than the engine or the file is
+over the service's 25 MB limit, the card still comes with its words and buttons and the video is
+left off (decisions.py notes it once in the card's shown mark).
 """
 from __future__ import annotations
 

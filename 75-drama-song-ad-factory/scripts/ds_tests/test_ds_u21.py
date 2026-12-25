@@ -125,7 +125,11 @@ await renderApprovalsFor({ order_id: "r_ab12cd34" }, root); await settle();
 const look = () => ({ status: status.textContent, cards: root.children.map((c) => ({
   text: all(c).map((n) => n.textContent).filter(Boolean).join("\n"),
   buttons: all(c).filter((n) => n.tagName === "BUTTON").map((b) => ({ label: b.textContent, locked: "disabled" in b.attrs })),
-  media: all(c).filter((n) => ["AUDIO", "IMG"].includes(n.tagName)).map((n) => String(n.attrs.src || "").slice(0, 5)) })) });
+  media: all(c).filter((n) => ["AUDIO", "IMG", "VIDEO"].includes(n.tagName)).map((n) => String(n.attrs.src || "").slice(0, 5)),
+  videos: all(c).filter((n) => n.tagName === "VIDEO").map((n) => ({
+    src: String(n.attrs.src || "").slice(0, 5), controls: "controls" in n.attrs,
+    autoplay: "autoplay" in n.attrs, preload: n.attrs.preload || null,
+    label: n.attrs["aria-label"] || null, style: n.attrs.style || null })) })) });
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const c = JSON.parse(line);
   if (c.advance) {
@@ -582,6 +586,36 @@ def test_the_page_refuses_a_late_tap_and_a_slow_engine_is_caught(studio, monkeyp
     s.until("open", **{"question box": None})
     s.seen = s.on_page(tap="Yes")
     assert s.until("answered", **{"mini app": "answered"}) > 30
+
+
+@needs_node
+def test_a_card_with_a_video_shows_it_on_the_page_and_still_answers(studio):
+    """U49 ADV-1, through the shipped service and page: the quick-test card and the delivery
+    card (the two cards that carry a video in `show`) play it in the page and answer."""
+    s = studio()
+    video = s.tmp / "joined.mp4"
+    video.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"v" * 64)
+
+    decisions.ask(s.run, "quick-test", show=[{"label": "Your quick test", "file": str(video)}])
+    assert s.until("open", **{"question box": None}) <= 30, s.places()
+    card = [c for c in s.seen["cards"] if "Here is your quick test" in c["text"]][0]
+    assert card["videos"] == [{"src": "blob:", "controls": True, "autoplay": False,
+                               "preload": "metadata", "label": "Your quick test",
+                               "style": "max-width:100%"}], card["videos"]
+    assert card["text"].index("Your quick test") < card["text"].index("Yes (recommended)")
+    assert not any(b["locked"] for b in card["buttons"])
+    s.seen = s.on_page(tap="Yes (recommended)")
+    assert s.until("answered") <= 30, s.places()
+    assert s.run.decisions["quick-test"]["answer"] == "Yes"
+
+    decisions.ask(s.run, "delivery", show=[{"label": "The video", "file": str(video)}])
+    delivery_ask = s.run.decisions["delivery"]["ask"]
+    assert s.until("open", **{"question box": None}) <= 30, s.places()
+    card = [c for c in s.seen["cards"] if delivery_ask in c["text"]][0]
+    assert card["videos"][0]["label"] == "The video" and card["videos"][0]["src"] == "blob:"
+    s.seen = s.on_page(tap="No, it is great (recommended)")
+    assert s.until("answered") <= 30, s.places()
+    assert s.run.decisions["delivery"]["answer"] == "No, it is great"
 
 
 def test_r_dec_2_of_many_programs_at_the_same_moment_one_gets_in(root):
