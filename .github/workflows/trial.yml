@@ -1,0 +1,40 @@
+name: Trial, never merged
+on:
+  push:
+    branches: [OPUS-STOP-AND-IDEA-RUN2]
+permissions:
+  contents: read
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, red]
+    name: part ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: |
+          git checkout -q -f ${{ github.sha }}~1
+          python3 -m pip install -q pytest pyyaml pillow==11.3.0 jsonschema playwright==1.64.0 requests click
+          python3 -m playwright install --with-deps chromium > /dev/null
+      - shell: bash {0}
+        run: |
+          bad=0; n=0
+          run() { echo "=== $2"; (cd "$1" && timeout 1500 python3 -B -m pytest -q -p no:cacheprovider --tb=short "$GITHUB_WORKSPACE/$2" > /tmp/l 2>&1); r=$?
+            [ $r = 0 ] || { bad=1; echo "RED $r $2"; grep -E "^(FAILED|ERROR|SUBFAIL|E  )" /tmp/l | cut -c1-400 | head -60; }; tail -1 /tmp/l; }
+          if [ "${{ matrix.part }}" = red ]; then
+            bash scripts/bump-version.sh --check; echo "version check: $?"
+            python3 -I 86-ultimate-funnel-ai/scripts/build_pack.py --out /tmp/pack --commit "$(git rev-parse HEAD)" && ls /tmp/pack
+            git checkout fa3dd41b7ee79344b77628eab7c94fdc20f1e63f -- 86-ultimate-funnel-ai/ufa/campaign/commands/dispatcher.py 86-ultimate-funnel-ai/ufa/campaign/composition 86-ultimate-funnel-ai/ufa/core 86-ultimate-funnel-ai/ufa/adapters
+            run 86-ultimate-funnel-ai 86-ultimate-funnel-ai/tests/F09/test_version_b_idea.py; run 86-ultimate-funnel-ai 86-ultimate-funnel-ai/tests/F22/test_page_check_and_version_b.py
+            [ $bad = 1 ] && echo "RED WITHOUT, as it should be" && exit 0 || exit 1
+          fi
+          for d in 86-ultimate-funnel-ai/tests/*/; do [ $((n % 8)) = "${{ matrix.part }}" ] && run 86-ultimate-funnel-ai "${d%/}"; n=$((n+1)); done
+          exit $bad
