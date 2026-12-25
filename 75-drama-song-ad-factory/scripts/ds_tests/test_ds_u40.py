@@ -104,6 +104,12 @@ What it looks like: a small tidy baking kitchen with a steel counter
 ### SHOP
 What it looks like: a bright corner shop with a blue door and full shelves
 
+### STREET
+What it looks like: a narrow street with old brick houses and one tall tree
+
+### HALLWAY
+What it looks like: a dim hallway with a coat rack and a yellow lamp
+
 ## KEY PROPS
 ### RED APRON
 What it is: a worn denim apron with a pocket full of wooden spoons
@@ -411,7 +417,7 @@ class Service:
     def waits(self, name, order):
         self.orders[name] = dict({"order_id": name, "client_id": CLIENT, "state": "waiting",
                                   "title": "Cookie Kit"}, **order)
-        self.line = "[drama-studio order %s waiting] Cookie Kit" % name
+        self.line = 'DRAMA_ORDER %s "Cookie Kit"' % name
 
 
 # ── the engine on that install ──────────────────────────────────────────────
@@ -582,12 +588,123 @@ def delivered(studio, run):
     return end
 
 
-def test_smoke(studio):
-    run, shown = studio.chat()
-    assert shown == LOCKED
-    code, told = studio.resume("--all")
-    print(json.dumps(told, indent=1)[:3000])
-    print(studio.client.cards())
+def once_each(studio, run):
+    """No job was paid for twice: every item has one job, and KIE took no other."""
+    jobs = [job["task_id"] for item in studio.read(run).items.values() for job in item["jobs"]]
+    assert len(jobs) == len(set(jobs)) == len(studio.kie.jobs), (len(studio.kie.jobs), [
+        (item["id"], [job["task_id"] for job in item["jobs"]]) for item in studio.read(run).items.values()
+        if item["jobs"]], [(k, j["model"]) for k, j in studio.kie.jobs.items()])
+
+
+def answers(install, picks=(), more=(), ids=True):
+    """The order as studio.js locks it in: a reply for every screen on the way, the recommended one unless
+    `picks` names another, with the details of `more` as its second line; then the "yes" of the recap."""
+    card = install.card.Questionnaire(install.card.load_questions(), {"ultra_priced": True, "own_plan_ready": True})
+    picks, more = dict(PICKS, **dict(picks)), dict(more)
+    said, replies = {}, []
+    while True:
+        q = next((q for q in card.path(said) if q["id"] not in said), None)
+        if q is None:
+            break
+        name = q["id"]
+        if q["kind"] == "text":
+            said[name] = {"text": picks[name]}
+            reply = picks[name]
+        elif q["kind"] == "two-part":
+            said[name] = more.get(name, {"items": ["The video"], "spend": 25})
+            reply = "Changed\n" + json.dumps(said[name])
+        else:
+            options = card.options_for(q, said)
+            n = picks.get(name) or card.recommended_option(q, said)
+            said[name] = {"n": n, "text": options[n - 1]["text"]}
+            reply = "%d. %s" % (n, options[n - 1]["text"]) + (
+                "\n" + json.dumps(more[name]) if name in more else "")
+        replies.append(reply)
+    return {"replies": replies + ["yes"], "reply_ids": list(said) + [""]}
+
+
+PICKS = {"offer": "Cookie Kit - a red tin of cookie cutters. $20", "link": "https://example.com/kit",
+         "audience": "Moms who bake with their children.", "permission": 1}
+CAST = {"characters": {"rows": [{"name": "Maya", "about": "34, tired but hopeful"},
+                                {"name": "Tasha", "about": "a baker who laughs"}]},
+        "voice": {"voices": [2, 1]}}
+
+
+def one_by_one(studio):
+    """The planted pause: a picture waits until no other picture is on its way."""
+    ledger = studio.at.ledger.Ledger
+    can_start = ledger.can_start
+
+    def waits(run, item):
+        return can_start(run, item) and not (item["kind"] == "picture" and any(
+            other["kind"] == "picture" and other["status"] in ("ready", "sending", "sent")
+            for other in run.items.values()))
+    studio.patch.setattr(ledger, "can_start", waits)
+
+
+# ── U40-A3: from the first question to the delivery, inside the time of R-TIME-2 ──
+
+@needs_ffmpeg
+@pytest.mark.parametrize("seconds", (60, 180))
+def test_u40_a3_a_chat_becomes_a_delivered_song_video_in_time(studio, seconds):
+    run, shown = studio.chat(say={"length": {60: "1", 180: "4"}[seconds]}, target="123456")
+    assert shown == LOCKED                                      # and nothing else is said
+    assert studio.at.outbox.load_origin(str(run))["conversation_id"] == "123456"
+    code, told = studio.resume("--all", seconds=seconds)
+    assert code == 0 and told["reason_code"] == "resumed", told
     end = delivered(studio, run)
-    print("TOOK", took(run), len(studio.kie.jobs))
+    assert end.order["length_s"] == seconds and end.order["video"] == "music"
+    print("R-TIME-2: %d seconds of video in %d seconds" % (seconds, took(run)))
     assert took(run) < TIME_2
+    once_each(studio, run)
+    cards = studio.client.cards("chat")
+    assert [c for c in cards if not c.startswith("money")] == [
+        "script-ok", "song-choice", "pictures-ok", "delivery"]
+    # the words are a page to read: the story, and the song without its own marks
+    page = Path(next(show for _, card, _, show in studio.client.seen if card == "script-ok")[0]["file"])
+    text = page.read_text(encoding="utf-8")
+    assert text.startswith("1. MAYA counts every dollar") or "MAYA counts every dollar" in text.split("\n")[0]
+    assert "We rise above the noise tonight" in text and "ONE LONG SCENE" not in text
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("seconds", (60, 180))
+def test_u40_a3_a_pause_that_makes_pictures_one_after_the_other_is_too_slow(studio, seconds):
+    one_by_one(studio)
+    run, _ = studio.chat(say={"length": {60: "1", 180: "4"}[seconds]})
+    studio.resume("--all", seconds=seconds)
+    delivered(studio, run)
+    print("R-TIME-2, planted: %d seconds of video in %d seconds" % (seconds, took(run)))
+    assert not took(run) < TIME_2
+
+
+@needs_ffmpeg
+def test_u40_a3_a_mini_app_order_becomes_a_delivered_song_video_in_time(studio):
+    code, line = studio.page("r_0a1b2c3d", answers(studio.at))
+    run = studio.runs / "r_0a1b2c3d"
+    assert code == 0 and line["run_dir"] == str(run.resolve())
+    assert line["next"].endswith("factory.py resume --run-dir %s" % run.resolve())
+    code, told = studio.resume("--run-dir", run)
+    assert code == 0, told
+    delivered(studio, run)
+    assert took(run) < TIME_2
+    once_each(studio, run)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("seconds", (60, 180))
+def test_u40_a3_a_mini_app_order_becomes_a_delivered_tv_drama_in_time(studio, seconds):
+    code, line = studio.page("r_0a1b2c3d", answers(
+        studio.at, {"video_kind": 2, "length": {60: 1, 180: 4}[seconds]}, CAST))
+    run = studio.runs / "r_0a1b2c3d"
+    assert code == 0, line
+    code, told = studio.resume("--run-dir", run, seconds=seconds)
+    assert code == 0, told
+    end = delivered(studio, run)
+    print("R-TIME-2, TV drama: %d seconds of video in %d seconds" % (seconds, took(run)))
+    assert took(run) < TIME_2
+    once_each(studio, run)
+    assert [c for c in studio.client.cards() if not c.startswith("money")] == [
+        "script-ok", "pictures-ok", "sound-ok", "delivery"]
+    voices = json.loads((run / "sound" / "voices.json").read_text(encoding="utf-8"))
+    print(voices, end.order["voices"])
