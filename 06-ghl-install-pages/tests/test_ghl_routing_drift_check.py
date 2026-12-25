@@ -325,6 +325,8 @@ class TestCli:
                 receipt_path=str(tmp_path / "receipt.json"),
             )
         monkeypatch.setattr(rdc, "run_routing_drift_check", _fake_run)
+        monkeypatch.setattr(rdc.ghl_vercel, "resolve_token",
+                            lambda *a, **k: "fake")
         rc = rdc.main([
             "--evidence-root", str(tmp_path / "ev"),
             "--project-dir", str(tmp_path / "proj"),
