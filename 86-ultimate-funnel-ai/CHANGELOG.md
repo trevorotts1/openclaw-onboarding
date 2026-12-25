@@ -2,6 +2,11 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.8] - December 25, 2026
+
+### Changed
+- The kinds contract test knows the new shared approval kind `copy` (Skill 6, the owner's yes to a page's words). Tests only: this skill's own seven approval kinds and its behaviour are unchanged.
+
 ## [v1.0.7] - December 25, 2026
 
 ### Fixed
