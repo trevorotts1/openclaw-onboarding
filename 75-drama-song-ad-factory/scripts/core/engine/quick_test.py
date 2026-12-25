@@ -182,7 +182,7 @@ def _last_gap(pauses, target):
     return round(float(target), 3), True
 
 
-def test_plan(run, seconds, longest):
+def plan_of_the_test(run, seconds, longest):
     """The cut plan of the quick test: the start of the real video, ending at the last gap at or
     before the asked seconds (R-CUT-2), its pieces no longer than the test road's longest clip."""
     sound = run.folder / song.SOUND
@@ -281,7 +281,7 @@ def _start(run, want):
     """Make the test's cut plan, its sound pieces and its own items; hold the full video back."""
     seconds = want["seconds"]
     cfg = config(run, seconds)
-    doc = test_plan(run, seconds, cfg["longest_s"])
+    doc = plan_of_the_test(run, seconds, cfg["longest_s"])
     if not doc["pieces"]:
         raise NoTest("the sound has no piece for the quick test")
     money = _price(run, cfg, doc["pieces"])
