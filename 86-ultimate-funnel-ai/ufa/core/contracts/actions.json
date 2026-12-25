@@ -295,6 +295,7 @@
    "no_model": false,
    "jobs": ["landing_page"],
    "inputs": {
+    "description": "After the owner's yes to the plan, send this command again at once with these inputs; nothing has to be looked up first. Until it answers running, no build was started.",
     "type": "object",
     "additionalProperties": false,
     "required": [
@@ -304,7 +305,7 @@
     "properties": {
      "page_key": {"$ref": "common.json#/$defs/id"},
      "page_kind": {"$ref": "common.json#/$defs/landing_kind"},
-     "promise_id": {"$ref": "common.json#/$defs/id"},
+     "promise_id": {"$ref": "common.json#/$defs/promise_id"},
      "offer_revision": {"type": "integer", "minimum": 1},
      "design_system": {"$ref": "common.json#/$defs/design_system"},
      "visitor_temperature": {"$ref": "common.json#/$defs/visitor_temperature"},
@@ -1351,7 +1352,7 @@
       "description": "null makes a new one.",
       "anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]
      },
-     "promise_id": {"$ref": "common.json#/$defs/id"},
+     "promise_id": {"$ref": "common.json#/$defs/promise_id"},
      "target": {
       "type": "object",
       "additionalProperties": false,

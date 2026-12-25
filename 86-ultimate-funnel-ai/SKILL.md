@@ -1,7 +1,7 @@
 ---
 name: ultimate-funnel-ai
 description: "Plan, connect, measure and improve a client's ad-to-outcome campaign as one campaign record: confirm the offer and audiences, match every ad promise to its page, give each audience page two versions, count what visitors saw and did once, keep undo points, run Convert & Flow's own split tests, send named alerts, reconcile the numbers daily, write the weekly report and give one plain next recommendation. Use when the owner asks for ads matched to pages, wants to know which ads brought people who showed up or booked, or wants an ad-to-result campaign improved step by step. A request for ads alone stays with Skill 48, a focused page with Skill 71, a multi-step funnel with Skill 49, and a seasonal sale launch with Skill 83."
-version: 1.0.8
+version: 1.0.9
 ---
 
 # Ultimate Funnel AI (Skill 86)
@@ -180,6 +180,9 @@ not show the winner yet, wait until it does, ask for a fresh yes and send the sa
 result names the client's `next_idea`: build it with `page.build_version_b`, put it in the destination and
 send `test.register` under a new test id. The owner may leave out an idea that needs a paid picture (B2)
 or real proof (B8); the idea after it is accepted too.
+
+What each idea B0 to B8 changes stands in `ufa/core/contracts/schemas/common.json`, under `idea`. The plan of a yes to
+version B says "Version B changes only" and those exact words; a build of another idea than the yes named is refused.
 
 A `page.restore` that did not verify locks the page. Read the live page, settle it, then send
 `page.unlock` (`page_key`).

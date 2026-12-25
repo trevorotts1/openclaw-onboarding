@@ -2,6 +2,12 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.9] - December 24, 2026
+
+### Fixed
+- Version B is built as the idea the owner said yes to. The agent now reads in plain words what each code B0 to B8 changes, the card must say it in the same words ("Version B changes only ..."), and a build of another idea than the card named is refused before anything starts.
+- After the owner's yes to a page the agent no longer looks for a "promise id". It reads that no promise record exists, that the page key is the name to send, and that the build is sent again at once.
+
 ## [v1.0.8] - December 24, 2026
 
 ### Fixed
