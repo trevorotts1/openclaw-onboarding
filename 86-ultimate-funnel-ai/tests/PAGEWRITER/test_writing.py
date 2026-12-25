@@ -155,15 +155,15 @@ class Writing(unittest.TestCase):
             command, run = rig.page_revision_commands({"page_kind": "opt_in", "form_id": "form-1"}), Path(host.run_folder(rig.CLIENT, rig.RUN))
             ask = lambda: adapter._answered("", command, run, "opt_in", "long-form", None)  # noqa: E731
             ask()
-            state = run / "private/runner-state.json"
+            state, failed = run / "private/runner-state.json", "review failed after the item's one return: "
             left = {"copy:work:stage": {"status": "blocked", "attempts": [{}, {}], "review_returns": 1,
-                                        "blocked_reason": adapter_module.REVIEW_FAILED + "voice scored 7\n\npromise scored 6"},
+                                        "blocked_reason": failed + "voice scored 7\n\npromise scored 6"},
                     "copy:review:stage": {"status": "done", "attempts": [{}]}, "copy:stageclose:stage": {"status": "blocked"}}
             desk.write(state, {"nodes": left})
             ask()
             self.assertEqual(desk.read(state)["nodes"], {"copy:work:stage": {
                 "status": "pending", "attempts": [], "retry_context": f"\n{adapter_module.RETURNED}\nvoice scored 7\npromise scored 6\n"}})
-            self.assertIn(adapter_module.REVIEW_FAILED, (SKILL_71 / "scripts/swarm_runner.py").read_text(encoding="utf-8"), "the runner's own words")
+            self.assertIn(failed, (SKILL_71 / "scripts/swarm_runner.py").read_text(encoding="utf-8"), "the runner's own words")
             desk.write(state, {"nodes": {**left, "copy:work:stage": {"status": "blocked", "blocked_reason": "timeout failure after 1 retry (attempt 2)"}}})
             ask()
             self.assertEqual(desk.read(state)["nodes"], {}, "words that were never finished begin anew, with their review")
