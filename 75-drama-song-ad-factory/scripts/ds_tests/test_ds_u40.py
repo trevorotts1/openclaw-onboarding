@@ -698,6 +698,40 @@ def test_u40_a3_a_mini_app_order_becomes_a_delivered_song_video_in_time(studio):
 
 
 @needs_ffmpeg
+def test_the_next_episode_is_made_with_the_pictures_of_the_one_before(studio):
+    """The page's order for a next episode, all the way: planner.py takes the library over."""
+    studio.page("r_0a1b2c3d", answers(studio.at))
+    studio.resume("--all")
+    delivered(studio, studio.runs / "r_0a1b2c3d")
+    before = len(studio.kie.jobs)
+    code, line = studio.page("r_0a1b2c3e", answers(studio.at, {"story_source": 2}, {"story_source": {
+        "story": "Maya opens a second shop.", "episode_after": "r_0a1b2c3d"}}))
+    assert code == 0 and line["order_id"] == "r_0a1b2c3e"
+    studio.resume("--all")
+    end = delivered(studio, studio.runs / "r_0a1b2c3e")
+    made = [job["model"] for job in list(studio.kie.jobs.values())[before:]]
+    assert end.order["kept"]["pictures"] and not [m for m in made if m.startswith(("gpt-image", "nano"))], made
+    assert "Maya opens a second shop." in end.items["bible"]["brief"]
+
+
+@needs_ffmpeg
+def test_a_star_whose_photo_never_came_is_asked_for_and_no_face_is_made_up(studio):
+    """A chat takes no photo, and the page lets the client go on without one."""
+    studio.client.says["photo"] = None                          # the client has not looked yet
+    run, _ = studio.chat(say={"who_stars": "2", "permission": "yes"})
+    place = run / studio.at.factory.engine_order(run)["star_photos"][0]
+    studio.resume("--all", dead=lambda: studio.clock.time() - studio.start >= 150)
+    held = studio.read(run)
+    assert held.decisions["photo"]["status"] == "open" and held.items["bible"]["status"] == "done"
+    assert not [item["id"] for item in held.items.values() if item["kind"] == "picture" and item["jobs"]]
+    place.parent.mkdir(parents=True)
+    place.write_bytes(picture())
+    studio.resume("--all")
+    end = delivered(studio, run)
+    assert end.decisions["photo"]["status"] == "closed" and end.items["face-01"]["file"].endswith("star-photo.jpg")
+
+
+@needs_ffmpeg
 @pytest.mark.parametrize("seconds", (60, 180))
 def test_u40_a3_a_mini_app_order_becomes_a_delivered_tv_drama_in_time(studio, seconds):
     code, line = studio.page("r_0a1b2c3d", answers(
@@ -772,6 +806,25 @@ def test_a_script_that_talks_too_long_is_written_shorter_and_kept_lines_are_paid
     voiced = [job for job in studio.kie.jobs.values() if job["model"] == studio.at.tv.MODEL_VOICE]
     assert len(voiced) == len(re.findall("Line", spoken(60 * 1.4)))
     assert abs(end.items["voice-track"]["master_length_s"] - 60) <= 6
+
+
+def test_the_plain_lines_of_a_writer_become_the_script_that_is_voiced(install):
+    told = install.factory._script_doc("""**TITLE: The Tin**
+ACT 1: Before dawn
+SCENE 1: the KITCHEN, night
+**JOSÉ (whispering)**: One tin: that is all we have.
+(She looks at him.)
+MAYA O’NEIL (firmly): Then we bake.
+MAYA O’NEIL: Now.
+ACT TWO: The shop
+JOSÉ (glad): It is open!""")
+    assert [(s["act"], s["heading"], [(x["speaker"], x["feeling"], x["words"]) for x in s["lines"]]) for s in told["scenes"]] == [
+        (1, "the KITCHEN, night", [("JOSÉ", "whispering", "One tin: that is all we have."), (
+            "MAYA O’NEIL", "firmly", "Then we bake."), ("MAYA O’NEIL", "naturally", "Now.")]),
+        (2, "", [("JOSÉ", "glad", "It is open!")])]
+    assert install.tv.parse_script(json.dumps(told))["scenes"]
+    assert install.factory._script_doc("MAYA: We bake.\nTASHA: Now.")["scenes"][0]["lines"][1]["speaker"] == "TASHA"
+    assert install.factory._script_doc("I can not write this script. Note: it is too long.") is None
 
 
 def first(run, name, what):
@@ -1039,6 +1092,7 @@ def test_not_yet_starts_nothing_and_a_later_yes_starts_one_run(studio):
     assert json.loads((run / "control/order.json").read_text(encoding="utf-8"))["status"] == "waiting_permission"
     assert studio.resume("--run-dir", run)[1]["reason_code"] == "no-ledger"
     assert studio.at.ledger.open_runs() == [] and not (run / "ledger.jsonl").exists()
+    switch(studio.at, False)                                    # a chat that began for the engine stays its
     assert studio.chat(say={"permission": "yes"})[1] == LOCKED
     assert studio.at.ledger.open_runs() == [str(run.resolve())] and len(lines_of(run)) == 1
 
@@ -1167,7 +1221,7 @@ def test_the_details_of_an_answer_reach_the_field_that_is_read(studio):
     assert "MAYA: 34, tired but hopeful; TASHA; person 3: a boy of nine" in told["characters"]
     assert [p["name"] for p in order["people"]] == ["maya", "Tasha", ""]
     # a photo that has not come yet keeps its place, so the engine asks for it and makes no face up
-    assert order["people"][0]["photo"] == "intake/uploads/u-maya" and "photo" not in order["people"][1]
+    assert order["people"][0]["photo"] == "intake/uploads/u-maya.jpg" and "photo" not in order["people"][1]
     assert order["product_photos"] == ["/here/u-logo.png"] and order["star_photos"] == ["/here/u-star.jpg"]
     assert order["shape"] == "both" and order["see"] == ["sound"] and order["picture_maker"] == "nano-banana-3"
     assert order["quick_test"] == {"on": True, "seconds": 30}

@@ -4741,11 +4741,12 @@ def engine_order(run_dir, saved=None, studio=None):
         return [str(one).strip() for one in rows or () if str(one).strip()]
 
     def photos(rows):
-        """Where the bridge has put them. One that never came keeps the place it should have: then
-        pauses.py asks the client for it, and no face is made up in silence."""
+        """Where the bridge has put them. One that never came, or that the client only spoke of (a chat
+        takes no photo), keeps the place it should have, with the ending an upload needs: then pauses.py
+        asks the client for it, and no face is made up in silence."""
         here = {one["upload_id"]: one["path"] for one in studio.get("uploads") or ()}
         ids = [one for one in texts(rows) if UPLOAD_ID.fullmatch(one)]
-        return [here.get(one) or "intake/uploads/" + one for one in ids]
+        return [here.get(one) or "intake/uploads/%s.jpg" % one for one in ids]
 
     tv, seconds = said["video_kind"]["n"] == 2, said["length"]["option"]["seconds"]
     modes = _load(Path(__file__).resolve().parents[3] / "references" / "quality-modes.json")
@@ -4781,7 +4782,8 @@ def engine_order(run_dir, saved=None, studio=None):
         {"photo": photos([row["photo"]])[0]} if photos([row.get("photo")]) else {})} for row in rows]
     order["product_photos"] = photos(said["who_stars"].get("product_photos"))
     if said["who_stars"]["n"] > 1:
-        order["star_photos"] = photos(said["who_stars"].get("star_photos"))
+        order["star_photos"] = photos(said["who_stars"].get("star_photos")) or [
+            "intake/uploads/star-photo.jpg"]
 
     if tv:
         order.update(music=not said["sound"]["text"].lower().startswith("no music"),
@@ -4845,6 +4847,8 @@ def start_engine_run(run_dir, clock=time.time):
 
 MOST_SHOWN = 40        # files on one card: MAX_APPROVAL_FILES of the mini app's service
 SCRIPT_TRIES = 3       # a script nobody can read is written again this often
+#: shortcut: when all three versions are still unreadable after that, the run stands still with its
+#: `tv_script_error`; ask for them once more, with a rest in between, if that is ever seen.
 LINE_GAP_S = 0.4       # the quiet after a spoken line, as in tv_drama.py's own example
 
 #: shortcut: tv_drama.py asks for its script as JSON, and writers.py sends back every text with
@@ -4857,20 +4861,23 @@ SCENE: the place, day or night
 NAME (how it is said): the words that are said
 Every line that is said has the name in capitals. Start a new ACT when the story turns, about every
 two minutes, and a new SCENE when the place changes."""
-SCRIPT_LINE = re.compile(r"([A-Z][A-Z0-9 .'&-]{0,39}?)\s*(?:\(([^()]*)\))?\s*:\s*(\S.*)")
+SCRIPT_LINE = re.compile(r"([^\W\d_][\w .'’&-]{0,39}?)\s*(?:\(([^()]*)\))?\s*:\s*(\S.*)")
 
 
 def _script_doc(text):
     """The writer's plain lines as the script tv_drama.py reads, or None when they are no script."""
+    lines = [raw.replace("*", "").strip(" #\t") for raw in str(text).splitlines()]
+    people = {said[1] for said in map(SCRIPT_LINE.fullmatch, lines)     # "TITLE: ..." is nobody's line
+              if said and said[2] and said[1].isupper()}
     scenes, act = [], 1
-    for line in (raw.replace("*", "").strip(" #\t") for raw in str(text).splitlines()):
-        turn, place = re.fullmatch(r"(?i)act\s+(\d+)\W*", line), re.match(r"(?i)scene\b[\s\d]*:\s*(.*)", line)
+    for line in lines:
+        turn, place = re.match(r"(?i)act\s+(\w+)", line), re.match(r"(?i)scene\b[\s\d]*:\s*(.*)", line)
         said = SCRIPT_LINE.fullmatch(line)
         if turn:
-            act = max(1, int(turn[1]))
+            act = max(1, int(turn[1])) if turn[1].isdecimal() else act + bool(scenes)
         elif place:
             scenes.append({"heading": place[1], "act": act, "lines": []})
-        elif said:
+        elif said and said[1].isupper() and (not people or said[1] in people):
             if not scenes or scenes[-1]["lines"] and scenes[-1]["act"] != act:
                 scenes.append({"heading": "", "act": act, "lines": []})
             scenes[-1]["lines"].append({"speaker": said[1], "feeling": said[2] or "naturally",
