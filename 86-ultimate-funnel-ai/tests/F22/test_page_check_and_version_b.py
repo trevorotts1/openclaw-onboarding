@@ -386,7 +386,7 @@ class TestTheWordsOfTwoAudienceGroups(unittest.TestCase):
         host, asked = self.r.host, []
         host.writes_pages, host.real = True, (*host.real, "desk.py")
         host.keep_file(rig.CLIENT, rig.RUN, "writing/facts.json", json.dumps({"answers": {}}).encode("utf-8"))
-        intake = self.run_dir / "intake.json"
+        intake = self.run_dir / "solo/A/r1-words/intake.json"  # the page's own, which its version B is built from
         intake.write_text(json.dumps({**json.loads(intake.read_text(encoding="utf-8")), "answers_file": "intake/none.json"}), encoding="utf-8")
         host.keep_file(rig.CLIENT, rig.RUN, "intake/none.json", b"{}")
         drafted = json.loads((self.run_dir / "page/solo/version-b-changes.json").read_text(encoding="utf-8"))
