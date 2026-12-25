@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parent
@@ -73,6 +74,23 @@ class AnswersFeedSkill71(unittest.TestCase):
         out = run("brand_colors.py", "check", self.run_dir).stdout
         self.assertNotIn("TO CONFIRM", out)
         self.assertIn("primary #0A7E8C", out)
+
+    @unittest.skipUnless(jsonschema, "jsonschema is not installed")
+    def test_a_client_logo_file_and_a_machine_without_a_font_make_a_valid_brand_file_too(self):
+        self.intake("answers.elevation.json")
+        answers = self.run_dir / "answers.json"
+        d = doc("answers.elevation.json")
+        answers.write_text(json.dumps(d))
+        with mock.patch.object(bc, "FONT_DIRS", ()):
+            bc.record_from_answers(self.run_dir, answers)
+        self.assertIn("no font file", self.brand()["logo_unproduced"])
+        jsonschema.validate(self.brand(), SCHEMA)
+        (self.run_dir / "logo.png").write_bytes(b"the client's own logo")
+        d["answers"]["logo"]["value"] = {"mode": "file", "path": "logo.png"}
+        answers.write_text(json.dumps(d))
+        bc.record_from_answers(self.run_dir, answers)
+        self.assertEqual(self.brand()["logo"]["origin"], "client_file")
+        jsonschema.validate(self.brand(), SCHEMA)
 
     def test_defaulted_palette_passes_check_and_says_to_confirm(self):
         r, intake = self.intake("answers.7fig.json")
