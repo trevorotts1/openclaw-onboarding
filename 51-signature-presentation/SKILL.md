@@ -29,6 +29,13 @@ python3 .claude/skills/signature-presentation/bin/presentation-999 \
 --interview --run-dir <RUN_DIR> --answer <ID> "<text>"
 --interview --run-dir <RUN_DIR> --complete
 --build --run-dir <RUN_DIR> --slides <slides.json> --out <out.pptx>
+--start --run-dir <RUN_DIR>       (the new builder, in the background)
+--status --run-dir <RUN_DIR>      (progress, open questions, newest error)
+--decide --run-dir <RUN_DIR> --id <ID> --unit <UNIT> --choice <LETTER>
+- **Read `host/FRONT-DOOR.md` before you start or show a run.** Show progress, every open
+question and every error to the person: use the host's own question box
+(`AskUserQuestion`), or print the choices. Never write slides, prompts or the speech with
+helper agents. When nobody is typing, the builder sends a notice on this computer.
 - **Department root** is this vendored tree. `host/999_paths.py` creates a workspace shim
 under the user's chosen project folder so the vendored `bin/presentation` exit-61
 materialization check is satisfied without `~/.openclaw`.
