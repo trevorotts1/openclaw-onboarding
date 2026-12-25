@@ -2,6 +2,11 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.9] - December 25, 2026
+
+### Changed
+- The F53 kinds contract test now expects the two reads after an approved chat answer, in order: the request, then the yes. Tests only: this skill's behaviour is unchanged.
+
 ## [v1.0.8] - December 25, 2026
 
 ### Changed
