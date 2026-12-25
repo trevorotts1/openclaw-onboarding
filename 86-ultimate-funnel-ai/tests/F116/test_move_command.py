@@ -220,6 +220,21 @@ class TestMoveCommand(unittest.TestCase):
         self.assertEqual("done", self.ask("--campaigns-only")["state"])
         self.assertEqual(quiz, self.engine.store.get(CLIENT, "quiz", "quiz-1"))
 
+    def test_a_look_says_what_the_box_holds_and_changes_nothing(self):
+        def look():
+            return [self.ask("--look")[key] for key in ("campaigns", "pages", "quizzes", "moved")]
+        self.assertEqual([0, 0, 0, False], look())
+        self.seed()
+        self.engine.store.put("quiz", records.new(
+            "stored_record", client_id=CLIENT, workspace_id="workspace-a", location_id="location-a",
+            run_id="run-a", kind="quiz", record_id="quiz-1", revision=1, body={}))
+        self.assertEqual([1, 0, 1, False], look())
+        self.assertEqual([], self.host.calls)
+        self.assertTrue(self.writes())
+        self.assertIsNone(self.engine.move.stamp(CLIENT, COMPANY_MARK))
+        self.ask("--campaigns-only")
+        self.assertEqual([1, 0, 1, True], look())
+
     def test_a_running_job_stops_the_move_and_locks_nothing(self):
         self.seed()
         self.engine.store.add_job(fx.job())

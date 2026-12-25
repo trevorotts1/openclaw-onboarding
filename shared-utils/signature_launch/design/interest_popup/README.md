@@ -5,14 +5,16 @@
 ## Purpose
 
 The reusable popup a landing page's CTA opens to capture a visitor's
-identity for the launch: first name, last name, email, phone — nothing
-else. It is a capture surface, not a questionnaire and not a checkout.
+identity for the launch: first name, last name, email, phone — or fewer
+of these when the owner says so — nothing else. It is a capture surface, not a questionnaire and not a checkout.
 
 ## Inputs
 
 `render_interest_popup(config, tokens=None)` where `config` carries:
 
 - `id_prefix` — DOM id prefix (one popup instance per prefix).
+- `fields` — which of the four fields the form asks for, when the owner
+  chose fewer; `email` is always one of them. Default: all four.
 - `heading`, `intro`, `submit_label` — plain-text copy (escaped).
 - `pending_text`, `verified_text`, `error_text` — state copy overrides.
 - `consent_statements` — `[{id, text, required}]` from the launch's

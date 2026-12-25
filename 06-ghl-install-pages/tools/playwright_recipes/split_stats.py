@@ -14,11 +14,11 @@ import re
 if __package__:
     from .split_finish import approved_capture, configuration_hash, split_payload, validate_split
     from .split_variant import _ui_state
-    from .skill6_playwright import Stop, assert_tenant
+    from .skill6_playwright import Stop, assert_tenant, settle, visible
 else:
     from split_finish import approved_capture, configuration_hash, split_payload, validate_split
     from split_variant import _ui_state
-    from skill6_playwright import Stop, assert_tenant
+    from skill6_playwright import Stop, assert_tenant, settle, visible
 
 COUNT = re.compile(r'[0-9]+|[0-9]{1,3}(,[0-9]{3})+')
 
@@ -48,10 +48,35 @@ def _count(text):
     return int(text.replace(',', '')) if COUNT.fullmatch(text) else None
 
 
+def _turned(table, capture):
+    """Convert & Flow's own table (seen December 24, 2026): no header cells, CONTROL and VARIATION over the
+    columns, each number's name on its row. None when the versions do not stand over the columns."""
+    rows = table.get_by_role('row')
+    grid = []
+    for index in range(rows.count()):
+        cells = rows.nth(index).get_by_role('cell')
+        grid.append([cells.nth(i).inner_text().strip() for i in range(cells.count())])
+    versions = capture['stats_rows'].values()
+    if not grid or not all(grid[0].count(name) == 1 for name in versions):
+        return None
+    numbers = null_numbers()
+    for key in ('visits', 'sign_ups'):
+        named = [row for row in grid[1:] if capture['stats_columns'][key] in row]
+        if len(named) != 1 or len(named[0]) != len(grid[0]):
+            raise Stop('Captured numbers table rows are missing or repeated')
+        for row in numbers:
+            row[key] = _count(named[0][grid[0].index(capture['stats_rows'][row['version']])])
+    return numbers
+
+
 def read_table(page, capture):
     table = page.locator(capture['stats_table'])
+    settle(lambda: visible(table))
     if table.count() != 1 or not table.is_visible():
         raise Stop('Captured split numbers table is missing or ambiguous')
+    turned = _turned(table, capture)
+    if turned:
+        return turned
     headers = table.get_by_role('columnheader')
     labels = [headers.nth(i).inner_text().strip() for i in range(headers.count())]
     if any(labels.count(name) != 1 for name in capture['stats_columns'].values()):

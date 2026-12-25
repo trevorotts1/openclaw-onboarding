@@ -60,7 +60,8 @@ UNVERIFIED (designed fail-closed around, never fabricated):
     resolver; a 403 surfaces as a token-context diagnosis (router F9),
     never as a guessed scope claim.
   * the `limit` page-size ceiling (not stated). DEFAULT_LIMIT is a named
-    design parameter, not a contract claim.
+    design parameter, not a contract claim; PAGE_LIST_LIMIT is the ceiling
+    the live page list named itself.
   * funnel item field names (the envelope schema does not expand them).
     Rows are parsed tolerantly (id from `id` or `_id`, name from `name`)
     and no item field is ever invented.
@@ -149,6 +150,7 @@ PAGE_LIST_PATH = "/funnels/page"
 # rows requested per page, and the runaway cap on pages per read (the
 # bulk-enroll template's default cap is also 50).
 DEFAULT_LIMIT = 100
+PAGE_LIST_LIMIT = 20  # GET /funnels/page answers 422 "limit must not be greater than 20" (seen live 2026-12-24)
 DEFAULT_MAX_PAGES = 50
 DEFAULT_TIMEOUT = 60
 
@@ -513,7 +515,7 @@ def list_pages(
     *,
     pit: Optional[str] = None,
     opener: Optional[Callable[[urllib.request.Request, int], Any]] = None,
-    limit: int = DEFAULT_LIMIT,
+    limit: int = PAGE_LIST_LIMIT,
     max_pages: int = DEFAULT_MAX_PAGES,
     timeout: int = DEFAULT_TIMEOUT,
 ) -> List[Dict[str, Any]]:
@@ -551,6 +553,35 @@ def list_pages(
 
     rows = _paginate(_fetch, limit=limit, max_pages=max_pages, what=what)
     return [normalize_page_row(r) for r in rows]
+
+
+def funnel_domain(location_id: str, *, funnel_id: Optional[str] = None, page_id: Optional[str] = None,
+                  name: Optional[str] = None, **read: Any) -> Dict[str, Any]:
+    """Does the funnel have a domain of its own? {"domain": bool, "pages": [its page ids]}.
+
+    Convert and Flow serves a page at its public address as soon as its funnel has a
+    domain, although nobody pressed Publish (seen live December 24, 2026). So this is
+    asked before a page goes in. Name the funnel by its id, by one of its pages, or by
+    its name; under a name no funnel need exist yet. A name beside the id must be that
+    funnel's own: a page goes in by the name. An id the list does not hold, or a
+    row that does not say, raises: "not known" is never "no domain".
+    """
+    def plain(text: Any) -> str:
+        return " ".join(str(text or "").split()).casefold()
+
+    def page_ids(row: Dict[str, Any]) -> List[str]:
+        return [page for step in row.get("steps") or [] for page in step.get("pages") or []]
+
+    rows = [row for row in list_funnels(location_id, **read) if not row.get("deleted")
+            and (row.get("id") == funnel_id if funnel_id else page_id in page_ids(row) if page_id
+                 else plain(row.get("name")) == plain(name))]
+    if (funnel_id or page_id or not plain(name)) and not rows:
+        raise FunnelsReadError("the account's funnel list does not name this funnel, so nobody knows whether it has a domain")
+    if funnel_id and name and any(" ".join(str(row.get("name") or "").split()) != " ".join(name.split()) for row in rows):
+        raise FunnelsReadError("the funnel of this id has another name in the account, so the page would go into another funnel")
+    if any(not isinstance(row.get("domainId"), str) or not isinstance(row.get("steps"), list) for row in rows):
+        raise FunnelsReadError("the account's funnel list does not say whether this funnel has a domain, or which pages it holds")
+    return {"domain": any(row["domainId"].strip() for row in rows), "pages": [page for row in rows for page in page_ids(row)]}
 
 
 # ── Self-test (fixtures only; no network, no credential resolution) ──────────
@@ -652,6 +683,7 @@ __all__ = [
     "DEFAULT_MAX_PAGES",
     "FunnelsReadError",
     "IncompleteInventoryError",
+    "funnel_domain",
     "list_funnels",
     "list_pages",
     "normalize_funnel_row",

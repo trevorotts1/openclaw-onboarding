@@ -18,7 +18,7 @@ Each line is PASS or FAIL. A FAIL names the file and the smallest correction.
 - PASS when `SKILL.md` starts with a `---` frontmatter block that has `name`,
   `description` and `version`, with no repeated top-level key.
 - PASS when the `version:` line of `SKILL.md` equals `skill-version.txt` (both
-  `1.0.4`) and `skill-version.txt` ends with a newline.
+  `1.0.6`) and `skill-version.txt` ends with a newline.
 - PASS when `sha256sum` of the changed files is unchanged by a second run of the
   guard.
 

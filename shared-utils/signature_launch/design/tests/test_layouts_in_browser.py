@@ -20,6 +20,8 @@ FACES = sorted(Path(os.environ.get("UFA_FACES") or os.devnull).glob("*.ttf"))
 # a client whose logo is dark brown and white, as Skill 86 writes the brand file: the buttons and the dark ground are one color
 ONE_DARK = {"palette": {"gold": "#3B2A1E", "navy": "#3B2A1E", "cream": "#FFFFFF"}, "logo_only_colors": {"black": "#3B2A1E", "white": "#FFFFFF"},
             "palette_roles": {"primary": "#3B2A1E", "background": ["#FFFFFF"], "text": "#3B2A1E"}}
+LONG_TEXTS = {block for group in ("opening", "story", "offer", "close") for block in assemble.GROUPS[group].BLOCKS}  # the blocks of a page that hold running text
+SHORT = ("closing", "message", "signature")  # a last line, a heading and a name
 TEXT = ("In section %s you read what changes for the person this page is written for, in the plain words of the owner, one thought after the "
         "other. Nothing here is hurried, and every sentence says one thing that is true and can be checked by whoever reads it at home.")
 
@@ -36,10 +38,21 @@ class LayoutsInABrowser(unittest.TestCase):
         for row in run.rows:
             spec, words = made._block(row["block"]), run.copy_map[row["section"]]
             for name, rule in spec["copy"].items():
-                if rule["kind"] == "paragraphs" and name != "closing" and row["block"] in assemble.GROUPS["story"].BLOCKS:
+                if name in SHORT or row["block"] not in LONG_TEXTS:
+                    continue
+                if rule["kind"] == "paragraphs":
                     gone.update(words[name])
                     words[name] = [TEXT % row["section"]] * (3 if row["block"] == "solution-light-field" else 1)
                     new += words[name]
+                elif rule["kind"] == "items":  # a person, a part of the offer or a step may take as many words as a paragraph
+                    for place, one in enumerate(words[name]):
+                        number = one["number"] + " " if "number" in one else ""
+                        gone.add(number + one["text"])
+                        one["text"] = TEXT % row["section"]
+                        new.append(number + one["text"])
+                        if not number and place % 2:  # one without a name of its own leads in larger letters
+                            one["title"] = "Section %s name %d" % (row["section"], place)
+                            new.append(one["title"])
             for slot, rule in spec["pictures"].items():
                 if rule["treatment"] == "band-light-field":
                     run.pictures[row["section"]][slot] = assemble.DRAWN_FIELD

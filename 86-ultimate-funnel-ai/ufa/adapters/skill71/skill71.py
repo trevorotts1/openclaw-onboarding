@@ -72,9 +72,12 @@ class SkillRefused(Exception):
 
 
 def line_text(text):
-    """One plain line for a record or event: no line breaks, at most 300 characters."""
+    """One plain line for a record or event: no line breaks, at most 300 characters, and never cut in the middle of a word."""
     flat = " ".join(str(text).split())
-    return flat[:300] if flat else "-"
+    if len(flat) > 300:
+        whole = flat.rfind(". ", 0, 300) + 1  # the last whole sentence that fits, when it says most of it
+        flat = flat[:whole] if whole > 150 else flat[:297].rpartition(" ")[0].rstrip(",;:") + "..."
+    return flat or "-"
 
 
 def event_id(*parts):
@@ -111,9 +114,9 @@ def problem(state, failure_code, message, recovery):
             "recovery_action": line_text(recovery)}
 
 
-def call(host, argv, *, folder=None, timeout=600):
+def call(host, argv, *, folder=None, timeout=600, **more):
     """One child process through the host. A question that never came back raises NoAnswer."""
-    answer = host.run_child([str(a) for a in argv], folder=folder, timeout_seconds=int(timeout))
+    answer = host.run_child([str(a) for a in argv], folder=folder, timeout_seconds=int(timeout), **more)
     if answer.get("timed_out") or answer.get("exit_code") in (-1, -9, 124, 137):
         raise NoAnswer(Path(str(argv[1])).name if len(argv) > 1 else "the child process")
     return answer

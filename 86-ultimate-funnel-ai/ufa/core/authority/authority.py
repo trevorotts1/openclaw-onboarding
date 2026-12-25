@@ -33,6 +33,19 @@ def _grant_id(approval_id):
     return name if len(name) <= 128 else "grant:" + hashlib.sha256(approval_id.encode("utf-8")).hexdigest()[:32]
 
 
+def said(authority, command, kind, object_ref, words):
+    """When the owner gave a yes to this very thing whose plan holds exactly these words, or None."""
+    for approval_id in command["approval_refs"]:
+        try:
+            authority.check({**command, "approval_refs": [approval_id]}, kind, object_ref)
+        except NotAuthorized:
+            continue
+        approval = authority.approvals.read(command["client_id"], approval_id)
+        if words in " ".join(approval["request"]["plan"].split()):
+            return approval["decided_at"]
+    return None
+
+
 class Authority:
     """The grant check of F03, asked again at execution, and the interruption of one run."""
 

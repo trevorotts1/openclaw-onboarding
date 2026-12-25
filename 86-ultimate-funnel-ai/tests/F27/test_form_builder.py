@@ -143,6 +143,26 @@ class TestFormBuild(unittest.TestCase):
         self.assertTrue(inspected["ok"], inspected["problems"])
         self.assertEqual({"ufa-solo-a", "ufa-solo-b"}, {row["version_tag"] for row in inspected["rows"]})
 
+    def test_the_form_asks_only_for_what_the_owner_said(self):
+        def fact(value):
+            return [{"client_id": "client-a", "body": {"facts": [{"name": "form_fields", "state": "confirmed", "value": value}]}}]
+
+        real, said = self.store.find, []
+        self.store.find = lambda client_id, kind, **more: said if kind == "offer" else real(client_id, kind, **more)
+        said[:] = fact("name and email only")
+        builder, skill = self.builder()
+        result = builder.handle(self.ask())
+        self.assertEqual("done", result["state"], result["message"])
+        self.assertEqual(["forms.create", "forms.configure", "forms.style"], [c["inputs"]["operation"] for c in skill.handled])
+        self.assertEqual({"field": "Phone", "hidden": True, "required": False}, skill.handled[1]["inputs"]["operation_inputs"]["fields"][-1])
+        self.assertEqual(4, len(skill.handled[1]["inputs"]["operation_inputs"]["fields"]), "both names stay")
+        self.assertIn(".terms-and-conditions", skill.handled[2]["inputs"]["operation_inputs"]["custom_css"], "no agreement to text messages is asked")
+        said[:] = fact("email and phone")
+        builder, skill = self.builder()
+        self.assertEqual("done", builder.handle(self.ask(version="B", command_id="command-2", request_key="request-2"))["state"])
+        self.assertEqual(["forms.create", "forms.configure"], [c["inputs"]["operation"] for c in skill.handled])
+        self.assertEqual(["First Name", "Last Name"], [one["field"] for one in skill.handled[1]["inputs"]["operation_inputs"]["fields"][-2:]])
+
     def test_an_approved_submission_and_settings_in_the_plan_are_the_other_two_operations(self):
         self.host.keep_file("client-a", "run-a", "form-dependency-plan.json", plan(
             submission={"mode": "Message", "message": "Thanks. Check your inbox."}, settings={"save_progress": False}))

@@ -174,6 +174,11 @@ def _refused(reason, message, **details):
     return {"ok": False, "reason": reason, "message": message, "details": details}
 
 
+def _spaced(text):
+    """The last two words of a line are kept together by a space that does not break; whoever quotes them types a plain one."""
+    return text.replace("\u00a0", " ")
+
+
 def _match_parts(runs, start, end):
     parts, pos = [], 0
     for run in runs:
@@ -255,11 +260,11 @@ def find_changes(html, old_text, new_text, offset=None):
 
     matches = []
     for runs in page.groups():
-        joined = "".join(r["text"] for r in runs)
-        at = joined.find(old_text)
+        joined, wanted = _spaced("".join(r["text"] for r in runs)), _spaced(old_text)
+        at = joined.find(wanted)
         while at >= 0:
             matches.append(_match_parts(runs, at, at + len(old_text)))
-            at = joined.find(old_text, at + 1)
+            at = joined.find(wanted, at + 1)
     if len(matches) > 1:
         offsets = sorted({_run_slices(m)[0]["offset"] for m in matches if m})
         return _refused("ambiguous", "The old words appear more than once; give the position to change.",
@@ -326,6 +331,7 @@ def same_changes(html, changes, paste):
 
 def reworded(name, raw, old, new, *, still_shown):
     """One words file of the page with a changed block of words in it. `still_shown`: the page says the old words elsewhere too."""
+    old = _spaced(old)
     if name == "copy/public-copy.md":
         text = raw.decode("utf-8")
         if still_shown:
@@ -341,5 +347,5 @@ def reworded(name, raw, old, new, *, still_shown):
     def walk(value):
         if isinstance(value, dict):
             return {key: walk(item) for key, item in value.items()}
-        return [walk(item) for item in value] if isinstance(value, list) else new if value == old else value
+        return [walk(item) for item in value] if isinstance(value, list) else new if isinstance(value, str) and _spaced(value) == old else value
     return (json.dumps(walk(json.loads(raw)), indent=2, ensure_ascii=False) + "\n").encode("utf-8")

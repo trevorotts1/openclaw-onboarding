@@ -175,14 +175,14 @@ class TestTheOfferTheAudiencesAndThePages(Walk):
         thing = {"kind": "page", "id": f"{RUN}:solo:A", "revision": 1}
         asked = self.ask("approval.ask", {"request": {
             "kind": "publish", "action": "page.publish", "object": thing, "plan": "Publish the page for solo owners.", "audience": "Solo owners",
-            "amount": None, "expires_at": (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"), "undo": "The page goes back to a draft."}})
+            "amount": None, "expires_at": (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"), "undo": "Empty the Domain field of the funnel, and the page has no public address."}})
         inbox.owner_decides(asked["approval_id"], via="chat")
         told = self.refused("page.publish", {"page_key": "solo", "version": "A", "revision": 1, "page_id": page_id}, "--approval", asked["approval_id"])
         self.assertIn(f"/page-builder/{page_id} and click Publish at the top right", told["recovery_action"], told["message"])
-        self.assertEqual(4, len(told["details"]["by_hand"]))
+        self.assertEqual(6, len(told["details"]["by_hand"]))
         last = [one for one in Store(host=OpenClawHost(home=self.box, settings={}), now=None).events(CLIENT, RUN) if one["event_type"] == "step"][-1]
         self.assertEqual(("page.publish", "waiting"), (last["step"], last["state"]), last)
-        self.assertIn("waits as a draft in Convert & Flow until you press Publish there", last["line"])
+        self.assertIn("waits in Convert & Flow for your domain and your press of Publish. Until then it has no public address.", last["line"])
 
 
 if __name__ == "__main__":

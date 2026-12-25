@@ -106,6 +106,12 @@ PROBE = '''from account import FakeSkill6
 def run_probe():
     return FakeSkill6().raw_probe
 '''
+# The account's funnel list: the funnel of this walk is new and has no domain.
+FUNNELS = f'''from pathlib import Path
+exec(compile(Path({str(REPO / SKILL6 / "tools/ghl_funnels_read.py")!r}).read_text(encoding="utf-8"), "ghl_funnels_read.py", "exec"))
+def funnel_domain(location_id, **named):
+    return {{"domain": False, "pages": ["page-1"]}}
+'''
 SESSION = '''import contextlib
 @contextlib.contextmanager
 def _live_browser_session(name):
@@ -154,7 +160,7 @@ class Walk(unittest.TestCase):
                                         "render_page.py": PICTURED,
                                         "visual_check.py": (REPO / SKILL71 / "scripts/visual_check.py").read_text(encoding="utf-8")})  # the real one, beside the played pictures
         self.lay(CONVERSION, {"conversion_check.py": PLAN_CHECK})
-        self.lay(f"{SKILL6}/tools", {"account.py": ACCOUNT, "capability_probe.py": PROBE, "ghl_verify.py": SESSION, "ghl_builder.py": BROWSER})
+        self.lay(f"{SKILL6}/tools", {"account.py": ACCOUNT, "capability_probe.py": PROBE, "ghl_funnels_read.py": FUNNELS, "ghl_verify.py": SESSION, "ghl_builder.py": BROWSER})
         self.lay(f"{SKILL6}/tools/playwright_recipes", {"host.py": RECIPES})
 
     def lay(self, folder, played):

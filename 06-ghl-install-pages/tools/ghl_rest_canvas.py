@@ -782,6 +782,9 @@ def autosave_body(
     ("pageVersion must be a number"). ``pageType:"draft"`` is what keeps the page
     UNPUBLISHED — the live pointer never moves. Default ``publish=False`` (draft);
     callers gate ``publish`` behind ``ghl_builder.may_publish`` (A13.1).
+    Unpublished is not private: a page that was never published is served to
+    everyone as soon as its funnel has a domain. Ask
+    ``ghl_funnels_read.funnel_domain`` before the page goes in.
 
     The publish gate is decided ONCE per call, here, inside
     ``_autosave_body_with_record``: a ``publish=True`` that lacks a valid

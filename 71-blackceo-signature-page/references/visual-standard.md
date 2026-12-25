@@ -160,11 +160,16 @@ score, so it counts from every look, a look that is not the middle one included.
 ## The pass rule
 
 - Every scored line is 8 or higher.
-- The average is 8.5 or higher.
+- The average is 8.5 or higher, over every scored line of the page.
 - There is no automatic fail.
 
 The page is looked at twice, and both looks must meet the rule. When the two averages differ by more
 than 1.5, a third look is taken and only the middle one of the three counts.
+
+After a repair only the lines that failed are scored again. The average of that round still covers every
+line: each look's newest score of each line, so a new score replaces the old one, higher or lower. A look
+the round before did not count takes the counted look's scores for the lines not scored again. The third look
+is still decided on the lines scored in that round alone: their two averages, and the middle one of three.
 
 ## How it stays honest
 
@@ -173,7 +178,8 @@ than 1.5, a third look is taken and only the middle one of the three counts.
 - **The sight test comes first.** Each packet holds a freshly drawn picture of a code word. The
   reviewer reads the word back before scoring. A wrong or missing word closes the packet: the answer is
   "no model here can see pictures", and no score is accepted for it. Only a new packet, with a new word,
-  opens the look again.
+  opens the look again. `scripts/visual_repair.py` makes one such packet in a round, for a second reviewer,
+  when the first one stopped before its first score; a second stop ends the look.
 - **The pictures are pinned.** The receipt holds the packet's hash and the packet holds the hash of
   every picture. If a picture or the page changes, the look no longer counts and must be taken again.
 - **No made-up score.** The script calls no model. It reads receipts that `scripts/write_review.py`

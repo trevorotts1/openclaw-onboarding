@@ -1,4 +1,4 @@
-"""Capture-gated native split finish: stop a split and keep one named version."""
+"""Capture-gated native split finish: keep one named version, which ends the split and takes the other page off the step."""
 import copy
 import json
 import tempfile
@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 import recipe_cli
 import skill6_playwright as runner
 import split_finish as native
+from test_slow_screen import Clock, clocked
 
 REVIEWER = "offline-reviewer"
 REV = "a" * 40
@@ -31,7 +32,6 @@ def selectors(**changes):
     data = {
         'location_id': 'LOC', 'funnel_id': 'FUNNEL', 'step_id': 'STEP',
         'control_page_id': 'CONTROL', 'variant_page_id': 'VARIANT',
-        'stop_control': {'role': 'button', 'name': 'Captured End Split'},
         'winner_control': {'A': {'role': 'button', 'name': 'Captured Keep First'},
                            'B': {'role': 'button', 'name': 'Captured Keep Second'}},
         'stats_table': '.captured-split-stats',
@@ -55,97 +55,94 @@ def job(data=None, folder=None):
                                Path(folder or '.'))
 
 
-class Locator:
-    def __init__(self, page, role=None, name=None, click=None):
-        self.page, self.role, self.name, self._click = page, role, name, click
+QUESTION = 'This will promote this page as control and delete the remaining page'
+
+
+class Part:
+    """One part of the overview. The winner's button is on the screen only under the pointer, as in Convert & Flow."""
+    def __init__(self, page, kind, card=None):
+        self.page, self.kind, self.card = page, kind, card
 
     def count(self):
-        return 1 if self.page.visible(self) else 0
+        page = self.page
+        if self.kind == 'winner':
+            return int(page.running and page.pointer_on == self.card)
+        if self.kind == 'table':
+            return int(page.running)
+        return int(self.kind in ('panel', 'card', 'edit', 'picture'))
 
     def is_visible(self):
-        return self.page.visible(self)
+        return self.count() == 1
 
     def wait_for(self, **kwargs):
         if not self.is_visible():
             raise TimeoutError('fixture timeout')
 
+    def hover(self, **kwargs):
+        self.page.pointer_on = self.card
+
     def click(self, **kwargs):
-        if self._click:
-            self._click(self)
-        self.page.clicks.append((self.role, self.name))
+        self.page.clicks.append((self.card, self.kind))
+        if self.kind == 'winner':
+            for kind, message in self.page.asks:
+                dialog = Mock(type=kind, message=message)
+                self.page.listener(dialog)
+                self.page.dialogs.append(dialog)
+                if dialog.accept.called:
+                    self.page.running = False
+        else:
+            self.page.coming = 'https://app.convertandflow.com/v2/location/LOC/page-builder/' + self.page.kept_page_id
+
+    def filter(self, has):
+        return Part(self.page, 'card', has)
+
+    def locator(self, selector, has_text=None):
+        if has_text is None:
+            return Part(self.page, 'card')
+        shown = selectors()['winner_control']['A' if self.card == 'CONTROL' else 'B']
+        return Part(self.page, 'winner' if selector == shown['role'] and has_text.search(shown['name']) else 'nothing', self.card)
+
+    def get_by_role(self, role, name, exact):
+        return Part(self.page, {('button', 'Edit'): 'edit', ('img', 'Page preview'): 'picture'}.get((role, name), 'nothing'), self.card)
 
 
 class Page:
-    """A fake overview page whose stop/winner/statistics controls come from the capture."""
+    """The real overview's shape, read December 24, 2026: no stop control; one question; the kept page is the control afterwards."""
 
-    def __init__(self, kept_page_id='VARIANT', selectors_data=None):
-        self.url = inputs()['start_url']
-        self.state, self.kept_page_id = 'running', kept_page_id
-        self.selectors = selectors_data or selectors()
-        self.clicks = []
+    def __init__(self, kept_page_id='VARIANT', asks=(('confirm', QUESTION),)):
+        self.url, self.kept_page_id, self.asks = inputs()['start_url'], kept_page_id, asks
+        self.running, self.pointer_on, self.listener = True, None, None
+        self.clicks, self.dialogs = [], []
         self.gotos, self.reloads, self.go_backs = 0, 0, 0
+        self.coming = None  # as in the browser, url moves on only while it is listened to
 
     def goto(self, url, **kwargs):
         self.gotos += 1
         self.url = url
+
+    def wait_for_timeout(self, _):
+        if self.coming:
+            self.url, self.coming = self.coming, None
 
     def reload(self, **kwargs):
         self.reloads += 1
 
     def go_back(self, **kwargs):
         self.go_backs += 1
-        self.url = inputs()['start_url']
+        self.coming = inputs()['start_url']
 
-    def visible(self, loc):
-        if loc.role == 'button' and loc.name == self.selectors['stop_control']['name']:
-            return self.state == 'running'
-        if loc.role == 'button' and loc.name == 'Edit':
-            return self.state == 'stopped'
-        for version in ('A', 'B'):
-            if loc.role == 'button' and loc.name == self.selectors['winner_control'][version]['name']:
-                return self.state == 'choosing'
-        if loc.role == 'css' and loc.name == self.selectors['stats_table']:
-            return self.state in ('running', 'choosing')
-        return False
+    def on(self, event, listener):
+        self.listener = listener
 
-    def get_by_role(self, role, **kwargs):
-        name = kwargs.get('name')
-        if role == 'button' and name == self.selectors['stop_control']['name']:
-            def stop(_):
-                self.state = 'choosing'
-            return Locator(self, role, name, click=stop)
-        for version in ('A', 'B'):
-            if role == 'button' and name == self.selectors['winner_control'][version]['name']:
-                def keep(_):
-                    self.state = 'stopped'
-                return Locator(self, role, name, click=keep)
-        if role == 'button' and name == 'Edit':
-            def edit(_):
-                self.url = 'https://app.convertandflow.com/v2/location/LOC/page-builder/' + self.kept_page_id
-            return Locator(self, role, name, click=edit)
-        return Locator(self, role, name)
+    def remove_listener(self, event, listener):
+        assert listener == self.listener
+        self.listener = None
+
+    def get_by_text(self, text, exact):
+        return text
 
     def locator(self, selector):
-        if selector == '#steps-tab[role="tabpanel"]':
-            return Panel(self)
-        return Locator(self, 'css', selector)
-
-
-class Panel:
-    def __init__(self, page):
-        self.page = page
-
-    def count(self):
-        return 1 if self.page.state == 'stopped' else 0
-
-    def is_visible(self):
-        return self.count() == 1
-
-    def locator(self, selector):
-        return self
-
-    def get_by_role(self, role, **kwargs):
-        return self.page.get_by_role(role, **kwargs)
+        return Part(self, 'table' if selector == selectors()['stats_table'] else 'panel')
 
 
 class FinishTests(unittest.TestCase):
@@ -187,10 +184,10 @@ class FinishTests(unittest.TestCase):
         step = job()['steps'][0]
         result = native.configure(Mock(), step)
         self.assertEqual('NEEDS_CAPTURE', result['status'])
-        self.assertEqual(4, len(result['by_hand']))
+        self.assertEqual(5, len(result['by_hand']))
         text = ' '.join(result['by_hand'])
         for part in ('Convert & Flow', 'Funnels', 'Approved funnel', 'Approved page', 'version B',
-                     'VARIANT', 'Edit', "today's date"):
+                     'VARIANT', 'Edit', "today's date", 'Declare this as Winner', "version A's page leaves this step at once"):
             self.assertIn(part, text)
 
     def test_an_approved_capture_stops_keeps_and_reads_back_the_kept_page(self):
@@ -211,8 +208,8 @@ class FinishTests(unittest.TestCase):
             self.assertEqual(1, page.gotos)
             self.assertEqual(1, page.reloads)
             self.assertEqual(1, page.go_backs)
-            self.assertEqual([('button', 'Captured End Split'), ('button', 'Captured Keep Second'), ('button', 'Edit')],
-                             page.clicks)
+            self.assertEqual([('VARIATION', 'winner'), ('CONTROL', 'edit')], page.clicks)
+            page.dialogs[0].accept.assert_called_once()
 
     def test_keeping_version_a_reads_back_the_control_page(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -223,8 +220,18 @@ class FinishTests(unittest.TestCase):
                  patch.object(native, '_ui_state', return_value={'active': True, 'variant_present': True}):
                 result = native.configure(page, step)
             self.assertEqual(('A', 'CONTROL'), (result['kept'], result['kept_page_id']))
-            self.assertEqual([('button', 'Captured End Split'), ('button', 'Captured Keep First'), ('button', 'Edit')],
-                             page.clicks)
+            self.assertEqual([('CONTROL', 'winner'), ('CONTROL', 'edit')], page.clicks)
+
+    def test_only_the_known_question_about_deleting_the_other_page_is_answered_yes(self):
+        for asks in ((), (('confirm', 'Delete this funnel?'),), (('alert', QUESTION),), (('confirm', QUESTION), ('confirm', QUESTION))):
+            with self.subTest(asks=asks), tempfile.TemporaryDirectory() as folder, clocked(Clock()), \
+                 patch.object(native, 'assert_tenant'), \
+                 patch.object(native, '_ui_state', return_value={'active': True, 'variant_present': True}), \
+                 self.assertRaisesRegex(runner.Stop, 'did not ask its known question'):
+                page = Page(asks=asks)
+                native.configure(page, job(inputs(capture_file=bundle(folder)['capture_path']), folder)['steps'][0])
+            self.assertEqual([len(asks) == 2] + [False] * (len(asks) - 1), [d.accept.called for d in page.dialogs] or [False])
+            self.assertEqual(0, page.reloads)
 
     def test_a_split_that_is_not_running_is_refused_before_any_click(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -255,7 +262,7 @@ class FinishTests(unittest.TestCase):
                                                      company_id='co-offline-0001', captured_at='2026-12-22T12:00:00Z',
                                                      session_id='sess-offline-2', candidate_revision=REV)
             fake = copy.deepcopy(json.loads(Path(good['capture_path']).read_text()))
-            fake['stop_control'] = {'role': 'button', 'name': 'SYNTHETIC-NOT-CAPTURED'}
+            fake['stats_table'] = 'SYNTHETIC-NOT-CAPTURED'
             Path(folder, 'synthetic.json').write_text(json.dumps(fake))
             foreign = bundle(Path(folder) / 'foreign', selectors(location_id='OTHER'))
             for capture_path in (unreviewed['capture_path'], str(Path(folder) / 'synthetic.json'),
@@ -272,9 +279,9 @@ class FinishTests(unittest.TestCase):
             with self.assertRaises(runner.Stop):
                 native.configure(Mock(), step)
 
-    def test_capture_checklist_names_stop_winner_and_numbers_columns(self):
+    def test_capture_checklist_names_winner_and_numbers_columns(self):
         checklist = native.capture_checklist()
-        self.assertEqual(['stop_control', 'winner_control', 'stats_table', 'stats_columns', 'stats_rows'],
+        self.assertEqual(['winner_control', 'stats_table', 'stats_columns', 'stats_rows'],
                          checklist['must_record'])
         names = [f['name'] for f in checklist['fields']]
         self.assertEqual(list(native.CAPTURE_SCHEMA), names)

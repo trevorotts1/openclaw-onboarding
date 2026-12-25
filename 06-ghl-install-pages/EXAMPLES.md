@@ -76,7 +76,7 @@ PUBLISH STATUS: Not published - awaiting your approval
 NEXT STEPS:
 - Review the preview screenshots
 - Let me know if any changes are needed
-- Say "publish" when ready to go live
+- Say "publish" when ready to go live (that chooses the funnel's domain too, and opens every page of the funnel)
 ```
 
 

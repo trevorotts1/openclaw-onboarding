@@ -1,7 +1,7 @@
 {
   "algo": "sha256(CRLF->LF normalized bytes)",
   "generator": "scripts/hash-universal-sops-manifest.py",
-  "generated_at": "2026-12-24T14:35:36Z",
+  "generated_at": "2026-12-25T05:00:09Z",
   "file_count": 126,
   "files": {
     "CLIENT-WEBINAR-DECK-SOP.md": {
@@ -225,8 +225,8 @@
       "bytes": 3101
     },
     "funnel-optimization/README.md": {
-      "sha256": "8df6ae77c08b3dd9ae5491524ff4596156330c9b0ca154594c54f80c72d8d546",
-      "bytes": 4974
+      "sha256": "e637526b05eda504de143aea312ac330a53c3fec3d607740b3dd8875485e0d06",
+      "bytes": 4991
     },
     "funnel-optimization/UFA-01-CAMPAIGN-SETUP.md": {
       "sha256": "bcf1fcf8d42b12a86b19c44f4ccc6fd853ce5f77e172cb38aaa350097b10c790",
@@ -237,8 +237,8 @@
       "bytes": 5255
     },
     "funnel-optimization/UFA-03-PAGES-IN-CONVERT-AND-FLOW.md": {
-      "sha256": "711f4a3a1102883006f68d93855b3f1f201fc2301e45641f2916e943d322e52b",
-      "bytes": 7394
+      "sha256": "42a904df3a8b5908537d2799bacc5e0e9e909afc6bef29435e13b58bb64d0257",
+      "bytes": 7789
     },
     "funnel-optimization/UFA-04-FORMS-FIELDS-TAGS-WORKFLOWS.md": {
       "sha256": "d6a1331692eee190a4e4d0871a53e22c201d1ac757468027309aefde9923275e",

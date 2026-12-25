@@ -59,11 +59,18 @@ def _timeout(env):
     return value if value > 0 else DEFAULT_TIMEOUT
 
 
+class _SameAddress(urllib.request.HTTPRedirectHandler):
+    """Command Center's token goes to Command Center only: a redirect is an answer here, and is never followed."""
+
+    def redirect_request(self, *_):
+        return None
+
+
 def _urllib_request(method, url, headers, body, timeout):
     """One JSON request; (status, parsed JSON or None). Raises _Unreachable when no answer comes."""
     req = urllib.request.Request(url, data=body, headers={**headers, **host_header_for(url)}, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.build_opener(_SameAddress).open(req, timeout=timeout) as resp:
             text = resp.read().decode("utf-8", "replace")
             status = resp.getcode()
     except urllib.error.HTTPError as exc:

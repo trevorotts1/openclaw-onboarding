@@ -6,7 +6,8 @@
  * - Any element with [data-sl-popup-open="<id_prefix>"] opens the popup;
  *   focus moves into the dialog and returns to that element on close.
  * - Escape, the visible close control, or an overlay click closes it.
- * - On submit the component validates the four fields and the required
+ * - On submit the component validates the fields the markup shows (all
+ *   four, or the owner's choice of them) and the required
  *   consent boxes, then emits ONE CustomEvent "sl:interest-capture"
  *   whose detail is the interest-capture payload (same shape as
  *   interest_popup.build_interest_capture, including
@@ -70,8 +71,11 @@
     lastTrigger = trigger || document.activeElement;
     root.hidden = false;
     setState(prefix, "open");
-    var first = root.querySelector("input[name='first_name']");
-    if (first) first.focus();
+    FIELDS.some(function (field) {
+      var input = root.querySelector("input[name='" + field + "']");
+      if (input) input.focus();
+      return input;
+    });
   }
 
   function close(prefix) {
@@ -88,7 +92,7 @@
     var values = {};
     FIELDS.forEach(function (field) {
       var input = form.querySelector("input[name='" + field + "']");
-      values[field] = input ? input.value.trim() : "";
+      if (input) values[field] = input.value.trim();
     });
     var consent = {};
     var requiredMissing = [];
@@ -117,7 +121,7 @@
   function validate(values, requiredMissing) {
     var errors = [];
     FIELDS.forEach(function (field) {
-      if (!values[field]) errors.push(field + " is required");
+      if (values[field] === "") errors.push(field + " is required");
     });
     if (values.email && !emailLooksValid(values.email)) {
       errors.push("email does not look like an email address");

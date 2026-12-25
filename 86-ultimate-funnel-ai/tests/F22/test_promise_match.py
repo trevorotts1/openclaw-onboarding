@@ -113,6 +113,17 @@ class TestEachElementMatchesThePromise(unittest.TestCase):
         problems = promise.check(html, body(), None, None, self.destination, None)
         self.assertTrue(any(p.startswith("proof:") and "no supplied proof" in p for p in problems), problems)
 
+    def test_an_owner_who_says_there_is_no_proof_has_given_none(self):
+        said = lambda value: offer(facts=[{"name": "proof", "value": value, "source": "the owner", "state": "confirmed"}])
+        for none in ("none yet", "None yet.", "none", "No", "n/a", "not applicable", "nothing"):
+            with self.subTest(none):
+                self.assertEqual([], promise.confirmed_proof(said(none)))
+                self.assertEqual([], promise.check(rig.FIXTURE_HTML, body(), brief(), said(none), self.destination))
+        for given in ("Ana finished in two weeks.", "No other class kept me going."):
+            with self.subTest(given):
+                problems = promise.check(rig.FIXTURE_HTML, body(), brief(), said(given), self.destination)
+                self.assertTrue(any(p.startswith("proof:") and given in p for p in problems), problems)
+
 
 class TestTheBuildRefusesAPageThatDoesNotMatch(unittest.TestCase):
     def test_a_mismatched_page_is_not_finished_and_names_the_line(self):

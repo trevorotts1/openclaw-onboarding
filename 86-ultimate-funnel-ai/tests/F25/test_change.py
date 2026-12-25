@@ -14,7 +14,7 @@ for entry in (str(ENGINE), str(HERE)):
     if entry not in sys.path:
         sys.path.insert(0, entry)
 
-from ufa.core.contracts import records  # noqa: E402
+from ufa.core.contracts import contract_tests, records, stand_ins, tables, validate  # noqa: E402
 from ufa.adapters.skill06 import blocks  # noqa: E402
 from _world import World  # noqa: E402
 
@@ -50,7 +50,8 @@ class TestChangeLater(unittest.TestCase):
             calls = w.recipe_calls("pages.install_code")
             self.assertEqual(1, len(calls), "only the one block whose hash changed is sent")
             self.assertEqual(("solo-b01", False), (calls[0]["inputs"]["code_id"], calls[0]["inputs"]["append"]))
-            self.assertIn("/page-builder/page-1", calls[0]["inputs"]["start_url"])
+            self.assertEqual("https://app.gohighlevel.com/location/location-a/page-builder/page-1", calls[0]["inputs"]["start_url"],
+                             "the editor does not open at an address with /v2")
             self.assertEqual(expected2["blocks"][0]["sha256"], hashlib.sha256(file_of(calls[0]).read_bytes()).hexdigest())
             self.assertEqual([b["sha256"] for b in expected2["blocks"]], [b["sha256"] for b in res["details"]["blocks"]])
             self.assertNotEqual(prior["blocks"][0]["receipt"], res["details"]["blocks"][0]["receipt"])
@@ -106,6 +107,41 @@ class TestChangeLater(unittest.TestCase):
             self.assertEqual("https://www.example.com/preview/page-2", w.readbacks()[0]["preview_url"])
             self.assertEqual("page-2", res["details"]["page_id"])
             self.assertEqual("page-2", w.store.get("client-a", "skill06_current", "run-a:solo:B")["body"]["page_id"])
+
+    def test_a_version_b_installed_on_its_own_page_goes_whole_onto_a_second_page(self):
+        code = two_blocks()
+        with World() as w:
+            w.seed_installed(code)
+            w.seed_page_revision(code, version="B")
+            self.assertEqual("done", w.module.handle(w.install_ask(version="B", page_id="page-2"))["state"])
+            w.fake.requests.clear()
+            res = w.module.handle(w.install_ask(version="B", page_id="page-3", command_id="command-2", request_key="request-2"))
+            self.assertEqual("done", res["state"], res["message"])
+            calls = w.recipe_calls("pages.install_code")
+            self.assertEqual(["solo-b01", "solo-b02"], [c["inputs"]["code_id"] for c in calls])
+            self.assertTrue(all("/page-builder/page-3" in c["inputs"]["start_url"] for c in calls))
+            self.assertEqual("https://www.example.com/preview/page-3", w.readbacks()[0]["preview_url"])
+
+    def test_after_a_failed_look_the_next_install_goes_on_the_same_page_and_never_makes_a_second(self):
+        failed = stand_ins.ModuleStandIn("skill71", outputs={"page.check": {
+            "page_key": "solo", "version": "A", "revision": 1, "passed": False, "failing_lines": ["line 4: no clear focal point"],
+            "look_receipt": contract_tests.shape("look_receipt", status="failed", average=7.5,
+                                                 failing_lines=["line 4: no clear focal point"], automatic_fails=[])}})
+        for named in (True, False):
+            with self.subTest(named=named), World(skill71=failed) as w:
+                w.seed_page_revision(two_blocks())
+                first = w.module.handle(w.install_ask())
+                self.assertEqual("failed", first["state"])
+                self.assertIsNone(w.store.get("client-a", "skill06_current", "run-a:solo:A"))
+                w.module.skill71 = stand_ins.ModuleStandIn("skill71", now=w.now)
+                w.seed_page_revision(two_blocks(STYLE2))
+                w.fake.requests.clear()
+                page = first["details"]["page_id"]
+                res = w.module.handle(w.install_ask(revision=2, page_id=page if named else None, command_id="command-2", request_key="request-2"))
+                self.assertEqual(("done", page), (res["state"], res["details"].get("page_id")), res["message"])
+                self.assertEqual([], w.recipe_calls("funnels.create"))
+                self.assertTrue(all(f"/page-builder/{page}" in c["inputs"]["start_url"] and not c["inputs"]["append"]
+                                    for c in w.recipe_calls("pages.install_code")))
 
     def test_a_failed_block_on_a_new_page_stays_an_unpublished_draft(self):
         code = two_blocks()
@@ -279,21 +315,70 @@ class TestPublishGate(unittest.TestCase):
             res = w.module.handle(w.publish_ask(revision=1, page_id="page-1"))
             self.assertEqual(("refused", "unavailable"), (res["state"], res["failure_code"]))
             self.assertIn("owner-gated proof run", res["message"])
-            builder = "https://app.gohighlevel.com/v2/location/location-a/page-builder/page-1"
+            builder = "https://app.gohighlevel.com/location/location-a/page-builder/page-1"
             self.assertIn(f"Open {builder} and click Publish", res["recovery_action"])
-            self.assertIn(builder, res["details"]["by_hand"][0])
-            self.assertIn("blue Publish button at the top right", res["details"]["by_hand"][1])
+            clicks = res["details"]["by_hand"]
+            self.assertIn("choose your domain under Domain and press Save", clicks[1])  # a new funnel has no domain
+            self.assertIn("anyone can open every page of this funnel", clicks[1])
+            self.assertIn(builder, clicks[2])
+            self.assertIn("blue Publish button at the top right", clicks[3])
             w.module.page_read = mock.Mock(side_effect=OSError("no such address yet"))
             res = w.module.handle(w.publish_ask(revision=1, page_id="page-1"))
-            self.assertEqual(("refused", "unavailable", 4), (res["state"], res["failure_code"], len(res["details"].get("by_hand", ()))), res["message"])
+            self.assertEqual(("refused", "unavailable", 6), (res["state"], res["failure_code"], len(res["details"].get("by_hand", ()))), res["message"])
             address, asked = w.store.get("client-a", "skill06_current", "run-a:solo:A")["body"]["seo"]["canonical"], []
             for served, state in (("<p>the old page</p>", "refused"), (code, "done")):
                 w.module.page_read = lambda url: asked.append(url) or {"ok": True, "body": served}
-                self.assertIsNone(w.store.get("client-a", "skill06_publish", "run-a:solo:A:r1"))
+                self.assertFalse(w.store.get("client-a", "skill06_publish", "run-a:solo:A:r1")["body"]["published"])
                 res = w.module.handle(w.publish_ask(revision=1, page_id="page-1"))
                 self.assertEqual(state, res["state"], "only a page read back live is recorded as published")
             self.assertEqual([address] * 2, asked)
             self.assertEqual(address, w.store.get("client-a", "skill06_publish", "run-a:solo:A:r1")["body"]["address"])
+
+    def test_a_bot_check_is_never_live_by_itself_and_only_the_owners_own_word_settles_it(self):
+        code, address = two_blocks(), "https://www.example.com/solo"
+        with World() as w:
+            w.seed_page_revision(code)
+            w.seed_installed(code, page_id="page-1")
+            w.fake.publish_proof_run_required = True
+            w.fake.funnel = {"domain": True, "pages": ["page-1"]}
+            answer = {"ok": False, "status": 403, "body": "", "bot_check": True}
+            w.module.page_read = lambda url: answer
+            w.approve_publish()
+
+            def ask(*refs):
+                return w.module.handle(w.publish_ask(revision=1, page_id="page-1", approval_refs=list(refs)))
+            first = ask("approval-1")
+            says = first["details"].get("plan", "")
+            self.assertEqual("refused", first["state"], "a bot check is not a page")
+            self.assertEqual(f"I opened {address} in a private browser window and saw version A of solo there, the same as its preview.", says)
+            self.assertIn("details.plan as the plan", first["recovery_action"])
+            clicks = " ".join(first["details"]["by_hand"])
+            self.assertIn("shows a bot check to every program", clicks)
+            self.assertIn("https://www.example.com/preview/page-1", clicks)
+            self.assertNotIn("reads the address itself", clicks)
+
+            w.approve_publish("approval-2", plan="Seen it. " + says.replace("version A", "version B"))
+            w.approve_publish("approval-3", plan="Seen it. " + says, status="pending")
+            self.assertEqual("refused", ask("approval-1", "approval-2", "approval-3")["state"], "another sentence, and one nobody answered")
+            w.approve_publish("approval-3", plan="Seen it. " + says)
+            for funnel in ({"domain": False, "pages": ["page-1"]}, {"domain": True, "pages": ["page-9"]}):
+                w.fake.funnel = funnel
+                self.assertEqual("refused", ask("approval-1", "approval-3")["state"], "the account itself says the page cannot be there")
+            w.fake.funnel = {"domain": True, "pages": ["page-1"]}
+            for other in ({"ok": False, "status": 403, "body": ""}, {"ok": False, "status": 404, "body": ""}, {"ok": True, "status": 200, "body": "<p>another page</p>"}, {}):
+                answer = other
+                res = ask("approval-1", "approval-3")
+                self.assertEqual("refused", res["state"], f"the owner's word stands in for a bot check only, not for {other}")
+                self.assertNotIn("plan", res["details"])
+            answer = {"ok": False, "status": 403, "body": "", "bot_check": True}
+            done = ask("approval-1", "approval-3")
+            self.assertEqual("done", done["state"], done)
+            self.assertEqual((None, "2026-12-22T14:30:00Z"), (done["details"]["read_back_at"], done["details"]["seen_by_owner_at"]))
+            self.assertIn("The owner saw it", done["message"])
+            self.assertNotIn("read it back", done["message"])
+            self.assertEqual([], [str(p) for p in validate.problems(done["details"], tables.actions()["page.publish"]["outputs"], "actions.json", "outputs")])
+            kept = w.store.get("client-a", "skill06_publish", "run-a:solo:A:r1")["body"]
+            self.assertEqual((True, None, "2026-12-22T14:30:00Z"), (kept["published"], kept["read_back_at"], kept["seen_by_owner_at"]))
 
 
 class TestPutBack(unittest.TestCase):

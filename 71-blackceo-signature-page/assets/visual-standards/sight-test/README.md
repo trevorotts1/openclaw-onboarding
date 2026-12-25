@@ -3,7 +3,7 @@
 Before a reviewer scores a page, it must prove it can see pictures (`references/visual-standard.md`).
 
 `letters.json` holds the shapes of thirteen capital letters that are hard to mix up, each a grid of 5 by
-7 dots. For every packet `scripts/visual_check.py` picks six of them at random, draws the word as black
+7 dots. For every packet `scripts/visual_check.py` picks seven of them at random, never the same letter twice in a row, draws the word as black
 squares on white, saves it as `sight-test.png` beside the packet and keeps only a salted hash of the word.
 The picture is made on the machine, with no font file, no picture service and no browser.
 

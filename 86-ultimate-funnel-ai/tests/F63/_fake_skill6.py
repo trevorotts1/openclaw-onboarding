@@ -85,6 +85,8 @@ class FakeSkill6:
                     return _fail(self.upload_error)
                 self.uploads.append({"path": args["path"], "name": args["name"], "location_id": args["location_id"]})
                 value = {"url": f"https://media.example.com/{args['name']}", "fileId": f"file-{len(self.uploads)}"}
+            elif op == "funnel":
+                value = {"domain": False, "pages": ["page-1"]}  # a new funnel has no domain
             elif op == "page_step":
                 value = dict(self.page_step)
             elif op == "record_ids":

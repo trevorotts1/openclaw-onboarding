@@ -48,7 +48,7 @@ class WaitRanOut(Stop):
 class PreviewNotOpened(Stop):
     """The host opens only named addresses and did not open the one Convert & Flow gave for the preview."""
     def __init__(self, address):
-        super().__init__("The page is saved as a draft in Convert & Flow but was not checked, because its Preview link points to "
+        super().__init__("The page is saved in Convert & Flow, not published, but was not checked, because its Preview link points to "
                          + address + ", which could not be confirmed as Convert & Flow's own.")
 
 
@@ -644,6 +644,20 @@ def fill(locator, value):
     locator.fill(str(value))
 
 
+CODE_IN_EDITOR = "e => e.closest('.CodeMirror')?.CodeMirror?.getValue() ?? null"
+
+
+def replace_code(locator, value):
+    """The native code editor (CodeMirror 5) puts a fill beside the code it holds, so that code is selected first.
+    Only an editor that then holds the new code and nothing else may be saved."""
+    locator.wait_for(state="visible", timeout=45000)
+    locator.press("ControlOrMeta+a")
+    fill(locator, value)
+    lines = lambda text: str(text).replace("\r\n", "\n").replace("\r", "\n")
+    wait_until(lambda: lines(locator.evaluate(CODE_IN_EDITOR)) == lines(value),
+               "The code editor does not hold exactly the new code; nothing was saved")
+
+
 def wait_until(fn, message, timeout=45):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -651,6 +665,14 @@ def wait_until(fn, message, timeout=45):
             return
         time.sleep(.25)
     raise Stop(message)
+
+
+def settle(fn, timeout=45):
+    """Give a part that is drawn late its time. It decides nothing: the check after it still refuses."""
+    try:
+        wait_until(fn, 'Not drawn yet', timeout)
+    except Stop:
+        pass
 
 
 def assert_tenant(page, job):
@@ -885,9 +907,12 @@ def _funnel_page_target(page, name, *, fresh_container=None):
     if not prefix or url.query or url.fragment:
         raise Stop('Funnel page inventory requires the captured container route')
     listing = page.locator('.steps-list')
+    inventory = page.locator('.steps-list #step-container')
+    # The page list is drawn after the funnel's own bar; an empty funnel says so in words.
+    settle(lambda: listing.count() > 0 and (inventory.count() > 0
+           or visible(page.get_by_text('Get started by adding a new step!', exact=True))))
     if listing.count() != 1:
         raise Stop('Captured funnel page inventory is unavailable; reconcile before creation')
-    inventory = page.locator('.steps-list #step-container')
     if not inventory.count():
         _fresh_empty_funnel(page, fresh_container)
         return None
@@ -907,15 +932,17 @@ def _funnel_page_target(page, name, *, fresh_container=None):
         title.wait_for(state='visible', timeout=45000)
     except Exception:
         raise Stop('Selected funnel page detail did not confirm the requested page') from None
-    current = urlparse(page.url)
-    selected = re.fullmatch(re.escape(prefix.group(1))
-        + r'/steps/([A-Za-z0-9_-]+)/overview/?', current.path)
+    def chosen():
+        return re.fullmatch(re.escape(prefix.group(1)) + r'/steps/([A-Za-z0-9_-]+)/overview/?', urlparse(page.url).path)
+    settle(chosen)
+    current, selected = urlparse(page.url), chosen()
     if (current.scheme != url.scheme or current.netloc != url.netloc
             or current.query or current.fragment or not selected):
         raise Stop('Funnel page selection changed location or container')
     if detail.count() != 1 or title.count() != 1:
         raise Stop('Selected funnel page detail is missing or ambiguous')
     edits = detail.get_by_role('button', name='Edit', exact=True)
+    settle(lambda: edits.count() > 0)  # drawn about a second after the title
     if edits.count() != 1:
         raise Stop('Selected funnel page has ambiguous variant Edit controls; capture required')
     return edits
@@ -966,6 +993,8 @@ def _website_page_target(page, name, *, fresh_container=None):
             or url.query or url.fragment):
         raise Stop('Website page inventory requires the captured container route')
     inventory = page.locator('.page-card')
+    settle(lambda: inventory.count() > 0 or fresh_container is not None
+           and visible(page.locator('#steps-tab .hl_funnels--website-pages')))
     if not inventory.count():
         _fresh_empty_website(page, fresh_container)
         return None
@@ -980,6 +1009,7 @@ def _website_page_target(page, name, *, fresh_container=None):
     if cards.get_by_role('heading', name=name, exact=True).count() != 1:
         raise Stop('Website page card has an ambiguous name')
     edits = cards.get_by_role('button', name='Edit', exact=True)
+    settle(lambda: edits.count() > 0)
     if edits.count() != 1:
         raise Stop('Website page card has an ambiguous Edit control')
     return edits
@@ -1043,10 +1073,34 @@ def full_width(frame, section_id=None):
         toggle = group.locator(".toggle-btn")
         if "toggle-btn-end" not in (toggle.get_attribute("class") or ""):
             click(group.locator(".toggle"))
-        if "toggle-btn-end" not in (toggle.get_attribute("class") or ""):
-            raise Stop("Entire-width rows did not enable")
-        if width.inner_text().strip() != 'Full':
-            raise Stop('Full width dropdown readback failed')
+        wait_until(lambda: "toggle-btn-end" in (toggle.get_attribute("class") or ""), "Entire-width rows did not enable")
+        wait_until(lambda: width.inner_text().strip() == 'Full', 'Full width dropdown readback failed')
+
+
+def full_bleed(frame, code):
+    """Take the builder's own padding off the section, row and column round a code block: a visitor sees it as a white
+    frame round the page. The rule goes by id into the page's Custom CSS, because on a phone the builder's own style
+    (.c-row, 10px !important) beats the padding fields. A section that holds anything but code keeps its spacing."""
+    around = code.evaluate("""el => ({ids: ['.c-section', '.c-row', '.c-column'].map(kind => el.closest(kind)?.id),
+        others: el.closest('.c-section')?.querySelectorAll('.element:not(.c-custom-code)').length})""")
+    if around['others']:
+        return
+    if not all(re.fullmatch(r'[A-Za-z0-9_-]+', str(name or '')) for name in around['ids']):
+        raise Stop('The parts round the page have no identity; nothing was saved')
+    rule = ','.join('#' + name for name in around['ids']) + '{padding:0!important}'
+    click(frame.locator('#hl-builder-custom-css-button'))
+    modal = frame.get_by_role('dialog', name='UI Modal', exact=True).filter(has_text='Custom CSS')
+    editor = modal.get_by_role('textbox')
+    editor.wait_for(state='visible', timeout=45000)
+    written = editor.evaluate(CODE_IN_EDITOR)
+    if not isinstance(written, str):
+        raise Stop("The page's Custom CSS could not be read; nothing was saved")
+    if rule in re.sub(r'\s', '', written):  # the panel lays the rule out over several lines
+        click(modal.get_by_role('button', name='Cancel', exact=True))
+    else:
+        replace_code(editor, (written.rstrip() + '\n' + rule).lstrip())
+        click(modal.get_by_role('button', name='Save', exact=True))
+    modal.wait_for(state='hidden')
 
 
 def add_tile(frame, category, name):
@@ -1059,9 +1113,14 @@ def add_tile(frame, category, name):
 
 def save_page(frame):
     save = frame.locator('#pg-funnel-builder__btn--save, #pg-website-builder__btn--save')
+    loading, saved = save.locator('img[alt="loading"]'), frame.get_by_text(re.compile(r"Last saved"))
+    saved_before = saved.count() > 0
     click(save)
     def finished():
-        return not save.locator('img[alt="loading"]').count() and frame.get_by_text(re.compile(r"Last saved")).count() > 0
+        return not loading.count() and saved.count() > 0
+    if saved_before:
+        # In the instant after the click an earlier save's words still stand there: see this save begin first.
+        settle(lambda: loading.count() > 0 or not saved.count(), 5)
     wait_until(finished, "Page save never produced a completed-save indication")
 
 
@@ -1145,8 +1204,34 @@ def placement_column_id(frame, placement):
     return column_id
 
 
+SHARED_PREVIEW = "link.convertandflow.com"  # Convert & Flow serves every page's preview here, whatever branded domain an account has
+
+
+def preview_link(frame, page):
+    """The address that shows the page as it is saved. In a funnel that has a domain the editor shows only the public
+    address, which goes on showing what was published before; the shared address serves the saved page there too."""
+    link = frame.locator('a[href*="/preview/"]')
+    public = lambda: frame.locator('a[href^="https://"]:text("https://")').count()
+    settle(lambda: link.count() or public())
+    if link.count() == 1:
+        return link.get_attribute("href")
+    named = re.search(r"/page-builder/([A-Za-z0-9_-]+)$", urlparse(page.url).path)
+    if link.count() or public() != 1 or not named:
+        raise Stop("The page's preview address is missing or ambiguous")
+    return f"https://{SHARED_PREVIEW}/preview/{named.group(1)}?notrack=true"
+
+
 def open_preview(check, href):
-    """Open a page's Preview link. A host that lets the job reach only named addresses names a file in
+    """Open a page's Preview link. An account's own branded domain can stand behind a bot check that answers 403 to every
+    automatic browser; Convert & Flow serves the same preview on its shared address, and there the same checks follow."""
+    answer = _open_preview(check, href)
+    if answer is not None and answer.status == 403 and urlparse(href).hostname != SHARED_PREVIEW:
+        return _open_preview(check, urlparse(href)._replace(netloc=SHARED_PREVIEW).geturl())
+    return answer
+
+
+def _open_preview(check, href):
+    """Open one address. A host that lets the job reach only named addresses names a file in
     UFA_PREVIEW_ASK: it reads there the link Convert & Flow gave, and answers beside it whether it opened that address."""
     def load():
         return check.goto(href, wait_until="domcontentloaded", timeout=45000)
@@ -1189,6 +1274,7 @@ def install_html(page, step):
     target_info = None
     section_id = step.get('section_id')
     blank = frame.get_by_role("button", name="Blank Section", exact=True)
+    whole_page = not step.get('placement') and not step.get('element_id') and (visible(blank) or not step.get('append'))
     if not visible(blank) and frame.locator('.c-section').count()!=1 and not step.get('element_id') and not step.get('placement'):
         raise Stop('Existing multi-section page needs a recorded target profile before any code or width mutation')
     if visible(blank) and not step.get("placement"):
@@ -1209,13 +1295,17 @@ def install_html(page, step):
         fill(frame.get_by_role("textbox",name="Element name",exact=True),"ZHC Code " + step["id"])
     else:
         # Explicit, unique code block name is the update identity; never replace arbitrary content.
-        code = frame.get_by_role("button", name="ZHC Code " + step["id"], exact=True)
-        if not visible(code):
+        # The editor shows a block's name only once the block is selected, so each block is asked for its own.
+        from playwright_recipes.pages_checkout import inventory_code_targets, resolve_code_target
+        name = "ZHC Code " + step["id"]
+        named = [each for each in inventory_code_targets(frame) if each['element_name'] == name]
+        if len(named) != 1:
             raise Stop("Existing page needs its exact code block selected through inventory/browser recovery")
-        click(code)
+        target_info = resolve_code_target(frame, named[0]['element_id'], name, named[0]['section_id'])
+        section_id = target_info['section_id']
     click(frame.get_by_role("button", name="Open Code Editor", exact=True))
     modal = frame.get_by_role("dialog", name="UI Modal", exact=True)
-    fill(modal.get_by_role("textbox"), step["html"])
+    replace_code(modal.get_by_role("textbox"), step["html"])
     click(modal.get_by_role("button", name="Save", exact=True))
     modal.wait_for(state="hidden")
     close = frame.get_by_role("button", name="Close", exact=True)
@@ -1223,6 +1313,8 @@ def install_html(page, step):
         click(close)
     if step.get("width_policy") == "full":
         full_width(frame, section_id or (step.get("placement") or {}).get("section_id"))
+    if whole_page:
+        full_bleed(frame, target_info['locator'] if target_info else frame.locator('.c-custom-code'))
     assert_native_orders_preserved(before_orders, native_order_inventory(frame))
     if target_column:
         after_ids = set(frame.locator('.c-custom-code').evaluate_all('(els)=>els.map(el=>el.id)'))
@@ -1233,7 +1325,7 @@ def install_html(page, step):
         if code.count() != 1 or code.evaluate("el => el.closest('.c-column')?.id || null") != target_column:
             raise Stop('Inserted code is outside the requested native column; page was not saved')
     save_page(frame)
-    href = frame.locator('a[href*="/preview/"]').get_attribute("href")
+    href = preview_link(frame, page)
     check = page.context.new_page()
     try:
         response = open_preview(check, href)
@@ -1269,8 +1361,9 @@ def seo(page, step):
         waited("fill-" + field.lower(), lambda box=textbox, text=value: fill(box, text))
     waited("open-links-and-tags", lambda: click(frame.get_by_text("Links & tags", exact=True)))
     canonical = frame.get_by_text(step["canonical"], exact=True)
+    adds = frame.get_by_role("button", name="Add", exact=True)
+    settle(lambda: canonical.count() or adds.count() == 2)
     if not canonical.count():
-        adds = frame.get_by_role("button", name="Add", exact=True)
         if adds.count() != 2:
             raise Stop("Canonical section changed; no positional guess")
         waited("open-canonical-add", lambda: click(adds.nth(1)))
@@ -1279,12 +1372,14 @@ def seo(page, step):
         waited("add-canonical", lambda: click(modal.get_by_role("button", name="Add", exact=True)))
     waited("open-language", lambda: click(frame.get_by_text("Language", exact=True)))
     lang = frame.get_by_text("en - English", exact=True)
+    settle(lambda: visible(lang))
     if not visible(lang):
         raise Stop("Language selector changed; capture required")
-    waited("choose-language", lambda: click(lang))
+    # An input lies over the chosen word and takes the click: the list opens from the box that holds both.
+    waited("choose-language", lambda: click(frame.locator('[class*="base-selection-label"]:has(> input)').filter(has=lang)))
     waited("confirm-language", lambda: click(frame.get_by_text("en - English", exact=True).last))
     waited("save-seo", lambda: save_page(frame))
-    href=waited("preview-link", lambda: frame.locator('a[href*="/preview/"]').get_attribute('href'))
+    href=waited("preview-link", lambda: preview_link(frame, page))
     check=page.context.new_page()
     try:
         response=waited("preview-load", lambda: open_preview(check, href))
@@ -2292,9 +2387,12 @@ def _run_on_page(page, job, evidence_root, *, contact_field_capability=None, rad
             state["current_step_status"] = "FINISHED"
             secure_json(state_path, state)
         except Exception as exc:
-            # Never persist raw Playwright exception text: it may quote input values.
+            # Never persist raw Playwright exception text: it may quote input values. A Stop holds only the recipe's own words.
             state.update(status="NEEDS_BROWSER_RECOVERY", error_type=type(exc).__name__, failed_step=step["id"])
             wait = exc.wait if isinstance(exc, WaitRanOut) else ''
+            said = str(exc) if isinstance(exc, Stop) and not wait else ''
+            if said:
+                state.update(reason=said)
             if wait:
                 state.update(failed_wait=wait, error_type=type(exc.__context__).__name__)
             secure_json(state_path, state)
@@ -2302,7 +2400,7 @@ def _run_on_page(page, job, evidence_root, *, contact_field_capability=None, rad
             if isinstance(exc, (AuthBridgeError, PreviewNotOpened)):
                 raise
             raise Stop("Step " + step["id"] + " needs browser recovery; no mutation was retried"
-                       + ("; wait " + wait + " did not finish" if wait else "")) from None
+                       + ("; wait " + wait + " did not finish" if wait else "; " + said if said else "")) from None
     pending=[r['id'] for r in results if
              r['result'].get('checkout_ready') is False
              or any(r['result'].get(key) is False for key in (
@@ -2351,7 +2449,7 @@ def execute(job, root, *, contact_field_capability=None, radio_field_capability=
         # Use the existing host lifecycle and Firebase bridge. No new credential
         # parser, login implementation, process pool, or per-iteration browser.
         from browser_manager import PlaywrightSession
-        from ghl_auth import mint_and_bridge
+        from ghl_auth import LocationNotReported, mint_and_bridge
         origin=urlparse(job['start_url']).scheme+'://'+urlparse(job['start_url']).netloc
         if origin not in ('https://app.gohighlevel.com','https://app.convertandflow.com'):
             raise Stop('The token bridge has no approved origin profile for this host')
@@ -2365,8 +2463,15 @@ def execute(job, root, *, contact_field_capability=None, radio_field_capability=
                 page.goto(job['start_url'],wait_until='commit',timeout=45000)
                 activation = ({**job['auth_activation'], 'location_name': job['location_name'],
                                'start_url': job['start_url']} if 'auth_activation' in job else None)
-                receipt=mint_and_bridge(page.context,managed.session,str(seed_path),expected_location_id=job['location_id'],app_origin=origin,
+                bridge=lambda: mint_and_bridge(page.context,managed.session,str(seed_path),expected_location_id=job['location_id'],app_origin=origin,
                     **({'activation_target': activation} if activation is not None else {}))
+                try:
+                    receipt=bridge()
+                except LocationNotReported:
+                    # A sign-in slower than the app's own start finds the page already sent to "/", with no location
+                    # left. Signed in now, the same address stays: the same check once more, and its refusal is final.
+                    page.goto(job['start_url'],wait_until='commit',timeout=45000)
+                    receipt=bridge()
                 if not receipt.get('ok') or receipt.page is None:
                     raise Stop('Token bridge did not establish the expected account')
                 page=receipt.page

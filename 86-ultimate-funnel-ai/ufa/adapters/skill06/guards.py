@@ -15,12 +15,13 @@ from .bridge import Skill6CallError, clip
 APP_ORIGIN = "https://app.gohighlevel.com"
 LIFTED_BYTES = 10 ** 12  # the whole page is classified with Skill 6's size limit lifted
 SUCCESS = ("EDITOR_STEPS_COMPLETE", "ALREADY_EXECUTED")
-FORM_OPS = ("forms.create", "forms.configure", "forms.submission", "forms.settings")
+FORM_OPS = ("forms.create", "forms.configure", "forms.submission", "forms.settings", "forms.style")
 SURVEY_QUIZ_OPS = ("surveys.create", "surveys.configure", "quizzes.create", "quizzes.configure")
 SPLIT_OPS = ("funnels.split_variant", "funnels.split_finish")
 SPLIT_READ_OPS = ("funnels.split_stats",)
 INSTALL_KIND = "skill06_install"
 CURRENT_KIND = "skill06_current"
+UNFINISHED_KIND = "skill06_unfinished"  # the blocks an install left on its page when the read-back or the look then failed
 PUBLISH_KIND = "skill06_publish"
 STEP_KIND = "funnel_step"  # body: {"step_id", "page_name"} of one page's own funnel step, read by F42 and F45
 
@@ -118,6 +119,25 @@ def take_out(signal):
     if name == "payload_exceeds_max_direct_bytes":
         return f"the oversized code ({detail})"
     return name.replace("_", " ") or "what Skill 6 named"
+
+
+def public_at_once(path, domain=True):
+    """The one sentence an owner says yes to before a page goes into a funnel that has a domain, or gets one with the first click of a
+    publish yes already given. Clear of any address: only its id is known."""
+    return (("This funnel already has a domain, so Convert & Flow can show this page to everyone at once, before anybody presses Publish: " if domain else
+             "You already gave a publish yes in this funnel, and its clicks choose the funnel's domain. From then on Convert & Flow can show this "
+             "page to everyone, before anybody presses Publish for it: ")
+            + f"at that domain, under {path}, and search engines may list it.")
+
+
+def seen_there(address, page_key, version):
+    """What only the owner can say of a page whose address answers every program with a bot check."""
+    return f"I opened {address} in a private browser window and saw version {version} of {page_key} there, the same as its preview."
+
+
+def ask_what_the_owner_saw(kind, action, thing):
+    return (f"That address shows a bot check, so only the owner can look. Once the owner sees it there, use approval.ask: kind {kind}, action {action}, "
+            f"{thing}, details.plan as the plan. Then send {action} with that yes.")
 
 
 class Ctx:

@@ -160,7 +160,7 @@
       "audience": "Solo owners who clicked the ad",
       "amount": null,
       "expires_at": "2027-01-01T00:00:00Z",
-      "undo": "The page goes back to a draft."
+      "undo": "Empty the Domain field of the funnel, and the page has no public address."
      }
     },
     "outputs": {"approval_id": "approval-1", "status": "pending"}
@@ -295,6 +295,7 @@
    "no_model": false,
    "jobs": ["landing_page"],
    "inputs": {
+    "description": "One page the owner asked for is this command, never pages.plan, which builds the pages of every group in two versions. After the owner's yes to the plan, send this command again at once with these inputs; nothing has to be looked up first. Until it answers running, no build was started.",
     "type": "object",
     "additionalProperties": false,
     "required": [
@@ -304,7 +305,7 @@
     "properties": {
      "page_key": {"$ref": "common.json#/$defs/id"},
      "page_kind": {"$ref": "common.json#/$defs/landing_kind"},
-     "promise_id": {"$ref": "common.json#/$defs/id"},
+     "promise_id": {"$ref": "common.json#/$defs/promise_id"},
      "offer_revision": {"type": "integer", "minimum": 1},
      "design_system": {"$ref": "common.json#/$defs/design_system"},
      "visitor_temperature": {"$ref": "common.json#/$defs/visitor_temperature"},
@@ -420,6 +421,10 @@
      "from_revision": {"type": "integer", "minimum": 1},
      "idea": {"$ref": "common.json#/$defs/idea"},
      "reason": {"$ref": "common.json#/$defs/line"},
+     "words": {
+      "description": "The new words the owner's yes shows in quotes, exactly. Only for B0 (the big headline at the top), B3 and B4. Leave it out when the plan says that the writer chooses the words.",
+      "$ref": "common.json#/$defs/line"
+     },
      "number_to_move": {"$ref": "common.json#/$defs/id"},
      "picture_approval_id": {
       "description": "Needed only by the idea that makes one paid picture.",
@@ -667,12 +672,13 @@
   "page.install": {
    "module": "skill06",
    "owner": "F25",
-   "words": "Put a page into Convert & Flow as a draft",
+   "words": "Put a page into Convert & Flow without publishing it",
    "approval": null,
-   "covered_by": [],
+   "covered_by": ["split.start"],
    "no_model": false,
    "jobs": ["pages_and_forms"],
    "inputs": {
+    "description": "A page is public as soon as its funnel has a domain, without any press of Publish. So use a new funnel (funnel_id null). A funnel with a domain is refused before any write until the owner says yes to the sentence the refusal gives.",
     "type": "object",
     "additionalProperties": false,
     "required": ["page_key", "version", "revision", "funnel_id", "funnel_name", "page_id", "page_name", "path", "seo", "chooser_file"],
@@ -798,6 +804,7 @@
    "no_model": false,
    "jobs": ["pages_and_forms"],
    "inputs": {
+    "description": "Making a page live is choosing the domain in its funnel's Settings and pressing Publish. The domain opens every page of that funnel, so the plan the owner says yes to must say so, and each page there needs its own yes.",
     "type": "object",
     "additionalProperties": false,
     "required": ["page_key", "version", "revision", "page_id"],
@@ -818,7 +825,8 @@
      "revision": {"type": "integer", "minimum": 1},
      "page_id": {"$ref": "common.json#/$defs/id"},
      "address": {"$ref": "common.json#/$defs/https_url"},
-     "read_back_at": {"$ref": "common.json#/$defs/time"}
+     "seen_by_owner_at": {"description": "Only when a bot check keeps the engine from reading the page: when the owner said it is there. read_back_at is then null.", "$ref": "common.json#/$defs/time"},
+     "read_back_at": {"anyOf": [{"$ref": "common.json#/$defs/time"}, {"type": "null"}]}
     }
    },
    "example": {
@@ -837,9 +845,9 @@
   "page.put_back": {
    "module": "skill06",
    "owner": "F25",
-   "words": "Put an earlier version's code back into the draft, block by block",
+   "words": "Put an earlier version's code back on the page, block by block",
    "approval": null,
-   "covered_by": [],
+   "covered_by": ["page.restore"],
    "no_model": false,
    "jobs": ["pages_and_forms"],
    "inputs": {
@@ -915,8 +923,8 @@
     "properties": {
      "operation": {
       "enum": [
-       "forms.create", "forms.configure", "forms.submission", "forms.settings", "surveys.create", "surveys.configure",
-       "quizzes.create", "quizzes.configure"
+       "forms.create", "forms.configure", "forms.submission", "forms.settings", "forms.style", "surveys.create",
+       "surveys.configure", "quizzes.create", "quizzes.configure"
       ]
      },
      "operation_inputs": {"type": "object"}
@@ -1351,7 +1359,7 @@
       "description": "null makes a new one.",
       "anyOf": [{"$ref": "common.json#/$defs/id"}, {"type": "null"}]
      },
-     "promise_id": {"$ref": "common.json#/$defs/id"},
+     "promise_id": {"$ref": "common.json#/$defs/promise_id"},
      "target": {
       "type": "object",
       "additionalProperties": false,
@@ -2122,7 +2130,7 @@
   "split.finish": {
    "module": "split",
    "owner": "F42",
-   "words": "Stop the split and keep one version",
+   "words": "Stop the split, keep one version and take the other version's page off its step",
    "approval": "traffic_routing",
    "covered_by": [],
    "no_model": false,
@@ -2183,7 +2191,8 @@
      "revision": {"type": "integer", "minimum": 1},
      "release_id": {"$ref": "common.json#/$defs/id"},
      "verified": {"enum": [true]},
-     "read_back_at": {"$ref": "common.json#/$defs/time"}
+     "seen_by_owner_at": {"description": "Only when a bot check keeps the engine from reading the page: when the owner said it is there. read_back_at is then null.", "$ref": "common.json#/$defs/time"},
+     "read_back_at": {"anyOf": [{"$ref": "common.json#/$defs/time"}, {"type": "null"}]}
     }
    },
    "example": {

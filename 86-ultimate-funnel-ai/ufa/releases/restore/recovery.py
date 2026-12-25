@@ -30,6 +30,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from ufa.adapters.skill06.guards import ask_what_the_owner_saw, seen_there
+from ufa.campaign.intake import website
+from ufa.core.authority import said
 from ufa.core.contracts import records, tables, validate
 from ufa.core.contracts.interfaces import Conflict, NoClient, NotAuthorized, Refusal
 
@@ -83,13 +86,15 @@ def _http_get(url: str, timeout: int = HTTP_TIMEOUT_SECONDS) -> Dict[str, Any]:
     """One plain web request. Never raises: the answer says whether the page loaded and how long it took."""
     started = time.monotonic()
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as answer:
+        # A front door such as Convert & Flow's refuses the name of Python itself (403, error code 1010).
+        with urllib.request.urlopen(urllib.request.Request(url, headers={
+                "User-Agent": f"{website.AGENT}/1.0 (plain HTTPS request; no browser)"}), timeout=timeout) as answer:
             body = answer.read().decode("utf-8", "replace")
             return {"ok": True, "status": int(answer.status), "seconds": time.monotonic() - started,
                     "body": body, "error": None, "address": url}
     except urllib.error.HTTPError as exc:
         return {"ok": False, "status": int(exc.code), "seconds": time.monotonic() - started,
-                "body": "", "error": f"HTTP {exc.code}", "address": url}
+                "body": "", "error": f"HTTP {exc.code}", "address": url, "bot_check": website.bot_check(exc.headers)}
     except Exception as exc:  # a load failure is an observation, not a crash
         return {"ok": False, "status": None, "seconds": time.monotonic() - started,
                 "body": "", "error": type(exc).__name__, "address": url}
@@ -148,6 +153,8 @@ class Recovery:
         for page_key, address in pages:
             checked.add(page_key)
             sample = self._page_sample(address, at)
+            if sample is None:
+                continue
             samples = self._save_samples(campaign, KIND_PAGE_CHECK, f"{run_id}:{page_key}",
                                          {"page_key": page_key, "address": address}, sample, 5)
             firing, line = self._page_error_spike(samples)
@@ -341,21 +348,27 @@ class Recovery:
         prior_release = dict(release)
         sent = {"put_back": "already", "publish": "already"}
         if release["state"] == "verified" or by_words:
-            for step, action_name, needs_yes in (("put_back", "page.put_back", False), ("publish", "page.publish", True)):
+            for step, action_name in (("put_back", "page.put_back"), ("publish", "page.publish")):  # one yes to page.restore covers both
                 asked = self._skill06_command(command, action_name, page_key, version, revision, page_record_id,
-                                              page_id, needs_yes)
+                                              page_id)
                 answer = records.check("result", self.skill06.handle(asked))
                 sent[step] = answer["state"]
                 if (answer.get("details") or {}).get("by_hand"):
-                    # Nothing live changed: the draft is back and only the owner's click is missing, so nothing is locked.
+                    # The earlier code is back on the page and only the owner's click is missing, so nothing is locked.
+                    mine = {**answer["details"], "by_hand": [line.replace("page.publish", "page.restore") for line in answer["details"]["by_hand"]]}
                     return self._refuse(command, at, "unavailable", "after_owner", answer["message"],
-                                        answer["recovery_action"].replace("page.publish", "page.restore"))
+                                        answer["recovery_action"].replace("page.publish", "page.restore"), details=mine)
                 if answer["state"] != "done":
                     return self._fail_restore(command, prior_release, body, page_id, address, at, answer, step)
             release = self._put_release(release, "applied", release.get("restore_ref"))
 
         # F46-A3: the live page is read back; a command answer alone never makes the restore a success.
         verification = self._verify_restore(command, prior_release, body, page_id, address)
+        if verification.get("ask"):  # nobody knows yet: the owner looks, and the same request with that yes goes on from here
+            return self._refuse(command, at, "unavailable", "after_owner", "The earlier page was put back, but its domain shows a bot check, so only the owner "
+                                "can see whether it is there.", ask_what_the_owner_saw("publish", "page.restore", "this page and revision"),
+                                details={"plan": verification["ask"]})
+        seen = {"seen_by_owner_at": verification["seen_by_owner_at"]} if verification.get("seen_by_owner_at") else {}
         evidence = {
             "schema_version": records.SCHEMA_VERSION, "kind": "restore_evidence",
             "client_id": client_id, "workspace_id": command["workspace_id"], "location_id": command["location_id"],
@@ -363,7 +376,7 @@ class Recovery:
             "release_state_before": prior_release["state"], "page_key": page_key, "version": version,
             "revision": revision, "page_record_id": page_record_id, "page_id": page_id, "address": address,
             "skill6_answers": sent, "verified": verification["verified"], "checks": verification["checks"],
-            "problems": verification["problems"], "read_back_at": verification["read_at"],
+            "problems": verification["problems"], "read_back_at": verification["read_at"], **seen,
             "prior_release": {"release_id": prior_release["release_id"], "revision": prior_release["revision"],
                               "before": prior_release["before"], "after": prior_release["after"]},
             "restored_revision": {"record_id": page_record_id, "revision": revision},
@@ -380,16 +393,17 @@ class Recovery:
         release = self._put_release(release, "restored", kept)
         read_back_at = verification["read_at"]
         return records.result_for(
-            command, "done", "The earlier page revision is back live and reads back correctly.", read_back_at,
+            command, "done", "The earlier page revision is back live. The owner saw it at its address; its domain shows a bot check, so the engine has "
+            "not read it there." if seen else "The earlier page revision is back live and reads back correctly.", at,
             details={"page_key": page_key, "version": version, "revision": revision, "release_id": release_id,
-                     "verified": True, "read_back_at": read_back_at},
+                     "verified": True, "read_back_at": read_back_at, **seen},
             object_refs=[{"kind": "page", "id": page_record_id, "revision": revision},
                          {"kind": "release", "id": release_id, "revision": release["revision"]}],
             prior_version=prior_release["revision"], observed_version=release["revision"], evidence=kept)
 
     def _refuse(self, command: Dict[str, Any], at: str, code: str, retry: str, message: str,
-                recovery: str) -> Dict[str, Any]:
-        return records.result_for(command, "refused", message, at, failure_code=code, retry=retry, recovery_action=recovery)
+                recovery: str, **more: Any) -> Dict[str, Any]:
+        return records.result_for(command, "refused", message, at, failure_code=code, retry=retry, recovery_action=recovery, **more)
 
     def _fail_restore(self, command: Dict[str, Any], prior_release: Dict[str, Any], body: Dict[str, Any], page_id: str,
                       address: str, at: str, answer: Dict[str, Any], step: str) -> Dict[str, Any]:
@@ -455,7 +469,7 @@ class Recovery:
             pass  # the owner message being unavailable never hides the stored evidence or the lock
 
     def _skill06_command(self, command: Dict[str, Any], action_name: str, page_key: str, version: str, revision: int,
-                         page_record_id: str, page_id: str, needs_yes: bool) -> Dict[str, Any]:
+                         page_record_id: str, page_id: str) -> Dict[str, Any]:
         suffix = action_name.replace(".", "-")
         inputs = {"page_key": page_key, "version": version, "revision": revision, "page_id": page_id}
         return records.new(
@@ -466,7 +480,7 @@ class Recovery:
             source_channel=command["source_channel"], principal=dict(command["principal"]),
             binding_id=command["binding_id"], action=action_name,
             target={"kind": "page", "id": page_record_id}, expected_revision=revision,
-            inputs=inputs, approval_refs=list(command["approval_refs"]) if needs_yes else [])
+            inputs=inputs, approval_refs=list(command["approval_refs"]))
 
     def _get_page_revision(self, client_id: str, run_id: str, record_id: str, revision: int) -> Optional[Dict[str, Any]]:
         if self.history is not None:
@@ -487,6 +501,9 @@ class Recovery:
         status = read.get("status")
         served = read.get("body") or ""
         problems: List[str] = []
+        says = seen_there(address, body["page_key"], body["version"])
+        seen_at = read["bot_check"] and said(self.authority, command, "publish", {
+            "kind": "page", "id": f"{command['run_id']}:{body['page_key']}:{body['version']}", "revision": command["inputs"]["revision"]}, says)
         traffic = bool(read.get("ok")) and isinstance(status, int) and 200 <= status < 400
         if not traffic:
             detail = read.get("error") or (f"status {status}" if status is not None else "no answer")
@@ -520,6 +537,13 @@ class Recovery:
         if not release_ok:
             problems.append("The prior release identity does not match the page and scope of this restore.")
 
+        if read["bot_check"] and release_ok and code_text is not None:
+            if not seen_at:
+                return {"ask": says}
+            # Nothing was read there: the checks stay false, and the owner's word stands beside them.
+            return {"verified": True, "read_at": None, "seen_by_owner_at": seen_at,
+                    "checks": {"traffic": False, "content": False, "form": False, "events": False, "release": True},
+                    "problems": [], "http_status": status, "address": address}
         read_at = records.time_text(self.now())
         verified = traffic and content and form_ok and events_ok and release_ok and not problems
         return {"verified": verified, "read_at": read_at,
@@ -546,11 +570,12 @@ class Recovery:
             got = self.http_get(address)
         except Exception as exc:  # a read failure is an observation
             return {"ok": False, "status": None, "seconds": None, "body": "",
-                    "error": type(exc).__name__, "address": address}
+                    "error": type(exc).__name__, "address": address, "bot_check": False}
         if not isinstance(got, dict):
-            return {"ok": False, "status": None, "seconds": None, "body": "", "error": "bad reading", "address": address}
+            return {"ok": False, "status": None, "seconds": None, "body": "", "error": "bad reading", "address": address, "bot_check": False}
         return {"ok": bool(got.get("ok")), "status": got.get("status"), "seconds": got.get("seconds"),
-                "body": got.get("body") or "", "error": got.get("error"), "address": got.get("address") or address}
+                "body": got.get("body") or "", "error": got.get("error"), "address": got.get("address") or address,
+                "bot_check": got.get("bot_check") is True}
 
     # ---- alerts ------------------------------------------------------------------------------------
     def _put_alert(self, previous: Dict[str, Any], body: Dict[str, Any]) -> Dict[str, Any]:
@@ -649,8 +674,11 @@ class Recovery:
                     pages.setdefault(page["page_key"], page["address"])
         return sorted(pages.items())
 
-    def _page_sample(self, address: str, at: str) -> Dict[str, Any]:
+    def _page_sample(self, address: str, at: str) -> Optional[Dict[str, Any]]:
+        """How the page answered; None behind a bot check, which says nothing of the page: neither well nor failed."""
         read = self._read(address)
+        if read["bot_check"]:
+            return None
         status = read.get("status")
         failed = (not read.get("ok")) or status is None or (isinstance(status, int) and status >= 400)
         seconds = None

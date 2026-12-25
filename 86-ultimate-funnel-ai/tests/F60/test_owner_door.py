@@ -88,6 +88,26 @@ class TestOwnerDoor(World):
         for wrong in ({}, {**several, "name": "price"}, {**several, "value": "$1"}):
             self.assertIn("give either one name", self.refused("offer.answer", wrong))
 
+    def test_pictures_sent_in_two_answers_are_all_kept_and_the_owner_reads_it(self):
+        def five(start):
+            return "\n".join(f"https://storage.googleapis.com/msgsndr/location-a/media/{n}.png Picture {n}" for n in range(start, start + 5))
+
+        for inputs, note in (({"answers": [{"name": "page_pictures", "value": five(0)}]}, ""),
+                             ({"answers": [{"name": "page_pictures", "value": five(5)}]}, " (added to the 5 sent before)"),
+                             ({"name": "page_pictures", "value": five(8)}, " (added to the 10 sent before)")):
+            asked = self.waits("offer.answer", inputs)
+            self.assertTrue(asked["plan"].endswith('"' + note), asked["plan"])
+            self.host.inbox.owner_decides(asked["approval_id"], via="chat")
+            self.send("offer.answer", inputs, asked["approval_id"])
+        [kept] = self.fact("page_pictures")
+        self.assertEqual([f"Picture {n}" for n in range(13)], [line.split(" ", 1)[1] for line in kept.splitlines()])
+
+    def test_the_owner_reads_what_the_sign_up_form_will_ask_before_the_yes(self):
+        asked = self.waits("offer.answer", {"answers": [{"name": "form_fields", "value": "name and email only"}]})
+        self.assertIn("the form asks for first name, last name and email address, nothing else, and says: By sending this form you agree that we may "
+                      "contact you by email.", asked["plan"])
+        self.assertIn("Name only what it should ask for", self.refused("offer.answer", {"name": "form_fields", "value": "name and email, no phone"}))
+
     def test_what_was_found_is_confirmed_as_it_stands(self):
         self.ask("offer.answer", NAME)
         facts = [{**f, "state": "unconfirmed"} if f["name"] == "business_name" else f for f in self.offer()["body"]["facts"]]

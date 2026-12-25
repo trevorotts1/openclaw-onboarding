@@ -424,7 +424,7 @@ class InFullOnAPhone(unittest.TestCase):
             self.assertEqual(phone[".sl-offer .sl-offer-" + name]["grid-template-columns"], "minmax(0, 1fr)")
         side_by_side = {s: d["grid-template-columns"] for s, d in phone.items()
                         if d.get("grid-template-columns", "minmax(0, 1fr)") != "minmax(0, 1fr)"}
-        self.assertEqual(side_by_side, {'.sl-offer[data-block="what-icon-rows"] .sl-offer-item': "auto minmax(0, 1fr)"})
+        self.assertEqual(side_by_side, {})
         self.assertFalse([s for s, d in phone.items() if {"float", "grid-auto-flow", "columns"} & set(d)
                           or d.get("display") in ("flex", "inline-block", "inline")])
 

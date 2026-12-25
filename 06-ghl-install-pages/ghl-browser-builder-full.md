@@ -698,7 +698,8 @@ location PIT — and run from bare Python; never route those through this plan.)
    422s: "pageVersion must be a number"). `pageType:"draft"` is what keeps it
    UNPUBLISHED — the LIVE `pageVersion` pointer never moves; only the append-only
    draft `versionHistory` advances. `publish` is gated by `may_publish(approval)`
-   — **default DRAFT**.
+   — **default DRAFT**. Unpublished is not private: a page that was never published is served to everyone as soon as its funnel has a domain
+   (`INSTRUCTIONS.md`, "Before a page goes in").
 
 **5. VERIFY** — re-read the **canonical record's OWN** `pageDataDownloadUrl`
    (re-issue step 2) and confirm the edit is present AND (when draft) the record
@@ -731,7 +732,8 @@ re-read WITH `?includeTriggers=true` and assert the changed field is present.
 3. **`pageVersion` is a NUMBER** on the page record; draft save = `n+1`; a UUID
    422s.
 4. **`pageType:"draft"` keeps it unpublished** — the live pointer never moves;
-   only append-only draft `versionHistory` rows accrue (auto-pruned ~30).
+   only append-only draft `versionHistory` rows accrue (auto-pruned ~30). It does not
+   keep it private: see "Before a page goes in" in `INSTRUCTIONS.md`.
 5. **Signed page-data URL has no auth** — fetch the blob directly from the
    read/save response's `pageDataDownloadUrl` (no header).
 6. **Never reload after seeding** (re-runs the boot IIFE → `signOut()` → login
