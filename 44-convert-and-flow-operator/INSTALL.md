@@ -226,7 +226,7 @@ template library** at `automation-templates/` (28 templates by category) with it
 and `automation-templates/README.md`. Confirm the matcher loads and the env vars are wired:
 
 ```bash
-python3 automation-templates/_matcher/cli.py --selftest        # matcher + 38/38 funnel expansion
+python3 automation-templates/_matcher/cli.py --selftest        # matcher + 39/39 funnel expansion
 bash tools/engine/wire-ghl-env.sh                              # wires CAF_AUTOMATION_* + GHL_FUNNEL_* env vars
 ```
 

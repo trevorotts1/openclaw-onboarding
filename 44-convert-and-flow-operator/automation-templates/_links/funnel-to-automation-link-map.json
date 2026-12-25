@@ -1,18 +1,28 @@
 {
  "_meta": {
   "version": "1.0.0",
-  "description": "Maps every Skill-6 funnel template (38 total) to the Skill-44 automation templates that belong downstream of it. Each mapping is ADVISORY \u2014 a GUIDE, not a rule. Honor explicit user choices; never block a build.",
-  "funnel_count": 38,
+  "description": "Maps every Skill-6 funnel template (39 total) to the Skill-44 automation templates that belong downstream of it. Each mapping is ADVISORY \u2014 a GUIDE, not a rule. Honor explicit user choices; never block a build.",
+  "funnel_count": 39,
   "automation_library": "44-convert-and-flow-operator/automation-templates/",
   "funnel_catalog": "06-ghl-install-pages/funnel-templates/",
   "flexibility_note": "All links are recommended defaults. The Skill-44 matcher and the Skill-6 matcher both honor explicit user desire above any suggestion here. If the user says 'I want X', build X \u2014 do not substitute or block.",
   "generated_at": "2026-06-27",
-  "link_count": 38,
+  "link_count": 39,
   "deprecated": true,
   "superseded_by": "funnel-to-automation.json",
-  "deprecation_note": "DEPRECATED v1 (category-keyed). The CANONICAL, generator-backed link map read by funnel_matcher.py, automation_matcher.py and the matcher CLIs is funnel-to-automation.json (the 'links[]' array, built by _build_link_map.py). This v1 file is kept for human-readable reference ONLY and is NOT read by any code. A parity test (tests/test_automation_matcher.py) asserts it covers the same 38 funnel ids as v2 so it cannot silently drift in coverage. Do not add new consumers \u2014 use v2."
+  "deprecation_note": "DEPRECATED v1 (category-keyed). The CANONICAL, generator-backed link map read by funnel_matcher.py, automation_matcher.py and the matcher CLIs is funnel-to-automation.json (the 'links[]' array, built by _build_link_map.py). This v1 file is kept for human-readable reference ONLY and is NOT read by any code. A parity test (tests/test_automation_matcher.py) asserts it covers the same 39 funnel ids as v2 so it cannot silently drift in coverage. Do not add new consumers \u2014 use v2."
  },
  "lead": {
+  "ad-to-text": {
+   "funnel_id": "ad-to-text",
+   "funnel_group": "lead",
+   "primary_automations": [
+    "launch-ai/customer-replied-conversation-ai"
+   ],
+   "supporting_automations": [],
+   "rationale": "Short-form Ad to Text page -> the Customer Replied -> Conversation AI (SMS + Chat) workflow family owns the guarded native SMS reply.",
+   "entry_event": "Inbound SMS reply containing the campaign Priority Code"
+  },
   "squeeze-page": {
    "funnel_id": "squeeze-page",
    "funnel_group": "lead",
