@@ -436,12 +436,12 @@ class Split:
         if problem:
             return self._answer(command, "failed", problem, proven_live=proven_live, failure_code="check_failed",
                                 retry="after_fresh_diff",
-                                recovery_action="Fix the block plan through F25; version B gets no visitors and the split is not started.")
+                                recovery_action="Fix the block plan through F25; the split is not started and sends version B no visitors.")
         # 3. the owner's yes again, then start the even split
         second_grant, second_reason = self._grant(command, exp)
         if second_grant is None:
             return self._not_authorized(command, proven_live, second_reason,
-                                        "Version B is installed and gets no visitors; the owner's yes is needed again before traffic starts.")
+                                        "Version B is installed and the split sends it no visitors; the owner's yes is needed again before traffic starts.")
         activate_child = self._split_step(command, exp, "start-split", "funnels.split_variant", {
             **facts, "control_page_id": control_page_id,
             "expected_variant_id": variant_page_id, "allow_creation": False,
@@ -506,7 +506,7 @@ class Split:
             if type(got_place) is not int or got_place != place:
                 return "Version B's blocks are not installed in plan order."
             if type(size) is not int or not 1 <= size <= MAX_BLOCK_BYTES:
-                return "A version B block is empty or over 256 KB; version B gets no visitors and the split is not started."
+                return "A version B block is empty or over 256 KB; the split is not started and sends version B no visitors."
             if not isinstance(digest, str) or not SHA256.fullmatch(digest) or not isinstance(receipt, str) or not receipt:
                 return "A version B block receipt or digest is missing."
             names.append(name)
