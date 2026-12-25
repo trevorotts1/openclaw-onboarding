@@ -431,6 +431,7 @@ class Writing(unittest.TestCase):
     def test_the_writer_and_the_reviewer_are_told_that_the_page_is_not_copy_and_words_are_finished(self):
         """'No form; opens the checkout page.' stood under two buttons because the writer was told 'this page has no form' for that very line."""
         self.assertNotIn("has no form, so the lines", desk.Desk.graded(None, True))
+        self.assertNotIn("where the button leads", desk.Desk.graded(None, True))
         for sales, wrong in ((True, "'No form; opens the checkout page.'"), (False, "'Opens a short form.'")):
             rule = desk.Desk.finished(sales)
             for words in (wrong, "is an order to you and never copy", "'Missed it; recording yours.'", "No word is left out to save room", desk.SMALL_TEXTS,

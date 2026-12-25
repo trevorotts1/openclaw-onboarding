@@ -533,7 +533,7 @@ class Desk:
             "- Button words name what the visitor gets, in their own voice. Never Submit, Learn more, Click here or a bare Join.",
             "- The line under each button (its CTA MICROCOPY, ten words at most) answers the doubt a reader has at that very place, and no two of these lines are the same or say "
             "the same. Take a different fact of the owner's for each: how long it takes, what is kept afterwards, what happens if they miss it, what they need "
-            "to know before, what the thing includes" + (", the price, where the button leads. The layout by itself shows the last button and its line "
+            "to know before, what the thing includes" + (", the price, what the visitor does next. The layout by itself shows the last button and its line "
                                                           "again at the end of the page, where no price stands: leave the price out of that one, and write "
                                                           "it in the files once, under its button, never a second time." if sales else
                                                           ", that only a name, an email address and a phone number are asked for.")

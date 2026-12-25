@@ -69,9 +69,10 @@ QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', " ": " 
 # offer's own words say is named here: "opens the checkout page", not "open your page every Monday".
 ABOUT_THE_PAGE = re.compile(
     r"\b(?:no|zero|without(?: an?| any)?) (?:[\w-]+ ){0,2}forms?\b|\bforms? (?:here|on this page)\b"
-    r"|\b(?:this|the|each|every) (?:button|link|pop-?up)\b"
-    r"|\bopens (?:up )?(?:in )?(?:(?:the|a|an|our) )?(?:(?:new|next|short|secure|sign-?up|registration|"
-    r"order|booking|payment) ){0,2}(?:checkout|forms?|page|pop-?up|window|tab|link)\b", re.I)
+    r"|\b(?:no|without(?: an?| any)?) (?:sign[- ]?ups?(?! (?:fee|cost|charge))|opt[- ]?ins?)\b"
+    r"|\b(?:this|the|each|every) (?:button|pop-?up)\b|\b(?:checkout(?: page)?|forms?|pop-?up) opens\b"
+    r"|\b(?:opens|(?:leads|goes|links|takes you|sends you|brings you) (?:\w+ )?to) (?:up )?(?:in )?"
+    r"(?:(?:the|a|an|our) )?(?:(?:new|next|short|secure|sign-?up|registration|order|booking|payment) ){0,2}(?:checkout|forms?|page|pop-?up|window|tab|link)\b", re.I)
 JOINED_SCRAPS = re.compile(r"[;\u2014]|:(?!\d)|\s[-\u2013]\s")
 
 
