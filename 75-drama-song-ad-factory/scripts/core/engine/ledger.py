@@ -264,19 +264,19 @@ class Ledger:
 
 def next_line(state):
     """What is next, in one plain sentence or two. STATE.json and every screen say these words."""
+    from intake_preflight import factory
     if state["items"] and all(i["status"] == "done" for i in state["items"]):
-        return "Everything is done. Your video is ready."
+        return factory.client_message("next-done")["what_went_wrong"]
     asks = [d for d in state["decisions"] if d.get("status") == "open"]
     for ask in asks:
         if ask.get("kind") == "problem":
-            return "%s When that is fixed, your video picks up right where it stopped." % ask["ask"]
+            return factory.client_message("next-problem", {"ask": ask["ask"]})["what_went_wrong"]
     for ask in sorted(asks, key=lambda d: d.get("kind") != "money"):
-        return "We are waiting for your answer: %s" % ask["ask"]
+        return factory.client_message("waiting-for-answer", {"ask": ask["ask"]})["what_went_wrong"]
     if any(i["status"] in ("check_failed", "retry") for i in state["items"]):
-        return ("One part of your video did not come out right. We are making that part again a "
-                "different way. The rest of your video is safe.")
-    return ("%d of %d parts done. Nothing is needed from you right now."
-            % (state["done"], state["total"]))
+        return factory.client_message("next-check-failed")["what_went_wrong"]
+    return factory.client_message("next-parts-done", {"done": state["done"],
+                                                      "total": state["total"]})["what_went_wrong"]
 
 
 # ── the run root: the open runs and the one engine ──────────────────────────

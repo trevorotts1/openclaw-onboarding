@@ -444,9 +444,9 @@ class Timings:
         gate, limit = run.items[FILES], ladder.spend_limit_usd(run)
         if gate["price_usd"] is None or limit is None or gate["price_usd"] <= limit:
             return True
-        asked = decisions.ask(run, MONEY, kind="money", ask=(
-            "Your song is %d seconds long, so the video would cost about $%.2f. Your limit is "
-            "$%.2f. Is that OK?" % (round(gate["length_s"]), gate["price_usd"], limit)))
+        asked = decisions.ask(run, MONEY, kind="money", ask=decisions.client_line(
+            "timings-money", seconds=round(gate["length_s"]),
+            cost="$%.2f" % gate["price_usd"], limit="$%.2f" % limit))
         return asked["status"] == "answered" and ladder._yes_answer(asked)
 
 
