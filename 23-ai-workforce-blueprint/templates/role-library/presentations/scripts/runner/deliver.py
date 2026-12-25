@@ -213,6 +213,58 @@ def _zip(root: Path, target: str, files: List[str], keep_folders: bool = False) 
     return target
 
 
+_PAGE_WORDS = {"sales": "sales page", "checkout": "checkout page", "vsl": "video sales letter page"}
+
+
+def _run_made_page(root: Path, role: str, out: Path) -> bool:
+    """True when `out` is this run's own simple page (builder marker, or the ledger's record)."""
+    text = _text(out)
+    if "ZHC-SC-" in text or "ZHC-VSL-" in text:
+        return True
+    for raw in _text(root / "ledger.jsonl").splitlines():
+        try:
+            line = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(line, dict) and line.get("unit") == "page/%s" % role \
+                and line.get("event") in ("done", "skipped_done") \
+                and line.get("file") == "pages/%s.html" % role:
+            return True
+    return False
+
+
+def _brief_words(root: Path, brief: Mapping[str, Any], page_lanes: List[str]) -> str:
+    """One truthful sentence block about simple and kept Signature pages, said once per run."""
+    simple: List[str] = []
+    kept: List[str] = []
+    for name in page_lanes:
+        role = bundle.PAGE_LANES[name]
+        out = root / "pages" / ("%s.html" % role)
+        if not out.is_file():
+            continue
+        (simple if _run_made_page(root, role, out) else kept).append(_PAGE_WORDS[role])
+    if brief.get("status") == "failed":
+        words = "I could not get your Signature page brief ready."
+        if kept and simple:
+            words += " Your finished Signature page (%s) is kept as it is, and the other pages are the simple pages." \
+                % ", ".join(kept)
+        elif kept:
+            words += " Your finished Signature pages (%s) are kept as they are." % ", ".join(kept)
+        elif simple:
+            words += " These are the simple pages."
+        return words
+    where = ", ".join(brief.get("written") or []) or "working/skills"
+    if kept and simple:
+        first = "These are the simple pages, apart from your finished Signature page (%s), which I kept as it is." \
+            % ", ".join(kept)
+    elif kept:
+        first = "These are your finished Signature pages (%s), kept as they are. They are not the simple pages." \
+            % ", ".join(kept)
+    else:
+        first = "These are the simple pages."
+    return "%s Your Signature page brief is ready in %s." % (first, where)
+
+
 def _notes(root: Path, lane: str) -> List[str]:
     """What the person should know: what the timer picked, what a check left out, and where the pages are."""
     everything, _silent = bundle.all_units(root, _json(root / "RUN.json").get("asked") or ())
@@ -237,11 +289,11 @@ def _notes(root: Path, lane: str) -> List[str]:
         if "publish/pages" in names:
             out += _json(root / "pages" / "publish.json").get("notes") or []
         brief = _json(root / "pages" / "signature-brief.json")
-        if brief.get("status") == "handed_off":
-            where = ", ".join(brief.get("written") or []) or "working/skills"
-            out.append("These are the simple pages. Your Signature page brief is ready in %s." % where)
-        elif brief.get("status") == "failed":
-            out.append("I could not get your Signature page brief ready. These are the simple pages.")
+        if brief.get("status") in ("handed_off", "failed"):
+            asked_pages = [name for name in bundle.PAGE_LANES
+                           if name in (_json(root / "RUN.json").get("asked") or ())]
+            if lane == (asked_pages or [lane])[0]:
+                out.append(_brief_words(root, brief, asked_pages or [lane]))
         if lane == "vsl_page" and not _json(root / "delivery" / "video-upload.json").get("ghl_url"):
             out.append("Your video is not on this page yet. Put it on the page before you publish it.")
     return out

@@ -92,7 +92,7 @@ def test_at7_spend_at_1_6_times_the_guess_opens_one_question_and_keeps_finished_
         assert run_state(run_dir) == "working_and_waiting_on_you"
         time.sleep(0.15)
         assert len(open_questions(run_dir)) == 1 and len(events(run_dir, "decision_opened")) == 1
-        answer(run_dir, None, "A")
+        answer(run_dir, "run", "A")
         wait_for(lambda: unit_states(run_dir).get("prompt/slide-002") == "done", timeout=20)
         assert len(events(run_dir, "decision_opened")) == 1, \
             "no second question until spend passes 3 times the guess"

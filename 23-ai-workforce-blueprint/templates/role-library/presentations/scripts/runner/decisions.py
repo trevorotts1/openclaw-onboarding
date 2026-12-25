@@ -490,8 +490,10 @@ def _load(run_dir: Path) -> Dict[Tuple[str, str], Tuple[Dict[str, Any], int]]:
             rec = json.loads(line)
         except ValueError:
             continue
-        if (isinstance(rec, dict) and rec.get("state") in STATES
-                and isinstance(rec.get("id"), str) and isinstance(rec.get("unit"), str)):
+        if isinstance(rec, dict) and rec.get("state") in STATES and isinstance(rec.get("id"), str):
+            # A whole-run question written before the update may carry unit null; it is the run's.
+            if not isinstance(rec.get("unit"), str):
+                rec = dict(rec, unit="run")
             key = (rec["id"], rec["unit"])
             opened = start if rec["state"] == "open" or key not in out else out[key][1]
             out[key] = (rec, opened)
@@ -544,10 +546,10 @@ def _state_ordinals(run_dir: Path) -> Dict[Tuple[str, str], Tuple[int, int, int]
             rec = json.loads(line)
         except ValueError:
             continue
-        if not (isinstance(rec, dict) and isinstance(rec.get("id"), str)
-                and isinstance(rec.get("unit"), str)):
+        if not (isinstance(rec, dict) and isinstance(rec.get("id"), str)):
             continue
-        counts = out.setdefault((rec["id"], rec["unit"]), [0, 0, 0])
+        unit = rec.get("unit") if isinstance(rec.get("unit"), str) else "run"
+        counts = out.setdefault((rec["id"], unit), [0, 0, 0])
         if rec.get("state") == "open":
             counts[0] += 1
         elif rec.get("state") == "answered":
@@ -568,8 +570,12 @@ def _already(lines: Sequence[Mapping[str, Any]], rec: Mapping[str, Any], offset:
         return False
     seen = 0
     for line in lines:
-        if line.get("event") == event and line.get("id") == rec.get("id") \
-                and rec.get("unit") in (line.get("unit"), line.get("decision_unit")):
+        if line.get("event") != event or line.get("id") != rec.get("id"):
+            continue
+        # A whole-run line written before the update carries no unit at all.
+        whole_run = rec.get("unit") == "run" and line.get("unit") is None \
+            and not line.get("decision_unit")
+        if whole_run or rec.get("unit") in (line.get("unit"), line.get("decision_unit")):
             seen += 1
     return seen >= ordinal
 

@@ -358,21 +358,54 @@ def _look_samples_paid(root: Path) -> int:
     return len(seen)
 
 
+def _cost_file_ok(path: Path) -> bool:
+    """True only when the saved guess would actually guard: a guess and a credit rate, both above 0."""
+    data = _json_obj(path)
+    if data is None:
+        return False
+    try:
+        return float(data.get("guess") or 0.0) > 0 and float(data.get("usd_per_credit") or 0.0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _write_cost_fallback(root: Path, helpers: Any, answers: Mapping[str, Any], look_samples: int) -> bool:
+    """The guess from the last written-down price (no live read). True when a usable file stands."""
+    def no_live_price() -> Any:
+        raise RuntimeError("no live price read")
+
+    try:
+        answer = helpers.cost_guess(answers, look_samples=look_samples, reader=no_live_price)
+        rate = float(helpers._kie().load_price_evidence().get("usd_per_credit") or 0.0)
+    except Exception:  # noqa: BLE001 -- no written-down price on this box; leave no file behind
+        return False
+    if answer.guess <= 0 or rate <= 0:
+        return False
+    save(root, "plan/cost.json", json.dumps(
+        {"guess": round(answer.guess, 4), "usd_per_credit": rate, "line": answer.line},
+        indent=2) + "\n")
+    return _cost_file_ok(root / "plan" / "cost.json")
+
+
 def _write_cost_from_interview(root: Path, answers: Mapping[str, Any], look_samples: int) -> None:
     """plan/cost.json from the interview page's own helper, before RUN.json is made.
 
     A slow or unreadable live price read never holds the start: after a short wait the guess
-    falls back to the last written-down price and its date, with no live read at all.
+    falls back to the last written-down price and its date, with no live read at all. When even
+    that cannot be read, no file is left behind: a guess of 0 or a credit rate of 0 would turn
+    the money guard off in silence, where no file at all brings the runner's plain warning.
     """
     target = root / "plan" / "cost.json"
     if target.is_file():
-        return
+        if _cost_file_ok(target):
+            return
+        target.unlink()  # left by an earlier try that could not read a price; make it again
     helpers = None
     try:
         from . import interview_helpers as helpers_module
 
         helpers = helpers_module
-    except Exception:  # noqa: BLE001 -- a missing helper leaves the plain fallback file below
+    except Exception:  # noqa: BLE001 -- a missing helper leaves no file; the runner warns in plain words
         helpers = None
     if helpers is not None:
         done: Dict[str, Any] = {}
@@ -386,25 +419,12 @@ def _write_cost_from_interview(root: Path, answers: Mapping[str, Any], look_samp
         thread = threading.Thread(target=work, name="save-cost", daemon=True)
         thread.start()
         thread.join(COST_WAIT_SECONDS)
-        if not thread.is_alive() and "error" not in done and target.is_file():
+        if not thread.is_alive() and "error" not in done and _cost_file_ok(target):
             return
-        try:
-            def no_live_price() -> Any:
-                raise RuntimeError("no live price read")
-
-            answer = helpers.cost_guess(answers, look_samples=look_samples, reader=no_live_price)
-            try:
-                rate = float(helpers._kie().load_price_evidence().get("usd_per_credit") or 0.0)
-            except Exception:  # noqa: BLE001 -- the guess still lands; credits then count as dollars only
-                rate = 0.0
-            save(root, "plan/cost.json", json.dumps(
-                {"guess": round(answer.guess, 4), "usd_per_credit": rate, "line": answer.line},
-                indent=2) + "\n")
+        if _write_cost_fallback(root, helpers, answers, look_samples):
             return
-        except Exception:  # noqa: BLE001 -- the plain file below is never worse than no guard at all
-            pass
-    save(root, "plan/cost.json", json.dumps(
-        {"guess": 0.0, "usd_per_credit": 0.0, "line": ""}, indent=2) + "\n")
+    if target.is_file():
+        target.unlink()
 
 
 def ensure_run_from_interview(run_dir: Union[str, Path]) -> Path:

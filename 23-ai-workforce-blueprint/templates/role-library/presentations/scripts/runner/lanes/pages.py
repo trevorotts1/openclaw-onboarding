@@ -401,20 +401,54 @@ def _is_png(path):
 # page HTML (with the existing builders)
 # --------------------------------------------------------------------------------------------------
 
+def _run_made_page(run_dir, role, out) -> bool:
+    """True when the page at `out` is this run's own simple page: the simple builders
+    stamp it (ZHC-SC- / ZHC-VSL-), or the ledger already records this unit making it."""
+    try:
+        text = Path(out).read_bytes().decode("utf-8", "replace")
+    except OSError:
+        return False
+    if "ZHC-SC-" in text or "ZHC-VSL-" in text:
+        return True
+    ledger = Path(run_dir) / "ledger.jsonl"
+    try:
+        raw_lines = ledger.read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        return False
+    for raw in raw_lines:
+        try:
+            line = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(line, dict) and line.get("unit") == "page/%s" % role \
+                and line.get("event") in ("done", "skipped_done") \
+                and line.get("file") == "pages/%s.html" % role:
+            return True
+    return False
+
+
 def write_page(given, role):
     """Assemble pages/<role>.html with the existing builder, then check words and buttons."""
-    # ponytail: a finished Signature page already at this output path (with its brief handed
-    # over) wins over a simple rebuild; upgrade path is a marker the Signature builders stamp.
-    _skill = {page: skill for skill, page in page_brief.SIGNATURE_SKILL_PAGES.items()}.get(role)
-    _out = Path(given.run_dir) / ("pages/%s.html" % role)
-    if _skill and _out.is_file():
+    # A finished Signature page already at this output path (with its brief handed
+    # over) is kept only when this run did not make it itself; it still gets the
+    # button and link audit, and a failure there is told to the person as-is.
+    skill = {page: name for name, page in page_brief.SIGNATURE_SKILL_PAGES.items()}.get(role)
+    out = Path(given.run_dir) / ("pages/%s.html" % role)
+    if skill and out.is_file():
         try:
-            _picked = page_brief.signature_pages_choice(given.run_dir).get("picked")
+            picked = page_brief.signature_pages_choice(given.run_dir).get("picked")
         except Exception:  # noqa: BLE001 -- an unreadable choice builds the simple page as today
-            _picked = None
-        _brief = Path(given.run_dir) / "working" / "skills" / _skill / "page-brief.json"
-        if _picked == "signature" and _brief.is_file():
-            return given.save(_out.read_bytes())
+            picked = None
+        brief = Path(given.run_dir) / "working" / "skills" / skill / "page-brief.json"
+        if picked == "signature" and brief.is_file() and not _run_made_page(given.run_dir, role, out):
+            page_bytes = out.read_bytes()
+            html = page_bytes.decode("utf-8", "replace")
+            audit_role = "checkout" if role == "checkout" else "sales"
+            audit = cfb.audit_cta_hrefs(html, page_role=audit_role)
+            if audit:
+                _fail("The finished page already here did not pass its button check. "
+                      "I kept it as it is.", detail="; ".join(audit)[:300], ask="unit_fix")
+            return given.save(page_bytes)
     facts = run_facts(given.run_dir)
     copy = _read_json(_input(given, "page_copy/%s" % role,
                              given.run_dir / "copy" / ("page-%s.json" % role)))
