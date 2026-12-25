@@ -18,7 +18,7 @@ from ufa.core.contracts.interfaces import NotAuthorized, NotAvailable, Refusal
 from . import blocks, steps as step_actions
 from .bridge import Skill6Bridge, Skill6CallError, clip
 from .guards import (APP_ORIGIN, CURRENT_KIND, INSTALL_KIND, LIFTED_BYTES, PUBLISH_KIND, STEP_KIND, SUCCESS,
-                     UNFINISHED_KIND, Ctx, check_direct, https_ok, id_ok, read_back_split, recipe_error, require_id, safe_name, seo_payload,
+                     UNFINISHED_KIND, Ctx, check_direct, https_ok, id_ok, public_at_once, read_back_split, recipe_error, require_id, safe_name, seo_payload,
                      steps_of, time_ok, utcnow)
 
 # The same words ufa.studio.quizview marks; it imports this package, so the rule is written here too.
@@ -169,9 +169,9 @@ class Skill06:
                                   failure_code="not_authorized", retry="after_owner",
                                   recovery="Ask the owner for a separate activation grant before using Skill 6's auth_activation.")
         if inputs.get("publish") not in (None, False):
-            raise Skill6CallError("refused", "This adapter only saves drafts; publishing needs its own command and the owner's yes.",
+            raise Skill6CallError("refused", "This adapter only saves pages and never presses Publish; publishing needs its own command and the owner's yes.",
                                   failure_code="invalid_input", retry="never",
-                                  recovery="Install as a draft, then ask the owner to publish.")
+                                  recovery="Install without publishing, then ask the owner to publish.")
 
     def _recipe_result(self, command, ctx, operation, inputs, evidence_rel, timeout=900):
         self._guard(operation, inputs)
@@ -236,6 +236,40 @@ class Skill06:
                 return rec["body"], False
         return None, False
 
+    def _before_public(self, command, ctx, funnel_id, funnel_name, page_id, path):
+        """Convert & Flow serves a page at its public address as soon as its funnel has a domain, with no press of Publish.
+        So this comes before any write. Returns who can open the page, in the owner's words; refused when a funnel has a domain,
+        or a publish yes already given hands the owner the click that chooses it, and there is no yes to exactly that."""
+        funnel = self.bridge.funnel(ctx.client_id, ctx.run_id, command["location_id"], funnel_id=funnel_id, funnel_name=funnel_name)
+        if page_id is not None and page_id not in funnel["pages"]:
+            raise Skill6CallError("refused", "Nothing was written. Convert & Flow's list does not name this page in its funnel, so nobody knows whether "
+                                  "it is public.", failure_code="missing_prerequisite", retry="never",
+                                  recovery="Read which funnel holds this page, and send the page id this installer gave.")
+        if not funnel["domain"] and not any(rec["body"]["published"] is False and rec["body"]["page_id"] in funnel["pages"]
+                                            for rec in self.store.find(ctx.client_id, PUBLISH_KIND)):
+            return "Its funnel has no domain, so the page has no public address; whoever has the preview link can open it."
+        inputs, says = command["inputs"], public_at_once(path, funnel["domain"])
+        page = {"kind": "page", "id": f"{ctx.run_id}:{inputs['page_key']}:{inputs['version']}", "revision": inputs["revision"]}
+        for ref in command["approval_refs"]:
+            request = (self.approvals.read(ctx.client_id, ref) or {}).get("request") or {"object": {}}
+            thing = request["object"]
+            if thing != page:  # the test this version B is made for: its yes sends visitors to it
+                test = self.store.get(ctx.client_id, "experiment", thing.get("id")) if thing.get("kind") == "experiment" else None
+                if not test or inputs["version"] != "B" or (test["route"]["page_key"], test["revision"]) != (inputs["page_key"], thing.get("revision")):
+                    continue
+            try:
+                self.authority.check({**command, "approval_refs": [ref]}, request["kind"], thing)
+            except NotAuthorized:
+                continue
+            # A yes to a larger step says itself that the page is shown; a yes to this one must carry the sentence.
+            if request["action"] != command["action"] or says in " ".join(request["plan"].split()):
+                return ("Its funnel has a domain, so by your yes anyone may be able to open the page now, without Publish." if funnel["domain"] else
+                        "Its funnel has no domain yet; by your yes anyone may be able to open the page as soon as you choose it, without Publish.")
+        raise Skill6CallError("refused", clip("Nothing was written. " + says), failure_code="not_authorized", retry="after_owner",
+                              recovery="Send it into a new funnel: funnel_id null and a funnel_name not used yet. Or, if the owner wants exactly that, "
+                              f"ask with approval.ask: kind automation_write, action {command['action']}, this page and revision, details.plan as the plan.",
+                              details={"plan": says})
+
     def _is_live(self, ctx, page_key, version, page_id):
         for rec in self.store.find(ctx.client_id, PUBLISH_KIND, run_id=ctx.run_id):
             body = rec["body"]
@@ -260,8 +294,6 @@ class Skill06:
         location_id, location_name = command["location_id"], ctx.location_name
         funnel_id, page_id = inputs["funnel_id"], inputs["page_id"]
         funnel_name, editor_url = inputs.get("funnel_name"), None
-        if funnel_id is not None and not funnel_name:
-            funnel_name = self._funnel_name_for(ctx, funnel_id)
         if page_id is not None:
             return funnel_id, page_id, self._builder_url(location_id, page_id), funnel_name
         if funnel_id is None:
@@ -435,7 +467,7 @@ class Skill06:
             shown = "; ".join(dict.fromkeys(lines)) or "the look did not pass"
             raise Skill6CallError("failed", clip("The look of the live pictures failed: " + shown + "."),
                                   failure_code="check_failed", retry="after_owner",
-                                  recovery="Fix the lines the look named and run the look again; the page stays an unpublished draft.")
+                                  recovery="Fix the lines the look named and run the look again; nobody has pressed Publish.")
 
     def _send_web_copies(self, command, ctx, page_key, *, required=False):
         rel = "image-map-upload/image-map.json"
@@ -510,7 +542,7 @@ class Skill06:
                                   receipt_rel=f"skill06/receipts/{safe_name(tag)}-putback-{b['name']}.json")
             self._read_back(command, ctx, prior_body["preview_address"], [b["marker"] for b in prior_body["blocks"]],
                             f"{evidence_base}/putback-{tag}/readback", safe_name(tag), prior_body["page_id"])
-            return True, f"the earlier revision's {len(prior_body['blocks'])} blocks were put back in the draft by name"
+            return True, f"the earlier revision's {len(prior_body['blocks'])} blocks were put back on the page by name"
         except Skill6CallError as exc:
             notes.append(exc.message)
         except Refusal as exc:
@@ -541,7 +573,7 @@ class Skill06:
         current, same_version = self._current_body(ctx, page_key, version, inputs["page_id"])
         if inputs["page_id"] is None and current and "after" in current and inputs.get("funnel_id") in (None, current["funnel_id"]) \
                 and (inputs["page_name"], inputs["path"]) == (current["page_name"], current["path"]):
-            # the same page asked for again after a failed read-back or look: it goes on the draft already made, not on a second one
+            # the same page asked for again after a failed read-back or look: it goes on the page already made, not on a second one
             inputs = {**inputs, "page_id": current["page_id"], "funnel_id": current["funnel_id"]}
         if inputs["page_id"] is not None and current is None:
             raise Skill6CallError("refused", "The page already holds code blocks, but its block plan is not stored.",
@@ -562,12 +594,20 @@ class Skill06:
         for b in plan["blocks"]:
             check_direct(self.host, b["code"], f"Block {b['name']} is not installed: ", blocks.MAX_BLOCK_BYTES)
 
-        self._send_web_copies(command, ctx, page_key, required=body.get("design_system") == 2)
         evidence_base = f"skill06/evidence/{safe_name(command['command_id'])}"
         effective_inputs = dict(inputs)
-        if inputs["page_id"] is not None and current and not effective_inputs.get("funnel_id"):
-            effective_inputs["funnel_id"] = current.get("funnel_id")
-            effective_inputs["funnel_name"] = effective_inputs.get("funnel_name") or current.get("funnel_name")
+        if on_existing_page:  # the funnel the page is in, never the one the caller names
+            if inputs["funnel_id"] not in (None, current["funnel_id"]):
+                raise Skill6CallError("refused", "Nothing was written. This page is in another funnel than the one this request names.",
+                                      failure_code="invalid_input", retry="never",
+                                      recovery=f"Send funnel_id null or {current['funnel_id']}, the funnel this page was installed in.")
+            effective_inputs.update(funnel_id=current["funnel_id"], funnel_name=current.get("funnel_name") or inputs.get("funnel_name"))
+        elif inputs["funnel_id"] is not None and not inputs.get("funnel_name"):
+            effective_inputs["funnel_name"] = self._funnel_name_for(ctx, inputs["funnel_id"])
+        # A new page goes in by the funnel's name, so the name and the id must be one funnel's; a page that exists goes by its own id.
+        who_can_open = self._before_public(command, ctx, effective_inputs["funnel_id"], None if on_existing_page else effective_inputs.get("funnel_name"),
+                                           inputs["page_id"], inputs["path"])
+        self._send_web_copies(command, ctx, page_key, required=body.get("design_system") == 2)
         seo = seo_payload(inputs["seo"], blocks.visible_text(whole))
         funnel_id, page_id, start_url, funnel_name = self._create_page(command, ctx, effective_inputs, evidence_base)
         live = self._is_live(ctx, page_key, version, page_id)
@@ -625,7 +665,7 @@ class Skill06:
                 if restored:
                     self._save_unfinished(ctx, command, page_key, version, {
                         **finished["body"], "page_name": inputs["page_name"], "path": inputs["path"]})
-                note = (" The draft's " + why + ".") if restored else (" " + why + ".")
+                note = (" The page's " + why + ".") if restored else (" " + why + ".")
             details = dict(exc.details) if isinstance(exc.details, dict) else {}
             details.update({"page_id": page_id, "funnel_id": funnel_id, "installed": [x["name"] for x in out_blocks]})
             raise Skill6CallError(exc.state, clip(exc.message + note), failure_code=exc.failure_code,
@@ -644,8 +684,9 @@ class Skill06:
         details = {"page_key": page_key, "version": version, "revision": revision, "funnel_id": funnel_id,
                    "page_id": page_id, "preview_address": preview_address, "blocks": out_public,
                    "pictures": pictures, "published": False}
-        message = clip(f"Installed {len(out_public)} code block(s) in Convert & Flow as a draft; the read-back passed"
-                       + (" and the live look passed." if body.get("design_system") == 2 else ".")
+        message = clip(f"Installed {len(out_public)} code block(s) in Convert & Flow; the read-back passed"
+                       + (" and the look passed. " if body.get("design_system") == 2 else ". ")
+                       + who_can_open
                        + (f" Its funnel step could not be read, so no test can start on it: install it again. {no_step}" if no_step else ""))
         return records.result_for(command, "done", message, at, details=details,
                                   object_refs=[{"kind": "page", "id": f"{ctx.run_id}:{page_key}:{version}", "revision": revision}])
@@ -690,7 +731,7 @@ class Skill06:
                                   recovery="Settle the reason Skill 6 gives, then send page.publish again. Nobody publishes this page before the gate passes.") from None
         value = self.bridge.publish_page(ctx.client_id, ctx.run_id, page_id, command["location_id"], body.get("preview_address"))
         if isinstance(value, dict) and value.get("owner_proof_run_required"):
-            value = self._served_live(ctx, body, at) or self._press_publish(ctx, command, body)
+            value = self._served_live(ctx, body, at) or self._press_publish(ctx, command, body, approval_ref)
         address = value.get("address") if isinstance(value, dict) else None
         read_back_at = value.get("read_back_at") if isinstance(value, dict) else None
         if not https_ok(address) or not time_ok(read_back_at):
@@ -716,19 +757,54 @@ class Skill06:
         codes = ["".join(self.host.fetch_file(ctx.client_id, ctx.run_id, b["file"]).decode("utf-8").split()) for b in body["blocks"]]
         return {"address": address, "read_back_at": at} if got.get("ok") and all(code in served for code in codes) else None
 
-    def _press_publish(self, ctx, command, body):
-        """Skill 6 has no publish operation until its first live proof run: the owner gets the exact clicks."""
+    def _without_a_yes(self, ctx, command, body, pages):
+        """The other pages of ours in this funnel with no publish yes to what is on them now: its domain would open them too."""
+        waiting = set()
+        for rec in (*self.store.find(ctx.client_id, CURRENT_KIND), *self.store.find(ctx.client_id, UNFINISHED_KIND)):
+            its = rec["body"]
+            if its["page_id"] == body["page_id"] or its["page_id"] not in pages:
+                continue
+            there = Ctx(ctx.client_id, rec["run_id"], None, ctx.location_name)
+            now, _ = self._current_body(there, its["page_key"], its["version"], its["page_id"])
+            given = now and self.store.get(ctx.client_id, PUBLISH_KIND, f"{rec['record_id']}:r{now['page_revision']}")
+            try:
+                self.authority.check({**command, "run_id": rec["run_id"], "approval_refs": [given["body"]["approval_id"]] if given else []}, "publish",
+                                     {"kind": "page", "id": rec["record_id"], "revision": now["page_revision"] if now else 1})
+            except NotAuthorized:
+                waiting.add(f"{its['page_key']} version {its['version']}")
+        return sorted(waiting)
+
+    def _press_publish(self, ctx, command, body, approval_ref):
+        """Skill 6 has no publish operation until its first live proof run: the owner gets the exact clicks.
+        Choosing the domain is the first of them, because that alone already makes the page public."""
+        funnel = self.bridge.funnel(ctx.client_id, ctx.run_id, command["location_id"], funnel_id=body["funnel_id"])
+        if not funnel["domain"]:
+            page = f"{ctx.run_id}:{body['page_key']}:{body['version']}:r{body['page_revision']}"
+            kept = self.store.get(ctx.client_id, PUBLISH_KIND, page)
+            if not kept or not kept["body"]["published"]:  # the yes is kept, so the other pages of the funnel can count it
+                self._save_state(ctx, command, PUBLISH_KIND, page, {
+                    "page_key": body["page_key"], "version": body["version"], "revision": body["page_revision"], "page_id": body["page_id"],
+                    "address": None, "read_back_at": None, "published": False, "approval_id": approval_ref})
+            others = self._without_a_yes(ctx, command, body, funnel["pages"])
+            if others:
+                raise Skill6CallError("refused", clip("Your yes is good and kept, but this page needs its funnel's domain, and that opens every page of "
+                                      "the funnel to everyone. These have no publish yes yet: " + ", ".join(others) + "."),
+                                      failure_code="missing_prerequisite", retry="after_owner",
+                                      recovery="Ask the owner for a publish yes to each of them and send page.publish for each. Or put this page into a new funnel of its own.")
         builder, address = self._builder_url(command["location_id"], body["page_id"]), body["seo"]["canonical"]
         by_hand = [clip(line) for line in (
-            f"Sign in to Convert & Flow as {ctx.location_name}, then open this page's editor: {builder}",
+            f"Sign in to Convert & Flow as {ctx.location_name}.",
+            *(() if funnel["domain"] else (
+                f"Open Sites, Funnels, {body.get('funnel_name') or 'this funnel'}, Settings, choose your domain under Domain and press Save. From that moment "
+                "anyone can open every page of this funnel.",)),
+            f"Open this page's editor: {builder}",
             "Click the blue Publish button at the top right. If Convert & Flow asks you to confirm, confirm.",
-            f"Open {address} in a private browser window and check that the new page shows. If it does not, the funnel has no domain yet: open Sites, Funnels, "
-            "this funnel, Settings, choose your domain under Domain and press Save.",
+            f"Open {address} in a private browser window and check that the new page shows.",
             "Tell your agent it is published. The agent sends page.publish again with the same yes; the engine then reads the address itself and records the page as live.")]
-        raise Skill6CallError("refused", f"Your yes is good and every check passed. Version {body['version']} of {body['page_key']} now waits as a draft in "
-                              "Convert & Flow until you press Publish there. The engine does not press it before an owner-gated proof run.",
+        raise Skill6CallError("refused", f"Your yes is good and every check passed. Version {body['version']} of {body['page_key']} waits in Convert & Flow for "
+                              + ("your press of Publish. " if funnel["domain"] else "your domain and your press of Publish. Until then it has no public address. ") + "The engine does not press it before an owner-gated proof run.",
                               failure_code="unavailable", retry="after_owner", details={"by_hand": by_hand},
-                              recovery=f"Open {builder} and click Publish at the top right. Then tell your agent, who sends page.publish again.")
+                              recovery=("" if funnel["domain"] else "Choose the domain in the funnel's Settings. ") + f"Open {builder} and click Publish at the top right. Then tell your agent, who sends page.publish again.")
 
     # ---- page.put_back -----------------------------------------------------------------------------------
     def _put_back(self, command, at):
@@ -757,6 +833,7 @@ class Skill06:
         check_direct(self.host, "".join(codes), "The page is not put back: ", LIFTED_BYTES)
         for b, code in zip(target_blocks, codes):
             check_direct(self.host, code, f"Block {b['name']} is not put back: ", blocks.MAX_BLOCK_BYTES)
+        who_can_open = self._before_public(command, ctx, target["funnel_id"], None, page_id, urlsplit(target["seo"]["canonical"]).path or "/")
         start_url = self._builder_url(command["location_id"], page_id)
         evidence_base = f"skill06/evidence/{safe_name(command['command_id'])}"
         out_blocks = []
@@ -773,8 +850,8 @@ class Skill06:
         updated = dict(target, blocks=out_blocks, readback_evidence_dir=readback_rel, order_ok=True,
                        page_revision=revision, page_id=page_id)
         self._save_current(ctx, command, page_key, version, updated)
-        public = [{key: b[key] for key in ("name", "place", "bytes", "sha256", "receipt")} for b in out_blocks]
-        details = {"page_key": page_key, "version": version, "revision": revision, "page_id": page_id, "blocks": public}
-        return records.result_for(command, "done", clip(f"Put the earlier revision's {len(public)} code block(s) back into the draft by name."),
+        blocks_public = [{key: b[key] for key in ("name", "place", "bytes", "sha256", "receipt")} for b in out_blocks]
+        details = {"page_key": page_key, "version": version, "revision": revision, "page_id": page_id, "blocks": blocks_public}
+        return records.result_for(command, "done", clip(f"Put the earlier revision's {len(blocks_public)} code block(s) back on the page by name. " + who_can_open),
                                   at, details=details,
                                   object_refs=[{"kind": "page", "id": f"{ctx.run_id}:{page_key}:{version}", "revision": revision}])

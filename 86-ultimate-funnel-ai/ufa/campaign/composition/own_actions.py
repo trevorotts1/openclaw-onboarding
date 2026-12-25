@@ -275,7 +275,8 @@ class OwnActions:
                           {"quiz_ref": kept["record_id"], "path_count": kept["body"]["path_count"]}, observed_version=kept["revision"])
 
     def _quiz_install(self, command):
-        return self._as(command, self.engine.quiz.install(command["client_id"], command["run_id"], **self._who(command), **command["inputs"]))
+        return self._as(command, self.engine.quiz.install(command["client_id"], command["run_id"], approval_refs=command["approval_refs"],
+                                                          **self._who(command), **command["inputs"]))
 
     def _quiz_publish(self, command):
         return self._as(command, self.engine.quiz.publish(command["client_id"], command["run_id"], approval_refs=command["approval_refs"],

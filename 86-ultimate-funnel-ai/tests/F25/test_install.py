@@ -293,7 +293,7 @@ class TestMediaAndLook(unittest.TestCase):
             res = w.module.handle(w.install_ask())
             self.assertEqual(("refused", "missing_prerequisite"), (res["state"], res["failure_code"]))
             self.assertIn("image map", res["message"])
-            self.assertEqual([], w.fake.requests)
+            self.assertEqual([], [r for r in w.fake.requests if r["op"] != "funnel"], "the funnel was read, nothing was written")
 
     def test_a_web_copy_that_does_not_match_its_hash_is_refused_before_anything_is_installed(self):
         with World() as w:
@@ -305,7 +305,7 @@ class TestMediaAndLook(unittest.TestCase):
             self.assertIn("does not match its hash", res["message"])
             self.assertEqual([], w.fake.uploads)
             self.assertEqual([], w.recipe_calls())
-            self.assertEqual([], w.fake.requests)
+            self.assertEqual([], [r for r in w.fake.requests if r["op"] != "funnel"], "the funnel was read, nothing was written")
 
     def test_a_design_system_2_revision_with_no_passing_look_receipt_is_not_installed(self):
         for look in ("missing", "failed"):

@@ -5,6 +5,12 @@ All notable changes to this skill are documented here.
 ## [v1.0.6] - December 24, 2026
 
 ### Fixed
+- An owner without a public address is told the second half too: a connected domain must also be chosen in the funnel's own Settings. A new funnel has none, so a published page showed nowhere and a split test never started, however often the domain was connected.
+- The look of a page with a pop-up form is accepted with each open form shown to the reviewer as its first screen; the picture it was cut from is still the one the desk made.
+- Nothing we install is public before the owner's yes. Convert & Flow shows a page to everyone as soon as its funnel has a domain, although nobody pressed Publish, so "installed as a draft" was untrue there. `page.install` and `page.put_back` read the funnel's own domain first and refuse before any write; they go on in a new funnel, or with a yes that says exactly that. A version B goes in on the yes to its own test, a restore on the yes to the restore. When the domain cannot be read, nothing is written.
+- The same holds from the moment a publish yes is given in a funnel, because the owner then holds the click that chooses its domain: a second page, or a change of the first, is refused before any write until the owner says yes to exactly that. The domain is always read for the funnel the page is in: another funnel's id beside a page, a page that Convert & Flow does not list in its funnel, or a funnel name that is not the one of the id is refused.
+- Choosing the domain is part of the publish step the owner says yes to, and it comes only when every page of ours in that funnel has a publish yes, because it opens them all. The clicks say so.
+- The words "as a draft" and "goes back to a draft" are gone where they promised privacy. The owner reads whether the page has a public address, and that whoever has the preview link can open it.
 - A winner that has no yes yet says which yes it needs: `split.finish` on that test. Asked for under its own name, `finish.promote`, the yes never counted.
 - An owner who ends a split test reads before the press that the other version's page leaves the step, where it goes, and which button does it: "Declare this as Winner". The words said only "keep version B".
 - The groups of people an offer is for are asked with the first questions, as an optional one. They used to be asked only when the pages were planned, which cost one more question, one more card and several commands.
@@ -16,8 +22,6 @@ All notable changes to this skill are documented here.
 - A rewrite that was cut off goes on with what the look had named, instead of looking at the same words again.
 - A look that is cut off three times ends the job and the owner is told so, instead of beginning again without end.
 - A page that exists is opened in Convert & Flow's editor at the editor's own address. At the address with `/v2` the editor never opened, so no change of an installed page went through, and the owner was sent there to press Publish.
-- An owner without a public address is told the second half too: a connected domain must also be chosen in the funnel's own Settings. A new funnel has none, so a published page showed nowhere and a split test never started, however often the domain was connected.
-- The look of a page with a pop-up form is accepted with each open form shown to the reviewer as its first screen; the picture it was cut from is still the one the desk made.
 - An owner who answers "none yet" to the question about proof has given no proof. The finished page was refused because those words were not on it.
 - Version B is built as the idea the owner said yes to. The agent now reads in plain words what each code B0 to B8 changes, the card must say it in the same words ("Version B changes only ..."), and a build of another idea than the card named is refused before anything starts.
 - The owner's own new words reach version B. The card shows them in quotes, `page.build_version_b` carries them in its new optional input `words`, and they stand on the page exactly so; the reviewer still scores them.

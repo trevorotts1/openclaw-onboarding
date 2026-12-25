@@ -197,6 +197,37 @@ class TestTransportContract:
 
 
 # ---------------------------------------------------------------------------
+# Is a page in this funnel public at once? (its own domain, seen live December 24, 2026)
+# ---------------------------------------------------------------------------
+class TestFunnelDomain:
+    ROWS = [
+        {"_id": "one", "name": "Class", "domainId": "domain-1", "steps": [{"pages": ["page-1", "page-2"]}]},
+        {"_id": "two", "name": "Other", "domainId": "", "steps": [{"pages": ["page-3"]}]},
+        {"_id": "old", "name": "Gone", "domainId": "domain-1", "deleted": True, "steps": []},
+        {"_id": "mute", "name": "No word", "steps": []},
+        {"_id": "no-steps", "name": "No pages named", "domainId": ""},
+    ]
+
+    def ask(self, **named):
+        opener = funnel_opener({0: {"funnels": self.ROWS, "count": len(self.ROWS)}})
+        return fr.funnel_domain("loc1", pit=FIXTURE_PIT, opener=opener, **named)
+
+    def test_the_funnels_own_row_decides(self):
+        assert self.ask(funnel_id="one") == {"domain": True, "pages": ["page-1", "page-2"]}
+        assert self.ask(funnel_id="two") == {"domain": False, "pages": ["page-3"]}
+        assert self.ask(page_id="page-2")["domain"] is True
+        assert self.ask(name=" class ")["domain"] is True  # Skill 6 opens a funnel of that name again
+        assert self.ask(funnel_id="two", name="Other")["domain"] is False
+        assert self.ask(name="Gone") == {"domain": False, "pages": []}  # none of that name is left
+
+    @pytest.mark.parametrize("named", [{"funnel_id": "three"}, {"page_id": "page-9"}, {"funnel_id": "mute"}, {"funnel_id": "no-steps"}, {"funnel_id": "two", "name": "Class"},
+                                       {"name": "No word"}, {}])
+    def test_not_known_is_never_no_domain(self, named):
+        with pytest.raises(fr.FunnelsReadError):
+            self.ask(**named)
+
+
+# ---------------------------------------------------------------------------
 # Funnel pagination (prep step 7 cases i-v on the funnel endpoint)
 # ---------------------------------------------------------------------------
 class TestFunnelPagination:

@@ -221,7 +221,16 @@ Result:
 ## Nothing live on its own
 
 Skill 86 asks for the owner's yes before anything is published, spent, sent or
-switched on a live route, and asks again at the moment of action. It never calls a
+switched on a live route, and asks again at the moment of action. A page in Convert &
+Flow is public as soon as its funnel has a domain, without any press of Publish. So
+`page.install` puts a page into a new funnel, which has none, and refuses a funnel
+that has one before any write. It refuses the same way once a publish yes is given in
+that funnel, because the owner then holds the click that chooses its domain. The way on is a new funnel, or the owner's yes to the
+sentence the refusal gives as its plan (`approval.ask`, kind `automation_write`,
+action `page.install`, that page and revision). Choosing the domain is part of the
+publish step; it opens every page of that funnel, so each one needs its own yes, and
+the plan the owner reads says so. Whoever has the preview link can open the page
+before that. It never calls a
 hosting service outside Convert & Flow: every page a visitor sees lives inside the
 client's own Convert & Flow account. No key, setting or account of the cloud app's
 web host or database is placed on any box. No file of this skill writes outside the
