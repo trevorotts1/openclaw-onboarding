@@ -433,87 +433,57 @@ class FullWidthTests(unittest.TestCase):
             runner.full_width(WidthFrame(clock, 999.0))
 
 
-class PaddingFrame:
-    """The section, row and column round one code block, and the settings of the one that is chosen."""
+class CssFrame:
+    """One section with one code block, and the page's Custom CSS panel."""
 
-    def __init__(self, *, others=0, stuck=False, wrong=False):
-        self.boxes = [{'id': name, 'padding': list(sides), 'others': n and 0 or others} for n, (name, sides) in enumerate(
-            (('section-1', (20, 0, 20, 0)), ('row-1', (10, 5, 10, 5)), ('col-1', (10, 5, 10, 5))))]
-        self.stuck, self.wrong, self.chosen, self.side, self.changed = stuck, wrong, None, None, []
+    def __init__(self, css='', *, others=0, ids=('section-1', 'row-1', 'col-1')):
+        self.code, self.code_left, self.clicks = css, '', []
+        self.block = Mock()
+        self.block.evaluate.return_value = {'ids': list(ids), 'others': others}
 
-    def css(self, n):
-        sides = self.boxes[n]['padding']
-        return ' '.join(f'{side}px' for side in sides) if any(sides) else '0px'
-
-    def evaluate_all_boxes(self, script):
-        return [{**box, 'padding': self.css(n)} for n, box in enumerate(self.boxes)]
+    def part(self, name):
+        node = Mock()
+        node.count.return_value = 1
+        node.click.side_effect = lambda **kw: self.clicks.append(name)
+        return node
 
     def locator(self, selector):
-        node = Mock()
-        node.count.side_effect = lambda: 1
-        if 'breadcrumb' in selector:
-            def nth(place):
-                crumb = Mock()
-                crumb.count.return_value = 1
-                crumb.click.side_effect = lambda **kw: setattr(self, 'chosen', place - 1)
-                return crumb
-            node.nth.side_effect = nth
-        elif selector == '#selectorId input':
-            node.input_value.side_effect = lambda: '#' + self.boxes[0 if self.wrong else self.chosen]['id']
-        elif 'padding--' in selector:
-            side = ('top', 'right', 'bottom', 'left').index(selector.split('padding--')[1].split()[0])
-            node.click.side_effect = lambda **kw: setattr(self, 'side', side)
-            node.locator.return_value.inner_text.side_effect = lambda: str(self.boxes[self.chosen]['padding'][side])
-        elif 'ghl-spacing__menu' in selector:
-            node.count.side_effect = lambda: int(self.side is not None)
-            zero = node.get_by_text.return_value
-            zero.count.return_value = 1
+        return self.part(selector)
 
-            def pick(**kw):
-                self.changed.append((self.chosen, self.side))
-                if not self.stuck:
-                    self.boxes[self.chosen]['padding'][self.side] = 0
-            zero.click.side_effect = pick
-        elif 'ghl-spacing__title' in selector:
-            node.click.side_effect = lambda **kw: setattr(self, 'side', None)
-        else:
-            node.evaluate.side_effect = lambda script: self.css(self.chosen)
-        return node
-
-    def get_by_text(self, *args, **kwargs):
-        node = Mock()
-        node.last.count.return_value = 1
-        return node
+    def get_by_role(self, role, name=None, **kwargs):
+        if role != 'dialog':
+            return CodeEditor(self) if role == 'textbox' else self.part(name)
+        modal = Mock()
+        modal.filter.return_value = modal
+        modal.get_by_role.side_effect = self.get_by_role
+        return modal
 
 
 class FullBleedTests(unittest.TestCase):
-    def run_it(self, frame):
-        code = Mock()
-        code.count.return_value = 1
-        code.evaluate.side_effect = frame.evaluate_all_boxes
-        with clocked(Clock()):
-            runner.full_bleed(frame, code)
-        return code
+    RULE = '#section-1,#row-1,#col-1{padding:0!important}'
 
-    def test_the_builders_own_padding_goes_from_all_three_and_a_second_run_touches_nothing(self):
-        frame = PaddingFrame()
-        self.run_it(frame)
-        self.assertEqual(['0px'] * 3, [frame.css(n) for n in range(3)])
-        self.assertEqual(10, len(frame.changed))
-        self.run_it(frame).click.assert_not_called()
+    def run_it(self, frame):
+        with clocked(Clock()), patch.object(CodeEditor, 'count', lambda self: 1, create=True):
+            runner.full_bleed(frame, frame.block)
+        return frame
+
+    def test_the_builders_own_padding_goes_and_the_owners_css_stays(self):
+        self.assertEqual(self.RULE, self.run_it(CssFrame()).code)
+        frame = self.run_it(CssFrame('.mine{color:red}\n'))
+        self.assertEqual(('.mine{color:red}\n' + self.RULE, 'Save'), (frame.code, frame.clicks[-1]))
+        frame.code = frame.code.replace('{padding:0', ' {\n    padding: 0').replace('}', '\n}')  # as the panel gives it back
+        again = self.run_it(CssFrame(frame.code))
+        self.assertEqual((frame.code, 'Cancel'), (again.code, again.clicks[-1]))
 
     def test_a_section_that_holds_more_than_code_keeps_its_spacing(self):
-        frame = PaddingFrame(others=1)
-        self.run_it(frame).click.assert_not_called()
-        self.assertEqual([], frame.changed)
+        frame = self.run_it(CssFrame(others=1))
+        self.assertEqual(('', []), (frame.code, frame.clicks))
 
-    def test_padding_that_stays_or_the_settings_of_another_part_stop_before_the_save(self):
-        with self.assertRaisesRegex(runner.Stop, 'did not go; nothing was saved'):
-            self.run_it(PaddingFrame(stuck=True))
-        frame = PaddingFrame(wrong=True)
-        with self.assertRaisesRegex(runner.Stop, 'not those of the part'):
+    def test_a_part_without_an_identity_stops_before_anything_is_written(self):
+        frame = CssFrame(ids=('section-1', None, 'col-1'))
+        with self.assertRaisesRegex(runner.Stop, 'nothing was saved'):
             self.run_it(frame)
-        self.assertNotIn(1, [part for part, _ in frame.changed])
+        self.assertEqual([], frame.clicks)
 
 
 class SaveFrame:

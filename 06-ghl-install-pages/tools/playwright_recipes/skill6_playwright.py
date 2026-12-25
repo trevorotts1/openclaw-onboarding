@@ -644,6 +644,9 @@ def fill(locator, value):
     locator.fill(str(value))
 
 
+CODE_IN_EDITOR = "e => e.closest('.CodeMirror')?.CodeMirror?.getValue() ?? null"
+
+
 def replace_code(locator, value):
     """The native code editor (CodeMirror 5) puts a fill beside the code it holds, so that code is selected first.
     Only an editor that then holds the new code and nothing else may be saved."""
@@ -651,7 +654,7 @@ def replace_code(locator, value):
     locator.press("ControlOrMeta+a")
     fill(locator, value)
     lines = lambda text: str(text).replace("\r\n", "\n").replace("\r", "\n")
-    wait_until(lambda: lines(locator.evaluate("e => e.closest('.CodeMirror')?.CodeMirror?.getValue() ?? null")) == lines(value),
+    wait_until(lambda: lines(locator.evaluate(CODE_IN_EDITOR)) == lines(value),
                "The code editor does not hold exactly the new code; nothing was saved")
 
 
@@ -1075,34 +1078,29 @@ def full_width(frame, section_id=None):
 
 
 def full_bleed(frame, code):
-    """Take the builder's own padding (20px, 10px 5px, 10px 5px) off the section, row and column round a code block:
-    a visitor sees it as a white frame round the page. A section that holds anything but code keeps its owner's spacing."""
-    around = code.evaluate("""el => ['.c-section', '.c-row', '.c-column'].map(kind => el.closest(kind)).map((box, n) => ({id: box?.id,
-        padding: box && getComputedStyle(box).padding, others: n ? 0 : box?.querySelectorAll('.element:not(.c-custom-code)').length}))""")
-    if around[0]['others']:
+    """Take the builder's own padding off the section, row and column round a code block: a visitor sees it as a white
+    frame round the page. The rule goes by id into the page's Custom CSS, because on a phone the builder's own style
+    (.c-row, 10px !important) beats the padding fields. A section that holds anything but code keeps its spacing."""
+    around = code.evaluate("""el => ({ids: ['.c-section', '.c-row', '.c-column'].map(kind => el.closest(kind)?.id),
+        others: el.closest('.c-section')?.querySelectorAll('.element:not(.c-custom-code)').length})""")
+    if around['others']:
         return
-    for place, box in enumerate(around, 1):
-        if box['padding'] == '0px':
-            continue
-        click(code)
-        click(frame.locator('button:has(.hl-breadcrumb-label)').nth(place))
-        click(frame.get_by_text('Styles', exact=True).last)
-        chosen = frame.locator('#selectorId input')
-        wait_until(lambda: chosen.count() == 1 and chosen.input_value() == '#' + str(box['id']),
-                   'The settings are not those of the part round the page; nothing was saved')
-        for side in ('top', 'right', 'bottom', 'left'):
-            trigger = frame.locator('.ghl-spacing.padding .padding--' + side + ' .ghl-spacing__trigger')
-            value = trigger.locator('.ghl-spacing__trigger-value')
-            if value.inner_text().strip() == '0':
-                continue
-            menu = frame.locator('.ghl-spacing__menu:visible')
-            click(trigger)
-            click(menu.get_by_text('0', exact=True))
-            wait_until(lambda: value.inner_text().strip() == '0', 'The padding round the page did not go; nothing was saved')
-            frame.locator('.ghl-spacing.padding .ghl-spacing__title').click(force=True)
-            wait_until(lambda: not menu.count(), 'The padding menu did not close; nothing was saved')
-        wait_until(lambda: frame.locator('[id=' + json.dumps(box['id']) + ']').evaluate("el => getComputedStyle(el).padding") == '0px',
-                   'The padding round the page did not go; nothing was saved')
+    if not all(re.fullmatch(r'[A-Za-z0-9_-]+', str(name or '')) for name in around['ids']):
+        raise Stop('The parts round the page have no identity; nothing was saved')
+    rule = ','.join('#' + name for name in around['ids']) + '{padding:0!important}'
+    click(frame.locator('#hl-builder-custom-css-button'))
+    modal = frame.get_by_role('dialog', name='UI Modal', exact=True).filter(has_text='Custom CSS')
+    editor = modal.get_by_role('textbox')
+    editor.wait_for(state='visible', timeout=45000)
+    written = editor.evaluate(CODE_IN_EDITOR)
+    if not isinstance(written, str):
+        raise Stop("The page's Custom CSS could not be read; nothing was saved")
+    if rule in re.sub(r'\s', '', written):  # the panel lays the rule out over several lines
+        click(modal.get_by_role('button', name='Cancel', exact=True))
+    else:
+        replace_code(editor, (written.rstrip() + '\n' + rule).lstrip())
+        click(modal.get_by_role('button', name='Save', exact=True))
+    modal.wait_for(state='hidden')
 
 
 def add_tile(frame, category, name):
