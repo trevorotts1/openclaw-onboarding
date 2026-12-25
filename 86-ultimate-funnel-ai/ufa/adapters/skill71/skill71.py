@@ -88,6 +88,23 @@ _FILED_UNDER = re.compile(rf"(?:^|(?<=[\s;]))(?:\d+[).]\s+{_NAMES}|{_NAMES}\s+sc
 _OURS = re.compile(r"\w_\w|\w/\w+[./]|\.(?:json|md)\b|\b(?:manifest|manuscript|public copy|criteri\w+|rubric|verdict)\b", re.I)
 
 
+def _open_quotation(text):
+    """A quotation that begins here and does not end here; an apostrophe inside a word is neither."""
+    return len(re.findall(r"(?<![^\s(\[])[\"'\u201c\u2018](?=\w)", text)) > len(re.findall(r"(?<=[^\s(\[])[\"'\u201d\u2019](?!\w)", text))
+
+
+def _quotations_whole(parts):
+    """The sentences again, with one that a quotation runs on from joined to the ones it ends in; a quotation that never ends joins nothing."""
+    whole, at = [], 0
+    while at < len(parts):
+        end = at + 1
+        if _open_quotation(parts[at]):
+            end = next((to for to in range(at + 2, len(parts) + 1) if not _open_quotation(" ".join(parts[at:to]))), end)
+        whole.append(" ".join(parts[at:end]))
+        at = end
+    return whole
+
+
 def remarks_in_words(said):
     """A reviewer's remarks as whole sentences an owner can read: without what they are filed under, and without those about our own files."""
     try:
@@ -96,7 +113,7 @@ def remarks_in_words(said):
         told = None
     said = " ".join(map(str, told)) if isinstance(told, list) else said
     parts = re.split(r"\n+|(?:(?<=[.!?])|(?<=[.!?][\"'\u201d\u2019]))[\s;]+(?:\d+[).]\s+)?(?=[\"'\u201c\u2018]?[A-Z0-9])", re.sub(r"^\d+[).]\s+", "", _FILED_UNDER.sub("\n", said)))
-    parts = [part.strip(" ;\t") for part in parts]
+    parts = _quotations_whole([part.strip(" ;\t") for part in parts])
     return list(dict.fromkeys(part[0].upper() + part[1:] + ("" if re.search(r"[.!?][\"'\u201d\u2019]?$", part) else ".")
                               for part in parts if re.search(r"\w", part) and not _OURS.search(part)))
 

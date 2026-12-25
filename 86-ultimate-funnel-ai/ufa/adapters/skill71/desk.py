@@ -682,7 +682,7 @@ class Desk:
         assemble, intake, _chosen, rows = self.layout()
         settled, handoff = self.settled(assemble, intake, rows)
         held.update(settled)
-        buttons = [one for one in held.get("ctas") or [] if isinstance(one, dict)]
+        buttons = [one for one in (held["ctas"] if isinstance(held.get("ctas"), list) else []) if isinstance(one, dict)]
         for one in buttons:
             one.pop("destination", None)  # an address of its own would stand before the page's one
             one.pop("primary", None)  # still there from the page before; the copy check then asks for a form's button (see primary)

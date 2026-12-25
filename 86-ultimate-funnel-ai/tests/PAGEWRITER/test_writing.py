@@ -232,6 +232,10 @@ class Writing(unittest.TestCase):
             again = desk.read(run / "private/runner-state.json")["nodes"]
             self.assertEqual(again, {"copy:work:stage": {"status": "pending", "attempts": [], "retry_context": f"\n{adapter_module.RETURNED}\n{said}\n"}})
         words = adapter_module.skill71
+        quoted = words.remarks_in_words(json.dumps(["1) Remove additions such as 'I did not take a dozen pictures' and 'That is the part I did not say out loud. I loved "
+                                                    "those mornings.' Use only the owner's events.; claims scored 4: The letter adds 'I loved it. So did they."]))
+        self.assertEqual(quoted, ["Remove additions such as 'I did not take a dozen pictures' and 'That is the part I did not say out loud. I loved those mornings.'",
+                                  "Use only the owner's events.", "The letter adds 'I loved it.", "So did they."], "what it quotes stays whole")
         for remarks in ("", "word " * 90, '"one"', "A sentence of the reviewer's. " * 40, " ".join(f"Sentence {n} of the reviewer's." for n in range(40))):
             told = words.review_message(words.remarks_in_words(remarks))
             self.assertEqual(words.line_text(told), told, "it is never cut")
@@ -274,7 +278,8 @@ class Writing(unittest.TestCase):
         from unittest import mock
 
         slips = {"a comma too many": '{"copy": {"1": {"headline": "Bake."}},}', "copy as a list": {"copy": ["Bake."]}, "a list": ["Bake."],
-                 "parts as a text": {"copy": {}, "parts": "Bake."}, "the closing part as a text": {"copy": {}, "parts": {"closing": "Bake."}}}
+                 "parts as a text": {"copy": {}, "parts": "Bake."}, "the closing part as a text": {"copy": {}, "parts": {"closing": "Bake."}},
+                 "the buttons as a number": {"copy": {}, "ctas": 7}}
         for slip, manifest in slips.items():
             with self.subTest(slip), tempfile.TemporaryDirectory() as folder:
                 run = Path(folder)
@@ -287,7 +292,8 @@ class Writing(unittest.TestCase):
                 with mock.patch.object(desk.Desk, "layout", lambda _: (assemble, desk.read(run / "intake.json"), {}, [{"section": "1"}])), \
                         contextlib.redirect_stdout(io.StringIO()) as said:
                     self.assertEqual(desk.main("check", SKILL_71, folder, "copy"), 1)
-                self.assertIn("copy/copy-manifest.json cannot be compared with the other files of the words: ", said.getvalue())
+                self.assertIn("copy manifest 'ctas' must be a list of CTA entries" if "buttons" in slip
+                              else "copy/copy-manifest.json cannot be compared with the other files of the words: ", said.getvalue())
 
     def test_the_logo_colours_are_the_clients_or_asked_for(self):
         with tempfile.TemporaryDirectory() as folder:
