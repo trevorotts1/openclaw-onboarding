@@ -1,6 +1,14 @@
+## [1.3.58] - 2026-12-25 - a headline and a step line are finished sentences, and the sign-up popup says what happens to the visitor's details
+
+- `shared-utils/signature_launch/design/conversion/conversion_plan.py`: a headline (a section's, the closing one, or the popup's) or a step line that is two scraps joined by a semicolon, a colon or a dash is refused, as a line under a button already is (Trevor's page rule 4, approved 1:50 PM Eastern). Those two places only: body text is never checked. A good short headline passes.
+- `shared-utils/signature_launch/design/conversion/conversion_plan.py`: the form popup's heading and one line, from `copy/copy-manifest.json` `parts.popup`, go into the plan's form as `heading` and `intro`; each must be a whole sentence of the approved copy or is refused.
+- `shared-utils/signature_launch/design/assemble.py`: the built sign-up popup renders the plan's heading and line as its heading and its intro paragraph (the selected-fields consent line still follows when present).
+- `shared-utils/signature_launch/design/interest_popup/interest_popup.py`: a popup given no heading shows its button's words, never the generic "Get the details".
+- No page check, mark, limit or number of rounds changes.
+
 ## [1.3.57] - 2026-12-25 - the changelog is in step with VERSION after the batch merge
 
-- `VERSION`, `skill-version.txt` and the `SKILL.md` version line stood at 1.3.57 while the top of this file still named 1.3.54; this entry brings the changelog in step with them. No page rule, check or script changes.
+- `VERSION`, `skill-version.txt` and the `SKILL.md` version line were 1.3.57 after the batch merge while this file had no 1.3.57 entry; this entry brings the changelog in step with them. No page rule, check or script changes.
 - 1.3.57 holds the owner approval checks from the 1.3.55 and 1.3.56 entries below: the client's yes to the design board is recognized (`design_board.py approve --approval-id`), and a paid picture remake's yes comes from Command Center (`scripts/visual_repair.py`).
 
 ## [1.3.56] - 2026-12-25 - a paid picture remake's yes comes from Command Center

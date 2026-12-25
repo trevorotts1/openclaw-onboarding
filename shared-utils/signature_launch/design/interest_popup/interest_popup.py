@@ -155,7 +155,7 @@ def render_interest_popup(config, tokens=None):
 
     config keys:
       id_prefix        DOM id prefix (default "sl-interest")
-      heading          popup heading text
+      heading          popup heading text (default: submit_label, else "Get the details")
       intro            optional short intro paragraph (plain text)
       fields           the ones of POPUP_FIELDS the form asks for
                        (default: all four); email is always one
@@ -175,7 +175,7 @@ def render_interest_popup(config, tokens=None):
     """
     config = config or {}
     prefix = _esc(config.get("id_prefix") or "sl-interest")
-    heading = _esc(config.get("heading") or DEFAULT_HEADING)
+    heading = _esc(config.get("heading") or config.get("submit_label") or DEFAULT_HEADING)
     intro = config.get("intro")
     submit_label = _esc(config.get("submit_label") or DEFAULT_SUBMIT_LABEL)
     pending_text = _esc(config.get("pending_text") or DEFAULT_PENDING_TEXT)

@@ -252,6 +252,58 @@ class Plan(RunCase):
             with self.subTest(line), self.assertRaisesRegex(cp.PlanError, "only names our checkout page or the next page. Say what the visitor gets"):
                 cp.refuse_unfit_small_print([line])
 
+    def test_a_headline_or_a_step_line_is_one_finished_sentence_but_never_body_text(self):
+        """Rule 20: a headline and a step line refuse two scraps joined by a mark, as a line under a button does; body text and good short headlines pass."""
+        self.make_run()
+        words = {"offer_name": OFFER, "copy": {"1": {"headline": "One quiet oven, one steady loaf."},
+                                                "11": {"steps": [{"number": "1.", "text": "Choose your flour and start."}]}},
+                 "parts": {"closing": {"headline": "Bring your apron."}}}
+        self.write("copy/copy-manifest.json", words)
+        self.plan()
+
+        def refused(broken):
+            self.write("copy/copy-manifest.json", broken)
+            with self.assertRaises(cp.PlanError) as caught:
+                self.plan()
+            return str(caught.exception)
+
+        broken = copy.deepcopy(words)
+        broken["copy"]["1"]["headline"] = "Two hours; workbook kept."
+        self.assertRegex(refused(broken), r"the headline: 'Two hours; workbook kept\.' is two scraps joined by a mark")
+        broken = copy.deepcopy(words)
+        broken["copy"]["11"]["steps"][0]["text"] = "Click the button; pay next."
+        self.assertRegex(refused(broken), r"the step line: 'Click the button; pay next\.' is two scraps joined by a mark")
+        broken = copy.deepcopy(words)
+        broken["parts"]["closing"]["headline"] = "Bring your apron: bake with us."
+        self.assertRegex(refused(broken), r"the headline: 'Bring your apron: bake with us\.' is two scraps joined by a mark")
+        self.write("copy/copy-manifest.json", words)
+        for name in ("copy/internal-manuscript.md", "copy/public-copy.md"):
+            path = self.run_dir / name
+            path.write_text(path.read_text(encoding="utf-8").replace("Words of section 2.", "One loaf: one quiet hour; no fuss."),
+                            encoding="utf-8")
+        self.plan()  # body text keeps its colon and semicolon
+
+    def test_the_sign_up_popup_carries_its_approved_heading_and_line(self):
+        self.make_run("opt_in", "long-form")
+        heading, line = "Send me the kettle plan", "Your email gets the plan, and your phone only gets a question from us."
+        public = (self.run_dir / "copy/public-copy.md").read_text(encoding="utf-8")
+        self.write("copy/public-copy.md", public + "\n" + heading + "\n\n" + line + "\n")
+        self.write("copy/copy-manifest.json", {"offer_name": OFFER, "parts": {"popup": {"heading": heading, "line": line}}})
+        plan = self.plan()
+        self.assertEqual((plan["form"]["heading"], plan["form"]["intro"]), (heading, line))
+        spec = importlib.util.spec_from_file_location("sl_interest_popup", cp.HERE.parent / "interest_popup" / "interest_popup.py")
+        interest_popup = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(interest_popup)
+        html = interest_popup.render_interest_popup({"heading": plan["form"]["heading"], "intro": plan["form"]["intro"],
+                                                     "fields": plan["form"]["fields"], "submit_label": "Save my seat"})
+        self.assertIn(">%s</h2>" % heading, html)
+        self.assertIn('<p class="sl-popup-intro">%s</p>' % line, html)
+        for bad, what in (({"heading": "Get the details", "line": line}, "the popup's heading"),
+                          ({"heading": heading, "line": "Your email gets the plan and a daily letter."}, "the popup's line")):
+            self.write("copy/copy-manifest.json", {"offer_name": OFFER, "parts": {"popup": bad}})
+            with self.assertRaisesRegex(cp.PlanError, f"{what}: .*is not a sentence of the approved copy"):
+                self.plan()
+
     def test_buttons_that_are_not_where_the_copy_spec_puts_them_are_refused(self):
         path = self.run_dir / "copy" / "internal-manuscript.md"
         path.write_text(path.read_text(encoding="utf-8").replace("**[CTA BUTTON: Get step 3]**", ""),
