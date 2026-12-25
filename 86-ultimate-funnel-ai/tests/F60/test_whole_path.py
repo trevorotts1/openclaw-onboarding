@@ -58,7 +58,8 @@ def account(request, timeout):
     made = [one["inputs"] for one in asked() if one["operation"] in ("funnels.create", "funnels.add_page")]
     pages = [{{"_id": f"page-{{n}}", "locationId": location, "funnelId": "funnel-1", "name": one["page_name"], "stepId": f"step-{{n}}"}}
              for n, one in enumerate(made, 1)]
-    copied = ["page-b"] if any(one["operation"] == "funnels.split_variant" for one in asked()) else []  # version B stands on its page's step
+    # each version B stands on its page's own step
+    copied = ["page-b", "page-c", "page-d"][:len([one for one in asked() if one["operation"] == "funnels.split_variant" and one["inputs"].get("expected_variant_id") is None])]
     rows = {{"funnels": [{{"_id": "funnel-1", "name": made[0]["container_name"], "locationId": location, "domainId": "domain-1" if DOMAIN.is_file() else "", "steps": [{{"pages": [one["_id"], *(copied if one["_id"] == "page-1" else [])]}} for one in pages]}}] if made else [], "count": min(len(made), 1)}}
     class Answer:
         getcode = staticmethod(lambda: 200)
