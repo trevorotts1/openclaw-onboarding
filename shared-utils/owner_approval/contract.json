@@ -30,6 +30,7 @@
     "qc_session",
     "traffic_routing",
     "paid_launch",
-    "report_delivery"
+    "report_delivery",
+    "copy"
   ]
 }

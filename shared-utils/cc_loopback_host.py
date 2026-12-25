@@ -87,6 +87,21 @@ def host_header_for(base_url, env_paths=DEFAULT_ENV_PATHS):
         return {}
 
 
+def tenant_ref(env_paths=DEFAULT_ENV_PATHS):
+    """The one tenant this box's Command Center serves ("self" when it has no registry), or None when unknown."""
+    env = next((_read(p) for p in env_paths if os.path.isfile(p)), None)
+    if env is None and not os.environ.get("MC_TENANT_REGISTRY_JSON"):
+        return None
+    raw = (env if env is not None else os.environ).get("MC_TENANT_REGISTRY_JSON", "").strip()
+    if not raw:
+        return "self"
+    try:
+        tenants = {v.get("tenantId") for v in json.loads(raw).values()}
+    except (ValueError, AttributeError):
+        return None
+    return tenants.pop() if len(tenants) == 1 else None
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 2:
         sys.stdout.write(loopback_host(_read(sys.argv[1])))

@@ -86,9 +86,9 @@ Current (and ONLY) route: createTask + `ai-music-api/generate`; version at
 music-generation route and its flat `prompt`/`customMode`/`instrumental`/
 `model`/`callBackUrl` body are RETIRED (WW-30) — refused by the validator,
 never dispatched.
-Custom: `style`, `title` (+`prompt` if not instrumental). Optional: `negativeTags`,
-`vocalGender` ("m"/"f"), `styleWeight`/`weirdnessConstraint`/`audioWeight` (0-1),
-`personaId`, `personaModel` (style_persona/voice_persona),
+Custom: `style`, `title` (+`prompt` if not instrumental). Optional: `negative_tags`,
+`vocal_gender` ("m"/"f"), `style_weight`/`weirdness_constraint`/`audio_weight` (0-1),
+`persona_id`, `persona_model` (style_persona/voice_persona),
 `duration` (only effective for V5_5/V6-family custom: 10-360, default 20; otherwise
 ignored by provider).
 
@@ -112,8 +112,8 @@ V4_5ALL 80, V5/V5_5/V6-family 100. Prompt: V4 3,000, others 5,000.
 Current: createTask + `ai-music-api/sounds` (required input `prompt`,
 `model`). Legacy `POST /api/v1/generate/sounds`. Models V5/V5_5/V6/V6_MINI/V6_WILD;
 `prompt` max 500.
-Optional: `soundLoop` (bool), `soundTempo` (1-300 BPM), `soundKey` (default
-"Any"; minor Cm..Bm, major C..B), `grabLyrics` (bool), `callBackUrl`.
+Optional (createTask input, snake_case): `sound_loop` (bool), `sound_tempo` (1-300 BPM), `sound_key` (default
+"Any"; minor Cm..Bm, major C..B), `grab_lyrics` (bool), `callBackUrl`.
 
 ## Music/Suno — other operations
 
@@ -165,8 +165,31 @@ Suno music generation rides ONLY the current createTask envelope `ai-music-api/g
 (W0-02 contract, live docs 2026-10-06; authoritative for new work) and Skill 74
 `submit` may carry it. The legacy dedicated `/api/v1/generate` music-generation route is
 RETIRED (WW-30) and never dispatched; the other `/api/v1/generate/<op>` routes are
-different routes and untouched. Run `A price --model <id>` and `A preflight
---model <id>` for the matching catalog id when one exists.
+different routes and untouched. Run the full dispatch sequence, in order, from this skill's folder
+(A = python3 ../74-kie-live-adapter/scripts/kie_live_adapter.py):
+  1. python3 scripts/validate_audio_request.py --domain music --payload req.json
+     (req.json is the createTask envelope: top-level model ai-music-api/generate,
+     input with snake_case custom_mode/instrumental/model. A missing endpoint
+     field is inferred from the ai-music-api/* model. This validator also
+     accepts camelCase input keys (with a warning), but Skill 74 rejects a
+     payload whose REQUIRED keys are camelCase: rewrite the request file with
+     snake_case keys before step 2. Optional camelCase keys pass through to
+     KIE unchanged, so rewrite those to snake_case too.)
+  2. A validate --model ai-music-api/generate --payload input.json --json
+     (input.json = the inner input object ONLY, not the whole envelope.)
+  3. A preflight --model ai-music-api/generate --json
+  4. A submit --request req.json --mode active --json
+     `--mode active` is REQUIRED: the adapter default is shadow mode, which
+     sends nothing and returns state "skipped". Expected result: state
+     "queued" with a taskId. If submit fails with code kie_counter_unusable,
+     the Skill 75 pace file references/speed-limits.json is missing or unusable
+     in the installed skills tree — install/update the onboarding skills, then retry.
+  5. A wait --task-id <id> --timeout 600 --json, then
+     A save --task-id <id> --save-dir <dir> --json.
+     Suno normally completes in minutes. If wait times out while the task is
+     still running, call wait again with the same taskId; never resubmit.
+     Never tell the user a day-scale ETA: retention and cache TTLs are not
+     generation times.
 
 ## Async completion
 
