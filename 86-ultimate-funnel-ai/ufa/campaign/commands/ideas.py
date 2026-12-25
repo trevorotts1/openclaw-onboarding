@@ -69,6 +69,16 @@ def check_all_pages(command, approvals, store):
                       + f" {ONE_PAGE} For all groups, ask with this in the plan: '{words}'")
 
 
+def check_promise(command, store):
+    """A card that says the page holds the owner's promise is one whose campaign has it: the writer reads the saved answers and no card."""
+    if not re.search(r"\b(?:(?:your|the owner['’]s)(?: own)?|repeats? the) promise\b", command["inputs"]["request"]["plan"], re.IGNORECASE):
+        return
+    offers = store.find(command["client_id"], "offer", run_id=command["run_id"])
+    if not any(fact["name"] == "promise" and fact["state"] == "confirmed" for fact in (offers[-1]["body"]["facts"] if offers else ())):
+        raise Refusal("The owner's promise is not saved, so the page would not hold it. Save it word for word with offer.answer under the name promise, "
+                      "then ask again; or ask without saying that the page holds it.")
+
+
 def check(command, approvals, store):
     """Refuses an ask for a yes to a version B that does not say what it changes, and a build of anything else than the yes named."""
     asked = command["inputs"]["request"]["action"] if command["action"] == "approval.ask" else command["action"]
@@ -76,6 +86,8 @@ def check(command, approvals, store):
         return check_all_pages(command, approvals, store)
     if command["action"] == "approval.ask":
         request = command["inputs"]["request"]
+        if request["action"] == "page.build":
+            check_promise(command, store)
         if request["action"] != ACTION:
             return
         named = said(request["plan"])

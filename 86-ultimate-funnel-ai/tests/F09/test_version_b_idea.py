@@ -7,7 +7,7 @@ from world import World, command, shape, tables, unittest  # noqa: E402
 
 from ufa.campaign.commands import ideas  # noqa: E402
 from ufa.campaign.composition import own_actions  # noqa: E402
-from ufa.core.contracts import validate  # noqa: E402
+from ufa.core.contracts import records, validate  # noqa: E402
 
 CARD = "Version B changes only the opening claim, the big headline at the top: \"Print one sunrise of your own in four weeks.\" All else stays."
 OWN = "Print one sunrise of your own in four weeks."
@@ -69,6 +69,27 @@ class TestTheIdeaOfVersionB(World):
             found, _ = validate.resolve(inputs["properties"]["promise_id"]["$ref"], "actions.json")
             self.assertIn("else the page_key", found["description"])
         self.assertIn("send this command again at once", tables.actions()["page.build"]["inputs"]["description"])
+
+    def test_a_card_says_that_the_page_holds_the_promise_only_when_it_is_saved(self):
+        """Two real cards said 'The page repeats your promise, word for word', and neither page had it."""
+        def card(plan, number):
+            asked = ask_for(plan, number)
+            asked["inputs"]["request"]["action"] = "page.build"
+            return self.dispatcher.submit(asked)
+
+        told = "Build one page. The page repeats your promise, word for word: Print one sunrise."
+        body = shape("offer")
+        body["facts"] = [one for one in body["facts"] if one["name"] != "promise"]
+        offer = lambda facts, number: self.store.put("offer", records.new(  # noqa: E731
+            "stored_record", **{key: ask_for(told)[key] for key in ("client_id", "workspace_id", "location_id", "run_id")}, kind="offer", record_id="offer-of-the-card",
+            revision=number, body={**body, "facts": facts}))
+        offer(body["facts"], 1)
+        refused = card(told, 1)
+        self.assertEqual("refused", refused["state"])
+        self.assertIn("offer.answer under the name promise", refused["message"])
+        self.assertEqual("done", card("Build one page. It repeats the ad's own promise.", 2)["state"], "the ad's is another one, kept by its own check")
+        offer([*body["facts"], {"name": "promise", "value": "Print one sunrise.", "source": "the owner", "state": "confirmed"}], 2)
+        self.assertEqual("done", card(told, 3)["state"])
 
 
 if __name__ == "__main__":

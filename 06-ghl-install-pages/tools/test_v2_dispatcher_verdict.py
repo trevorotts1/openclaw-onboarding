@@ -34,6 +34,7 @@ import v2_dispatcher as d  # noqa: E402
 BF_REQUEST = ("Black Friday launch with landing page, product selection, checkout order form "
               "with order bump, upsell, downsell and thank you page")
 LOC = "LOCfixture0000"
+READ_BACK = d._rest_identity_readback  # the real one; the fixture below puts a fake in its place
 
 
 def _task(**kw):
@@ -251,6 +252,40 @@ def test_location_gate_mismatched_readback_fails(tmp_path, monkeypatch):
     r = d.dispatch_one(task, str(tmp_path / "ok"), builder=_claiming_builder(), verifier=_PASS,
                        identity_reader=lambda t: {"locationId": "FIXTURE0LOCATION0000"})
     assert "location gate" not in r.reason
+
+
+def test_location_readback_gets_past_the_front_door(monkeypatch):
+    """A real request to a front door like Convert & Flow's, which refuses the name of Python itself (403, error 1010)."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+    import urllib.request
+
+    import ghl_auth
+
+    names = []
+
+    class FrontDoor(BaseHTTPRequestHandler):
+        def do_GET(self):
+            names.append(self.headers["User-Agent"])
+            self.send_response(403 if names[-1].startswith("Python-urllib") else 200)
+            self.end_headers()
+            self.wfile.write(json.dumps({"location": {"id": self.path.rpartition("/")[2], "companyId": "c1"}}).encode())
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), FrontDoor)
+    Thread(target=server.serve_forever, daemon=True).start()
+    real = urllib.request.Request
+    monkeypatch.setattr(ghl_auth, "resolve_location_pit", lambda: ("made-up", "test"))
+    monkeypatch.setattr(urllib.request, "Request", lambda url, **kw: real(
+        url.replace("https://services.leadconnectorhq.com", f"http://127.0.0.1:{server.server_port}"), **kw))
+    try:
+        assert READ_BACK({"location_id": LOC}) == {"locationId": LOC, "companyId": "c1"}
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert len(names) == 1 and names[0].startswith("openclaw-skill6-dispatcher/")
 
 
 def test_self_written_approved_header_still_holds(tmp_path, monkeypatch):

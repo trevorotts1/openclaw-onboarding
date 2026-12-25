@@ -2,6 +2,20 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.7] - December 25, 2026
+
+### Fixed
+- An owner who chose what the sign-up form asks for can build that page with a form of the account again. The form's public page was asked for under the name of Python itself, which Convert & Flow refuses (403, error code 1010), so the owner read "could not be read (HTTPError)" whatever the form asked. The request now carries our own name, as every other read of a public page does.
+- A form with no field at all is called that: "has no fields yet, so nobody can fill it in", with the fields to add. Before, it read like a form that asks for something else.
+- When Convert & Flow does not show the form, the owner reads what it answered and what to do next. A form that is not there (400 or 404) is told apart from one that could not be shown.
+- The three files of a page's words are compared before the review reads them. A sentence that the manifest has and the manuscript or the public copy has not, or a seventh step where the page shows six, goes back to the writer within its own tries. A manifest that cannot be read or has another shape goes back to the writer too. Before, the review found it, and spent on it the one return that is meant for the words. No review, mark or number of tries changed.
+- An owner whose page the review of its words refused reads that no page was made, the reviewer's own sentences, and that asking again starts from them. A sentence that quotes the page is never cut inside the quotation. Before, the reason was our own log line, cut off in the middle. The full text stays in the record (`details.full_text`).
+- The owner's promise has a question of its own (`promise`) and stands on the page in the owner's words: the desk sends a page without it back to its writer. A card for `page.build` that says the page holds the promise is refused while no promise is saved. Before, both cards said so, and neither page had it.
+- The review of the words scores every check of the copy guide by its name each time: the nine of the guide's table, the sections' own writing tests and `finished_words`. Before, the reviewer chose, and what ended one try was not asked in the next. The marks did not change.
+- The form comes first: a sign-up page with a form of the account always reads that form before a word is written, and its words name what that form asks for, its own fields too. A form with no field, or one that asks for no email address, stops the page in plain words. Before, a form was read only when the owner had said what it should ask for, so words were written, and paid for, for a form with nothing in it.
+- A picture that holds words never stands behind the page's own. The picture's order says it: quoted words, the offer's name, or a thing that is there to be read, like a cover, a sign or a logo. The writer hears which pictures those are, and the desk sends a page that shows one there back with the others named. When too few others are left, none is refused.
+- The steps of "what happens next" stand in the order in which they happen, and each says what the visitor does; a line under a button never has our checkout page or the next page as its whole message; the letter is signed with the founder's own name (`founder_name`, a new question that holds nothing back), or with the business's when none was given. The writer is told all three, and the review scores each by name every time: `steps_in_order`, `line_under_button`, `letter_signature`. The desk itself refuses such a line, and a letter without the name the owner gave. The marks did not change.
+
 ## [v1.0.6] - December 24, 2026
 
 ### Fixed
