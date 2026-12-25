@@ -26,7 +26,8 @@
       "fleet_rollout",
       "stub_render",
       "qc_session",
-      "email_deploy"
+      "email_deploy",
+      "copy"
     ],
     "command_center_kind_aliases": {
       "plan_build": "launch_plan_build",

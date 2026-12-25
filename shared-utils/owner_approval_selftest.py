@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K1 — owner_approval_selftest: all nine approval kinds, through the REAL helper, dry.
+"""K1 — owner_approval_selftest: every approval kind, through the REAL helper, dry.
 
 Each kind goes through `owner_approval.request_approval` (the same function the
 live path uses) with `dry_run=True`. The body travels to the box's own Command
@@ -25,6 +25,7 @@ Stdlib only. Prints no token, no URL, no secret.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -39,14 +40,18 @@ REFUSAL_WORDS = ("unknown_field", "invalid_kind")
 
 def ask_one_kind(kind: str) -> dict:
     """Walk one kind through the real helper in dry mode. Returns {kind, verdict, ...}."""
+    summary = f"Selftest for the {kind} approval kind. Nothing is built, spent or sent."
+    # A copy request is bound to the words it shows, so its hash is the hash of those words.
+    is_copy = kind == "copy"
     try:
         out = oa.request_approval(
             kind=kind,
             location_id="selftest-loc",
             action=f"selftest_{kind}",
             object_key=f"selftest-{kind}",
-            plan_sha256="a" * 64,
-            summary=f"Selftest for the {kind} approval kind. Nothing is built, spent or sent.",
+            plan_sha256=hashlib.sha256(summary.encode()).hexdigest() if is_copy else "a" * 64,
+            summary=summary,
+            preview_text=summary if is_copy else "",
             title=f"Selftest {kind}",
             requested_by="selftest",
             dry_run=True,

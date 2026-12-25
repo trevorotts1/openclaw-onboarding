@@ -1,3 +1,11 @@
+## [v27.1.129] - 2026-12-25 - a page whose words we write can go on after the owner's yes
+
+- The dispatcher asked for an owner approval of kind `copy`, and no part of the system could give one, so a "write it for me" page waited for good. The kind exists now in the owner approval helper, the approval check and Command Center (migration 197). It is a yes to the words only: it implies no other kind and permits no live write.
+- `v2_dispatcher.py` now asks for the account and the client the way Command Center records them. Before, both comparisons failed for every real record, so the yes would have been refused even with the kind known.
+- A waiting job says why: no yes yet, the words changed after the yes, another account, run out, taken back, or Command Center not reachable.
+- The steps stand where they are read: `v2-autonomous-build-sop.md` P2.5, `SKILL.md`, the copywriter's card and `routing/copy-dependency.json` (`next_steps`). Set `status: APPROVED` first, then ask, because the yes is bound to the whole file.
+- The helper takes exactly one file for this kind, refuses a hash that is not that file's, and says in plain words when Command Center is too old to know the kind.
+
 ## [v27.1.128] - 2026-12-25 - the dispatcher's own look at the account names its sender
 
 - `v2_dispatcher.py` reads back which sub-account its token belongs to under a name of our own. Python's own name is refused there with 403 (error 1010), so the read-back was always empty and every real build ended in "sub-account location gate: token read-back did not confirm the task location". The gate itself is unchanged.

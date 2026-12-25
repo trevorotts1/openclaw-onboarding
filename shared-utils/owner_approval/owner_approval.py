@@ -74,7 +74,7 @@ EXIT_REFUSED = 7
 #: chat-decision / wait path; none implies another.
 KINDS = ("plan_build", "paid_asset_budget", "publish", "automation_write", "design_board",
          "pin_rotation", "stub_render", "email_deploy", "qc_session",
-         "traffic_routing", "paid_launch", "report_delivery")
+         "traffic_routing", "paid_launch", "report_delivery", "copy")
 #: Channels the helper itself can DELIVER a request into (it has a send command or posts in place).
 CHANNELS = ("telegram", "webchat")
 #: Any channel the owner may answer in (Telegram, the OpenClaw Mac or web chat, SMS, WhatsApp, ...).
@@ -266,6 +266,30 @@ def collect_preview(files: list) -> tuple[str, list]:
     return "\n\n".join(t for t in texts if t)[:PREVIEW_INLINE_LIMIT], attachments
 
 
+def copy_words(files: list, plan_sha256: str) -> str:
+    """Kind `copy`: the page's words, whole and unchanged. A yes counts only for the words the owner was shown,
+    so exactly one text file is taken and --plan-sha256 must be the sha256 of its bytes."""
+    path = Path(str(files[0])).expanduser() if len(files or []) == 1 else None
+    if path is None or not path.is_file() or path.suffix.lower() in _MEDIA_SUFFIXES:
+        raise ApprovalError("kind copy needs exactly one --preview-file: the text file with the page's words.")
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != str(plan_sha256).strip().lower().removeprefix("sha256:"):
+        raise ApprovalError(f"--plan-sha256 is not the sha256 of {path.name}: the owner would be shown other words "
+                            "than the ones being approved. Hash the file as it is now and ask again.")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ApprovalError(f"{path.name} is not UTF-8 text; save it as UTF-8, hash it and ask again.")
+
+
+def _chat_preview(kind: str, text: str) -> str:
+    """What fits in one chat message. Page words cut here are never cut silently."""
+    if kind != "copy" or len(text) <= PREVIEW_INLINE_LIMIT:
+        return text
+    return (text[:PREVIEW_INLINE_LIMIT].rstrip() + "\n\n(These are not all the words. Please read all of them "
+            "on the Command Center link below before you answer.)")
+
+
 def normalize_view_urls(items: list, legacy_preview_url: str = "") -> list:
     """Parse repeatable --view-url values ("Label=https://..." or a bare https URL) into labeled links.
 
@@ -328,10 +352,21 @@ def request_approval(*, kind: str, location_id: str, action: str, object_key: st
         body["valid_until"] = valid_until
     if owner_hours:
         body["expires_at"] = (datetime.now(timezone.utc) + timedelta(hours=owner_hours)).isoformat(timespec="seconds")
+    def ask() -> dict:
+        try:
+            return _call("POST", REQUEST_PATH, body)
+        except ApprovalHTTPError as exc:
+            if exc.reason != "invalid_kind":
+                raise
+            raise ApprovalHTTPError(
+                f"This box's Command Center is an older version: it cannot ask the owner for a {kind!r} approval yet. "
+                "Nothing was asked and nothing was approved. Update Command Center, then ask again.",
+                exc.code, exc.reason) from None
+
     if dry_run:
         # Dry: Command Center checks the whole body and writes nothing. No state file here either.
         body["dry_run"] = True
-        resp = _call("POST", REQUEST_PATH, body)
+        resp = ask()
         return {"dry_run": True, "accepted": bool(resp.get("accepted")), "kind": kind,
                 "server": resp}
     idem = _idem_key(body)
@@ -339,7 +374,7 @@ def request_approval(*, kind: str, location_id: str, action: str, object_key: st
     if existing:                       # same plan already asked: never create a second request
         existing["reused"] = True
         return existing
-    resp = _call("POST", REQUEST_PATH, body)
+    resp = ask()
     rid = _first(resp, _F_REQUEST_ID) or _first(resp.get("request", {}) if isinstance(resp.get("request"), dict) else {}, _F_REQUEST_ID)
     url = _first(resp, _F_URL) or _first(resp.get("request", {}) if isinstance(resp.get("request"), dict) else {}, _F_URL)
     if not rid or not url:
@@ -347,7 +382,7 @@ def request_approval(*, kind: str, location_id: str, action: str, object_key: st
     rec = {"request_id": str(rid), "approval_url": _abs_url(str(url)), "status": "pending",
            "approval_id": None, "idem": idem, "location_id": location_id, "object_key": object_key,
            "plan_sha256": plan_sha256, "created_at": _now(), "last_reminded_at": None,
-           "summary": summary, "preview_text": preview_text, "preview_url": preview_url,
+           "summary": summary, "preview_text": _chat_preview(kind, preview_text), "preview_url": preview_url,
            "attachments": list(attachments or []), "view_urls": views, "short_code": short_code(str(rid)),
            "kind": kind, "action": action, "skill": skill}
     _save(rec)
@@ -646,8 +681,11 @@ def main(argv=None) -> int:
             print(json.dumps(list_pending(), indent=2))
             return EXIT_OK
         if a.cmd == "request":
-            preview, attachments = collect_preview(a.preview_file)
-            preview = "\n\n".join(x for x in (a.preview_text, preview) if x)[:PREVIEW_INLINE_LIMIT]
+            if a.kind == "copy":
+                preview, attachments = copy_words(a.preview_file, a.plan_sha256), []
+            else:
+                preview, attachments = collect_preview(a.preview_file)
+                preview = "\n\n".join(x for x in (a.preview_text, preview) if x)[:PREVIEW_INLINE_LIMIT]
             rec = request_approval(kind=a.kind, location_id=a.location_id, action=a.action,
                                    object_key=a.object_key, plan_sha256=a.plan_sha256,
                                    summary=a.summary, preview_text=preview,

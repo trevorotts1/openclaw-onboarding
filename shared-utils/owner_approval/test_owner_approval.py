@@ -1,4 +1,5 @@
 """Tests for owner_approval.py against a fake Command Center on loopback."""
+import hashlib
 import json
 import os
 import sys
@@ -360,6 +361,25 @@ class ChatApprovals(T):
                       "--verbatim-text", "do it"])
         self.assertEqual(rc, oa.EXIT_OK)
         self.assertEqual(STATE["chat"][-1][1]["verbatim_text"], "do it")
+
+    def _ask_copy(self, words: bytes, sha=None, files=1):
+        f = Path(tempfile.mkdtemp()) / "copy.md"
+        f.write_bytes(words)
+        return oa.main(["request", "--kind", "copy", "--action", "page.copy", "--object-key", "job-1",
+                        "--location-id", "L", "--summary", "s", *(["--preview-file", str(f)] * files),
+                        "--plan-sha256", sha or hashlib.sha256(words).hexdigest()])
+
+    def test_copy_sends_every_word_unchanged(self):
+        words = ("status: APPROVED\r\n\n" + "Word \u2014 " * 2000 + "\n").encode()
+        self.assertEqual(self._ask_copy(words), oa.EXIT_OK)
+        self.assertEqual(STATE["bodies"][-1]["preview"]["text"].encode(), words)
+        rec = json.loads(next(Path(self.tmp).glob("*.json")).read_text())
+        self.assertIn("These are not all the words", rec["preview_text"])
+
+    def test_copy_refuses_another_hash_no_file_or_two(self):
+        for kw in ({"sha": "b" * 64}, {"files": 0}, {"files": 2}):
+            self.assertNotEqual(self._ask_copy(b"status: APPROVED\n", **kw), oa.EXIT_OK)
+        self.assertEqual(STATE["posts"], 0)
 
     def test_status_keeps_short_code_and_deadline(self):
         rec = self.req()

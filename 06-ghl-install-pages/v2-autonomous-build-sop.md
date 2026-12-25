@@ -394,8 +394,34 @@ funnel; they simply arrive without the full-funnel epic around them.
 3. **HOLDS the build** — `dispatch_one` returns state `waiting_on_dependency` and the
    injected builder is NEVER called — until an **APPROVED** `copy.md` exists under the
    run dir (checked by `_approved_copy_exists`; a `PENDING-QC` / `REVISED-PENDING-QC`
-   header does NOT clear it). A later dispatch, after the Conversion Copywriter's
-   `copy.md` is APPROVED, proceeds to the build normally.
+   header does NOT clear it) **and** the job carries the owner's yes to it as
+   `copy_approval_id`. A later dispatch then proceeds to the build normally.
+
+**The owner's yes to the words.** The header `status: APPROVED` only says QC passed. The build starts when the
+owner has said yes to exactly these words, and the dispatcher checks that with Command Center. Do these steps in
+this order (they also stand on the P2-COPY card and in `routing/copy-dependency.json` as `next_steps`):
+
+1. Write `copy.md`, pass QC, set its header to `status: APPROVED` and save it. **Change nothing in the file after
+   this**: the yes is bound to its sha256, header included.
+2. Ask the owner with the helper (`shared-utils/owner_approval/README.md`). The owner sees every word:
+
+   ```bash
+   python3 "$HOME/.openclaw/skills/shared-utils/owner_approval/owner_approval.py" request \
+     --kind copy --action page.copy --object-key "<build job id>" --location-id "<account id>" \
+     --plan-sha256 "$(python3 -c "import hashlib; print(hashlib.sha256(open('copy.md','rb').read()).hexdigest())")" --preview-file copy.md \
+     --summary "The words of your page. Is this what you want to say?" \
+     --deliver <the owner's channel> --target <the owner's chat>
+   ```
+
+   On a VPS box the helper is under `/data/.openclaw/skills`. Only the owner decides, on the Command Center page or
+   by the owner's own chat reply (`chat-decision`). Never decide for the owner and never write a yes yourself.
+3. After the yes, `owner_approval.py status --request-id <request_id>` prints `approval_id`. Put that value on the
+   build job as `copy_approval_id` and dispatch the job again.
+4. If the owner wants other words, or anyone edits the file, start again at step 1. The old yes no longer counts.
+   A yes lasts 7 days.
+
+While the job waits, its `reason` says why ("Why it waits: ..."). If the helper says this Command Center is an older
+version, update Command Center first; nothing was asked. This yes covers the words only: it permits no publish.
 
 The local `waiting_on_dependency` receipt is the **binding** gate; the board card is
 visibility only. `"I have copy"` (or an already-APPROVED / explicitly-provided `copy.md`)

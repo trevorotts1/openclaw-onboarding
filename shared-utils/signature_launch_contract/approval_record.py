@@ -113,6 +113,8 @@ KINDS = (
     "stub_render",
     # Rulings WP-07-1 / WP-05b-1: Command Center mints these two; each implies nothing and is in no LIVE_EFFECTS.
     "qc_session", "email_deploy",
+    # The owner's yes to the exact words of one page (Skill 6). It implies nothing and is in no LIVE_EFFECTS.
+    "copy",
 )
 
 #: The kinds Command Center's ``launch-approvals.ts`` mints today.

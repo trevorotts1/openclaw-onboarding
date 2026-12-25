@@ -10,7 +10,7 @@ description: >
   publish-with-approval, all without the human touching the builder.
 metadata:
   
-  version: "v27.1.128"
+  version: "v27.1.129"
   priority: HIGH
 ---
 
@@ -520,6 +520,9 @@ the RENDERED DOM via `ghl_verify.render_check`. GoHighLevel objects MUST be real
 
 ## Critical Things to Know
 
+- A page we write the words for ("write it for me") is built only after the owner said yes to those words. Write
+  `copy.md`, ask with the owner approval helper (`--kind copy`), and put the returned `approval_id` on the job as
+  `copy_approval_id`. The exact steps: `v2-autonomous-build-sop.md` P2.5. A changed word needs a new yes.
 - API-first, then ready Playwright recipes, then the current OpenClaw Chrome
   extension, managed Agent Browser and enabled computer use. See the named
   recipe reference above; older procedure documents' lane numbers are historical.
