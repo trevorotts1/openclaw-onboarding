@@ -39,6 +39,7 @@ def between(begin, end, required=True):
 HARNESS = "\n".join([
     "set -euo pipefail",
     'oc_remove_tree_guarded() { rm -rf "$1"; echo REMOVED_TREE; }',
+    'obs_set_status() { :; }',
     between("#=== BEGIN OPENCLAW-BACKUP-RETENTION-V1", "#=== END OPENCLAW-BACKUP-RETENTION-V1 ==="),
     between("# >>> SKILL-BOX-STATE-BEGIN", "# <<< SKILL-BOX-STATE-END"),
     "trap 'rc=$?; oc_skill_box_state_on_exit; exit $rc' EXIT",
