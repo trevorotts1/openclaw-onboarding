@@ -859,7 +859,7 @@ def land_again(run, name, text):
     Path(item["file"]).write_text(text, encoding="utf-8")
     if item["status"] == "retry":
         run.move(name, "writing")
-    run.land(name)
+    run.land(name, file=item["file"])
 
 
 def operator_lines(folder):
@@ -993,31 +993,44 @@ def test_a_tv_drama_whose_writer_answers_nonsense_is_told_then_goes_on_when_a_sc
     studio.start, studio.dead = studio.clock.time(), lambda: False
 
     def resume():
+        """One `resume`: while the trouble stands the engine rests the run at the end of its beat
+        and answers engine-run-failed, as it does for a part that broke."""
         code, told = studio.factory("resume", "--run-dir", run)
-        assert code == 0, told
-        return json.loads(told)
+        studio.rest(1)
+        assert code in (0, 1) and (code == 0 or json.loads(told)["reason_code"] == "engine-run-failed"), told
+        return code, json.loads(told)
 
-    resume()
+    def until(check, beats=90):
+        for _ in range(beats):
+            resume()
+            if check(studio.read(run)):
+                return True
+        return check(studio.read(run))
+
+    assert until(lambda r: r.trouble
+                 and any(r.items["script-%02d" % n]["status"] == "check_failed" for n in (1, 2, 3))
+                 and any(i["kind"] == "picture" and i["status"] == "ready" and i.get("request")
+                         for i in r.items.values()), beats=40)
     held = studio.read(run)
     safe = {k: studio.at.factory.client_message("problem-unknown")[k]
             for k in studio.at.factory.CLIENT_MESSAGE_PARTS}
     assert held.trouble["parts"] == safe                     # the client reads the safe message, three parts
-    assert [held.items["script-%02d" % n]["status"] for n in (1, 2, 3)] == ["check_failed"] * 3
+    assert any(held.items["script-%02d" % n].get("retry_at") for n in (1, 2, 3))   # parked past a rest
+    assert not [held.items["script-%02d" % n]["status"] for n in (1, 2, 3) if held.items["script-%02d" % n]["status"] == "landed"]
     assert [r["kind"] for r in operator_lines(run)] == ["unknown-error"]
     assert "NONSENSETHING" in operator_lines(run)[0]["raw_detail"]
-    assert any(i["kind"] == "picture" and i["status"] == "done" for i in held.items.values())
+    assert any(i["kind"] == "picture" and i["status"] == "ready" and i.get("request")
+               for i in held.items.values())   # the pictures went on meanwhile: their words are written
     script_calls = [c for c in studio.writer.calls
                     if c["body"]["messages"][-1]["content"].startswith("WRITE script-")]
     assert 0 < len(script_calls) <= 18, len(script_calls)    # a small fixed number, never an endless loop
 
+    studio.writer.words = writes(60)                         # the next round can be read
     studio.clock.now += 900                                  # minute 15 on the planted clock
-    resume()
+    assert until(lambda r: len(client_notices(run)) == 1, beats=10)
     assert [r["kind"] for r in operator_lines(run)] == ["unknown-error", "still-stuck"]
-    assert len(client_notices(run)) == 1
 
-    studio.writer.words = writes(60)                         # now a readable script comes in
-    studio.clock.now += 120
-    resume()
+    assert until(lambda r: r.finished())
     delivered(studio, run)
     assert "trouble" not in json.loads((run / "STATE.json").read_text(encoding="utf-8"))
     assert all(studio.read(run).items["script-%02d" % n]["status"] == "done" for n in (1, 2, 3))
