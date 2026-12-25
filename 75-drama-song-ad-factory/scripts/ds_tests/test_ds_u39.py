@@ -595,7 +595,10 @@ def test_the_client_is_told_that_there_is_no_copy_with_captions():
 def test_a_file_goes_to_the_clients_own_library_and_the_link_is_looked_at(tmp_path, monkeypatch):
     file, asked = tmp_path / "video.mp4", []
     file.write_bytes(b"film")
-    monkeypatch.syspath_prepend(str(SKILL.parent / "06-ghl-install-pages" / "tools"))
+    # numbered in onboarding, plain in a claude-nine install: take the name that is there
+    ghl_tools = next((SKILL.parent / n / "tools" for n in ("06-ghl-install-pages", "ghl-install-pages")
+                    if (SKILL.parent / n / "tools").is_dir()), SKILL.parent / "06-ghl-install-pages" / "tools")
+    monkeypatch.syspath_prepend(str(ghl_tools))
     import ghl_media
     monkeypatch.setattr(ghl_media, "_GHL_ENV_STORES", ())
     from ghl_sender import ghl_sender

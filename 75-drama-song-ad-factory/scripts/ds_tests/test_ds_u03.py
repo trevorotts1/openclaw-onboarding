@@ -43,9 +43,15 @@ import pytest
 S75 = Path(__file__).resolve().parents[2]
 SKILLS = S75.parent
 SHARED = SKILLS / "shared-utils"
-S74 = SKILLS / "74-kie-live-adapter"
-KIE_SKILLS = ("66-kie-image", "67-kie-video", "68-kie-audio", "74-kie-live-adapter")
-PACE_FILE = "75-drama-song-ad-factory/references/speed-limits.json"
+# Neighbours stand numbered in onboarding (66-kie-image, ...) and plain in a claude-nine install (kie-image, ...).
+def _neighbour(*names):
+    return next((SKILLS / n for n in names if (SKILLS / n).is_dir()), SKILLS / names[0])
+
+
+S74 = _neighbour("74-kie-live-adapter", "kie-live-adapter")
+KIE_SKILLS = tuple(p.name for p in (_neighbour("66-kie-image", "kie-image"), _neighbour("67-kie-video", "kie-video"),
+                                    _neighbour("68-kie-audio", "kie-audio"), S74))
+PACE_FILE = "%s/references/speed-limits.json" % S75.name
 KEY = "fake-key-for-u03"
 JOBS, SECONDS = 20, 10.0          # KIE's own limit, https://docs.kie.ai/
 
@@ -225,7 +231,8 @@ _RATE_WORD = re.compile(r"(?i)kie|rate|cap|submit|request|limit|pace|bucket|crea
 def window_copies(root):
     """Every program or data file in a skill folder that writes the KIE window length down (10 or the old 15 seconds)."""
     found = set()
-    for top in sorted(p for p in root.iterdir() if p.is_dir() and (re.match(r"\d\d-", p.name) or p == root / "shared-utils")):
+    scanned = {S75.name, "shared-utils", *KIE_SKILLS} | {re.sub(r"^\d\d-", "", p.split("/")[0]) for p in STILL_THERE}
+    for top in sorted(p for p in root.iterdir() if p.is_dir() and (re.match(r"\d\d-", p.name) or p.name in scanned)):
         for base, dirs, files in os.walk(top):
             # department-groups is a second copy of the role library; tests write the number down to check it
             dirs[:] = [d for d in dirs if d not in ("node_modules", "__pycache__", "tests", "ds_tests", "department-groups")]
@@ -253,16 +260,17 @@ def test_r_kie_1_the_window_is_written_in_one_place():
     found = window_copies(SKILLS)
     left = sorted(found & STILL_THERE)
     print("copies outside U03's paths, still on main: %s" % left)
-    assert found - STILL_THERE == {PACE_FILE}
+    plain = lambda p: re.sub(r"^\d\d-", "", p, count=1)      # folder numbering differs between layouts; files are the same
+    assert {plain(p) for p in found} - {plain(p) for p in STILL_THERE} == {plain(PACE_FILE)}
     assert not [p for p in left if p.startswith(KIE_SKILLS)]
 
 
 @pytest.mark.parametrize("where,line", [      # the four copies U03 removed, as they stood on main, and one new one
-    ("75-drama-song-ad-factory/scripts/core/load_governor/load_governor.py", "KIE_MAX, KIE_WINDOW_S = 20, 15.0  # KIE"),
-    ("75-drama-song-ad-factory/references/time-budgets.json", '{"sending_pace_requests_per_15s": 20}'),
-    ("75-drama-song-ad-factory/scripts/core/lane_planner.py", "KIE_WINDOW_S = 10.0"),
-    ("75-drama-song-ad-factory/scripts/core/speed/speed.py", '"pacing": {"requests_per_window": 20, "window_seconds": 15.0},'),
-    ("66-kie-image/scripts/new_sender.py", 'KIE = {"rate_window_ms": 10000}'),
+    (f"{S75.name}/scripts/core/load_governor/load_governor.py", "KIE_MAX, KIE_WINDOW_S = 20, 15.0  # KIE"),
+    (f"{S75.name}/references/time-budgets.json", '{"sending_pace_requests_per_15s": 20}'),
+    (f"{S75.name}/scripts/core/lane_planner.py", "KIE_WINDOW_S = 10.0"),
+    (f"{S75.name}/scripts/core/speed/speed.py", '"pacing": {"requests_per_window": 20, "window_seconds": 15.0},'),
+    (f"{KIE_SKILLS[0]}/scripts/new_sender.py", 'KIE = {"rate_window_ms": 10000}'),
 ])
 def test_r_kie_1_a_planted_second_copy_is_found(tmp_path, where, line):
     today = (SKILLS / where).read_text(encoding="utf-8") if (SKILLS / where).is_file() else ""
@@ -281,7 +289,7 @@ _OLD_WINDOW = re.compile(r"""(?ix) \b(?:15|fifteen) [\s-]? (?:s\b|secs?\b|second
 def old_pace_statements(root):
     """Files in Skill 75 and shared-utils, prose included, that still state the old 15 s KIE pace."""
     found = set()
-    for top in ("75-drama-song-ad-factory", "shared-utils"):
+    for top in (S75.name, "shared-utils"):
         for base, dirs, files in os.walk(root / top):
             dirs[:] = [d for d in dirs if d not in ("node_modules", "__pycache__", "tests", "ds_tests", "department-groups")]
             for name in files:
@@ -302,13 +310,13 @@ def test_r_kie_1_no_old_pace_stays_in_skill_75_or_shared_utils():
 
 
 @pytest.mark.parametrize("where,line", [      # the old pace each corrected file carried on main
-    ("75-drama-song-ad-factory/SKILL.md", "at most 20 NEW generation requests per rolling 15 s in total"),
-    ("75-drama-song-ad-factory/references/stage-runbook.md", "at most 20 new generation requests per 15 s in total"),
-    ("75-drama-song-ad-factory/scripts/core/never_again.py",
+    (f"{S75.name}/SKILL.md", "at most 20 NEW generation requests per rolling 15 s in total"),
+    (f"{S75.name}/references/stage-runbook.md", "at most 20 new generation requests per 15 s in total"),
+    (f"{S75.name}/scripts/core/never_again.py",
      '"whole batch in one burst paced at 20 requests "\n"per 15 s (N-79)"'),
-    ("75-drama-song-ad-factory/scripts/core/kie_dispatch/dispatch_gates.py",
+    (f"{S75.name}/scripts/core/kie_dispatch/dispatch_gates.py",
      '"%d ready jobs belong in one burst paced at 20 per 15 s; "'),
-    ("75-drama-song-ad-factory/scripts/core/kie_dispatch/kie_dispatch.py",
+    (f"{S75.name}/scripts/core/kie_dispatch/kie_dispatch.py",
      "paced at 20 per 15 s by the governor (N-79)."),
 ])
 def test_r_kie_1_a_planted_old_pace_in_a_corrected_file_is_found(tmp_path, where, line):
@@ -342,11 +350,11 @@ def test_r_kie_1_every_reader_follows_the_one_number(tmp_path):
             "print(kie_counter.pace(), load_governor.load_governor.kie_pace(), speed.pacing(), lane_planner.lane_share(1), "
             "lane_planner.lane_share(3))")
     assert python(read, SHARED, S75 / "scripts/core", box=tmp_path).strip() == "(20, 10.0) (20, 10.0) (20, 10.0) 20 6"
-    root = lone_tree(tmp_path / "skills", "shared-utils/kie_counter.py", PACE_FILE, "75-drama-song-ad-factory/scripts/core")
+    root = lone_tree(tmp_path / "skills", "shared-utils/kie_counter.py", PACE_FILE, f"{S75.name}/scripts/core")
     pace = json.loads((root / PACE_FILE).read_text())
     pace["pacing"] = {"requests_per_window": 40, "window_seconds": 7}
     (root / PACE_FILE).write_text(json.dumps(pace))
-    assert python(read, root / "shared-utils", root / "75-drama-song-ad-factory/scripts/core",
+    assert python(read, root / "shared-utils", root / S75.name / "scripts/core",
                   box=tmp_path).strip() == "(40, 7.0) (40, 7.0) (40, 7.0) 40 12"
 
 
@@ -442,8 +450,8 @@ def test_r_kie_2_every_job_start_in_the_four_kie_skills_is_counted(tmp_path):
 
 
 def test_no_counter_or_no_pace_file_is_a_plain_refusal_and_nothing_is_sent(tmp_path):
-    alone = lone_tree(tmp_path / "skills", "74-kie-live-adapter", "75-drama-song-ad-factory/scripts/core/load_governor",
-                      "75-drama-song-ad-factory/scripts/core/speed")
+    alone = lone_tree(tmp_path / "skills", S74.name, f"{S75.name}/scripts/core/load_governor",
+                      f"{S75.name}/scripts/core/speed")
     submit = "n = []\ndef left(): n.append(1)\n" + SKILL74 + "r = submit()\nprint(r['state'], r['error']['code'], len(n))"
     govern = ("import sys; sys.path.insert(0, sys.argv[1])\nimport load_governor as G\nn = []\n"
               "try:\n    G.kie_request(lambda: n.append(1), generation=True)\n"
@@ -451,12 +459,12 @@ def test_no_counter_or_no_pace_file_is_a_plain_refusal_and_nothing_is_sent(tmp_p
     burst = ("import sys; sys.path.insert(0, sys.argv[1])\nfrom speed import burst\nn = []\n"
              "try:\n    burst.run_burst(n.append, [{}], picture_gate_passed=True)\n"
              "except Exception as e:\n    print(e.code, 'No KIE job was sent' in str(e), len(n))")
-    core = alone / "75-drama-song-ad-factory/scripts/core"
-    assert python(submit, alone / "74-kie-live-adapter", box=tmp_path).split() == ["fail", "kie_counter_missing", "0"]
+    core = alone / S75.name / "scripts/core"
+    assert python(submit, alone / S74.name, box=tmp_path).split() == ["fail", "kie_counter_missing", "0"]
     assert python(govern, core, box=tmp_path).split() == ["KIE_COUNTER_MISSING", "True", "0"]
     assert python(burst, core, box=tmp_path).split() == ["KIE_COUNTER_MISSING", "True", "0"]
     lone_tree(alone, "shared-utils/kie_counter.py")      # the counter is back, the pace file is not
-    assert python(submit, alone / "74-kie-live-adapter", box=tmp_path).split() == ["fail", "kie_counter_unusable", "0"]
+    assert python(submit, alone / S74.name, box=tmp_path).split() == ["fail", "kie_counter_unusable", "0"]
     assert python(govern, core, box=tmp_path).split() == ["KIE_COUNTER_UNUSABLE", "True", "0"]
     assert python(burst, core, box=tmp_path).split() == ["KIE_PACE_UNREADABLE", "True", "0"]
 
