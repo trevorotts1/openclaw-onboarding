@@ -330,16 +330,38 @@ def test_both_1_the_chat_the_page_and_the_board_show_both_videos(tmp_path, monke
         run = desk.engine()
         want = ["https://media.example/1/video.mp4", "https://media.example/2/video-wide.mp4"]
         (message,), (card,) = desk.chat(), desk.service("/approvals")["items"]
-        assert run.finished() and "Your video is ready" in message
+        assert run.finished() and "Your two videos are ready, tall and wide. Want anything changed?" in message
         assert re.findall(r"https://\S+", message) == re.findall(r"https://\S+", card["text"]) == want
         assert desk.board() == [("The video, tall", want[0]), ("The video, wide", want[1])]
-        assert desk.premiere() == want[0]                              # that page has room for one video
+        assert desk.premiere() == want[0]
+        assert desk.service()["order"]["delivery"]["wide_url"] == want[1]
         box = decisions.question_box(desk.dir, typed=True, clock=desk.clock.time)["ask"][0]
         assert [(row["label"], row["link"]) for row in box["above"]] == [
             ("The video, tall", want[0]), ("The video, wide", want[1])]
         assert decisions.answer(desk.dir, "delivery", "No, it is great", "telegram")["saved"]
         assert desk.engine().finished() and len(desk.board()) == 2     # nothing is on the done card twice
         assert desk.studio.board.card(u21.ORDER)["status"] == "done" and len(desk.uploads) == 2
+    finally:
+        desk.studio.close()
+    assert desk.studio.board.wrong == []
+
+
+@u21.needs_node
+def test_both_1_a_second_delivery_of_both_videos_sends_no_second_message(tmp_path, monkeypatch):
+    monkeypatch.setattr(u21, "MUSIC", dict(u21.MUSIC, shape="both"))
+    desk = BothDesk(tmp_path, monkeypatch)
+    try:
+        run = desk.engine()
+        want = ["https://media.example/1/video.mp4", "https://media.example/2/video-wide.mp4"]
+        assert run.finished() and len(desk.chat()) == 1 and desk.uploads == ["video.mp4", "video-wide.mp4"]
+        assert desk.service()["order"]["delivery"]["wide_url"] == want[1]
+        ledger.open_run(desk.dir)                # handed over again, as after a change or a kill
+        run._write([{"event": "add", "items": [
+            dict(run.items[name], status="todo")
+            for name in ("join", "join-wide", "polish", "polish-wide", "delivery") if name in run.items]}])
+        run = desk.engine()
+        assert run.finished() and len(desk.chat()) == 1 and desk.uploads == ["video.mp4", "video-wide.mp4"]
+        assert desk.premiere() == want[0] and desk.service()["order"]["delivery"]["wide_url"] == want[1]
     finally:
         desk.studio.close()
     assert desk.studio.board.wrong == []

@@ -339,6 +339,11 @@
       "what_to_do": "Tell us what to change, or say no.",
       "what_went_wrong": "Your video is ready. Want anything changed?"
     },
+    "card-delivery-two": {
+      "getting_back_on_track": "We make the change and show you the videos again.",
+      "what_to_do": "Tell us what to change, or say no.",
+      "what_went_wrong": "Your two videos are ready, tall and wide. Want anything changed?"
+    },
     "card-pictures-ok": {
       "getting_back_on_track": "On yes we go on right away. Your work is safe.",
       "what_to_do": "Say yes, or tell us what to change.",

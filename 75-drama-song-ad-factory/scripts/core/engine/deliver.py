@@ -8,9 +8,9 @@ R-DEL-1  The folder <run folder>/delivery/ holds exactly what the client ticked 
          is for phones and social media.
          Short clips and the trailer start and end between two lines, never inside one. A copy with
          captions needs word times; without them it is left out and the delivery card says so.
-R-DEL-2  Every file gets one link, once. That list goes to the mini app's Premiere screen (it shows one
-         video, the first of the list), to the delivery card (the chat, the page and the question box:
-         decisions.py) and to the run's card on the Command Center.
+R-DEL-2  Every file gets one link, once. That list goes to the mini app's Premiere screen (it shows the
+         first video, and the wide one beside it when there are two), to the delivery card (the chat, the
+         page and the question box: decisions.py) and to the run's card on the Command Center.
 R-DEL-3  "Change something" makes one video piece again and joins again, in both shapes when there are
          two. A place no picture of the library shows is one new picture, made first, and its price is
          shown.
@@ -206,8 +206,9 @@ def _path_to(folder):
 def media_library(path):
     """Put a file in the client's own media library, through Skill 6's way in. Its link, or None when
     this computer has no library: then the files themselves go to the client."""
-    tools = next((p / "06-ghl-install-pages" / "tools" for p in Path(__file__).resolve().parents
-                  if (p / "06-ghl-install-pages" / "tools" / "ghl_media.py").is_file()), None)
+    tools = next((p / folder / "tools" for p in Path(__file__).resolve().parents
+                  for folder in ("06-ghl-install-pages", "ghl-install-pages")
+                  if (p / folder / "tools" / "ghl_media.py").is_file()), None)
     if tools is None:
         return None
     _path_to(tools)
@@ -284,6 +285,8 @@ def _premiere(run, rows):
     link as a fresh delivery, so Premiere shows the same new video as the chat and the board."""
     from choice_card.intake_card import channel_send
     order, link = channel_send.studio_order(str(run.folder)), rows[0].get("link")
+    wide_row = next((row for row in rows if row.get("label") == CALLED[planner.WIDE] % VIDEO), {})
+    wide_link = wide_row.get("link")
     if not order or not link:                      # it shows https links and nothing else
         return
     key = channel_send._bridge_key()               # puts the bridge on the path
@@ -297,11 +300,15 @@ def _premiere(run, rows):
         return status, told
 
     shown = tell("GET")[1].get("order") or {}
-    if (shown.get("delivery") or {}).get("url") == link:
+    shown_delivery = shown.get("delivery") or {}
+    if shown_delivery.get("url") == link and shown_delivery.get("wide_url") == wide_link:
         return                                     # this delivery landed already: a retry says nothing
     if shown.get("state") not in ("delivered", "done"):
         tell("POST", "/state", event="ready")      # first delivery only: the page wants this step first
-    status, told = tell("POST", "/state", event="deliver", delivery={"url": link, "kind": "ghl"})
+    delivery = {"url": link, "kind": "ghl"}
+    if wide_link:
+        delivery["wide_url"] = wide_link
+    status, told = tell("POST", "/state", event="deliver", delivery=delivery)
     if status != 200:
         # An older service still refuses a second delivery. It is written down once for this link,
         # and nothing stops: the card the client gets next shows this same link in the chat.
@@ -527,7 +534,8 @@ def work(run):
             meter.METER.start(run, meter.JOIN, _deliver, run, program=True)
     elif item["status"] == "ready":
         card = decisions.ask(run, ID, show=item["show"], ask=" ".join(filter(None, [
-            item.get("says"), decisions.CARDS[ID]["ask"]])))
+            item.get("says"), _line("card-delivery-two", run.order) if len(_films(run)) > 1
+            else decisions.CARDS[ID]["ask"]])))
         if _told(run, card):
             # progress.py puts the join's file on the finished card; what was delivered is there already
             for end, row in zip(_films(run), item["show"]):

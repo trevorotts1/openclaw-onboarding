@@ -967,6 +967,101 @@ def test_one_unreadable_of_three_never_blocks_the_run_or_tells_the_client(instal
     assert all(run.items["script-%02d" % n]["status"] == "done" for n in (1, 2, 3))
 
 
+def planted_extra_script(install, tmp_path, clock, name, fallback):
+    """A planned TV run with one more script version (a trim, or the client's change) landed unreadable."""
+    folder, run = planted_scripts(install, tmp_path, clock, {})
+    run.add([{"id": name, "kind": "text", "note": "a later script version", "counted": False}])
+    path = folder / "words" / (name + ".txt")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(NONSENSE, encoding="utf-8")
+    run.move(name, "writing")
+    run.land(name, file=str(path))
+    run.note(name, tries=3)
+    if fallback:                                 # the readable script this version was made from
+        orig = folder / "words" / "orig.json"
+        orig.write_text("{}", encoding="utf-8")
+        run.note("voice-track", tv_script_file=str(orig), tv_trim_item=name)
+    return folder
+
+
+def drive_extra_reruns(install, folder, clock, name):
+    """The planted clock over the two rests: the writer is asked again, and lands unreadable again."""
+    fresh = None
+    for expected in (1, 2):
+        clock.now += 60
+        fresh = install.ledger.Ledger(folder, clock.time)
+        install.factory._tv_scripts(fresh)
+        assert fresh.items[name]["status"] == "retry" and fresh.items[name]["reruns"] == expected, fresh.items[name]
+        land_again(fresh, name, NONSENSE)
+        install.factory._tv_scripts(fresh)
+    return install.ledger.Ledger(folder, clock.time)
+
+
+def extra_script_settles_on_its_fallback(install, tmp_path, name):
+    """Unreadable after its tries: told once, asked again after each rest twice, then settled on the
+    readable script it was made from, with the trouble over and no follow-up ever sent."""
+    clock = install.FakeClock()
+    folder = planted_extra_script(install, tmp_path, clock, name, fallback=True)
+    run = install.ledger.Ledger(folder, clock.time)
+    install.factory._tv_scripts(run)
+    assert run.items[name]["status"] == "check_failed" and run.items[name]["retry_at"] == clock.now + 60
+    assert run.trouble is not None and len(operator_lines(folder)) == 1
+    assert "NONSENSETHING" in operator_lines(folder)[0]["raw_detail"]
+    fresh = drive_extra_reruns(install, folder, clock, name)
+    item = fresh.items[name]
+    assert item["status"] == "done" and item.get("script_settled") is True, item
+    track = fresh.items["voice-track"]
+    assert track.get("tv_trim_item") is None and track.get("tv_trim_invalid") is True, track
+    assert fresh.trouble is None and len(operator_lines(folder)) == 1 and client_notices(folder) == []
+    clock.now += 900
+    install.factory._tv_scripts(install.ledger.Ledger(folder, clock.time))
+    assert client_notices(folder) == [] and len(operator_lines(folder)) == 1
+
+
+def test_a_script_trim_that_can_not_be_read_is_told_asked_again_then_settles_on_its_fallback(
+        install, tmp_path):
+    extra_script_settles_on_its_fallback(install, tmp_path, "script-trim-01")
+
+
+def test_a_script_change_that_can_not_be_read_is_told_asked_again_then_settles_on_its_fallback(
+        install, tmp_path):
+    extra_script_settles_on_its_fallback(install, tmp_path, "script-change-01")
+
+
+def test_a_trim_with_no_readable_fallback_is_told_asked_again_then_waits_visibly(install, tmp_path):
+    """No readable version to settle on: told once at once, asked again after each rest a fixed
+    number of rounds, then left waiting_client where the client can see it, with the follow-up
+    and the operator notice once each at minute 15 and never again."""
+    clock = install.FakeClock()
+    folder = planted_extra_script(install, tmp_path, clock, "script-trim-01", fallback=False)
+    run = install.ledger.Ledger(folder, clock.time)
+    install.factory._tv_scripts(run)
+    assert run.items["script-trim-01"]["status"] == "check_failed"
+    assert run.trouble is not None and len(operator_lines(folder)) == 1
+    assert operator_lines(folder)[0]["kind"] == "unknown-error"
+    assert "NONSENSETHING" in operator_lines(folder)[0]["raw_detail"]
+    install.factory._tv_scripts(run)                       # at once again: nobody hears it twice
+    assert len(operator_lines(folder)) == 1
+    first_at = operator_lines(folder)[0]["at"]
+    fresh = drive_extra_reruns(install, folder, clock, "script-trim-01")
+    item = fresh.items["script-trim-01"]
+    assert item["status"] == "waiting_client" and item.get("retry_at") is None, item
+    assert fresh.trouble is not None and len(operator_lines(folder)) == 1 and client_notices(folder) == []
+    clock.now = first_at + 899
+    install.factory._tv_scripts(install.ledger.Ledger(folder, clock.time))
+    assert client_notices(folder) == [] and len(operator_lines(folder)) == 1
+    clock.now = first_at + 900
+    install.factory._tv_scripts(install.ledger.Ledger(folder, clock.time))
+    still = install.factory.client_message("problem-still-stuck")
+    notices = client_notices(folder)
+    assert len(notices) == 1 and {k: notices[0][k] for k in install.factory.CLIENT_MESSAGE_PARTS} == {
+        k: still[k] for k in install.factory.CLIENT_MESSAGE_PARTS}
+    assert [row["kind"] for row in operator_lines(folder)] == ["unknown-error", "still-stuck"]
+    clock.now += 600
+    install.factory._tv_scripts(install.ledger.Ledger(folder, clock.time))
+    assert len(client_notices(folder)) == 1 and len(operator_lines(folder)) == 2
+
+
 def test_the_two_card_labels_are_read_from_client_messages(install):
     doc = json.loads((install.skill / "references" / "client-messages.json").read_text(encoding="utf-8"))
     assert doc["labels"]["story-and-words"] == "The story and the words"
