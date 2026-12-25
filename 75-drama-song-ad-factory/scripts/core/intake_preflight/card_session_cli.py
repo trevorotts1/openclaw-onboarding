@@ -6,11 +6,12 @@ that picks:
   * ``mini-app/ui/questions.json``, the file the mini app reads, through
     ``questionnaire.py``: every new chat once ``engine_enabled`` is on;
   * today's card (``intake_card``, ``intake_session``) while it is off. Today's
-    flow reads that card's answers (purpose, episode length, budget, photos) and
-    nothing turns the new answers into them.
+    flow reads that card's answers (purpose, episode length, budget, photos).
 
-A chat keeps the card it began with, whatever the switch says later. The
-adapter changes transport and persistence only.
+A chat keeps the card it began with, whatever the switch says later. When it is
+locked in, the answers of the file go to the engine (``factory.engine_order``),
+and only there: the flow of today cannot read them. Apart from that the adapter
+changes transport and persistence only.
 """
 import importlib
 import json
@@ -27,7 +28,8 @@ SETTINGS = Path(__file__).resolve().parents[3] / "references" / "engine-settings
 
 
 def engine_enabled():
-    """The one switch (U40): off unless the settings file says true."""
+    """The one switch (U40): off unless the settings file says true. Only a new chat and a new
+    mini app order ask it; what has begun stays where it began."""
     try:
         return json.loads(SETTINGS.read_text(encoding="utf-8"))["engine_enabled"] is True
     except (OSError, ValueError, KeyError, TypeError):
@@ -113,6 +115,32 @@ def _intro(a, purpose_flow, session, from_file=False):
         return words, purpose_flow
 
 
+def _to_the_engine(a, path, locked_in):
+    """What the run needs of a chat: where the client is (a question of the engine goes to that
+    chat), and at the end the locked-in answers. ``questionnaire`` saved the order beside the chat.
+
+    A start that does not work costs the client nothing: the run is on the engine's list, and the
+    next ``factory.py resume`` starts it or says what is wrong."""
+    run = path.parent.parent if path.parent.name == "control" else path.parent
+    if getattr(a, "target", ""):
+        from choice_card.intake_card import delivery_outbox
+        try:
+            delivery_outbox.save_origin(str(run), {"channel": "telegram", "conversation_id": a.target})
+        except delivery_outbox.OriginConflict:
+            pass                             # the run knows its chat already
+    if not locked_in:
+        return
+    order = run / "control" / "order.json"
+    if not order.exists():                   # a chat with no run folder keeps its files in one place
+        order.parent.mkdir(exist_ok=True)
+        os.link(path.with_name("order.json"), order)
+    try:
+        from intake_preflight import factory
+        factory.start_engine_run(run)
+    except Exception as why:                 # noqa: BLE001 - the client is told "Locked in" all the same
+        print("engine: %s: %r" % (run, why), file=sys.stderr)
+
+
 def _file_turn(a, session):
     """One turn of a chat asked from questions.json: at most one reply, saved
     before the next message goes out.
@@ -181,6 +209,7 @@ def _file_turn(a, session):
                 reason, message = "INVALID_OPTION", turn["message"] + "\n\n" + shown["message"]
         if new or changed or replies:
             session._write(path, state)
+    _to_the_engine(a, path, state["done"])
     return {"done": state["done"], "answers": turn["answers"], "message": message,
             "outcome": "waiting" if reason else "ok",
             "reason_code": reason or ("INTAKE_CONFIRMED" if state["done"] else "INTAKE_WAITING"),

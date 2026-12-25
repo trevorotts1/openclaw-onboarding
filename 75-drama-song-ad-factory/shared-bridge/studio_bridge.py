@@ -1828,6 +1828,48 @@ def _fetch_uploads(base, key, order, run_dir, *, timeout=120):
     return records, warnings
 
 
+def _engine_for(skill_root, run_dir, order):
+    """The skill's `factory` module when this order runs on the engine (U40), else None: today's flow.
+
+    A run that began stays where it began: `control/order.json` is the engine's and
+    `control/studio-order.json` without it is today's flow. The switch is asked for a new order
+    only, and only for one that answers the questions the engine works from (`video_kind`).
+    """
+    control = pathlib.Path(run_dir) / "control"
+    ours = (control / "order.json").is_file()
+    if not ours and ((control / "studio-order.json").is_file()
+                     or "video_kind" not in (order.get("reply_ids") or [])):
+        return None
+    _skill_core(skill_root)
+    from intake_preflight import card_session_cli, factory  # noqa: PLC0415
+    return factory if ours or card_session_cli.engine_enabled() else None
+
+
+def _start_on_engine(engine, run_dir, order, order_record):
+    """The answers into the run, then the engine's plan. The halt record when the order can not
+    start, else None. `control/order.json` is written first: it is what says that this run is the
+    engine's. A plan that fails after that is made by the next `resume`, which says what is wrong."""
+    saved = {"status": "started", "replies": order.get("replies"),
+             "reply_ids": order.get("reply_ids")}
+    control = run_dir / "control"
+    try:
+        engine.engine_order(run_dir, saved, order_record)
+    except Exception as exc:  # noqa: BLE001 - one bad order never stops the box
+        sys.stderr.write("studio_bridge: %s: the engine has no order: %r\n" % (run_dir.name, exc))
+        return _write_halted(run_dir, 0, {}, "INVALID_OPTION" if isinstance(exc, engine.OrderRefused)
+                             else "ENGINE_NOT_READY")
+    for name, what in (("order.json", saved), ("studio-order.json", order_record)):
+        part = control / (name + ".part")
+        part.write_text(json.dumps(what, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(part, control / name)
+    (control / REPLAY_HALTED_FILE).unlink(missing_ok=True)
+    try:
+        engine.start_engine_run(run_dir)
+    except Exception as exc:  # noqa: BLE001 - the run is on the engine's list already
+        sys.stderr.write("studio_bridge: %s: the plan failed: %r\n" % (run_dir.name, exc))
+    return None
+
+
 def cmd_poll(args):
     """Check in, claim one waiting order, replay it, print one JSON line.
 
@@ -2004,6 +2046,11 @@ def cmd_poll(args):
         # print a relative run_dir and a next that resolves somewhere else).
         run_dir = (pathlib.Path(args.runs).expanduser() / order_id).resolve()
 
+        # The three checks below hold the answers against today's card. An order of the engine
+        # answers other questions: `engine_order` holds it against those.
+        engine = _engine_for(args.skill_root, run_dir, order)
+        judged = {} if engine else order
+
         # Each answer travels with the text of the option the client picked
         # (S75-059): a page whose option list was reordered would replay a
         # different choice than the one shown. The text after the number is
@@ -2011,7 +2058,7 @@ def cmd_poll(args):
         # reply the card receives is its number - a typed brief answer passes
         # through exactly as written.
         replies, text_mismatch = _plain_replies(args.skill_root,
-                                                order.get("replies") or [],
+                                                judged.get("replies") or [],
                                                 args.client_dir)
         if text_mismatch is not None:
             at, question_id, page_text, card_text = text_mismatch
@@ -2031,7 +2078,7 @@ def cmd_poll(args):
         # screen's answer onto another question, so the card's own ids are
         # compared first: a difference waits on the client (`halted`), never a
         # shifted run.
-        ids_mismatch = _reply_id_mismatch(args.skill_root, order.get("reply_ids"),
+        ids_mismatch = _reply_id_mismatch(args.skill_root, judged.get("reply_ids"),
                                           replies, args.client_dir)
         if ids_mismatch is not None:
             page_ids, asked_ids = ids_mismatch
@@ -2049,7 +2096,8 @@ def cmd_poll(args):
         # answers, so the order waits on the client (`needs_you`, never
         # cancelled) and nothing is written (SPEC B1). The claim is released so
         # a refused order never blocks the box, exactly as a halted one does not.
-        mismatch = _question_mismatch(args.skill_root, replies, args.client_dir)
+        mismatch = None if engine else _question_mismatch(
+            args.skill_root, replies, args.client_dir)
         if mismatch is not None:
             code = _refuse_mismatch(base, key, order_id, mismatch)
             led.release_order(order_id, BRIDGE_OWNER)
@@ -2068,29 +2116,35 @@ def cmd_poll(args):
                             "title": title, "base_url": base}
             if uploads:
                 order_record["uploads"] = uploads
-            # The run dir knows WHERE the studio is; it never holds the key.
-            (control / "studio-order.json").write_text(
-                json.dumps(order_record, sort_keys=True) + "\n",
-                encoding="utf-8")
+            if engine:
+                record = _start_on_engine(engine, run_dir, order, order_record)
+                if record:
+                    return _halt_order(led, base, key, order_id, record)
+                factory = engine.__file__
+            else:
+                # The run dir knows WHERE the studio is; it never holds the key.
+                (control / "studio-order.json").write_text(
+                    json.dumps(order_record, sort_keys=True) + "\n",
+                    encoding="utf-8")
 
-            # The run's state authority, at claim time, so the very next command works.
-            if _ensure_run_state(args.skill_root, run_dir, order_id) is None:
-                return EXIT["error"]
+                # The run's state authority, at claim time, so the very next command works.
+                if _ensure_run_state(args.skill_root, run_dir, order_id) is None:
+                    return EXIT["error"]
 
-            code, factory = _replay(args.skill_root, run_dir, replies)
-            if code == EXIT["halted"]:
-                # The order waits on the client: needs_you, the halt receipt and
-                # the claim released - no wake line and no run for it, and the
-                # box is free for the next order.
-                return _halt_order(led, base, key, order_id,
-                                   _read_halted(run_dir)
-                                   or {"reason_code": "REPLAY_HALTED"})
-            if code != EXIT["ok"]:
-                return code
+                code, factory = _replay(args.skill_root, run_dir, replies)
+                if code == EXIT["halted"]:
+                    # The order waits on the client: needs_you, the halt receipt and
+                    # the claim released - no wake line and no run for it, and the
+                    # box is free for the next order.
+                    return _halt_order(led, base, key, order_id,
+                                       _read_halted(run_dir)
+                                       or {"reason_code": "REPLAY_HALTED"})
+                if code != EXIT["ok"]:
+                    return code
             _board_epic(args.skill_root, order_id, title)
             out_line = {"order_id": order_id, "run_dir": str(run_dir),
-                        "next": "%s %s next --run-dir %s"
-                                % (sys.executable, factory, run_dir),
+                        "next": "%s %s %s --run-dir %s"
+                                % (sys.executable, factory, "resume" if engine else "next", run_dir),
                         "db": db, "fence": fence,
                         "claim_token": st.get("claim_token")}
             if upload_warnings:
