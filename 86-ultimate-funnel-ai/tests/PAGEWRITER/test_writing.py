@@ -69,6 +69,11 @@ class Writing(unittest.TestCase):
         self.assertEqual(writing.missing({**said, "design_style": "A", "page_pictures": "\n".join(lines[:10])}, None, "long-form"), [],
                          "what a sign-up page needs more is asked once the page's kind is known")
 
+    def test_the_app_tells_the_agent_the_picture_question_before_anything_is_known(self):
+        name, asked = writing.picture_question("long-form")  # engine/host/compose.py of the app calls it so
+        self.assertEqual(name, "page_pictures")
+        self.assertIn("13 different ones at least and 15 at most", asked)
+
     def test_a_part_of_the_pictures_joins_the_ones_sent_before_and_a_whole_list_takes_their_place(self):
         def lines(*numbers, words="Bread"):
             return "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png {words} {n}" for n in numbers)

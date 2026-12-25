@@ -57,7 +57,7 @@ def picture_places(known, form):
     return min(counts), max(counts)
 
 
-def picture_question(known, form):
+def picture_question(form, known={}):
     fewest, most = picture_places(known, form)
     return ("page_pictures", f"Send the addresses of your own pictures from your Convert & Flow media library, {fewest} different ones at least"
                              + (f" and {most} at most" if most > fewest else "") +
@@ -106,7 +106,7 @@ def _too_few(known, form):
 
 def missing(known, page_kind, form):
     """The questions the owner still has to answer. With no kind chosen yet (`page_kind` None) a sales page's own are named as such."""
-    wanted = QUESTIONS + (SALES_QUESTIONS if page_kind == "sales" else ()) + (picture_question(known, page_kind and form),)
+    wanted = QUESTIONS + (SALES_QUESTIONS if page_kind == "sales" else ()) + (picture_question(page_kind and form, known),)
     few = _too_few(known, page_kind and form)
     left = [{"name": name, "question": few.get(name, "") + text} for name, text in wanted if name not in known or name in few]
     if not left:
