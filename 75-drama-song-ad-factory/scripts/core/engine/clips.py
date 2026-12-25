@@ -12,7 +12,9 @@ reference_planner.py put on the prompt. A song and a TV drama go the same way; a
 spoken. A song whose words have no times gets the lines of its delivery map spread over it.
 
 What this part puts on the items, and nothing else:
-    prompt-clip-NN          brief, min_chars, max_chars. HOLD is in its waits_for until they are there.
+    prompt-clip-NN          brief, min_chars, max_chars. HOLD is in its waits_for until they are there,
+                            and again once it is done: a clip the client wants changed gets a copy of
+                            it (decisions.py, after this part's turn), which has to wait for its own.
     check-prompt-clip-NN    HOLD in its waits_for until plain code has read the landed prompt. One that
                             lost a line, or says "sings" where the line is spoken, goes back to the
                             writer with the reason, SEND_BACK times at most. After that the prompt is
@@ -281,8 +283,13 @@ def work(run):
     bible = None
     for prompt in [i for i in list(run.items.values()) if i["id"].startswith(CLIP)]:
         look = next((i for i in list(run.items.values()) if i.get("checks") == prompt["id"]), None)
-        if prompt["status"] == "todo" and not prompt.get("brief"):
+        if prompt["status"] == "todo" and (HOLD in prompt["waits_for"] or not prompt.get("brief")):
             bible = bible or story._item_text(run.items.get(story.BIBLE) or {})
+            if prompt.get("legend") is None:               # the engine died before it was put here too
+                known = next((i["legend"] for i in list(run.items.values()) if i["kind"] == "clip"
+                              and prompt["id"] in i["waits_for"] and i.get("legend") is not None), None)
+                if known is not None:
+                    run.note(prompt["id"], legend=known)
             if HOLD not in prompt["waits_for"]:            # the writers' turn comes after this one
                 run.note(prompt["id"], waits_for=prompt["waits_for"] + [HOLD])
             elif bible and prompt.get("legend") is not None:       # the pictures of the piece are known
@@ -293,4 +300,7 @@ def work(run):
                          max_chars=given["most"], waits_for=_without(prompt))
         elif prompt["status"] == "landed" and look and HOLD in look["waits_for"]:
             _look_at(run, prompt, look)
+        elif prompt["status"] == "done" and HOLD not in prompt["waits_for"]:
+            # for the copy; not before it is done, or a prompt that went back could not start again
+            run.note(prompt["id"], waits_for=prompt["waits_for"] + [HOLD])
     return False
