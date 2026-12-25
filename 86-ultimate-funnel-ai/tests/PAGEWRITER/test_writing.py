@@ -473,7 +473,7 @@ class Writing(unittest.TestCase):
         from unittest import mock
 
         with tempfile.TemporaryDirectory() as folder:
-            desk.write(Path(folder) / "writing/facts.json", {"run_id": "run-1", "answers": {"offer_name": "The Class", "business_name": "Walk Bakery"}})
+            desk.write(Path(folder) / "writing/facts.json", {"run_id": "run-1", "answers": {"offer_name": "The Class", "business_name": "Walk Bakery", "proof": "None yet."}})
             at_work = desk.Desk(SKILL_71, folder)
             import assemble
             intake = {"copy_version": "long-form", "page_kind": "opt_in", "traffic_temperature": "warm"}
@@ -486,14 +486,27 @@ class Writing(unittest.TestCase):
             guide = (Path(folder) / "writing/copy.md").read_text(encoding="utf-8")
         self.assertIn("an item's title and its text are two paragraphs", guide)
         self.assertIn("What the owner did not give is left out, and no line says so", guide)
+        self.assertIn("## Finished words", guide)
+        self.assertIn(f"## Read\n\n- {desk.SMALL_TEXTS}\n", guide, "the reviewer reads the short texts right after the copy")
+        self.assertIn("Every section with items also gets a headline", guide)
         self.assertIn("## What the finished page is graded on", guide)
         self.assertIn("no two of these lines are the same", guide)
-        self.assertIn("the button opens a short form", guide)
+        self.assertIn("in a visitor's own words what is asked of them there", guide)
+        self.assertNotIn("the button opens a short form", guide, "that order puts 'Opens a short form.' under the button")
+        self.assertIn("No proof was given, so the page shows none.", guide)
+        self.assertNotIn("None yet", guide)
         self.assertNotIn("checkout page", guide)
         for sales in (False, True):  # the owner is never asked what follows the form or the checkout, so the writer is not either
             for asked in ("what comes after it.", "what happens after", "what happens there"):
                 self.assertNotIn(asked, at_work.graded(sales))
         self.assertIn("No picture stands on the page twice", guide)
+
+    def test_an_owner_who_says_there_is_no_proof_gave_none(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for said, kept in (("none yet", False), ("None", False), ("No.", False), ("N/A", False), ("No other class helped me this much. Ann, Walk Bakery", True)):
+                with self.subTest(said=said):
+                    desk.write(Path(folder) / "writing/facts.json", {"answers": {"proof": said}})
+                    self.assertEqual("proof" in desk.Desk(SKILL_71, folder).facts["answers"], kept)
 
     def test_the_writer_is_told_every_line_of_the_look_that_words_decide(self):
         """A new line of the standard has to be given to the writer, or named here as the layout's own."""
@@ -501,9 +514,39 @@ class Writing(unittest.TestCase):
         layouts_own = {"first_impression", "type", "spacing_alignment", "colour_contrast", "depth_layering", "variety_one_family"}
         self.assertEqual(lines - layouts_own, set(desk.LOOK_ASKS))
         told = desk.Desk.graded(None, True)
-        for words in ("five seconds", "Button words", "under each button", "opens the checkout page", "section 7", "makes the next one wanted",
+        for words in ("five seconds", "Button words", "under each button", "pays on the checkout page", "section 7", "makes the next one wanted",
                       "no other company's page", "no word stands alone", "One step runs the whole page", "leave the price out of that one", "in the files once, under its button"):
             self.assertIn(words, told)
+
+    def test_the_writer_and_the_reviewer_are_told_that_the_page_is_not_copy_and_words_are_finished(self):
+        """'No form; opens the checkout page.' stood under two buttons because the writer was told 'this page has no form' for that very line."""
+        self.assertNotIn("has no form, so the lines", desk.Desk.graded(None, True))
+        self.assertNotIn("where the button leads", desk.Desk.graded(None, True))
+        for sales, wrong in ((True, "'No form; opens the checkout page.'"), (False, "'Opens a short form.'")):
+            rule = desk.Desk.finished(sales)
+            for words in (wrong, "is an order to you and never copy", "'Missed it; recording yours.'", "No word is left out to save room", desk.SMALL_TEXTS,
+                          "criterion named finished_words", "makes it 5 at most and the verdict fail", "only short"):
+                self.assertIn(words, rule)
+        self.assertNotIn("checkout", desk.Desk.finished(False))
+
+    def test_the_reviewer_gets_the_short_texts_in_a_list_of_their_own(self):
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            desk.write(run / "writing/facts.json", {})
+            desk.write(run / "copy/copy-manifest.json", {"copy": {"1": {"eyebrow": "A live class", "headline": "Own your week.", "support": ["A long text. " * 6]},
+                                                                  "11": {"steps": [{"number": "1.", "text": "Choose your place."}]}},
+                                                         "parts": {"footer": {"name": "Walk Bakery"}}})
+            at_work = desk.Desk(SKILL_71, folder)
+            import assemble
+            plan = {"buttons": [{"section": "1", "label": "Claim my week", "reassurance": "The workbook is yours to keep."}]}
+            with mock.patch.object(assemble.cp, "build_plan", return_value=plan):
+                at_work.small_texts()
+            said = (run / desk.SMALL_TEXTS).read_text(encoding="utf-8")
+        self.assertEqual(said.splitlines()[2:], [
+            "- section 1, button: Claim my week", "- section 1, line under the button: The workbook is yours to keep.", "- section 1, eyebrow: A live class",
+            "- section 1, headline: Own your week.", "- section 11, steps, text: Choose your place.", "- end of the page, footer, name: Walk Bakery"])
 
     def test_the_last_two_words_of_a_text_stay_on_one_line(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -559,6 +602,11 @@ class Writing(unittest.TestCase):
             for size, stopped in ((134, 0), (135, 1)):
                 self.assertEqual(len(refused("IMG-001", "IMG-002", "Two hours.", "A workbook.", letter="a" * size)), stopped, "a phone shows it in large letters")
             self.assertRegex(refused("IMG-001", "IMG-001", "Two hours.", "A workbook.")[0], "IMG-001 in more than one place.*Not used yet: IMG-002")
+            rows[1].update(block="who-editorial-rows", copy={"headline": {"kind": "text"}, "intro": {"kind": "paragraphs"}, "message": {"kind": "items"}})
+            desk.write(run / "copy/internal-manuscript.md", "[CTA MICROCOPY: No form; opens the checkout page.]\n\n[CTA MICROCOPY: Missed it; recording yours.]\n")
+            told = refused("IMG-001", "IMG-002", "Two hours.", "A workbook.")
+            self.assertRegex(told[0], "section 2 shows a list and nothing above it says what it is")
+            self.assertRegex(told[1], "'No form; opens the checkout page.' says how the page is built.*'Missed it; recording yours.' is two scraps")
 
     def test_a_picture_with_a_middle_as_light_as_the_page_is_kept_out_of_a_round_place(self):
         """A person before a white sun: the page check calls that round picture empty, and a whole good page was lost over it."""
@@ -693,7 +741,7 @@ class Writing(unittest.TestCase):
             at_work = desk.Desk(SKILL_71, folder)
             self.assertIn("the form asks only for first name, last name, email address and phone number", at_work.graded(False))
             at_work.facts["answers"]["form_fields"] = "name and email"
-            self.assertIn("say what it asks for: first name, last name and email address, and no line of the page names another", at_work.graded(False))
+            self.assertIn("the visitor only leaves first name, last name and email address next, so", at_work.graded(False))
         for line, asks in (("A short form asks for name, email, phone.", True), ("Enter your name, email address and phone number.", True),
                            ("Your name and the phone settings card.", False), ("Open the email on your phone.", False)):
             self.assertEqual(bool(desk.ASKS_PHONE.search(line)), asks, line)

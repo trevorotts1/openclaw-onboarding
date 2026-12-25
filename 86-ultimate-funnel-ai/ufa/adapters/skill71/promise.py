@@ -15,6 +15,7 @@ from html import unescape
 from urllib.parse import parse_qs, urlparse
 
 from .asking import visible_text
+from .writing import NO_PROOF
 
 PLAIN_QUOTES = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
 TAG_RE = re.compile(r"<[^>]+>")
@@ -25,8 +26,6 @@ QUESTION_RE = re.compile(
     r"<section\b[^>]*\bdata-block\s*=\s*[\"']question-block[\"'][^>]*>(.*?)</section>", re.I | re.S)
 ANCHOR_RE = re.compile(r"<a\b([^>]*)>(.*?)</a\s*>", re.I | re.S)
 HREF_RE = re.compile(r"\bhref\s*=\s*[\"']([^\"']*)[\"']", re.I)
-# How an owner says there is none, as `words` spells it: the question's own "none yet" and the intake's NONE_WORDS.
-NO_PROOF = ("none yet", "none", "no", "n a", "not applicable", "nothing")
 PROOF_STRIP_RE = re.compile(r"\bdata-block\s*=\s*[\"']proof-strip[\"']", re.I)
 
 

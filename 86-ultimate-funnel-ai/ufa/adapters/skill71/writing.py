@@ -47,6 +47,8 @@ OPTIONAL_QUESTIONS = (
 FORM_FIELDS = {"first_name": "first name", "last_name": "last name", "email": "email address", "phone": "phone number"}
 FIELD_WORDS = ((r"first(?: names?)?", ("first_name",)), (r"(?:last|family)(?: names?)?|surnames?", ("last_name",)), (r"(?:full )?names?", ("first_name", "last_name")),
                (r"e-?mails?(?: address(?:es)?)?", ("email",)), (r"(?:(?:tele|cell |mobile )?phone|mobile|cell)(?: numbers?)?", ("phone",)))
+# How an owner says there is no proof, in small letters without marks: the question's own "none yet" and the intake's NONE_WORDS.
+NO_PROOF = ("none yet", "none", "no", "n a", "not applicable", "nothing")
 # the same fact under the name the workforce interview gives it (campaign/intake/intake.py INTERVIEW_FACTS); a client who gave the
 # colors of the brand is not asked for the logo's, and the logo's colors are the page's when no other brand colors were given
 OTHER_NAMES = {"audience": ("audience_profile",), "brand_colors": ("brand_colour", "logo_colors"), "logo_colors": ("brand_colors", "brand_colour"),
