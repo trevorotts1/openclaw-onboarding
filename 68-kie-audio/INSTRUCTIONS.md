@@ -112,8 +112,8 @@ V4_5ALL 80, V5/V5_5/V6-family 100. Prompt: V4 3,000, others 5,000.
 Current: createTask + `ai-music-api/sounds` (required input `prompt`,
 `model`). Legacy `POST /api/v1/generate/sounds`. Models V5/V5_5/V6/V6_MINI/V6_WILD;
 `prompt` max 500.
-Optional: `soundLoop` (bool), `soundTempo` (1-300 BPM), `soundKey` (default
-"Any"; minor Cm..Bm, major C..B), `grabLyrics` (bool), `callBackUrl`.
+Optional (createTask input, snake_case): `sound_loop` (bool), `sound_tempo` (1-300 BPM), `sound_key` (default
+"Any"; minor Cm..Bm, major C..B), `grab_lyrics` (bool), `callBackUrl`.
 
 ## Music/Suno — other operations
 
