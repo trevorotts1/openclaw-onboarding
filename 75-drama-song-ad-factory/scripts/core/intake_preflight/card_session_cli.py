@@ -13,6 +13,7 @@ locked in, the answers of the file go to the engine (``factory.engine_order``),
 and only there: the flow of today cannot read them. Apart from that the adapter
 changes transport and persistence only.
 """
+import contextlib
 import importlib
 import json
 import os
@@ -116,28 +117,25 @@ def _intro(a, purpose_flow, session, from_file=False):
 
 
 def _to_the_engine(a, path, locked_in):
-    """What the run needs of a chat: where the client is (a question of the engine goes to that
-    chat), and at the end the locked-in answers. ``questionnaire`` saved the order beside the chat.
+    """What the run needs of a chat: where the client is (a question of the engine goes to that chat),
+    and at the end the locked-in answers. ``questionnaire`` saved the order beside the chat.
 
-    A start that does not work costs the client nothing: the run is on the engine's list, and the
-    next ``factory.py resume`` starts it or says what is wrong."""
+    Nothing that goes wrong here costs the client a message: a run whose start did not work is on the
+    engine's list, and the next ``factory.py resume`` starts it or says what is wrong."""
     run = path.parent.parent if path.parent.name == "control" else path.parent
-    if getattr(a, "target", ""):
-        from choice_card.intake_card import delivery_outbox
-        try:
-            delivery_outbox.save_origin(str(run), {"channel": "telegram", "conversation_id": a.target})
-        except delivery_outbox.OriginConflict:
-            pass                             # the run knows its chat already
-    if not locked_in:
-        return
-    order = run / "control" / "order.json"
-    if not order.exists():                   # a chat with no run folder keeps its files in one place
-        order.parent.mkdir(exist_ok=True)
-        os.link(path.with_name("order.json"), order)
     try:
-        from intake_preflight import factory
-        factory.start_engine_run(run)
-    except Exception as why:                 # noqa: BLE001 - the client is told "Locked in" all the same
+        if getattr(a, "target", ""):
+            from choice_card.intake_card import delivery_outbox
+            with contextlib.suppress(delivery_outbox.OriginConflict):       # it knows its chat already
+                delivery_outbox.save_origin(str(run), {"channel": "telegram", "conversation_id": a.target})
+        if locked_in:
+            order = run / "control" / "order.json"
+            if not order.exists():           # a chat without a run folder keeps its files in one place
+                order.parent.mkdir(exist_ok=True)
+                os.replace(path.with_name("order.json"), order)
+            from intake_preflight import factory
+            factory.start_engine_run(run)
+    except Exception as why:                 # noqa: BLE001 - see above
         print("engine: %s: %r" % (run, why), file=sys.stderr)
 
 
