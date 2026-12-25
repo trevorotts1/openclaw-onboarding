@@ -85,16 +85,43 @@ def _asked(order, *names):
     return ""
 
 
+def _places(value):
+    """Every place in a where answer: one, or several ticked at once."""
+    if isinstance(value, str):
+        return [one.strip() for one in re.split(r"[,;+]|\s+and\s+", value) if one.strip()]
+    if isinstance(value, dict):
+        return _places(value.get("text") or value.get("label") or value.get("value") or "")
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [one for item in value for one in _places(item)]
+    return []
+
+
+def _where(order):
+    """The client's where-will-it-run answer from the order, or None (an order made before
+    the question, or with no answer, keeps today's margins)."""
+    if not isinstance(order, dict):
+        return None
+    answers = order.get("answers") if isinstance(order.get("answers"), dict) else {}
+    for told in (answers, order):
+        if told and "where" in told and _places(told.get("where")):
+            return _places(told.get("where"))
+    return None
+
+
 def screen(order, doc, length_s, width, height):
     """Every text of the video: [{"role", "start", "end", "lines": [{"text", "size"}]}]. `doc` is
     what words.json holds."""
+    look = _look(width, height, _where(order))
+    usable = width - look["left_margin_px"] - look["right_margin_px"] \
+        if "left_margin_px" in look else 0.9 * width
+
     def lines(share, *texts):
-        """Smaller when it is long, and its longest word always fits."""
+        """Smaller when it is long, and its longest word always fits inside the margins."""
         return [{"text": t, "size": int(min(
             share * min(width, height) * min(1, (24 / len(t)) ** 0.5),
-            0.9 * width / (0.65 * max(map(len, t.split())))))} for t in texts if t]
+            usable / (0.65 * max(map(len, t.split())))))} for t in texts if t]
 
-    size, found = _look(width, height)["font_size_px"], captions(doc.get("words") or [], length_s)
+    size, found = look["font_size_px"], captions(doc.get("words") or [], length_s)
     made = order.get("song") if isinstance(order.get("song"), dict) else {}
     title = _asked(order, "title") or _asked(made, "title") or _asked(doc, "title")
     # "The Reset Course, it helps moms": the name is what comes before the first mark
@@ -120,10 +147,11 @@ def screen(order, doc, length_s, width, height):
     return texts
 
 
-def _look(width, height):
-    """The look of the captions the owner chose: black on a white box, clear of an app's buttons."""
+def _look(width, height, where=None):
+    """The look of the captions the owner chose: black on a white box, clear of an app's buttons.
+    `where` is the order's where-will-it-run answer; without it, today's margins."""
     from final_assembler import captions_burn
-    return captions_burn.caption_style(width, height)
+    return captions_burn.caption_style(width, height, where=where)
 
 
 # ── the pages the two renderers draw ────────────────────────────────────────
@@ -131,12 +159,12 @@ def _look(width, height):
 CSS = """body{margin:0}
 #root{position:absolute;inset:0;font:700 40px/1.25 Inter,Arial,sans-serif;color:#fff;text-align:center}
 .half{position:absolute;left:0;width:%(width)dpx;height:%(height)dpx;overflow:hidden}
-.clip{position:absolute;left:%(side)dpx;right:%(side)dpx;white-space:pre-line}
+.clip{position:absolute;left:%(left)dpx;right:%(right)dpx;white-space:pre-line}
 .clip p{margin:0 0 .3em}
 .title{top:%(top)dpx;text-shadow:0 .04em .3em rgba(0,0,0,.8)}
 .name{bottom:%(above)dpx;text-align:left}
 .name p{display:inline-block;padding:.2em .5em;background:rgba(0,0,0,.6);border-left:.15em solid #fff}
-.card{inset:0;padding:0 %(side)dpx;background:rgba(0,0,0,.6);display:flex;flex-direction:column;
+.card{inset:0;padding:0 %(pad)s;background:rgba(0,0,0,.6);display:flex;flex-direction:column;
 justify-content:center}
 .words{bottom:%(bottom)dpx}
 .words p{display:inline-block;margin:0;padding:.1em .4em;background:#fff;color:#000;border-radius:.25em}
@@ -168,10 +196,14 @@ registerRoot(() => el(Composition, {id: "layer", component: Layer, fps: job.fps,
 """
 
 
-def page(engine, texts, frames, width, height):
+def page(engine, texts, frames, width, height, where=None):
     """(the file's name, what is in it): the layer, as this renderer reads it."""
-    look = _look(width, height)
-    css = CSS % {"width": width, "height": height, "side": width * 0.05, "top": height * 0.16,
+    look = _look(width, height, where)
+    left = look.get("left_margin_px", width * 0.05)
+    right = look.get("right_margin_px", width * 0.05)
+    pad = "%dpx" % right if left == right else "%dpx 0 %dpx" % (right, left)
+    css = CSS % {"width": width, "height": height, "left": left, "right": right, "pad": pad,
+                 "top": max(height * 0.16, look.get("top_margin_px", 0)),
                  "bottom": look["bottom_margin_px"],
                  "above": look["bottom_margin_px"] + 3 * look["font_size_px"]}
     halves = [[{"role": t["role"], "start": round(t["start"], 3), "end": round(t["end"], 3),
@@ -190,10 +222,10 @@ def page(engine, texts, frames, width, height):
             for k, t in enumerate(half))) for n, half in enumerate(halves)))
 
 
-def _rendered(engine, texts, frames, width, height, folder, run_id, started):
+def _rendered(engine, texts, frames, width, height, folder, run_id, started, where=None):
     """The layer this renderer draws, as a see-through video."""
     layer, receipt, pages = folder / "layer.webm", folder / "layer.json", folder / "page"
-    name, text = page(engine, texts, frames, width, height)
+    name, text = page(engine, texts, frames, width, height, where=where)
     if layer.is_file() and timings._json(receipt) == text:
         return layer
     new = layer.with_name("." + layer.name)
@@ -257,7 +289,7 @@ Format: Layer, Start, End, Style, Text
 """
 
 
-def ass(texts, width, height):
+def ass(texts, width, height, where=None):
     """The texts in the words of FFmpeg's own text filter."""
     def at(second):
         return "%d:%02d:%05.2f" % (second // 3600, second // 60 % 60, second % 60)
@@ -267,7 +299,10 @@ def ass(texts, width, height):
         return text.replace("\\", "\\" + chr(0x2060)).replace("{", "\\{").replace(
             "}", "\\}").replace("\n", "\\N")
 
-    look, side, rows = _look(width, height), width * 0.05, []
+    look = _look(width, height, where)
+    left = look.get("left_margin_px", width * 0.05)
+    right = look.get("right_margin_px", width * 0.05)
+    rows = []
     for t in texts:
         when = "%s,%s,%s" % (at(t["start"]), at(t["end"]), t["role"])
         if t["role"] == CARD:                      # the video goes darker behind it
@@ -275,8 +310,8 @@ def ass(texts, width, height):
                         "0 %d" % (when, width, width, height, height))
         rows.append("Dialogue: 1,%s,%s" % (when, "\\N".join(
             "{\\fs%d}%s" % (line["size"], plain(line["text"])) for line in t["lines"])))
-    return ASS % (width, height, look["font_size_px"], look["font_size_px"] // 6, side, side,
-                  look["bottom_margin_px"], side, side, "\n".join(rows))
+    return ASS % (width, height, look["font_size_px"], look["font_size_px"] // 6, left, right,
+                  look["bottom_margin_px"], left, right, "\n".join(rows))
 
 
 #: Many a Mac's FFmpeg has no text filter, and every Mac can draw words by itself.
@@ -292,7 +327,7 @@ SamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
       null, job.width, 2 * job.height, 8, 4, true, false, $.NSDeviceRGBColorSpace, 0, 0);
     $.NSGraphicsContext.setCurrentContext($.NSGraphicsContext.graphicsContextWithBitmapImageRep(sheet));
     for (const t of picture.texts) {
-      const words = t.role === "words", room = $.NSMakeSize(job.width * 0.9, job.height);
+      const words = t.role === "words", room = $.NSMakeSize(job.usable || job.width * 0.9, job.height);
       const lines = t.lines.map((line) => {
         const text = $(line.text), look = $({NSFont: $.NSFont.boldSystemFontOfSize(line.size),
           NSColor: words ? $.NSColor.blackColor : $.NSColor.whiteColor, NSParagraphStyle: middle});
@@ -307,7 +342,8 @@ SamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
       }
       for (const {text, look, size, box} of lines) {
         y -= box.height;
-        const place = $.NSMakeRect((job.width - box.width) / 2, y, box.width, box.height);
+        const place = $.NSMakeRect((job.left || job.width * 0.05) +
+          ((job.usable || job.width * 0.9) - box.width) / 2, y, box.width, box.height);
         if (words) {
           $.NSColor.whiteColor.setFill;
           $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(
@@ -327,7 +363,7 @@ PICTURES_A_GO = 5              # it holds them all in memory until it ends
 CENTRED = 1 if platform.machine() == "arm64" else 2
 
 
-def _drawn(texts, frames, width, height, folder, started):
+def _drawn(texts, frames, width, height, folder, started, where=None):
     """The same kind of layer, of pictures the Mac draws: one for every change on the screen."""
     folder = folder / "pictures"
     folder.mkdir(parents=True, exist_ok=True)
@@ -335,17 +371,24 @@ def _drawn(texts, frames, width, height, folder, started):
            {"role": t["role"], "lines": t["lines"]}) for t in texts]
     edges = sorted({0, frames} | {min(edge, frames) for t in on for edge in t[:2]})
     pictures, shown = {}, []
+    look = _look(width, height, where)
+    margins = [look["left_margin_px"], look["right_margin_px"], look["bottom_margin_px"]] \
+        if "left_margin_px" in look else []
     for first, after in zip(edges, edges[1:]):
         now = [t for start, end, t in on if start <= first < end]
-        name = hashlib.sha256(json.dumps([width, height, now]).encode()).hexdigest() + ".png"
+        name = hashlib.sha256(json.dumps([width, height, now, *margins]).encode()).hexdigest() + ".png"
         pictures[name] = {"file": str(folder / ("." + name)), "texts": now}
         shown.append("file %s\nduration %.6f\n" % (name, (after - first) / FPS))
     todo = [name for name in pictures if not (folder / name).is_file()]
     for some in (todo[n:n + PICTURES_A_GO] for n in range(0, len(todo), PICTURES_A_GO)):
         job = folder / "job.json"
+        look = _look(width, height, where)
+        extra = {"left": look["left_margin_px"],
+                 "usable": width - look["left_margin_px"] - look["right_margin_px"]} \
+            if "left_margin_px" in look else {}
         song._write_json(job, {
-            "width": width, "height": height, "bottom": _look(width, height)["bottom_margin_px"],
-            "centred": CENTRED, "pictures": [pictures[name] for name in some]})
+            "width": width, "height": height, "bottom": look["bottom_margin_px"],
+            "centred": CENTRED, "pictures": [pictures[name] for name in some], **extra})
         ran = subprocess.run(["osascript", "-l", "JavaScript", "-e", MAC, str(job)], text=True,
                              capture_output=True, timeout=eyes.TOOL_TIMEOUT_S)
         if ran.returncode:
@@ -380,6 +423,7 @@ def make(video, order, doc, folder, engine, run_id="run", started=lambda pid: No
     three, or None: then nothing is drawn. `started` is told the process id of each program."""
     shape, (frames, _) = eyes._probe(video), _frames(video)
     width, height = shape["width"], shape["height"]
+    where = _where(order)
     texts, says = screen(order, doc or {}, frames / FPS, width, height), None
     facts = {"file": str(video), "captioned": None, "engine": None, "says": None,
              "captions": sum(t["role"] == WORDS for t in texts)}
@@ -394,11 +438,11 @@ def make(video, order, doc, folder, engine, run_id="run", started=lambda pid: No
             engine = None
         elif not has_filter("ass", eyes.FFMPEG[0]):
             if shutil.which("osascript"):
-                layer = _drawn(texts, frames, width, height, folder, started)
+                layer = _drawn(texts, frames, width, height, folder, started, where=where)
             else:
                 engine = None
     elif engine:
-        layer = _rendered(engine, texts, frames, width, height, folder, run_id, started)
+        layer = _rendered(engine, texts, frames, width, height, folder, run_id, started, where=where)
         decode = ["-c:v", "libvpx-vp9"]            # FFmpeg's own decoder does not see through it
     if engine is None:
         return dict(facts, says=decisions.client_line("polish-bare"))
@@ -413,7 +457,7 @@ def make(video, order, doc, folder, engine, run_id="run", started=lambda pid: No
                 "[1:v]" + top + "[v]" if name == "file" else
                 "[1:v]split[a][b];[b]crop=iw:ih/2:0:ih/2[low];[a]" + top + "[x];[x][low]overlay[v]")
         else:
-            source = _put(target.with_suffix(".ass"), ass(mine, width, height))
+            source = _put(target.with_suffix(".ass"), ass(mine, width, height, where=where))
             inputs, how = [], "[0:v]ass=filename=%s[v]" % _in_filter(source)
         join._made(target, frames, [video, source], [
             "-i", str(video), *inputs, "-filter_complex", how, "-map", "[v]", "-map", "0:a:0",
