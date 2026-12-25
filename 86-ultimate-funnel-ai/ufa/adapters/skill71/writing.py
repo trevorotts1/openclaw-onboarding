@@ -60,6 +60,19 @@ NO_PROOF = ("none yet", "none", "no", "n a", "not applicable", "nothing")
 # colors of the brand is not asked for the logo's, and the logo's colors are the page's when no other brand colors were given
 OTHER_NAMES = {"audience": ("audience_profile",), "brand_colors": ("brand_colour", "logo_colors"), "logo_colors": ("brand_colors", "brand_colour"),
                "voice": ("tone_of_writing",)}
+OPTIONAL_ANSWERS = frozenset(name for name, _ in OPTIONAL_QUESTIONS)
+# needed answers of the page and the offer; terms and start_date are not here: their own questions say "say none"
+REQUIRED_ANSWERS = frozenset(name for name, _ in QUESTIONS + SALES_QUESTIONS) | {"page_pictures", "offer_name", "primary_action", "quality_outcome"}
+
+
+def clears(name, value):
+    """True when the owner's word takes an optional answer out: "none", for an optional question only."""
+    return name in OPTIONAL_ANSWERS and isinstance(value, str) and value.strip(" .!").casefold() == "none"
+
+
+def refuses_clear(name, value):
+    """True when the owner said "none" to a required question: it stays required and is not taken out."""
+    return name in REQUIRED_ANSWERS and isinstance(value, str) and value.strip(" .!").casefold() == "none"
 
 
 def _look_of(known):

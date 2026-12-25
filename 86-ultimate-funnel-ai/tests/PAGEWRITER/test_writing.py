@@ -966,6 +966,25 @@ class Writing(unittest.TestCase):
                            ("Your name and the phone settings card.", False), ("Open the email on your phone.", False)):
             self.assertEqual(bool(desk.ASKS_PHONE.search(line)), asks, line)
 
+    def test_a_cleared_form_preference_uses_the_accounts_own_fields_and_needs_its_email(self):
+        from unittest import mock
+
+        def page(*shown):
+            return "".join(f'<div id="el_{one}"><div class="form-builder--item"><input name="{one}" data-q="{one}"></div></div>'
+                           for one in shown).encode()
+
+        with tempfile.TemporaryDirectory() as folder:
+            desk.write(Path(folder) / "writing/facts.json",
+                       {"page_kind": "opt_in", "form_id": "form-1", "answers": writing.answers(offer())})
+            with mock.patch.object(desk.urllib.request, "urlopen", side_effect=lambda *_, **__: io.BytesIO(page("first_name", "email"))):
+                desk.Desk(SKILL_71, folder).form_fields()
+            self.assertEqual({"fields": ["first_name", "email"],
+                              "consent": "By sending this form you agree that we may contact you by email."},
+                             desk.read(Path(folder) / "launch/popup-config.json"))
+            with mock.patch.object(desk.urllib.request, "urlopen", side_effect=lambda *_, **__: io.BytesIO(page("first_name"))), \
+                    self.assertRaisesRegex(desk.Stop, "it has to ask for an email address too"):
+                desk.Desk(SKILL_71, folder).form_fields()
+
     def test_the_accounts_form_is_read_under_our_own_name_and_an_empty_or_unread_one_is_called_that(self):
         """A real request to a front door like Convert & Flow's, which refuses the name of Python itself (403, error code 1010)."""
         from http.server import BaseHTTPRequestHandler, HTTPServer

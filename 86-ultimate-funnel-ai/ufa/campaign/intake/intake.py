@@ -283,6 +283,12 @@ class Intake:
         """The owner's answer to one question: confirmed, and wins over any other source."""
         return self._typed(client_id, run_id, name, value, rules.OWNER_SOURCE, command=command)
 
+    def clear(self, client_id, run_id, name, *, command=None):
+        """Take the owner's confirmed answer to one question out of the offer; the question is open again."""
+        _named(client_id)
+        facts = [f for f in self._facts(client_id, run_id) if not (f["name"] == name and f["state"] == "confirmed")]
+        return self._save(client_id, run_id, facts, command=command)
+
     def override(self, client_id, run_id, name, value, *, command=None):
         """A client override for one fact: confirmed, and wins over every source."""
         return self._typed(client_id, run_id, name, value, rules.OVERRIDE_SOURCE, command=command)
