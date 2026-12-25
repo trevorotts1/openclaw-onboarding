@@ -1,0 +1,33 @@
+name: sight-trial
+on:
+  push:
+    branches: [OPUS-SIGHT-REPAIR-RUN]
+permissions:
+  contents: read
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        which: [new, old-code-new-tests, old]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: python3 -m pip install -q pytest pyyaml pillow==11.3.0 jsonschema
+      - run: |
+          git checkout -q -f ${{ github.sha }}~1
+          if [ "${{ matrix.which }}" = old ]; then git checkout -q -f 4da0664df5ee20eb27145c866c5b88db4cfee47c; fi
+          if [ "${{ matrix.which }}" = old-code-new-tests ]; then git checkout 4da0664df5ee20eb27145c866c5b88db4cfee47c -- 71-blackceo-signature-page/scripts 86-ultimate-funnel-ai/ufa; fi
+          git status --short | head
+      - run: |
+          for d in 71-blackceo-signature-page/tests 86-ultimate-funnel-ai/tests/{F22,F23,F60,F62,F92,F114,PAGEWRITER}; do
+            echo "=== $d"; (cd "$d/$( [[ $d == 71* ]] && echo .. || echo ../..)" && timeout 1500 python3 -B -m pytest -q -p no:cacheprovider "$GITHUB_WORKSPACE/$d" 2>&1 | grep -E "^(FAILED|ERROR|SUBFAIL)|passed|failed|error" | cut -c1-300 | tail -40)
+          done
+      - if: matrix.which == 'new'
+        run: |
+          bash scripts/bump-version.sh --check; echo "version check: $?"
+          python3 -I 86-ultimate-funnel-ai/scripts/build_pack.py --out /tmp/pack --commit "$(git rev-parse HEAD)" && ls /tmp/pack
