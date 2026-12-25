@@ -1212,7 +1212,7 @@ QC_SESSION_ID="none"
 APPROVAL_VERIFIER="$SCRIPT_DIR/../shared-utils/signature_launch_contract/approval_record.py"
 # S44-46: the QC model is no longer a typed string. --qc-session names a Command Center-signed
 # session record ({approval_id, plan_hash, qc_model, session_id}); the verifier (kind qc_session,
-# scope qc_model:<model> + qc_session:<id>, bound to the PLAN MODE file's plan_hash) is the only
+# action qc_model:<model>, object qc_session:<id>, bound to the PLAN MODE file's plan_hash) is the only
 # thing that makes a model name true, and the signed name must differ from the plan's build_model.
 PLAN_GATE_RAW=$(python3 -I - "$PLAN_MODE_FILE" "$PUBLISH_INTENT" "$RE_ENTRY_DECISION" "$APPROVAL_VERIFIER" "$QC_SESSION_FILE" <<'PLANPY' 2>/dev/null || echo "FAIL|plan_gate_error|none|none|none|none"
 import importlib.util, json, os, re, sys
@@ -1248,7 +1248,9 @@ if not os.path.isfile(vpath):
 try:
     spec = importlib.util.spec_from_file_location("approval_record", vpath)
     mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
-    mod.verify(d["approval_id"], "launch_plan_build", d["plan_hash"], ["publish:" + publish, "reentry:" + reentry])
+    account = mod.box_account()
+    mod.verify(d["approval_id"], "launch_plan_build", d["plan_hash"], ["publish:" + publish, "reentry:" + reentry],
+               request={"location_id": account})
 except Exception as e:  # ApprovalRefused (has .code) or ApprovalUnavailable: both fail closed
     out("FAIL", "approval_not_verified %s %s" % (getattr(e, "code", type(e).__name__), str(e)[:120]), d["approval_id"], bm)
 if not spath or not os.path.isfile(spath):
@@ -1264,7 +1266,8 @@ if norm_hash(q["plan_hash"]) != norm_hash(d["plan_hash"]):
 if q["approval_id"].strip() == d["approval_id"].strip():
     out("FAIL", "qc_session_reuses_plan_approval: the QC session must be its own Command Center record, not the build approval", d["approval_id"], bm)
 try:
-    mod.verify(q["approval_id"].strip(), "qc_session", q["plan_hash"], ["qc_model:" + qm, "qc_session:" + sid], test_only=False)
+    mod.verify(q["approval_id"].strip(), "qc_session", q["plan_hash"], None, test_only=False,
+               request={"location_id": account, "action": "qc_model:" + qm, "object_key": "qc_session:" + sid})
 except Exception as e:  # unverifiable or self-written record: fail closed, the model name is NOT trusted
     out("FAIL", "qc_session_not_verified %s %s" % (getattr(e, "code", type(e).__name__), str(e)[:120]), d["approval_id"], bm)
 if qm.lower() == bm.lower():

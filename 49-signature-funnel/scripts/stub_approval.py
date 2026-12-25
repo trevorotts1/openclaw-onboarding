@@ -11,7 +11,7 @@ string the run wrote about itself (`--stub-approved-by "owner said yes"` certifi
 
 Both call the ONE shared verifier, shared-utils/signature_launch_contract/approval_record.verify with
 kind "stub_render" and test_only=False, bound to the sha256 of the run's copy_ledger.json bytes (the
-plan the placeholders are drawn from). A file, a dict or a free-text string is refused by that verifier;
+plan the placeholders are drawn from) and to this box's own Convert and Flow account. A file, a dict or a free-text string is refused by that verifier;
 a Command Center that cannot be reached is a refusal, never a pass (fail closed).
 """
 from __future__ import annotations
@@ -52,7 +52,8 @@ def verify_for_ledger(approval_id: Any, ledger_path: Any) -> Dict[str, Any]:
     plan_hash = ledger_plan_hash(ledger_path)
     ver = _verifier()
     try:
-        out = ver.verify(approval_id.strip(), KIND, plan_hash, [KIND], test_only=False)
+        out = ver.verify(approval_id.strip(), KIND, plan_hash, None, test_only=False,
+                         request={"location_id": ver.box_account()})
     except (ver.ApprovalRefused, ver.ApprovalUnavailable) as exc:
         raise StubApprovalRefused(
             f"{approval_id!r} is not a verified stub_render approval on record ({exc}); the owner can approve by replying in the same chat; "

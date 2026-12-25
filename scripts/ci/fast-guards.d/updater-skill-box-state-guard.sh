@@ -10,3 +10,7 @@ bash -n update-skills.sh
 set -e
 bash tests/unit/updater-preserves-skill-box-state.test.sh
 )
+( # step: A held Skill 75 still gets the missing KIE pace file, and nothing else
+set -e
+bash tests/unit/kie-pace-file-held-skill75.test.sh
+)

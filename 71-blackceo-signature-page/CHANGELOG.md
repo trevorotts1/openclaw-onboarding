@@ -1,4 +1,4 @@
-## [1.3.55] - 2026-12-25 - a headline and a step line are finished sentences, and the sign-up popup says what happens to the visitor's details
+## [1.3.58] - 2026-12-25 - a headline and a step line are finished sentences, and the sign-up popup says what happens to the visitor's details
 
 - `shared-utils/signature_launch/design/conversion/conversion_plan.py`: a headline (a section's, the closing one, or the popup's) or a step line that is two scraps joined by a semicolon, a colon or a dash is refused, as a line under a button already is (Trevor's page rule 4, approved 1:50 PM Eastern). Those two places only: body text is never checked. A good short headline passes.
 - `shared-utils/signature_launch/design/conversion/conversion_plan.py`: the form popup's heading and one line, from `copy/copy-manifest.json` `parts.popup`, go into the plan's form as `heading` and `intro`; each must be a whole sentence of the approved copy or is refused.
@@ -14,6 +14,13 @@
 - `scripts/swarm_runner.py`: the writer of a page's words (stage `copy`) has 30 minutes instead of 15. The first draft of a real sign-up page was cut off at 15 with its last file still to write, and the second try then took 11 more. Every other worker keeps its time. The runner tells each worker how many seconds it has (`SKILL71_WORKER_SECONDS`), so it asks for no repair that cannot end in time.
 - No mark, no other limit and no number of rounds changes.
 - This entry also brings the changelog in step with `VERSION`, which stood at 1.3.53.
+## [1.3.56] - 2026-12-25 - a paid picture remake's yes comes from Command Center
+
+- `scripts/visual_repair.py`: a paid-picture remake read a JSON record from the run folder (`private/approvals/`, `private/receipts/`, `private/approvals.json`) and trusted its own `status: approved`, so a file the run could write unlocked a remake for any account or tenant. It now verifies the id live with the shared `approval_record.py`: kind `paid_asset_budget`, the sha256 of `responsive-html/index.html`, and the run's own account (this box's account when the run names none) with the picture slot named in the request. Unknown, expired, taken back, another account, another page or another slot is refused; no local file counts. `references/design-system-2.md` and `references/artifact-contracts.md` state the flow.
+
+## [1.3.55] - 2026-12-25 - the client's yes to the design board is recognized
+
+- `design_board.py approve --approval-id` asked Command Center's record for the bare word `design_board` and for a typed company name, so every honest yes was refused and the page stopped at its board. It now compares the record's account with the run's own (this box's account when the run names none) and the company with the one this box's Command Center serves. A yes for another account, another board or another kind, one that ran out or was taken back, is still refused.
 
 ## [1.3.51] - 2026-12-25 - a picture beside the words keeps its own shape, and a line under a button says what the visitor gets
 
