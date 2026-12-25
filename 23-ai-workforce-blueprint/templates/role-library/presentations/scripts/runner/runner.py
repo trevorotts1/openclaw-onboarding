@@ -1144,6 +1144,58 @@ class Runner:
         except Exception:  # noqa: BLE001 -- an unreadable book must not lose the answer line
             return (False, None)
 
+    def _answer_label(self, question: Mapping[str, Any], line: Mapping[str, Any]) -> str:
+        try:
+            return Ladder.label_of(question, line.get("answer"))
+        except (ValueError, KeyError, TypeError):
+            return str(line.get("answer") or "").strip().lower()
+
+    def _best_bytes(self, name: str, question: Mapping[str, Any]) -> Optional[bytes]:
+        best = self._best.get(name) or question.get("best")
+        if not best:
+            return None
+        source = (self.run_dir / str(best)).resolve()
+        try:
+            if self.run_dir in source.parents and source.is_file() and source.stat().st_size > 0:
+                return source.read_bytes()
+        except OSError:
+            return None
+        return None
+
+    def _ask_person_only(self, name: str, question: Mapping[str, Any]) -> None:
+        """The timer (or a Use with nothing saved) asked for paid work nobody can use:
+        keep the piece asking, as a question only the person can answer. Written once;
+        the person's answer then works exactly as before."""
+        unit = self._units[name]
+        ladder = self._ladders[name]
+        offer_try = ladder.passes < MAX_TRY_AGAIN
+        choices: List[Dict[str, Any]] = []
+        if offer_try:
+            choices.append({"key": "A", "label": "Try again", "recommended": True})
+        tell: Dict[str, Any] = {"key": "B" if offer_try else "A", "label": "Tell me what to change"}
+        if not offer_try:
+            tell["recommended"] = True
+        choices.append(tell)
+        words = question.get("question") or "What should I do?"
+        if not words.endswith("?"):
+            words = words.rstrip(".") + "?"
+        decision: Dict[str, Any] = {
+            "id": question.get("id"), "unit": name, "run": self.run_id, "state": "open",
+            "opened_at": self._ledger_now(), "question": words, "choices": choices,
+            "recommended": "A", "auto_pick_after_seconds": None, "person_only": True,
+            "allow_typed_answer": True, "blocks": list(question.get("blocks") or [name]),
+            "answer": None, "answered_at": None, "answered_by": None, "answered_from": None,
+        }
+        self._append_decision(decision)
+        self._open_decisions[name] = decision
+        ladder.open_question = decision
+        self._answers.pop(name, None)
+        _already, offset = self._decision_line_state(decision, "decision_opened")
+        fields: Dict[str, Any] = {"id": decision["id"], "person_only": True, "question": words}
+        if offset is not None:
+            fields["open_offset"] = offset
+        self._send("decision_opened", unit, rung=ladder.rung, **fields)
+
     def _apply_unit_answer(self, name: str, question: Mapping[str, Any], line: Mapping[str, Any]) -> None:
         unit = self._units[name]
         self._open_decisions.pop(name, None)
@@ -1159,6 +1211,24 @@ class Runner:
                 fields["open_offset"] = offset
             self._send(event, unit, rung=self._ladders[name].rung, **fields)
         self._answers[name] = line
+        # Root rule: a timer pick never starts a try that costs money. With something
+        # saved to use it is used; with nothing saved the piece stays asking (above).
+        # Check pieces are the exception: their lanes read the answer and accept the
+        # saved work the piece checked, with no paid call, so Use restarts them as before.
+        if unit.kind in PAID_KINDS and unit.kind != "check":
+            label = self._answer_label(question, line)
+            is_use = label in ("use this one", "use this version")
+            if line.get("state") == "picked_for_you":
+                if is_use and self._best_bytes(name, question) is not None:
+                    self._ask_units.discard(name)
+                    self._ladders[name].open_question = None
+                    self._accept_best(name, question)
+                else:
+                    self._ask_person_only(name, question)
+                return
+            if is_use and self._best_bytes(name, question) is None:
+                self._ask_person_only(name, question)
+                return
         if name in self._ask_units:
             self._ask_units.discard(name)
             ladder = self._ladders[name]
@@ -1190,15 +1260,7 @@ class Runner:
 
     def _accept_best(self, name: str, question: Mapping[str, Any]) -> None:
         unit = self._units[name]
-        best = self._best.get(name) or question.get("best")
-        data = None
-        if best:
-            source = (self.run_dir / str(best)).resolve()
-            try:
-                if self.run_dir in source.parents and source.is_file() and source.stat().st_size > 0:
-                    data = source.read_bytes()
-            except OSError:
-                data = None
+        data = self._best_bytes(name, question)
         if data is not None:
             save_file(self.run_dir, unit.makes, data)
             self._send("done", unit, rung=5, file=unit.makes, credits=0.0, dollars=0.0)

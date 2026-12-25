@@ -26,13 +26,16 @@ import os
 import re
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
 try:
     from runner.unit_api import Failed, Unit, UnitFailed
+    from runner.ledger import read_lines
 except ImportError:  # loaded as a bare file with the scripts folder on the path
     from unit_api import Failed, Unit, UnitFailed
+    from ledger import read_lines
 
 _SCRIPTS = Path(__file__).resolve().parents[2]
 if str(_SCRIPTS) not in sys.path:
@@ -266,33 +269,76 @@ def write_design(given, role):
     return _run_design_job(given, entry)
 
 
+def _design_price(given) -> float:
+    """List credits for one page picture: the run's maker pin, else the pictures lane's reader."""
+    try:
+        pin = json.loads((Path(given.run_dir) / "plan" / "picture_model.json").read_text(encoding="utf-8"))
+        price = float(((pin.get("first") or {}).get("price") or {}).get("credits") or 0.0)
+        if price > 0:
+            return price
+    except Exception:  # noqa: BLE001 -- a missing pin falls through to the live reader
+        pass
+    try:
+        from runner.lanes.pictures import price_reader
+        return float(price_reader(given.run_dir, "slide")().get("credits") or 0.0)
+    except Exception:  # noqa: BLE001 -- no price read: the guard simply sees no list price
+        return 0.0
+
+
+def _design_cost(given, told, price) -> float:
+    """Credits since this unit's last done/failed line, as in pictures._cost."""
+    starts = 0
+    for line in read_lines(Path(given.run_dir) / "ledger.jsonl"):
+        if line.get("unit") == given.unit.name:
+            if line["event"] in ("done", "failed"):
+                starts = 0
+            elif line["event"] in ("submitted", "resent", "possible_double_pay"):
+                starts += 1
+    return sum(told) + max(0, starts - len(told)) * price
+
+
 def _run_design_job(given, entry):
     """Pay once: write the intent, submit, save the task id, look until the picture lands."""
-    api_key = _kie_key()
-    if not api_key:
-        _fail("I do not have a picture key yet, so I cannot make the page picture. I will try again.")
-    ids = list(given.task_ids)
-    if not ids:
-        if given.open_tag:
-            # The shared KIE API cannot find a task again by our tag: send it once more.
-            given.send("possible_double_pay", tag=given.open_tag)
-        ids.append(_start_job(given, "submitted", entry, api_key))
-    ready: Dict[str, str] = {}
-    while True:
-        for task_id in ids:
-            url = ready.get(task_id)
-            if url is None:
-                status = _look(task_id, api_key)
-                if not status or str(status.get("state", "")).lower() != "success":
-                    continue
-                url = status.get("result_url")
-                if not url:
-                    _fail("The page picture came back empty. I will try that picture again.")
-                ready[task_id] = url
-            return given.save(_fetch_picture(given, url, api_key))
-        if given.overdue():
-            ids.append(_start_job(given, "resent", entry, api_key))
-        _wait()
+    told: List[float] = []      # credits the service itself told us
+    price: List[Optional[float]] = [None]
+
+    def cost() -> float:
+        if price[0] is None:
+            price[0] = _design_price(given)
+        return _design_cost(given, told, price[0])
+
+    try:
+        api_key = _kie_key()
+        if not api_key:
+            _fail("I do not have a picture key yet, so I cannot make the page picture. I will try again.")
+        ids = list(given.task_ids)
+        if not ids:
+            if given.open_tag:
+                # The shared KIE API cannot find a task again by our tag: send it once more.
+                given.send("possible_double_pay", tag=given.open_tag)
+            ids.append(_start_job(given, "submitted", entry, api_key))
+        ready: Dict[str, str] = {}
+        while True:
+            for task_id in ids:
+                url = ready.get(task_id)
+                if url is None:
+                    status = _look(task_id, api_key)
+                    if not status or str(status.get("state", "")).lower() != "success":
+                        continue
+                    if status.get("credits") is not None:
+                        told.append(float(status["credits"]))
+                    url = status.get("result_url")
+                    if not url:
+                        _fail("The page picture came back empty. I will try that picture again.")
+                    ready[task_id] = url
+                return given.save(_fetch_picture(given, url, api_key), credits=cost())
+            if given.overdue():
+                ids.append(_start_job(given, "resent", entry, api_key))
+            _wait()
+    except UnitFailed as stop:
+        if stop.failed.hold:    # still the same try: its cost is counted when it ends
+            raise
+        raise UnitFailed(replace(stop.failed, credits=cost()))
 
 
 def _start_job(given, event, entry, api_key):
