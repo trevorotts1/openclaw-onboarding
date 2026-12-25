@@ -234,6 +234,23 @@ def receipt_author_session(run_dir, stage):
     return None
 
 
+def lines_too_many(artifact_path, criteria):
+    """The lines a look was not asked for, when it scored every line it was asked for.
+
+    visual_check.py refuses such a receipt. Said here, the reviewer that wrote it still holds its scores
+    and writes the look again. A look with a missing line is written as it is, and stays refused there."""
+    if artifact_path.name != "packet.json":
+        return []
+    try:
+        packet = json.loads(artifact_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(packet, dict) or packet.get("schema") != "skill71-look-packet/v1":
+        return []
+    wanted = set(packet["lines_to_score"])
+    return sorted(set(criteria) - wanted) if wanted <= set(criteria) else []
+
+
 def validate_scores(raw):
     """Return (criteria, error_lines)."""
     try:
@@ -438,6 +455,14 @@ def main():
                   f"--artifact <path-relative-to-run-dir> explicitly")
             return 2
     artifact_rel = str(artifact_path.relative_to(run_dir))
+
+    too_many = lines_too_many(artifact_path, criteria)
+    if too_many:
+        print("FAIL")
+        print("- it must score exactly the packet's lines; missing: none; not asked for: "
+              + ", ".join(too_many) + ". Nothing was written: write this look once more "
+              "with the packet's lines only, each score and note as you gave it")
+        return 1
 
     for name, entry in sorted(criteria.items()):
         note = entry["note"].strip()

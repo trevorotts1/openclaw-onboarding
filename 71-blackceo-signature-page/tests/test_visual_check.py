@@ -570,8 +570,23 @@ class PassRuleTest(LookCase):
             self.verify("refused", "is not a score from 0 to 10")
         self.review(2, {k: v for k, v in scores().items() if k != "one_action"})
         self.verify("refused", "missing: one_action")
-        self.review(2, scores(ad_match=9))
+        self.edit_receipt(2, criteria={**criteria, "ad_match": {"score": 9, "note": REASON}})
         self.verify("refused", "not asked for: ad_match")
+
+    def test_a_line_too_many_is_sent_back_to_the_reviewer_that_scored_it(self):
+        """It ended a whole install as failed: every asked line was scored, and ad_match too."""
+        self.ready()
+        self.receipt_path(2).unlink()
+        said = self.review(2, scores(ad_match=9), ok=False)
+        self.assertIn("it must score exactly the packet's lines; missing: none; not asked for: ad_match", said)
+        self.assertFalse(self.receipt_path(2).exists(), "nothing is written, so no score is kept")
+        self.verify("refused", "visual-check-2 is missing")
+        self.review(2, scores(8.6))
+        self.assertEqual(self.verify("passed")["averages"], {"1": 9, "2": 8.6})
+        # A line that is missing is never asked for again, with a line too many beside it or without.
+        for given in ({}, {"ad_match": 9}):
+            self.review(2, {k: v for k, v in scores(**given).items() if k != "one_action"})
+            self.verify("refused", "missing: one_action")
 
     def test_missing_and_broken_receipts_never_leave_an_old_pass(self):
         self.make_packet()

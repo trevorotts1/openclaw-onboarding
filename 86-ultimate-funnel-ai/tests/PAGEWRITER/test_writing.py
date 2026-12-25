@@ -535,6 +535,45 @@ class Writing(unittest.TestCase):
             desk.Desk.primary(Path(folder))
             self.assertEqual(desk.read(held)["ctas"], [{"label": "Join", "primary": True}, {"label": "Join now"}])
 
+    def test_what_the_intake_settles_is_set_again_after_every_draft(self):
+        """A page the look sent back was lost: its first button was still named the main one, so the copy check asked for a
+        button to a form, the writer gave it one, and the page's builder refused that."""
+        from unittest import mock
+
+        checkout = "https://pay.example.test/class"
+        for kind, right, wrong, link in (("sales", "external_link", "form_pop", checkout), ("opt_in", "form_pop", "external_link", None)):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as folder:
+                run = Path(folder)
+                desk.write(run / "writing/facts.json", {"answers": {"offer_name": "The Class", "business_name": "Walk Bakery"}})
+                desk.write(run / "intake.json", {"page_kind": kind, "copy_version": "long-form", "checkout_url": checkout,
+                                                 "funnel_handoff": {"form": {"name": "Join", "form_id": "form-1"}}})
+                at_work = desk.Desk(SKILL_71, folder)
+                import assemble
+                link = link or "#" + assemble.POPUP_PREFIX
+                drafted = {"copy_version": "short", "page_version": "short", "offer_name": "Another Class", "cta_destination": "https://other.example.test",
+                           "sections": ["9"], "title": "Bread", "copy": {"1": {"headline": "Bake"}}, "pictures": {"1": {"photo": "IMG-002"}},
+                           "ctas": [{"section": "1", "label": "Save my place", "handoff_type": wrong, "primary": True,
+                                     "destination": "https://other.example.test"}],
+                           "parts": {"closing": {"headline": "Come"}, "footer": {"name": "Somebody Else", "small_print": "Baked here."}}}
+                desk.write(run / "copy/copy-manifest.json", drafted)
+                desk.write(run / "copy/public-copy.md", "Bake.\n\n[**Save my place**](https://other.example.test)\n\n[Read on](#more)\n")
+                with mock.patch.object(at_work, "layout", lambda: (assemble, desk.read(run / "intake.json"), {}, [{"section": "1"}, {"section": "2"}])), \
+                        mock.patch.object(at_work, "trial", lambda _stage: []), self.assertRaises(desk.Stop):  # the words are no whole page
+                    at_work.check("copy")
+                self.assertEqual(desk.read(run / "copy/copy-manifest.json"), {
+                    **drafted, "copy_version": "long-form", "page_version": "long-form", "offer_name": "The Class", "cta_destination": link,
+                    "sections": ["1", "2"], "ctas": [{"section": "1", "label": "Save my place", "handoff_type": right}],
+                    "parts": {"closing": {"headline": "Come"}, "footer": {"name": "Walk Bakery", "small_print": "Baked here."}}}, "words and pictures stay")
+                self.assertEqual((run / "copy/public-copy.md").read_text(encoding="utf-8"), f"Bake.\n\n[**Save my place**]({link})\n\n[Read on](#more)\n")
+
+                fonts = {"fonts": desk.TRIAL_FONTS, "font_rationale": "They fit.", "fonts_source": "chosen", "stage": "copy"}
+                desk.write(run / "font-action-plan/font-map.json", fonts)
+                at_work.settle("font-action-plan")
+                self.assertEqual(desk.read(run / "font-action-plan/font-map.json"), {**fonts, **desk.FONT_MAP})
+                desk.write(run / "copy/copy-manifest.json", "{no json")
+                at_work.settle("copy")
+                self.assertEqual((run / "copy/copy-manifest.json").read_text(encoding="utf-8"), "{no json", "the checks name a file that cannot be read")
+
     def test_a_blocked_look_sends_the_words_back_and_the_page_is_looked_at_again(self):
         bad = [rig.look_doc("failed", failing_lines=[("doubts_answered", "The same line stands under every button.")])] * 3
         good = [rig.look_doc("passed")]

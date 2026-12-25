@@ -5,13 +5,15 @@ All notable changes to this skill are documented here.
 ## [v1.0.6] - December 24, 2026
 
 ### Fixed
-- A page that exists is opened in Convert & Flow's editor at the editor's own address. At the address with `/v2` the editor never opened, so no change of an installed page went through, and the owner was sent there to press Publish.
-- An owner who answers "none yet" to the question about proof has given no proof. The finished page was refused because those words were not on it.
+- One misread code word no longer ends a page's look. Skill 71 starts the second reviewer of a round itself, on a new packet with a new word, so page.build and page.check ask for the look once. The look of a step page does the same. A second misread word ends it as before.
+- A page the look sent back is no longer lost in the rewrite over something that is not the writer's to choose. The first button was still named the main one from the page before, so Skill 71's copy check asked for a button to a form, the writer obeyed, and the page's builder refused it. After every draft the desk sets again what the intake and the page's plan decide: the kind and the address of the buttons, the offer's and the business's name, the form of the page, its list of sections, and what the font map says of itself. Every check stays as it was.
 - The page stands dimmed behind the open form. A doubled percent sign made that color invalid, and the browser left it out.
 - The page's writer is no longer asked what follows the form or the checkout. The owner is never asked that, and the lines held promises nobody gave.
 - A page the look keeps refusing always ends with an answer in the app. A job that reaches its time limit goes on in a new computer, and the two rewrites are now counted across all of them.
 - A rewrite that was cut off goes on with what the look had named, instead of looking at the same words again.
 - A look that is cut off three times ends the job and the owner is told so, instead of beginning again without end.
+- A page that exists is opened in Convert & Flow's editor at the editor's own address. At the address with `/v2` the editor never opened, so no change of an installed page went through, and the owner was sent there to press Publish.
+- An owner who answers "none yet" to the question about proof has given no proof. The finished page was refused because those words were not on it.
 - Version B is built as the idea the owner said yes to. The agent now reads in plain words what each code B0 to B8 changes, the card must say it in the same words ("Version B changes only ..."), and a build of another idea than the card named is refused before anything starts.
 - The owner's own new words reach version B. The card shows them in quotes, `page.build_version_b` carries them in its new optional input `words`, and they stand on the page exactly so; the reviewer still scores them.
 - After the owner's yes to a page the agent no longer looks for a "promise id". It reads that no promise record exists, that the page key is the name to send, and that the build is sent again at once.

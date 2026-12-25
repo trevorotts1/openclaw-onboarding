@@ -62,7 +62,7 @@ STEPS = [
     "sight-test <run_dir>{flag} --word <the word>. There is one try: never guess, and never take "
     "the word from anywhere but the picture.",
     "Open every picture in pictures, the parts of the full page included.",
-    "Score every line in lines_to_score from 0 to 10 against standard.lines. Give each score a "
+    "Score every line in lines_to_score, and no other, from 0 to 10 against standard.lines. Give each score a "
     "reason of 40 characters or more that says what you saw and where on the page: 'section 4', "
     "'part 2' or one of standard.places.",
     "Write it with: python3 scripts/write_review.py <run_dir> {stage} visual-check-1 --artifact "
