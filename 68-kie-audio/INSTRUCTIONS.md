@@ -86,9 +86,9 @@ Current (and ONLY) route: createTask + `ai-music-api/generate`; version at
 music-generation route and its flat `prompt`/`customMode`/`instrumental`/
 `model`/`callBackUrl` body are RETIRED (WW-30) — refused by the validator,
 never dispatched.
-Custom: `style`, `title` (+`prompt` if not instrumental). Optional: `negativeTags`,
-`vocalGender` ("m"/"f"), `styleWeight`/`weirdnessConstraint`/`audioWeight` (0-1),
-`personaId`, `personaModel` (style_persona/voice_persona),
+Custom: `style`, `title` (+`prompt` if not instrumental). Optional: `negative_tags`,
+`vocal_gender` ("m"/"f"), `style_weight`/`weirdness_constraint`/`audio_weight` (0-1),
+`persona_id`, `persona_model` (style_persona/voice_persona),
 `duration` (only effective for V5_5/V6-family custom: 10-360, default 20; otherwise
 ignored by provider).
 
@@ -171,8 +171,10 @@ different routes and untouched. Run the full dispatch sequence, in order, from t
      (req.json is the createTask envelope: top-level model ai-music-api/generate,
      input with snake_case custom_mode/instrumental/model. A missing endpoint
      field is inferred from the ai-music-api/* model. This validator also
-     accepts camelCase input keys (with a warning), but Skill 74 dispatch
-     rejects them: rewrite the request file with snake_case keys before step 4.)
+     accepts camelCase input keys (with a warning), but Skill 74 rejects a
+     payload whose REQUIRED keys are camelCase: rewrite the request file with
+     snake_case keys before step 2. Optional camelCase keys pass through to
+     KIE unchanged, so rewrite those to snake_case too.)
   2. A validate --model ai-music-api/generate --payload input.json --json
      (input.json = the inner input object ONLY, not the whole envelope.)
   3. A preflight --model ai-music-api/generate --json

@@ -1008,7 +1008,8 @@ def self_test():
                     "input": {"customMode": True, "instrumental": False, "model": "V6",
                               "style": "x" * 950, "title": "t",
                               "lyrics": "verbatim lyrics are exempt from the floor"}}
-        _expect_exit(write("cur-gen-camelcase.json", cg_camel), "music", 0)
+        _expect_exit(write("cur-gen-camelcase.json", cg_camel), "music", 0,
+                     expect_out="rewrite the request file with snake_case")
         # WW-30: the legacy ROUTE itself is retired, so a legacy model on it is
         # a hard violation (it used to be a Discontinued warning at rc 0).
         cg_leg = {"endpoint": "/api/v1/generate", "model": "V4_5", "customMode": True,
