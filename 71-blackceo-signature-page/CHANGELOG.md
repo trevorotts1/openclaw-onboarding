@@ -1,4 +1,4 @@
-## [1.3.51] - 2026-12-24 - the pin of Skill 74's KIE adapter follows the file
+## [1.3.52] - 2026-12-24 - the pin of Skill 74's KIE adapter follows the file
 
 - `references/external-authorities.json`: Skill 71 pin re-stamped to bffdd75a (2026-12-24), veo alias verified harmless to Skill 71.
 
