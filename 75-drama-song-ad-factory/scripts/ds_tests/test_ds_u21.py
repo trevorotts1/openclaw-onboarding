@@ -38,7 +38,7 @@ CORE = SKILL / "scripts" / "core"
 sys.path.insert(0, str(CORE))
 
 import approval_send                                                 # noqa: E402
-from engine import decisions, ledger, planner, progress              # noqa: E402
+from engine import decisions, ledger, pauses, planner, progress      # noqa: E402
 from engine.testing.fake_kie import FakeClock, FakeKie               # noqa: E402
 from engine.testing.fake_writer import FakeWriter                    # noqa: E402
 from choice_card.intake_card import channel_send, delivery_outbox    # noqa: E402
@@ -95,6 +95,8 @@ http.createServer(async (req, res) => {
 # line on stdin, one JSON answer a line on stdout. Its long timers run on the test's clock.
 PAGE = r'''
 import readline from "node:readline";
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
 const [, , skill, base, key] = process.argv;
 const later = [], realTimeout = globalThis.setTimeout, realFetch = globalThis.fetch;
@@ -107,7 +109,18 @@ globalThis.setTimeout = (fn, ms, ...a) => {
 };
 const realClear = globalThis.clearTimeout;
 globalThis.clearTimeout = (id) => { const i = later.findIndex((t) => t.id === id); if (i >= 0) later.splice(i, 1); else realClear(id); };
-globalThis.fetch = (u, o) => realFetch(String(u).startsWith("/") ? base + u : u, o);
+globalThis.fetch = (u, o) => {
+  const s = String(u);
+  if (s.startsWith("/")) return realFetch(base + s, o);
+  try {
+    const url = new URL(s);
+    if (url.hostname.endsWith(".r2.cloudflarestorage.com")) {
+      const key = "/" + url.pathname.split("/").filter(Boolean).slice(1).join("/");
+      return realFetch(base + "/r2" + key, o);
+    }
+  } catch { /* not a URL: the real fetch answers as it would */ }
+  return realFetch(s, o);
+};
 globalThis.location = { hash: "#k=" + key, origin: base };
 const make = (tag) => ({ tagName: tag.toUpperCase(), attrs: {}, children: [], listeners: {}, textContent: "", value: "",
   readyState: 4, decode: async () => {},
@@ -135,6 +148,16 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   if (c.advance) {
     now += c.advance * 1000;
     for (const t of later.filter((x) => x.at <= now)) { later.splice(later.indexOf(t), 1); t.fn(); }
+  }
+  if (c.photo) {
+    const btn = all().find((n) => n.tagName === "BUTTON" && n.textContent.startsWith("Send a photo"));
+    const pending = (btn.listeners.click || []).map((f) => f());
+    const input = all().find((n) => n.tagName === "INPUT" && n.attrs.type === "file");
+    for (let i = 0; i < 100 && !(input.listeners.change || []).length; i++) await new Promise((r) => setTimeout(r, 20));
+    const data = readFileSync(c.photo);
+    input.files = [new File([data], basename(c.photo))];
+    for (const f of input.listeners.change || []) await f();
+    await Promise.all(pending);
   }
   if (c.words !== undefined) all().find((n) => n.tagName === "TEXTAREA").value = c.words;
   if (c.tap) for (const f of all().find((n) => n.tagName === "BUTTON" && n.textContent === c.tap).listeners.click) await f();
@@ -1449,6 +1472,78 @@ def test_a_computer_without_a_command_center_asks_nobody(root, monkeypatch):
     progress._cards[str(run.folder)]["last"].join(60)
     assert progress._cards[str(run.folder)]["error"] is None
     assert not (run.folder / progress.CARD).exists()
+
+
+# ── a photo nobody can open: "Send a photo" takes a photo, from the page and from the chat ──────
+
+PHOTO_PARTS = ["We could not open the photo you sent.",
+               'Send it again as a JPG or PNG. Tap "Send a photo".',
+               "As soon as it arrives we carry on. Everything else is still being made."]
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"the sent picture"
+STAR_PHOTO = "intake/uploads/star-photo.jpg"
+
+
+def photo_card(run):
+    return decisions.ask(run, "photo", kind="problem", parts=PHOTO_PARTS,
+                         options=["Send a photo", "I sent it"])
+
+
+@needs_node
+def test_send_a_photo_on_the_page_puts_the_picture_home_and_the_run_goes_on(studio):
+    s = studio(order=dict(MUSIC, see=[], star_photos=[STAR_PHOTO]))
+    picture = s.tmp / "sent.png"
+    picture.write_bytes(PNG_BYTES)
+    photo_card(s.run)
+    assert s.until("open", **{"question box": None}) <= 30, s.places()
+    card = [c for c in s.seen["cards"] if "could not open the photo" in c["text"]][0]
+    assert [b["label"] for b in card["buttons"]] == ["Send a photo (recommended)", "I sent it"]
+
+    s.seen = s.on_page(photo=str(picture))                    # tap it, pick the picture
+    assert s.until("answered") <= 30, s.places()
+    dest = s.dir / STAR_PHOTO
+    assert dest.read_bytes() == PNG_BYTES                     # home, at the place the order names
+    assert decisions.read(s.dir, "photo")["answer"] == "Send a photo"
+    pauses.work(s.run)                                        # the engine finds a picture there
+    assert s.run.decisions["photo"].get("over") is True       # ... and the pause is over by itself
+    assert pauses._on(pauses._last(s.run, "photo")) is False
+
+    # a second photo for a card that is closed changes nothing (R-DEC-2)
+    taken = decisions.place_photo(s.dir, str(picture))
+    assert taken["saved"] is False and dest.read_bytes() == PNG_BYTES
+    assert decisions.answer(s.dir, "photo", "1", "mini app")["saved"] is False
+
+
+def test_the_chat_photo_command_puts_the_picture_where_the_order_names_it(root):
+    folder, _sent = root
+    run = planner.plan(folder / "r1", dict(MUSIC, star_photos=[STAR_PHOTO]))
+    photo_card(run)
+    picture = folder / "sent.webp"
+    picture.write_bytes(b"RIFF\x10\x00\x00\x00WEBP" + b"the sent picture")
+    assert "python3 -m engine.decisions photo" in (SKILL / "QUICKSTART.md").read_text(encoding="utf-8")
+
+    def agent(file):
+        return subprocess.run([sys.executable, "-m", "engine.decisions", "photo",
+                               "--run-dir", str(run.folder), "--file", str(file)],
+                              cwd=str(CORE), capture_output=True, text=True, timeout=60)
+
+    # a file that is no picture: nothing is written, the card stays
+    bad = folder / "bad.jpg"
+    bad.write_bytes(b"not a picture at all")
+    refused = agent(bad)
+    assert refused.returncode == 2 and "JPG or PNG" in refused.stdout
+    assert not (run.folder / STAR_PHOTO).exists()
+    assert decisions.read(run.folder, "photo")["status"] == "open"
+
+    placed = agent(picture)
+    assert placed.returncode == 0 and json.loads(placed.stdout)["saved"] is True
+    assert (run.folder / STAR_PHOTO).read_bytes() == picture.read_bytes()
+    pauses.work(run)
+    assert run.decisions["photo"]["status"] == "closed"
+
+    # and once it is closed, the same command changes nothing
+    again = agent(picture)
+    assert again.returncode == 2 and json.loads(again.stdout)["saved"] is False
+    assert (run.folder / STAR_PHOTO).read_bytes() == picture.read_bytes()
 
 
 if __name__ == "__main__":

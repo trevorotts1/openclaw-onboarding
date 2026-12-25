@@ -596,6 +596,90 @@ const first = await render(SAMPLE);
   }
 }
 
+// ── 6c. "Send a photo": pick, upload with the studio uploader, answer carries the id ──
+{
+  const UPLOAD_ID = `u_${"a".repeat(24)}`;
+  const OBJECT = `clients/c-${"b".repeat(32)}/intake/${UPLOAD_ID}.png`;
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+  const photoItem = { stage: "script", version: 9,
+    text: "We could not open the photo you sent.\nSend it again as a JPG or PNG. Tap \"Send a photo\".\nAs soon as it arrives we carry on.",
+    choices: [{ n: 1, label: "Send a photo" }, { n: 2, label: "I sent it" }],
+    files: [], answer: null };
+  const mkFile = (bytes, name) => {
+    if (typeof File === "function") return new File([bytes], name, { type: "image/png" });
+    const f = new Blob([bytes]); f.name = name; return f;
+  };
+  const calls = [];
+  const stubFetch = async (url, init = {}) => {
+    const u = String(url);
+    calls.push([init.method || "GET", u, init.body ? String(init.body).slice(0, 200) : ""]);
+    if (u === "/api/studio/uploads") {
+      const body = JSON.parse(init.body);
+      calls.push(["uploads-body", body.channel, body.filename]);
+      return { ok: true, status: 201, json: async () => ({ ok: true, upload_id: UPLOAD_ID,
+        object_path: OBJECT, upload: { url: `https://${"f".repeat(32)}.r2.cloudflarestorage.com/zhw-drama-studio/${OBJECT}?sig=1`,
+          content_type: "image/png" } }) };
+    }
+    if (u.includes(".r2.cloudflarestorage.com")) return { ok: true, status: 200, json: async () => ({}) };
+    if (u.includes("/approvals/script/answer")) {
+      calls.push(["answer-body", init.body]);
+      return { ok: true, status: 200, json: async () => ({ ok: true,
+        answer: { value: "1", upload_id: UPLOAD_ID, by: "link", at: 1 } }) };
+    }
+    return { ok: false, status: 404, json: async () => ({ ok: false, message: "no route" }) };
+  };
+  const realFetch = globalThis.fetch, realLocation = globalThis.location;
+  globalThis.fetch = stubFetch;
+  globalThis.location = { hash: `#k=${"a".repeat(64)}`, origin: "https://studio.test" };
+  try {
+    const svc = fakeService([photoItem]);
+    globalThis.studioService = svc;
+    const root = makeElement("div");
+    await renderApprovalsFor({ order_id: ORDER_ID }, root);
+    const card = findCard(root, "script");
+    const input0 = walk(card).find((n) => n.tagName === "INPUT" && n.getAttribute("type") === "file");
+    rule("the photo card carries a hidden JPG/PNG/WEBP picker",
+      !!input0 && /image\/png/.test(input0.getAttribute("accept") || ""), input0 ? input0.getAttribute("accept") : "no input");
+    const pending = click(findButton(card, "Send a photo"));
+    for (let i = 0; i < 100; i++) { await new Promise((r) => setTimeout(r, 10)); if ((walk(card).find((n) => n.tagName === "INPUT")?.listeners.change || []).length) break; }
+    const input = walk(card).find((n) => n.tagName === "INPUT" && n.getAttribute("type") === "file");
+    input.files = [mkFile(PNG, "me.png")];
+    for (const fn of input.listeners.change || []) await fn();
+    await pending;
+    await new Promise((r) => setTimeout(r, 30));
+    const answerBody = JSON.parse((calls.find((c) => c[0] === "answer-body") || [])[1] || "{}");
+    rule("the photo is uploaded and the answer carries its upload id",
+      calls.some((c) => c[0] === "uploads-body" && c[1] === "image")
+        && answerBody.value === "1" && answerBody.upload_id === UPLOAD_ID,
+      JSON.stringify(answerBody));
+    rule("the answered photo card says Send a photo and offers no buttons",
+      textOf(findCard(root, "script")).includes("Answered: Send a photo.")
+        && buttonsIn(findCard(root, "script")).length === 0, textOf(findCard(root, "script")).slice(0, 160));
+
+    // A file that is no picture by its first bytes: nothing is sent anywhere.
+    calls.length = 0;
+    const svc2 = fakeService([photoItem]);
+    globalThis.studioService = svc2;
+    const root2 = makeElement("div");
+    await renderApprovalsFor({ order_id: ORDER_ID }, root2);
+    const card2 = findCard(root2, "script");
+    const pending2 = click(findButton(card2, "Send a photo"));
+    for (let i = 0; i < 100; i++) { await new Promise((r) => setTimeout(r, 10)); if ((walk(card2).find((n) => n.tagName === "INPUT")?.listeners.change || []).length) break; }
+    const input2 = walk(card2).find((n) => n.tagName === "INPUT" && n.getAttribute("type") === "file");
+    input2.files = [mkFile(new TextEncoder().encode("not a picture at all"), "bad.jpg")];
+    for (const fn of input2.listeners.change || []) await fn();
+    await pending2;
+    rule("a file that is no picture sends nothing and repeats the same words",
+      !calls.some((c) => c[0] === "uploads-body") && svc2.sent().length === 0
+        && registry.status.textContent === 'Send it again as a JPG or PNG. Tap "Send a photo".'
+        && !!findButton(findCard(root2, "script"), "Send a photo"),
+      registry.status.textContent);
+  } finally {
+    globalThis.fetch = realFetch;
+    globalThis.location = realLocation;
+  }
+}
+
 // ── 7. the answer lands back on the card, in words ───────────────────────────
 {
   const { root } = await render(SAMPLE);
