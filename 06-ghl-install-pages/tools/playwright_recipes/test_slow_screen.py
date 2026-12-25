@@ -900,7 +900,7 @@ class OpenPreviewTests(unittest.TestCase):
         for answer, most in (('closed', 1), (None, 121)):
             stopped, _, waited = self.open(answer)
             self.assertIsInstance(stopped, runner.PreviewNotOpened)
-            self.assertIn('saved as a draft in Convert & Flow but was not checked', str(stopped))
+            self.assertIn('saved in Convert & Flow, not published, but was not checked', str(stopped))
             self.assertIn('www.agency-links.example.com', str(stopped))
             self.assertNotIn('SECRET-PAGE-TEXT', str(stopped))
             self.assertLess(waited, most)

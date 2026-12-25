@@ -58,7 +58,8 @@ the live 201):**
   number") — confirmed the live record's `pageVersion` is a number.
 - `pageType:"draft"` keeps it UNPUBLISHED (live pointer never moves) → the
   byte-identical round-trip used here is safe/reversible.
-- Going LIVE needs a CLIENT "Connect Domain" step — never automated; automation
+- Going LIVE needs a CLIENT "Connect Domain" step — never automated, and it is enough:
+  a funnel with a domain shows its pages to everyone without a press of Publish. Automation
   only ever produces `/preview/<pageId>` URLs (residual from the solver doc).
 
 **Editable page-data blob keys (live):** `popups, colors, versionHistory,

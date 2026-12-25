@@ -123,9 +123,9 @@ class World:
 
     # ---- approvals ---------------------------------------------------------------------------------------
     def approve_publish(self, approval_id="approval-1", *, status="approved", kind="publish", action="page.publish",
-                        page_key="solo", version="A", revision=1, decided_by=None):
+                        page_key="solo", version="A", revision=1, decided_by=None, plan=None):
         base = contract_tests.shape("approval")["request"]
-        request = {**base, "kind": kind, "action": action,
+        request = {**base, "kind": kind, "action": action, "plan": plan or base["plan"],
                    "object": {"kind": "page", "id": f"run-a:{page_key}:{version}", "revision": revision}}
         if status == "approved":
             decided_by = decided_by or {"kind": "owner", "id": "owner-1"}

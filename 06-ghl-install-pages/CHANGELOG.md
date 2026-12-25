@@ -1,5 +1,6 @@
 ## [v27.1.127] - 2026-12-24 - what a click opens gets its time, and media calls name a browser
 
+- A page is no longer put into a funnel that has a domain without the owner's yes to exactly that. Convert and Flow shows such a page to everyone at once, although nobody pressed Publish, so "a draft, nothing is published" was untrue there. `host.py` reads the funnel's own domain first (new `ghl_funnels_read.funnel_domain`) and stops with `OWNER_YES_REQUIRED`; `--owner-said-yes-public` goes on. A domain nobody can read stops it too. The client messages, the instructions and the notes on "unpublished" say what is true: choosing the domain is part of publishing, and whoever has the preview link can open the page.
 - The page install waits for what Convert & Flow draws late, before its own check decides: the entire-width switch, the page list, the Edit button of a page that exists, the page's address, the canonical address part and the language list. Each was read in the instant after a click. Every refusal stays.
 - A second save is no longer taken as done from the first save's "Last saved" words.
 - A page's search words are saved: the language list opens from its box, because an input lies over the chosen word and takes the click.

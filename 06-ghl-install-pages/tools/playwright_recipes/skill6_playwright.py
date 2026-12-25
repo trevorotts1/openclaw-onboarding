@@ -48,7 +48,7 @@ class WaitRanOut(Stop):
 class PreviewNotOpened(Stop):
     """The host opens only named addresses and did not open the one Convert & Flow gave for the preview."""
     def __init__(self, address):
-        super().__init__("The page is saved as a draft in Convert & Flow but was not checked, because its Preview link points to "
+        super().__init__("The page is saved in Convert & Flow, not published, but was not checked, because its Preview link points to "
                          + address + ", which could not be confirmed as Convert & Flow's own.")
 
 

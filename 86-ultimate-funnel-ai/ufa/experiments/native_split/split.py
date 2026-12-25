@@ -426,7 +426,7 @@ class Split:
             "page_name": facts["page_name"], "path": urlsplit(facts["step_url"]).path or "/",
             "seo": {name: seo[name] for name in SEO_FIELDS}, "chooser_file": None,
         }, target={"kind": "page", "id": f"{command['run_id']}:{page_key}:B"},
-            expected_revision=exp["challenger"]["revision"], approval_refs=[])
+            expected_revision=exp["challenger"]["revision"], approval_refs=approval_refs)
         installed = self._call(install_child)
         failed = self._failed_child(command, installed, proven_live, "Installing revision B on version B's page")
         if failed:
@@ -436,12 +436,12 @@ class Split:
         if problem:
             return self._answer(command, "failed", problem, proven_live=proven_live, failure_code="check_failed",
                                 retry="after_fresh_diff",
-                                recovery_action="Fix the block plan through F25; version B stays unpublished and the split is not started.")
+                                recovery_action="Fix the block plan through F25; version B gets no visitors and the split is not started.")
         # 3. the owner's yes again, then start the even split
         second_grant, second_reason = self._grant(command, exp)
         if second_grant is None:
             return self._not_authorized(command, proven_live, second_reason,
-                                        "Version B was installed as a draft, unchanged; the owner's yes is needed again before traffic starts.")
+                                        "Version B is installed and gets no visitors; the owner's yes is needed again before traffic starts.")
         activate_child = self._split_step(command, exp, "start-split", "funnels.split_variant", {
             **facts, "control_page_id": control_page_id,
             "expected_variant_id": variant_page_id, "allow_creation": False,
@@ -506,7 +506,7 @@ class Split:
             if type(got_place) is not int or got_place != place:
                 return "Version B's blocks are not installed in plan order."
             if type(size) is not int or not 1 <= size <= MAX_BLOCK_BYTES:
-                return "A version B block is empty or over 256 KB; version B stays unpublished and the split is not started."
+                return "A version B block is empty or over 256 KB; version B gets no visitors and the split is not started."
             if not isinstance(digest, str) or not SHA256.fullmatch(digest) or not isinstance(receipt, str) or not receipt:
                 return "A version B block receipt or digest is missing."
             names.append(name)

@@ -344,13 +344,13 @@ class Recovery:
         prior_release = dict(release)
         sent = {"put_back": "already", "publish": "already"}
         if release["state"] == "verified" or by_words:
-            for step, action_name, needs_yes in (("put_back", "page.put_back", False), ("publish", "page.publish", True)):
+            for step, action_name in (("put_back", "page.put_back"), ("publish", "page.publish")):  # one yes to page.restore covers both
                 asked = self._skill06_command(command, action_name, page_key, version, revision, page_record_id,
-                                              page_id, needs_yes)
+                                              page_id)
                 answer = records.check("result", self.skill06.handle(asked))
                 sent[step] = answer["state"]
                 if (answer.get("details") or {}).get("by_hand"):
-                    # Nothing live changed: the draft is back and only the owner's click is missing, so nothing is locked.
+                    # The earlier code is back on the page and only the owner's click is missing, so nothing is locked.
                     return self._refuse(command, at, "unavailable", "after_owner", answer["message"],
                                         answer["recovery_action"].replace("page.publish", "page.restore"))
                 if answer["state"] != "done":
@@ -458,7 +458,7 @@ class Recovery:
             pass  # the owner message being unavailable never hides the stored evidence or the lock
 
     def _skill06_command(self, command: Dict[str, Any], action_name: str, page_key: str, version: str, revision: int,
-                         page_record_id: str, page_id: str, needs_yes: bool) -> Dict[str, Any]:
+                         page_record_id: str, page_id: str) -> Dict[str, Any]:
         suffix = action_name.replace(".", "-")
         inputs = {"page_key": page_key, "version": version, "revision": revision, "page_id": page_id}
         return records.new(
@@ -469,7 +469,7 @@ class Recovery:
             source_channel=command["source_channel"], principal=dict(command["principal"]),
             binding_id=command["binding_id"], action=action_name,
             target={"kind": "page", "id": page_record_id}, expected_revision=revision,
-            inputs=inputs, approval_refs=list(command["approval_refs"]) if needs_yes else [])
+            inputs=inputs, approval_refs=list(command["approval_refs"]))
 
     def _get_page_revision(self, client_id: str, run_id: str, record_id: str, revision: int) -> Optional[Dict[str, Any]]:
         if self.history is not None:

@@ -81,10 +81,13 @@ class TestActionsAndSteps(unittest.TestCase):
     def test_a_yes_covers_a_smaller_step_of_the_same_kind_only(self):
         covered = {name: tuple(action["covered_by"]) for name, action in tables.actions().items() if action["covered_by"]}
         self.assertEqual({"page.publish": ("page.restore",), "convert_flow.split_step": ("split.start", "split.finish"),
-                          "records.write": ("form.prerequisites",)}, covered)
+                          "records.write": ("form.prerequisites",),
+                          "page.install": ("split.start",), "page.put_back": ("page.restore",)}, covered)
         for name, larger in covered.items():
             self.assertEqual((name, *larger), tables.approved_as(name))
-            self.assertEqual({tables.actions()[name]["approval"]}, {tables.actions()[other]["approval"] for other in larger})
+            # Putting a page in needs no yes of its own until the funnel has a domain; then the larger step's yes counts.
+            own = {"page.install": "traffic_routing", "page.put_back": "publish"}.get(name) or tables.actions()[name]["approval"]
+            self.assertEqual({own}, {tables.actions()[other]["approval"] for other in larger})
         self.assertEqual(("later.added",), tables.approved_as("later.added"))
 
     def test_the_five_commands_that_need_no_model(self):

@@ -555,6 +555,32 @@ def list_pages(
     return [normalize_page_row(r) for r in rows]
 
 
+def funnel_domain(location_id: str, *, funnel_id: Optional[str] = None, page_id: Optional[str] = None,
+                  name: Optional[str] = None, **read: Any) -> Dict[str, Any]:
+    """Does the funnel have a domain of its own? {"domain": bool, "pages": [its page ids]}.
+
+    Convert and Flow serves a page at its public address as soon as its funnel has a
+    domain, although nobody pressed Publish (seen live December 24, 2026). So this is
+    asked before a page goes in. Name the funnel by its id, by one of its pages, or by
+    its name; under a name no funnel need exist yet. An id the list does not hold, or a
+    row that does not say, raises: "not known" is never "no domain".
+    """
+    def plain(text: Any) -> str:
+        return " ".join(str(text or "").split()).casefold()
+
+    def page_ids(row: Dict[str, Any]) -> List[str]:
+        return [page for step in row.get("steps") or [] for page in step.get("pages") or []]
+
+    rows = [row for row in list_funnels(location_id, **read) if not row.get("deleted")
+            and (row.get("id") == funnel_id if funnel_id else page_id in page_ids(row) if page_id
+                 else plain(row.get("name")) == plain(name))]
+    if (funnel_id or page_id or not plain(name)) and not rows:
+        raise FunnelsReadError("the account's funnel list does not name this funnel, so nobody knows whether it has a domain")
+    if any(not isinstance(row.get("domainId"), str) for row in rows):
+        raise FunnelsReadError("the account's funnel list does not say whether this funnel has a domain")
+    return {"domain": any(row["domainId"].strip() for row in rows), "pages": [page for row in rows for page in page_ids(row)]}
+
+
 # ── Self-test (fixtures only; no network, no credential resolution) ──────────
 
 class _FakeResponse:
@@ -654,6 +680,7 @@ __all__ = [
     "DEFAULT_MAX_PAGES",
     "FunnelsReadError",
     "IncompleteInventoryError",
+    "funnel_domain",
     "list_funnels",
     "list_pages",
     "normalize_funnel_row",
