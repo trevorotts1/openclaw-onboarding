@@ -15,6 +15,7 @@ The adapter and the page worker run this as a child process, because it loads Sk
 page. Exit 0: done. Exit 1: refused, one plain line for each reason.
 """
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -23,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -45,6 +47,8 @@ PHONE_BODY_PX = 18
 PHONE_WIDTH, PHONE_WIDTHS = 308, {"pain-photo-caption": 278}
 FEWEST_LETTERS, MOST_LETTERS, LONG_TEXT = 30, 45, 135  # the page check's own on a phone: letters on a line at least and at most, and how long a text is before the least counts
 FORM_PAGE = "https://api.leadconnectorhq.com/widget/form/"  # a form of Convert & Flow as every visitor gets it, no sign-in
+# That address refuses the name of Python itself (403, error code 1010). The name of ufa/campaign/intake/website.py, which a child process cannot load.
+OUR_NAME = "UltimateFunnelBot/1.0 (plain HTTPS request; no browser)"
 # "name, email and phone" and "phone number", but not a page's own words about a phone
 ASKS_PHONE = re.compile(r"\b(?:name|e-?mail)\b(?:[\s,&]|\b(?:and|or|your|an?|the|first|last|name|e-?mail|address)\b)*\bphone\b(?=\W*$|\s*[.,;:!?)]|\s+(?:and|or|so|number)\b)"
                         r"|\bphone numbers?\b", re.I)
@@ -206,12 +210,25 @@ class Desk:
         write(self.run / "launch" / "popup-config.json", {"fields": fields, **({"consent": writing.consent_line(fields)} if chosen else {})})
         if not chosen or not self.facts.get("form_id"):
             return
+        form, page, told = self.facts["form_id"], "", "it sent another page"
+        address = FORM_PAGE + urllib.parse.quote(form, safe="")
         try:
-            with urllib.request.urlopen(FORM_PAGE + urllib.parse.quote(self.facts["form_id"], safe=""), timeout=60) as answer:
-                shown = form_asks(answer.read(MOST_BYTES).decode("utf-8", errors="replace"))
-        except OSError as why:
-            raise Stop(f"Your sign-up form {self.facts['form_id']} could not be read in Convert & Flow ({type(why).__name__}), so I cannot tell "
-                       "what it asks for. Ask for this page again.") from None
+            with urllib.request.urlopen(urllib.request.Request(address, headers={"User-Agent": OUR_NAME}), timeout=60) as answer:
+                page = answer.read(MOST_BYTES).decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as why:
+            if why.code in (400, 404):
+                raise Stop(f"Your sign-up form {form} is not in Convert & Flow: its page answers {why.code}. Name a form that is in your account, "
+                           "then ask for this page again.") from None
+            told = f"it answered {why.code}"
+        except (OSError, http.client.HTTPException):
+            told = "no full answer came"
+        if "form-builder--" not in page:  # stands in the page of every form, an empty one too
+            raise Stop(f"Convert & Flow did not show me your sign-up form {form} ({told}), so I cannot tell what it asks for. Open {address} in your "
+                       "browser. If you see the form there, ask for this page again in a few minutes. If you do not, name another form.")
+        shown = form_asks(page)
+        if not shown and not re.search(r"<(?:input|select|textarea)\b", page):
+            raise Stop(f"Your sign-up form {form} has no fields yet, so nobody can fill it in. Add {writing.in_words(fields)} to it in Convert & Flow "
+                       "and save it, or name another form. Then ask for this page again.")
         if shown != set(fields):
             named = [writing.FORM_FIELDS.get(one, one.replace("_", " ")) for one in (*writing.FORM_FIELDS, *sorted(shown - {*writing.FORM_FIELDS})) if one in shown]
             raise Stop(f"You said the sign-up form asks for {writing.in_words(fields)}, but the form {self.facts['form_id']} in your account asks for "

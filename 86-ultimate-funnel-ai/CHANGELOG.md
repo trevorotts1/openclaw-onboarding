@@ -2,6 +2,13 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.7] - December 25, 2026
+
+### Fixed
+- An owner who chose what the sign-up form asks for can build that page with a form of the account again. The form's public page was asked for under the name of Python itself, which Convert & Flow refuses (403, error code 1010), so the owner read "could not be read (HTTPError)" whatever the form asked. The request now carries our own name, as every other read of a public page does.
+- A form with no field at all is called that: "has no fields yet, so nobody can fill it in", with the fields to add. Before, it read like a form that asks for something else.
+- When Convert & Flow does not show the form, the owner reads what it answered and what to do next. A form that is not there (400 or 404) is told apart from one that could not be shown.
+
 ## [v1.0.6] - December 24, 2026
 
 ### Fixed

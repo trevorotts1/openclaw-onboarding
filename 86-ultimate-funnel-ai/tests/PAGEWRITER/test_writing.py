@@ -746,6 +746,45 @@ class Writing(unittest.TestCase):
                            ("Your name and the phone settings card.", False), ("Open the email on your phone.", False)):
             self.assertEqual(bool(desk.ASKS_PHONE.search(line)), asks, line)
 
+    def test_the_accounts_form_is_read_under_our_own_name_and_an_empty_or_unread_one_is_called_that(self):
+        """A real request to a front door like Convert & Flow's, which refuses the name of Python itself (403, error code 1010)."""
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from threading import Thread
+        from unittest import mock
+
+        from ufa.campaign.intake import website
+
+        item = '<form class="form-builder--wrap"><div id="el_1"><div class="form-builder--item">{}</div></div></form>'
+        email, button = item.format('<input name="email" data-q="email">'), item.format('<button type="submit">Send</button>')
+        names, answer = [], [200, email]
+
+        class FrontDoor(BaseHTTPRequestHandler):
+            def do_GET(self):
+                names.append(self.headers["User-Agent"])
+                code, body = (403, "error code: 1010") if names[-1].startswith("Python-urllib") else answer
+                self.send_response(code)
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            def log_message(self, *_):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), FrontDoor)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        Thread(target=server.serve_forever, daemon=True).start()
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(desk, "FORM_PAGE", f"http://127.0.0.1:{server.server_port}/widget/form/"):
+            desk.write(Path(folder) / "writing/facts.json", {"page_kind": "opt_in", "form_id": "form-1", "answers": {"form_fields": "email"}})
+            desk.Desk(SKILL_71, folder).form_fields()
+            self.assertEqual(names, [f"{website.AGENT}/1.0 (plain HTTPS request; no browser)"])
+            for answer[:], said in (([200, button], "form-1 has no fields yet, so nobody can fill it in. Add email address to it"),
+                                    ([200, item.format('<input name="company">')], "asks for nothing I can read"),
+                                    ([200, "<p>One moment</p>"], r"did not show me your sign-up form form-1 \(it sent another page\).*Open http.*/form-1 in your browser"),
+                                    ([403, ""], r"did not show me your sign-up form form-1 \(it answered 403\).*ask for this page again in a few minutes"),
+                                    ([404, ""], "form-1 is not in Convert & Flow: its page answers 404. Name a form that is in your account")):
+                with self.subTest(said), self.assertRaisesRegex(desk.Stop, said):
+                    desk.Desk(SKILL_71, folder).form_fields()
+
     def test_the_first_button_is_the_main_one(self):
         with tempfile.TemporaryDirectory() as folder:
             held = Path(folder) / "copy/copy-manifest.json"
