@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 
 import host
 import skill6_playwright as runner
+from playwright_recipes import pages_checkout
 
 BASE = 'https://app.convertandflow.com/v2/location/FIXTURE/'
 
@@ -303,9 +304,35 @@ class InstallWaitTests(unittest.TestCase):
         with clocked(clock), patch.object(runner, 'builder', return_value=frame), \
              self.assertRaisesRegex(runner.Stop, 'exact code block'):
             runner.install_html(InstallPage(), html_step())
-        self.assertEqual(48.0, clock.t, 'the named block is drawn late too: it gets its time, then the same stop')
+        self.assertEqual(3.0, clock.t)
         self.assertEqual([], frame.clicks)
         self.assertEqual(0, frame.read_before_ready)
+
+    def test_a_block_that_exists_is_found_by_its_own_name_and_only_that_one_is_changed(self):
+        """As in the real editor: a block's name shows only in its own settings, after the block is selected."""
+        name = 'ZHC Code main_code'
+        for names, changed in ((['ZHC Code other', name], 'code-1'), ([name, name], None), (['ZHC Code other'], None)):
+            with self.subTest(names=names):
+                clock = Clock()
+                frame = InstallFrame(clock, sections_at=0.0, section_count_after=1)
+                blocks = [{'element_id': f'code-{n}', 'section_id': 'section-1'} for n in range(len(names))]
+                selected = []
+
+                def select(frame, element_id, *, section_id=None):
+                    selected.append(element_id)
+                    return {'element_id': element_id, 'section_id': section_id, 'element_name': names[int(element_id[-1])]}
+                stack, seen = self.seen_harness(clock, frame)
+                with stack, patch.object(EvalLocator, 'evaluate_all', lambda self, script: blocks if 'element_id' in script else []), \
+                     patch.object(pages_checkout, '_select_code_target', select):
+                    if changed is None:
+                        with self.assertRaisesRegex(runner.Stop, 'exact code block'):
+                            runner.install_html(InstallPage(), html_step())
+                        self.assertEqual(([], []), (seen['fill'], seen['save']))
+                        continue
+                    result = runner.install_html(InstallPage(), html_step())
+                self.assertEqual(changed, selected[-1], 'the block that is changed is the one selected last')
+                self.assertEqual((changed, 'section-1'), (result['element_id'], result['section_id']))
+                self.assertEqual([html_step()['html']], [value for _, value in seen['fill']])
 
     def test_old_page_with_several_sections_and_no_named_target_still_stops(self):
         clock = Clock()
@@ -465,8 +492,8 @@ class SeoLocator:
 class LangCollection:
     """The language control: before a choice one menu option shows; after choosing, the label and the menu item both do."""
 
-    def __init__(self, clock, page):
-        self.clock, self.page = clock, page
+    def __init__(self, clock, page, box=False):
+        self.clock, self.page, self.box = clock, page, box
 
     @property
     def last(self):
@@ -477,7 +504,7 @@ class LangCollection:
         return self.nth(0)
 
     def count(self):
-        return 2 if self.page.lang_chosen and self.page.lang_open else 1
+        return 2 if self.page.lang_chosen and self.page.lang_open and not self.box else 1
 
     def is_visible(self):
         return self.page.lang_open and self.page.after_click('Language', 'lang_late') or self.page.lang_chosen
@@ -493,8 +520,13 @@ class LangCollection:
         return SeoLocator(self.clock, ('confirm-language',), lambda: self.page.lang_chosen
                           and 'confirm-language' not in self.page.config.get('never', set()), self.page)
 
+    def filter(self, *, has):
+        assert has.__class__ is LangCollection and not has.box
+        return LangCollection(self.clock, self.page, box=True)
+
     def click(self, **kwargs):
-        if not self.page.lang_open or 'choose-language' in self.page.config.get('never', set()):
+        # As on the real screen: an input lies over the word, so only the box around it takes the click.
+        if not self.box or not self.page.lang_open or 'choose-language' in self.page.config.get('never', set()):
             _wait(SeoLocator(self.clock, ('choose-language',), lambda: False, self.page), self.clock, 30000, 'en - English')
         self.page.clicked.append('en - English')
         self.page.lang_chosen = True
@@ -545,6 +577,8 @@ class SeoFrame:
     def locator(self, selector):
         if selector.startswith('a[href'):
             return SeoLocator(self.clock, ('href',), lambda: self.page.seo_available(('href',)), self.page)
+        if 'base-selection-label' in selector:
+            return LangCollection(self.clock, self.page)
         if 'btn--save' in selector:
             return SeoLocator(self.clock, ('save-button',), lambda: True, self.page)
         return SeoLocator(self.clock, ('css', selector), lambda: False, self.page)

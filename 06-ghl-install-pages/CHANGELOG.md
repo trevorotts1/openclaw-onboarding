@@ -1,7 +1,10 @@
 ## [v27.1.128] - 2026-12-24 - what a click opens gets its time
 
-- The page install waits for what Convert & Flow draws late, before its own check decides: the entire-width switch, the page list, the Edit button of a page that exists, the page's address, a named code block, the canonical address part and the language list. Each was read in the instant after a click. Every refusal stays.
+- The page install waits for what Convert & Flow draws late, before its own check decides: the entire-width switch, the page list, the Edit button of a page that exists, the page's address, the canonical address part and the language list. Each was read in the instant after a click. Every refusal stays.
 - A second save is no longer taken as done from the first save's "Last saved" words.
+- A page's search words are saved: the language list opens from its box, because an input lies over the chosen word and takes the click.
+- A code block that is on the page already is changed by its name again. The editor shows that name only once the block is selected, so each block is asked for its own.
+- A sign-in that takes two seconds or longer no longer ends in "location identity could NOT be confirmed": the asked address is opened once more, signed in, and the same check is made again. A second refusal is final.
 - A stopped step keeps the recipe's own fixed words in `state.json` and in its answer (`reason`). The text of any other error is still never kept.
 
 ## [v27.1.127] - 2026-12-24 - media calls name a browser

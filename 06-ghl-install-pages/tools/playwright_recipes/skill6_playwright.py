@@ -1228,11 +1228,14 @@ def install_html(page, step):
         fill(frame.get_by_role("textbox",name="Element name",exact=True),"ZHC Code " + step["id"])
     else:
         # Explicit, unique code block name is the update identity; never replace arbitrary content.
-        code = frame.get_by_role("button", name="ZHC Code " + step["id"], exact=True)
-        settle(lambda: visible(code))
-        if not visible(code):
+        # The editor shows a block's name only once the block is selected, so each block is asked for its own.
+        from playwright_recipes.pages_checkout import inventory_code_targets, resolve_code_target
+        name = "ZHC Code " + step["id"]
+        named = [each for each in inventory_code_targets(frame) if each['element_name'] == name]
+        if len(named) != 1:
             raise Stop("Existing page needs its exact code block selected through inventory/browser recovery")
-        click(code)
+        target_info = resolve_code_target(frame, named[0]['element_id'], name, named[0]['section_id'])
+        section_id = target_info['section_id']
     click(frame.get_by_role("button", name="Open Code Editor", exact=True))
     modal = frame.get_by_role("dialog", name="UI Modal", exact=True)
     fill(modal.get_by_role("textbox"), step["html"])
@@ -1303,7 +1306,8 @@ def seo(page, step):
     settle(lambda: visible(lang))
     if not visible(lang):
         raise Stop("Language selector changed; capture required")
-    waited("choose-language", lambda: click(lang))
+    # An input lies over the chosen word and takes the click: the list opens from the box that holds both.
+    waited("choose-language", lambda: click(frame.locator('[class*="base-selection-label"]:has(> input)').filter(has=lang)))
     waited("confirm-language", lambda: click(frame.get_by_text("en - English", exact=True).last))
     waited("save-seo", lambda: save_page(frame))
     href=waited("preview-link", lambda: frame.locator('a[href*="/preview/"]').get_attribute('href'))
@@ -2376,7 +2380,7 @@ def execute(job, root, *, contact_field_capability=None, radio_field_capability=
         # Use the existing host lifecycle and Firebase bridge. No new credential
         # parser, login implementation, process pool, or per-iteration browser.
         from browser_manager import PlaywrightSession
-        from ghl_auth import mint_and_bridge
+        from ghl_auth import LocationNotReported, mint_and_bridge
         origin=urlparse(job['start_url']).scheme+'://'+urlparse(job['start_url']).netloc
         if origin not in ('https://app.gohighlevel.com','https://app.convertandflow.com'):
             raise Stop('The token bridge has no approved origin profile for this host')
@@ -2390,8 +2394,15 @@ def execute(job, root, *, contact_field_capability=None, radio_field_capability=
                 page.goto(job['start_url'],wait_until='commit',timeout=45000)
                 activation = ({**job['auth_activation'], 'location_name': job['location_name'],
                                'start_url': job['start_url']} if 'auth_activation' in job else None)
-                receipt=mint_and_bridge(page.context,managed.session,str(seed_path),expected_location_id=job['location_id'],app_origin=origin,
+                bridge=lambda: mint_and_bridge(page.context,managed.session,str(seed_path),expected_location_id=job['location_id'],app_origin=origin,
                     **({'activation_target': activation} if activation is not None else {}))
+                try:
+                    receipt=bridge()
+                except LocationNotReported:
+                    # A sign-in slower than the app's own start finds the page already sent to "/", with no location
+                    # left. Signed in now, the same address stays: the same check once more, and its refusal is final.
+                    page.goto(job['start_url'],wait_until='commit',timeout=45000)
+                    receipt=bridge()
                 if not receipt.get('ok') or receipt.page is None:
                     raise Stop('Token bridge did not establish the expected account')
                 page=receipt.page

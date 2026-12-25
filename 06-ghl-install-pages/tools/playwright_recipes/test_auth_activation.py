@@ -302,7 +302,8 @@ class ActivationTests(unittest.TestCase):
 
 
 class OwnedExecutionTests(unittest.TestCase):
-    def run_owned(self, opted_in, *, verified=True):
+    def run_owned(self, opted_in, *, verified=True, refusals=()):
+        refusals = list(refusals)
         page = Page()
         page.context = object()
         navigation = []
@@ -320,6 +321,8 @@ class OwnedExecutionTests(unittest.TestCase):
         captured = []
         def mint(context, session, seed_path, **kwargs):
             captured.append(kwargs)
+            if refusals:
+                raise refusals.pop(0)
             return ga.BridgeReceipt({"ok": True,
                 **({"activation_proof": {"target_verified": verified}} if opted_in else {})}, page=page)
         job = {"location_id": LOC, "location_name": "Fixture Account", "start_url": URL}
@@ -349,6 +352,19 @@ class OwnedExecutionTests(unittest.TestCase):
         navigation, captured = self.run_owned(False)
         self.assertEqual(navigation, [URL, URL])
         self.assertNotIn('activation_target', captured[0])
+
+    def test_a_sign_in_slower_than_the_app_opens_the_address_again_and_is_checked_again_once(self):
+        late = ga.LocationNotReported('no location')
+        navigation, captured = self.run_owned(False, refusals=[late])
+        self.assertEqual(([URL, URL, URL], 2), (navigation, len(captured)))
+        self.assertEqual(captured[0], captured[1], 'the second check asks for the same location')
+        with self.assertRaises(ga.LocationNotReported):
+            self.run_owned(False, refusals=[late, late])
+
+    def test_another_refused_sign_in_is_never_tried_again(self):
+        for refused in (ga.AuthBridgeError('wrong tenant'),):
+            with self.assertRaises(ga.AuthBridgeError):
+                self.run_owned(False, refusals=[refused])
 
     def test_missing_activation_receipt_cannot_reach_editor_writes(self):
         navigation, _ = self.run_owned(True, verified=False)
