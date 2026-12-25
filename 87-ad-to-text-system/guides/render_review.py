@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from guide_pipeline import EXPECTED, file_digest, read_json, scripts
+from guide_readiness import Invalid, validate_pre_release
 
 
 def media_root(root, configured=None):
@@ -34,6 +35,10 @@ def main():
     review = read_json(folder / "review.json")
     if manifest["schema"] != "ad-to-text.guide-pre-release.v1" or set(review["clips"]) != set(EXPECTED):
         parser.exit(1, "Use the complete pending guide assembly.\n")
+    try:
+        validate_pre_release(folder)
+    except Invalid as exc:
+        parser.exit(1, "Use the complete pending guide assembly. " + str(exc) + "\n")
     library = scripts()
     clips = [dict(id=clip, title=library[clip]["title"], transcript=(folder / f"{clip}.txt").read_text(encoding="utf-8"),
                   presenterSeconds=manifest["clips"][clip]["production"]["presenterSeconds"])
