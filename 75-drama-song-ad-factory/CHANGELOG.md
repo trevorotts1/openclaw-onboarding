@@ -4,6 +4,11 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.264 - 2026-12-25 - the Mac-drawn titles and end card keep the top margin
+
+- `scripts/core/engine/polish.py` `_drawn`/`MAC`: a block of titles or the end card drawn by the Mac's own AppKit is no longer just centred in the top half: its start is clamped so it never begins above the top margin the page uses (`max(16% of the height, the where answer's top margin)`). The job passes `top`, and the picture name hashes it.
+- Test: `scripts/ds_tests/test_ds_u38.py` `test_a_mac_drawn_title_and_card_never_start_above_the_top_margin`.
+
 ## v2.9.263 - 2026-12-25 - an update replaces an older Skill 75 and keeps every client file
 
 - `scripts/core/x11_install_gate.sh` `preserve-plan`: with no reviewed manifest the installed folder itself is the proof. It is compared with the release. A file the client added, a shipped file the client changed, a link and an empty folder are kept; an old shipped file nobody changed is not (`scripts/s75-shipped-files.py` says how that is known). A file of unknown origin is kept. This replaces the hold of v2.9.233 for a missing manifest.
