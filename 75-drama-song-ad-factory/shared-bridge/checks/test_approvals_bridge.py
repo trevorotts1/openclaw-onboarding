@@ -366,10 +366,13 @@ class ApprovalsBridgeTests(unittest.TestCase):
     def test_answer_is_none_then_the_value_and_scoped_to_stage_version(self):
         self.publish()
         self.assertIsNone(AB.answer(self.st.base_url, KEY, ORDER, "song", 1))
-        self.st.items[("song", 1)]["answer"] = {"value": "2", "by": "link", "at": 1700000000000}
+        self.st.items[("song", 1)]["answer"] = {"value": "2", "by": "link", "at": 1700000000000,
+                                                "upload_id": "u_" + "a" * 24}
         self.st.items[("script", 1)] = {"stage": "script", "version": 1, "text": "t",
                                         "choices": [], "files": [], "answer": None}
         self.assertEqual(AB.answer(self.st.base_url, KEY, ORDER, "song", 1), "2")
+        env = AB.answer_item(self.st.base_url, KEY, ORDER, "song", 1)
+        self.assertEqual(env["upload_id"], "u_" + "a" * 24)
         self.assertIsNone(AB.answer(self.st.base_url, KEY, ORDER, "script", 1))
         self.assertIsNone(AB.answer(self.st.base_url, KEY, ORDER, "song", 2))
 

@@ -527,13 +527,90 @@ def _page(folder, d, mark):
     return {"video_left_off": left} if left else {}
 
 
+def _is_picture(path):
+    """JPG, PNG or WEBP by first bytes - the only pictures pauses.py accepts."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(12)
+    except OSError:
+        return False
+    return head.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")) or (
+        head[:4] == b"RIFF" and head[8:] == b"WEBP")
+
+
+def _first_bad(folder):
+    """The first place the order names that nobody can open yet, pauses.py's own reading."""
+    from types import SimpleNamespace
+
+    from . import pauses
+    order = ledger.Ledger(Path(folder)).order
+    return [p for p in pauses._bad_photos(SimpleNamespace(folder=Path(folder), order=order))
+            if "://" not in p]
+
+
+def _put_picture(src, folder, place):
+    """The picture into the place the order names, whole or not at all."""
+    import shutil
+    dest = Path(folder) / place
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(dest.parent), prefix=".")
+    try:
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+            shutil.copyfileobj(inp, out)
+        os.replace(tmp, dest)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def _place_upload(folder, base, key, upload_id):
+    """Bring the client's upload home and put it at the first bad place.
+    True: placed (or nothing was bad). False: it was no picture, nothing placed.
+    None: it has not arrived yet - the answer is taken again next look."""
+    bad = _first_bad(folder)
+    if not bad:
+        return True
+    from studio_bridge import _fetch_uploads        # the bridge's own road home
+    records, _warnings = _fetch_uploads(base, key, {"upload_ids": [upload_id]}, Path(folder))
+    if not records:
+        return None
+    src = Path(records[0]["path"])
+    if not _is_picture(src):
+        src.unlink(missing_ok=True)
+        return False
+    _put_picture(src, folder, bad[0])
+    return True
+
+
+def place_photo(run_dir, file):
+    """For an agent holding a picture the client sent in chat: put it at the first
+    bad place the order names. pauses.py closes the card by itself once it opens."""
+    src = Path(file)
+    if not _is_picture(src):
+        return {"saved": False, "say": "That file is not a picture the studio can open. "
+                                       "Ask the client to send it again as a JPG or PNG."}
+    bad = _first_bad(run_dir)
+    if not bad:
+        return {"saved": False, "say": "Nothing is waiting for a photo there. Nothing was changed."}
+    _put_picture(src, run_dir, bad[0])
+    return {"saved": True, "say": client_line("answer-saved")}
+
+
 def _page_answer(folder, d, mark):
     from choice_card.intake_card import channel_send
     order = channel_send.studio_order(str(folder))
     channel_send._bridge_publish()                             # puts the bridge on the path
     import approvals_bridge
-    return approvals_bridge.answer(order["base_url"], channel_send._bridge_key(),
-                                   order["order_id"], "script", 2 * d["number"] - 1)
+    env = approvals_bridge.answer_item(order["base_url"], channel_send._bridge_key(),
+                                       order["order_id"], "script", 2 * d["number"] - 1)
+    if env is None:
+        return None
+    if env.get("upload_id"):
+        placed = _place_upload(folder, order["base_url"], channel_send._bridge_key(),
+                               env["upload_id"])
+        if placed is None:                                     # not arrived: take the answer again
+            return None
+    return env["value"]
 
 
 #: The chats that draw buttons, and the chats that can change a sent message (OpenClaw's own list).
@@ -666,12 +743,18 @@ def main(argv=None):
     say.add_argument("--place", required=True, help="Telegram, question box, ...")
     say.add_argument("--run-dir")
     say.add_argument("--id", help="The question, when more than one is open.")
+    photo = sub.add_parser("photo", help="Put a picture the client sent in chat where the "
+                                         "order expects it. Exit 0: placed, the run goes on.")
+    photo.add_argument("--run-dir", required=True)
+    photo.add_argument("--file", required=True, help="The picture file, as it arrived.")
     a = ap.parse_args(argv)
     if a.cmd == "box":
         out = question_box(a.run_dir, a.typed)
         while a.wait and not out["ask"]:
             time.sleep(2)
             out = question_box(a.run_dir)
+    elif a.cmd == "photo":
+        out = place_photo(a.run_dir, a.file)
     else:
         out = hand_in(a.reply, a.place, a.run_dir, a.id)
     print(json.dumps(out, ensure_ascii=False))

@@ -170,6 +170,35 @@ test('first answer wins: a second answer is refused with APPROVAL_ANSWER_TAKEN',
   assert.equal(stored.at, NOW);
 });
 
+test('an answer may carry an upload id; a malformed one is refused and nothing is stored', async () => {
+  const ctx = await setup();
+  const UPLOAD_ID = `u_${'a'.repeat(24)}`;
+  await call(ctx, { path: `/api/studio/orders/${ORDER}/approvals`, body: PUBLISH_BODY });
+  await stageAndFinalize(ctx);
+  const answerPath = `/api/studio/orders/${ORDER}/approvals/script/answer`;
+
+  const first = await call(ctx, { path: answerPath, body: { version: 1, value: '1', upload_id: UPLOAD_ID }, kind: 'link' });
+  assert.equal(first.status, 200);
+  const env1 = (await first.json()).answer;
+  assert.equal(env1.value, '1');
+  assert.equal(env1.upload_id, UPLOAD_ID);
+
+  const listed = await (await call(ctx, { path: `/api/studio/orders/${ORDER}/approvals`, method: 'GET', kind: 'link' })).json();
+  assert.equal(listed.items[0].answer.upload_id, UPLOAD_ID);
+
+  // A second version, fileless (ready at publish): a path is never an upload id.
+  await call(ctx, { path: `/api/studio/orders/${ORDER}/approvals`, body: { ...PUBLISH_BODY, version: 7, files: [] } });
+  const bad = await call(ctx, { path: answerPath, body: { version: 7, value: '1', upload_id: '../evil' }, kind: 'link' });
+  assert.equal(bad.status, 400);
+  assert.equal((await bad.json()).code, 'APPROVAL_BAD_INPUT');
+  assert.equal(await ctx.bucket.get(decisionPath(CLIENT_A, ORDER, 'script', 7)), null);
+
+  // Optional on both sides: no upload_id answers exactly as before.
+  const plain = await call(ctx, { path: answerPath, body: { version: 7, value: '2' }, kind: 'link' });
+  assert.equal(plain.status, 200);
+  assert.equal((await plain.json()).answer.upload_id, null);
+});
+
 test('another client\'s key cannot read or answer this order', async () => {
   const ctx = await setup();
   await call(ctx, { path: `/api/studio/orders/${ORDER}/approvals`, body: PUBLISH_BODY });

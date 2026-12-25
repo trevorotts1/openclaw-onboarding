@@ -255,6 +255,8 @@ def answer_item(base_url, key, order_id, stage, version):
         return {"stage": item.get("stage"), "version": stored,
                 "question": item.get("text"), "choices": item.get("choices") or [],
                 "value": recorded.get("value"), "by": by, "at": at,
+                "upload_id": recorded.get("upload_id") if isinstance(
+                    recorded.get("upload_id"), str) else None,
                 "created_at": item.get("created_at"),
                 "digest": _item_digest(item)}
     return None

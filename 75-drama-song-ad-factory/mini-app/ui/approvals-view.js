@@ -59,6 +59,8 @@
 
 // The page's link key parser — T07 owns service-client.js (32 or 64 hex).
 import { linkKey } from "./service-client.js";
+// The studio's one uploader (upload/upload.js), reused for "Send a photo".
+import { sendFile } from "./upload/upload.js";
 
 // The page's own heading words. A card past its first version says so, so the
 // client can tell a first look from a second one.
@@ -632,6 +634,69 @@ function storyboardControls(ctx, item) {
 // ── a question of the engine ─────────────────────────────────────────────────
 const isLink = (line) => /^https:\/\/\S+$/.test(line);
 
+// "Send a photo" (the photo problem card's first button): pick a picture, send
+// it with the studio's uploader, and answer with the upload's id in the new
+// optional field. An older service ignores that field and the tap still answers
+// as today. A file that is no JPG/PNG/WEBP by its first bytes sends nothing.
+const PHOTO_AGAIN = 'Send it again as a JPG or PNG. Tap "Send a photo".';
+
+async function isPicture(file) {
+  if (!file || typeof file.slice !== "function") return false;
+  const b = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  return (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff)
+    || (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47)
+    || (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46
+      && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50);
+}
+
+function pickFile(input) {
+  return new Promise((resolve) => {
+    const done = (file) => resolve(file || null);
+    input.addEventListener("change", () => done(input.files && input.files[0]));
+    if (typeof input.addEventListener === "function") input.addEventListener("cancel", () => done(null));
+  });
+}
+
+async function sendPhoto(ctx, item, choice, input) {
+  // A card answered elsewhere takes no photo, whatever the page still shows.
+  try {
+    const now = arrange(await globalThis.studioService.listApprovals(ctx.orderId));
+    const same = now.find((i) => cardKey(i) === cardKey(item));
+    if (same && same.closed) { ctx.items = now; paint(ctx); showNotice(ctx, item, TAKEN); return; }
+  } catch { /* the answer below re-checks the same way */ }
+  const picked = pickFile(input);
+  if (typeof input.click === "function") input.click();
+  const file = await picked;
+  try { input.value = ""; } catch { /* a shim may not hold a value */ }
+  if (!file) return;
+  if (!(await isPicture(file))) { announce(PHOTO_AGAIN); return; }
+  const key = linkKey();
+  if (!key) { announce("This page is not connected to the studio yet, so no photo can be sent."); return; }
+  announce("Sending your photo…");
+  let uploadId;
+  try { uploadId = (await sendFile(file, key)).upload_id; }
+  catch (err) { announce(errText(err)); return; }
+  return submit(ctx, item, String(choice.n), uploadId);
+}
+
+async function answerWithUpload(ctx, item, value, uploadId) {
+  const key = linkKey();
+  if (!key) throw named("This page is not connected to the studio yet.", "APPROVAL_NO_KEY");
+  const res = await fetch(
+    `/api/studio/orders/${encodeURIComponent(ctx.orderId)}/approvals/${encodeURIComponent(item.stage)}/answer`,
+    { method: "POST", cache: "no-store",
+      headers: { "Content-Type": "application/json", "x-ds-key": key },
+      body: JSON.stringify({ version: item.version, value, upload_id: uploadId }) });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || data.ok === false) {
+    const err = new Error((data && data.message) || `The studio answered ${res.status}.`);
+    err.code = (data && data.code) || "APPROVAL_ANSWER_REFUSED";
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
 function decisionControls(ctx, item) {
   const gate = { pending: 0, failed: false, answerButtons: [] };
   const files = Array.isArray(item.files) ? item.files : [];
@@ -662,7 +727,13 @@ function decisionControls(ctx, item) {
     box.value = "";
     ctx.boxes.push(box);
   }
+  const photo = choicesOf(item).find((c) => plainLabel(c) === "Send a photo") || null;
+  const photoInput = photo ? el("input", {
+    id: `photo-${item.stage}-${item.version}`, type: "file",
+    accept: "image/jpeg,image/png,image/webp", hidden: true, style: "display:none",
+  }) : null;
   gate.answerButtons = choicesOf(item).map((c) => actionBtn(c.label, () => {
+    if (photo && c === photo) return sendPhoto(ctx, item, c, photoInput);
     if (c !== change) return submit(ctx, item, String(c.n));
     const words = String(box.value || "").trim();
     if (!words) {
@@ -676,6 +747,7 @@ function decisionControls(ctx, item) {
     ...rows,
     box ? el("label", { class: "hint", for: id, text: "Want something changed? Type it here." }) : null,
     box,
+    photoInput,
     el("div", { class: "actions" }, gate.answerButtons),
   ];
 }
@@ -752,7 +824,7 @@ function showNotice(ctx, item, text) {
   announce(text);
 }
 
-async function submit(ctx, item, value) {
+async function submit(ctx, item, value, uploadId = null) {
   announce("Saving your answer…");
   try {
     if (isDecision(item)) {
@@ -765,7 +837,9 @@ async function submit(ctx, item, value) {
         return;
       }
     }
-    const resp = await globalThis.studioService.answerApproval(ctx.orderId, item.stage, item.version, value);
+    const resp = uploadId
+      ? await answerWithUpload(ctx, item, value, uploadId)
+      : await globalThis.studioService.answerApproval(ctx.orderId, item.stage, item.version, value);
     const recorded = resp && resp.answer;
     item.answer = recorded && recorded.value != null
       ? recorded
