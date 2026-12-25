@@ -25,6 +25,8 @@ QUESTION_RE = re.compile(
     r"<section\b[^>]*\bdata-block\s*=\s*[\"']question-block[\"'][^>]*>(.*?)</section>", re.I | re.S)
 ANCHOR_RE = re.compile(r"<a\b([^>]*)>(.*?)</a\s*>", re.I | re.S)
 HREF_RE = re.compile(r"\bhref\s*=\s*[\"']([^\"']*)[\"']", re.I)
+# How an owner says there is none, as `words` spells it: the question's own "none yet" and the intake's NONE_WORDS.
+NO_PROOF = ("none yet", "none", "no", "n a", "not applicable", "nothing")
 PROOF_STRIP_RE = re.compile(r"\bdata-block\s*=\s*[\"']proof-strip[\"']", re.I)
 
 
@@ -92,9 +94,10 @@ def offer_terms(brief, offer):
 
 
 def confirmed_proof(offer):
-    """The confirmed proof facts a stored offer holds."""
+    """The confirmed proof facts a stored offer holds. "None yet", which the question itself offers, is no proof."""
     return [f for f in ((offer or {}).get("facts") or []) if isinstance(f, dict) and f.get("state") == "confirmed"
-            and re.search(r"proof|testimonial|credential", str(f.get("name", "")), re.I)]
+            and re.search(r"proof|testimonial|credential", str(f.get("name", "")), re.I)
+            and " ".join(words(f.get("value"))) not in NO_PROOF]
 
 
 def check(html, body, brief=None, offer=None, destination=None, plan=None, proof_confirmed=False):

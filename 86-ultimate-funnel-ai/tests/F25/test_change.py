@@ -50,7 +50,8 @@ class TestChangeLater(unittest.TestCase):
             calls = w.recipe_calls("pages.install_code")
             self.assertEqual(1, len(calls), "only the one block whose hash changed is sent")
             self.assertEqual(("solo-b01", False), (calls[0]["inputs"]["code_id"], calls[0]["inputs"]["append"]))
-            self.assertIn("/page-builder/page-1", calls[0]["inputs"]["start_url"])
+            self.assertEqual("https://app.gohighlevel.com/location/location-a/page-builder/page-1", calls[0]["inputs"]["start_url"],
+                             "the editor does not open at an address with /v2")
             self.assertEqual(expected2["blocks"][0]["sha256"], hashlib.sha256(file_of(calls[0]).read_bytes()).hexdigest())
             self.assertEqual([b["sha256"] for b in expected2["blocks"]], [b["sha256"] for b in res["details"]["blocks"]])
             self.assertNotEqual(prior["blocks"][0]["receipt"], res["details"]["blocks"][0]["receipt"])
@@ -314,7 +315,7 @@ class TestPublishGate(unittest.TestCase):
             res = w.module.handle(w.publish_ask(revision=1, page_id="page-1"))
             self.assertEqual(("refused", "unavailable"), (res["state"], res["failure_code"]))
             self.assertIn("owner-gated proof run", res["message"])
-            builder = "https://app.gohighlevel.com/v2/location/location-a/page-builder/page-1"
+            builder = "https://app.gohighlevel.com/location/location-a/page-builder/page-1"
             self.assertIn(f"Open {builder} and click Publish", res["recovery_action"])
             self.assertIn(builder, res["details"]["by_hand"][0])
             self.assertIn("blue Publish button at the top right", res["details"]["by_hand"][1])

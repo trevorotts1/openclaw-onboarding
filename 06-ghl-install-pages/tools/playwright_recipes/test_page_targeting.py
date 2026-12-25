@@ -2,12 +2,19 @@
 import json
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
 import skill6_playwright as runner
+from test_slow_screen import Clock, clocked
 
 BASE = 'https://app.convertandflow.com/v2/location/FIXTURE/'
+
+
+def setUpModule():
+    # A refusal comes only after the late part had its time; here that time passes on a fake clock.
+    unittest.enterModuleContext(clocked(Clock()))
 
 
 class Locator:
@@ -172,6 +179,28 @@ class ExistingPageTargetTests(unittest.TestCase):
                 with self.assertRaises(runner.Stop):
                     runner.ensure_page(page, step())
                 self.assertEqual(page.edited, [])
+
+    def test_a_funnel_page_whose_parts_are_drawn_late_is_opened(self):
+        """The real screen: title first, one Edit a second later; the address and the page list can be late too."""
+        for late in ('detail_edits', 'list_count', 'url'):
+            with self.subTest(late):
+                class Late(Page):
+                    born = time.monotonic()
+                    def __getattribute__(self, name):
+                        value = object.__getattribute__(self, name)
+                        if name != late or time.monotonic() >= type(self).born + 1:
+                            return value
+                        return value.replace('STEP_1/overview', 'STEP_1') if late == 'url' else 0
+                page = Late()
+                runner.ensure_page(page, step())
+                self.assertEqual(([1], 0), (page.edited, page.created))
+
+    def test_a_page_with_no_edit_button_still_stops(self):
+        page = Page()
+        page.detail_edits = 0
+        with self.assertRaisesRegex(runner.Stop, 'ambiguous variant Edit'):
+            runner.ensure_page(page, step())
+        self.assertEqual(page.edited, [])
 
     def test_website_opens_exact_card_among_unrelated_edit_buttons(self):
         page = Page('website')

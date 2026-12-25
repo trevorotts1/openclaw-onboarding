@@ -5,14 +5,16 @@ All notable changes to this skill are documented here.
 ## [v1.0.6] - December 24, 2026
 
 ### Fixed
-- Version B is built as the idea the owner said yes to. The agent now reads in plain words what each code B0 to B8 changes, the card must say it in the same words ("Version B changes only ..."), and a build of another idea than the card named is refused before anything starts.
-- The owner's own new words reach version B. The card shows them in quotes, `page.build_version_b` carries them in its new optional input `words`, and they stand on the page exactly so; the reviewer still scores them.
-- After the owner's yes to a page the agent no longer looks for a "promise id". It reads that no promise record exists, that the page key is the name to send, and that the build is sent again at once.
+- A page that exists is opened in Convert & Flow's editor at the editor's own address. At the address with `/v2` the editor never opened, so no change of an installed page went through, and the owner was sent there to press Publish.
+- An owner who answers "none yet" to the question about proof has given no proof. The finished page was refused because those words were not on it.
 - The page stands dimmed behind the open form. A doubled percent sign made that color invalid, and the browser left it out.
 - The page's writer is no longer asked what follows the form or the checkout. The owner is never asked that, and the lines held promises nobody gave.
 - A page the look keeps refusing always ends with an answer in the app. A job that reaches its time limit goes on in a new computer, and the two rewrites are now counted across all of them.
 - A rewrite that was cut off goes on with what the look had named, instead of looking at the same words again.
 - A look that is cut off three times ends the job and the owner is told so, instead of beginning again without end.
+- Version B is built as the idea the owner said yes to. The agent now reads in plain words what each code B0 to B8 changes, the card must say it in the same words ("Version B changes only ..."), and a build of another idea than the card named is refused before anything starts.
+- The owner's own new words reach version B. The card shows them in quotes, `page.build_version_b` carries them in its new optional input `words`, and they stand on the page exactly so; the reviewer still scores them.
+- After the owner's yes to a page the agent no longer looks for a "promise id". It reads that no promise record exists, that the page key is the name to send, and that the build is sent again at once.
 - Pictures sent in two answers are all kept. A second answer with fewer than nine pictures used to take the place of the first without a word. Now it is added, nine or more take the earlier ones' place, and the owner reads which of the two before saying yes.
 - "None." with a full stop, and "none yet", say that an offer has no terms. They used to be kept as a term, and the page was then asked to show that word.
 - `move --look` says how many campaigns, pages and quizzes this box holds and whether they are already in the app. It changes nothing. Command Center uses it so the owner moves the campaigns with a press in Settings and types no command.
