@@ -132,7 +132,8 @@ class TestKindsContract(unittest.TestCase):
                 self.assertEqual(("decision", "approve"), ("decision", body["decision"]))
                 self.assertEqual("sms:chat1:msg1", body["source_message_ref"])
                 self.assertEqual("recorded_consent_not_cryptographically_sealed", body["verification_class"])
-                self.assertEqual([("GET", "/api/approval-requests/req_abc123")], [c[:2] for c in calls[1:]],
+                self.assertEqual([("GET", "/api/approval-requests/req_abc123"),
+                                  ("GET", "/api/launch-approvals/apr_12345678")], [c[:2] for c in calls[1:]],
                                  "an approved chat answer is read back from Command Center's own record")
 
                 calls.clear()

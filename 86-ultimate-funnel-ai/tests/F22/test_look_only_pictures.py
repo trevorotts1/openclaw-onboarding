@@ -192,7 +192,7 @@ class TestTheRealLookOfOnePageRevision(unittest.TestCase):
     def refused(self, result, code, *said):
         """No pass and no receipt anybody could take for one."""
         self.assertEqual(("failed", code), (result["state"], result["failure_code"]), result["message"])
-        self.assertEqual({}, result["details"])
+        self.assertEqual(["full_text"], list(result["details"]))
         for words in said:
             self.assertIn(words, result["message"])
 
@@ -266,7 +266,7 @@ class TestTheRealLookOfOnePageRevision(unittest.TestCase):
 
     def test_a3_no_way_to_make_pictures_is_said_in_plain_words_and_nobody_is_asked_to_look(self):
         self.r.host.browser = "missing"
-        self.refused(self.look(), "unavailable", "the phone and desktop pictures of this page revision could not be made on this machine",
+        self.refused(self.look(), "unavailable", "The phone and desktop pictures of this page revision could not be made on this machine",
                      "nobody looked at it", "there is no browser on this machine")
         self.seed_a_page_with_a_popup_form()
         self.r.host.browser = "cannot open the form"

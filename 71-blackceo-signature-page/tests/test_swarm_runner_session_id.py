@@ -89,10 +89,14 @@ if kind == "work":
     for rel in ("internal-manuscript.md", "public-copy.md", "copy-manifest.json"):
         (run / "copy" / rel).write_text("{}\n", encoding="utf-8")
 else:
-    (run / "private" / "notes" / "copy-stage-review.md.scores.json").write_text(json.dumps({
+    planned = run / "private" / "review-papers"  # one paper for every start of the reviewer, else a good one
+    papers = json.loads(planned.read_text(encoding="utf-8")) if planned.is_file() else []
+    paper = papers.pop(0) if papers else json.dumps({
         "verdict": "pass", "criteria": {"craft": {
-            "score": 9, "note": "Read the manuscript on disk end to end against the stage rubric."}}}),
-        encoding="utf-8")
+            "score": 9, "note": "Read the manuscript on disk end to end against the stage rubric."}}})
+    planned.write_text(json.dumps(papers), encoding="utf-8")
+    if paper:
+        (run / "private" / "notes" / "copy-stage-review.md.scores.json").write_text(paper, encoding="utf-8")
 '''
 
 
@@ -189,6 +193,47 @@ class SwarmSessionIdTest(unittest.TestCase):
         self.assertEqual((len(started), len(set(started))), (5, 5))  # the retry is a start of its own
         self.assert_recorded(first, started[:2], started[2])
         self.assert_recorded(second, started[3:4], started[4])
+
+    def test_a_reviewer_whose_paper_alone_is_refused_writes_it_once_more(self):
+        """A whole build was thrown out for one short note, with every mark high enough."""
+        def paper(score, note, verdict="pass"):
+            return json.dumps({"verdict": verdict, "criteria": {"craft": {"score": score, "note": note}}})
+
+        short, long = paper(9, "Good."), "Read the manuscript on disk end to end against the stage rubric."
+        for nth, (papers, told) in enumerate((
+                ([short], None), (["no JSON"], None),
+                ([short, short], "write_review.py refused the review: FAIL"),
+                ([short, ""], "review worker produced no scores after 1 retry"),  # the refused paper is not read again
+                (["no JSON", "no JSON"], "review scores file is not valid JSON"),
+                ([short, paper(8, long)], "the reviewer changed its marks when it was asked only for its paper"),
+                ([paper(9, "Bad.", "fail"), paper(9, long)], "the reviewer changed its marks when it was asked only for its paper"))):
+            with self.subTest(papers=papers):
+                run = self.new_run(f"paper-{nth}")
+                (run / "private/review-papers").write_text(json.dumps(papers), encoding="utf-8")
+                code, out = self.swarm(run, "claude-nine")
+                nodes = json.loads((run / "private/runner-state.json").read_text(encoding="utf-8"))["nodes"]
+                review = nodes["copy:review:stage"]
+                self.assertEqual((review["status"], len(review["attempts"])), ("blocked" if told else "done", 2), out)
+                self.assertIn(told or "", review.get("blocked_reason") or "")
+                self.assertEqual(len(nodes["copy:work:stage"]["attempts"]), 1, "the words are not written again")
+                brief = (run / "private/briefs/copy-stage-review-attempt2.md").read_text(encoding="utf-8")
+                self.assertIn("is not valid JSON" if papers[0] == "no JSON" else "note is 5 characters; at least 40 required"
+                              if papers[0] == short else "note is 4 characters", brief)
+
+    def test_the_words_of_a_page_have_30_minutes_and_every_worker_is_told_its_own_time(self):
+        """A real first draft was cut off at 15 minutes, with its last file still to write."""
+        run = self.new_run("time")
+        (run / "brief.md").write_text("The brief.\n", encoding="utf-8")
+        runner = swarm_runner.Runner(run, self.contract, {}, {}, "generic-shell", "custom-worker", stages=["copy", "font-action-plan"])
+        minutes = {name: runner.timeout_for(node) / 60 for name, node in runner.nodes.items() if node["kind"] != "stageclose"}
+        self.assertEqual(minutes, {"copy:work:stage": 30, "copy:review:stage": 10, "font-action-plan:work:stage": 15})
+        with mock.patch.object(swarm_runner.governed_runner, "admit"), \
+                mock.patch.object(swarm_runner.subprocess, "run", side_effect=subprocess.TimeoutExpired("custom-worker", 1)) as start:
+            for name in minutes:
+                node = runner.nodes[name]
+                runner.spawn_worker(node, run / "brief.md", "note.md", runner.timeout_for(node))
+        self.assertEqual([(one.kwargs["timeout"], one.kwargs["env"]["SKILL71_WORKER_SECONDS"]) for one in start.call_args_list],
+                         [(1800, "1800"), (600, "600"), (900, "900")])
 
     def test_d16fu4_a3_a_start_that_times_out_is_recorded_under_its_id(self):
         for runtime in CLAUDE_RUNTIMES:

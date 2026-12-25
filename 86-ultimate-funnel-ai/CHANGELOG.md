@@ -2,6 +2,18 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.9] - December 25, 2026
+
+### Changed
+- The F53 kinds contract test now expects the two reads after an approved chat answer, in order: the request, then the yes. Tests only: this skill's behaviour is unchanged.
+### Fixed
+- A form's field that Convert & Flow marks in no way we knew, such as a file a visitor has to send, is counted by its own name. Before, a form that also asks for a file read as "first name and email", and the page promised less than the form asks for.
+- A page whose reader wrote a report that could not be used, also when it was asked once more, is refused in a plain sentence that says so and what to do. Before, the owner read "the look is refused at round 1 of 3".
+- A page whose file is not there is called not built, and the next step is to build it again. Before, the owner read the file's folder path. The other refusals of Skill 71 show no folder path either; what the script said stands whole in `details.full_text`.
+- A Stop that worked is told as one. Work that was sent and has not answered stands under "Stopped", as told to stop and not started again, and only a step that really goes on stands under "Could not stop". The card says each kind of work once and in words. Before, an owner whose page build had stopped read three times "Could not stop work; already sent and the answer is not known", with the command's number. The numbers stay in the result's details.
+- An owner reads the name of the sign-up form and never its number: 'Your sign-up form "Join the class" has no fields yet'. The name is read from the form's own public page; where that shows none, the message says "your sign-up form". Before, it said the form's number, which the owner had never seen.
+- The reason of a page that was not made begins with the reason itself. "The page's preparation refused:" and the names of our other steps stand in `details.full_text` only. A page whose words were not finished says that, or the writer's own reason; before, it showed the runner's note to the next writer.
+
 ## [v1.0.8] - December 25, 2026
 
 ### Changed
