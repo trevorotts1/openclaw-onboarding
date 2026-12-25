@@ -217,8 +217,8 @@ Result:
   those lines word for word. Once the owner has clicked, send `page.publish` again with the same
   yes: the engine reads the live address itself and records the page as published only if it finds
   this version there. A domain can show a bot check to every program, and the engine never goes round
-  one. Then `page.publish`, `page.restore` and `finish.promote` give a sentence in `details.plan` that
-  only the owner can confirm: that the page is there. Ask for it with `approval.ask` as the answer says.
+  one. Then `page.publish`, `page.restore` and `finish.promote` give, as the plan in their details, a sentence
+  that only the owner can confirm: that the page is there. Ask for it with `approval.ask` as the answer says.
   The page is then kept as seen by the owner (`seen_by_owner_at`), never as read by the engine, and the
   engine cannot watch it: tell the owner so.
 
