@@ -240,9 +240,17 @@ class Plan(RunCase):
                     self.plan()
         cp.refuse_unfit_small_print(["You get the link by email.", "We email you the link right after you pay.", "The link arrives in your inbox.",
                                      "No sign-up fee.", "The class takes you to a finished plan.", "Your workbook goes to your inbox.",
-                                     "Recording included.", "Two hours, live.", "Watch the recording if you miss it.", "You pay on the next page.",
+                                     "Recording included.", "Two hours, live.", "Watch the recording if you miss it.", "Pay next, and your place is yours.",
+                                     "Pay on the next page and your seat is saved.", "The checkout page shows $97.", "Next, you choose your seat.",
                                      "Live at 3:00 PM on Friday.", "Open your page every Monday.", "A short form asks for name, email, phone.",
                                      "Your payment is processed securely. You will see a confirmation right away."])
+
+    def test_a_line_that_only_names_our_checkout_page_or_the_next_page_is_refused(self):
+        """The first two stood under the first and the last button of a real page."""
+        for line in ("You pay on the next page.", "Your next step is the checkout page.", "Checkout page next.", "The next step is on the next page.",
+                     "Pay securely on our checkout page.", "Continue to checkout."):
+            with self.subTest(line), self.assertRaisesRegex(cp.PlanError, "only names our checkout page or the next page. Say what the visitor gets"):
+                cp.refuse_unfit_small_print([line])
 
     def test_buttons_that_are_not_where_the_copy_spec_puts_them_are_refused(self):
         path = self.run_dir / "copy" / "internal-manuscript.md"

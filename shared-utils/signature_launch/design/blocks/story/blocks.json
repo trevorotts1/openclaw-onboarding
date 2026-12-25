@@ -29,7 +29,7 @@
     },
     {
       "id": "pain-split",
-      "drawing": "Two halves: one tall photo on the left, the headline, the copy and one solid button on the right, with a clear gap between them and a short accent rule above the headline (on a phone the photo sits above the words).",
+      "drawing": "Two halves: one photo in its own shape on the left, the headline, the copy and one solid button on the right, with a clear gap between them and a short accent rule above the headline (on a phone the photo sits above the words).",
       "grounds": ["ground_light", "ground_dark"],
       "copy": {
         "headline": {"kind": "text", "required": false},
@@ -65,7 +65,7 @@
     },
     {
       "id": "solution-split",
-      "drawing": "Two halves: the headline, the copy and one solid button on the left, one tall photo on the right with a solid accent block showing along its right and bottom edges (on a phone the photo sits above the words).",
+      "drawing": "Two halves: the headline, the copy and one solid button on the left, one photo in its own shape on the right with a solid accent block showing along its right and bottom edges (on a phone the photo sits above the words).",
       "grounds": ["ground_light", "ground_dark"],
       "copy": {
         "headline": {"kind": "text", "required": true},

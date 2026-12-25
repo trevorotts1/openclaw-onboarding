@@ -1,3 +1,10 @@
+## [1.3.51] - 2026-12-25 - a picture beside the words keeps its own shape, and a line under a button says what the visitor gets
+
+- `shared-utils/signature_launch/design/blocks/close/close.css`: the picture beside the founder's letter keeps its own shape. It stood in a frame of 3 to 4, so an owner's wide photo of an open notebook lost its left side.
+- `shared-utils/signature_launch/design/blocks/story/story.css`, `blocks.json`: the same for the two sections with a picture in one half and the words in the other. Pictures that words stand on, and the round, arched and cut ones, are framed as before.
+- `shared-utils/signature_launch/design/conversion/conversion_plan.py`: a line under a button whose whole message is our checkout page or the next page ("You pay on the next page.", "Your next step is the checkout page.") is refused. A line that names it and says what the visitor gets passes.
+- No page check, mark or limit changes.
+
 ## [1.3.50] - 2026-12-24 - the average of a look covers every line, one misread word ends no look, and the client hears first when a model cannot make a page
 
 - `scripts/render_page.py`: a page's pictures are taken with reduced motion, as the motion kit asks of picture tools. On a busy computer the scroll outran a part that appears on sight, and its logo or photo was missing from the picture.
