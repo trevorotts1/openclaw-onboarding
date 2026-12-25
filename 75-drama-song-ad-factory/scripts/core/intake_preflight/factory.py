@@ -240,6 +240,11 @@ def client_message_for_place(place, code, facts=None, settings=None):
     return client_message(code, facts=facts, settings=settings)
 
 
+def _card_label(name):
+    """One card label from the message list's own labels, never typed here."""
+    return str((client_messages_doc().get("labels") or {}).get(name) or "")
+
+
 def _client_explanation(code, env, data=None):
     """Owner order 2026-11-20: a stop the client sees always carries four
     plain parts (loud_failure.explain_stop). Read-only; never changes the stop."""
@@ -4847,8 +4852,10 @@ def start_engine_run(run_dir, clock=time.time):
 
 MOST_SHOWN = 40        # files on one card: MAX_APPROVAL_FILES of the mini app's service
 SCRIPT_TRIES = 3       # a script nobody can read is written again this often
-#: shortcut: when all three versions are still unreadable after that, the run stands still with its
-#: `tv_script_error`; ask for them once more, with a rest in between, if that is ever seen.
+SCRIPT_RERUNS = 2      # further writer rounds after the trouble is told, with a rest before each:
+                       # a writer call costs the client's limit, so the rounds are a small fixed
+                       # number, and then the item waits visibly with the trouble told
+SCRIPT_REST_S = 60     # the rest between those rounds, as the engine's own rest after a break
 LINE_GAP_S = 0.4       # the quiet after a spoken line, as in tv_drama.py's own example
 
 #: shortcut: tv_drama.py asks for its script as JSON, and writers.py sends back every text with
@@ -4917,8 +4924,169 @@ def _write_script(run, item):
     run.note(item["id"], brief=brief + "\n" + SCRIPT_LAYOUT, max_chars=tv.TRIM_MAX_CHARS, plain_lines=True)
 
 
+def _script_alt(run, item):
+    """Is there a readable script this run can go on with instead of this item?"""
+    if re.fullmatch(r"script-\d+", item["id"]):
+        for other in run.items.values():
+            if other["id"] == item["id"] or not re.fullmatch(r"script-\d+", other["id"]):
+                continue
+            if other["status"] == "done" and str(other.get("file") or "").endswith(".json"):
+                return True
+            if other["status"] in ("landed", "checked") and str(other.get("file") or "").endswith(".txt"):
+                if _script_doc(_engine_part("story")._item_text(other) or ""):
+                    return True
+        return False
+    file = (run.items.get("voice-track") or {}).get("tv_script_file") or ""
+    return str(file).endswith(".json") and Path(file).is_file()
+
+
+def _script_settle(run, item):
+    """An unreadable script that a readable one replaces is over: settled done, so the run can finish."""
+    status = item["status"]
+    if status == "landed":
+        run.move(item["id"], "checked", "done")
+    elif status == "check_failed":
+        run.move(item["id"], "waiting_client", "done")
+    elif status == "waiting_client":
+        run.move(item["id"], "done")
+    else:
+        return False
+    run.note(item["id"], error=None, script_settled=True)
+    if not re.fullmatch(r"script-\d+", item["id"]):
+        track = run.items.get("voice-track") or {}
+        if track.get("tv_trim_item") == item["id"]:
+            run.note("voice-track", tv_trim_item=None, tv_trim_invalid=True)
+    return True
+
+
+def _script_episode(run):
+    """The moment this script trouble was first told, or None while no such trouble stands."""
+    first = (getattr(run, "trouble", None) or {}).get("first")
+    if first is None:
+        return None
+    return float(first) if any(i.get("script_trouble_first") == first for i in run.items.values()) else None
+
+
+def _script_tell(run, item):
+    """R-ERR-3 on the live run: the safe message in STATE.json at once, one operator line with the raw
+    detail. No second Ledger (the engine holding this run would go on with its older picture, and a
+    paid job could be sent twice). A kill between the lines loses nothing: the moment stands in the ledger, and
+    the operator line is written unless that moment is already there."""
+    ledger, now = _engine_part("ledger"), round(float(run.clock()), 3)
+    first = (getattr(run, "trouble", None) or {}).get("first")
+    if first is None:
+        plain = client_message("problem-unknown")
+        run.log("trouble", at=now, first=now,
+                parts={part: plain[part] for part in CLIENT_MESSAGE_PARTS})
+        first = now
+    report = Path(run.folder) / OPERATOR_REPORT
+    if not ledger._told(report, first, "unknown-error"):
+        plain = client_message("problem-unknown")
+        _jsonl_append(report, {
+            "at": float(first), "kind": "unknown-error", "code": "problem-unknown",
+            "raw_detail": "%s: writer answer is not a readable script after %d tries: %s" % (
+                item["id"], int(item.get("tries") or 0),
+                (_engine_part("story")._item_text(item) or "")[:500]),
+            "item": item["id"], "ladder_step": None, "ladder_road": None,
+            **{part: plain[part] for part in CLIENT_MESSAGE_PARTS}})
+    return float(first)
+
+
+def _script_clear(run):
+    """A readable script is here: the trouble this telling opened is over."""
+    if _script_episode(run) is not None:
+        run.log("trouble", parts=None)
+
+
+def _script_follow_up(run):
+    """Minute 15, if still stuck: the follow-up to the client and the operator notice, once each,
+    stamped with the moment the still-stuck line goes in the ledger, so a kill loses nothing."""
+    first = _script_episode(run)
+    if first is None:
+        return
+    now = round(float(run.clock()), 3)
+    if now - first < TROUBLE_WAIT_S:
+        return
+    ledger = _engine_part("ledger")
+    still = client_message("problem-still-stuck")
+    parts = {part: still[part] for part in CLIENT_MESSAGE_PARTS}
+    if (run.trouble or {}).get("parts") != parts:
+        run.log("trouble", at=now, first=first, parts=parts)
+    at = float((run.trouble or {}).get("at") or now)
+    item = next((i["id"] for i in run.items.values() if i.get("script_trouble_first") == first), "engine")
+    notices = Path(run.folder).joinpath(*CLIENT_NOTICES)
+    if not ledger._told(notices, at, "client"):
+        _jsonl_append(notices, {"at": at, "to": "client", "item": item, **parts, "text": still["text"]})
+    report = Path(run.folder) / OPERATOR_REPORT
+    if not ledger._told(report, at, "still-stuck"):
+        detail = "%s: readable script still not here" % item
+        if report.exists():
+            for line in report.read_text(encoding="utf-8", errors="replace").splitlines():
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if row.get("at") == first and row.get("kind") == "unknown-error":
+                    detail = row.get("raw_detail") or detail
+                    break
+        _jsonl_append(report, {"at": at, "kind": "still-stuck", "code": "problem-still-stuck",
+                               "raw_detail": detail, "item": item, **parts})
+
+
+def _script_failed(run, item):
+    """One landed script nobody can read. Settled when another readable script carries the run;
+    otherwise told, parked past a rest, and asked for again a small fixed number of rounds, then
+    left waiting visibly in waiting_client, with the trouble standing."""
+    name, now = item["id"], float(run.clock())
+    reruns = int(item.get("reruns") or 0)
+    initial = bool(re.fullmatch(r"script-\d+", name))
+    if initial and _script_alt(run, item):
+        _script_settle(run, item)
+        return
+    if not initial and reruns >= SCRIPT_RERUNS and _script_alt(run, item):
+        if _script_settle(run, item):
+            _script_clear(run)
+        return
+    if int(item.get("tries") or 0) < SCRIPT_TRIES and not reruns:
+        run.move(name, "check_failed", "retry", error="it is not in the lines that were asked for")
+        return
+    first = _script_tell(run, item)
+    if reruns >= SCRIPT_RERUNS:
+        run.move(name, "check_failed", "waiting_client",
+                 error="it is not in the lines that were asked for", retry_at=None,
+                 script_trouble_first=first)
+    else:
+        run.move(name, "check_failed", error="it is not in the lines that were asked for",
+                 retry_at=round(now + SCRIPT_REST_S, 3), script_trouble_first=first)
+
+
+def _script_rerun(run, item):
+    """A parked script whose rest is over is asked for again, a small fixed number of rounds."""
+    name = item["id"]
+    if re.fullmatch(r"script-\d+", name) and _script_alt(run, item):
+        _script_settle(run, item)
+        return
+    if float(run.clock()) >= float(item.get("retry_at") or 0) \
+            and int(item.get("reruns") or 0) < SCRIPT_RERUNS:
+        run.move(name, "retry", reruns=int(item.get("reruns") or 0) + 1, retry_at=None)
+
+
+def _script_raise(run):
+    """The last turn of a beat (cmd_resume puts it there): while a script trouble stands, raise, so
+    the engine rests this run and tells it once more by its own road, and the trouble in STATE.json
+    is not cleared after the beat. Every part has had its turn by then: the writers were asked again
+    after their rest and the pictures went on meanwhile, which a raise in first_looks would hold back."""
+    if _script_episode(run) is None:
+        return False
+    item = next((i["id"] for i in run.items.values()
+                 if i.get("script_trouble_first") == _script_episode(run)), "script")
+    raise RuntimeError("%s: readable script still not here" % item)
+
+
 def _tv_scripts(run):
-    """Every script of a TV drama is asked for in plain lines and kept as the JSON tv_drama.py reads."""
+    """Every script of a TV drama is asked for in plain lines and kept as the JSON tv_drama.py reads.
+    One nobody can read after SCRIPT_TRIES is told (R-ERR-3), asked for again after a rest a small
+    fixed number of rounds, and never holds up a run that has another readable version."""
     for item in list(run.items.values()):
         if item["kind"] != "text" or not re.fullmatch(r"script-(\d+(-v\d+)?|(trim|change)-\d+)", item["id"]):
             continue
@@ -4930,11 +5098,23 @@ def _tv_scripts(run):
                 file = Path(item["file"]).with_suffix(".json")
                 _write_json(file, doc)
                 run.note(item["id"], file=str(file), error=None)
-            elif item["status"] == "landed" and item["tries"] < SCRIPT_TRIES:
-                run.move(item["id"], "check_failed", "retry", error="it is not in the lines that were asked for")
+            elif item["status"] == "landed":
+                _script_failed(run, item)
+        elif item["status"] == "check_failed" and item.get("retry_at") is not None:
+            _script_rerun(run, item)
     versions = [i for i in run.items.values() if re.fullmatch(r"script-\d+", i["id"])]
-    if not run.order.get("script_item") and versions and all(i["status"] == "done" for i in versions):
-        _use_script(run, next((i["id"] for i in versions if str(i["file"]).endswith(".json")), versions[0]["id"]))
+    readable = [i for i in versions if i["status"] == "done" and str(i["file"]).endswith(".json")]
+    if readable and not run.order.get("script_item"):
+        _use_script(run, readable[0]["id"])
+    if readable:
+        _script_clear(run)
+        for other in versions:
+            if other["status"] in ("landed", "check_failed", "waiting_client") \
+                    and str(other.get("file") or "").endswith(".txt") \
+                    and (int(other.get("tries") or 0) >= SCRIPT_TRIES or other.get("reruns")
+                         or other["status"] == "waiting_client"):
+                _script_settle(run, run.items[other["id"]])
+    _script_follow_up(run)
 
 
 def _use_script(run, name):
@@ -4954,7 +5134,7 @@ def _this_round(run, card, item):
 
 
 def _show_script(run, tv, decisions):
-    """The story and the words. With "Change it" the client's words go to the writer (decisions.py),
+    """The script page. With "Change it" the client's words go to the writer (decisions.py),
     and the next round is opened here too, so that it is a page to read again and not a raw file."""
     if "script-ok" not in run.decisions and any(i["status"] != "done" for i in run.items.values()
                                                 if re.fullmatch(r"(script|lyrics)-\d+", i["id"])):
@@ -4973,7 +5153,7 @@ def _show_script(run, tv, decisions):
     _engine_part("ledger")._replace(page, text.strip() + "\n")
     if tv and run.order.get("script_item") != name:
         _use_script(run, name)
-    decisions.ask(run, "script-ok", show=[{"item": name, "file": str(page), "label": "The story and the words"}])
+    decisions.ask(run, "script-ok", show=[{"item": name, "file": str(page), "label": _card_label("story-and-words")}])
 
 
 def _show_pictures(run, decisions):
@@ -4996,7 +5176,7 @@ def _show_pictures(run, decisions):
 
 
 def _show_sound(run, decisions):
-    """The voices and the music of a TV drama. "Change it" has the lines written again with the
+    """The sound page of a TV drama. "Change it" has the lines written again with the
     client's words: what stays word for word keeps its voice file, and the music is made anew.
     shortcut: a wish about the sound of a voice, or how loud the music is, does nothing yet."""
     last = run.items.get("mix") or run.items["voice-track"]
@@ -5005,7 +5185,7 @@ def _show_sound(run, decisions):
         rec = run.decisions[rec["remade"][rec["id"]]]
     if rec is None and last["status"] == "done":
         decisions.ask(run, "sound-ok", show=[{
-            "file": str(run.folder / "sound" / "master.wav"), "label": "The voices and the music"}])
+            "file": str(run.folder / "sound" / "master.wav"), "label": _card_label("voices-and-music")}])
     if not rec or not rec.get("change_words") or rec.get("remade"):
         return
     name, after = "script-change-%d" % rec["round"], "%s-%d" % (rec["card"], rec["round"] + 1)
@@ -5075,8 +5255,9 @@ def cmd_resume(a):
             return envelope("resume", sid, "rejected", "no-ledger",
                             "There is no ledger in that folder, so there is nothing to resume.")
         ledger.open_run(run)
-    parts = ledger._workers                        # each part of the engine, with first_looks() before it
-    ledger._workers = lambda: [turn for part in parts() for turn in (first_looks, part)]
+    parts = ledger._workers                        # each part of the engine, with first_looks() before it,
+    # and _script_raise() last, so a script trouble stands in STATE.json while every part had its turn
+    ledger._workers = lambda: [turn for part in parts() for turn in (first_looks, part)] + [_script_raise]
     try:
         told = ledger.engine()
     finally:
