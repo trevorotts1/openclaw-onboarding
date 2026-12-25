@@ -132,7 +132,9 @@ class TestNoInventedRow(IntakeCase, unittest.TestCase):
         for not_a_fact in ("Seats are limited", "Register today", "testimonial", "guarantee"):
             self.assertNotIn(not_a_fact, text)
 
-        self.intake.answer("client-a", "run-a", "terms", "none")
+        for said, terms in (("None.", None), ("None yet", None), ("No refunds.", "No refunds."), ("none", None)):
+            self.intake.answer("client-a", "run-a", "terms", said)
+            self.assertEqual(terms, self.intake.offer("client-a", "run-a")["body"]["terms"], said)
         self.assertIsNone(self.intake.offer("client-a", "run-a")["body"]["terms"], "the owner said there are none")
         self.intake.answer("client-a", "run-a", "terms", "Free class. No purchase needed.")
         self.assertEqual("Free class. No purchase needed.", self.intake.offer("client-a", "run-a")["body"]["terms"])

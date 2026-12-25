@@ -2,6 +2,12 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.9] - December 24, 2026
+
+### Fixed
+- Pictures sent in two answers are all kept. A second answer with fewer than nine pictures used to take the place of the first without a word. Now it is added, nine or more take the earlier ones' place, and the owner reads which of the two before saying yes.
+- "None." with a full stop, and "none yet", say that an offer has no terms. They used to be kept as a term, and the page was then asked to show that word.
+
 ## [v1.0.8] - December 24, 2026
 
 ### Fixed

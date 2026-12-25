@@ -56,6 +56,18 @@ class Writing(unittest.TestCase):
         said["page_pictures"] += "\nhttps://storage.googleapis.com/msgsndr/here/media/9.png Bread 9"
         self.assertEqual(writing.missing(said, "opt_in", "standard"), [])
 
+    def test_a_part_of_the_pictures_joins_the_ones_sent_before_and_a_whole_list_takes_their_place(self):
+        def lines(*numbers, words="Bread"):
+            return "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png {words} {n}" for n in numbers)
+
+        first, whole = lines(*range(5)), lines(*range(1, 10))
+        self.assertEqual(writing.with_kept_pictures(None, first), (first, ""))
+        self.assertEqual(writing.with_kept_pictures(offer(page_pictures=first), lines(*range(5, 10))), (lines(*range(10)), "added to the 5 sent before"))
+        self.assertEqual(writing.with_kept_pictures(offer(page_pictures=whole), whole), (whole, ""), "the same list again is no news")
+        kept, _ = writing.with_kept_pictures(offer(page_pictures=first), lines(4, words="A better word"))
+        self.assertEqual(kept, lines(*range(4)) + "\n" + lines(4, words="A better word"), "one picture is there once, under its newest words")
+        self.assertEqual(writing.with_kept_pictures(offer(page_pictures=first), whole), (whole, "in place of 1 sent before"))
+
     def test_a_layout_with_more_places_than_pictures_stops_before_the_writing(self):
         """The layout is known only to Skill 71; what it needs is said before a model is asked for a word, and before a picture is opened."""
         from unittest import mock
