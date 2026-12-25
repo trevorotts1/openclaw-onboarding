@@ -96,6 +96,7 @@ PAGE = """<!doctype html>
 REVIEWER_SCRIPT = r'''#!/usr/bin/env python3
 """TEST-ONLY scripted reviewer: reads the sight word, scores the packet, writes real receipts."""
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -139,7 +140,7 @@ with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.St
     code = visual_check.main(["sight-test", str(run_dir), *flags, "--word", "QQQQQQQ" if nth <= entry.get("misread", 0) else word])
 if code != 0:
     sys.exit(1)
-if nth <= entry.get("stops", 0):  # it can see, and ends before a score
+if nth <= entry.get("stops", 0) or nth in (entry.get("stop_at") or []):  # it can see, and ends before a score
     sys.exit(1)
 low = entry.get("low") or {}
 reason = entry.get("reason") or "In section 1 the page is clean, readable and clearly made for this test."
@@ -153,7 +154,10 @@ averages = entry.get("averages") or {}  # {"1": 9.8, "2": 8}: one score for ever
 verdict = entry.get("verdict") or ("fail" if (low or auto) else "pass")
 defects = entry.get("defects") or (["the planned defect shows on this look"] if verdict == "fail" else [])
 packet_rel = (folder / "packet.json").relative_to(run_dir).as_posix()
-for number in map(int, (flag("--looks") or "1 2").split()):
+missing_second = (os.environ.get("SKILL71_REVIEWER_TASK", "look") == "look"
+                  and (folder / f"reviewer-brief-round-{round_no}-second.md").is_file()
+                  and not (folder / f"reviewer-brief-round-{round_no}-third.md").is_file())  # brief asks for only look 2
+for number in map(int, ["2"] if missing_second else (flag("--looks") or "1 2").split()):
     if str(number) in averages:
         told = entry.get("reason_3") or reason if number == 3 else reason
         scores = {line: {"score": averages[str(number)], "note": told} for line in scores}
@@ -168,6 +172,14 @@ for number in map(int, (flag("--looks") or "1 2").split()):
         code = write_review.main()
     if code != 0 or number == entry.get("ends_after"):
         sys.exit(1)
+if entry.get("change_first") == nth:  # a fresh reviewer that tries to rewrite another session's first look
+    first = run_dir / "private" / "reviews" / stage / "visual-check-1.review.json"
+    Path(os.environ["SKILL71_TEST_PLAN"]).with_name("first-before.txt").write_text(
+        hashlib.sha256(first.read_bytes()).hexdigest(), encoding="utf-8")
+    changed = json.loads(first.read_text(encoding="utf-8"))
+    changed["criteria"] = {line: {"score": 1, "note": "A meddling second look changed this first receipt for the test."}
+                           for line in changed["criteria"]}
+    first.write_text(json.dumps(changed), encoding="utf-8")
 sys.exit(0)
 '''
 
@@ -206,7 +218,8 @@ known.write_text(" ".join([*used, session]), encoding="utf-8")
 round_no, stage = re.match(r"# Skill 71 look, round (\d) of 3 \(([a-z-]+)\)", brief).groups()
 if json.loads(Path(os.environ["SKILL71_TEST_PLAN"]).read_text(encoding="utf-8"))[0].get("crash"):
     sys.exit(1)
-looks = "3" if "The verify command asked for a third look" in brief or '{"visual-check-3"' in brief else "1 2"
+looks = ("3" if "The verify command asked for a third look" in brief or '{"visual-check-3"' in brief
+         else "2" if "Write only the missing visual-check-2" in brief else "1 2")
 os.execv(sys.executable, [sys.executable, os.environ["SKILL71_TEST_REVIEWER"],
                           "--stage", stage, "--round", round_no, "--looks", looks])
 '''
@@ -946,7 +959,35 @@ class SecondReviewerTest(FixtureCase):
     def test_a_score_that_was_given_stands(self):
         fx = self.make()
         code, out = fx.repair(plan=[{"default": 6, "ends_after": 1}])
-        self.assertEqual((code, len(self.words(fx)), fx.report()["status"]), (1, 1, "refused"), out)
+        self.assertEqual((code, fx.report()["status"], len(self.words(fx))), (1, "blocked", 6), out)
+        self.assertEqual(fx.round_doc(1)["scores"]["1"]["type"], 6, "the 6 the first look gave still stands")
+
+    def test_a_reviewer_that_fails_in_the_second_look_is_finished_by_a_fresh_one_and_the_first_marks_stay(self):
+        fx = self.make()
+        code, out = fx.repair(plan=[{"default": 9, "ends_after": 1, "change_first": 2}])
+        self.assertEqual((code, fx.report()["status"]), (0, "passed"), out)
+        starts = [round_no for round_no, _ in self.words(fx)]
+        self.assertEqual(starts, ["1", "1"], "two starts in the round: the first look, then only the missing second")
+        reviews = fx.run_dir / "private" / "reviews" / "responsive-html"
+        first = json.loads((reviews / "visual-check-1.review.json").read_text(encoding="utf-8"))
+        second = json.loads((reviews / "visual-check-2.review.json").read_text(encoding="utf-8"))
+        self.assertEqual((first["reviewer_session"], second["reviewer_session"]),
+                         ("skill71-look-responsive-html-r1", "skill71-look-responsive-html-r1-second"))
+        self.assertEqual(fx.round_doc(1)["reviewer_sessions"],
+                         ["skill71-look-responsive-html-r1", "skill71-look-responsive-html-r1-second"])
+        self.assertEqual({one["score"] for one in first["criteria"].values()}, {9},
+                         "the first marks are the ones it wrote, not the ones the fresh reviewer tried to put there")
+        self.assertEqual(sha_file(reviews / "visual-check-1.review.json"),
+                         (fx.plan_path.with_name("first-before.txt")).read_text(encoding="utf-8").strip(),
+                         "visual-check-1 is byte for byte what the first session wrote")
+
+    def test_the_fresh_reviewer_is_asked_once_and_no_more(self):
+        fx = self.make()
+        code, out = fx.repair(plan=[{"default": 9, "ends_after": 1, "stop_at": [2]}])
+        self.assertEqual((code, fx.report()["status"], len(self.words(fx))), (1, "refused", 2), out)
+        self.assertIn("visual-check-2 is missing", out)
+        self.assertEqual(fx.round_doc(1)["reviewer_sessions"],
+                         ["skill71-look-responsive-html-r1", "skill71-look-responsive-html-r1-second"])
 
 
 NO_PLACE = "The whole thing is clean, readable and clearly made for this very test."
