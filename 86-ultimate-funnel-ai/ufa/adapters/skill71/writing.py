@@ -32,6 +32,9 @@ SALES_QUESTIONS = (
     ("checkout_price", "What price does that checkout page show?"),
 )
 OPTIONAL_QUESTIONS = (
+    # personas/rules.py plans one page for each of these groups; asked only later, it cost the owner one more card and the agent four commands
+    ("audience_profile", "Which groups of people is this for? Name one or more, each in a few words, with commas between them, like "
+                         "first-time authors, busy coaches. Each group can get a page of its own."),
     ("brand_colors", "What are your brand colors? Send color codes like #1A2B3C, or color names."),
     ("logo_picture", "What is the address of your logo picture (PNG or JPG) in your Convert & Flow media library? It goes at the top of the page."),
     ("fonts", "Which fonts does your brand use? Name one for headlines and one for text, or say none yet and I choose them for you."),

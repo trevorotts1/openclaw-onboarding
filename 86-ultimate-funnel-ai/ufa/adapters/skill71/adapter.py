@@ -585,6 +585,7 @@ class Skill71Adapter:
         """The owner's stored answers as Skill 71's own answers file; returns what write_intake.py is told of them."""
         inputs, client_id, run_id = command["inputs"], command["client_id"], command["run_id"]
         known = writing.answers(self._latest_body(client_id, run_id, "offer"))
+        known.pop("audience_profile", None)  # it chooses which pages are planned; the writer reads `audience`
         facts = {"run_id": run_id, "location_id": command["location_id"], "page_key": inputs["page_key"], "page_kind": kind71, "form": form,
                  "temperature": inputs["visitor_temperature"], "form_id": inputs["form_id"], "ad_promise": promise.ad_promise(brief),
                  "fewest_pictures": writing.FEWEST_PICTURES, "answers": known}

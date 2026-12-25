@@ -24,7 +24,14 @@ class Writing(unittest.TestCase):
     def test_the_questions_are_skill_71s_own(self):
         bank = {one["id"] for one in json.loads((SHARED / "client_intake/question-bank.json").read_text())["questions"]}
         self.assertEqual({name for name, _ in writing.QUESTIONS + writing.SALES_QUESTIONS + writing.OPTIONAL_QUESTIONS} - bank,
-                         {"checkout_url", "checkout_price", "logo_colors", "logo_picture"})
+                         {"checkout_url", "checkout_price", "logo_colors", "logo_picture", "audience_profile"})
+
+    def test_the_groups_of_people_are_asked_with_the_first_questions_and_hold_no_page_back(self):
+        first = {one["name"]: one for one in writing.missing({}, None, "standard")}
+        self.assertTrue(first["audience_profile"]["optional"])
+        self.assertNotIn("audience_profile", {one["name"] for one in writing.missing(writing.answers(offer(audience_profile="Parents")), None, "standard")})
+        said = {**{name: "said" for name, _ in writing.QUESTIONS}, "deliverables": "a; b; c; d; e", "page_pictures": "said"}
+        self.assertEqual(writing.missing(said, "opt_in", "standard"), [])
 
     def test_the_most_pictures_are_the_layouts_own(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -86,7 +93,7 @@ class Writing(unittest.TestCase):
         needed = [name for name, _ in writing.QUESTIONS]
         self.assertEqual(names(writing.answers(None), "sales"), [*needed, "price", "checkout_url", "checkout_price", "page_pictures"])
         self.assertEqual(writing.answers(offer("found", offer_name="Class")), {})
-        self.assertEqual(writing.answers(offer(audience_profile="Parents")), {"audience": "Parents"})
+        self.assertEqual(writing.answers(offer(audience_profile="Parents")), {"audience": "Parents", "audience_profile": "Parents"})
         colours = {"facts": [{"name": "brand_colour", "value": one, "state": "confirmed"} for one in ("#112233", "#FFFFFF")]}
         self.assertEqual(writing.answers(colours), {"brand_colors": "#112233, #FFFFFF", "logo_colors": "#112233, #FFFFFF"})
         self.assertEqual(writing.answers(offer(brand_colors="navy", logo_colors="orange")), {"brand_colors": "navy", "logo_colors": "orange"})
@@ -675,7 +682,8 @@ class Writing(unittest.TestCase):
                 adapter = rig.Skill71Adapter(host, rig.stand_ins.StoreStandIn(host=host, now=rig.stand_ins.Clock(),
                                                                              stage_reporter=rig.stand_ins.StageReporterStandIn()))
                 said = {**{name: "said" for name, _ in writing.QUESTIONS}, "deliverables": "a; b; c; d; e",
-                        "page_pictures": "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Bread" for n in range(9))}
+                        "page_pictures": "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Bread" for n in range(9)),
+                        "audience_profile": "Parents"}
                 adapter._latest_body = lambda _client, _run, kind: offer(**said) if kind == "offer" else None
                 ended = adapter.handle(rig.page_revision_commands({"page_kind": "opt_in"}))
                 self.assertEqual(host.kept.exists(), bool(cut_at), ended["message"])
@@ -691,6 +699,7 @@ class Writing(unittest.TestCase):
             self.assertTrue(did[0].endswith(adapter_module.RETURNED + second))
             did, ended, run = computer()
             self.assertEqual(did, ["", "look"], "both rewrites are used, so this look is the last")
+            self.assertNotIn("audience_profile", desk.read(run / "writing/facts.json")["answers"], "it plans the pages and is no word of theirs")
             self.assertRegex(ended["message"], "The page is not offered, because the look still marks down")
             self.assertEqual(desk.read(run / adapter_module.LOOK_COUNT), {}, "an ask after the answer starts anew")
 
