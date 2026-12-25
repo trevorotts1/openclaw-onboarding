@@ -657,8 +657,9 @@ class Skill71Adapter:
                 _, by_review, remarks = str(node.get("blocked_reason") or "").partition(REVIEW_FAILED)
                 if by_review:
                     raise skill71.SkillRefused("the writing of the page", [f"{name}: {node['blocked_reason']}"], remarks=remarks)
+            stopped = self._stopped(client_id, run_id)
             raise skill71.SkillRefused("the writing of the page", self._why_stopped(client_id, run_id) or stopped or skill71.output_lines(answer),
-                                       plain=f"No page was made: {self._worker_said(client_id, run_id) or 'its words were not finished.'}")
+                                       plain=f"No page was made: {self._worker_said(client_id, run_id) or 'its words were not finished.'}" if stopped else None)
         self._desk("primary", folder, run_dir)
         answer = skill71.call(self.host, [sys.executable, Path(folder).parent / "shared-utils/signature_launch/design/conversion/conversion_plan.py",
                                           run_dir], folder=str(run_dir), timeout=self.timeout)
