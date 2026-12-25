@@ -785,28 +785,99 @@ def test_u17_a5_chat_takes_the_details_and_the_order_matches_the_page(install, t
     good = mod.conversation(["short story"], context=PAGE, answers=bad["answers_by_id"])
     assert good["answers_by_id"]["story_source"]["story"] == "short story"
 
-    # changing an answer drops the details that no longer fit, and keeps the rest
+    # Changing an answer keeps the details that still fit, as the page does
+    # (studio.js finished()): rows up to the new number, the story over
+    # choice 1, the quick test when it was on, voices up to the people.
     base_answers, _, _, _, recap_state = _drive_details(mod, script, lock=False)
     path = recap_state["path"]
-    folder = tmp_path / "changed-characters"
-    st = mod.conversation([str(path.index("characters") + 1)], context=PAGE, answers=base_answers)
-    assert st["next"] == "characters"
-    changed, _, _, _, _ = _drive_details(mod, {"characters": "1"}, folder, answers=st["answers_by_id"])
-    order = json.loads((folder / "order.json").read_text(encoding="utf-8"))
-    by_id = dict(zip(order["reply_ids"], order["replies"]))
-    assert _line_parts(by_id["characters"]) == ("1. 1", None)
+
+    def changed_order(qid, new, folder, answers=None, extra=None):
+        st = mod.conversation([str(path.index(qid) + 1)], context=PAGE,
+                              answers=copy.deepcopy(answers or base_answers))
+        assert st["next"] == qid, (qid, st["next"])
+        scr = {qid: new}
+        scr.update(extra or {})
+        done, seen_c, _, _, _ = _drive_details(mod, scr, folder, answers=st["answers_by_id"])
+        order = json.loads((folder / "order.json").read_text(encoding="utf-8"))
+        return dict(zip(order["reply_ids"], order["replies"])), seen_c, done
+
+    by_id, seen_c, _ = changed_order("characters", "1", tmp_path / "changed-characters")
+    assert _line_parts(by_id["characters"]) == ("1. 1", {"rows": [rows[0]]})
+    assert "characters:name-1" not in seen_c and "characters:about-1" not in seen_c
     assert json.loads(by_id["story_source"].split("\n", 1)[1]) == {"story": story}
-    folder = tmp_path / "changed-story"
-    st = mod.conversation([str(path.index("story_source") + 1)], context=PAGE,
-                          answers=copy.deepcopy(base_answers))
-    changed, seen2, _, _, _ = _drive_details(mod, {"story_source": "1"}, folder,
-                                             answers=st["answers_by_id"])
-    assert "story_source:story" not in seen2
-    order = json.loads((folder / "order.json").read_text(encoding="utf-8"))
-    by_id = dict(zip(order["reply_ids"], order["replies"]))
+    by_id, seen_c, _ = changed_order("story_source", "4", tmp_path / "changed-story-4")
+    assert json.loads(by_id["story_source"].split("\n", 1)[1]) == {"story": story}
+    assert "story_source:story" not in seen_c
+    by_id, seen_c, _ = changed_order("story_source", "1", tmp_path / "changed-story")
     assert "\n" not in by_id["story_source"]
     assert json.loads(by_id["characters"].split("\n", 1)[1]) == {"rows": rows}
     assert json.loads(by_id["quality"].split("\n", 1)[1]) == {"quick_test": {"on": True, "seconds": 30}}
+    by_id, seen_c, _ = changed_order("quality", "2", tmp_path / "changed-quality")
+    assert json.loads(by_id["quality"].split("\n", 1)[1]) == {"quick_test": {"on": True, "seconds": 30}}
+    assert "quality:quick-test" not in seen_c and "quality:quick-test-size" not in seen_c
+    # the same answer given again keeps every detail and asks nothing again
+    by_id, seen_c, _ = changed_order("characters", "2", tmp_path / "same-characters")
+    assert _line_parts(by_id["characters"]) == ("2. 2", {"rows": rows})
+    assert not [s for s in seen_c if ":" in s], seen_c
+    # a chat that stops between the change and the new answer keeps the details
+    st = mod.conversation([str(path.index("characters") + 1)], context=PAGE,
+                          answers=copy.deepcopy(base_answers))
+    stopped = json.loads(json.dumps(st["answers_by_id"]))
+    folder = tmp_path / "stopped-characters"
+    _, seen_c, _, _, _ = _drive_details(mod, {"characters": "1"}, folder, answers=stopped)
+    by_id = dict(zip(json.loads((folder / "order.json").read_text(encoding="utf-8"))["reply_ids"],
+                     json.loads((folder / "order.json").read_text(encoding="utf-8"))["replies"]))
+    assert _line_parts(by_id["characters"]) == ("1. 1", {"rows": [rows[0]]})
+    assert "characters:name-1" not in seen_c
+    # TV drama: 3 people to 1 sends one voice, and 1 back to 3 sends them all
+    tv_base, _, _, _, tv_recap = _drive_details(mod, tv, lock=False)
+    tv_path = tv_recap["path"]
+
+    def tv_reopen(qid, answers, path_list):
+        st = mod.conversation([str(path_list.index(qid) + 1)], context=PAGE,
+                              answers=copy.deepcopy(answers))
+        assert st["next"] == qid, (qid, st["next"])
+        return st["answers_by_id"]
+
+    folder = tmp_path / "tv-one"
+    _, _, _, _, _ = _drive_details(mod, {"characters": "1"}, folder,
+                                   answers=tv_reopen("characters", tv_base, tv_path))
+    order = json.loads((folder / "order.json").read_text(encoding="utf-8"))
+    by_id = dict(zip(order["reply_ids"], order["replies"]))
+    assert _line_parts(by_id["voice"]) == ("2. Voice 2", {"voices": [2]})
+    assert _line_parts(by_id["characters"]) == ("1. 1", {"rows": [tv_rows[0]]})
+    mid, _, _, _, mid_recap = _drive_details(
+        mod, {"characters": "1"},
+        answers=tv_reopen("characters", tv_base, tv_path), lock=False)
+    folder = tmp_path / "tv-back-three"
+    _, seen_c, _, _, _ = _drive_details(
+        mod, {"characters": "3"}, folder,
+        answers=tv_reopen("characters", mid, mid_recap["path"]))
+    order = json.loads((folder / "order.json").read_text(encoding="utf-8"))
+    by_id = dict(zip(order["reply_ids"], order["replies"]))
+    assert _line_parts(by_id["characters"]) == ("3. 3", {"rows": tv_rows})
+    assert _line_parts(by_id["voice"]) == ("2. Voice 2", {"voices": [2, 3, 1]})
+    assert not [s for s in seen_c if s.startswith("characters:") or s.startswith("voice:")], seen_c
+    # TV drama to song video and back: the music answers replace the TV ones,
+    # so the voices are asked fresh on the way back, as on the page.
+    mid, _, _, _, mid_recap = _drive_details(
+        mod, {"video_kind": "1", "sound": "recommended", "voice": "recommended"},
+        answers=mod.conversation([str(tv_path.index("video_kind") + 1)], context=PAGE,
+                                 answers=copy.deepcopy(tv_base))["answers_by_id"],
+        lock=False)
+    st = mod.conversation([str(mid_recap["path"].index("video_kind") + 1)], context=PAGE,
+                          answers=mid)
+    assert st["next"] == "video_kind"
+    folder = tmp_path / "tv-flip-back"
+    _, seen_c, _, _, _ = _drive_details(
+        mod, {"video_kind": "2", "sound": "recommended", "voice": "recommended"}, folder,
+        answers=st["answers_by_id"])
+    order = json.loads((folder / "order.json").read_text(encoding="utf-8"))
+    by_id = dict(zip(order["reply_ids"], order["replies"]))
+    assert _line_parts(by_id["voice"]) == ("1. Voice 1", {"voices": [1, 1, 1]})
+    assert _line_parts(by_id["characters"]) == ("3. 3", {"rows": tv_rows})
+    assert [s for s in seen_c if s.startswith("voice:")] == [
+        "voice:voice-1", "voice:voice-2", "voice:voice-3"]
 
 
 # ── T04-01: one sentence for question 2, then "recommended", then lock in ────

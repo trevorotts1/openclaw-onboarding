@@ -684,7 +684,7 @@ class Questionnaire:
         }
 
 
-def _reply_line(item, ans):
+def _reply_line(item, ans, people=None):
     """One answer as the mini app sends it (studio.js, cardReply): the pick,
     then its details as one JSON line, flattened the way the page flattens
     them, so an order from a chat reads exactly like one from the page."""
@@ -694,7 +694,7 @@ def _reply_line(item, ans):
         return ans["text"] + "\n" + json.dumps(ans["value"])
     more = {}
     story = str(ans.get("story") or "").strip()
-    if item["id"] == "story_source" and story:
+    if item["id"] == "story_source" and story and (ans.get("n") or 0) > 1:
         more["story"] = story
     raw_rows = ans.get("rows") if isinstance(ans.get("rows"), list) else []
     rows = []
@@ -709,7 +709,13 @@ def _reply_line(item, ans):
     if any(any(row.values()) for row in rows):
         more["rows"] = rows
     if ans.get("voices"):
-        more["voices"] = list(ans["voices"])
+        voices = list(ans["voices"])
+        if people is not None:      # the page sends one voice per person, no more
+            voices = voices[:people]
+            while len(voices) < people:
+                voices.append((ans.get("n") or 1) if not voices else 1)
+        if voices:
+            more["voices"] = voices
     quick = ans.get("quick_test") or {}
     if item["id"] == "quality" and quick.get("on"):
         more["quick_test"] = {"on": True, "seconds": quick.get("seconds")}
@@ -734,7 +740,7 @@ def _save_order(save_dir, q, status, answers):
         "status": status,
         "format": q.data.get("format"),
         "version": q.data.get("version"),
-        "replies": [_reply_line(x, answers[x["id"]]) for x in asked],
+        "replies": [_reply_line(x, answers[x["id"]], q._people_count(answers)) for x in asked],
         "reply_ids": [x["id"] for x in asked],
         "answers": [answers[x["id"]] for x in asked],
         "answers_by_id": answers,
@@ -917,7 +923,17 @@ def conversation(replies, questions=None, profile=None, context=None,
                 exit_code = 0
                 last_message = LOCKED_IN
             elif low.isdigit() and 1 <= int(low) <= len(path):
-                del answers[path[int(low) - 1]["id"]]       # ask that one again
+                # Ask that one again. Its details are kept aside (in the saved
+                # answers too, so a chat stopped here loses nothing) and come
+                # back when the question is answered again.
+                qid = path[int(low) - 1]["id"]
+                old = answers.pop(qid, None)
+                if isinstance(old, dict):
+                    kept = {k: copy.deepcopy(old[k]) for k in
+                            ("story", "rows", "voices", "quick_test", "quick_test_asked")
+                            if k in old}
+                    if kept:
+                        answers.setdefault("_kept_details", {})[qid] = kept
                 reopened = True
                 exit_code = 0
                 last_message = ""
@@ -937,10 +953,39 @@ def conversation(replies, questions=None, profile=None, context=None,
             exit_code = 2
             outcome = "unclear"
             continue
+        # An answer opened again keeps its details, as the page keeps them in
+        # finished(): the story (sent only over choice 1), every row (sent up
+        # to the new number), the voices (sent up to the people, person 1
+        # taking the new pick) and a quick test that was on. Kept fields
+        # already carry their answers, so nothing kept is asked again; a row
+        # or voice past them is still open. Details that do not fit now stay
+        # on the answer for the number going back up, and the sending above
+        # leaves them out.
+        stash = answers.get("_kept_details")
+        old = stash.pop(item["id"], None) if isinstance(stash, dict) else None
+        if isinstance(stash, dict) and not stash:
+            del answers["_kept_details"]
+        restored_quick = False
+        if old:
+            for key in ("story", "rows", "voices"):
+                if key in old:
+                    ans[key] = copy.deepcopy(old[key])
+            if item["id"] == "voice":
+                if q.video_kind(answers) == "tv":
+                    if ans.get("voices"):
+                        ans["voices"][0] = ans["n"]
+                else:
+                    ans.pop("voices", None)
+            quick = old.get("quick_test") or {}
+            if quick.get("on"):
+                ans["quick_test"] = copy.deepcopy(quick)
+                restored_quick = True
+                if quick.get("seconds") is not None or "quick_test_asked" in old:
+                    ans["quick_test_asked"] = True
         if item["id"] == "quality":      # the switch may come from a reply, not only a parameter
             if quick_test in (15, 30):
                 ans["quick_test_asked"] = True
-            else:
+            elif not restored_quick:
                 ans.pop("quick_test_asked", None)
         answers[item["id"]] = ans
         asked.append(item["id"])
