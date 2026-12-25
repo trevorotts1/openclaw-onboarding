@@ -4,6 +4,7 @@
 - A second save is no longer taken as done from the first save's "Last saved" words.
 - A page's search words are saved: the language list opens from its box, because an input lies over the chosen word and takes the click.
 - A code block that is on the page already is changed by its name again. The editor shows that name only once the block is selected, so each block is asked for its own.
+- A funnel's pages can be listed again: Convert and Flow takes at most 20 in one read and refused the 100 asked for, so no page's funnel step was ever known and no split test could start.
 - A sign-in that takes two seconds or longer no longer ends in "location identity could NOT be confirmed": the asked address is opened once more, signed in, and the same check is made again. A second refusal is final.
 - A stopped step keeps the recipe's own fixed words in `state.json` and in its answer (`reason`). The text of any other error is still never kept.
 

@@ -311,6 +311,18 @@ class TestPagePagination:
         got = fr.list_pages("f1", "loc1", pit=FIXTURE_PIT, opener=opener)
         assert [p["id"] for p in got] == ["p1"]
 
+    def test_every_page_is_read_within_the_ceiling_of_twenty(self):
+        rows = [{"_id": f"p{n}"} for n in range(45)]
+
+        def handler(req):
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(req.full_url).query)
+            limit, offset = int(q["limit"][0]), int(q["offset"][0])
+            assert limit <= 20, "limit must not be greater than 20"
+            return FakeResponse(rows[offset:offset + limit])
+
+        got = fr.list_pages("f1", "loc1", pit=FIXTURE_PIT, opener=RecordingOpener(handler))
+        assert [p["id"] for p in got] == [r["_id"] for r in rows]
+
     def test_required_params_are_sent(self):
         opener = page_opener({0: {"pages": []}})
         fr.list_pages("funnel-9", "loc-9", pit=FIXTURE_PIT, opener=opener, limit=7)

@@ -60,7 +60,8 @@ UNVERIFIED (designed fail-closed around, never fabricated):
     resolver; a 403 surfaces as a token-context diagnosis (router F9),
     never as a guessed scope claim.
   * the `limit` page-size ceiling (not stated). DEFAULT_LIMIT is a named
-    design parameter, not a contract claim.
+    design parameter, not a contract claim; PAGE_LIST_LIMIT is the ceiling
+    the live page list named itself.
   * funnel item field names (the envelope schema does not expand them).
     Rows are parsed tolerantly (id from `id` or `_id`, name from `name`)
     and no item field is ever invented.
@@ -149,6 +150,7 @@ PAGE_LIST_PATH = "/funnels/page"
 # rows requested per page, and the runaway cap on pages per read (the
 # bulk-enroll template's default cap is also 50).
 DEFAULT_LIMIT = 100
+PAGE_LIST_LIMIT = 20  # GET /funnels/page answers 422 "limit must not be greater than 20" (seen live 2026-12-24)
 DEFAULT_MAX_PAGES = 50
 DEFAULT_TIMEOUT = 60
 
@@ -513,7 +515,7 @@ def list_pages(
     *,
     pit: Optional[str] = None,
     opener: Optional[Callable[[urllib.request.Request, int], Any]] = None,
-    limit: int = DEFAULT_LIMIT,
+    limit: int = PAGE_LIST_LIMIT,
     max_pages: int = DEFAULT_MAX_PAGES,
     timeout: int = DEFAULT_TIMEOUT,
 ) -> List[Dict[str, Any]]:
