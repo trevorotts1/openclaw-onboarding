@@ -2007,7 +2007,12 @@ export function projectSignature(order, staleLine, approvalItems) {
   // so a read that carries a newer block repaints the page.
   const progress = order && order.agnes_progress && typeof order.agnes_progress === "object"
     ? JSON.stringify(order.agnes_progress) : "";
-  return `${(order && order.state) || ""}|${(order && order.note) || ""}|${staleLine || ""}|${versions}|${progress}`;
+  // U59 — both delivery links are part of what is drawn: a wide link that
+  // arrives or changes under an unchanged state must still repaint the page.
+  // An order with no delivery keeps the signature it always had.
+  const delivery = order && order.delivery && order.delivery.url
+    ? `|${order.delivery.url}|${order.delivery.wide_url || ""}` : "";
+  return `${(order && order.state) || ""}|${(order && order.note) || ""}|${staleLine || ""}|${versions}|${progress}${delivery}`;
 }
 
 /** Every input and textarea drawn on the page, wherever it sits. */
@@ -2324,6 +2329,9 @@ function pageProject() {
         state.delivery = {
           masterUrl: url, clips: [], qrPayload: url,
           availability: order.availability || "available", order,
+          // U59 — the wide copy, when the order carries one, rides along beside
+          // the tall one; with no wide link the delivery is exactly as before.
+          ...(order.delivery.wide_url ? { wideUrl: order.delivery.wide_url } : {}),
         };
         setPage("delivery");
       })]),
@@ -2386,19 +2394,32 @@ function pageDelivery() {
     ].filter(Boolean);
   }
 
+  // U59 — one finished video, or two: the tall one first and the wide one
+  // beside it, each under its own name with its own player and its own
+  // download. With only the tall link the screen is exactly as it was.
+  const wideUrl = d.wideUrl || (d.order && d.order.delivery && d.order.delivery.wide_url) || null;
+  const videos = [
+    { name: "The video, tall", url: d.masterUrl, file: "05 - Video Captioned.mp4" },
+    ...(wideUrl ? [{ name: "The video, wide", url: wideUrl, file: "05 - Video Wide.mp4" }] : []),
+  ];
+  const both = videos.length > 1;
+
   return [
     el("h1", { text: "Your finished video" }),
     el("div", { class: "card" }, [
       el("h2", { text: "Watch and save" }),
-      el("video", { controls: true, playsinline: true, preload: "metadata", src: d.masterUrl }),
-      el("div", { class: "actions" }, [
-        el("a", {
-          class: "btn",
-          href: d.masterUrl,
-          download: "05 - Video Captioned.mp4",
-          rel: "noopener",
-          text: "Download my video",
-        }),
+      ...videos.flatMap((v) => [
+        ...(both ? [el("h3", { text: v.name })] : []),
+        el("video", { controls: true, playsinline: true, preload: "metadata", src: v.url }),
+        el("div", { class: "actions" }, [
+          el("a", {
+            class: "btn",
+            href: v.url,
+            download: v.file,
+            rel: "noopener",
+            text: "Download my video",
+          }),
+        ]),
       ]),
       el("p", { class: "muted", text: "If the video opens in a new tab instead of saving, press and hold it and choose Save." }),
     ]),
@@ -2408,8 +2429,10 @@ function pageDelivery() {
     ]) : null,
     d.qrPayload ? el("div", { class: "card" }, [
       el("h2", { text: "Watch it on your phone" }),
+      // U59 — one code is enough for the phone, and it opens the tall video.
+      wideUrl ? el("p", { class: "muted", text: "This code opens the tall video." }) : null,
       qrSurface(d.qrPayload, "your finished video"),
-    ]) : null,
+    ].filter(Boolean)) : null,
     nextEpisodeCard(d.order),
   ].filter(Boolean);
 }

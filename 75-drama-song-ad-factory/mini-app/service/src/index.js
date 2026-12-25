@@ -556,7 +556,12 @@ export async function handle(request, env, store, objects, deps = {}) {
         const isObject = typeof body.delivery === 'object';
         const deliveryUrl = isObject && typeof body.delivery.url === 'string' ? body.delivery.url : '';
         const deliveryKind = isObject && (body.delivery.kind === 'ghl' || body.delivery.kind === 'r2') ? body.delivery.kind : null;
-        if (!deliveryUrl.startsWith('https://') || !deliveryKind) {
+        // U59 — the wide copy rides beside the tall one in `wide_url`. It is
+        // optional, and an older engine sends none; when one is sent it must
+        // be an https link too, or the whole delivery is refused here.
+        const wideUrl = isObject && body.delivery.wide_url !== undefined ? body.delivery.wide_url : undefined;
+        const wideBad = wideUrl !== undefined && (typeof wideUrl !== 'string' || !wideUrl.startsWith('https://'));
+        if (!deliveryUrl.startsWith('https://') || !deliveryKind || wideBad) {
           return fail(400, 'AF-DS-DELIVERY-INVALID', 'The delivery link must be an https link of kind ghl or r2.');
         }
       }
@@ -565,10 +570,14 @@ export async function handle(request, env, store, objects, deps = {}) {
       // with the stored order and writes nothing — no new delivered_at, so no
       // timer restarts, and no second cleanup. A DIFFERENT link is a changed
       // video and moves on below (lifecycle.js: delivered/done -> delivered).
+      // U59 — BOTH links are compared: the same tall link with a changed (or
+      // newly arrived, or dropped) wide link is a changed delivery, and the
+      // same two links again are a retry.
       if (body.event === 'deliver' && body.delivery && typeof body.delivery.url === 'string') {
         const current = JSON.parse(raw);
         if ((current.state === 'delivered' || current.state === 'done')
-            && current.delivery && current.delivery.url === body.delivery.url) {
+            && current.delivery && current.delivery.url === body.delivery.url
+            && (current.delivery.wide_url || null) === (body.delivery.wide_url || null)) {
           return ok({ order: project(current, nowMs) });
         }
       }
@@ -588,11 +597,16 @@ export async function handle(request, env, store, objects, deps = {}) {
         // second). Only an https URL and one of the two known kinds are stored.
         const deliveryUrl = typeof body.delivery.url === 'string' ? body.delivery.url : '';
         const deliveryKind = body.delivery.kind === 'ghl' || body.delivery.kind === 'r2' ? body.delivery.kind : null;
+        const wideUrl = typeof body.delivery.wide_url === 'string' && body.delivery.wide_url.startsWith('https://')
+          ? body.delivery.wide_url : null;
         if (deliveryUrl.startsWith('https://') && deliveryKind) {
           // Plan 3.15: the GHL library copy is never deleted by the studio; the
           // R2 fallback goes 7 days after delivery. The copy is tagged HERE, at
-          // the only place that records where the video lives.
-          const delivery = { url: deliveryUrl, kind: deliveryKind };
+          // the only place that records where the video lives. U59 — the wide
+          // copy, when sent, is kept beside the tall one under its own field;
+          // with none sent the stored delivery is exactly as it was.
+          const delivery = wideUrl ? { url: deliveryUrl, kind: deliveryKind, wide_url: wideUrl }
+            : { url: deliveryUrl, kind: deliveryKind };
           moved.order.delivery = deliveryKind === 'ghl'
             ? withRetentionKind(delivery, 'ghl_media')
             : withRetentionKind(delivery, 'r2_fallback_video');

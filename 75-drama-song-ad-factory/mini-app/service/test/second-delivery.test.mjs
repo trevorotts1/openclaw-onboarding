@@ -21,6 +21,8 @@ import { get, memStore, post } from './fakes.mjs';
 const DAY = DAY_MS;
 const L1 = 'https://media.example/v/1.mp4';
 const L2 = 'https://media.example/v/2.mp4';
+const W1 = 'https://media.example/v/1-wide.mp4';
+const W2 = 'https://media.example/v/2-wide.mp4';
 
 /** Object store with delete + prefix list, as cleanup-on-finish.test.mjs. */
 function memFiles() {
@@ -64,8 +66,8 @@ async function deliveredOrder() {
   assert.equal(objects._files.has(intake), false, 'first delivery cleaned the intake file');
   const raw = () => JSON.parse(store._mem.get(`order:${clientId}:${orderId}`));
   const put = (order) => store.kvPut(`order:${clientId}:${orderId}`, JSON.stringify(order));
-  const deliver = (url) => handle(post(`/api/studio/orders/${orderId}/state`,
-    { event: 'deliver', delivery: { url, kind: 'ghl' } }, key), {}, store, objects);
+  const deliver = (url, wideUrl) => handle(post(`/api/studio/orders/${orderId}/state`,
+    { event: 'deliver', delivery: { url, kind: 'ghl', ...(wideUrl === undefined ? {} : { wide_url: wideUrl }) } }, key), {}, store, objects);
   return { store, objects, clientId, key, orderId, intake, raw, put, deliver };
 }
 
@@ -155,6 +157,72 @@ test('the same delivery sent twice by a retry changes nothing and is no error', 
   assert.equal(changed.status, 200, 'a different link is a changed video, not a retry');
   assert.equal(s.objects._files.has(s.intake), false, 'the changed delivery cleans up as usual');
   assert.ok(s.raw().delivered_at > aged.delivered_at);
+});
+
+test('a wide link is kept beside the tall one and read back', async () => {
+  const s = await deliveredOrder();
+  const moved = await s.deliver(L1, W1);
+  assert.equal(moved.status, 200);
+  const order = (await moved.json()).order;
+  assert.equal(order.delivery.url, L1, 'the tall link stays first');
+  assert.equal(order.delivery.wide_url, W1, 'the wide link is kept beside it');
+  assert.equal(order.delivery.kind, 'ghl');
+  assert.equal(s.raw().delivery.wide_url, W1, 'the wide link is what is stored');
+  const read = await handle(get(`/api/studio/orders/${s.orderId}`, s.key), {}, s.store, s.objects);
+  assert.equal((await read.json()).order.delivery.wide_url, W1, 'a later read hands the wide link back');
+});
+
+test('a wide link that is no https link refuses the whole delivery and the order does not move', async () => {
+  const s = await deliveredOrder();
+  const storedBefore = s.store._mem.get(`order:${s.clientId}:${s.orderId}`);
+  for (const bad of ['http://media.example/v/wide.mp4', '', 42, null]) {
+    const refused = await s.deliver(L2, bad);
+    assert.equal(refused.status, 400, JSON.stringify(bad));
+    assert.equal((await refused.clone().json()).code, 'AF-DS-DELIVERY-INVALID');
+    assert.equal(s.store._mem.get(`order:${s.clientId}:${s.orderId}`), storedBefore,
+      'nothing is stored for a refused delivery');
+  }
+});
+
+test('the same two links again by a retry changes nothing; only the wide one changed is a fresh delivery', async () => {
+  const s = await deliveredOrder();
+  const first = await s.deliver(L2, W1);
+  assert.equal(first.status, 200);
+  const aged = { ...s.raw(), delivered_at: Date.now() - DAY };
+  await s.put(aged);
+  const storedBefore = s.store._mem.get(`order:${s.clientId}:${s.orderId}`);
+  s.objects._files.set(s.intake, 'intake again');
+
+  const retry = await s.deliver(L2, W1);
+  assert.equal(retry.status, 200);
+  assert.equal((await retry.json()).order.delivery.wide_url, W1);
+  assert.equal(s.store._mem.get(`order:${s.clientId}:${s.orderId}`), storedBefore,
+    'the same two links are a retry: no new stamps, no clock restart');
+  assert.equal(s.objects._files.has(s.intake), true, 'a retry does not even re-run the cleanup');
+
+  const changed = await s.deliver(L2, W2);
+  assert.equal(changed.status, 200, 'only the wide link changed, so this is a fresh delivery');
+  const order = (await changed.json()).order;
+  assert.equal(order.delivery.url, L2);
+  assert.equal(order.delivery.wide_url, W2);
+  assert.ok(order.delivered_at > aged.delivered_at, 'the delivery clock restarts for the changed wide video');
+  assert.equal(s.objects._files.has(s.intake), false, 'the fresh delivery cleans up as usual');
+});
+
+test('one link alone stores and answers the very same bytes as before', async () => {
+  const s = await deliveredOrder();
+  const oneLink = JSON.stringify({ url: L1, kind: 'ghl', retention_kind: 'ghl_media' });
+  assert.equal(JSON.stringify(s.raw().delivery), oneLink, 'no wide_url key appears when none was sent');
+  const read = await handle(get(`/api/studio/orders/${s.orderId}`, s.key), {}, s.store, s.objects);
+  assert.equal(JSON.stringify((await read.json()).order.delivery), oneLink);
+
+  const wide = await s.deliver(L2, W1);
+  assert.equal(wide.status, 200);
+  const backToOne = await s.deliver(L2);
+  assert.equal(backToOne.status, 200, 'dropping the wide link is a changed delivery');
+  assert.equal(JSON.stringify(s.raw().delivery),
+    JSON.stringify({ url: L2, kind: 'ghl', retention_kind: 'ghl_media' }),
+    'a delivery with one link again stores no wide_url');
 });
 
 test('a cancelled order stays cancelled when a second delivery is posted', async () => {

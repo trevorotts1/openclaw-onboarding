@@ -28,6 +28,7 @@
 import { state, render } from "../studio.js";
 
 const DELIVERY_URL = "https://storage.googleapis.com/drama-studio/deliveries/order-77/master.mp4";
+const WIDE_URL = "https://storage.googleapis.com/drama-studio/deliveries/order-77/master-wide.mp4";
 
 let failures = 0;
 const results = [];
@@ -145,6 +146,41 @@ function drawDelivery(delivery) {
       && !page.some((n) => n.tagName === "A" && n.textContent === "Download my video"));
 }
 
+// ── two links: tall first, then wide, each with its own player and download ──
+{
+  const page = drawDelivery({
+    masterUrl: DELIVERY_URL, wideUrl: WIDE_URL, clips: [], qrPayload: DELIVERY_URL, availability: "available",
+  });
+  const videos = page.filter((n) => n.tagName === "VIDEO");
+  rule("two links: two players, tall first and wide second",
+    videos.length === 2
+      && videos[0].getAttribute("src") === DELIVERY_URL
+      && videos[1].getAttribute("src") === WIDE_URL,
+    `${videos.length} player(s)`);
+
+  const tallHead = page.find((n) => n.textContent === "The video, tall");
+  const wideHead = page.find((n) => n.textContent === "The video, wide");
+  rule("two links: each video carries its plain name, tall before wide",
+    !!tallHead && !!wideHead
+      && page.indexOf(tallHead) < page.indexOf(videos[0])
+      && page.indexOf(videos[0]) < page.indexOf(wideHead)
+      && page.indexOf(wideHead) < page.indexOf(videos[1]));
+
+  const saves = page.filter((n) => n.tagName === "A" && n.textContent === "Download my video");
+  rule("two links: a download for each, tall first, each with a file name of its own",
+    saves.length === 2
+      && saves[0].getAttribute("href") === DELIVERY_URL
+      && saves[1].getAttribute("href") === WIDE_URL
+      && saves[0].getAttribute("download") === "05 - Video Captioned.mp4"
+      && saves[1].getAttribute("download") === "05 - Video Wide.mp4",
+    saves.map((n) => String(n.getAttribute("download"))).join(" | "));
+
+  const pageText = textOf(page);
+  rule("two links: the one phone code is the tall one's, and the page says so",
+    pageText.includes("This code opens the tall video.")
+      && page.some((n) => n.tagName === "A" && n.textContent === DELIVERY_URL && n.getAttribute("href") === DELIVERY_URL));
+}
+
 // ── the project screen: "Open my video", and "Watch it now" ──────────────────
 {
   state.page = "approvals";
@@ -176,6 +212,32 @@ function drawDelivery(delivery) {
   rule("project page: the player it opens honours the order's availability",
     state.delivery && state.delivery.availability === "available",
     String(state.delivery && state.delivery.availability));
+}
+
+// ── the project screen leads to both videos when the order carries both ──────
+{
+  state.page = "approvals";
+  state.order = {
+    order_id: "order-77",
+    title: "Your ad",
+    state: "delivered",
+    delivery: { url: DELIVERY_URL, wide_url: WIDE_URL },
+    availability: "available",
+  };
+  state.orders = [state.order];
+  state.agnesProgress = null;
+  render();
+  const project = walk(registry.main);
+  const watch = project.find((n) => n.tagName === "BUTTON" && n.textContent === "Watch it now");
+  rule("project page with two links: “Watch it now” is still offered", !!watch);
+  if (watch) click(watch);
+  const shown = state.page === "delivery" ? walk(registry.main) : [];
+  const shownVideos = shown.filter((n) => n.tagName === "VIDEO");
+  rule("project page with two links: it leads to both players, tall first",
+    shownVideos.length === 2
+      && shownVideos[0].getAttribute("src") === DELIVERY_URL
+      && shownVideos[1].getAttribute("src") === WIDE_URL,
+    `${shownVideos.length} player(s)`);
 }
 
 console.log(results.join("\n"));
