@@ -100,6 +100,7 @@ class Studio:
     def __init__(self, folder, monkeypatch, seconds=2.0, max_fake_s=4000):
         self.patch, self.clock, self.rewrites, self.deliveries = monkeypatch, Clock(), [], []
         self.deadline, self.max_fake_s = time.monotonic() + 180, max_fake_s
+        self.words = None                              # what the pretend writer makes of a clip prompt
         self.kie = FakeKie(self.clock.time, seconds=seconds)
         (folder / "data").mkdir()
         for name, value in {
@@ -121,7 +122,7 @@ class Studio:
     def engine(self, script=None):
         door = sender.Sender(sleep=self.clock.nap)
         parts = [ladder.work, door.work,
-                 lambda run: write_rewrites(run, self.rewrites),
+                 lambda run: write_rewrites(run, self.rewrites, self.words),
                  land_checks,
                  lambda run: land_join(run, self.deliveries),
                  lambda run: answer_script(run, script),
@@ -149,7 +150,7 @@ def studio(tmp_path, monkeypatch):
 
 # ── the test's own parts ────────────────────────────────────────────────────
 
-def write_rewrites(run, log):
+def write_rewrites(run, log, words=None):
     """A pretend writer pool: a different writer answers every rewrite text item."""
     did = False
     for name, item in list(run.items.items()):
@@ -161,6 +162,8 @@ def write_rewrites(run, log):
         if target.get("kind") == "sound":
             text = json.dumps({"style": "new style from " + model,
                                "negative_tags": "new tags from " + model})
+        elif words:
+            text = words
         else:
             text = "REWRITTEN %s [%s] %s (failure: %s)" % (
                 model, target.get("id"), target.get("note") or "",
@@ -874,6 +877,83 @@ def test_u33_d2_a_piece_with_more_pictures_than_h3_takes_at_step_5(studio):
         assert sorted(set(_outside_numbers(words))) == list(range(1, limit + 1))
         assert "last moment" not in words
         assert _in_band(words, OTHER)
+
+
+# ── U33-D6, U34-ADV4: the names are the prompt's own, and the model list says how many ──
+
+OWN = ["MAYA, face", "MAYA, full body, a St. John coat", "the KITCHEN", "the style picture"]
+BEATS = ('\nAudio1 is the voice for this clip.\n0-15 s: [clip-01] Image1 by Image3, not Image2 or Image4, '
+         'sings "Image4 is a song, Image 2".\nCamera and look: warm light.')
+
+
+def _lines(names, form="Image%d = %s.", between=" "):
+    return between.join(form % pair for pair in enumerate(names, 1))
+
+
+@pytest.mark.parametrize("case", ["no names on the item", "only a wait list", "a line each",
+                                  "other words", "a line in front", "no full stops"])
+def test_u32_a_cut_picture_list_keeps_the_names_of_the_prompt(studio, case):
+    lab, names = studio(seconds=2.0), list(OWN)
+    lab.kie.on("[clip-01]", fail=True, times=4)         # steps 1 and 2 fail, step 3 works
+    pics, prompt, written, front = copy.deepcopy(PICTURES), _lines(OWN) + BEATS, None, ""
+    if case not in ("no names on the item", "only a wait list"):
+        for picture_, name in zip(pics, OWN):           # the item knows them, and a writer changed them
+            picture_["label"] = name
+        if case == "other words":
+            names = ["the face of MAYA", "MAYA in a St. John coat", "a small KITCHEN", "the style"]
+        front = "One long take.\n" if case == "a line in front" else ""
+        written = front + (_lines(names, "Image %d = %s", "\n") if case == "no full stops" else _lines(
+            names, between="\n" if case == "a line each" else " ")) + BEATS
+    piece = clip("clip-01", reference_pictures=pics)
+    piece["request"]["input"]["prompt"] = prompt
+    there = []
+    if case == "only a wait list":
+        del piece["reference_pictures"]
+        piece["waits_for"] = [one["id"] for one in PICTURES]
+        there = [{"id": one["id"], "kind": "text", "counted": False, "note": "a picture that is there",
+                  "waits_for": []} for one in PICTURES]
+    lab.words = written
+    run = lab.plan(order(**({} if written else {"writer": None})),
+                   there + [piece, check("clip-01"), join("clip-01")])
+    for one in there:
+        run.move(one["id"], "writing")
+        run.land(one["id"])
+    end = lab.engine()
+    assert end.finished() and ladder_lines(end, "clip-01", "smaller_pictures", 3)
+    asks = jobs_with(lab.kie, "[clip-01]")[-1]["input"]
+    assert asks["reference_image_urls"] == ["face-url", "place-url"]
+    words = asks["prompt"]
+    assert words.startswith(front + _lines([names[0], names[2]]) + "\nAudio1 is the voice")
+    assert "Image1 by Image2, not  or , sings \"Image4 is a song, Image 2\"." in words
+    assert "Camera and look: warm light." in words and _outside_numbers(words) == [1, 2, 1, 2]
+
+
+@pytest.mark.parametrize("limit", [5, None])
+def test_u32_the_model_list_says_how_many_pictures_step_5_sends(studio, tmp_path, monkeypatch, limit):
+    video = json.loads(Path(ladder.LISTS["video"]).read_text(encoding="utf-8"))
+    next(m for m in video["models"] if m["canonical_model_id"] == OTHER)["max_reference_images"] = limit
+    (tmp_path / "video.json").write_text(json.dumps(video), encoding="utf-8")
+    monkeypatch.setitem(ladder.LISTS, "video", tmp_path / "video.json")
+    lab = studio(seconds=2.0)
+    lab.kie.on('"model": "%s"' % OTHER, seconds=2)
+    lab.kie.on("[clip-01]", fail=True, times=7)         # steps 1 to 4 fail on the best maker
+    pics = [{"id": "face-%02d" % n, "kind": "face", "url": "face-%02d-url" % n} for n in range(1, 12)]
+    names = ["PERSON %d, face" % n for n in range(1, 12)]
+    piece = clip("clip-01", reference_pictures=pics)
+    piece["request"]["input"].update(prompt=_lines(names) + "\n0-15 s: [clip-01] Image11 by Image1.",
+                                     reference_image_urls=[one["url"] for one in pics])
+    lab.plan(order(writer=None), [piece, check("clip-01"), join("clip-01")])
+    end = lab.engine(script={"ladder5-clip-01": "Yes"})
+    assert end.finished()
+    others = [job["input"] for job in jobs_with(lab.kie, "[clip-01]") if job["model"] == OTHER]
+    if limit is None:                                   # nobody knows what it takes: as in video_h3.py
+        assert others == [] and "ladder5-clip-01" not in end.decisions
+        assert "does not say how many pictures" in ladder_lines(end, "clip-01", "wait")[0]["why"]
+        return
+    assert len(others) == 2                             # two pieces of 15 seconds
+    for asks in others:
+        assert asks["reference_image_urls"] == ["face-%02d-url" % n for n in range(1, limit + 1)]
+        assert asks["prompt"].startswith(_lines(names[:limit]) + "\n0-15 s: [clip-01]  by Image1.")
 
 
 if __name__ == "__main__":

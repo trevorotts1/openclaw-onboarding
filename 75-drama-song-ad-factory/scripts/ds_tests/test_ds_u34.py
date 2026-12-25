@@ -617,9 +617,7 @@ def test_u34_a1_a_piece_the_client_wants_changed_is_the_only_one_made_again(stud
     run = studio.engine(folder)
     a.decisions.ask(run, "delivery", show=[{"item": "clip-03", "file": run.items["clip-03"]["file"]}])
     assert a.decisions.answer(folder, "delivery", "Change something: let it rain", "question box")["saved"]
-    # decisions.py goes first here, as in test_ds_u32.py. In the engine's own order clips.py has had its
-    # turn by then, and the new prompt goes to the writer without its brief: not this part's to mend.
-    run = studio.engine(folder, a.decisions.work)
+    run = studio.engine(folder)
     assert run.items["clip-03-v2"]["status"] == "done" and len(studio.kie.sends) == 5
     old, new = by_piece(studio.kie)[3]
     assert new["input"]["prompt"] == (run.folder / "words" / "prompt-clip-03-v2.txt").read_text(

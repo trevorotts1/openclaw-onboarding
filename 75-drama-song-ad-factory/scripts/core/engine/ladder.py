@@ -84,7 +84,6 @@ PICTURE_SLOW_S = 3 * MINUTE    # R-KIE-7: pictures, twins on from the start at 3
 SLOW_FACTOR = 3                # R-KIE-7: slow = 3 x the measured usual time
 TWIN_WAIT_FACTOR = 2           # neither landed in twice the slow limit -> both dropped
 TWIN_RETRY_S = 10              # wait this long after a refused twin send before trying again
-MAX_IMAGES_H3 = 9              # R-VID-5: the cheaper road takes up to 9 pictures
 VIDEO_OTHER = "minimax-h3/reference-to-video"
 VIDEO_BEST = "happywan/video"
 VIDEO_PRIME = "happywan/video-prime"
@@ -289,28 +288,49 @@ _END_OF = "\nImage%d is the last moment of the part before this one. Go on from 
 _END_OF_RE = re.compile(r"\nImage(\d+) is the last moment of the part before this one\. Go on from there\.\s*$")
 
 
-def _cut_prompt(prompt, old_labels, mapping, new_labels, keep_end):
+def _own_legend(text):
+    """(the names in the prompt's own picture lines, where these begin, where they end). A writer
+    may have put them in other words, or each on a line of its own."""
+    first = re.search(r"(?i)\bimage\s*1\s*=", text)
+    names, start = [], first.start() if first else 0
+    end = start
+    while first:
+        n = len(names) + 1
+        found = next(filter(None, (re.compile(r"(?i)\s*image\s*%d\s*=\s*%s" % (n, name)).match(
+            text, end) for name in (r"((?s:.+?))[\s.;,]*(?=\bimage\s*%d\s*=)" % (n + 1),
+                                    r"(.+?)(?:\.(?=\s|$)|(?=\n|$))"))), None)      # the last one
+        if found is None:
+            break
+        names.append(found[1])
+        end = found.end()
+    return names, start, end
+
+
+def _cut_prompt(prompt, labels, mapping, keep_end):
     """The prompt after its picture list was cut: a legend naming exactly the pictures sent, every
     Image number outside the client's own quoted words renumbered to the file it now means (one
     naming a picture that is gone is taken out), and the last-moment sentence kept with the new
-    number of the last-frame picture or dropped with it. `mapping` is old Image number -> new one."""
+    number of the last-frame picture or dropped with it. `labels` are the names of the old list; when
+    the prompt has others, its own count. `mapping` is old Image number -> new one."""
     if not isinstance(prompt, str) or not prompt:
         return prompt
     at = _END_OF_RE.search(prompt)
     body = prompt[:at.start()] if at else prompt
-    old_legend = " ".join("Image%d = %s." % (n, label) for n, label in enumerate(old_labels, 1))
-    start, head = (len(old_legend), " ".join(
-        "Image%d = %s." % (n, label) for n, label in enumerate(new_labels, 1))) \
-        if old_labels and body.startswith(old_legend) else (0, "")
+    legend = " ".join("Image%d = %s." % (n, label) for n, label in enumerate(labels, 1))
+    names, start, end = ((labels, 0, len(legend)) if labels and body.startswith(legend)
+                         else _own_legend(body))
+    head = " ".join("Image%d = %s." % (new, names[old - 1]) for old, new in sorted(
+        mapping.items(), key=lambda pair: pair[1]) if old <= len(names))
 
     def renumber(match):
         new = mapping.get(int(match.group(1)))
         return "Image%d" % new if new else ""
 
-    parts = re.split(r'("[^"]*")', body[start:])      # a spoken line may say "Image1": leave it alone
-    rest = "".join(part if i % 2 else re.sub(r"(?i)\bimage\s*(\d+)\b", renumber, part)
-                   for i, part in enumerate(parts))
-    return head + rest + (_END_OF % (len(new_labels) + 1) if at and keep_end else "")
+    def around(text):                                 # a spoken line may say "Image1": leave it alone
+        return "".join(part if i % 2 else re.sub(r"(?i)\bimage\s*(\d+)\b", renumber, part)
+                       for i, part in enumerate(re.split(r'("[^"]*")', text)))
+    return around(body[:start]) + head + around(body[end:]) + (
+        _END_OF % mapping[int(at.group(1))] if at and keep_end else "")
 
 
 def _label(picture):
@@ -565,8 +585,7 @@ def _smaller_pictures(run, item, request):
         mapping = {where[id(p)] + 1: n + 1 for n, p in enumerate(sent_pics) if id(p) in where}
         if keeps_end:
             mapping[len(inp[field])] = len(values)
-        inp["prompt"] = _cut_prompt(inp["prompt"], [_label(p) for p in pics], mapping,
-                                     [_label(p) for p in sent_pics], keeps_end)
+        inp["prompt"] = _cut_prompt(inp["prompt"], [_label(p) for p in pics], mapping, keeps_end)
     inp[field] = values
     return req, [p.get("id") or i for i, p in enumerate(chosen)]
 
@@ -788,6 +807,10 @@ def _do_step5(run, item, name, kind, state, now, error):
     target = step5_target(run, item)
     if target is None:
         return _do_last(run, item, name, kind, state, now, error)
+    limit = (_row(_catalogs(), "video", target["model"]) or {}).get("max_reference_images")
+    if target["model"] == VIDEO_OTHER and not (type(limit) is int and limit > 0):    # as video_h3.py
+        return _do_last(run, item, name, kind, state, now, error,
+                        why="the model list does not say how many pictures the other maker takes")
     root = _root_of(item, name)
     did = _decision_id(item, name)
     rec = run.decisions.get(did)
@@ -812,8 +835,6 @@ def _do_step5(run, item, name, kind, state, now, error):
     inp["resolution"] = target["resolution"]
     total = _length_s(item)
     if target["model"].startswith("minimax-h3/"):
-        row = _row(_catalogs(), "video", target["model"]) or {}
-        limit = int(row.get("max_reference_images") or MAX_IMAGES_H3)
         for key in ("reference_image_urls", "image_urls"):
             if isinstance(inp.get(key), list) and len(inp[key]) > limit:
                 sent = inp[key]
@@ -824,9 +845,7 @@ def _do_step5(run, item, name, kind, state, now, error):
                 kept = list(range(limit))
                 if isinstance(inp.get("prompt"), str):
                     inp["prompt"] = _cut_prompt(inp["prompt"], labels,
-                                                 {n + 1: n + 1 for n in kept},
-                                                 [labels[n] for n in kept if n < len(labels)],
-                                                 keeps_end)
+                                                 {n + 1: n + 1 for n in kept}, keeps_end)
                 inp[key] = sent[:limit]
     lengths = _pieces_for_length(total, target["max_s"])
     pieces = [(length, _with_length(request, length) if length else copy.deepcopy(request))

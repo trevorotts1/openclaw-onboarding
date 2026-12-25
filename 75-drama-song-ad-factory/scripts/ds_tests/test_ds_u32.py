@@ -30,6 +30,7 @@ if _s75o.path.isfile(_s75f):
     _s75m.ensure_armed()
 del _s75u, _s75o
 # --- end s75 test isolation ---
+import itertools
 import json
 import random
 import re
@@ -48,7 +49,7 @@ SKILLS = SKILL.parent
 LISTS = ("66-kie-image", "67-kie-video", "68-kie-audio")
 GB = 1024 ** 3
 HAPPYWAN, H3 = "happywan/video", "minimax-h3/reference-to-video"
-PARTS = ("clips", "cut_plan", "meter", "reference_planner", "story", "writers")
+PARTS = ("clips", "cut_plan", "decisions", "meter", "reference_planner", "story", "writers")
 
 STORY = """## STORY
 1. MAYA counts every dollar in the KITCHEN before dawn.
@@ -176,6 +177,28 @@ class Studio:
         assert not words or (len(lines), silent) == (count, [])
         return self.put(folder, "words.json", {"words": heard, "lines": lines})
 
+    def tv(self):
+        """A TV drama of four spoken lines, in the files tv_drama.py writes."""
+        folder = self.run(20, video="tv", music=False)
+        self.put(folder, "words.json", self.at.tv.words_document({"placements": [
+            dict(line=n, scene=1, act=1, speaker=who, feeling="quiet", gap_s=1, words=text,
+                 start=5.0 * (n - 1), end=5.0 * n - 1) for n, (who, text, _) in enumerate(SAID, 1)]}))
+        return self.put(folder, "voicing.json", {"lines": [
+            {"line": n, "heading": "INT. %s - NIGHT" % place} for n, (_, _, place) in enumerate(SAID, 1)]})
+
+    def photo(self):
+        """A song whose star is on a photo of the client's own."""
+        folder = self.song(45, 12, star_photos=["maya.png"])
+        (folder / "maya.png").write_bytes(b"the client's own photo")
+        return folder
+
+    def change(self, folder, words, card="delivery", clip="clip-01"):
+        """The client sees this clip on a card and wants it changed. Was the answer taken?"""
+        run = self.at.ledger.Ledger(folder, self.clock.time)
+        if card not in run.decisions:
+            self.at.decisions.ask(run, card, show=[{"item": clip, "file": run.items[clip]["file"]}])
+        return self.at.decisions.answer(folder, card, "Change something: " + words, "question box")["saved"]
+
     @staticmethod
     def put(folder, name, doc):
         (folder / "sound" / name).write_text(json.dumps(doc), encoding="utf-8")
@@ -212,6 +235,8 @@ class Studio:
         return text
 
 
+SAID = [("MAYA", "I counted it twice.", "KITCHEN"), ("Tasha", "And it is not enough?", "KITCHEN"),
+        ("MAYA", "It never is.", "KITCHEN"), ("Tasha", "Then teach the class.", "STREET")]
 FILLER = "The face turns slowly to the window while the hands keep moving over the steel counter. " * 9
 
 
@@ -374,20 +399,11 @@ def test_u32_a1_r_clip_1_the_brief_has_everything_and_the_writer_is_never_withou
 
 
 def test_u32_a1_r_clip_1_a_tv_drama_gets_the_same_prompt(studio):
-    """Scenes and spoken lines in place of a song, in the files tv_drama.py writes."""
-    said = [("MAYA", "I counted it twice.", "KITCHEN"), ("Tasha", "And it is not enough?", "KITCHEN"),
-            ("MAYA", "It never is.", "KITCHEN"), ("Tasha", "Then teach the class.", "STREET")]
-    folder = studio.run(20, video="tv", music=False)
-    doc = studio.at.tv.words_document({"placements": [
-        dict(line=n, scene=1, act=1, speaker=who, feeling="quiet", gap_s=1, words=text,
-             start=5.0 * (n - 1), end=5.0 * n - 1) for n, (who, text, _) in enumerate(said, 1)]})
-    studio.put(folder, "words.json", doc)
-    studio.put(folder, "voicing.json", {"lines": [
-        {"line": n, "heading": "INT. %s - NIGHT" % place} for n, (_, _, place) in enumerate(said, 1)]})
-    run = studio.engine(folder)
+    """Scenes and spoken lines in place of a song."""
+    run = studio.engine(studio.tv())
     assert run.finished()
     (prompt,) = prompts(run)
-    assert clip_problems(run, 1, prompt, [text for _, text, _ in said], model_cap(studio.at, HAPPYWAN)) == []
+    assert clip_problems(run, 1, prompt, [text for _, text, _ in SAID], model_cap(studio.at, HAPPYWAN)) == []
     assert [who for _, _, all_ in said_in(prompt) for who, _, _ in all_] == ["MAYA", "TASHA"] * 2
     brief = run.items["prompt-clip-01"]["brief"]
     assert "The script calls it: INT. KITCHEN - NIGHT; INT. STREET - NIGHT." in brief
@@ -540,19 +556,155 @@ def test_u32_a1_other_ways_to_write_the_same_are_fine(studio):
     assert "– 7.5 s:**" in prompts(run)[0]
 
 
-def test_u32_a1_the_clients_change_of_a_piece_is_in_its_new_prompt(studio):
-    a, folder = studio.at, studio.song(45, 12)
-    run = studio.engine(folder)
-    (folder / "made").mkdir()
-    (folder / "made" / "clip-01").write_bytes(b"a clip")
-    a.decisions.ask(run, "delivery", show=[{"item": "clip-01", "file": str(folder / "made" / "clip-01")}])
-    assert a.decisions.answer(folder, "delivery", "Change something: let it rain", "question box")["saved"]
-    run = studio.engine(folder, a.decisions.work)
-    new = run.items["prompt-clip-01-v2"]
+# a clip the client wants changed (R-DEC-2): decisions.py copies its prompt after clips.py had its turn
+
+def asked_for(writer, name):
+    """What the writer was told, each time this item was written."""
+    return [call["body"]["messages"][-1]["content"] for call in calls(writer, "WRITE", name)]
+
+
+def sends(run):
+    """{clip: how many paid jobs it had}, from the ledger."""
+    moves = [json.loads(line) for line in run.path.read_text(encoding="utf-8").splitlines()]
+    names = [m["item"] for m in moves if m["event"] == "move" and m["to"] == "sending"]
+    return {name: names.count(name) for name in names if name.startswith("clip-")}
+
+
+def held_back(studio, run):
+    """The prompts that had to be written again and could not start: roads.py and pauses.py ask
+    can_start() of them. The ledger is read again, a line at a time."""
+    again, found = studio.at.ledger.Ledger(run.folder.with_name("read-again")), []
+    for line in run.path.read_text(encoding="utf-8").splitlines():
+        again._apply(json.loads(line))
+        found += [i["id"] for i in again.items.values() if i["status"] == "retry" and not again.can_start(i)]
+    return found
+
+
+@pytest.mark.parametrize("kind", ["song", "tv", "photo"])
+def test_u32_a1_the_clients_change_of_a_piece_is_in_its_new_prompt(studio, kind):
+    folder = studio.song(45, 12) if kind == "song" else getattr(studio, kind)()
+    studio.engine(folder)
+    assert studio.change(folder, "let it rain")
+    studio.spoil, studio.times = WRONG["the other word"][0], 1     # the first try goes back once
+    turn, turns = threading.Condition(), [0]
+
+    def counts(run):
+        with turn:
+            turns[0] += 1
+            turn.notify_all()
+
+    def slow(head):
+        """The engine has two more turns while this is being written."""
+        with turn:
+            goal = turns[0] + 2
+            assert turn.wait_for(lambda: turns[0] >= goal, timeout=30)
+    studio.pause = slow
+    run = studio.engine(folder, counts)
+    # the engine's own order, or this shows nothing
+    names = [w.__module__.split(".")[-1] for w in studio.at.workers()]
+    assert [name for name in names if name in PARTS] == list(PARTS)
+    old, new = run.items["prompt-clip-01"], run.items["prompt-clip-01-v2"]
     assert new["status"] == run.items["clip-01-v2"]["status"] == "done"
-    assert "The client asked for this change, do it: let it rain" in new["brief"]
-    assert new["brief"].split("The client asked")[0] == run.items["prompt-clip-01"]["brief"].split(
-        "Call everybody")[0]
+    assert held_back(studio, run) == []
+    told = asked_for(studio.writer, "prompt-clip-01-v2")
+    assert len(told) == 2 and new["sent_back"] == 1
+    assert all("The client asked for this change, do it: let it rain" in one for one in told)
+    # nothing else in it is new: the same pictures, sound and lines
+    assert told[0].split("The client asked")[0].split("\n", 1)[1] == asked_for(
+        studio.writer, "prompt-clip-01")[0].split("Call everybody")[0].split("\n", 1)[1]
+    assert (new["min_chars"], new["max_chars"]) == (old["min_chars"], old["max_chars"])
+    pictures = run.items["clip-01-v2"]["reference_pictures"]
+    assert pictures == run.items["clip-01"]["reference_pictures"]
+    assert (pictures[0]["file"] == str(folder / "maya.png")) == (kind == "photo")
+    assert said_in(Path(new["file"]).read_text(encoding="utf-8")) == said_in(prompts(run)[0])
+
+
+def test_u32_a1_a_change_that_is_asked_for_twice_is_one_job_each_and_no_other_clip_moves(studio):
+    folder = studio.song(90, 24)
+    run = studio.engine(folder)
+    before = {name: (Path(run.items[name]["file"]).read_bytes(), run.items[name]["brief"])
+              for name in ("prompt-clip-01", "prompt-clip-02")}
+    assert studio.change(folder, "let it rain")
+    assert not studio.change(folder, "let it rain")                # the same card, tapped twice
+    studio.engine(folder)
+    assert studio.change(folder, "make it snow", "delivery-2")     # it came back, and they want more
+    run = studio.engine(folder)
+    assert [["let it rain" in one, "make it snow" in one] for n in (2, 3) for one in asked_for(
+        studio.writer, "prompt-clip-01-v%d" % n)] == [[True, False], [True, True]]
+    assert sends(run) == {"clip-01": 1, "clip-02": 1, "clip-01-v2": 1, "clip-01-v3": 1}
+    for name, (words, brief) in before.items():
+        assert Path(run.items[name]["file"]).read_bytes() == words and run.items[name]["brief"] == brief
+        assert len(asked_for(studio.writer, name)) == 1
+
+
+def test_u32_a1_a_change_that_comes_while_the_clip_is_being_made_is_one_more_job(studio):
+    folder, slow = studio.song(45, 12), ["clip-01", "clip-01-v2"]
+
+    def at_kie(run):
+        for name in slow:
+            if run.items.get(name, {}).get("status") == "ready":
+                run.move(name, "sending")
+                run.move(name, "sent", job={"task_id": "slow-" + name})
+
+    def lands(run):
+        for name in slow:
+            if run.items.get(name, {}).get("status") == "sent":
+                run.land(name, file=run.folder / "made" / name)
+    assert studio.engine(folder, at_kie).items["clip-01"]["status"] == "sent"
+    assert studio.change(folder, "let it rain")
+    run = studio.engine(folder, at_kie)                            # both are being made now
+    assert [run.items[name]["status"] for name in slow] == ["sent", "sent"]
+    assert not studio.change(folder, "let it rain")
+    run = studio.engine(folder, lands)
+    assert run.items["clip-01-v2"]["status"] == "done" and run.items["join"]["waits_for"] == ["clip-01-v2"]
+    assert all("let it rain" in one for one in asked_for(studio.writer, "prompt-clip-01-v2"))
+    assert sends(run) == {"clip-01": 1, "clip-01-v2": 1}
+
+
+@pytest.mark.parametrize("told", [True, False])
+def test_u32_a1_a_kill_at_any_moment_loses_no_change(studio, told):
+    """The power goes at the first line the engine writes after the change, at the second, and so on to
+    the last one: right after that line is on the disk (`told`), or right before."""
+    ledger, first = studio.at.ledger, studio.song(45, 12)
+    studio.engine(first)
+    assert studio.change(first, "let it rain")
+    ledger._list_run(first, False)                                 # every moment starts from a copy of it
+    write, dead = ledger.Ledger._write, []
+    for moment in itertools.count(1):
+        folder, left = first.with_name("moment-%d" % moment), [moment]
+        shutil.copytree(first, folder)
+        ledger.open_run(folder)
+
+        def until_the_power_goes(run, lines, show=True):
+            engine = threading.current_thread() is threading.main_thread()
+            with run._lock:                                        # nobody is half way through a line
+                if any(run is one for one in dead):
+                    raise OSError("the power is off")              # a writer that was still going
+                left[0] -= engine
+                if told or left[0] or not engine:
+                    write(run, lines, show)
+                if engine and not left[0]:
+                    dead.append(run)
+                    raise KeyboardInterrupt
+        whole = False
+        with studio.patch.context() as power:
+            power.setattr(ledger.Ledger, "_write", until_the_power_goes)
+            try:
+                studio.engine(folder)
+                whole = True
+            except KeyboardInterrupt:
+                for writer in list(studio.at.meter.METER.open):    # it died too
+                    writer.join(30)
+        run = ledger.Ledger(folder, studio.clock.time) if whole else studio.engine(folder)
+        new = run.items["prompt-clip-01-v2"]
+        assert new["status"] == run.items["clip-01-v2"]["status"] == "done", moment
+        assert "let it rain" in new["brief"] and sends(run) == {"clip-01": 1, "clip-01-v2": 1}, moment
+        if whole:
+            break
+    assert moment > 10                                             # it was a kill at many moments
+    asked = asked_for(studio.writer, "prompt-clip-01-v2")
+    assert len(asked) >= moment and all("let it rain" in one for one in asked)
+    assert len(asked_for(studio.writer, "prompt-clip-01")) == 1
 
 
 # ── U32-A2  R-CLIP-2: all clip prompts are written at once ──────────────────

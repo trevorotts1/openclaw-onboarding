@@ -12,7 +12,9 @@ reference_planner.py put on the prompt. A song and a TV drama go the same way; a
 spoken. A song whose words have no times gets the lines of its delivery map spread over it.
 
 What this part puts on the items, and nothing else:
-    prompt-clip-NN          brief, min_chars, max_chars. HOLD is in its waits_for until they are there.
+    prompt-clip-NN          brief, min_chars, max_chars. HOLD is in its waits_for until they are there,
+                            and again once it is done: a clip the client wants changed gets a copy of
+                            it (decisions.py, after this part's turn), which has to wait for its own.
     check-prompt-clip-NN    HOLD in its waits_for until plain code has read the landed prompt. One that
                             lost a line, or says "sings" where the line is spoken, goes back to the
                             writer with the reason, SEND_BACK times at most. After that the prompt is
@@ -144,14 +146,20 @@ def _story(bible, start, end, length):
     return " ".join(bible["story"][int(start / length * count):math.ceil(end / length * count)])
 
 
+def _clip(run, prompt):
+    """The clip that is made with this prompt. reference_planner.py gives it its pictures and their
+    legend in one line of the ledger, so a kill can not part them; the prompt's own copy it can."""
+    return next((i for i in list(run.items.values())
+                 if i["kind"] == "clip" and prompt["id"] in i["waits_for"]), {})
+
+
 def facts(run, prompt):
     """Everything the prompt of one piece has to hold."""
     number, cuts = int(re.search(r"\d+", prompt["id"])[0]), timings._json(run.items[CUTS]["file"])
     piece, length = cuts["pieces"][number - 1], cuts["length_s"]
-    clip = next(i for i in list(run.items.values())
-                if i["kind"] == "clip" and prompt["id"] in i["waits_for"])
+    clip = _clip(run, prompt)
     bible = story.parse(story._item_text(run.items[story.BIBLE]))
-    model, legend = reference_planner.video_model(run), prompt["legend"]
+    model, legend = reference_planner.video_model(run), clip["legend"]
     row = ladder._row(ladder._catalogs(), "video", model) or {}
     people = [person["name"] for person in bible["characters"]]
     lines = heard(run, piece, length, people, legend)
@@ -281,11 +289,11 @@ def work(run):
     bible = None
     for prompt in [i for i in list(run.items.values()) if i["id"].startswith(CLIP)]:
         look = next((i for i in list(run.items.values()) if i.get("checks") == prompt["id"]), None)
-        if prompt["status"] == "todo" and not prompt.get("brief"):
+        if prompt["status"] == "todo" and (HOLD in prompt["waits_for"] or not prompt.get("brief")):
             bible = bible or story._item_text(run.items.get(story.BIBLE) or {})
             if HOLD not in prompt["waits_for"]:            # the writers' turn comes after this one
                 run.note(prompt["id"], waits_for=prompt["waits_for"] + [HOLD])
-            elif bible and prompt.get("legend") is not None:       # the pictures of the piece are known
+            elif bible and _clip(run, prompt).get("legend") is not None:       # its pictures are known
                 given = facts(run, prompt)
                 if look:
                     run.note(look["id"], waits_for=_without(look) + [HOLD])
@@ -293,4 +301,7 @@ def work(run):
                          max_chars=given["most"], waits_for=_without(prompt))
         elif prompt["status"] == "landed" and look and HOLD in look["waits_for"]:
             _look_at(run, prompt, look)
+        elif prompt["status"] == "done" and HOLD not in prompt["waits_for"]:
+            # for the copy; not before it is done, or a prompt that went back could not start again
+            run.note(prompt["id"], waits_for=prompt["waits_for"] + [HOLD])
     return False
