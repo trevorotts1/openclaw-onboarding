@@ -24,7 +24,7 @@ class Writing(unittest.TestCase):
     def test_the_questions_are_skill_71s_own(self):
         bank = {one["id"] for one in json.loads((SHARED / "client_intake/question-bank.json").read_text())["questions"]}
         self.assertEqual({name for name, _ in writing.QUESTIONS + writing.SALES_QUESTIONS + writing.OPTIONAL_QUESTIONS} - bank,
-                         {"checkout_url", "checkout_price", "logo_colors", "logo_picture", "audience_profile", "form_fields", "promise"})
+                         {"checkout_url", "checkout_price", "logo_colors", "logo_picture", "audience_profile", "form_fields", "promise", "founder_name"})
 
     def test_the_groups_of_people_are_asked_with_the_first_questions_and_hold_no_page_back(self):
         first = {one["name"]: one for one in writing.missing({}, None, "standard")}
@@ -578,7 +578,8 @@ class Writing(unittest.TestCase):
         self.assertEqual(lines - layouts_own, set(desk.LOOK_ASKS))
         told = desk.Desk.graded(None, True)
         for words in ("five seconds", "Button words", "under each button", "pays on the checkout page", "section 7", "makes the next one wanted",
-                      "no other company's page", "no word stands alone", "One step runs the whole page", "leave the price out of that one", "in the files once, under its button"):
+                      "no other company's page", "no word stands alone", "One step runs the whole page", "leave the price out of that one", "in the files once, under its button",
+                      "stand in the order in which they happen", "Each step names one thing the visitor does", "Never is our checkout page or the next page all"):
             self.assertIn(words, told)
 
     def test_the_writer_and_the_reviewer_are_told_that_the_page_is_not_copy_and_words_are_finished(self):
@@ -619,8 +620,59 @@ class Writing(unittest.TestCase):
                 said = desk.Desk(SKILL_71, folder).criteria(form)
                 line = said.splitlines()[-1]
                 self.assertEqual(line, desk.CRITERIA + "opening_promise, felt_recognition, matching_response, conviction_in_the_why, clarity_in_the_what, "
-                                 "human_significance_in_benefits, founder_vulnerability_and_rise, reason_to_act, voice_and_continuity, section_writing_tests, finished_words")
+                                 "human_significance_in_benefits, founder_vulnerability_and_rise, reason_to_act, voice_and_continuity, section_writing_tests, steps_in_order, "
+                                 "line_under_button, letter_signature, finished_words")
                 self.assertIn("- human_significance_in_benefits: Three distinct payoffs", said)
+
+    def test_the_letter_is_signed_with_the_founders_own_name_when_the_owner_gave_one(self):
+        """A letter that said I and my was signed with the name of the business."""
+        from unittest import mock
+
+        self.assertIn("founder_name", [one["name"] for one in writing.missing({}, "sales", "standard") if one.get("optional")])
+        rows = [{"section": "12", "block": "letter-portrait-break", "copy": {"signature": {"kind": "paragraphs"}}, "pictures": {}, "drawn": []}]
+        with tempfile.TemporaryDirectory() as folder:
+            for given, signed, stopped in (("Ann Baker", "With care, Walk Bakery", True), ("Ann Baker", "With care,\nAnn Baker, Walk Bakery", False),
+                                           (None, "With care, Walk Bakery", False), ("none", "With care, Walk Bakery", False)):
+                with self.subTest(given=given, signed=signed):
+                    desk.write(Path(folder) / "writing/facts.json", {"answers": {"founder_name": given} if given else {}})
+                    desk.write(Path(folder) / "image-map-upload/image-map.json", {"images": []})
+                    desk.write(Path(folder) / "copy/copy-manifest.json", {"ctas": [], "copy": {"12": {"signature": [signed]}}, "pictures": {}})
+                    at_work = desk.Desk(SKILL_71, folder)
+                    import assemble
+                    with mock.patch.object(at_work, "layout", lambda: (assemble, {}, {}, rows)), mock.patch.object(assemble, "assemble"), \
+                            mock.patch.object(assemble.cp, "build_plan", return_value={"needs": [], "buttons": []}):
+                        told = at_work.trial("copy")
+                    self.assertEqual(told, ["the letter is not signed with the founder's own name. End it with Ann Baker, in every file"] if stopped else [])
+                    self.assertIn("with the founder's own name, Ann Baker" if given == "Ann Baker" else "signed with the business's name, which is no fault",
+                                  at_work.criteria("standard"))
+
+    def test_a_picture_that_holds_words_never_stands_behind_the_pages_own(self):
+        """The cover of a workbook, with its title, stood behind a headline: neither could be read."""
+        from unittest import mock
+
+        rows = [{"section": one, "block": block, "copy": {}, "pictures": {"photo": {"treatment": treatment}}, "drawn": []} for one, block, treatment in (
+            ("1", "hero-type-led", "caption-over-photo"), ("5", "why-dark-photo", "overlay-dark-scrim"), ("8", "benefit-arch", "mask-arch"))]
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            desk.write(run / "writing/facts.json", {"answers": {"offer_name": "Own Your Week"}})
+            at_work = desk.Desk(SKILL_71, folder)
+            import assemble
+
+            def refused(*orders, places=("IMG-001", "IMG-002", "IMG-003")):
+                desk.write(run / "image-map-upload/image-map.json", {"images": [{"id": f"IMG-00{n}", "alt_text": one} for n, one in enumerate(orders, 1)]})
+                desk.write(run / "copy/copy-manifest.json", {"ctas": [], "copy": {}, "pictures": {
+                    row["section"]: {"photo": one} for row, one in zip(rows, places)}})
+                with mock.patch.object(at_work, "layout", lambda: (assemble, {}, {}, rows)), mock.patch.object(assemble, "assemble"), \
+                        mock.patch.object(assemble.cp, "build_plan", return_value={"needs": [], "buttons": []}):
+                    return at_work.trial("copy")
+
+            for order in ("Our workbook, Own Your Week, beside a coffee", 'A mug that says "Steady"', "The sign over our door", "The book's cover"):
+                with self.subTest(order):
+                    self.assertRegex(refused("A loaf", order, "A table")[0], "section 5, slot photo has the page's own words on the picture, and IMG-002 holds "
+                                     "words already.*change places with one of these: IMG-001, IMG-003")
+                    self.assertEqual(refused("A loaf", order, "A table", places=("IMG-002", "IMG-001", "IMG-003")), [], "anywhere else it may stand")
+            self.assertEqual(refused("A loaf", "A baker signing up a guest", "A table"), [])
+            self.assertEqual(refused("The cover", "A title", "A table"), [], "with too few others no page is lost over it")
 
     def test_the_last_two_words_of_a_text_stay_on_one_line(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -810,7 +862,18 @@ class Writing(unittest.TestCase):
             with self.assertRaisesRegex(desk.Stop, "asks for first name, last name and email address, but the form form-1 in your account asks for "
                                                    "first name, last name, email address, phone number. Change that form"):
                 settle(page("zhc_visit_ref"), form_fields="name and email")
-            self.assertEqual(settle(b""), (0, {"fields": ["first_name", "last_name", "email", "phone"]}), "as before where the owner says nothing")
+            # Where the owner said nothing, the form is read too, and its own fields are the ones the words name.
+            self.assertEqual(settle(page("zhc_visit_ref")), (1, {"fields": ["first_name", "last_name", "email", "phone"]}))
+            self.assertEqual(settle(page("last_name", "phone", "zhc_visit_ref")), (1, {**wanted, "fields": ["first_name", "email"]}))
+            self.assertIn("the visitor only leaves first name and email address next", desk.Desk(SKILL_71, folder).graded(False))
+            own = page("last_name", "phone", "zhc_visit_ref").replace(b'"terms_and_conditions"', b'"your_shop"')
+            self.assertEqual(settle(own), (1, {**wanted, "fields": ["first_name", "email"], "asks": ["first_name", "email", "your_shop"]}))
+            self.assertIn("asks only for first name, email address and your shop", desk.Desk(SKILL_71, folder).graded(False))
+            with self.assertRaisesRegex(desk.Stop, "asks for first name, and it has to ask for an email address too. Add one to it in Convert & Flow"):
+                settle(page("last_name", "phone", "email", "zhc_visit_ref"))
+            desk.write(Path(folder) / "writing/facts.json", {"page_kind": "opt_in", "form_id": None, "answers": {}})
+            with mock.patch.object(desk.urllib.request, "urlopen", side_effect=AssertionError("opened")):
+                desk.Desk(SKILL_71, folder).form_fields()
 
             at_work = desk.Desk(SKILL_71, folder)
             self.assertIn("the form asks only for first name, last name, email address and phone number", at_work.graded(False))
@@ -858,6 +921,17 @@ class Writing(unittest.TestCase):
                                     ([404, ""], "form-1 is not in Convert & Flow: its page answers 404. Name a form that is in your account")):
                 with self.subTest(said), self.assertRaisesRegex(desk.Stop, said):
                     desk.Desk(SKILL_71, folder).form_fields()
+
+    def test_an_empty_form_stops_the_page_also_when_the_owner_named_no_fields(self):
+        """The words of a sign-up page were written first, and its form had no fields."""
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as folder:
+            desk.write(Path(folder) / "writing/facts.json", {"page_kind": "opt_in", "form_id": "form-1", "answers": {}})
+            empty = b'<form class="form-builder--wrap"><button type="submit">Send</button></form>'
+            with mock.patch.object(desk.urllib.request, "urlopen", side_effect=lambda *_, **__: io.BytesIO(empty)), \
+                    self.assertRaisesRegex(desk.Stop, "form-1 has no fields yet, so nobody can fill it in. Add first name, last name, email address and phone number"):
+                desk.Desk(SKILL_71, folder).form_fields()
 
     def test_the_first_button_is_the_main_one(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -1,7 +1,7 @@
 """What a page needs from its owner before Skill 71 can write it.
 
 The questions are Skill 71's own intake questions (shared-utils/client_intake/question-bank.json) under its own names, with the
-checkout page's two, the owner's promise and the logo's colors and picture, which its page builder and page check use beside them. They are kept here because they
+checkout page's two, the owner's promise, the founder's name and the logo's colors and picture, which its page builder and page check use beside them. They are kept here because they
 are asked where Skill 71 itself is not installed, and worded for an answer that comes in one message. Only a fact the owner
 confirmed answers one of them, and a question with no answer is asked: nothing is made up.
 """
@@ -41,6 +41,7 @@ OPTIONAL_QUESTIONS = (
     ("logo_picture", "What is the address of your logo picture (PNG or JPG) in your Convert & Flow media library? It goes at the top of the page."),
     ("fonts", "Which fonts does your brand use? Name one for headlines and one for text, or say none yet and I choose them for you."),
     ("founder_story", "Share any founder context you want the page to use. This one is optional."),
+    ("founder_name", "What is the founder's name, as it should stand under the letter on your page? Say none, and the letter is signed with your business name."),
     ("voice", "How do you talk? Give me 2 or 3 words, or paste a paragraph you wrote that sounds like you."),
     ("proof", "Do you have real results, stories or kind words from buyers that we may use? Paste them, or say none yet."),
     ("form_fields", "Which of these should your sign-up form ask for: first name, last name, email, phone? With no answer it asks for all four."),
@@ -67,7 +68,7 @@ def picture_places(known, form):
 def picture_question(form, known={}):
     fewest, most = picture_places(known, form)
     return ("page_pictures", f"Send the addresses of your own pictures from your Convert & Flow media library, {fewest} different ones at least "
-                             f"and {most} at most, one on each line, each followed by a few words that say what it shows. The page shows "
+                             f"and {most} at most, one on each line, each followed by a few words that say what it shows, and the words that stand in it, if any, in quotes. The page shows "
                              "each picture once and some layouts have more places than others, so send as many different ones as you can: you, your "
                              "place, what people get and people using it, not stock pictures. The page cuts the edges of a picture, so words in it stand in its middle. "
                              f"Send all of them in one answer: fewer than {FEWEST_PICTURES} sent later are added, {FEWEST_PICTURES} or more take the place of the earlier ones.")
@@ -122,9 +123,13 @@ def form_fields(said):
     return [name for name in FORM_FIELDS if name in asked or not said]
 
 
+def named(fields):
+    """The fields of a form as a list for its owner; the ones an account made itself go by their own names."""
+    return ", ".join(FORM_FIELDS.get(one, one.replace("_", " ")) for one in fields)
+
+
 def in_words(fields):
-    named = [FORM_FIELDS[one] for one in fields]
-    return " and ".join(filter(None, (", ".join(named[:-1]), named[-1])))
+    return " and ".join(filter(None, (named(fields[:-1]), named(fields[-1:]))))
 
 
 def consent_line(fields):
