@@ -12008,6 +12008,30 @@ X11EOF
   # Mirrors install.sh:2876-2882.
   # ----------------------------------------------------------
   _SHAREDUTILS_STATUS="ok"
+  # KIE PACE FILE. kie_counter.py (delivered just below) refuses every paid KIE job without this
+  # Skill 75 file, and a held Skill 75, or one outside --only, never receives it. Only a missing
+  # file is added, before the counter lands.
+  _kp_src="$EXTRACTED_DIR/75-drama-song-ad-factory/references/speed-limits.json"
+  _kp_live="$SKILLS_DIR/75-drama-song-ad-factory"
+  if [ ! -L "$_kp_live" ] && [ -z "$(ls -A "$_kp_live" 2>/dev/null)" ]; then
+    # No Skill 75 here. One file in its folder would make the x11 gate hold it on the next full
+    # roll and the wiring loop wire it, so the file goes under the counter's second folder name.
+    _kp_live="$SKILLS_DIR/drama-song-ad-factory"
+    [ ! -e "$_kp_live" ] || _kp_src=""   # that folder is not ours: never touched
+  fi
+  _kp_dest="$_kp_live/references/speed-limits.json"
+  if [ -f "$_kp_src" ] && [ ! -L "$_kp_live" ] && [ ! -L "$_kp_live/references" ] \
+     && [ ! -e "$_kp_dest" ] && [ ! -L "$_kp_dest" ]; then
+    # Whole beside the skills first, then moved in: a half-written file or a half-made folder left
+    # by a full disk would count as "existing" and never be repaired.
+    if { cp "$_kp_src" "$SKILLS_DIR/.kie-pace.$$" && mkdir -p "$_kp_live/references" \
+         && mv "$SKILLS_DIR/.kie-pace.$$" "$_kp_dest"; } 2>/dev/null; then
+      echo "  ✓ [kie-pace] added the missing $_kp_dest (nothing else in that folder changed)"
+    else
+      rm -f "$SKILLS_DIR/.kie-pace.$$" 2>/dev/null || true
+      echo "  ✗ [kie-pace] could not write $_kp_dest; the update goes on"
+    fi
+  fi
   if [ -d "$EXTRACTED_DIR/shared-utils" ]; then
     mkdir -p "$SKILLS_DIR/shared-utils"
     cp -R "$EXTRACTED_DIR/shared-utils/." "$SKILLS_DIR/shared-utils/"
@@ -12114,6 +12138,14 @@ X11EOF
       fi
     fi
   fi
+
+  # Ask the delivered counter once. A warning only: it never fails the roll.
+  if [ -f "$SKILLS_DIR/shared-utils/kie_counter.py" ] && command -v python3 >/dev/null 2>&1; then
+    _kp_err="$(python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import kie_counter; kie_counter.pace()' \
+               "$SKILLS_DIR/shared-utils" 2>&1)" \
+      || echo "  ⚠ [kie-pace] paid KIE jobs will be refused on this box: $(printf '%s\n' "$_kp_err" | tail -1)"
+  fi
+  unset _kp_src _kp_live _kp_dest _kp_err
 
   # >>> DECISION-MODE-PRESERVE-BEGIN  (A62 clause 4)
   # A62: "Explicit modes survive install/update." The store is
