@@ -79,6 +79,7 @@ _PLAIN_WORDS = set("""
     show skill slow song songs start started starts step tell than thank that the
     their then there they this three to try us use video waiting want was we what
     which will window with work worker writing yes yet you your
+    done everything extra leave longer of out part pictures taking
 """.split())
 
 FORWARD_PART_TWO = (
@@ -136,6 +137,36 @@ LINES = {
                            {"price": "$0.05"}),
     "change-new-picture-no-price": (
         "This change needs one picture of a new place. We have no known price for it.", {}),
+    "next-done": ("Everything is done. Your video is ready.", {}),
+    "next-problem": ("Three songs. Which one? When that is fixed, your video picks up right "
+                    "where it stopped.", {"ask": "Three songs. Which one?"}),
+    "waiting-for-answer": ("We are waiting for your answer: Three songs. Which one?",
+                           {"ask": "Three songs. Which one?"}),
+    "next-check-failed": ("One part of your video did not come out right. We are making that "
+                          "part again a different way. The rest of your video is safe.", {}),
+    "next-parts-done": ("3 of 44 parts done. Nothing is needed from you right now.",
+                        {"done": 3, "total": 44}),
+    "meter-busy": ("Your computer is busy, so the work is going slower. Nothing is lost.", {}),
+    "meter-low-space": ("Your computer is low on space, so some files are waiting to come down. "
+                        "Free up some space and they carry on by themselves.", {}),
+    "sender-busy": ("The video maker is busy right now. One part of your video has to wait "
+                    "a bit longer.", {}),
+    "progress-busy": ("The video maker is busy, so 2 clips are taking longer.",
+                      {"1": 2, "kind": "clips are"}),
+    "progress-check-failed": ("One part of your video did not come out right.", {}),
+    "progress-taking": ("Part of your video is taking longer.", {}),
+    "progress-writing": ("The writing is taking longer.", {}),
+    "progress-follow-card": ("Follow the steps on the card we sent you.", {}),
+    "progress-fixed": ("When that is fixed, your video picks up right where it stopped.", {}),
+    "reference-no-price": ("We have no known price for video clips. Is spending within your "
+                           "$20.00 limit OK?", {"left": "video clips", "limit": "$20.00"}),
+    "reference-priced": ("Your story needs 16 pictures, so the video would cost about $36.00. "
+                         "Your limit is $20.00. Is that OK?",
+                         {"count": 16, "cost": "$36.00", "limit": "$20.00"}),
+    "reference-no-note": ("We leave out the extra pictures.", {}),
+    "timings-money": ("Your song is 65 seconds long, so the video would cost about $36.00. "
+                      "Your limit is $20.00. Is that OK?",
+                      {"seconds": 65, "cost": "$36.00", "limit": "$20.00"}),
 }
 
 #: The places in the engine where a typed sentence may stay, and why. {why: {file: places}}
@@ -155,9 +186,7 @@ LEFT_OUT = {
     "it is a program, with a question mark in it": {"polish.py": "MAC REMOTION_PAGE"},
     # shortcut: these are not in the file yet. Take a place off when its owner moves the words.
     "a client does read it, and the file belongs to another unit": {
-        "ladder.py": "STEP5_CARD _step5_card _money_verdict", "ledger.py": "next_line",
-        "meter.py": "BUSY LOW_SPACE", "progress.py": "_why", "reference_planner.py": "_money",
-        "sender.py": "BUSY", "timings.py": "Timings._money"},
+        "ladder.py": "STEP5_CARD _step5_card _money_verdict"},
 }
 
 #: U18's worked interview walk: the answers the scripted fake client gives.
@@ -434,7 +463,8 @@ def engine_codes(engine):
     for path in engine.glob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call) and getattr(node.func, "attr", getattr(
-                    node.func, "id", "")) in ("client_line", "client_message", "_parts", "_problem", "_line"):
+                    node.func, "id", "")) in ("client_line", "client_message", "_parts", "_problem",
+                                              "_line", "parts3"):
                 found |= {word for arg in node.args for word in _literal_strings(arg)
                           if re.fullmatch(r"[A-Z]+(_[A-Z]+)+|[a-z]+(-[a-z]+)+", word)}
     return found

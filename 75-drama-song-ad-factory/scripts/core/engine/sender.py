@@ -37,11 +37,14 @@ import uuid
 ORDER = ("clip", "repair", "sound", "split", "timing", "picture")     # the slowest kind goes first
 WAITS_S = (10, 20, 40, 60)     # after a "not now"; the last one again and again: there is no last try
 SAY_SO_S = 600                 # this long of 429s in a row, and the client reads why
-BUSY = {"what_went_wrong": "The video maker is busy right now. "
-                           "One part of your video has to wait a bit longer.",
-        "what_to_do": "You do not need to do anything.",
-        "getting_back_on_track": "We ask again once a minute until it says yes. "
-                                 "The rest of your video goes on, and no work is lost."}
+def _busy():
+    """The busy words, from references/client-messages.json, in the three parts."""
+    from intake_preflight import factory
+    told = factory.client_message("sender-busy")
+    return {part: told[part] for part in factory.CLIENT_MESSAGE_PARTS}
+
+
+
 LOOK_GAPS_S = ((30, 5), (180, 10), (float("inf"), 20))     # (a job younger than this, time between looks)
 LOOKS_PER_S = 5                # for all jobs of all runs together
 EASE_S = 60                    # after a 429 on a look, every gap is twice as long for this long
@@ -170,7 +173,7 @@ class Sender:
                 going, refused = True, item.get("refused")
                 if (refused and refused["code"] == 429 and not item.get("trouble")
                         and now - refused["since"] >= SAY_SO_S):
-                    run.note(name, trouble=BUSY)
+                    run.note(name, trouble=_busy())
                 if now >= hold and (here, name) not in self.line and (here, name) not in self.busy:
                     self._line_up(run, item)
             elif item["status"] == "sent":

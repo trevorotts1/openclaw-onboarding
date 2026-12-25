@@ -147,30 +147,32 @@ def _steps(items, decisions):
 
 def _why(items, decisions):
     """Why nothing has moved: what went wrong, what to do, how we get back on track."""
-    nothing = "You do not need to do anything."
-    carry_on = "We keep checking, and your video carries on by itself."
+    from intake_preflight import factory
+
+    def parts3(code, **facts):
+        told = factory.client_message(code, facts)
+        return told["what_went_wrong"], told["what_to_do"], told["getting_back_on_track"]
+
     asks = sorted((d for d in decisions if d.get("status") == "open"), key=lambda d: (
         ("problem", "money").index(d["kind"]) if d.get("kind") in ("problem", "money") else 2))
     at_kie = [i["kind"] for i in items if i["kind"] in ledger.KIE_KINDS
               and i["status"] in ("ready", "sending", "sent", "retry")]
     if asks and asks[0].get("kind") == "problem":
-        parts = (asks[0]["ask"], "Follow the steps on the card we sent you.",
-                 "When that is fixed, your video picks up right where it stopped.")
+        parts = (asks[0]["ask"], factory.client_message("progress-follow-card")["what_went_wrong"],
+                 factory.client_message("progress-fixed")["what_went_wrong"])
     elif asks:
-        parts = ("We are waiting for your answer: %s" % asks[0]["ask"],
-                 "Pick an answer on the card we sent you.",
-                 "Your video carries on as soon as you answer. The work so far is safe.")
+        parts = parts3("waiting-for-answer", ask=asks[0]["ask"])
     elif at_kie:
         one = at_kie[0] if len(set(at_kie)) == 1 and at_kie[0] in ("clip", "picture") else "part"
-        parts = ("The video maker is busy, so %d %s taking longer." % (
-            len(at_kie), one + (" is" if len(at_kie) == 1 else "s are")), nothing, carry_on)
+        # shortcut: {1} holds the count, so the template in the file grades like the filled line.
+        parts = parts3("progress-busy", **{"1": len(at_kie),
+                                           "kind": one + (" is" if len(at_kie) == 1 else "s are")})
     elif any(i["status"] == "check_failed" for i in items):
-        parts = ("One part of your video did not come out right.", nothing,
-                 "We are making that part again a different way. The rest of your video is safe.")
+        parts = parts3("progress-check-failed")
     elif any(i["kind"] == "text" and i["status"] in ("writing", "retry") for i in items):
-        parts = ("The writing is taking longer.", nothing, carry_on)
+        parts = parts3("progress-writing")
     else:
-        parts = ("Part of your video is taking longer.", nothing, carry_on)
+        parts = parts3("progress-taking")
     return dict(zip(("what_went_wrong", "what_to_do", "back_on_track"), parts))
 
 

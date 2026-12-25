@@ -402,10 +402,40 @@
       "what_to_do": "Check your answers and try again.",
       "what_went_wrong": "The notes for your order did not fit."
     },
+    "meter-busy": {
+      "getting_back_on_track": "We keep checking, and your video carries on by itself.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "Your computer is busy, so the work is going slower. Nothing is lost."
+    },
+    "meter-low-space": {
+      "getting_back_on_track": "We keep checking, and your video carries on by itself.",
+      "what_to_do": "Check your computer space, then free some up.",
+      "what_went_wrong": "Your computer is low on space, so some files are waiting to come down. Free up some space and they carry on by themselves."
+    },
     "music-run-id-ambiguous": {
       "getting_back_on_track": "The team is told to name the run. Your music is safe.",
       "what_to_do": "You do not need to do anything.",
       "what_went_wrong": "The music step could not tell which run it belongs to."
+    },
+    "next-check-failed": {
+      "getting_back_on_track": "Your video is safe. It comes to you as it is.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "One part of your video did not come out right. We are making that part again a different way. The rest of your video is safe."
+    },
+    "next-done": {
+      "getting_back_on_track": "Your video is safe. It comes to you as it is.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "Everything is done. Your video is ready."
+    },
+    "next-parts-done": {
+      "getting_back_on_track": "Your video is safe. It comes to you as it is.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "{done} of {total} parts done. Nothing is needed from you right now."
+    },
+    "next-problem": {
+      "getting_back_on_track": "Your video picks up right where it stopped. Nothing is lost.",
+      "what_to_do": "Say when it is fixed, then we go on.",
+      "what_went_wrong": "{ask} When that is fixed, your video picks up right where it stopped."
     },
     "no-ledger": {
       "getting_back_on_track": "Nothing was changed. Your order is safe.",
@@ -497,6 +527,36 @@
       "what_to_do": "You do not need to do anything.",
       "what_went_wrong": "The video maker is busy. Some clips take longer."
     },
+    "progress-busy": {
+      "getting_back_on_track": "We keep checking, and your video carries on by itself.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The video maker is busy, so {1} {kind} taking longer."
+    },
+    "progress-check-failed": {
+      "getting_back_on_track": "We are making that part again a different way. The rest of your video is safe.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "One part of your video did not come out right."
+    },
+    "progress-fixed": {
+      "getting_back_on_track": "Your video picks up right where it stopped. Nothing is lost.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "When that is fixed, your video picks up right where it stopped."
+    },
+    "progress-follow-card": {
+      "getting_back_on_track": "Your video picks up right where it stopped. Nothing is lost.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "Follow the steps on the card we sent you."
+    },
+    "progress-taking": {
+      "getting_back_on_track": "We keep checking, and your video carries on by itself.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "Part of your video is taking longer."
+    },
+    "progress-writing": {
+      "getting_back_on_track": "We keep checking, and your video carries on by itself.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The writing is taking longer."
+    },
     "qc-input-invalid": {
       "getting_back_on_track": "We check the note again and keep your work safe.",
       "what_to_do": "You do not need to do anything.",
@@ -506,6 +566,21 @@
       "getting_back_on_track": "We read the note again and keep your work safe.",
       "what_to_do": "You do not need to do anything.",
       "what_went_wrong": "A check note for this step did not open."
+    },
+    "reference-no-note": {
+      "getting_back_on_track": "Your video is safe. It comes to you as it is.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "We leave out the extra pictures."
+    },
+    "reference-no-price": {
+      "getting_back_on_track": "Nothing is spent before you say yes. Your work is safe.",
+      "what_to_do": "Say yes or no.",
+      "what_went_wrong": "We have no known price for {left}. Is spending within your {limit} limit OK?"
+    },
+    "reference-priced": {
+      "getting_back_on_track": "Nothing is spent before you say yes. Your work is safe.",
+      "what_to_do": "Say yes or no.",
+      "what_went_wrong": "Your story needs {count} pictures, so the video would cost about {cost}. Your limit is {limit}. Is that OK?"
     },
     "regenerate_still": {
       "getting_back_on_track": "We make the picture, then your change goes on. Nothing is lost.",
@@ -531,6 +606,11 @@
       "getting_back_on_track": "We send the script again. Nothing is lost.",
       "what_to_do": "You do not need to do anything.",
       "what_went_wrong": "Your script did not reach the chat."
+    },
+    "sender-busy": {
+      "getting_back_on_track": "We ask again once a minute until it says yes. The rest of your video goes on, and no work is lost.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "The video maker is busy right now. One part of your video has to wait a bit longer."
     },
     "shot-note-not-applied": {
       "getting_back_on_track": "We keep your note and apply it on the next turn. Nothing is lost.",
@@ -607,6 +687,11 @@
       "what_to_do": "Pick song 1, 2 or 3 from the list.",
       "what_went_wrong": "That song number is not one of the songs we offered."
     },
+    "timings-money": {
+      "getting_back_on_track": "On yes we carry on right away. On no we stop here and keep what is made.",
+      "what_to_do": "Say yes or no.",
+      "what_went_wrong": "Your song is {seconds} seconds long, so the video would cost about {cost}. Your limit is {limit}. Is that OK?"
+    },
     "ultra-price": {
       "getting_back_on_track": "Nothing is made or charged before you say yes.",
       "what_to_do": "Pick the video maker you want.",
@@ -616,6 +701,11 @@
       "getting_back_on_track": "Nothing was changed. Your run is safe.",
       "what_to_do": "Pick one of the event words the command lists.",
       "what_went_wrong": "That event word is not one the engine knows."
+    },
+    "waiting-for-answer": {
+      "getting_back_on_track": "Your video carries on as soon as you answer. The work so far is safe.",
+      "what_to_do": "Pick an answer on the card we sent you.",
+      "what_went_wrong": "We are waiting for your answer: {ask}"
     }
   },
   "parts": [

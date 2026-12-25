@@ -391,19 +391,19 @@ def _money(run, rows):
     if limit is None or (cost["usd"] is not None and cost["usd"] <= limit):
         return rows, cost
     if cost["usd"] is None:
-        asked = decisions.ask(run, MONEY, kind="money", ask=(
-            "We have no known price for %s. Is spending within your $%.2f limit OK?"
-            % (", ".join(cost["left"]), limit)), options=["Yes", "No"])
+        asked = decisions.ask(run, MONEY, kind="money", ask=decisions.client_line(
+            "reference-no-price", left=", ".join(cost["left"]), limit="$%.2f" % limit),
+            options=["Yes", "No"])
         if asked["status"] != "answered":
             return None
         return (rows, cost) if ladder._yes_answer(asked) else None
     fewer = [r for r in rows if not r.get("scene")]
     small = price(run, fewer)
     fits = small["usd"] <= limit
-    asked = decisions.ask(run, MONEY, kind="money", ask=(
-        "Your story needs %d pictures, so the video would cost about $%.2f. Your limit is $%.2f. "
-        "Is that OK?" % (sum(not r.get("photo") for r in rows), cost["usd"], limit)),
-        options=["Yes", {"label": "No", "note": "We leave out the extra pictures."}
+    asked = decisions.ask(run, MONEY, kind="money", ask=decisions.client_line(
+        "reference-priced", count=sum(not r.get("photo") for r in rows),
+        cost="$%.2f" % cost["usd"], limit="$%.2f" % limit),
+        options=["Yes", {"label": "No", "note": decisions.client_line("reference-no-note")}
                  if fits else "No"])
     if asked["status"] != "answered":
         return None
