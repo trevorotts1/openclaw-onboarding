@@ -4,7 +4,7 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
-## v2.9.260 - 2026-12-24 - a redirect never carries a key to another address
+## v2.9.261 - 2026-12-24 - a redirect never carries a key to another address
 
 - Every request that carries a key, token, pairing code or signature now refuses a redirect with one plain sentence, so the second address receives nothing: the Drama Studio bridge (`shared-bridge/studio_bridge.py`, the same bytes as the 999 copy), the Command Center sender (`scripts/core/cc_sync.py`), the vision look (`scripts/core/engine/eyes.py`), the studio page and its approval cards (`mini-app/ui/`), the operator's admin page, and the Worker's page-reading call (`mini-app/service/src/page-read.js`).
 - A Command Center row met by a redirect is not lost: it stays queued and is checked with a GET before anything is sent again.
