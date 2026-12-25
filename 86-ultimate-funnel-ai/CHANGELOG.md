@@ -7,6 +7,7 @@ All notable changes to this skill are documented here.
 ### Fixed
 - The pop-up form of an opt-in page now delivers. The visitor's entries go into the owner's own Convert and Flow form, which opens inside the pop-up already filled in; the visitor presses its button once more, and that form makes the contact and shows the owner's thank-you. Before, the entries went nowhere while the page said they were received.
 - A page is no longer installed or published while its pop-up form reaches nobody. Convert and Flow must show the page's form, and in this account. A page built before this version must be built again first.
+- On the client's own box, that check and every read-back of a live page now name their sender. Convert and Flow answers a request under the name of Python itself with a refusal, so no opt-in page could have been installed there.
 
 ## [v1.0.8] - December 24, 2026
 

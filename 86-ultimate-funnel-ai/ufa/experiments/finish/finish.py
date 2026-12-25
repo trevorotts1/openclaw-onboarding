@@ -36,6 +36,7 @@ from ufa.core.contracts import records, validate
 from ufa.core.contracts.interfaces import (Conflict, NoClient, NotAuthorized, NotAvailable, Refusal,
                                            StaleRevision)
 from ufa.adapters.skill06 import blocks
+from ufa.campaign.intake import website
 from ufa.experiments.native_split import capture_file, step_facts
 from ufa.releases.history.history import write_note
 
@@ -150,7 +151,9 @@ def _http_get(url: str, timeout: int = HTTP_TIMEOUT_SECONDS) -> Dict[str, Any]:
     """One plain web request for the read-back. Never raises."""
     started = time.monotonic()
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as answer:
+        # A front door such as Convert & Flow's refuses the name of Python itself (403, error code 1010).
+        with urllib.request.urlopen(urllib.request.Request(url, headers={
+                "User-Agent": f"{website.AGENT}/1.0 (plain HTTPS request; no browser)"}), timeout=timeout) as answer:
             body = answer.read().decode("utf-8", "replace")
             return {"ok": True, "status": int(answer.status), "seconds": time.monotonic() - started,
                     "body": body, "error": None, "address": url}

@@ -30,6 +30,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from ufa.campaign.intake import website
 from ufa.core.contracts import records, tables, validate
 from ufa.core.contracts.interfaces import Conflict, NoClient, NotAuthorized, Refusal
 
@@ -83,7 +84,9 @@ def _http_get(url: str, timeout: int = HTTP_TIMEOUT_SECONDS) -> Dict[str, Any]:
     """One plain web request. Never raises: the answer says whether the page loaded and how long it took."""
     started = time.monotonic()
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as answer:
+        # A front door such as Convert & Flow's refuses the name of Python itself (403, error code 1010).
+        with urllib.request.urlopen(urllib.request.Request(url, headers={
+                "User-Agent": f"{website.AGENT}/1.0 (plain HTTPS request; no browser)"}), timeout=timeout) as answer:
             body = answer.read().decode("utf-8", "replace")
             return {"ok": True, "status": int(answer.status), "seconds": time.monotonic() - started,
                     "body": body, "error": None, "address": url}
