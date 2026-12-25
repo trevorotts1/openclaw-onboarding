@@ -780,6 +780,20 @@ class PacketTest(LookCase):
         self.make_packet("--picture", "form-390=form-phone.png", "--picture", "form-1440=form-desktop.png")
         self.assertEqual(self.shapes()[-2:], [("form-390", 390, 844), ("form-1440", 1440, 900)])
 
+    def test_the_open_form_is_shown_as_its_first_screen_however_tall_the_page_is(self):
+        self.intake(design_system=2, page_kind="opt_in")
+        for name, width, height in (("form-phone.png", 780, 43728), ("form-desktop.png", 1440, 900)):
+            flat(self.run_dir / name, width, height)
+        with Image.open(self.run_dir / "form-phone.png") as im:  # the form's own screen is another colour than the page below it
+            im.paste((200, 30, 30), (0, 0, 780, 1688))
+            im.save(self.run_dir / "form-phone.png")
+        self.make_packet("--picture", "form-390=form-phone.png", "--picture", "form-1440=form-desktop.png")
+        self.assertEqual(self.shapes()[-2:], [("form-390", 780, 1688), ("form-1440", 1440, 900)])
+        with Image.open(self.run_dir / self.packet["pictures"][-2]["path"]) as im:
+            self.assertEqual(im.getcolors(), [(780 * 1688, (200, 30, 30))])
+        self.assertEqual([p["cut_from"] for p in self.packet["pictures"][-2:]],
+                         [write_review.sha256_file(self.run_dir / name) for name in ("form-phone.png", "form-desktop.png")])
+
     def test_no_page_or_no_render_means_no_packet_and_no_pass(self):
         with mock.patch.object(render_page, "main", return_value=2):
             self.assertIn("could not picture index.html at 390 px", self.refused_packet())

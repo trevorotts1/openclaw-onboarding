@@ -137,17 +137,21 @@ def picture(run_dir, role, path):
             "sha256": write_review.sha256_file(path), "width": width, "height": height}
 
 
+def first_screen(run_dir, folder, role, full):
+    """The packet's picture `role`: the first screen of `full`, cut to its own file."""
+    from PIL import Image
+    entry, width = picture(run_dir, role, full), int(role.rpartition("-")[2])
+    with Image.open(full) as im:
+        im.crop((0, 0, im.width, min(im.height, round(entry["width"] * SCREENS[width] / width)))).save(folder / f"{role}.png")
+    return picture(run_dir, role, folder / f"{role}.png")
+
+
 def cut(run_dir, folder, width, full):
     """The first screen alone, the full page, and the full page in parts of two screens: a model
     is shown a very tall picture too small to read."""
-    from PIL import Image
     entry = picture(run_dir, f"full-{width}", full)
-    screen = round(entry["width"] * SCREENS[width] / width)
-    first = folder / f"first-{width}.png"
-    with Image.open(full) as im:
-        im.crop((0, 0, im.width, min(im.height, screen))).save(first)
-    parts = render_page.split_parts(full, folder / f"full-{width}", 2 * screen)
-    return ([picture(run_dir, f"first-{width}", first), entry]
+    parts = render_page.split_parts(full, folder / f"full-{width}", 2 * round(entry["width"] * SCREENS[width] / width))
+    return ([first_screen(run_dir, folder, f"first-{width}", full), entry]
             + [picture(run_dir, f"full-{width}-{p.stem}", p) for p in parts])
 
 
@@ -261,7 +265,10 @@ def cmd_packet(args, run_dir, stage):
             given = {**{f"form-{w}": shot for w, shot in render(folder, "form", opened).items()}, **given}
     pictures = [p for w in SCREENS for p in cut(run_dir, folder, w, full[w])]
     forms = [f"form-{w}" for w in SCREENS if f"form-{w}" in given]
-    pictures += [picture(run_dir, role, given[role]) for role in forms]
+    # The open form stands over the first screen: on a page many screens tall it is too small to read.
+    # cut_from: the fingerprint of the picture it was cut from, for a caller that made that picture.
+    pictures += [{**first_screen(run_dir, folder, role, given[role]), "cut_from": write_review.sha256_file(given[role])}
+                 for role in forms]
     if not args.live and len(forms) < len(SCREENS):
         kind = None if args.look_only else page_kinds.declared(run_dir, {})
         if kind and page_kinds.entry(kind)["action"] == "form":
