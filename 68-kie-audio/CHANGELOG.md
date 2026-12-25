@@ -3,6 +3,10 @@
 All notable changes to this skill are documented here.
 
 ---
+## [2.3.11] - 2026-12-25 - fix: Suno createTask payloads without endpoint or with camelCase input validate; music dispatch sequence documented
+
+- `scripts/validate_audio_request.py`: `ai-music-api/*` model with no endpoint field now infers `/api/v1/jobs/createTask` instead of falling through to the legacy model check; camelCase input keys are normalized to snake_case for validation with a warning that the request file must be rewritten snake_case before Skill 74 submit (live schema rejects camelCase at dispatch). Two self-test cases added (no-endpoint, camelCase), both exit 0; full self-test green.
+- `SKILL.md` / `INSTRUCTIONS.md`: explicit music dispatch sequence (validator, Skill 74 validate/preflight/submit --mode active/wait --timeout 600/save), shadow-mode warning, wait-again-never-resubmit rule, minutes-not-days timing note. No behavior change for TTS or legacy routes.
 ## [2.3.8] - 2026-11-09 - fix: retired image house band no longer governs audio prose (INST-001 #21)
 
 - `SKILL.md` Prompt sizing + `references/tts.md` house-band section: the 5,000/9,000/19,000 image band is retired for audio; sizing states KIE prompt rule 12 (95-100% target, 80% floor, model cap wins). Per-route safe ceilings unchanged. Self-test 58 green.

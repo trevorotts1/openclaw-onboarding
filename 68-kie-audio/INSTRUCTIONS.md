@@ -165,8 +165,29 @@ Suno music generation rides ONLY the current createTask envelope `ai-music-api/g
 (W0-02 contract, live docs 2026-10-06; authoritative for new work) and Skill 74
 `submit` may carry it. The legacy dedicated `/api/v1/generate` music-generation route is
 RETIRED (WW-30) and never dispatched; the other `/api/v1/generate/<op>` routes are
-different routes and untouched. Run `A price --model <id>` and `A preflight
---model <id>` for the matching catalog id when one exists.
+different routes and untouched. Run the full dispatch sequence, in order, from this skill's folder
+(A = python3 ../74-kie-live-adapter/scripts/kie_live_adapter.py):
+  1. python3 scripts/validate_audio_request.py --domain music --payload req.json
+     (req.json is the createTask envelope: top-level model ai-music-api/generate,
+     input with snake_case custom_mode/instrumental/model. A missing endpoint
+     field is inferred from the ai-music-api/* model. This validator also
+     accepts camelCase input keys (with a warning), but Skill 74 dispatch
+     rejects them: rewrite the request file with snake_case keys before step 4.)
+  2. A validate --model ai-music-api/generate --payload input.json --json
+     (input.json = the inner input object ONLY, not the whole envelope.)
+  3. A preflight --model ai-music-api/generate --json
+  4. A submit --request req.json --mode active --json
+     `--mode active` is REQUIRED: the adapter default is shadow mode, which
+     sends nothing and returns state "skipped". Expected result: state
+     "queued" with a taskId. If submit fails with code kie_counter_unusable,
+     the Skill 75 pace file references/speed-limits.json is missing or unusable
+     in the installed skills tree — install/update the onboarding skills, then retry.
+  5. A wait --task-id <id> --timeout 600 --json, then
+     A save --task-id <id> --save-dir <dir> --json.
+     Suno normally completes in minutes. If wait times out while the task is
+     still running, call wait again with the same taskId; never resubmit.
+     Never tell the user a day-scale ETA: retention and cache TTLs are not
+     generation times.
 
 ## Async completion
 
