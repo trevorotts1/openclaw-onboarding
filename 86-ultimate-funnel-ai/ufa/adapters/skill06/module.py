@@ -218,7 +218,7 @@ class Skill06:
         return f"{APP_ORIGIN}/v2/location/{location_id}/funnels-websites/funnels"
 
     def _builder_url(self, location_id, page_id):
-        return f"{APP_ORIGIN}/v2/location/{location_id}/page-builder/{page_id}"
+        return f"{APP_ORIGIN}/location/{location_id}/page-builder/{page_id}"  # with /v2 the editor never opens
 
     def _funnel_name_for(self, ctx, funnel_id):
         for rec in self.store.find(ctx.client_id, INSTALL_KIND, run_id=ctx.run_id):

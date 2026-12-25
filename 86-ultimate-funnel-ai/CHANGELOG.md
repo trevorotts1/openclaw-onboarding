@@ -2,6 +2,12 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.9] - December 24, 2026
+
+### Fixed
+- A page that exists is opened in Convert & Flow's editor at the editor's own address. At the address with `/v2` the editor never opened, so no change of an installed page went through, and the owner was sent there to press Publish.
+- An owner who answers "none yet" to the question about proof has given no proof. The finished page was refused because those words were not on it.
+
 ## [v1.0.8] - December 24, 2026
 
 ### Fixed

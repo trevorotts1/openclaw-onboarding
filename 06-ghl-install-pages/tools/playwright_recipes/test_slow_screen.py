@@ -7,8 +7,9 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import host
 import skill6_playwright as runner
 
 BASE = 'https://app.convertandflow.com/v2/location/FIXTURE/'
@@ -302,7 +303,7 @@ class InstallWaitTests(unittest.TestCase):
         with clocked(clock), patch.object(runner, 'builder', return_value=frame), \
              self.assertRaisesRegex(runner.Stop, 'exact code block'):
             runner.install_html(InstallPage(), html_step())
-        self.assertEqual(3.0, clock.t)
+        self.assertEqual(48.0, clock.t, 'the named block is drawn late too: it gets its time, then the same stop')
         self.assertEqual([], frame.clicks)
         self.assertEqual(0, frame.read_before_ready)
 
@@ -325,6 +326,77 @@ class InstallWaitTests(unittest.TestCase):
         self.assertEqual(45.0, clock.t)
         self.assertEqual([], frame.reads, 'nothing was read from the page')
         self.assertEqual([], frame.clicks)
+
+
+class WidthFrame:
+    """One section and its settings; the switch and the width word move `late` seconds after the click."""
+
+    def __init__(self, clock, late):
+        self.clock, self.late, self.clicked_at = clock, late, None
+
+    def locator(self, selector):
+        moved = lambda: self.clicked_at is not None and self.clock.t >= self.clicked_at + self.late
+        node = Mock()
+        node.count.return_value = 1
+        node.nth.return_value = node.filter.return_value = node.get_by_text.return_value = node
+        node.bounding_box.return_value = {'width': 1000}
+        node.inner_text.side_effect = lambda: 'Full'
+        node.get_attribute.side_effect = lambda name: 'c-section fullSection'
+        if selector == '.toggle-group':
+            switch, handle = Mock(), Mock()
+            switch.get_attribute.side_effect = lambda name: 'toggle-btn toggle-btn-end' if moved() else 'toggle-btn'
+            handle.count.return_value = 1
+            handle.click.side_effect = lambda **kw: setattr(self, 'clicked_at', self.clock.t)
+            node.locator.side_effect = {'.toggle-btn': switch, '.toggle': handle}.get
+        return node
+
+
+class FullWidthTests(unittest.TestCase):
+    def test_a_switch_that_moves_a_second_after_the_click_is_waited_for(self):
+        clock = Clock()
+        with clocked(clock):
+            runner.full_width(WidthFrame(clock, 1.0))
+        self.assertEqual(1.0, clock.t)
+
+    def test_a_switch_that_never_moves_still_stops(self):
+        clock = Clock()
+        with clocked(clock), self.assertRaisesRegex(runner.Stop, 'Entire-width rows did not enable'):
+            runner.full_width(WidthFrame(clock, 999.0))
+
+
+class SaveFrame:
+    """The save button: its loading picture shows from `begins` to `ends` seconds after the click."""
+
+    def __init__(self, clock, *, begins, ends, saved_before):
+        self.clock, self.begins, self.ends, self.saved_before, self.clicked_at = clock, begins, ends, saved_before, None
+
+    def since(self):
+        return -1 if self.clicked_at is None else self.clock.t - self.clicked_at
+
+    def locator(self, selector):
+        save = Mock()
+        save.count.return_value = 1
+        save.click.side_effect = lambda **kw: setattr(self, 'clicked_at', self.clock.t)
+        save.locator.return_value = CountLocator(lambda: int(self.begins <= self.since() < self.ends))
+        return save
+
+    def get_by_text(self, text):
+        return CountLocator(lambda: int(self.saved_before or self.since() >= self.ends))
+
+
+class SaveTests(unittest.TestCase):
+    def test_a_second_save_is_not_taken_as_done_from_the_first_saves_words(self):
+        for begins, saved_before in ((0.5, True), (0.0, False)):
+            with self.subTest(saved_before=saved_before):
+                clock = Clock()
+                with clocked(clock):
+                    runner.save_page(SaveFrame(clock, begins=begins, ends=4.0, saved_before=saved_before))
+                self.assertEqual(4.0, clock.t)
+
+    def test_a_save_that_never_ends_still_stops(self):
+        clock = Clock()
+        with clocked(clock), self.assertRaisesRegex(runner.Stop, 'never produced a completed-save'):
+            runner.save_page(SaveFrame(clock, begins=0.5, ends=999.0, saved_before=True))
 
 
 # ── seo: named waits ─────────────────────────────────────────────────────────
@@ -370,6 +442,7 @@ class SeoLocator:
     def click(self, **kwargs):
         _wait(self, self.clock, kwargs.get('timeout', 30000), str(self.key))
         self.page.clicked.append(self.key)
+        self.page.clicked_at[self.key] = self.clock.t
         if self.key == ('text', 'Language'):
             self.page.lang_open = True
 
@@ -407,7 +480,7 @@ class LangCollection:
         return 2 if self.page.lang_chosen and self.page.lang_open else 1
 
     def is_visible(self):
-        return self.page.lang_open or self.page.lang_chosen
+        return self.page.lang_open and self.page.after_click('Language', 'lang_late') or self.page.lang_chosen
 
     def wait_for(self, **kwargs):
         if not (self.page.lang_open or self.page.lang_chosen):
@@ -432,7 +505,7 @@ class SeoAdd:
         self.page = page
 
     def count(self):
-        return 2
+        return 2 if self.page.after_click('Links & tags', 'adds_late') else 0
 
     def nth(self, index):
         return SeoLocator(self.page.clock, ('Add', index),
@@ -508,10 +581,14 @@ class SeoPage:
     def __init__(self, clock, config):
         self.url = BASE + 'page-builder/page-1'
         self.clock, self.config = clock, config
-        self.clicked, self.filled = [], {}
+        self.clicked, self.filled, self.clicked_at = [], {}, {}
         self.href = 'https://www.example.com/preview/solo'
         self.context = SeoContext(clock, config)
         self.top_visible, self.lang_open, self.lang_chosen = config.get('top_visible', True), False, False
+
+    def after_click(self, panel, late):
+        """True once what the panel holds is drawn, config[late] seconds after the click that opened it."""
+        return self.clock.t >= self.clicked_at.get(('text', panel), 0.0) + self.config.get(late, 0.0)
 
     def seo_available(self, key):
         if key in self.config.get('never', set()):
@@ -595,6 +672,37 @@ class SeoTests(unittest.TestCase):
         self.assertEqual(SEO_STEP['canonical'], page.filled[('modal-textbox', 'https://example.com')])
         self.assertTrue(page.context.checks[0].closed)
         self.assertEqual(1, len(page.context.checks))
+
+    def test_what_a_click_opens_may_be_drawn_a_second_later(self):
+        for late in ('adds_late', 'lang_late'):
+            with self.subTest(late):
+                clock = Clock()
+                self.assertEqual('SEO_RENDERED', dict(self.run_seo(clock, {late: 1.0})[2])['status'])
+                self.assertEqual(1.0, clock.t)
+
+    def test_a_changed_canonical_part_or_language_list_still_stops(self):
+        for late, words in (('adds_late', 'Canonical section changed'), ('lang_late', 'Language selector changed')):
+            with self.subTest(late):
+                self.assertIn(words, self.run_seo(Clock(), {late: 999.0})[2])
+
+    def test_the_words_of_a_stop_are_kept_and_another_errors_text_never(self):
+        for error, words in ((runner.Stop('Entire-width rows did not enable'), 'Entire-width rows did not enable'),
+                             (RuntimeError('SECRET-PAGE-TEXT'), None)):
+            with self.subTest(type(error).__name__), tempfile.TemporaryDirectory() as folder:
+                page = SeoPage(Clock(), {})
+                inputs = {'location_id': 'FIXTURE'}
+                job = {'location_id': 'FIXTURE', 'location_name': 'Fixture Account', 'start_url': BASE + 'dashboard',
+                       'steps': [SEO_STEP]}
+                with patch.object(runner, 'assert_tenant'), patch.object(runner, 'seo', side_effect=error), \
+                     patch.object(host, 'decide', return_value={'lane': 'playwright'}), \
+                     patch.object(host, 'recovery', return_value={}), \
+                     patch.object(host, 'compile_recipe', return_value=job), \
+                     patch.object(host, 'validate_job', side_effect=lambda job, base: job):
+                    told = host.run_recipe('pages.install_code', inputs, {}, folder, input_dir=folder, page=page)
+                state = json.loads((Path(folder) / 'state.json').read_text())
+                self.assertEqual(('NEEDS_BROWSER_RECOVERY', words), (told['status'], state.get('reason')))
+                self.assertNotIn('SECRET-PAGE-TEXT', json.dumps([told, state]))
+                self.assertIn(words or 'needs browser recovery', told['reason'])
 
     def test_a_step_that_stopped_is_never_counted_as_done_and_its_result_names_the_wait(self):
         clock = Clock()

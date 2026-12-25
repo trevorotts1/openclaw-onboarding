@@ -653,6 +653,14 @@ def wait_until(fn, message, timeout=45):
     raise Stop(message)
 
 
+def settle(fn, timeout=45):
+    """Give a part that is drawn late its time. It decides nothing: the check after it still refuses."""
+    try:
+        wait_until(fn, 'Not drawn yet', timeout)
+    except Stop:
+        pass
+
+
 def assert_tenant(page, job):
     """Bind the shell identity to its URL and wait for the route's own builder.
 
@@ -885,9 +893,12 @@ def _funnel_page_target(page, name, *, fresh_container=None):
     if not prefix or url.query or url.fragment:
         raise Stop('Funnel page inventory requires the captured container route')
     listing = page.locator('.steps-list')
+    inventory = page.locator('.steps-list #step-container')
+    # The page list is drawn after the funnel's own bar; an empty funnel says so in words.
+    settle(lambda: listing.count() > 0 and (inventory.count() > 0
+           or visible(page.get_by_text('Get started by adding a new step!', exact=True))))
     if listing.count() != 1:
         raise Stop('Captured funnel page inventory is unavailable; reconcile before creation')
-    inventory = page.locator('.steps-list #step-container')
     if not inventory.count():
         _fresh_empty_funnel(page, fresh_container)
         return None
@@ -907,15 +918,17 @@ def _funnel_page_target(page, name, *, fresh_container=None):
         title.wait_for(state='visible', timeout=45000)
     except Exception:
         raise Stop('Selected funnel page detail did not confirm the requested page') from None
-    current = urlparse(page.url)
-    selected = re.fullmatch(re.escape(prefix.group(1))
-        + r'/steps/([A-Za-z0-9_-]+)/overview/?', current.path)
+    def chosen():
+        return re.fullmatch(re.escape(prefix.group(1)) + r'/steps/([A-Za-z0-9_-]+)/overview/?', urlparse(page.url).path)
+    settle(chosen)
+    current, selected = urlparse(page.url), chosen()
     if (current.scheme != url.scheme or current.netloc != url.netloc
             or current.query or current.fragment or not selected):
         raise Stop('Funnel page selection changed location or container')
     if detail.count() != 1 or title.count() != 1:
         raise Stop('Selected funnel page detail is missing or ambiguous')
     edits = detail.get_by_role('button', name='Edit', exact=True)
+    settle(lambda: edits.count() > 0)  # drawn about a second after the title
     if edits.count() != 1:
         raise Stop('Selected funnel page has ambiguous variant Edit controls; capture required')
     return edits
@@ -966,6 +979,8 @@ def _website_page_target(page, name, *, fresh_container=None):
             or url.query or url.fragment):
         raise Stop('Website page inventory requires the captured container route')
     inventory = page.locator('.page-card')
+    settle(lambda: inventory.count() > 0 or fresh_container is not None
+           and visible(page.locator('#steps-tab .hl_funnels--website-pages')))
     if not inventory.count():
         _fresh_empty_website(page, fresh_container)
         return None
@@ -980,6 +995,7 @@ def _website_page_target(page, name, *, fresh_container=None):
     if cards.get_by_role('heading', name=name, exact=True).count() != 1:
         raise Stop('Website page card has an ambiguous name')
     edits = cards.get_by_role('button', name='Edit', exact=True)
+    settle(lambda: edits.count() > 0)
     if edits.count() != 1:
         raise Stop('Website page card has an ambiguous Edit control')
     return edits
@@ -1043,10 +1059,8 @@ def full_width(frame, section_id=None):
         toggle = group.locator(".toggle-btn")
         if "toggle-btn-end" not in (toggle.get_attribute("class") or ""):
             click(group.locator(".toggle"))
-        if "toggle-btn-end" not in (toggle.get_attribute("class") or ""):
-            raise Stop("Entire-width rows did not enable")
-        if width.inner_text().strip() != 'Full':
-            raise Stop('Full width dropdown readback failed')
+        wait_until(lambda: "toggle-btn-end" in (toggle.get_attribute("class") or ""), "Entire-width rows did not enable")
+        wait_until(lambda: width.inner_text().strip() == 'Full', 'Full width dropdown readback failed')
 
 
 def add_tile(frame, category, name):
@@ -1059,9 +1073,14 @@ def add_tile(frame, category, name):
 
 def save_page(frame):
     save = frame.locator('#pg-funnel-builder__btn--save, #pg-website-builder__btn--save')
+    loading, saved = save.locator('img[alt="loading"]'), frame.get_by_text(re.compile(r"Last saved"))
+    saved_before = saved.count() > 0
     click(save)
     def finished():
-        return not save.locator('img[alt="loading"]').count() and frame.get_by_text(re.compile(r"Last saved")).count() > 0
+        return not loading.count() and saved.count() > 0
+    if saved_before:
+        # In the instant after the click an earlier save's words still stand there: see this save begin first.
+        settle(lambda: loading.count() > 0 or not saved.count(), 5)
     wait_until(finished, "Page save never produced a completed-save indication")
 
 
@@ -1210,6 +1229,7 @@ def install_html(page, step):
     else:
         # Explicit, unique code block name is the update identity; never replace arbitrary content.
         code = frame.get_by_role("button", name="ZHC Code " + step["id"], exact=True)
+        settle(lambda: visible(code))
         if not visible(code):
             raise Stop("Existing page needs its exact code block selected through inventory/browser recovery")
         click(code)
@@ -1269,8 +1289,9 @@ def seo(page, step):
         waited("fill-" + field.lower(), lambda box=textbox, text=value: fill(box, text))
     waited("open-links-and-tags", lambda: click(frame.get_by_text("Links & tags", exact=True)))
     canonical = frame.get_by_text(step["canonical"], exact=True)
+    adds = frame.get_by_role("button", name="Add", exact=True)
+    settle(lambda: canonical.count() or adds.count() == 2)
     if not canonical.count():
-        adds = frame.get_by_role("button", name="Add", exact=True)
         if adds.count() != 2:
             raise Stop("Canonical section changed; no positional guess")
         waited("open-canonical-add", lambda: click(adds.nth(1)))
@@ -1279,6 +1300,7 @@ def seo(page, step):
         waited("add-canonical", lambda: click(modal.get_by_role("button", name="Add", exact=True)))
     waited("open-language", lambda: click(frame.get_by_text("Language", exact=True)))
     lang = frame.get_by_text("en - English", exact=True)
+    settle(lambda: visible(lang))
     if not visible(lang):
         raise Stop("Language selector changed; capture required")
     waited("choose-language", lambda: click(lang))
@@ -2292,9 +2314,12 @@ def _run_on_page(page, job, evidence_root, *, contact_field_capability=None, rad
             state["current_step_status"] = "FINISHED"
             secure_json(state_path, state)
         except Exception as exc:
-            # Never persist raw Playwright exception text: it may quote input values.
+            # Never persist raw Playwright exception text: it may quote input values. A Stop holds only the recipe's own words.
             state.update(status="NEEDS_BROWSER_RECOVERY", error_type=type(exc).__name__, failed_step=step["id"])
             wait = exc.wait if isinstance(exc, WaitRanOut) else ''
+            said = str(exc) if isinstance(exc, Stop) and not wait else ''
+            if said:
+                state.update(reason=said)
             if wait:
                 state.update(failed_wait=wait, error_type=type(exc.__context__).__name__)
             secure_json(state_path, state)
@@ -2302,7 +2327,7 @@ def _run_on_page(page, job, evidence_root, *, contact_field_capability=None, rad
             if isinstance(exc, (AuthBridgeError, PreviewNotOpened)):
                 raise
             raise Stop("Step " + step["id"] + " needs browser recovery; no mutation was retried"
-                       + ("; wait " + wait + " did not finish" if wait else "")) from None
+                       + ("; wait " + wait + " did not finish" if wait else "; " + said if said else "")) from None
     pending=[r['id'] for r in results if
              r['result'].get('checkout_ready') is False
              or any(r['result'].get(key) is False for key in (
