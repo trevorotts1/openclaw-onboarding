@@ -673,11 +673,16 @@ class Writing(unittest.TestCase):
 
         self.assertIn("founder_name", [one["name"] for one in writing.missing({}, "sales", "standard") if one.get("optional")])
         rows = [{"section": "12", "block": "letter-portrait-break", "copy": {"signature": {"kind": "paragraphs"}}, "pictures": {}, "drawn": []}]
+        founder_wrong = "the letter is not signed with the founder's own name. End it with Ann Baker, in every file"
+        business_wrong = "the letter is not signed with the business's name. End it with Walk Bakery, in every file"
         with tempfile.TemporaryDirectory() as folder:
-            for given, signed, stopped in (("Ann Baker", "With care, Walk Bakery", True), ("Ann Baker", "With care,\nAnn Baker, Walk Bakery", False),
-                                           (None, "With care, Walk Bakery", False), ("none", "With care, Walk Bakery", False)):
+            for given, signed, stopped in (("Ann Baker", "With care, Walk Bakery", founder_wrong),
+                                           ("Ann Baker", "With care,\nAnn Baker, Walk Bakery", None), (None, "With care, Walk Bakery", None),
+                                           ("none", "With care, Walk Bakery", None), (None, "With care,\nMarla Quince", business_wrong),
+                                           ("none", "With care,\nMarla Quince", business_wrong)):
                 with self.subTest(given=given, signed=signed):
-                    desk.write(Path(folder) / "writing/facts.json", {"answers": {"founder_name": given} if given else {}})
+                    desk.write(Path(folder) / "writing/facts.json", {"answers": {"business_name": "Walk Bakery",
+                                                                                  **({"founder_name": given} if given else {})}})
                     desk.write(Path(folder) / "image-map-upload/image-map.json", {"images": []})
                     desk.write(Path(folder) / "copy/copy-manifest.json", {"ctas": [], "copy": {"12": {"signature": [signed]}}, "pictures": {}})
                     at_work = desk.Desk(SKILL_71, folder)
@@ -685,9 +690,18 @@ class Writing(unittest.TestCase):
                     with mock.patch.object(at_work, "layout", lambda: (assemble, {}, {}, rows)), mock.patch.object(assemble, "assemble"), \
                             mock.patch.object(assemble.cp, "build_plan", return_value={"needs": [], "buttons": []}):
                         told = at_work.trial("copy")
-                    self.assertEqual(told, ["the letter is not signed with the founder's own name. End it with Ann Baker, in every file"] if stopped else [])
+                    self.assertEqual(told, [stopped] if stopped else [])
                     self.assertIn("with the founder's own name, Ann Baker" if given == "Ann Baker" else "signed with the business's name, which is no fault",
                                   at_work.criteria("standard"))
+            desk.write(Path(folder) / "writing/facts.json", {"answers": {}})
+            desk.write(Path(folder) / "image-map-upload/image-map.json", {"images": []})
+            desk.write(Path(folder) / "copy/copy-manifest.json", {"ctas": [], "copy": {"12": {"signature": ["With care,", "Marla Quince"]}}, "pictures": {}})
+            at_work = desk.Desk(SKILL_71, folder)
+            with mock.patch.object(at_work, "layout", lambda: (assemble, {}, {}, rows)), mock.patch.object(assemble, "assemble"), \
+                    mock.patch.object(assemble.cp, "build_plan", return_value={"needs": [], "buttons": []}):
+                told = at_work.trial("copy")
+            self.assertEqual(told, ["the letter is not signed with the business's name. End it with the business name the owner gave, "
+                                    "in every file"], "no business name told: a name the owner never gave is not let through")
 
     def test_the_review_marks_first_person_claims_against_the_owner_s_own_words(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -703,11 +717,19 @@ class Writing(unittest.TestCase):
         rows = [{"section": "12", "block": "letter-portrait-break", "copy": {"signature": {"kind": "paragraphs"}}, "pictures": {}, "drawn": []}]
         story = ("I drove a ferry for three years. One stormy morning I stepped off the boat, set my camera on a rail, and waited two minutes. "
                  "That picture still hangs in my hallway.")
+        negated = ("I never drove a ferry for six years. I drove it for three years and waited two minutes. That picture still hangs in my hallway.")
         cases = (
             ("faithful", story, ["I drove a ferry for three years. One stormy morning I stepped off the boat, set my camera on a rail, and waited two minutes.",
                                  "That picture still hangs in my hallway.", "Copper Kettle Bakery"], []),
             ("the same in digits", story, ["I drove a ferry for 3 years and waited 2 minutes.", "Copper Kettle Bakery"], []),
             ("a time never told", story, ["I drove a ferry for six years.", "Copper Kettle Bakery"], ["the letter says 'six years', and the owner never told that"]),
+            ("a negated sentence never tells a time", negated, ["I drove a ferry for six years.", "Copper Kettle Bakery"],
+             ["the letter says 'six years', and the owner never told that"]),
+            ("a word inside an untold span", story, ["I drove a ferry for six long years.", "Copper Kettle Bakery"],
+             ["the letter says 'six long years', and the owner never told that"]),
+            ("a word inside a told span", "I drove a ferry for six years. That picture still hangs in my hallway.",
+             ["I drove a ferry for six long years.", "Copper Kettle Bakery"], []),
+            ("a told span in other units", story, ["I waited 120 seconds on the rail.", "Copper Kettle Bakery"], []),
             ("a day and a clock time never told", story, ["One Friday I closed the boat at nine.", "Copper Kettle Bakery"],
              ["the letter says 'Friday'", "the letter says 'at nine'"]),
             ("no story, a first-person claim", None, ["I loved those mornings.", "Copper Kettle Bakery"],
@@ -715,7 +737,8 @@ class Writing(unittest.TestCase):
         )
         for name, told, letter, want in cases:
             with self.subTest(name), tempfile.TemporaryDirectory() as folder:
-                desk.write(Path(folder) / "writing/facts.json", {"page_kind": "opt_in", "answers": {**({"founder_story": told} if told else {})}})
+                desk.write(Path(folder) / "writing/facts.json", {"page_kind": "opt_in", "answers": {
+                    "business_name": "Copper Kettle Bakery", **({"founder_story": told} if told else {})}})
                 desk.write(Path(folder) / "image-map-upload/image-map.json", {"images": []})
                 desk.write(Path(folder) / "copy/copy-manifest.json", {
                     "ctas": [], "copy": {"12": {"signature": letter}}, "pictures": {},

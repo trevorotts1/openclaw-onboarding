@@ -58,25 +58,50 @@ ASKS_PHONE = re.compile(r"\b(?:name|e-?mail)\b(?:[\s,&]|\b(?:and|or|your|an?|the
 # time, a weekday or month, and how often. A thought or a feeling the reviewer marks against the owner's own words.
 FIRST_PERSON = re.compile(r"\b(?:I|I'm|I've|I'd|I'll|me|my|mine|myself|we|we're|we've|we'd|we'll|us|our|ours|ourselves)\b", re.I)
 TIME_SPAN = re.compile(r"\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|"
-                       r"eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-]+(years?|months?|weeks?|days?|hours?|minutes?|seconds?|times?)\b", re.I)
+                       r"eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-]+(?:[A-Za-z]+[\s-]+)?"
+                       r"(years?|months?|weeks?|days?|hours?|minutes?|seconds?|times?)\b", re.I)
 CLOCK_TIME = re.compile(r"\b(?:at|by|around|until|till)\s+(?:\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b", re.I)
 WEEKDAY_OR_MONTH = re.compile(r"\b(?:Mondays?|Tuesdays?|Wednesdays?|Thursdays?|Fridays?|Saturdays?|Sundays?|January|February|March|April|June|July|August|September|October|November|December)\b")
 EVERY_TIME = re.compile(r"\bevery\s+(?:day|morning|evening|night|week|weekend|month|year|time|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b", re.I)
+# a sentence that says what was not so cannot tell a time the owner gave; "no" is left out so "no phone" does not hide a told span
+NEGATED = re.compile(r"\b(?:never|not|none|nothing|nobody|nowhere|neither|nor|cannot|without)\b|\b(?:didnt|doesnt|dont|isnt|wasnt|werent|arent|hasnt|havent|hadnt|wouldnt|shouldnt|couldnt|wont|cant)\b|\b\w+['’]t\b", re.I)
 NUMBER_WORDS = {**{word: str(number) for number, word in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split())},
     **{word: str(number) for number, word in zip(range(30, 100, 10), "thirty forty fifty sixty seventy eighty ninety".split())}}
 TIME_UNITS = {"years": "year", "months": "month", "weeks": "week", "days": "day", "hours": "hour", "minutes": "minute", "seconds": "second", "times": "time"}
+SPAN_SECONDS = {"second": 1, "minute": 60, "hour": 3600}  # a length of time compares as its seconds; longer units only as themselves
 
 
 def plain_words(text):
-    """The words of a text with small numbers as digits and time units singular, so 'nine years' and '9-year' compare."""
-    return [TIME_UNITS.get(word, word) for word in (NUMBER_WORDS.get(one, one) for one in re.findall(r"[a-z0-9]+", str(text).casefold()))]
+    """The words of a text with small numbers as digits and time units singular, so 'nine years' and '9-year' compare.
+    A length of time becomes one token: one word may stand between its number and unit ('six long years' is six years),
+    and seconds, minutes and hours compare in seconds ('two minutes' is '120 seconds')."""
+    words = [TIME_UNITS.get(word, word) for word in (NUMBER_WORDS.get(one, one) for one in re.findall(r"[a-z0-9]+", str(text).casefold()))]
+    units, out, at = set(TIME_UNITS.values()), [], 0
+    while at < len(words):
+        end = at + 1 if at + 1 < len(words) and words[at].isdigit() and words[at + 1] in units else None
+        if end is None and at + 2 < len(words) and words[at].isdigit() and not words[at + 1].isdigit() and words[at + 2] in units:
+            end = at + 2
+        if end is not None:
+            number, unit = int(words[at]), words[end]
+            out.append(("span", number * SPAN_SECONDS[unit], "second") if unit in SPAN_SECONDS else ("span", number, unit))
+            at = end + 1
+        else:
+            out.append(words[at])
+            at += 1
+    return out
 
 
 def says_phrase(phrase, owner):
-    """True when the words of `phrase` stand together, in order, in the owner's own words."""
-    want, have = plain_words(phrase), plain_words(owner)
-    return any(have[at:at + len(want)] == want for at in range(len(have) - len(want) + 1)) if want else True
+    """True when the words of `phrase` stand together, in order, in a sentence of the owner's own words that does not negate them."""
+    want = plain_words(phrase)
+    if not want:
+        return True
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", str(owner)):
+        have = plain_words(sentence)
+        if not NEGATED.search(sentence) and any(have[at:at + len(want)] == want for at in range(len(have) - len(want) + 1)):
+            return True
+    return False
 
 
 def owner_claim_faults(letter, founder_story):
@@ -1160,9 +1185,19 @@ class Desk:
                     large = [text for part in ("message", "close") for text in words.get(part) or []] if "signature" in row["copy"] else []
                     long += [f"copy/copy-manifest.json: the letter shows this paragraph large, and on a phone it is too long for that, so make it shorter "
                              f"or two paragraphs, each under {LONG_TEXT} characters: '{text[:60]}...'" for text in large if len(text) >= LONG_TEXT]
-                    founder = (self.facts.get("answers") or {}).get("founder_name") if "signature" in row["copy"] else None
-                    if founder and f" {in_words(founder)} " not in f" {in_words(' '.join(words.get('signature') or []))} ":
-                        long.append(f"the letter is not signed with the founder's own name. End it with {founder}, in every file")
+                    if "signature" in row["copy"]:
+                        founder = (self.facts.get("answers") or {}).get("founder_name")
+                        signed = self.wording(words.get("signature"))
+                        if founder:
+                            if f" {in_words(founder)} " not in f" {in_words(' '.join(signed))} ":
+                                long.append(f"the letter is not signed with the founder's own name. End it with {founder}, in every file")
+                        elif signed:  # no founder's name told: the letter is signed with the business's name, and no other
+                            business = (self.facts.get("answers") or {}).get("business_name")
+                            last = in_words(signed[-1].splitlines()[-1]) if signed[-1].splitlines() else ""
+                            named = in_words(business or "")
+                            if not named or not (last == named or last.endswith(" " + named)):
+                                long.append("the letter is not signed with the business's name. End it with "
+                                            f"{business or 'the business name the owner gave'}, in every file")
                 manuscript = copy / "copy" / "internal-manuscript.md"
                 headlines = [one for one in self.headlines(held) if isinstance(one, str)]
                 parts = held.get("parts") if isinstance(held.get("parts"), dict) else {}
