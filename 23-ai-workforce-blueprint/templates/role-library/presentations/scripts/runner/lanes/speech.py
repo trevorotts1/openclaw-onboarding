@@ -271,12 +271,18 @@ def _stage_kind(raw: Mapping[str, Any], index: int, total: int) -> Tuple[str, st
 # --------------------------------------------------------------------------------------------------
 
 def units(run_dir, asked):
-    """The speech lane's units, or none when the run asks for neither speech nor video."""
+    """The speech lane's units, or none when the run asks for neither speech nor video.
+
+    The paid voice recording (and the Fish marks it reads) is there only when the person
+    ticked "voice" or "video"; a run with no deliverables answer recorded keeps today's
+    behaviour (the lane name alone carries the voice).
+    """
     asked = tuple(asked or ())
     if not any(lane in SPEECH_LANES for lane in asked):
         return []
     plan = _plan(run_dir)
-    gate = _FishGate(_fish_config())
+    wants_voice = _wants_voice(run_dir, asked)
+    gate = _FishGate(_fish_config()) if wants_voice else None
     out: List[Unit] = []
     script_names: List[str] = []
     for slide in plan.slides:
@@ -287,13 +293,14 @@ def units(run_dir, asked):
     stitch_name = "stitch/speech"
     out.append(Unit(stitch_name, "speech", "strong", "speech/presenters-speech.md",
                     _stitch_work(plan), needs=tuple(script_names)))
-    out.append(Unit("tag/speech", "speech", "local", "speech/presenters-speech-tagged.md",
-                    _tag_work(), needs=(stitch_name,)))
-    for slide in plan.slides:
-        out.append(Unit("voice/slide-%03d" % slide.number, "speech", "voice",
-                        "audio/slide-%03d.mp3" % slide.number, _voice_work(slide.number, gate),
-                        needs=("script/slide-%03d" % slide.number, "tag/speech"),
-                        at_once=gate.limit))
+    if wants_voice:
+        out.append(Unit("tag/speech", "speech", "local", "speech/presenters-speech-tagged.md",
+                        _tag_work(), needs=(stitch_name,)))
+        for slide in plan.slides:
+            out.append(Unit("voice/slide-%03d" % slide.number, "speech", "voice",
+                            "audio/slide-%03d.mp3" % slide.number, _voice_work(slide.number, gate),
+                            needs=("script/slide-%03d" % slide.number, "tag/speech"),
+                            at_once=gate.limit))
     out.append(Unit("teleprompter/speech", "speech", "local", "delivery/teleprompter.html",
                     _teleprompter_work(), needs=(stitch_name,)))
     out.append(Unit("pdf/speech", "speech", "local", "delivery/speech.pdf",
@@ -872,14 +879,58 @@ def own_voice_ready(environ: Optional[Mapping[str, str]] = None) -> bool:
     return bool(str(_env(environ).get(VOICE_ENV, "")).strip())
 
 
-def _wants_voice(run_dir, asked=(), intake: Optional[Mapping[str, Any]] = None) -> bool:
-    if any(lane in ("speech", "video") for lane in (asked or ())):
-        return True
+def _tick_items(raw: Any) -> Optional[List[str]]:
+    if isinstance(raw, (list, tuple)):
+        return [str(item).strip().lower() for item in raw if str(item).strip()]
+    if isinstance(raw, str) and raw.strip():
+        return [item.strip().lower() for item in raw.split(",") if item.strip()]
+    return None
+
+
+def _voice_ticks(run_dir, intake: Optional[Mapping[str, Any]] = None) -> Optional[List[str]]:
+    """The deliverable ticks recorded for this run, or None when nobody recorded any.
+
+    RUN.json's own `deliverables` (written when the start made the run from the interview)
+    wins, then the pinned intake's answer, then a pinned Signature record (the 8 Questions
+    ask for no pieces, so its ticks are none). None means a run some other caller made
+    with no ticks recorded at all.
+    """
+    run = _read_json(Path(run_dir) / "RUN.json")
+    if "deliverables" in run:
+        ticks = _tick_items(run.get("deliverables"))
+        if ticks is not None:
+            return ticks
+        if isinstance(run.get("deliverables"), (list, tuple)):
+            return []
     intake = intake if intake is not None else _intake(run_dir)
-    raw = intake.get("deliverables")
-    items = [str(item).strip().lower() for item in (raw if isinstance(raw, (list, tuple))
-                                                    else str(raw or "").split(",")) if str(item).strip()]
-    return any(item in ("voice", "video") for item in items)
+    if isinstance(intake, Mapping) and "deliverables" in intake:
+        ticks = _tick_items(intake.get("deliverables"))
+        if ticks is not None:
+            return ticks
+        if isinstance(intake.get("deliverables"), (list, tuple)):
+            return []
+    sp_path = Path(run_dir) / "plan" / "sp_intake.json"
+    if sp_path.is_file():
+        sp = _read_json(sp_path)
+        answers = sp.get("answers") if isinstance(sp.get("answers"), Mapping) else {}
+        for source in (answers, sp):
+            if "deliverables" in source:
+                ticks = _tick_items(source.get("deliverables"))
+                if ticks is not None:
+                    return ticks
+        return []
+    return None
+
+
+def _wants_voice(run_dir, asked=(), intake: Optional[Mapping[str, Any]] = None) -> bool:
+    """A paid voice recording only when the person ticked "voice" or "video" (video needs
+    the voice). With ticks recorded, the speech lane name alone no longer buys it; with
+    no ticks recorded at all, the lane name carries it as before."""
+    ticks = _voice_ticks(run_dir, intake)
+    if ticks is not None:
+        return ("voice" in ticks or "video" in ticks
+                or "video" in {str(lane).strip().lower() for lane in (asked or ())})
+    return any(lane in ("speech", "video") for lane in (asked or ()))
 
 
 def pick_voice(run_dir, environ: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:

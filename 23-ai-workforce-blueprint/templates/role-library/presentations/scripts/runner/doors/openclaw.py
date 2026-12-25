@@ -44,6 +44,7 @@ from .. import engine_switch
 from .. import errors as errors_module
 from .. import ledger as ledger_module
 from .. import unit_api
+from ..run_folder import ensure_run_from_interview
 from ..run_folder import save as save_file
 
 RUN_FILE = "RUN.json"
@@ -162,8 +163,7 @@ def start(run_dir: Any, *, python: Optional[str] = None, mode: Optional[str] = N
     carries on from any door and through a restart. A live runner on the folder is not started twice.
     """
     root = Path(run_dir).resolve()
-    if not (root / RUN_FILE).is_file():
-        raise FileNotFoundError("that folder is not a run yet. Finish the interview first.")
+    ensure_run_from_interview(root)  # a finished interview becomes the run here; an existing run is left alone
     if background and engine_switch.running(root):
         try:
             return int((root / engine_switch.PID_FILE).read_text(encoding="utf-8").strip())
@@ -521,7 +521,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.command == "start":
         try:
             pid = start(args.run_dir, mode=args.mode)
-        except FileNotFoundError as exc:
+        except (FileNotFoundError, ValueError) as exc:
             print(str(exc), file=sys.stderr)
             return 1
         if pid < 0:
