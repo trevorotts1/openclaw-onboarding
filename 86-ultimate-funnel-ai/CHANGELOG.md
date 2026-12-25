@@ -5,6 +5,7 @@ All notable changes to this skill are documented here.
 ## [v1.0.6] - December 24, 2026
 
 ### Fixed
+- A winner that has no yes yet says which yes it needs: `split.finish` on that test. Asked for under its own name, `finish.promote`, the yes never counted.
 - An owner who ends a split test reads before the press that the other version's page leaves the step, where it goes, and which button does it: "Declare this as Winner". The words said only "keep version B".
 - The groups of people an offer is for are asked with the first questions, as an optional one. They used to be asked only when the pages were planned, which cost one more question, one more card and several commands.
 - One misread code word no longer ends a page's look. Skill 71 starts the second reviewer of a round itself, on a new packet with a new word, so page.build and page.check ask for the look once. The look of a step page does the same. A second misread word ends it as before.

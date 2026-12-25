@@ -217,7 +217,8 @@ class Finish:
         except NotAuthorized as exc:
             return records.result_for(command, "refused", _line(str(exc)), self._at(),
                                       failure_code="not_authorized", retry="after_owner",
-                                      recovery_action="Ask the owner for a traffic_routing yes that covers stopping the split and keeping the winner.")
+                                      recovery_action="Ask with approval.ask: kind traffic_routing, action split.finish, this test at its present revision, and in the plan "
+                                                      "which version is kept. Then send this again.")
         except Refusal as exc:
             code = _valid_code(getattr(exc, "code", "invalid_input"), "invalid_input")
             return records.result_for(command, "refused", _line(str(exc)), self._at(), failure_code=code,
