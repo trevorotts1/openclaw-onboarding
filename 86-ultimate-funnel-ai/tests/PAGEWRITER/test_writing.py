@@ -106,6 +106,42 @@ class Writing(unittest.TestCase):
         self.assertEqual(name, "page_pictures")
         self.assertIn("9 different ones at least and 15 at most", asked)
 
+    def test_a_sign_up_page_whose_look_needs_ten_pictures_asks_for_ten_in_the_chat(self):
+        lines = "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Picture {n}" for n in range(12))
+        said = {**{name: "said" for name, _ in writing.QUESTIONS}, "audience": "Consultants, founders and executives",
+                "design_style": "A", "deliverables": "a; b; c; d; e", "page_pictures": "\n".join(lines.splitlines()[:9])}
+        for kind, form in (("opt_in", "long-form"), (None, "long-form")):
+            with self.subTest(kind=kind):
+                asked = writing.missing(said, kind, form)
+                self.assertEqual(["page_pictures"], [one["name"] for one in asked if not one.keys() & {"optional", "only_when"}])
+                self.assertRegex(asked[0]["question"], "^This page needs 10 different pictures at least, because it shows none twice, and you "
+                                                         "sent 9. Send 1 more. Send the addresses")
+        self.assertEqual([], writing.missing({**said, "page_pictures": "\n".join(lines.splitlines()[:10])}, "opt_in", "long-form"))
+        for audience, needs in (("Brides and wedding planners", []), ("Young athletes and music creators", ["page_pictures"])):
+            with self.subTest(audience=audience):
+                self.assertEqual(needs, [one["name"] for one in writing.missing({**said, "audience": audience}, "opt_in", "long-form")
+                                         if not one.get("optional")])
+        sales = {**said, "price": "$97", "checkout_url": "https://pay.example.com", "checkout_price": "$97"}
+        self.assertEqual([], [one["name"] for one in writing.missing(sales, "sales", "standard") if not one.get("optional")],
+                         "a sales page in look A takes 9")
+
+    def test_the_chat_asks_for_the_tenth_picture_before_the_yes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            host = rig.ScriptedSkill71Host(folder)
+            host.writes_pages = True
+            adapter = rig.Skill71Adapter(host, rig.stand_ins.StoreStandIn(host=host, now=rig.stand_ins.Clock(),
+                                                                         stage_reporter=rig.stand_ins.StageReporterStandIn()))
+            said = {name: "said" for name, _ in writing.QUESTIONS}
+            said.update({"audience": "Consultants, founders and executives", "design_style": "A", "deliverables": "a; b; c; d; e",
+                         "page_pictures": "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Picture {n}" for n in range(9))})
+            adapter._latest_body = lambda *_: offer(**said)
+            told = adapter.page_questions(rig.CLIENT, "run-new")
+            self.assertIsNotNone(told)
+            self.assertIn("I need 1 answer before this page can be written", told["message"])
+            first = told["details"]["questions"][0]
+            self.assertEqual("page_pictures", first["name"])
+            self.assertRegex(first["question"], "^This page needs 10 different pictures at least, because it shows none twice, and you sent 9. Send 1 more.")
+
     def test_a_part_of_the_pictures_joins_the_ones_sent_before_and_a_whole_list_takes_their_place(self):
         def lines(*numbers, words="Bread"):
             return "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png {words} {n}" for n in numbers)

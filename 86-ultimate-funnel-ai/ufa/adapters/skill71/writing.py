@@ -7,11 +7,16 @@ confirmed answers one of them, and a question with no answer is asked: nothing i
 """
 from __future__ import annotations
 
+import importlib.util
 import re
+from pathlib import Path
 
 # the fewest and the most pictures of the owner's that a layout shows, by copy form and the owner's look; tests/PAGEWRITER holds these equal to the ten
 # layouts. The page gets a layout with room for what was sent (desk.py), so only fewer than the fewest hold it back; the most is advice
 PICTURES = {"standard": {"A": (9, 10), "B": (12, 13), "C": (12, 13)}, "long-form": {"A": (9, 13), "B": (12, 15), "C": (12, 15)}}
+# Skill 71's own design library: the art direction and the layouts its page will get (shared-utils beside this skill; it is in the app's pack too)
+DESIGN = Path(__file__).resolve().parents[3].parent / "shared-utils" / "signature_launch" / "design"
+_DESIGN = None
 FEWEST_PICTURES = 9  # the look marks a page down that shows one picture twice, and no layout has fewer places; tests/PAGEWRITER holds this equal too
 FEWEST_DELIVERABLES = 5  # Section 7 of both copy specs lists 5 to 10 of them; tests/PAGEWRITER holds this equal to theirs
 
@@ -57,12 +62,63 @@ OTHER_NAMES = {"audience": ("audience_profile",), "brand_colors": ("brand_colour
                "voice": ("tone_of_writing",)}
 
 
+def _look_of(known):
+    """The owner's look as A, B or C, from their own answer; None when no look is recorded yet."""
+    said = (known.get("design_style") or "").strip().lower()
+    found = re.match(r"\(?([abc])\b", said) or re.search(r"\b(block|circle|hybrid)\b", said)
+    return found and {"block": "A", "circle": "B", "hybrid": "C"}.get(found[1], found[1].upper())
+
+
+def _design():
+    """Skill 71's own design library (art directions and layouts), loaded by path; None when it is not beside this skill."""
+    global _DESIGN
+    if _DESIGN is None:
+        path = DESIGN / "assemble.py"
+        if not path.is_file():
+            _DESIGN = False
+        else:
+            try:
+                spec = importlib.util.spec_from_file_location("ufa_writing_design", path)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                _DESIGN = module
+            except (OSError, ImportError, ValueError):
+                _DESIGN = False
+    return _DESIGN or None
+
+
+def _picked_places(known, look, form):
+    """(fewest, most) of the layouts that suit the owner's look and the art direction their answers pick; None when
+    the look or the form is not known yet or the design library is not on this machine."""
+    design = _design() if look and form in PICTURES else None
+    if design is None:
+        return None
+    try:
+        direction = design.art_direction.choose(
+            {}, {"design_style": look, "answers": {name: {"value": value, "status": "provided"} for name, value in known.items()}})[0]
+        layouts = [one for one in design.recipes.load()["layouts"]
+                   if look in one["suits_styles"] and direction["id"] in one["art_directions"]]
+    except (KeyError, TypeError, ValueError):
+        return None
+    counts = []
+    for layout in layouts:
+        places = 0
+        for row in layout["forms"][form]:
+            slots = design.GROUPS[design.GROUP_OF[row["block"]]].BLOCKS[row["block"]]["pictures"]
+            places += sum(3 if rule.get("per_entry") else 1 for rule in slots.values()
+                          if rule["treatment"] != "band-light-field" and (rule["required"] or rule["treatment"] == row.get("treatment")))
+        counts.append(places)
+    return (min(counts), max(counts)) if counts else None
+
+
 def picture_places(known, form):
-    """(the fewest pictures any layout this page can get shows, the most), of both copy forms while the page's kind is not known (`form` None)."""
-    look = re.match(r"\(?([abc])\b", said := (known.get("design_style") or "").strip().lower()) or re.search(r"\b(block|circle|hybrid)\b", said)
-    look = look and {"block": "A", "circle": "B", "hybrid": "C"}.get(look[1], look[1].upper())
+    """(the fewest pictures any layout this page can get shows, the most), of both copy forms while the page's kind is not known (`form` None).
+    The fewest is raised to what the layouts of the art direction the owner's answers pick need, when that is more."""
+    look = _look_of(known)
     counts = [count for one in ([form] if form else PICTURES) for name, count in PICTURES[one].items() if look in (None, name)]
-    return min(fewest for fewest, _ in counts), max(most for _, most in counts)
+    fewest, most = min(fewest for fewest, _ in counts), max(most for _, most in counts)
+    picked = _picked_places(known, look, form or "long-form")  # no page kind chosen yet is the sign-up page, whose copy is long-form (skill71_kind)
+    return (max(fewest, picked[0]) if picked else fewest), most
 
 
 def picture_question(form, known={}):
