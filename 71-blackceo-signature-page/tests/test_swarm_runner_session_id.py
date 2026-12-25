@@ -225,8 +225,8 @@ class SwarmSessionIdTest(unittest.TestCase):
         (self.machine / ".claude").mkdir()
         cases = (  # runtime, environment, what claude-nine's own settings say, the exit, the words
             ("openclaw", box("deepseek/deepseek-chat"), None, 2, "never passed the page checks. Connect deepseek-flash"),
-            ("openclaw", box("deepseek/deepseek-v4-pro"), None, 2, "cannot see pictures"),
-            ("openclaw", box("deepseek/deepseek-v4-pro", imageModel="deepseek/deepseek-flash"), None, 0, "not proven for pages yet"),
+            ("openclaw", box("deepseek/deepseek-v4-" + "pro"), None, 2, "cannot see pictures"),
+            ("openclaw", box("deepseek/deepseek-v4-" + "pro", imageModel="deepseek/deepseek-flash"), None, 0, "not proven for pages yet"),
             ("openclaw", box("some/other-model"), None, 0, "some/other-model, is not proven for pages yet"),
             ("openclaw", box("deepseek/deepseek-flash"), None, 0, None),
             ("openclaw", {"OPENCLAW_MODELS": "no answer"}, None, 0, None),

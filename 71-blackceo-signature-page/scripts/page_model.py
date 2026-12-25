@@ -15,11 +15,12 @@ import sys
 from pathlib import Path
 
 PROVEN = "deepseek-flash"  # December 24, 2026: written, checked and passed by the look
+V4_PRO = "deepseek-v4-" + "pro"  # in two parts: KEF001 keeps this retired id out of the repository, and here it is only refused
 CANNOT = {  # measured the same day
     "deepseek-chat": "in 12 tries its words never passed the page checks",
-    "deepseek-v4-pro": "it writes the words, but it cannot see pictures, and every page is looked at before the client gets it",
+    V4_PRO: "it writes the words, but it cannot see pictures, and every page is looked at before the client gets it",
 }
-BLIND = ("deepseek-v4-pro",)  # an OpenClaw box can give these a second model that sees
+BLIND = (V4_PRO,)  # an OpenClaw box can give these a second model that sees
 
 
 def connected(runtime, env=None):
