@@ -12052,20 +12052,25 @@ X11EOF
   _SHAREDUTILS_STATUS="ok"
   # KIE PACE FILE. kie_counter.py (delivered just below) refuses every paid KIE job without this
   # Skill 75 file, and a held Skill 75, or one outside --only, never receives it. Only a missing
-  # file is added, before the counter lands. An absent or empty Skill 75 folder gets nothing: one
-  # file in it would make the x11 gate hold it on the next full roll.
+  # file is added, before the counter lands.
   _kp_src="$EXTRACTED_DIR/75-drama-song-ad-factory/references/speed-limits.json"
   _kp_live="$SKILLS_DIR/75-drama-song-ad-factory"
+  if [ ! -L "$_kp_live" ] && [ -z "$(ls -A "$_kp_live" 2>/dev/null)" ]; then
+    # No Skill 75 here. One file in its folder would make the x11 gate hold it on the next full
+    # roll and the wiring loop wire it, so the file goes under the counter's second folder name.
+    _kp_live="$SKILLS_DIR/drama-song-ad-factory"
+    [ ! -e "$_kp_live" ] || _kp_src=""   # that folder is not ours: never touched
+  fi
   _kp_dest="$_kp_live/references/speed-limits.json"
-  if [ -f "$_kp_src" ] && [ -d "$_kp_live" ] && [ ! -L "$_kp_live" ] \
-     && [ -n "$(ls -A "$_kp_live" 2>/dev/null)" ] && [ ! -L "$_kp_live/references" ] \
+  if [ -f "$_kp_src" ] && [ ! -L "$_kp_live" ] && [ ! -L "$_kp_live/references" ] \
      && [ ! -e "$_kp_dest" ] && [ ! -L "$_kp_dest" ]; then
-    # Temp name + mv: a half-written file would count as "existing" and never be repaired.
-    if { mkdir -p "$_kp_live/references" && cp "$_kp_src" "$_kp_dest.new.$$" \
-         && mv "$_kp_dest.new.$$" "$_kp_dest"; } 2>/dev/null; then
-      echo "  ✓ [kie-pace] added the missing references/speed-limits.json to the existing Skill 75 folder (nothing else in it changed)"
+    # Whole beside the skills first, then moved in: a half-written file or a half-made folder left
+    # by a full disk would count as "existing" and never be repaired.
+    if { cp "$_kp_src" "$SKILLS_DIR/.kie-pace.$$" && mkdir -p "$_kp_live/references" \
+         && mv "$SKILLS_DIR/.kie-pace.$$" "$_kp_dest"; } 2>/dev/null; then
+      echo "  ✓ [kie-pace] added the missing $_kp_dest (nothing else in that folder changed)"
     else
-      rm -f "$_kp_dest.new.$$" 2>/dev/null || true
+      rm -f "$SKILLS_DIR/.kie-pace.$$" 2>/dev/null || true
       echo "  ✗ [kie-pace] could not write $_kp_dest; the update goes on"
     fi
   fi
