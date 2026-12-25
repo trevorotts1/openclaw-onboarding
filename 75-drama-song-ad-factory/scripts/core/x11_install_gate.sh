@@ -149,6 +149,10 @@ for listed in (shipped_list, os.path.join(folder, ".%s.x11-shipped" % name)):
         known.update(open(listed).read().split())
 
 
+if not reviewed and os.path.islink(live):
+    die("the skill folder itself is a link to %s" % os.readlink(live))
+
+
 def not_the_clients(relpath, digest):
     """True for an unedited file of an older release, the updater's own marks and Python's bytecode."""
     if reviewed:
