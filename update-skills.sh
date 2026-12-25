@@ -11684,7 +11684,7 @@ PYEOF
     # The X11 swap below is two renames. A box cut off between them has no Skill
     # 75, and its whole old folder, client files included, under the .x11-old-
     # name. Put that back first, so this roll updates it instead of installing fresh.
-    if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ]; then
+    if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ] && [ -d "${SKILLS_DIR:-}" ] && [ ! "$SKILLS_DIR" -ef / ]; then
       for _x11_left in "$(dirname "$SKILLS_DIR")"/oc-x11-stage.??????; do
         # A cut-off run's staged copy, known by the mark inside: the name alone does not prove it is ours.
         if [ ! -L "$_x11_left" ] && [ -f "$_x11_left/.made-by-update-skills" ]; then rm -rf "$_x11_left"; fi
@@ -11788,8 +11788,9 @@ PYEOF
     #     destination, swap the trees; the old one stays recoverable
     # A HOLD is a `continue` below: skill 75 is untouched, the roll carries on.
     _x11_sha256() {  # $1 = file; prints its sha256, empty when it cannot be read
-      if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" 2>/dev/null | cut -d' ' -f1
-      elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1
+      # GNU sha256sum escapes the output when passed a name with a backslash.
+      if command -v sha256sum >/dev/null 2>&1; then sha256sum 2>/dev/null < "$1" | cut -d' ' -f1
+      elif command -v shasum >/dev/null 2>&1; then shasum -a 256 2>/dev/null < "$1" | cut -d' ' -f1
       fi
     }
     _x11_rc=0
@@ -11798,8 +11799,12 @@ PYEOF
     _x11_skip=0
     _x11_live="$SKILLS_DIR/$SKILL_NAME"
     _x11_populated=0
-    [ -n "$(ls -A "$_x11_live" 2>/dev/null)" ] && _x11_populated=1
     if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ]; then
+      # An unreadable tree or a link is not proof of an empty install.
+      if [ -L "$_x11_live" ] || { [ -e "$_x11_live" ] &&
+         { ! _x11_entries="$(ls -A "$_x11_live" 2>/dev/null | wc -l)" || [ "$_x11_entries" -ne 0 ]; }; }; then
+        _x11_populated=1
+      fi
       _x11_out="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" 2>&1)" || _x11_rc=$?
       echo "$_x11_out"
     fi
@@ -11916,7 +11921,7 @@ X11EOF
       # B4: the old tree is MOVED (one rename, same volume), never copied and
       # never deleted, so it is recoverable until the handoff is proven. A
       # failed second rename puts it back.
-      _x11_old="$SKILLS_DIR/.$SKILL_NAME.x11-old-$(date +%Y%m%d-%H%M%S)"
+      _x11_old="$SKILLS_DIR/.$SKILL_NAME.x11-old-$(date +%Y%m%d-%H%M%S)-$$"
       if mv "$_x11_live" "$_x11_old" 2>/dev/null \
          && mv "$_x11_stage/$SKILL_NAME" "$_x11_live" 2>/dev/null; then
         rm -rf "$_x11_stage"

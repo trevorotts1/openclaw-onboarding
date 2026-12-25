@@ -284,12 +284,14 @@ def test_only_the_updaters_own_stage_folder_is_removed():
     os.symlink("oc-x11-stage.ours01", str(box / "oc-x11-stage.linked"))
     (box / "skills dir").mkdir()
     theirs = tree(box / "oc-x11-stage.abcdef")
-    for skills in (None, "/", "", str(box / "skills dir")):       # "" looks in the current folder: the box
+    for skills in (None, "/", "", str(box / "skills dir")):
         env = {"PATH": os.environ["PATH"], "SKILL_NAME": NAME}
         env.update({} if skills is None else {"SKILLS_DIR": skills})
-        subprocess.run(["bash", "-c", "set -euo pipefail\n" + recover], env=env, cwd=str(box),
+        subprocess.run(["bash", "-c", "set -euo pipefail\n" + recover], env=env, cwd=str(box), check=True,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         assert tree(box / "oc-x11-stage.abcdef") == theirs, "a client's folder went, SKILLS_DIR=%r" % skills
+        if skills in (None, "/", ""):
+            assert (box / "oc-x11-stage.ours01").is_dir()
     assert not (box / "oc-x11-stage.ours01").exists(), "the updater's own left-over stayed"
     assert (box / "oc-x11-stage.linked").is_symlink()
 
@@ -344,7 +346,7 @@ def test_the_skills_own_python_environment_moves_across():
 
 def test_held_only_when_the_inventory_cannot_be_taken():
     if os.geteuid() != 0:       # root reads everything
-        for name, mode in (("orders", 0o000), ("client/logo.png", 0o000)):
+        for name, mode in (("", 0o000), ("orders", 0o000), ("client/logo.png", 0o000)):
             box, live = dec_box()
             before = tree(live)
             old = (live / name).stat().st_mode
