@@ -682,7 +682,7 @@ async function sendPhoto(ctx, item, choice, input) {
 async function answerWithUpload(ctx, item, value, uploadId) {
   const key = linkKey();
   if (!key) throw named("This page is not connected to the studio yet.", "APPROVAL_NO_KEY");
-  const res = await fetch(
+  const res = await keyedFetch(
     `/api/studio/orders/${encodeURIComponent(ctx.orderId)}/approvals/${encodeURIComponent(item.stage)}/answer`,
     { method: "POST", cache: "no-store",
       headers: { "Content-Type": "application/json", "x-ds-key": key },

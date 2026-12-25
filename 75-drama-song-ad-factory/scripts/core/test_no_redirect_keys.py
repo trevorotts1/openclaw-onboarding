@@ -24,8 +24,10 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 CORE = pathlib.Path(__file__).resolve().parent
@@ -34,7 +36,7 @@ APP = SKILL / "mini-app"
 sys.path[:0] = [str(CORE), str(SKILL / "shared-bridge")]
 import cc_sync  # noqa: E402
 import studio_bridge  # noqa: E402
-from engine import eyes  # noqa: E402
+from engine import deliver, eyes  # noqa: E402
 
 KEY = "0123456789abcdef" * 4        # made up; the page only accepts this shape
 
@@ -65,6 +67,10 @@ const install = globalThis.studioService;
 delete globalThis.studioService;             // the approval cards' own way, without the page's service
 await words('cards', () => new Function('keyedFetch', 'linkKey', 'MEDIA_ROUTE', `${reader}; return fetchMedia;`)(
   page.keyedFetch, page.linkKey, /./)({ url: file }));
+const shot = cards.slice(cards.indexOf('async function answerWithUpload('), cards.indexOf('function decisionControls('));
+await words('photo', () => new Function('keyedFetch', 'linkKey', 'named', `${shot}; return answerWithUpload;`)(
+  page.keyedFetch, page.linkKey, (m, c) => { const e = new Error(m); e.code = c; return e; })(
+  { orderId: 'o1' }, { stage: 'song', version: 1 }, '1', 'up1'));
 globalThis.studioService = install;
 
 await load('ui/admin/lib/admin_client.js');
@@ -177,6 +183,34 @@ class NoRedirectKeys(unittest.TestCase):
             self.assertIn(KEY, first.calls[0])
         self.refused(run)
 
+    def test_media_library_upload(self):
+        tools = next((SKILL.parent / n / "tools" for n in ("06-ghl-install-pages", "ghl-install-pages")
+                      if (SKILL.parent / n / "tools" / "ghl_media.py").is_file()), None)
+        if tools is None:
+            self.skipTest("no media library tools beside this skill")
+        sys.path[:0] = [str(tools)]
+        import ghl_media
+        from ghl_sender import ghl_sender
+
+        def run(first):
+            env = {name: KEY if name in ghl_sender.TOKEN_ENV_ALIASES else "made-up-location-1234567890"
+                   for name in ghl_sender.TOKEN_ENV_ALIASES[:1] + ghl_sender.LOCATION_ENV_ALIASES[:1]}
+            with tempfile.TemporaryDirectory() as folder:
+                film = pathlib.Path(folder) / "video.mp4"
+                film.write_bytes(b"film")
+                with patch.dict(os.environ, env), \
+                        patch.object(ghl_media, "GHL_SERVICES_ORIGIN", first.url), \
+                        patch.object(ghl_media, "_GHL_ENV_STORES", ()):
+                    for name in ghl_sender.TOKEN_ENV_ALIASES + ghl_sender.LOCATION_ENV_ALIASES:
+                        if name not in env:
+                            os.environ.pop(name, None)
+                    with self.assertRaises(urllib.error.HTTPError) as caught:
+                        deliver.media_library(film)
+                self.assertEqual(caught.exception.code, first.status)
+                self.assertNotIn(KEY, str(caught.exception))   # the operator's log line stays token-free
+            self.assertEqual([KEY in call for call in first.calls], [True])
+        self.refused(run)
+
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_every_page_and_worker_sender(self):
         def run(first):
@@ -186,7 +220,7 @@ class NoRedirectKeys(unittest.TestCase):
             said = dict(line.split("|", 1) for line in done.stdout.splitlines())
             self.assertEqual([KEY in call for call in first.calls], [True] * len(said), said)
             self.assertNotIn(KEY, done.stdout)
-            for name in ("get", "post", "questions", "media", "cards", "admin-mint", "admin-check"):
+            for name in ("get", "post", "questions", "media", "cards", "photo", "admin-mint", "admin-check"):
                 self.assertIn("tried to send this on to another address", said[name], name)
             self.assertEqual(said.get("writer", "null"), "null")      # the page then says it could not read
             self.assertIn("could not read that page", said.get("read-page", "could not read that page"))
