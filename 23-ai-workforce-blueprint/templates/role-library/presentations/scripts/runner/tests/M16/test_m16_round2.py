@@ -7,8 +7,9 @@
    credit rate of 0 is healed from the last written-down Skill 74 price, and
    when even that cannot be read no file is left and the person is told.
 3. write_page keeps only a page this run did not make itself (no simple-builder
-   marker and no ledger record of its own), still audits its button and links,
-   and tells the person when that audit fails without throwing the page away.
+   marker; a ledger done line proves nothing, because keeping a page writes one
+   too -- round three), still audits its button and links, and tells the person
+   when that audit fails without throwing the page away.
 4. The delivery words about simple pages must be true for each page and said
    once per run.
 5. The answer's ledger line must stand before the piece starts again, whoever
@@ -242,11 +243,14 @@ def test_r2_runs_own_simple_page_is_rebuilt_with_the_new_words(tmp_path):
     assert "NEWHEADLINE987" in out.read_text(encoding="utf-8"), "the second making must rebuild"
 
 
-def test_r2_page_recorded_in_the_ledger_as_made_here_is_rebuilt(tmp_path):
+def test_r2_a_ledger_line_alone_never_makes_a_kept_page_the_runs_own(tmp_path):
+    # Round three reversed round two's reading: the runner writes a done line when a
+    # kept Signature page is saved, so that line cannot prove the run made the page.
+    # Only the simple builders' marker proves that; without it the page stays as it is.
     run_dir = _signature_run(tmp_path)
     out = run_dir / "pages" / "sales.html"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(b"<html><body>first making, no marker kept</body></html>\n")
+    out.write_bytes(KEPT_SALES)
     with open(run_dir / "ledger.jsonl", "a", encoding="utf-8") as fh:
         fh.write(json.dumps({"event": "done", "lane": "sales_page", "unit": "page/sales",
                              "file": "pages/sales.html"}) + "\n")
@@ -255,7 +259,7 @@ def test_r2_page_recorded_in_the_ledger_as_made_here_is_rebuilt(tmp_path):
     H.write_design(run_dir, "sales")
     result = H.run_unit(_sales_unit(run_dir), run_dir, H.FakeWriter())
     assert not isinstance(result, Failed), result
-    assert "LEDGERHEADLINE654" in out.read_text(encoding="utf-8")
+    assert out.read_bytes() == KEPT_SALES
 
 
 def test_r2_finished_signature_page_is_kept(tmp_path):

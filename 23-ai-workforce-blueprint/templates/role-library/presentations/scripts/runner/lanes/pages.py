@@ -401,30 +401,20 @@ def _is_png(path):
 # page HTML (with the existing builders)
 # --------------------------------------------------------------------------------------------------
 
-def _run_made_page(run_dir, role, out) -> bool:
-    """True when the page at `out` is this run's own simple page: the simple builders
-    stamp it (ZHC-SC- / ZHC-VSL-), or the ledger already records this unit making it."""
+def run_made_page(out) -> bool:
+    """True when the page at `out` is this run's own simple page.
+
+    Only the simple builders' stamp proves it (ZHC-SC- in sales_checkout_builder.py,
+    ZHC-VSL- in vsl_builder.py); no finished Signature page builder in Skills 71, 79
+    or 82 stamps it. A ledger done line proves nothing either way: the runner writes
+    one when a kept Signature page is saved, so trusting it turns that kept page into
+    the run's own simple page on every later making and in the delivery words.
+    """
     try:
         text = Path(out).read_bytes().decode("utf-8", "replace")
     except OSError:
         return False
-    if "ZHC-SC-" in text or "ZHC-VSL-" in text:
-        return True
-    ledger = Path(run_dir) / "ledger.jsonl"
-    try:
-        raw_lines = ledger.read_text(encoding="utf-8").splitlines()
-    except (OSError, ValueError):
-        return False
-    for raw in raw_lines:
-        try:
-            line = json.loads(raw)
-        except ValueError:
-            continue
-        if isinstance(line, dict) and line.get("unit") == "page/%s" % role \
-                and line.get("event") in ("done", "skipped_done") \
-                and line.get("file") == "pages/%s.html" % role:
-            return True
-    return False
+    return "ZHC-SC-" in text or "ZHC-VSL-" in text
 
 
 def write_page(given, role):
@@ -440,7 +430,7 @@ def write_page(given, role):
         except Exception:  # noqa: BLE001 -- an unreadable choice builds the simple page as today
             picked = None
         brief = Path(given.run_dir) / "working" / "skills" / skill / "page-brief.json"
-        if picked == "signature" and brief.is_file() and not _run_made_page(given.run_dir, role, out):
+        if picked == "signature" and brief.is_file() and not run_made_page(out):
             page_bytes = out.read_bytes()
             html = page_bytes.decode("utf-8", "replace")
             audit_role = "checkout" if role == "checkout" else "sales"

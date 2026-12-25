@@ -216,25 +216,10 @@ def _zip(root: Path, target: str, files: List[str], keep_folders: bool = False) 
 _PAGE_WORDS = {"sales": "sales page", "checkout": "checkout page", "vsl": "video sales letter page"}
 
 
-def _run_made_page(root: Path, role: str, out: Path) -> bool:
-    """True when `out` is this run's own simple page (builder marker, or the ledger's record)."""
-    text = _text(out)
-    if "ZHC-SC-" in text or "ZHC-VSL-" in text:
-        return True
-    for raw in _text(root / "ledger.jsonl").splitlines():
-        try:
-            line = json.loads(raw)
-        except ValueError:
-            continue
-        if isinstance(line, dict) and line.get("unit") == "page/%s" % role \
-                and line.get("event") in ("done", "skipped_done") \
-                and line.get("file") == "pages/%s.html" % role:
-            return True
-    return False
-
-
 def _brief_words(root: Path, brief: Mapping[str, Any], page_lanes: List[str]) -> str:
     """One truthful sentence block about simple and kept Signature pages, said once per run."""
+    from runner.lanes.pages import run_made_page  # the one definition, shared with write_page
+
     simple: List[str] = []
     kept: List[str] = []
     for name in page_lanes:
@@ -242,7 +227,7 @@ def _brief_words(root: Path, brief: Mapping[str, Any], page_lanes: List[str]) ->
         out = root / "pages" / ("%s.html" % role)
         if not out.is_file():
             continue
-        (simple if _run_made_page(root, role, out) else kept).append(_PAGE_WORDS[role])
+        (simple if run_made_page(out) else kept).append(_PAGE_WORDS[role])
     if brief.get("status") == "failed":
         words = "I could not get your Signature page brief ready."
         if kept and simple:
