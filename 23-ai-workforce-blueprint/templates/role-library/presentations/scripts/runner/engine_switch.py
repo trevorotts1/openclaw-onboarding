@@ -68,6 +68,24 @@ def start_new_runner(run_dir, python, background=True, mode=None) -> int:
         print(f"The new runner is not on this computer yet, so nothing was started. Update the "
               f"Presentations department, or set {SETTING} to old.", file=sys.stderr, flush=True)
         return -1
+    # A finished interview folder is not a run yet: make the run here, the one place every
+    # start passes through. Imported here, not at the top, because a copy of this file can
+    # stand beside a stand-in runner with no run_folder.py next to it; such a copy hands the
+    # folder on as it is, exactly as before.
+    try:
+        from .run_folder import ensure_run_from_interview
+    except ImportError as exc:
+        print(f"The part that turns a finished interview into a run is not on this computer "
+              f"yet ({exc}), so the folder is handed to the runner as it is.",
+              file=sys.stderr, flush=True)
+    else:
+        try:
+            ensure_run_from_interview(run_dir)
+        except (FileNotFoundError, ValueError) as exc:
+            words = str(exc).strip()
+            print(f"{words if words.endswith('.') else words + '.'} Nothing was started.",
+                  file=sys.stderr, flush=True)
+            return -1
     argv = [python, "-m", "runner.runner", "--run-dir", str(run_dir)]
     env = dict(os.environ, PRESENTATION_MODE=mode) if mode else None
     try:

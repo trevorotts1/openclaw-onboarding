@@ -145,6 +145,10 @@ def check(run_dir: Any, asked: Optional[Sequence[str]] = None, *, probe: Optiona
     chosen = _asked(root, asked)
     signature = _wants_signature_pages(root) if signature_pages is None else bool(signature_pages)
     needed = needed_tools(chosen, signature_pages=signature)
+    # The speech lane needs the voice key only when a voice recording was ticked: a
+    # script-only (written speech) run builds and ends with no key on the box.
+    if "speech" in needed and not _speech_voice_wanted(root, chosen):
+        needed["speech"] = tuple(tool for tool in needed["speech"] if tool != "fish_audio_key")
     missing = [MissingTool(lane, tool, TOOL_NAMES.get(tool, tool))
                for lane in chosen for tool in needed.get(lane, ()) if not _present(tool, probe, root)]
 
@@ -183,10 +187,26 @@ class _GatedLane:
 
     def units(self, run_dir: Any, asked: Sequence[str]) -> Any:
         if self._lane in tuple(asked):
-            for tool in self._tools:
+            tools = self._tools
+            if self._lane == "speech" and not _speech_voice_wanted(Path(run_dir), asked):
+                tools = tuple(tool for tool in tools if tool != "fish_audio_key")
+            for tool in tools:
                 if not _present(tool, self._probe, Path(run_dir)):
                     raise ToolMissing(self._lane, tool)
         return self._module.units(run_dir, asked)
+
+
+def _speech_voice_wanted(root: Path, asked: Sequence[str]) -> bool:
+    """The speech lane's own tick rule (lanes/speech.py), read without importing the lane:
+    a missing lane module keeps today's behaviour (the lane name carries the voice)."""
+    try:
+        from .lanes.speech import _wants_voice
+    except Exception:  # noqa: BLE001 -- a minimal copy keeps the old gate
+        return True
+    try:
+        return bool(_wants_voice(root, tuple(asked)))
+    except Exception:  # noqa: BLE001 -- unreadable ticks keep the old gate
+        return True
 
 
 def missing_tool_question(lane: str, tools: Sequence[str]) -> str:
