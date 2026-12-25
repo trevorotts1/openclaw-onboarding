@@ -14,6 +14,43 @@ function originFor(config){
  return url.origin;
 }
 
+function quoteReply(event,ctx){
+ return event?.replyToIsQuote===true||ctx?.replyToIsQuote===true;
+}
+// inbound_claim carries message metadata; the local before_dispatch payload does not.
+function forwarded(event){
+ return !!event?.metadata?.forwardedFrom||event?.metadata?.isForwarded===true;
+}
+function messageOf(event){
+ const text=event?.transcript,body=event?.body,content=event?.content;
+ if(typeof text==='string'&&text.trim())return text.trim();
+ if(typeof body==='string'&&body.trim())return body.trim();
+ if(typeof content==='string')return content.trim();
+ return '';
+}
+
+// OpenClaw invokes inbound_claim only for the plugin owning the message's
+// core-managed conversation binding; this plugin owns none. before_dispatch is
+// the global pre-model claim hook. Its 2026.12 payload has no senderIsOwner bit
+// and no metadata/forwarded signal, so every host-verified binding fact is
+// checked directly and only reply quotes can be refused on this path. Optional
+// owner/command flags are honoured when a newer host supplies them.
+function dispatchOwner(event,ctx,config){
+ const id=config.senderId;
+ if(!id||!/^[1-9]\d{3,19}$/.test(id)||!directIds(id).includes(config.privateFrom))return false;
+ if(event?.isGroup!==false||quoteReply(event,ctx)||event?.senderIsOwner===false||event?.commandAuthorized===false)return false;
+ if([event?.threadId,event?.parentConversationId,event?.threadParentId,event?.messageThreadId,
+     ctx?.threadId,ctx?.parentConversationId,ctx?.threadParentId,ctx?.messageThreadId].some(v=>v!=null))return false;
+ const channels=[ctx?.channelId,event?.channel].filter(x=>x!=null);
+ if(!channels.includes('telegram')||!same(channels,'telegram'))return false;
+ const accounts=[ctx?.accountId,event?.accountId].filter(x=>x!=null);
+ if(!accounts.length||!accounts.includes(config.accountId)||!same(accounts,config.accountId))return false;
+ const senders=[ctx?.senderId,event?.senderId].filter(x=>x!=null);
+ if(!senders.length||!same(senders,id))return false;
+ const peers=[event?.conversationId,ctx?.conversationId].filter(x=>x!=null);
+ return peers.length>0&&peers.every(peer=>directIds(id).includes(String(peer)));
+}
+
 // Host facts are never populated from tool parameters or the spoken message.
 function inboundOwner(event,ctx,config){
  const id=config.senderId;
@@ -66,25 +103,42 @@ export function registerConversation(api,config,dispatch){
   if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)||(intent.id&&id!==intent.id))throw new Error('Unavailable');
   return (intent.verb==='new'?'Open your Ad to Text draft':'Continue Ad to Text')+'\n'+base+'?campaignId='+id;
  }
- api.on('inbound_claim',async(event,ctx)=>{
-  if(!inboundOwner(event,ctx,config))return;
-  const session=ctx.sessionKey||event.sessionKey;
-  const now=Date.now();
+ // A context entry exists only after a confirmed Ad to Text reply. Reading it
+ // consumes it, so a later ambiguous continuation stays in ordinary chat.
+ function recentFor(session,now){
   for(const [key,until] of context)if(until<=now)context.delete(key);
   const recent=!!session&&context.has(session);
   if(session)context.delete(session);
-  if(event.replyToIsQuote||ctx.replyToIsQuote||event.metadata?.forwardedFrom||event.metadata?.isForwarded)return;
-  const message=event.transcript?.trim()||event.body?.trim()||event.content?.trim();
-  if(!message||message.startsWith('/'))return;
+  return recent;
+ }
+ async function spoken(event,session,source){
+  const message=messageOf(event);
+  if(!message||message.startsWith('/'))return null;
+  const now=Date.now(),recent=recentFor(session,now);
   const intent=parseAdToTextIntent(message,recent);
-  if(!intent)return;
-  if(intent.verb==='help')return {handled:true,reply:{text:adToTextHelp}};
+  if(!intent)return null;
+  if(intent.verb==='help')return adToTextHelp;
   try{
-   const source=event.messageId||ctx.messageId||event.runId||ctx.runId||Math.floor(now/120000);
    const text=await open(intent,['direct',session,source],()=>{});
    if(session&&context.size<128)context.set(session,now+600000);
-   return {handled:true,reply:{text}};
-  }catch{return {handled:true,reply:{text:offline}};}
+   return text;
+  }catch{return offline;}
+ }
+ api.on('inbound_claim',async(event,ctx)=>{
+  if(!inboundOwner(event,ctx,config)||quoteReply(event,ctx)||forwarded(event))return;
+  const session=ctx.sessionKey||event.sessionKey;
+  const source=event.messageId||ctx.messageId||event.runId||ctx.runId||Math.floor(Date.now()/120000);
+  const text=await spoken(event,session,source);
+  if(text===null)return;
+  return {handled:true,reply:{text}};
+ });
+ api.on('before_dispatch',async(event,ctx)=>{
+  if(!dispatchOwner(event,ctx,config))return;
+  const session=ctx.sessionKey||event.sessionKey;
+  const source=event.messageId||ctx.messageId||event.runId||ctx.runId||Math.floor(Date.now()/120000);
+  const text=await spoken(event,session,source);
+  if(text===null)return;
+  return {handled:true,text};
  });
  api.registerTool({contextVersion:2,create(ctx){
   if(!toolOwner(ctx,config))return null;

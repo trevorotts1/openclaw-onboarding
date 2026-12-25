@@ -15,7 +15,9 @@ class IncomingRecipientTests(unittest.TestCase):
                          "direction": "inbound", "dateAdded": datetime.now(timezone.utc).isoformat()}
         self.event = {**self.identity, "messageType": "TYPE_CUSTOM_SMS", "to": "Team Inbox"}
         self.record = {**self.event, "id": "msg", "type": 20}
-        self.delivery = {**self.identity, "recipientLabel": "Team Inbox", "to": self.route["number"],
+        # channel is the candidate's required per-message delivery binding field.
+        self.delivery = {**self.identity, "channel": "SMS",
+                         "recipientLabel": "Team Inbox", "to": self.route["number"],
                          "observedAtMs": int(time.time()*1000), "kind": "inbound-sms-destination",
                          "evidenceRef": "incoming-receipt"}
         self.capture = {"delivery": self.delivery, "line": {"evidenceRef": "registered"},
@@ -45,13 +47,15 @@ class IncomingRecipientTests(unittest.TestCase):
                 self.resolve()
 
     def test_no_guessing_from_label_or_number(self):
-        with self.assertRaises(ValueError):
+        # A refusal may be ValueError (evidence validation) or InstallationBlocked
+        # (blocked installation); both reject the guess. This matches lines 38/43.
+        with self.assertRaises((ValueError, InstallationBlocked)):
             lookup_event(self.event, [self.route, {**self.route, "number": "+12025550103"}])
         self.record["to"] = "+12025550103"
-        with self.assertRaises(ValueError):
+        with self.assertRaises((ValueError, InstallationBlocked)):
             self.resolve()
         self.route["messageRead"] = "conversation"
-        with self.assertRaises(ValueError):
+        with self.assertRaises((ValueError, InstallationBlocked)):
             self.resolve()
 
     def test_regular_sms_has_no_additional_receipt_requirement(self):

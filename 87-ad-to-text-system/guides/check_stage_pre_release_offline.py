@@ -21,11 +21,25 @@ if __name__ == "__main__":
         d.chmod(448)
         pkg = d / 'package'
         pkg.mkdir(mode=448)
-        for f in ('guide_pipeline.py', 'happywan.py', 'interview.r2.json'):
+        for f in ('guide_pipeline.py', 'happywan.py'):
             shutil.copyfile(out / f, pkg / f)
         (pkg / 'stage_pre_release.py').write_bytes((out / 'stage_pre_release.py').read_bytes())
+        if (out / 'interview.r2.json').is_file():
+            shutil.copyfile(out / 'interview.r2.json', pkg / 'interview.r2.json')
+        else:
+            # A self-contained synthetic script fixture for this throwaway check
+            # only. It never replaces or stands in for the approved private
+            # interview.r2.json when the real staging check is run.
+            ids = ('offer', 'audience', 'goal', 'line', 'draft', 'reply', 'voice',
+                   'objection', 'destination', 'style', 'review', 'qualify', 'sale')
+            clips = [{'id': ident, 'title': ident.title(), 'seconds': 1,
+                      'script': 'Synthetic staging check text for the ' + ident + ' guide only.'}
+                     for ident in ids]
+            write(pkg / 'interview.r2.json', {'contract': 'ad-to-text.v1',
+                                              'steps': clips[:11], 'alternateDestination': clips[11:]})
         sys.path.insert(0, str(pkg))
         import guide_pipeline as gp
+        clips = gp.scripts()
         media = d / 'media'
         prod = media / 'pass-1'
         masters = media / 'guides-480p'
@@ -36,7 +50,6 @@ if __name__ == "__main__":
         (prod / 'production.lock').touch()
         ledger = sqlite3.connect(prod / 'guide-tasks.sqlite')
         ledger.execute('CREATE TABLE guide_tasks(job_key,library,authorization,credits,task_id,status)')
-        clips = gp.scripts()
         reviews = {}
         timeline = {}
         files = {}
@@ -47,14 +60,15 @@ if __name__ == "__main__":
             key = 'job-' + ident
             task = 'task-' + ident
             duration = 1
+            cues = [{'startMs': 0, 'endMs': 1000, 'text': clip['script']}]
             binary = ('synthetic bytes ' + ident).encode()
             photo = ('synthetic image ' + ident).encode()
             hashes = {'mp4': sha(binary), 'jpg': sha(photo)}
             (masters / (ident + '.mp4')).write_bytes(binary)
             (masters / (ident + '.jpg')).write_bytes(photo)
-            (draft / (ident + '.vtt')).write_text('WEBVTT\n\n')
+            (draft / (ident + '.vtt')).write_text(gp.captions(clip, cues, 1000))
             write(masters / (ident + '.json'), {'clip': ident, 'scriptSha256': script_hash, 'seconds': duration, 'mediaSha256': hashes, 'presenterSeconds': 1})
-            reviews[ident] = {'state': 'pending', 'model': gp.MODEL, 'scriptSha256': script_hash, 'durationMs': 1000, 'mediaSha256': hashes, 'checks': dict.fromkeys(('identity', 'spokenMeaning', 'timing', 'framing', 'captions', 'rights'), False)}
+            reviews[ident] = {'state': 'pending', 'model': gp.MODEL, 'scriptSha256': script_hash, 'durationMs': 1000, 'mediaSha256': hashes, 'cues': cues, 'checks': dict.fromkeys(('identity', 'spokenMeaning', 'timing', 'framing', 'captions', 'rights'), False)}
             timeline[ident] = {'scriptSha256': script_hash, 'duration': 1}
             files[ident + '.mp4'] = {'sha256': hashes['mp4'], 'bytes': len(binary), 'url': 'https://synthetic.invalid/opaque.txt'}
             approval = {'presenterRevision': 'test-presenter', 'clipId': ident, 'scriptSha256': script_hash, 'model': gp.MODEL, 'authorizationRef': 'test-auth', 'plannedSeconds': 1, 'maxCredits': 1, 'sourceApprovalRef': 'synthetic', 'voiceAuthorizationRef': 'synthetic'}

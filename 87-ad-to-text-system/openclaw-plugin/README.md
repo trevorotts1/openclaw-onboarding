@@ -116,3 +116,33 @@ Use a canonical, empty 0700 directory owned by the service on the same protected
 ## Separate DNS read permissions
 
 When the Access credential is limited to applications, provision CLOUDFLARE_ZHW_DNS_API_TOKEN separately in the installation operator environment for the dedicated zone. Supply the DNS credential to the operator only. The inventory reader uses it exclusively for zone record reads and keeps CLOUDFLARE_ZHW_APPS_API_TOKEN for Access. Check that each credential belongs to the approved zone or account before commissioning. A denied request stops the operation.
+
+## Host hook compatibility and manifest (Skill 87-03 launch)
+
+Current OpenClaw hosts invoke `inbound_claim` only for the plugin that owns the
+message's core-managed conversation binding. This plugin is not a channel owner, so
+the same router is also registered on the global `before_dispatch` claim hook and
+returns `{handled:true,text}` before model dispatch. That hook exposes no
+`senderIsOwner` bit and no message metadata (so no forwarded signal). Its predicate
+requires host-supplied Telegram channel, numeric senderId (ctx and event copies when
+present), accountId (ctx and event copies when present), a direct conversationId,
+`isGroup === false`, no thread/parent field and no reply quote. It also rejects
+optional `senderIsOwner === false` / `commandAuthorized === false` flags when a newer
+host supplies them. Because the payload has no forwarded signal, forwarded messages
+cannot be separately refused on this path; the strict owner and direct-conversation
+binding is the guard. The `inbound_claim` handler keeps the richer checks
+(`senderIsOwner`, transcript, thread fields and forwarded metadata) and is used where
+the host admits a binding-owned claim.
+
+`portal.start` refuses an already-redeemed ticket with HTTP 410 "This link was already
+used." before issuing a grant/session (same one-time rule as `exchange`).
+
+`openclaw.plugin.json` and `package.json` are required for a native plugin: the
+manifest pins id `ad-to-text-owner` and a strict configSchema for exactly the
+gateway entry config (accountId, privateFrom, ownerChatId, senderId, origin,
+dispatchFile, dispatchSha256) plus optional `privateSessions`; the package declares
+`openclaw.extensions: ["./index.js"]`. Install only the disabled staged entry.
+
+The read-only operator checks are `gateway_readback.py` (source hashes, dispatch
+bytes/mode, staged entry and optional live gateway config) and `launch_readback.py`
+(sanitized ats_launch state). They are kept beside this change, not in the plugin.
