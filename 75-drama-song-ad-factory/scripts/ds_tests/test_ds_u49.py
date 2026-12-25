@@ -663,7 +663,7 @@ def test_u49_a1_r_vid_8_the_test_ends_in_the_last_gap_at_or_before_the_time_aske
     folder = tmp / "cuts"
     run = a.planner.plan(folder, dict(ORDER, length_s=60, quick_test=SWITCH), studio.clock.time)
     write_sound(folder, 60, sung(60, 12.7, 28.6, 45))
-    doc = a.quick.test_plan(run, 30, 45)
+    doc = a.quick.plan_of_the_test(run, 30, 45)
     assert doc["length_s"] == 28.6 and len(doc["pieces"]) == 1
     assert (doc["pieces"][0]["start"], doc["pieces"][0]["end"], doc["pieces"][0]["ask_s"],
             doc["pieces"][0]["tight"]) == (0.0, 28.6, 29, False)
@@ -672,7 +672,7 @@ def test_u49_a1_r_vid_8_the_test_ends_in_the_last_gap_at_or_before_the_time_aske
     run = a.planner.plan(other, dict(ORDER, length_s=60, quick_test=SWITCH), studio.clock.time)
     timed = sung(60, 12.7, 45)
     write_sound(other, 60, timed)
-    tight = a.quick.test_plan(run, 30, 45)
+    tight = a.quick.plan_of_the_test(run, 30, 45)
     assert tight["pieces"][-1]["tight"] is True and 18 < tight["length_s"] <= 30
     assert not any(w["start"] < tight["length_s"] < w["end"] for w in timed["words"])
 

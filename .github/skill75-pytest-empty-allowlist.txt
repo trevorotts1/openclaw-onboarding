@@ -38,3 +38,4 @@
 #     file named test_*.py that contributes nothing while the gate is green),
 #     so it must not grow back.
 # ---------------------------------------------------------------------------
+75-drama-song-ad-factory/scripts/core/engine/quick_test.py

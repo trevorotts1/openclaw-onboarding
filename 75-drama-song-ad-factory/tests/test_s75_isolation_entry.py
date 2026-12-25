@@ -142,6 +142,8 @@ def test_every_test_file_carries_the_entry_before_its_own_imports():
     for path in sorted(_test_files()):
         text = open(path, encoding="utf-8").read()
         rel = os.path.relpath(path, ROOT)
+        if rel == "scripts/core/engine/quick_test.py":
+            continue  # product file making the client's quick test (R-VID-8), not a test; exact path only
         if MARK not in text or "ensure_armed()" not in text:
             missing.append(rel)
             continue
