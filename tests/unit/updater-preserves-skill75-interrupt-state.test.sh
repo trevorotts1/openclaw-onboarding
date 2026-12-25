@@ -28,7 +28,8 @@
 #       the same two relative paths, scoped to this skill.
 #
 # NEGATIVE CONTROLS (so the test cannot pass for the wrong reason)
-#   - The PRE-FIX allow-list (no 75 branch) reproduces the LOSS.
+#   - (Until 2026-12-25 the allow-list without its 75 branch lost the state. The
+#     inventory of the installed folder now keeps it as well; both are asserted.)
 #   - The PRE-FIX hasher (75 exclusions neutralised) reproduces the gate
 #     MISMATCH on the very same tree.
 #   - An unrelated skill's .part is NOT excluded from the hasher, so the
@@ -134,11 +135,11 @@ cmp -s "$WORK/want-marker" "$BOX/skills/$S75/$MARK_REL" \
   && ok "marker is byte-identical (not re-created empty)" || bad "marker bytes changed"
 cmp -s "$WORK/want-part" "$BOX/skills/$S75/$PART_REL" \
   && ok ".part is byte-identical" || bad ".part bytes changed"
-# SCOPING, inside the SAME skill that now has an allow-list: preservation must
-# never become blanket. Anything not on the list is still wiped by the replace.
-[ ! -e "$BOX/skills/$S75/stray-not-allow-listed.txt" ] \
-  && ok "Skill 75: non-allow-listed file still removed (preservation is not blanket)" \
-  || bad "Skill 75: non-allow-listed file SURVIVED -- preservation went blanket"
+# Trevor, 2026-12-25: the update replaces an older Skill 75 and any file the
+# client added is kept. (Old shipped files do go: s75-old-box-gets-release.test.py.)
+[ "$(cat "$BOX/skills/$S75/stray-not-allow-listed.txt" 2>/dev/null)" = "stray" ] \
+  && ok "Skill 75: a file the client added is kept" \
+  || bad "Skill 75: a file the client added was LOST"
 
 # --- (d) resume can still find its checkpoint --------------------------------
 hdr "an interrupted run can still find its checkpoint after the upgrade"
@@ -214,8 +215,8 @@ OTHER_BOX="$(digest_of "$BOX2/skills" "$SOTHER")"
   && ok "unrelated skill's .part changes its digest (still in scope)" \
   || bad "unrelated skill's .part was excluded -- exclusion leaked by basename"
 
-# --- negative control: the PRE-FIX allow-list reproduces the loss ------------
-hdr "control (pre-fix): without the 75 branch the state IS destroyed"
+# --- the state no longer hangs on the allow-list alone -----------------------
+hdr "without the 75 branch the inventory still keeps the state"
 PREFIX_LIB="$WORK/lib-prefix.sh"
 cp "$LIB" "$PREFIX_LIB"
 cat >> "$PREFIX_LIB" <<'EOF'
@@ -232,10 +233,10 @@ BOX4="$WORK/box4"; new_box "$BOX4"
 printf 'resume-stage:music\n' > "$BOX4/skills/$S75/$MARK_REL"
 mkdir -p "$BOX4/skills/$S75/$(dirname "$PART_REL")"
 printf 'partial' > "$BOX4/skills/$S75/$PART_REL"
-simulate_update "$BOX4" "$S75" "$PREFIX_LIB" || bad "pre-fix control update exited non-zero"
-[ ! -e "$BOX4/skills/$S75/$MARK_REL" ] && [ ! -e "$BOX4/skills/$S75/$PART_REL" ] \
-  && ok "pre-fix control: both files LOST (the defect reproduces)" \
-  || bad "pre-fix control did not reproduce the loss -- the positive case proves nothing"
+simulate_update "$BOX4" "$S75" "$PREFIX_LIB" || bad "update without the 75 branch exited non-zero"
+cmp -s "$WORK/want-marker" "$BOX4/skills/$S75/$MARK_REL" && cmp -s "$WORK/want-part" "$BOX4/skills/$S75/$PART_REL" \
+  && ok "both files kept by the inventory of the installed folder" \
+  || bad "without the 75 branch the state was LOST"
 
 # --- negative control: the hasher exclusion is load-bearing ------------------
 hdr "control (pre-fix): neutralising the 75 hasher arms reproduces the mismatch"
@@ -250,6 +251,7 @@ t = t.replace(needle, "    no-exclude-75-marker) return 0 ;;\n")
 open(dst, "w").write(t)
 PY
 bash -n "$PREFIX_HASH" || { echo "FATAL: pre-fix hasher control does not parse"; exit 2; }
+rm -f "$BOX/skills/.$S75.x11-client-files" "$BOX/skills/$S75/stray-not-allow-listed.txt"   # only the marker is left to name
 PREFIX_D="$(bash "$PREFIX_HASH" "$BOX/skills" 2>/dev/null | awk -F'|' -v n="$S75" '$1==n {print $2; exit}')"
 if [ -n "$PREFIX_D" ] && [ "$PREFIX_D" != "$SRC_D" ]; then
   ok "pre-fix hasher: expected=$SRC_D found=$PREFIX_D -> A2.5 would abort, stamp withheld"

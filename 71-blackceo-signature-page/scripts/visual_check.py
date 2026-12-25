@@ -25,7 +25,8 @@ verify      reads the reviewer's receipts (Review Receipt v2, written by write_r
             visual-check-1, -2 and, when asked for, -3, with packet.json as the artifact),
             applies the pass rule and writes private/visual-check/<stage>/result.json. The average
             always covers every line of the page: a line this packet does not ask for keeps its
-            score from the last round before it (round-N.json, written by visual_repair.py).
+            score from the last round before it (round-N.json, written by visual_repair.py). Where
+            nothing but reasons is refused, result.json names them under notes_to_write_again.
 
 This script calls no model and never invents a score.
 Exit codes: 0 passed or not applicable, 1 did not pass, 2 usage error.
@@ -33,6 +34,7 @@ Exit codes: 0 passed or not applicable, 1 did not pass, 2 usage error.
 import argparse
 import hashlib
 import json
+import math
 import re
 import secrets
 import shutil
@@ -339,14 +341,27 @@ def cmd_sight_test(args, run_dir, stage):
 
 # ---------------------------------------------------------------- verify
 
+def place_words(text):
+    """A text as places are compared: "Top-of-page" and "the top of the page" are one place."""
+    return " ".join(word for word in re.split(r"[\s_\-\u2010-\u2015]+", text.casefold()) if word not in ("the", "a", "an"))
+
+
 def reason_problem(note, places):
     note = " ".join(note.split()) if isinstance(note, str) else ""
     if len(note) < write_review.MIN_NOTE_CHARS:
         return f"its reason is {len(note)} characters; {write_review.MIN_NOTE_CHARS} are needed"
-    where = r"(?:sections?|parts?) \d+[a-z]?|" + "|".join(re.escape(p) for p in places)
-    if not re.search(rf"(?i)(?<!\w)(?:{where})(?!\w)", note):
+    where = r"(?:sections?|parts?) \d+[a-z]?|" + "|".join(re.escape(place_words(p)) for p in places)
+    if not re.search(rf"(?<!\w)(?:{where})(?!\w)", place_words(note)):
         return "its reason names no place on the page ('section 4', 'part 2' or one of standard.places)"
     return None
+
+
+def refused_notes(receipt, packet):
+    """{line: why its reason is refused}."""
+    criteria = receipt.get("criteria")
+    criteria = criteria if isinstance(criteria, dict) else {}
+    return {line: problem for line in packet["lines_to_score"] if isinstance(criteria.get(line), dict)
+            and (problem := reason_problem(criteria[line].get("note"), packet["standard"]["places"]))}
 
 
 def receipt_problems(receipt, packet, builders):
@@ -363,9 +378,10 @@ def receipt_problems(receipt, packet, builders):
         bad.append("it is not marked an independent review")
     if (receipt.get("verdict") not in ("pass", "fail")
             or not isinstance(receipt.get("reviewed_at"), str)
-            or not isinstance(receipt.get("automatic_failures"), list)
             or not isinstance(receipt.get("specific_defects"), list)):
         bad.append("it is not a complete Review Receipt v2")
+    if not isinstance(receipt.get("automatic_failures"), list):
+        bad.append("the model left out its list of automatic failures")
     criteria = receipt.get("criteria")
     criteria = criteria if isinstance(criteria, dict) else {}
     wanted = packet["lines_to_score"]
@@ -381,10 +397,7 @@ def receipt_problems(receipt, packet, builders):
         # "0 <= score <= 10" is false for NaN, which json.loads accepts.
         if isinstance(score, bool) or not isinstance(score, (int, float)) or not 0 <= score <= 10:
             bad.append(f"{line}: {score!r} is not a score from 0 to 10")
-        problem = reason_problem(entry.get("note"), packet["standard"]["places"])
-        if problem:
-            bad.append(f"{line}: {problem}")
-    return bad
+    return bad + [f"{line}: {problem}" for line, problem in refused_notes(receipt, packet).items()]
 
 
 def earlier_scores(folder, packet, packet_sha):
@@ -407,7 +420,15 @@ def earlier_scores(folder, packet, packet_sha):
 
 
 def average(sheet):
-    return round(statistics.fmean(sheet.values()), 4)
+    """The look's mean, unrounded: the pass rule compares this number itself."""
+    return statistics.fmean(sheet.values())
+
+
+def shown_average(value, mark):
+    """The average as the report shows it: four places, and a failing mean is never rounded up to the mark."""
+    if value < mark and round(value, 4) >= mark:
+        return math.floor(value * 10000) / 10000
+    return round(value, 4)
 
 
 def changed_files(run_dir, packet):
@@ -430,9 +451,13 @@ def look(run_dir, stage, folder):
     result = {"schema": "skill71-look-result/v1", "stage": stage, "checked_at": now(),
               "packet": packet_rel, "packet_sha256": packet_sha, "pictures": packet["pictures"],
               "averages": {}, "scores": {}, "counted": [], "failing_lines": [], "automatic_fails": []}
+    paper = {}  # the refused reasons of each look
 
     def done(status, reasons):
-        return {**result, "status": status, "reasons": reasons}
+        # Only a reader's paper is at fault, never its marks: visual_repair.py asks that reader once more.
+        notes = {name: lines for name, lines in paper.items() if lines}
+        again = {"notes_to_write_again": notes} if status == "refused" and sum(map(len, notes.values())) == len(reasons) else {}
+        return {**result, "status": status, "reasons": reasons, **again}
 
     sight = sight_record(folder, packet_sha)
     if sight["failed"] or not sight["passed"]:
@@ -461,7 +486,9 @@ def look(run_dir, stage, folder):
                 or receipt.get("artifact_sha256") != packet_sha):
             return None, [f"{name} was not written for this packet; look again"]
         bad = receipt_problems(receipt, packet, builders)
-        if not bad:
+        if bad:
+            paper[name] = refused_notes(receipt, packet)
+        else:
             seen_at = sight["passed"].get(receipt["reviewer_session"].strip())
             if not seen_at:
                 bad.append(f"{NO_SIGHT}: its session passed no sight test")
@@ -488,14 +515,15 @@ def look(run_dir, stage, folder):
         refused += bad
     if refused:
         return done("refused", refused)
-    averages, scores = result["averages"], result["scores"]
+    means, averages, scores = {}, result["averages"], result["scores"]
     scores.update({n: sheet(n) for n in looks})
-    averages.update({n: average(s) for n, s in scores.items()})
+    means.update({n: average(s) for n, s in scores.items()})
+    averages.update({n: shown_average(v, rule["average"]) for n, v in means.items()})
     counted = [1, 2]
     # The twice-then-middle guard of shared-utils/page_qc.py. Not imported: the 999 repository
     # carries this skill without that file. test_visual_check.py holds the two to one rule.
     # Only the lines scored in this round: over the whole page, kept scores would hide any disagreement.
-    apart = {n: average(given(n)) for n in looks}
+    apart = {n: round(average(given(n)), 4) for n in looks}
     # round(): 9.3 - 7.8 is 1.5000000000000009, and that is a spread of 1.5.
     if round(abs(apart[1] - apart[2]), 4) > rule["spread"]:
         looks[3], bad = read(3)
@@ -506,8 +534,9 @@ def look(run_dir, stage, folder):
         if bad:
             return done("refused", bad)
         scores[3] = sheet(3)
-        averages[3] = average(scores[3])
-        apart[3] = average(given(3))
+        means[3] = average(scores[3])
+        averages[3] = shown_average(means[3], rule["average"])
+        apart[3] = round(average(given(3)), 4)
         counted = [sorted(apart, key=apart.get)[1]]
     result["counted"] = counted
 
@@ -525,7 +554,7 @@ def look(run_dir, stage, folder):
                                                 "reason": entry["note"]})
                 reasons.append(f"look {number}: {line} is {entry['score']:g}, needs {rule['each']:g}: "
                                f"{entry['note']}")
-        if averages[number] < rule["average"]:
+        if means[number] < rule["average"]:
             reasons.append(f"look {number}: the average is {averages[number]:g}, needs {rule['average']:g}")
         if looks[number]["verdict"] == "fail":
             reasons.append(f"look {number}: the reviewer's verdict is fail: "

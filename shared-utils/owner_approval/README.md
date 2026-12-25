@@ -21,6 +21,26 @@ Installed path: `~/.openclaw/skills/shared-utils/owner_approval/owner_approval.p
 | `pin_rotation` | a key or pin rotation | what changes |
 | `email_deploy` | an email sequence deploy (Skill 50) | the emails and where they go |
 | `qc_session` | a QC session sign-off | what was checked |
+| `copy` | the words of one page (Skill 6, "write it for me") | the whole `copy.md`, unchanged: one `--preview-file`, and `--plan-sha256` is the sha256 of that file |
+
+`copy` is a yes to exactly those words for that account and permits nothing else: no build, no publish, no write. Any
+change to the file needs a new request. A long copy is cut in the chat message, which then says so and points to the
+Command Center link, where every word stands. An older Command Center answers `invalid_kind`; the helper says so in
+plain words and exits 6.
+
+## What a yes is good for
+
+The check of every skill compares the owner's yes with the job in hand: the account (`--location-id`, else
+`GHL_LOCATION_ID`), the kind, the hash of what the owner saw, and that it has not run out or been taken back. So ask
+with the account the job runs in; without one no yes can count. Where a skill names an `--action` and an `--object-key`
+they must be exactly those:
+
+| For | `--kind` | `--action` | `--object-key` | More |
+|---|---|---|---|---|
+| a follow-up build (Skill 44 PLAN MODE) | `plan_build` | free | free | `--re-entry ONCE` or `--re-entry ALLOW-MULTIPLE`: the client's own answer. The publish answer that goes with it is always DRAFT. Without it the build refuses the yes |
+| the follow-up's quality check (Skill 44 Step 9) | `qc_session` | `qc_model:<model>` | `qc_session:<session id>` | |
+| a new product (`caf payments create-product`) | `automation_write` | `products.create` | `<location id>:product::<name>` | |
+| a new price (`caf payments create-price`) | `automation_write` | `products.prices.create` | `<location id>:price:<product id>:<name>` | |
 
 ## The steps
 
@@ -72,7 +92,9 @@ Installed path: `~/.openclaw/skills/shared-utils/owner_approval/owner_approval.p
 5. **Reminders re-send everything.** `owner_approval.py deliver --request-id RID --channel telegram --reminder` (or
    `message --reminder`) prints the same summary, preview, three ways to answer and code.
 6. **Never re-ask what is already approved.** `deliver` refuses an approved request and `chat-decision` returns the
-   existing approval without a second call.
+   existing approval without a second decision. `request` for the same words or plan returns the saved request while
+   it still waits for an answer or its yes still counts. Once the yes has run out (7 days) or was taken back, the same
+   `request` command makes a NEW request with a new code; send that one to the owner.
 
 Kinds: `caf` write commands (including `caf social create-post`) are checked as `automation_write`;
 use `--kind publish` only for the Skill 44 draft-off (go live) approval.
@@ -93,7 +115,7 @@ use `--kind publish` only for the Skill 44 draft-off (go live) approval.
 
 ## Contract (Command Center `/api/approval-requests`, snake_case)
 
-`POST /api/approval-requests` (Bearer `MC_API_TOKEN`): `{kind: plan_build|paid_asset_budget|publish|automation_write|design_board|pin_rotation|stub_render|email_deploy|qc_session,
+`POST /api/approval-requests` (Bearer `MC_API_TOKEN`): `{kind: plan_build|paid_asset_budget|publish|automation_write|design_board|pin_rotation|stub_render|email_deploy|qc_session|traffic_routing|paid_launch|report_delivery|copy,
 location_id, action, object_key, plan_sha256, title, summary, preview?: {text, links:[{label,url}], images:[https urls]},
 requested_by?, expires_at? (how long the owner has to answer, default 7d), valid_until? (end of the window being approved)}`
 returns `{request_id, status:"pending", path:"/approvals/<id>", approval_url (absolute, or null: path is used)}`.

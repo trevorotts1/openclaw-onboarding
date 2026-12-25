@@ -8,9 +8,7 @@ Prove for BUILD-PLAN.md section W1-card-questions-U1:
 * replaying the same replies twice gives the same question list;
 * a remembered "no" hides AGNES, a remembered "yes" still asks;
 * Agnes Yes turns VIDEO MODEL into the backup wording (same options, same prices);
-* ``--run-dir`` writes control/method.json and the receipt's agnes block;
-* studio-json carries ``shows_when``, a plain heading and an example on every
-  typed screen (S75-074).
+* ``--run-dir`` writes control/method.json and the receipt's agnes block.
 
 Nothing here calls a provider: the card builds text and reads one local guide.
 
@@ -153,7 +151,7 @@ def test_purpose_is_first_and_carries_its_own_wording():
     assert msg.splitlines()[0] == "Question 1 of %d - PURPOSE" % len(IC.askable(qs))
     assert "What is this video for?" in msg
     assert "(RECOMMENDED)" in msg
-    assert ("I recommend option 1 (Grow my business) because one production gives "
+    assert ("I recommend Grow my business because one production gives "
             "you the full package: your YouTube episode, two trailers for it, and "
             "two ready-to-run ad clips for Facebook, YouTube and TikTok.") in msg
     assert msg.endswith('Reply with a number, or say "recommended".')
@@ -376,39 +374,6 @@ def test_the_client_agnes_answer_is_remembered(monkeypatch):
     _, replies = _plan(purpose=4, where=1, client_dir="/client")
     IC.conversation(replies + ["yes"], client_dir="/client", purpose_flow=True)
     assert calls == [("/client", "yes")]
-
-
-# ----------------------------------------------------------- studio export ----
-def test_studio_json_carries_shows_when_and_an_example_on_every_screen(capsys):
-    assert IC.main(["--format", "studio-json"]) == 0
-    payload = json.loads(capsys.readouterr().out)
-    screens = payload["questions"]
-    by_id = {s["id"]: s for s in screens}
-    for qid in ("purpose", "episode_length", "shape", "permission", "where", "agnes"):
-        assert qid in by_id, qid
-    for s in screens:                       # every screen, card and conditional
-        assert s["shows_when"], s["id"]
-        # S75-074 step 3: only a typed screen shows an example; a choice screen
-        # shows its option text instead.
-        if s["typed"]:
-            assert s["example"], s["id"]
-        assert s["question"], s["id"]
-    assert by_id["purpose"]["shows_when"] == {"purpose": [1, 2, 3, 4]}
-    assert by_id["episode_length"]["shows_when"] == {"purpose": [1]}
-    assert by_id["shape"]["shows_when"] == {"purpose": [1, 2, 3]}
-    assert by_id["permission"]["shows_when"] == {"purpose": [2]}
-    assert by_id["where"]["shows_when"] == {"purpose": [4]}
-    assert by_id["length"]["shows_when"] == {"purpose": [2, 3, 4]}
-    assert by_id["agnes"]["shows_when"]["agnes_remembered"] == ["unknown", "yes"]
-    assert by_id["agnes"]["shows_when"]["length_s_max"] == 300
-
-
-def test_a_screen_without_an_example_is_still_refused(tmp_path):
-    guide = tmp_path / "GUIDE.md"
-    guide.write_text("## STEP 1: One\n\nSome prose, no example.\n", encoding="utf-8")
-    with pytest.raises(IC.StudioExportError) as exc:
-        IC.studio_json(guide=str(guide), conditional=True)
-    assert "STUDIO_JSON_FIELD_MISSING" in str(exc.value)
 
 
 if __name__ == "__main__":

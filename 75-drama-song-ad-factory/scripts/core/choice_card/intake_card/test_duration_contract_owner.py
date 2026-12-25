@@ -43,12 +43,13 @@ QUESTION_SHA256 = {
     "photos": "fca6e105bd1fd50fad8b3e69e5fbfb587d1903d6c197aa99cda43ca7293cc590",
     "models": "919c74f6bc6b3d43f5fedf2caa75fec466d3149b5f541fcb631f332f25bf491e",
     # Re-pinned for U-GEN437: MUSIC STYLE's full-list option now carries the
-    # ``opens_screen`` marker (it opens the music_full screen), so the Studio
-    # export can drop an option it cannot serve instead of offering a dead end.
+    # ``opens_screen`` marker (it opens the music_full screen).
     "music": "774ace65739dcd05d0262f09552c8b5ad9522ee59ecdcc780adb54a923baeabc",
     # Re-pinned for S75-074, which replaces "I start as soon as the card is
     # approved." with plain client words on the CHECKPOINTS screen.
-    "checkpoints": "ddd7d0c083f4276a3e6896eab1e13a64c7e6108b844e61e00bd59f209612c812",
+    # Re-pinned for U02b (R-POP-5): the recommendation now says the first
+    # choice instead of a numbered option name.
+    "checkpoints": "7d19b3b1a530ff3e00ec6d390aaaba48a0f0e3bc442098313612bc82a7e93882",
     # Re-pinned for N-36/N-37: Lifelike 3D is described as clearly animated
     # (never "realistic" / "look real"), and the sixth look, Stylized 3D
     # animation (stylized-3d), joins the screen.
@@ -80,7 +81,8 @@ def allowed_durations():
 
 class DurationOwnerContract(unittest.TestCase):
     def test_non_duration_questions_are_byte_exact_to_accepted_baseline(self):
-        questions = IC.QUESTIONS + IC._conditional_questions()
+        questions = IC.QUESTIONS + [IC._purpose_q(), IC._permission_q(), IC._where_q(),
+                                    IC._agnes_q("unknown")]
         for q in questions:
             if q["id"] in ("length", "episode_length", "model"):
                 continue
@@ -95,13 +97,10 @@ class DurationOwnerContract(unittest.TestCase):
         expected = lines()
         full = IC.render_card([q])
         step = IC.render_step(1, [q])
-        screen = IC.studio_questions([q])[0]
-        self.assertEqual(screen["supplementary_explanation"], expected)
         for paragraph in expected:
             self.assertIn(paragraph, full)
             self.assertIn(paragraph, step)
         self.assertEqual(q["options"], expected_options)
-        self.assertEqual([o["text"] for o in screen["options"]], [o[0] for o in expected_options])
 
     def test_ordinary_menu_stops_at_the_song_limit(self):
         # S75-105: the song stage refuses anything over its own limit, so the

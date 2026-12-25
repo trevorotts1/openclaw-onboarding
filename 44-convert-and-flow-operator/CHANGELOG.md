@@ -1,3 +1,13 @@
+## [v2.1.59] - 2026-12-25 - the owner's yes to a follow-up, a product or a quality check is recognized
+
+- The checks asked for bare words and for `COMPANY_SLUG`; Command Center records the request itself (account, action, object) and its own company id. So `caf workflows build`, `caf payments create-product` / `create-price`, `qc-built-workflow.sh` and the draft receiver refused every honest yes. They now compare the account, the action and the object with the record, through the shared check in `shared-utils/signature_launch_contract/approval_record.py`.
+- `owner_approval.py request --kind plan_build --re-entry ONCE|ALLOW-MULTIPLE` sends the two PLAN MODE answers. Nothing sent them before, so the owner's yes never carried them.
+- Stricter than before: the two answers count only when Command Center wrote them itself, never as words inside a text; a yes for another account, product or price is refused; a box that does not know its account accepts nothing.
+
+## [v2.1.58] - 2026-12-25 - the Ad to Text funnel links to its SMS reply workflow
+
+- `automation-templates/_links/funnel-to-automation.json` gains the `ad-to-text` funnel link: primary follow-up `launch-ai/customer-replied-conversation-ai` (the Customer Replied -> Conversation AI SMS workflow family), no secondary. Counts 38->39 and the deprecated v1 map parity entry follow. Existing links are unchanged.
+
 ## [v2.1.57] - 2026-12-24 - Priority Code workflow verification
 
 - Require independent saved workflow evidence for managed SMS triggers.

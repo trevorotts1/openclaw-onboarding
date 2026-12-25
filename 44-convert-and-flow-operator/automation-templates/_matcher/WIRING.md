@@ -69,7 +69,7 @@ never mandatory; user-overridden automations are already dropped (`build_now: fa
 
 ## Honest status — wired vs ship-agent step
 - **BUILT + TESTED (this agent):** `flex.py` (8/8), `automation_matcher.py` + `cli.py` (9/9
-  match cases + 38/38 funnel-expansion), the link map (38/38, all ids validated on disk), the
+  match cases + 39/39 funnel-expansion), the link map (39/39, all ids validated on disk), the
   Skill-6 `funnel_matcher.py` flexibility retrofit (13/13 match quality preserved + flex
   invariants), and both patches (apply cleanly, dry-run verified).
 - **SHIP-AGENT STEP (patches/anchors provided, not committed here):**

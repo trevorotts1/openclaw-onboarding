@@ -186,6 +186,7 @@ the per-second models, 8-second clips for Veo, 10-second clips for Gemini.
 | Wan 3.0 (wan/3-0-video) | 720p $0.08/s | 1080p $0.16/s | 30 s (2-30) | Yes, both |
 | Kling 3.0 (kling-3.0/video; std=720p, pro=1080p) | 720p $0.07/s | 1080p $0.09/s | 15 s (3-15) | Yes, both |
 | Seedance 2.0 Mini (bytedance/seedance-2-mini) | 720p $0.041/s | 1080p not offered (480p/720p only) | 15 s (4-15) | Yes, both |
+| HappyWan (happywan/video) | 480P $0.05/s, 720P $0.10/s | 1080P $0.20/s | 45 s (2-45) | Yes, both |
 
 ### Measured prices (N-55; a cost estimate refuses only a model with no price)
 
@@ -361,6 +362,9 @@ total before approval. Books and authors are never mixed.
   kie.ai/happyhorse-1-1, kie.ai/minimax-h3, kie.ai/kling-o3,
   kie.ai/gemini-omni-flash-1-1, kie.ai/seedance-2-5, kie.ai/wan-3-0,
   kie.ai/kling-3-0, kie.ai/seedance-2-mini.
+- HappyWan: https://kie.ai/happywan and
+  https://docs.kie.ai/market/happywan/video.md, read 2026-12-23. It has a rate
+  above and no row in the length tables. HappyWan Prime is not on this menu.
 - Duration and aspect limits from docs.kie.ai: seedance-2-5 (4-30 s),
   seedance-2 (4-15 s), seedance-2-mini (4-15 s), wan-3-0-video (2-30 s),
   kling/v3-omni-text-to-video (3-15 s), kling-3-0 (up to 15 s, std=720p,

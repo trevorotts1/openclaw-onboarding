@@ -2,7 +2,7 @@
   "group": "lead",
   "category": "Lead Funnels",
   "skill": "Skill 6",
-  "count": 9,
+  "count": 10,
   "templates": [
     {
       "id": "squeeze-page",
@@ -115,6 +115,26 @@
       "primaryPersona": "The Story Brander",
       "script": "StoryBrand SB7 BrandScript mapped to the StoryBrand homepage wireframe; supported by Brunson's Funnel Hub concept.",
       "libraryEntry": 19
+    },
+    {
+      "id": "ad-to-text",
+      "name": "Ad to Text Funnel",
+      "aliases": [
+        "Ad to Text System",
+        "Text Me Now",
+        "Text Me Now Page",
+        "Text Me Now Campaign",
+        "Ad to SMS Funnel",
+        "Priority Code Funnel",
+        "Priority Code Campaign",
+        "Skill 87",
+        "Skill eighty seven",
+        "Ad That Lets People Text Me"
+      ],
+      "lengthClass": "short-form",
+      "primaryPersona": "The Copy Closer",
+      "script": "One short mobile page: one promise, one Text Me Now button and an editable SMS draft the visitor sends. The campaign Priority Code starts the native SMS workflow conversation.",
+      "libraryEntry": 39
     }
   ]
 }

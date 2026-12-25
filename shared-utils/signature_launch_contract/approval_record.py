@@ -12,7 +12,7 @@ is refused unless the caller says ``test_only=True``.
 
     verify(approval_id, kind, plan_hash, scope, *, client_identity=None,
            cap=None, test_only=False, record=None, env=None, now=None,
-           identity_kind=None) -> dict
+           identity_kind=None, request=None) -> dict
 
 Returns a dict with ``ok: True`` only when kind, plan hash, identity, scope
 (and cap, when a spend is requested) match, the record is unexpired and not
@@ -72,6 +72,22 @@ so a later reader cannot "helpfully" widen it. In particular a stored
 ``fleet_rollout`` or any other live effect -- see
 ``LEGACY_PUBLISH_DOES_NOT_AUTHORIZE`` and ``record_authorizes_effect``.
 
+THE YES TO A REQUEST (`request=`)
+---------------------------------
+The owner answers a request that names an account, an action and an object
+(`owner_approval.py request`). Command Center stores those three as JSON text in
+``scope``, so a caller that asks for a bare word ("stub_render", a run name) never
+finds it. ``request={"location_id": ..., "action": ..., "object_key": ...}`` compares
+the fields themselves: ``location_id`` is required, every field given must be equal,
+and an unknown (empty) one is a refusal. ``scope`` may then be None; words asked for
+beside it count only when Command Center itself wrote them as a list (the two PLAN MODE
+answers), never when they stand in text. The company is the one this box serves
+(``box_tenant``), because COMPANY_SLUG need not be Command Center's tenant id.
+A caller whose run names no account asks for ``box_account()``.
+Where one Command Center serves several companies (no single tenant for the box), the
+record's tenant must be one the box's registration lists, and the request's account still
+binds the yes.
+
 Environment (same names cc_board.py uses): MISSION_CONTROL_URL (base URL),
 MC_API_TOKEN (bearer), CC_BOARD_TIMEOUT (seconds, default 8). When
 ``client_identity`` is omitted, COMPANY_SLUG is used as the TENANT identity
@@ -113,6 +129,8 @@ KINDS = (
     "stub_render",
     # Rulings WP-07-1 / WP-05b-1: Command Center mints these two; each implies nothing and is in no LIVE_EFFECTS.
     "qc_session", "email_deploy",
+    # The owner's yes to the exact words of one page (Skill 6). It implies nothing and is in no LIVE_EFFECTS.
+    "copy",
 )
 
 #: The kinds Command Center's ``launch-approvals.ts`` mints today.
@@ -218,6 +236,38 @@ def _cc_host_header(url):
         return {}
 
 
+def _sibling(name: str):
+    """shared-utils/<name>.py, loaded by path."""
+    import importlib.util
+    import sys
+    spec = importlib.util.spec_from_file_location("approval_record_" + name,
+                                                  Path(__file__).resolve().parents[1] / (name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod  # a dataclass looks its own module up while it loads
+    spec.loader.exec_module(mod)
+    return mod
+
+def box_tenant() -> "str | None":
+    """The one company this box's Command Center serves, or None when that is not known."""
+    try:
+        return _sibling("cc_loopback_host").tenant_ref()
+    except Exception:  # noqa: BLE001 - unknown, never a guess
+        return None
+
+def box_account() -> str:
+    """This box's own Convert and Flow account id, "" when none is on record (then no yes matches)."""
+    try:
+        return _sibling("ghl_creds").resolve_tenant_id()[0] or ""
+    except Exception:  # noqa: BLE001 - unknown, never a guess
+        return ""
+
+def box_tenants():
+    """Every tenant the box's Command Center registration lists, or None when no registry is on record."""
+    try:
+        return _sibling("cc_loopback_host").tenant_ids()
+    except Exception:  # noqa: BLE001 - unknown, never a guess
+        return None
+
 def _refuse(code: str, message: str = ""):
     raise ApprovalRefused(code, message)
 
@@ -273,6 +323,22 @@ def normalize_scope(value):
     ordered = list(dict.fromkeys(item for item in normalized if item))
     return ordered or None
 
+
+def _request_of(rec: dict) -> dict:
+    """The account, action and object of the request the owner answered; {} when the record names none.
+
+    They stand in the JSON text scope. Where Command Center shows the PLAN MODE answers as a list scope
+    instead, it puts the same three beside it. Free text is nobody's account, whatever words it holds.
+    """
+    src = rec
+    if isinstance(rec.get("scope"), str):
+        try:
+            src = json.loads(rec["scope"])
+        except ValueError:
+            src = None
+    if not isinstance(src, dict):
+        return {}
+    return {k: src[k] for k in ("location_id", "action", "object_key") if isinstance(src.get(k), str)}
 
 def record_authorizes_effect(record, effect) -> bool:
     """True only when the record's own canonical kind IS the effect's kind.
@@ -438,6 +504,8 @@ def normalize_record(rec, *, authority: str) -> dict:
         "consenting_actor_ref": actor,
         "source_message_ref": rec.get("source_message_ref"),
         "scope": scope,
+        "scope_is_text": isinstance(rec.get("scope"), str),
+        "request": _request_of(rec),
         "cap": cap,
         "expires_at": rec.get("expires_at"),
         "revoked": rec.get("revoked"),
@@ -455,18 +523,25 @@ def _when(value):
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def _bind_identity(rec: dict, value, identity_kind) -> str:
+def _bind_identity(rec: dict, value, identity_kind, served_tenants=None) -> str:
     """Bind the caller's identity to the record; return the binding that held."""
     if identity_kind not in (None,) + IDENTITY_BINDINGS:
         _refuse("APPROVAL-NOT-FROM-AUTHORITY",
                 "identity_kind must be one of %s" % ", ".join(IDENTITY_BINDINGS))
     wanted = _clean_ref(value)
-    if not wanted:
-        _refuse("APPROVAL-IDENTITY", "no client identity was supplied for the check")
     actor = rec.get("consenting_actor_ref")
     tenant = rec.get("tenant_ref")
 
     if identity_kind == "tenant":
+        if not wanted:
+            # A Command Center serving several companies: the request's own account binds the yes,
+            # and its company must be one the box's registration lists.
+            if served_tenants and tenant and any(_same(tenant, _clean_ref(t) or "") for t in served_tenants
+                                                 if _clean_ref(t)):
+                return "tenant"
+            _refuse("APPROVAL-IDENTITY",
+                    "the approval belongs to a different client" if served_tenants
+                    else "no client identity was supplied for the check")
         if tenant and _same(tenant, wanted):
             return "tenant"
         # A 1.0 record carries one field that cannot say which it is. Binding it
@@ -477,10 +552,14 @@ def _bind_identity(rec: dict, value, identity_kind) -> str:
         _refuse("APPROVAL-IDENTITY", "the approval belongs to a different client")
 
     if identity_kind == "actor":
+        if not wanted:
+            _refuse("APPROVAL-IDENTITY", "no client identity was supplied for the check")
         if actor and _same(actor, wanted):
             return "actor"
         _refuse("APPROVAL-IDENTITY", "the approval was given by a different person")
 
+    if not wanted:
+        _refuse("APPROVAL-IDENTITY", "no client identity was supplied for the check")
     # Undeclared: the person wins. Matching only the company is REFUSED, because
     # a tenant slug is not a consenting person and silently accepting it is the
     # wrong mapping this contract exists to stop.
@@ -494,7 +573,7 @@ def _bind_identity(rec: dict, value, identity_kind) -> str:
 
 
 def _check(rec: dict, approval_id, kind, plan_hash, scope, client_identity, cap, now,
-           identity_kind):
+           identity_kind, request=None, served_tenants=None):
     missing = [key for key in REQUIRED if key not in rec]
     if missing or not isinstance(rec.get("scope"), list) or not isinstance(rec.get("revoked"), bool):
         _refuse("APPROVAL-NOT-FROM-AUTHORITY",
@@ -526,7 +605,7 @@ def _check(rec: dict, approval_id, kind, plan_hash, scope, client_identity, cap,
     if not same_hash:
         _refuse("APPROVAL-HASH", "the approval is bound to a different plan hash")
 
-    binding = _bind_identity(rec, client_identity, identity_kind)
+    binding = _bind_identity(rec, client_identity, identity_kind, served_tenants)
 
     if rec["revoked"] is not False:
         _refuse("APPROVAL-REVOKED", "the approval was revoked")
@@ -534,9 +613,16 @@ def _check(rec: dict, approval_id, kind, plan_hash, scope, client_identity, cap,
     if expires is None or expires <= now:
         _refuse("APPROVAL-EXPIRED", "the approval expired or has no valid expiry")
 
-    wanted = normalize_scope(scope)
-    if not wanted or not set(wanted) <= set(rec["scope"]):
-        _refuse("APPROVAL-SCOPE", "requested scope is not covered by the approval")
+    if request is not None:
+        if not request.get("location_id"):
+            _refuse("APPROVAL-SCOPE", "the account this is for is not known here, so no approval can be matched to it")
+        wrong = [k for k, v in request.items() if not v or rec["request"].get(k) != v]
+        if wrong:
+            _refuse("APPROVAL-SCOPE", "the approval was given for another %s" % " and ".join(wrong))
+    if request is None or scope is not None:
+        wanted = normalize_scope(scope)
+        if not wanted or not set(wanted) <= set(rec["scope"]) or (request is not None and rec["scope_is_text"]):
+            _refuse("APPROVAL-SCOPE", "requested scope is not covered by the approval")
 
     if cap is not None:
         have_cap = rec.get("cap")
@@ -552,11 +638,22 @@ def _check(rec: dict, approval_id, kind, plan_hash, scope, client_identity, cap,
 
 
 def verify(approval_id, kind, plan_hash, scope, *, client_identity=None, cap=None,
-           test_only=False, record=None, env=None, now=None, identity_kind=None) -> dict:
+           test_only=False, record=None, env=None, now=None, identity_kind=None, request=None) -> dict:
     if not isinstance(test_only, bool):  # None/0/""/[] must never flip a mode (ENF-05)
         _refuse("APPROVAL-NOT-FROM-AUTHORITY", "test_only must be exactly True or False")
     env = os.environ if env is None else env
-    if not client_identity:
+    served_tenants = None
+    if request is not None and (not client_identity or identity_kind == "tenant"):
+        tenant = box_tenant()
+        if tenant:
+            client_identity, identity_kind = tenant, "tenant"
+        else:
+            listed = box_tenants()
+            if listed:
+                # A shared Command Center (several companies): the request's account binds the yes,
+                # and the record's company must be one this box's registration lists.
+                served_tenants, client_identity, identity_kind = listed, None, "tenant"
+    if not client_identity and served_tenants is None:
         client_identity = (env.get("COMPANY_SLUG") or "").strip()
         # COMPANY_SLUG is the routing tenant, never the consenting person.
         if client_identity and identity_kind is None:
@@ -572,7 +669,8 @@ def verify(approval_id, kind, plan_hash, scope, *, client_identity=None, cap=Non
         rec = normalize_record(_fetch(approval_id, env), authority="command-center")
         authority = "command-center"
     binding = _check(rec, approval_id if (not test_only or record is not None) else None,
-                     kind, plan_hash, scope, client_identity, cap, now, identity_kind)
+                     kind, plan_hash, scope, client_identity, cap, now, identity_kind, request,
+                     served_tenants)
     return {
         "ok": True,
         "contract_version": APPROVAL_CONTRACT_VERSION,

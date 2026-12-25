@@ -350,6 +350,21 @@ class PassRuleTest(LookCase):
         self.review(1, scores(8.5))
         self.assertEqual(self.verify("passed")["averages"], {"1": 8.5, "2": 8.5})
 
+    def test_a4_an_average_just_under_eight_point_five_fails_and_never_reads_eight_point_five(self):
+        mark = STANDARD["pass_rule"]["average"]
+        for value in (8.49995, 8.4999999):
+            with self.subTest(value=value):
+                self.ready(scores(value), scores(value))
+                result = self.verify("failed", "look 1: the average is 8.4999, needs 8.5",
+                                     "look 2: the average is 8.4999, needs 8.5")
+                self.assertEqual((result["averages"]["1"], result["averages"]["2"]), (8.4999, 8.4999))
+                self.assertLess(result["averages"]["1"], mark)
+        for value in (8.5, 8.50001):
+            with self.subTest(value=value):
+                self.ready(scores(value), scores(value))
+                result = self.verify("passed")
+                self.assertGreaterEqual(result["averages"]["1"], mark)
+
     def next_round(self, *lines):
         """Keep this round's result and make the packet of the next one, as visual_repair.py does."""
         number = len(list(self.folder.glob("round-*.json"))) + 1
@@ -556,6 +571,10 @@ class PassRuleTest(LookCase):
                 ("Section 2A has the best picture of all, sharp and cropped on the face.", True),
                 ("In part 2 the founder's words sit in one clean and readable block.", True),
                 ("On the first phone screen the button is the strongest shape by far.", True),
+                ("The top-of-page sun picture and the hand-written notes set a scene of their own.", True),
+                ("The MIDDLE\u2010of\u2010page picture and the hand-written notes set a scene of their own.", True),
+                ("At the bottom of page the hand-written notes set a scene of their own again.", True),
+                ("The top-notch look of the paper and the notes is one of a kind for this trade.", False),
                 ("The Footer repeats the address twice and looks a little untidy there.", True)):
             with self.subTest(note=note):
                 self.review(2, scores(offer_clear=(9, note)))
@@ -587,6 +606,26 @@ class PassRuleTest(LookCase):
         for given in ({}, {"ad_match": 9}):
             self.review(2, {k: v for k, v in scores(**given).items() if k != "one_action"})
             self.verify("refused", "missing: one_action")
+
+    def test_a_receipt_without_its_list_of_automatic_failures_says_so(self):
+        self.ready()
+        receipt = json.loads(self.receipt_path(2).read_text())
+        for missing in (None, "none"):
+            with self.subTest(automatic_failures=missing):
+                data = {k: v for k, v in receipt.items() if k != "automatic_failures"}
+                if missing is not None:
+                    data["automatic_failures"] = missing
+                self.receipt_path(2).write_text(json.dumps(data), encoding="utf-8")
+                code, out = self.cli("verify", self.run_dir, session=REVIEWER)
+                result = json.loads((self.folder / "result.json").read_text(encoding="utf-8"))
+                self.assertEqual((result["status"], code), ("refused", 1), out)
+                self.assertIn("visual-check-2: the model left out its list of automatic failures", out)
+                self.assertNotIn("not a complete Review Receipt", out)
+        self.receipt_path(2).write_text(json.dumps(receipt), encoding="utf-8")
+        self.verify("passed")
+        # A line really not scored keeps its old reason.
+        self.review(2, {k: v for k, v in scores().items() if k != "one_action"})
+        self.verify("refused", "visual-check-2: it must score exactly the packet's lines; missing: one_action")
 
     def test_missing_and_broken_receipts_never_leave_an_old_pass(self):
         self.make_packet()

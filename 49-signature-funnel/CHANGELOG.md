@@ -1,3 +1,18 @@
+## [v2.1.75] - 2026-12-25 - the launch plan carries no machine folder
+
+- `scripts/launch_persona_adapter.py`, `scripts/persona_brief.py`: the two persona records no longer return `persona_root` (the Skill 22 path of the box that ran it; `persona_skill` still names the source). The same answers gave another plan digest on each machine or run folder.
+- `scripts/launch_plan.py`: `produce_deliverables` writes `deliverables.run_dir` as null in the plan (`run_dir` is still where the files are written; nothing in the plan reads the field), so two run folders make the same plan and the same digest.
+- `shared-utils/signature_launch/fixtures/session_contract.complete_plan.json`: the stored complete plan and its digest are remade from the fixed generator.
+- No mark, limit or rule changes.
+- Version 2.1.74 is on main (the owner's yes is recognized, for this launch's own account); 2.1.75 is this branch's number.
+
+## [v2.1.74] - 2026-12-25 - the owner's yes is recognized, for this launch's own account
+
+- Placeholder pictures, the launch plan, a paid picture budget and going live asked Command Center's record for a bare word it never holds, so every honest yes was refused. They now compare the record's account with the launch's own `location_id` (placeholder pictures: this box's account); kind, plan hash, person, spend cap, end date and taking back are checked as before.
+- `dispatch_launch.py` reads Command Center's own spelling: `publish` is going live, and a spend cap stands flat in the record.
+- Going live still also needs a separate test-location yes, which Command Center cannot give yet; `publish` never stands in for it.
+- The test Command Center (`tests/fake_command_center.py`) serves records in the real shape. `scripts/SF-PROVER-PIN.sha256` is untouched here: the `sf-prover-pin-authority` workflow mints it.
+
 ## [v2.1.72] - 2026-12-23 - version level with the 999 edition
 
 - Version stamp only: the 999 edition of this skill already carries v2.1.72, and the launch-family parity check wants the version files byte-equal in both repositories, so this repository moves up to the same number. No behavior changed. `scripts/SF-PROVER-PIN.sha256` is untouched here: the `sf-prover-pin-authority` workflow mints it.

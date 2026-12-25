@@ -1,6 +1,68 @@
+## [v1.0.13] - December 25, 2026
+
+### Fixed
+- The review of a page's words marks every first-person claim, habit, feeling and promise against the owner's own words (`owner_words`, a criterion scored every time). The founder criterion asks only for what the owner told, and the desk refuses a founder letter that claims a length of time, a clock time, a weekday or month, or "every ..." the owner never told, and any first-person claim when no founder story was given.
+- The review compares the page's promises with the owner's offer and with one another (`promises_agree`) and places every time or duration promise with the thing it promises (`time_promises`). A line that contradicts another, makes what the owner gives everyone conditional, promises more than the offer, or a line under a button about another thing makes the review fail.
+- A sign-up page asks its owner what the form tells people about their email and phone and how what they asked for arrives (`form_reassurance`, required for an opt-in page). The sign-up popup's heading and one line live in the copy manifest's `parts.popup` and in the public copy; the desk refuses a sign-up page without them, and the copy manifest check requires the words in the public copy. The look's remark on the form (`form_short_safe`) now goes to the popup's heading and line, never to the lines under the buttons.
+- A headline or a step line that is two scraps joined by a semicolon, a colon or a dash goes back to the writer, as a line under a button already does; body text is never checked.
+
 # Changelog - ultimate-funnel-ai
 
 All notable changes to this skill are documented here.
+
+## [v1.0.14] - December 25, 2026
+
+### Fixed
+- The owner's new words with unusual spaces (two spaces, a non-breaking space, a tab) are taken as the card shows them: the words sent are folded the same way as the card's words, and the folded words go on to the page. Before, one needless refusal named single-spaced words, and an agent keeping the owner's own spacing was refused again.
+- A split test reads the domain of the page's own funnel through Skill 6 (`Skill6Bridge.funnel`) before any write, and refuses with the set-up step when that funnel has none; the account-wide answer stays for the plan, and the set-up words now say a new funnel starts without a domain. A funnel read that cannot tell is never a yes.
+- Read-back markers of a changed block prefer words the earlier page did not have, so a changed revision (same headline, new price) is read back by its new words; a colour- or link-only change keeps today's choice, and an unreadable earlier code keeps it too.
+- A long reviewer note on the page card ends at its last whole sentence, "..." only when it has none (the 300 limit stays); a stopped reviewer is told with its last words and the missing look, never "stopped twice" or a score it never gave; a refused look names its safe recorded reasons and mentions a retry only when one is recorded.
+- A sign-up page in look A whose art direction needs ten pictures asks for ten in the chat before the owner's yes, instead of accepting nine and stopping later; no limit moves.
+- "none" clears an optional answer out of the offer (single or batch, one versioned save), and the owner's approval names the exact clear; "none" for a needed answer is refused and stays required; form-field wording is checked the same way for the owner's own command; a cleared form preference leaves the account's own form and reads its fields with the email rule.
+- Tests: `tests/F42` fake Skill 6 answers its funnel's domain; `tests/F60` seed_split sets it true for its connected account.
+- Versions 1.0.11 and 1.0.12 are on main (XMAS-APPROVAL-CALLERS) and 1.0.13 belongs to XMAS-PAGE-WORDS; 1.0.14 is this branch's number.
+
+## [v1.0.10] - December 25, 2026
+
+### Fixed
+- The owner's new words with a double quote inside are taken whole: a card such as 'Get "fit" now.' is compared with the words the build sends up to the last closing quote, and words with straight or curly inner quotes pass whole. Where a quote leaves open where the owner's words end, the card is refused with a plain sentence and its build too, and no cut-off piece is named as the words to send. Before, the check stopped at the first inner quote, refused the full words and named "Get", and a build with "Get" went on.
+- A finished split test's decision reaches the learning ledger on the app's next computer. The ledger file in a client's own folder can be empty there, so `Learning` also adds each stored decision of a finished test (`ledger_written` true) from the shared store before it picks the next idea; an idea that was tried is not offered again. A client's own ledger file stays as it is.
+- Version 1.0.9 belongs to the open branch PAGE-REPAIRS-4; 1.0.10 is this branch's number.
+
+## [v1.0.9] - December 25, 2026
+
+### Changed
+- The F53 kinds contract test now expects the two reads after an approved chat answer, in order: the request, then the yes. Tests only: this skill's behaviour is unchanged.
+### Fixed
+- A form's field that Convert & Flow marks in no way we knew, such as a file a visitor has to send, is counted by its own name. Before, a form that also asks for a file read as "first name and email", and the page promised less than the form asks for.
+- A page whose reader wrote a report that could not be used, also when it was asked once more, is refused in a plain sentence that says so and what to do. Before, the owner read "the look is refused at round 1 of 3".
+- A page whose file is not there is called not built, and the next step is to build it again. Before, the owner read the file's folder path. The other refusals of Skill 71 show no folder path either; what the script said stands whole in `details.full_text`.
+- A Stop that worked is told as one. Work that was sent and has not answered stands under "Stopped", as told to stop and not started again, and only a step that really goes on stands under "Could not stop". The card says each kind of work once and in words. Before, an owner whose page build had stopped read three times "Could not stop work; already sent and the answer is not known", with the command's number. The numbers stay in the result's details.
+- An owner reads the name of the sign-up form and never its number: 'Your sign-up form "Join the class" has no fields yet'. The name is read from the form's own public page; where that shows none, the message says "your sign-up form". Before, it said the form's number, which the owner had never seen.
+- The reason of a page that was not made begins with the reason itself. "The page's preparation refused:" and the names of our other steps stand in `details.full_text` only. A page whose words were not finished says that, or the writer's own reason; before, it showed the runner's note to the next writer.
+## [v1.0.11] - December 25, 2026
+
+### Fixed
+- Skill 44's real gate refuses follow-up answers typed inside the approval text; the test now requires that refusal. The owner approval helper's chat test expects both read-backs, the request and the yes itself. Tests only: this skill's approval rules and behavior are unchanged.
+
+## [v1.0.8] - December 25, 2026
+
+### Changed
+- The kinds contract test knows the new shared approval kind `copy` (Skill 6, the owner's yes to a page's words). Tests only: this skill's own seven approval kinds and its behaviour are unchanged.
+
+## [v1.0.7] - December 25, 2026
+
+### Fixed
+- An owner who chose what the sign-up form asks for can build that page with a form of the account again. The form's public page was asked for under the name of Python itself, which Convert & Flow refuses (403, error code 1010), so the owner read "could not be read (HTTPError)" whatever the form asked. The request now carries our own name, as every other read of a public page does.
+- A form with no field at all is called that: "has no fields yet, so nobody can fill it in", with the fields to add. Before, it read like a form that asks for something else.
+- When Convert & Flow does not show the form, the owner reads what it answered and what to do next. A form that is not there (400 or 404) is told apart from one that could not be shown.
+- The three files of a page's words are compared before the review reads them. A sentence that the manifest has and the manuscript or the public copy has not, or a seventh step where the page shows six, goes back to the writer within its own tries. A manifest that cannot be read or has another shape goes back to the writer too. Before, the review found it, and spent on it the one return that is meant for the words. No review, mark or number of tries changed.
+- An owner whose page the review of its words refused reads that no page was made, the reviewer's own sentences, and that asking again starts from them. A sentence that quotes the page is never cut inside the quotation. Before, the reason was our own log line, cut off in the middle. The full text stays in the record (`details.full_text`).
+- The owner's promise has a question of its own (`promise`) and stands on the page in the owner's words: the desk sends a page without it back to its writer. A card for `page.build` that says the page holds the promise is refused while no promise is saved. Before, both cards said so, and neither page had it.
+- The review of the words scores every check of the copy guide by its name each time: the nine of the guide's table, the sections' own writing tests and `finished_words`. Before, the reviewer chose, and what ended one try was not asked in the next. The marks did not change.
+- The form comes first: a sign-up page with a form of the account always reads that form before a word is written, and its words name what that form asks for, its own fields too. A form with no field, or one that asks for no email address, stops the page in plain words. Before, a form was read only when the owner had said what it should ask for, so words were written, and paid for, for a form with nothing in it.
+- A picture that holds words never stands behind the page's own. The picture's order says it: quoted words, the offer's name, or a thing that is there to be read, like a cover, a sign or a logo. The writer hears which pictures those are, and the desk sends a page that shows one there back with the others named. When too few others are left, none is refused.
+- The steps of "what happens next" stand in the order in which they happen, and each says what the visitor does; a line under a button never has our checkout page or the next page as its whole message; the letter is signed with the founder's own name (`founder_name`, a new question that holds nothing back), or with the business's when none was given. The writer is told all three, and the review scores each by name every time: `steps_in_order`, `line_under_button`, `letter_signature`. The desk itself refuses such a line, and a letter without the name the owner gave. The marks did not change.
 
 ## [v1.0.6] - December 24, 2026
 

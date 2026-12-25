@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import f66_fixtures as fx  # noqa: E402
-from ufa.core.contracts import records  # noqa: E402
+from ufa.core.contracts import records, tables  # noqa: E402
 
 
 def picture_ref(number):
@@ -142,7 +142,7 @@ class TestA6Stop(fx.World):
         result = self.dispatcher.submit(stop)
 
         self.assertEqual("done", result["state"], result["message"])
-        self.assertEqual("Stopped. 2 not started and cancelled, 2 already finished, 2 could not be stopped.", result["message"])
+        self.assertEqual("Stopped. 2 not started and cancelled, 2 already finished, 1 told to stop while at work, 1 could not be stopped.", result["message"])
         self.assertEqual(1, self.authority.interrupts, "phase one's interrupt was called once")
         details = result["details"]
         self.assertEqual([waiting_job["job_id"]], details["stopped_jobs"])
@@ -151,15 +151,11 @@ class TestA6Stop(fx.World):
         self.assertEqual([done_job["job_id"]], details["finished_jobs"])
         self.assertEqual(["command-20"], details["finished_commands"])
         self.assertEqual([running_job["job_id"]], details["running_jobs"])
-        self.assertEqual(2, len(details["stopped"]))
-        self.assertIn(waiting_job["job_id"], " ".join(details["stopped"]))
-        self.assertIn("command-22", " ".join(details["stopped"]))
-        self.assertEqual(2, len(details["finished"]))
-        self.assertIn(done_job["job_id"], " ".join(details["finished"]))
-        self.assertIn("command-20", " ".join(details["finished"]))
-        self.assertEqual(2, len(details["could_not_stop"]))
-        self.assertIn("command-21", " ".join(details["could_not_stop"]))
-        self.assertIn(running_job["job_id"], " ".join(details["could_not_stop"]))
+        step = {job["job_id"]: tables.steps()[job["step"]]["words"] for job in (running_job, done_job, waiting_job)}
+        self.assertEqual([f"Stopped: {step[waiting_job['job_id']]}", f"Stopped: {tables_words('page.change_text')}",
+                          f"Told to stop while it was at work, and not started again: {tables_words('page.undo')}"], details["stopped"])
+        self.assertEqual([f"Finished: {step[done_job['job_id']]}", f"Finished: {tables_words('campaign.set_mode')}"], details["finished"])
+        self.assertEqual([f"Could not stop, it is still running: {step[running_job['job_id']]}"], details["could_not_stop"])
 
         states = {job["job_id"]: job["state"] for job in self.store.jobs("client-a", "run-a")}
         self.assertEqual({"running": running_job["job_id"], "done": done_job["job_id"], "stopped": waiting_job["job_id"]},
@@ -190,6 +186,17 @@ class TestA6Stop(fx.World):
         self.assertEqual("unknown", again["state"], "what was already sent is still answered as unknown, never cancelled")
         self.assertNotIn("command-21", result["details"]["cancelled_commands"])
 
+    def test_work_that_was_told_to_stop_is_never_called_a_stop_that_failed(self):
+        """The owner of a real page pressed Stop, the build ended 52 seconds later, and the card said three times "Could not stop work"."""
+        for number in (40, 41):
+            self.store.begin_command(fx.command("page.undo", number))
+        result = self.dispatcher.submit(fx.command("campaign.stop", 42, source_channel="chat", origin=fx.APP))
+        self.assertEqual("Stopped. 0 not started and cancelled, 0 already finished, 2 told to stop while at work.", result["message"])
+        card, = self.events("card")
+        self.assertEqual({"stopped": [f"Told to stop while it was at work, and not started again: {tables_words('page.undo')}"], "finished": [],
+                          "could_not_stop": []}, card["content"], "said once, without the command's own number")
+        self.assertEqual(["command-40", "command-41"], result["details"]["to_reconcile"], "the record still names each of them")
+
     def test_without_an_origin_the_stop_result_keeps_phase_ones_fields_and_no_card_is_sent(self):
         campaign = self.campaign()
         running = self.orders.queue_step(campaign, "ads.write", "ads.write", {"ad_set_id": "ads-1"}, doer="agent")
@@ -217,7 +224,6 @@ class TestA6Stop(fx.World):
 
 
 def tables_words(action):
-    from ufa.core.contracts import tables
     return tables.actions().get(action, {}).get("words", action)
 
 

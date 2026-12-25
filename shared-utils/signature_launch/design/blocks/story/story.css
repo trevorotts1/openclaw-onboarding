@@ -169,6 +169,14 @@
   padding: var(--sl-section-rhythm) var(--sl-space-5);
 }
 
+/* No words stand on these pictures, so they keep their own shape: an owner's wide photo lost its sides in a tall frame. */
+.sl-pain-split .sl-story-photo,
+.sl-solution-split .sl-story-photo {
+  align-self: center;
+  height: auto;
+  aspect-ratio: auto;
+}
+
 /* ---------- Pain: card overlapping the photo */
 
 .sl-pain-overlap-card .sl-story-inner {
@@ -366,19 +374,15 @@
     gap: var(--sl-space-9);
   }
 
-  .sl-pain-split .sl-story-photo {
-    aspect-ratio: 4 / 5;
-  }
-
   .sl-solution-split .sl-story-photo {
     grid-area: 1 / 2 / 2 / 3;
-    aspect-ratio: 3 / 4;
     box-shadow: var(--sl-space-5) var(--sl-space-5) 0 var(--sl-color-accent);
   }
 
   /* A layout can show this design three times, and three sections of one size are a card grid to the page check. */
-  .sl-solution-split[data-section="3A"] .sl-story-photo {
-    aspect-ratio: 4 / 5;
+  .sl-solution-split[data-section="3A"] .sl-story-inner {
+    padding-top: var(--sl-space-8);
+    padding-bottom: var(--sl-space-8);
   }
 
   .sl-solution-split .sl-story-words {

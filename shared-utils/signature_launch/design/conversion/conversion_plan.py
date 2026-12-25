@@ -16,7 +16,10 @@ never touches the order of the sections: that is the copy spec's own sequence. I
   copy/public-copy.md         the approved words: a strip or a reassurance line holding anything
                               else is refused, and so is a line under a button that speaks about
                               the page itself or is two scraps joined by a mark
-  copy/copy-manifest.json     offer_name
+  copy/copy-manifest.json     offer_name, the headlines and step lines (a headline or a step
+                              line that is two scraps joined by a mark is refused, and nothing
+                              else is: never body text), and `parts.popup` (the form popup's
+                              heading and its line, approved sentences or refused)
 
 --offer-line     one approved sentence for the offer strip (default: the first approved sentence
                  after the opening section that names the offer)
@@ -74,6 +77,12 @@ ABOUT_THE_PAGE = re.compile(
     r"|\b(?:opens|(?:leads|goes|links|takes you|sends you|brings you) (?:\w+ )?to) (?:up )?(?:in )?"
     r"(?:(?:the|a|an|our) )?(?:(?:new|next|short|secure|sign-?up|registration|order|booking|payment) ){0,2}(?:checkout|forms?|page|pop-?up|window|tab|link)\b", re.I)
 JOINED_SCRAPS = re.compile(r"[;\u2014]|:(?!\d)|\s[-\u2013]\s")
+
+# A line that only names our checkout page or the next page: with the page and the way there taken out of it, nothing is left.
+NEXT_PAGE = re.compile(r"\b(?:checkout|(?:next|payment|order|booking) (?:page|step|screen))\b", re.I)
+ON_THE_WAY = frozenset("a all an and at be booking by checkout click come comes complete continue do enter finish first for from go goes happens here in is it "
+                       "just made make next now of on one only order our page paid pay paying payment pays press safely screen secure securely see simply step "
+                       "take takes tap that the then there this to up we will with you your".split())
 
 
 class PlanError(Exception):
@@ -141,16 +150,65 @@ def refuse_unfit_small_print(lines):
     """The small print under a button is true words for the visitor, in finished English, or it is refused."""
     lines = list(dict.fromkeys(lines))
     built = [repr(line) for line in lines if ABOUT_THE_PAGE.search(line)]
+    named = [repr(line) for line in lines if NEXT_PAGE.search(line) and not ABOUT_THE_PAGE.search(line)
+             and set(re.findall(r"[^\W_]+", line.casefold())) <= ON_THE_WAY]
     joined = [repr(line) for line in lines if JOINED_SCRAPS.search(line)]
     wrong = []
     if built:
         wrong.append(f"{', '.join(built)} says how the page is built or works. Say what the visitor gets, "
                      "does or pays next, in words a visitor would use")
+    if named:
+        wrong.append(f"{', '.join(named)} only names our checkout page or the next page. Say what the visitor gets, "
+                     "like 'Pay next, and your place is yours.'")
     if joined:
         wrong.append(f"{', '.join(joined)} is two scraps joined by a mark. Write one finished sentence "
                      "about one thing, with no semicolon, colon or dash")
     if wrong:
         raise PlanError("the line under a button: " + ". And ".join(wrong))
+
+
+def refuse_half_sentences(lines, what):
+    """A headline or a step line is one finished sentence, as a line under a button is: never two scraps joined by a mark."""
+    joined = [repr(line) for line in lines if JOINED_SCRAPS.search(line)]
+    if joined:
+        raise PlanError(f"{what}: {', '.join(joined)} is two scraps joined by a mark. Write one finished sentence "
+                        "about one thing, with no semicolon, colon or dash")
+
+
+def manifest_words(manifest, approved):
+    """The form popup's heading and its one line from `parts.popup`: approved sentences, whole or refused."""
+    part = (manifest.get("parts") or {}).get("popup") if isinstance(manifest.get("parts"), dict) else None
+    if not isinstance(part, dict):
+        return {}
+    kept = {}
+    for name, what in (("heading", "the popup's heading"), ("line", "the popup's line")):
+        value = part.get(name)
+        if value is None:
+            continue
+        if not isinstance(value, str) or not norm(value):
+            raise PlanError(f"{what} in copy/copy-manifest.json is not one sentence of the approved copy")
+        kept[name] = norm(value)
+        refuse_unapproved(what, [kept[name]], approved)
+    return kept
+
+
+def manifest_headlines(manifest):
+    lines = [block["headline"] for block in (manifest.get("copy") or {}).values()
+             if isinstance(block, dict) and isinstance(block.get("headline"), str)]
+    parts = manifest.get("parts") if isinstance(manifest.get("parts"), dict) else {}
+    closing = (parts.get("closing") or {}).get("headline") if isinstance(parts.get("closing"), dict) else None
+    if isinstance(closing, str):
+        lines.append(closing)
+    popup = parts.get("popup") if isinstance(parts.get("popup"), dict) else {}
+    if isinstance(popup.get("heading"), str):
+        lines.append(popup["heading"])
+    return lines
+
+
+def manifest_steps(manifest):
+    return [item["text"] for block in (manifest.get("copy") or {}).values() if isinstance(block, dict)
+            for value in block.values() if isinstance(value, list) for item in value
+            if isinstance(item, dict) and "number" in item and isinstance(item.get("text"), str)]
 
 
 def words(text):
@@ -264,6 +322,10 @@ def build_plan(run_dir, offer_lines=(), reassurance=None, proof=None, proof_aske
     approved = approved_text(run_dir)
     units, _, _ = validate_copy_structure.parse_manuscript(
         read_text(run_dir / "copy" / "internal-manuscript.md"))
+    manifest_file = run_dir / "copy" / "copy-manifest.json"
+    manifest = read_json(manifest_file) if manifest_file.is_file() else {}
+    refuse_half_sentences(manifest_headlines(manifest), "the headline")
+    refuse_half_sentences(manifest_steps(manifest), "the step line")
 
     buttons = manuscript_buttons(units)
     if [b["section"] for b in buttons] != spec["cta_map"]["required_in_sections"]:
@@ -282,7 +344,6 @@ def build_plan(run_dir, offer_lines=(), reassurance=None, proof=None, proof_aske
     if "offer_strip" in added:
         lines = [norm(line) for line in offer_lines]
         if not lines:
-            manifest = read_json(run_dir / "copy" / "copy-manifest.json")
             lines = default_offer_lines(units, manifest.get("offer_name"), sections[0], approved)
         refuse_unapproved("offer strip", lines, approved)
         added["offer_strip"]["lines"] = lines
@@ -303,6 +364,14 @@ def build_plan(run_dir, offer_lines=(), reassurance=None, proof=None, proof_aske
     popup = read_json(popup) if popup.is_file() else {}
     fields = list(form_fields) or popup.get("fields") or RULES["form"]["fields"]
     fields = [field_name(field) for field in fields]
+    form_plan = None
+    if action["type"] == "form":
+        form_plan = {"fields": fields, **({"consent": popup["consent"]} if popup.get("consent") else {})}
+        popup_words = manifest_words(manifest, approved)
+        if popup_words.get("heading"):
+            form_plan["heading"] = popup_words["heading"]
+        if popup_words.get("line"):
+            form_plan["intro"] = popup_words["line"]
     return {
         "schema": "skill71-conversion-plan/v1",
         "page_kind": kind,
@@ -321,7 +390,7 @@ def build_plan(run_dir, offer_lines=(), reassurance=None, proof=None, proof_aske
         "proof_strip": strip,
         "proof_strip_reason": proof_reason,
         "ad_promise": promise,
-        "form": {"fields": fields, **({"consent": popup["consent"]} if popup.get("consent") else {})} if action["type"] == "form" else None,
+        "form": form_plan,
         "look_pictures": ["open_form"] if action["type"] == "form" else [],
         "brand_flags": {"layout_thresholds": {"single_cta_design": True}},
         "needs": needs,

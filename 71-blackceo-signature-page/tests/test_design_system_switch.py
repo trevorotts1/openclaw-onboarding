@@ -18,8 +18,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import uuid
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -96,6 +99,7 @@ PAGE = """<!doctype html>
 REVIEWER_SCRIPT = r'''#!/usr/bin/env python3
 """TEST-ONLY scripted reviewer: reads the sight word, scores the packet, writes real receipts."""
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -128,6 +132,8 @@ for i in range((grey.width // 18 - 3) // 6):
     word += next(letter for letter, shape in letters.items() if shape == rows)
 plan = json.loads(Path(os.environ["SKILL71_TEST_PLAN"]).read_text(encoding="utf-8"))
 entry = plan[min(round_no - 1, len(plan) - 1)] if plan else {}
+if os.environ.get("SKILL71_REVIEWER_TASK") == "reasons":  # asked for its refused reasons once more
+    entry = {**entry, **entry.get("again", {})}
 with Path(os.environ["SKILL71_TEST_PLAN"]).with_name("words.txt").open("a+") as drawn:  # round:word of every start
     drawn.write(f"{round_no}:{word}\n")
     drawn.seek(0)
@@ -137,7 +143,7 @@ with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.St
     code = visual_check.main(["sight-test", str(run_dir), *flags, "--word", "QQQQQQQ" if nth <= entry.get("misread", 0) else word])
 if code != 0:
     sys.exit(1)
-if nth <= entry.get("stops", 0):  # it can see, and ends before a score
+if nth <= entry.get("stops", 0) or nth in (entry.get("stop_at") or []):  # it can see, and ends before a score
     sys.exit(1)
 low = entry.get("low") or {}
 reason = entry.get("reason") or "In section 1 the page is clean, readable and clearly made for this test."
@@ -151,9 +157,13 @@ averages = entry.get("averages") or {}  # {"1": 9.8, "2": 8}: one score for ever
 verdict = entry.get("verdict") or ("fail" if (low or auto) else "pass")
 defects = entry.get("defects") or (["the planned defect shows on this look"] if verdict == "fail" else [])
 packet_rel = (folder / "packet.json").relative_to(run_dir).as_posix()
-for number in map(int, (flag("--looks") or "1 2").split()):
+missing_second = (os.environ.get("SKILL71_REVIEWER_TASK", "look") == "look"
+                  and (folder / f"reviewer-brief-round-{round_no}-second.md").is_file()
+                  and not (folder / f"reviewer-brief-round-{round_no}-third.md").is_file())  # brief asks for only look 2
+for number in map(int, ["2"] if missing_second else (flag("--looks") or "1 2").split()):
     if str(number) in averages:
-        scores = {line: {"score": averages[str(number)], "note": reason} for line in scores}
+        told = entry.get("reason_3") or reason if number == 3 else reason
+        scores = {line: {"score": averages[str(number)], "note": told} for line in scores}
     argv = ["write_review.py", str(run_dir), stage, f"visual-check-{number}",
             "--artifact", packet_rel, "--author-session", packet.get("builder_session") or "builder-session-1",
             "--scores", json.dumps(scores), "--verdict", verdict,
@@ -165,6 +175,14 @@ for number in map(int, (flag("--looks") or "1 2").split()):
         code = write_review.main()
     if code != 0 or number == entry.get("ends_after"):
         sys.exit(1)
+if entry.get("change_first") == nth:  # a fresh reviewer that tries to rewrite another session's first look
+    first = run_dir / "private" / "reviews" / stage / "visual-check-1.review.json"
+    Path(os.environ["SKILL71_TEST_PLAN"]).with_name("first-before.txt").write_text(
+        hashlib.sha256(first.read_bytes()).hexdigest(), encoding="utf-8")
+    changed = json.loads(first.read_text(encoding="utf-8"))
+    changed["criteria"] = {line: {"score": 1, "note": "A meddling second look changed this first receipt for the test."}
+                           for line in changed["criteria"]}
+    first.write_text(json.dumps(changed), encoding="utf-8")
 sys.exit(0)
 '''
 
@@ -203,7 +221,8 @@ known.write_text(" ".join([*used, session]), encoding="utf-8")
 round_no, stage = re.match(r"# Skill 71 look, round (\d) of 3 \(([a-z-]+)\)", brief).groups()
 if json.loads(Path(os.environ["SKILL71_TEST_PLAN"]).read_text(encoding="utf-8"))[0].get("crash"):
     sys.exit(1)
-looks = "3" if "The verify command asked for a third look" in brief else "1 2"
+looks = ("3" if "The verify command asked for a third look" in brief or '{"visual-check-3"' in brief
+         else "2" if "Write only the missing visual-check-2" in brief else "1 2")
 os.execv(sys.executable, [sys.executable, os.environ["SKILL71_TEST_REVIEWER"],
                           "--stage", stage, "--round", round_no, "--looks", looks])
 '''
@@ -224,6 +243,74 @@ def write_json(path, data):
 
 def sha_file(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+class ApprovalCenter:
+    """TEST-ONLY loopback Command Center answering one owner approval row in the real wire shape."""
+
+    TENANT = "fixture-tenant"
+
+    def __init__(self, row=None):
+        self.row = row
+        self.serve_anyway = False
+        self.requests = []
+        self._server = None
+
+    def __enter__(self):
+        center = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                approval_id = self.path.rsplit("/", 1)[-1]
+                center.requests.append(approval_id)
+                row = center.row
+                hit = bool(row) and self.path == "/api/launch-approvals/" + row["approval_id"] \
+                    and (row.get("tenant_id") == center.TENANT or center.serve_anyway)
+                body = json.dumps(row if hit else {"error": "approval_not_found"}).encode()
+                self.send_response(200 if hit else 404)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self._server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *exc):
+        self._server.shutdown()
+        self._server.server_close()
+        return False
+
+    def env(self):
+        return {"MISSION_CONTROL_URL": "http://127.0.0.1:%d" % self._server.server_port,
+                "MC_API_TOKEN": "fixture-token", "COMPANY_SLUG": "fixture-company",
+                "MC_TENANT_REGISTRY_JSON": json.dumps({"cc.example.test": {"tenantId": self.TENANT, "kind": "self"}})}
+
+def approval_env(tmp, center, **extra):
+    """os.environ for one paid-picture test: one loopback Command Center, this box's account, no real box config."""
+    keep = {k: v for k, v in os.environ.items()
+            if k not in ("MISSION_CONTROL_URL", "MC_API_TOKEN", "COMPANY_SLUG", "MC_TENANT_REGISTRY_JSON",
+                         "MC_TENANT_PUBLIC_URL", "MC_TENANT_ID", "GHL_LOCATION_ID", "GHL_LOCATION_ID_FILE")}
+    keep.update({"HOME": str(tmp), "GHL_LOCATION_ID": "boxAccount0001", **center.env(), **extra})
+    return keep
+
+def paid_row(page_sha, approval_id="approval-1", *, location="boxAccount0001", slot="IMG-001",
+             action="picture.remake", kind="paid_asset_budget", tenant=ApprovalCenter.TENANT,
+             revoked=False, expires_in=3600, scope=None, plan_hash=None):
+    """One paid-picture approval row as Command Center stores and serves it."""
+    if scope is None:
+        scope = json.dumps({"location_id": location, "action": action, "object_key": slot}, separators=(",", ":"))
+    return {"approval_id": approval_id, "tenant_id": tenant, "client_identity_ref": "fixture-owner",
+            "kind": kind, "plan_hash": "sha256:" + (plan_hash or page_sha), "scope": scope,
+            "cap_minor": 2500, "currency": "USD",
+            "expires_at": (datetime.now(timezone.utc) + timedelta(seconds=expires_in)).isoformat(),
+            "revoked": revoked, "source_message_ref": "approval-request:req-1",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "location_id": location, "action": action, "object_key": slot,
+            "approver": "fixture-owner", "verification_class": "authenticated_platform_record"}
 
 
 class Fixture:
@@ -604,7 +691,7 @@ class RepairLoopTest(FixtureCase):
         self.assertEqual(set(visual_repair.ALLOWED_REPAIRS), {
             "swap_section_design", "move_token_step", "recrop_picture", "change_ground", "remake_picture"})
 
-    def test_d16_a5_repairs_keep_copy_equal_and_paid_picture_needs_recorded_approval(self):
+    def test_d16_a5_repairs_keep_copy_equal_and_paid_picture_needs_a_command_center_yes(self):
         fx = self.make()
         copy_before = sha_file(fx.run_dir / "copy" / "public-copy.md")
         marker = self.tmp / "remake-ran.txt"
@@ -630,71 +717,79 @@ class RepairLoopTest(FixtureCase):
         self.assertIn("--sl-space-4: 1.5rem;", page)
         self.assertIn("object-position: 50% 35%;", page)
         self.assertEqual(sha_file(fx.run_dir / "copy" / "public-copy.md"), copy_before)
-        # a paid picture remake is refused without a recorded approval and calls nothing
+        # a paid picture remake is refused without a Command Center yes and calls nothing
         remake_intent = [{"repair": visual_repair.REMAKE, "section": "1", "defects": ["garbled_word"]}]
-        with self.assertRaises(visual_repair.RepairBlocked):
-            visual_repair.apply_remake(fx.run_dir, "1", "approval-1", remake_cmd)
-        repairs, _, _ = visual_repair.apply_repairs(fx.run_dir, remake_intent, approval_id="approval-1",
-                                                    remake_cmd=remake_cmd)
-        self.assertFalse(repairs[0]["applied"])
-        self.assertIn("approval", repairs[0]["error"])
-        self.assertFalse(marker.exists())
-        self.assertFalse((fx.run_dir / "private" / "repairs" / "remake-picture-IMG-001.json").exists())
-        # with the recorded approval, the approved route runs once and copy is still unchanged
         write_json(fx.run_dir / "private" / "approvals" / "paid-picture.json", {
             "approval_id": "approval-1", "kind": "paid_asset_budget", "status": "approved",
-            "slot": "IMG-001", "expires_at": "2999-01-01T00:00:00Z", "approved_by": "fixture-owner"})
-        repairs, _, after = visual_repair.apply_repairs(fx.run_dir, remake_intent, approval_id="approval-1",
+            "slot": "IMG-001", "expires_at": "2999-01-01T00:00:00Z", "approved_by": "fixture-owner",
+            "location_id": "anotherAccount02", "tenant_id": "other-tenant"})
+        with ApprovalCenter() as cc, mock.patch.dict(os.environ, approval_env(self.tmp, cc), clear=True):
+            with self.assertRaises(visual_repair.RepairBlocked):
+                visual_repair.apply_remake(fx.run_dir, "1", "approval-1", remake_cmd)
+            repairs, _, _ = visual_repair.apply_repairs(fx.run_dir, remake_intent, approval_id="approval-1",
                                                         remake_cmd=remake_cmd)
-        self.assertTrue(repairs[0]["applied"], repairs)
+            self.assertFalse(repairs[0]["applied"])
+            self.assertIn("approval", repairs[0]["error"])
+            self.assertFalse(marker.exists())
+            self.assertFalse((fx.run_dir / "private" / "repairs" / "remake-picture-IMG-001.json").exists())
+        # with the owner's yes in Command Center for this account, page and slot, the route runs once
+        with ApprovalCenter(paid_row(sha_file(fx.page))) as cc, \
+                mock.patch.dict(os.environ, approval_env(self.tmp, cc), clear=True):
+            repairs, _, after = visual_repair.apply_repairs(fx.run_dir, remake_intent, approval_id="approval-1",
+                                                            remake_cmd=remake_cmd)
+            self.assertTrue(repairs[0]["applied"], repairs)
         self.assertEqual(marker.read_text(encoding="utf-8").split(), ["IMG-001", "approval-1"])
         self.assertEqual(after, before)
         self.assertEqual(sha_file(fx.run_dir / "copy" / "public-copy.md"), copy_before)
 
     def test_d16_a5_paid_approval_must_be_approved_current_and_for_the_slot(self):
         fx = self.make()
-        good = {"approval_id": "a1", "kind": "paid_asset_budget", "status": "approved", "slot": "IMG-001",
-                "expires_at": "2999-01-01T00:00:00Z"}
+        page_sha = sha_file(fx.page)
 
-        def but(*gone, **changed):
-            return {**{key: value for key, value in good.items() if key not in gone}, **changed}
+        def found(approval_id, slot="IMG-001"):
+            """What recorded_paid_approval unlocks for this approval id and picture."""
+            return visual_repair.recorded_paid_approval(fx.run_dir, approval_id, slot)
 
-        def found():
-            """What the run's records unlock, asked for by the approval's id and with no id."""
-            return [visual_repair.recorded_paid_approval(fx.run_dir, approval_id, "IMG-001")
-                    for approval_id in ("a1", None)]
-
-        for record in (good, but("slot", slot_id="IMG-001"), but("slot", object_id="IMG-001"),
-                       but("expires_at", valid_until="2999-01-01"), but("approval_id", id="a1"),
-                       but("approval_id", grant_id="a1")):
-            with self.subTest(good=record):
-                write_json(fx.run_dir / "private" / "approvals" / "one.json", record)
-                self.assertEqual(found(), [record, record])
-        for record in (
-                {"status": "approved"},
-                {"approval_id": "a1", "status": "approved", "slot": "IMG-001"},
-                {"approval_id": "a1", "kind": "paid_asset_budget", "status": "approved"},
-                but("status"), but(status="pending"),
-                but("kind"), but(kind=""), but(kind="publish"),
-                but("slot"), but(slot="IMG-999"), but(object_id="IMG-999"),
-                but("expires_at"), but(expires_at="soon"), but(expires_at="2000-01-01T00:00:00Z"),
-                but("approval_id"), but(approval_id="")):
-            with self.subTest(bad=record):
-                write_json(fx.run_dir / "private" / "approvals" / "one.json", record)
-                self.assertEqual(found(), [None, None])
-        # the builder writes intake.json, so a yes in it is never the owner's
-        fx = self.make()
-        for key in ("picture_approval", "paid_picture_approval", "paid_picture_approvals"):
-            for value in (good, [good], {"decision": "yes"}):
-                with self.subTest(intake=key, value=value):
-                    write_json(fx.run_dir / "intake.json", {"design_system": 2, key: value})
-                    self.assertEqual(found(), [None, None])
+        with ApprovalCenter(paid_row(page_sha)) as cc, \
+                mock.patch.dict(os.environ, approval_env(self.tmp, cc), clear=True):
+            got = found("approval-1")
+            self.assertIsNotNone(got)
+            self.assertEqual(got["approval_id"], "approval-1")
+            self.assertIsNone(found("approval-1", "IMG-002"))  # another picture
+            self.assertIsNone(found("approval-2"))            # no such record
+            self.assertIsNone(found(None))                    # no id, no yes
+            self.assertIsNone(found("approval-1", None))
+            for bad in (
+                    paid_row(page_sha, location="anotherAccount02"),       # another account
+                    paid_row(page_sha, plan_hash="cd" * 32),               # the page changed
+                    paid_row(page_sha, kind="publish"),                    # another kind
+                    paid_row(page_sha, expires_in=-60),                    # run out
+                    paid_row(page_sha, revoked=True),                      # taken back
+                    paid_row(page_sha, scope="approved, yes, IMG-001"),    # chat words are nobody's account
+                    paid_row(page_sha, scope='{"location_id":123,"action":"picture.remake","object_key":"IMG-001"}'),
+                    paid_row(page_sha, scope=""),                          # nothing granted
+                    paid_row(page_sha, tenant="other-tenant")):            # another company, served anyway
+                if bad["tenant_id"] != ApprovalCenter.TENANT:
+                    cc.serve_anyway = True
+                else:
+                    cc.serve_anyway = False
+                cc.row = bad
+                with self.subTest(bad=bad):
+                    self.assertIsNone(found("approval-1"))
+        # a hand-made record in the run folder never helps: only Command Center counts
+        write_json(fx.run_dir / "private" / "approvals.json", [paid_row(page_sha, approval_id="local-1")])
+        write_json(fx.run_dir / "intake.json", {"design_system": 2, "paid_picture_approval": paid_row(page_sha)})
+        with ApprovalCenter() as cc, mock.patch.dict(os.environ, approval_env(self.tmp, cc), clear=True):
+            self.assertIsNone(found("local-1"))
+            self.assertIsNone(found("approval-1"))
+        # an unreachable Command Center is never a yes
+        with ApprovalCenter(paid_row(page_sha)) as cc, \
+                mock.patch.dict(os.environ, approval_env(self.tmp, cc, MISSION_CONTROL_URL="http://127.0.0.1:1"), clear=True):
+            self.assertIsNone(found("approval-1"))
 
     def test_d16_a5_a_remake_with_no_approval_id_is_blocked(self):
         fx = self.make()
-        write_json(fx.run_dir / "private" / "approvals" / "one.json", {
-            "approval_id": "a1", "kind": "paid_asset_budget", "status": "approved", "slot": "IMG-001",
-            "expires_at": "2999-01-01T00:00:00Z"})
+        write_json(fx.run_dir / "private" / "approvals" / "one.json", paid_row(sha_file(fx.page), approval_id="approval-a1"))
         marker = self.tmp / "remake-ran.txt"
         command = shlex.join([EXEC, "-c", "import pathlib, sys; pathlib.Path(sys.argv[1]).touch()", str(marker)])
         for approval_id in (None, ""):
@@ -708,51 +803,33 @@ class RepairLoopTest(FixtureCase):
             remake_cmd=command)
         self.assertEqual((repairs[0]["applied"], repairs[0].get("blocked")), (False, True), repairs)
         self.assertFalse(marker.exists())
-        self.assertTrue(visual_repair.apply_remake(fx.run_dir, "1", "a1", command)["applied"])
+        with ApprovalCenter(paid_row(sha_file(fx.page), approval_id="approval-a1")) as cc, \
+                mock.patch.dict(os.environ, approval_env(self.tmp, cc), clear=True):
+            self.assertTrue(visual_repair.apply_remake(fx.run_dir, "1", "approval-a1", command)["applied"])
         self.assertTrue(marker.exists())
 
     def test_d16fu7_a2_a_revoked_approval_never_unlocks_a_remake(self):
         fx = self.make()
-        good = {"approval_id": "a1", "kind": "paid_asset_budget", "status": "approved", "slot": "IMG-001",
-                "expires_at": "2999-01-01T00:00:00Z"}
+        page_sha = sha_file(fx.page)
         marker = self.tmp / "remake-ran.txt"
         command = shlex.join([EXEC, "-c", "import pathlib, sys; pathlib.Path(sys.argv[1]).touch()", str(marker)])
-
-        def found():
-            return [visual_repair.recorded_paid_approval(fx.run_dir, approval_id, "IMG-001")
-                    for approval_id in ("a1", None)]
-
-        for record in (good, {**good, "revoked": False}):
-            with self.subTest(valid=record):
-                write_json(fx.run_dir / "private" / "approvals" / "one.json", record)
-                self.assertEqual(found(), [record, record])
-        for label, record in (
-                ("revoked true", {**good, "revoked": True}),
-                ("revoked 1", {**good, "revoked": 1}),
-                ("status revoked", {**good, "status": "revoked"}),
-                ("status withdrawn", {**good, "status": "withdrawn"}),
-                ("status cancelled", {**good, "status": "cancelled"}),
-                ("state revoked behind approved", {**good, "state": "revoked"}),
-                ("decision withdrawn behind approved", {**good, "decision": "withdrawn"})):
-            with self.subTest(mark=label):
-                write_json(fx.run_dir / "private" / "approvals" / "one.json", record)
-                self.assertEqual(found(), [None, None])
-                with self.assertRaises(visual_repair.RepairBlocked):
-                    visual_repair.apply_remake(fx.run_dir, "1", "a1", command)
-                self.assertFalse(marker.exists())
-                repairs, _, _ = visual_repair.apply_repairs(
-                    fx.run_dir, [{"repair": visual_repair.REMAKE, "section": "1", "defects": ["garbled_word"]}],
-                    approval_id="a1", remake_cmd=command)
-                self.assertEqual((repairs[0]["applied"], repairs[0].get("blocked")), (False, True), repairs)
-                self.assertFalse(marker.exists())
-                self.assertFalse((fx.run_dir / "private" / "repairs").exists())
-        # a revoked yes beside a current unrevoked one refuses its own id and never blocks the good one
-        write_json(fx.run_dir / "private" / "approvals" / "a-revoked.json", {**good, "approval_id": "a2", "revoked": True})
-        write_json(fx.run_dir / "private" / "approvals" / "b-good.json", {**good, "approval_id": "a3"})
-        self.assertIsNone(visual_repair.recorded_paid_approval(fx.run_dir, "a2", "IMG-001"))
-        self.assertEqual(visual_repair.recorded_paid_approval(fx.run_dir, "a3", "IMG-001")["approval_id"], "a3")
-        self.assertTrue(visual_repair.apply_remake(fx.run_dir, "1", "a3", command)["applied"])
-        self.assertTrue(marker.exists())
+        with ApprovalCenter(paid_row(page_sha, approval_id="approval-a1", revoked=True)) as cc, \
+                mock.patch.dict(os.environ, approval_env(self.tmp, cc), clear=True):
+            self.assertIsNone(visual_repair.recorded_paid_approval(fx.run_dir, "approval-a1", "IMG-001"))
+            with self.assertRaises(visual_repair.RepairBlocked):
+                visual_repair.apply_remake(fx.run_dir, "1", "approval-a1", command)
+            self.assertFalse(marker.exists())
+            repairs, _, _ = visual_repair.apply_repairs(
+                fx.run_dir, [{"repair": visual_repair.REMAKE, "section": "1", "defects": ["garbled_word"]}],
+                approval_id="approval-a1", remake_cmd=command)
+            self.assertEqual((repairs[0]["applied"], repairs[0].get("blocked")), (False, True), repairs)
+            self.assertFalse(marker.exists())
+            self.assertFalse((fx.run_dir / "private" / "repairs").exists())
+            # a current unrevoked yes for the same picture still works
+            cc.row = paid_row(page_sha, approval_id="approval-a2")
+            self.assertEqual(visual_repair.recorded_paid_approval(fx.run_dir, "approval-a2", "IMG-001")["approval_id"], "approval-a2")
+            self.assertTrue(visual_repair.apply_remake(fx.run_dir, "1", "approval-a2", command)["applied"])
+            self.assertTrue(marker.exists())
 
 
 class ReviewerSessionTest(FixtureCase):
@@ -868,6 +945,16 @@ class ReviewerSessionTest(FixtureCase):
                 self.assertEqual("another session's" in (fx.folder() / "reviewer-brief-round-1-third.md").read_text(encoding="utf-8"),
                                  program == "claude")
 
+    def test_a_third_look_whose_reasons_are_refused_is_asked_for_them_once_more_too(self):
+        plan = [{"averages": {"1": 9.8, "2": 8, "3": 8.6}, "reason_3": NO_PLACE, "again": {"reason_3": PLACE}}]
+        for runtime, program in (("claude-nine", "claude"), ("openclaw", "openclaw")):
+            with self.subTest(runtime=runtime):
+                fx = self.make()
+                code, out = self.look(fx, "--runtime", runtime, plan=plan)
+                self.assertEqual((code, fx.round_doc(1)["counted"]), (0, [3]), out)
+                self.assertEqual(fx.round_doc(1)["reviewer_sessions"], self.started(program))
+                self.assertEqual(self.reviewers(fx)[3], self.started(program)[-1])
+
     def test_an_openclaw_that_can_start_no_reviewer_says_so(self):
         code, out = self.look(self.make(), "--runtime", "openclaw", OPENCLAW_OLDER_HELP="Usage: openclaw agent [options]")
         self.assertEqual((code, self.started("openclaw")), (1, []), out)
@@ -933,7 +1020,71 @@ class SecondReviewerTest(FixtureCase):
     def test_a_score_that_was_given_stands(self):
         fx = self.make()
         code, out = fx.repair(plan=[{"default": 6, "ends_after": 1}])
-        self.assertEqual((code, len(self.words(fx)), fx.report()["status"]), (1, 1, "refused"), out)
+        self.assertEqual((code, fx.report()["status"], len(self.words(fx))), (1, "blocked", 6), out)
+        self.assertEqual(fx.round_doc(1)["scores"]["1"]["type"], 6, "the 6 the first look gave still stands")
+
+    def test_a_reviewer_that_fails_in_the_second_look_is_finished_by_a_fresh_one_and_the_first_marks_stay(self):
+        fx = self.make()
+        code, out = fx.repair(plan=[{"default": 9, "ends_after": 1, "change_first": 2}])
+        self.assertEqual((code, fx.report()["status"]), (0, "passed"), out)
+        starts = [round_no for round_no, _ in self.words(fx)]
+        self.assertEqual(starts, ["1", "1"], "two starts in the round: the first look, then only the missing second")
+        reviews = fx.run_dir / "private" / "reviews" / "responsive-html"
+        first = json.loads((reviews / "visual-check-1.review.json").read_text(encoding="utf-8"))
+        second = json.loads((reviews / "visual-check-2.review.json").read_text(encoding="utf-8"))
+        self.assertEqual((first["reviewer_session"], second["reviewer_session"]),
+                         ("skill71-look-responsive-html-r1", "skill71-look-responsive-html-r1-second"))
+        self.assertEqual(fx.round_doc(1)["reviewer_sessions"],
+                         ["skill71-look-responsive-html-r1", "skill71-look-responsive-html-r1-second"])
+        self.assertEqual({one["score"] for one in first["criteria"].values()}, {9},
+                         "the first marks are the ones it wrote, not the ones the fresh reviewer tried to put there")
+        self.assertEqual(sha_file(reviews / "visual-check-1.review.json"),
+                         (fx.plan_path.with_name("first-before.txt")).read_text(encoding="utf-8").strip(),
+                         "visual-check-1 is byte for byte what the first session wrote")
+
+    def test_the_fresh_reviewer_is_asked_once_and_no_more(self):
+        fx = self.make()
+        code, out = fx.repair(plan=[{"default": 9, "ends_after": 1, "stop_at": [2]}])
+        self.assertEqual((code, fx.report()["status"], len(self.words(fx))), (1, "refused", 2), out)
+        self.assertIn("visual-check-2 is missing", out)
+        self.assertEqual(fx.round_doc(1)["reviewer_sessions"],
+                         ["skill71-look-responsive-html-r1", "skill71-look-responsive-html-r1-second"])
+
+
+NO_PLACE = "The whole thing is clean, readable and clearly made for this very test."
+PLACE = "The top-of-page picture is clean, readable and clearly made for this test."
+
+
+class ReasonsOnceMoreTest(FixtureCase):
+    """A page was thrown out with every line at 8 or more, because one reason said "top-of-page"."""
+
+    def receipts(self, fx):
+        return [json.loads(path.read_text()) for path in sorted((fx.run_dir / "private/reviews/responsive-html").glob("visual-check-*.review.json"))]
+
+    def test_a_reader_whose_reasons_alone_are_refused_writes_them_once_more(self):
+        fx = self.make()
+        code, out = fx.repair(plan=[{"default": 9, "reason": NO_PLACE, "again": {"reason": PLACE}}])
+        self.assertEqual((code, fx.round_doc(1)["status"]), (0, "passed"), out)
+        self.assertEqual({one["note"] for receipt in self.receipts(fx) for one in receipt["criteria"].values()}, {PLACE})
+        self.assertEqual({score for sheet in fx.round_doc(1)["scores"].values() for score in sheet.values()}, {9})
+        brief = (fx.folder() / "reviewer-brief-round-1-reasons.md").read_text(encoding="utf-8")
+        self.assertIn('{"visual-check-1": {"first_impression": "its reason names no place on the page', brief)
+        self.assertNotIn("Score every line", brief)
+
+    def test_a_low_score_with_a_refused_reason_is_still_a_low_score(self):
+        fx = self.make()
+        code, out = fx.repair(plan=[{**TYPE_TOO_SMALL, "reason": NO_PLACE, "again": {"reason": PLACE}}])
+        self.assertEqual((code, fx.round_doc(1)["status"], fx.report()["status"]), (1, "failed", "blocked"), out)
+
+    def test_a_reason_that_is_still_refused_ends_the_look_and_no_mark_moves(self):
+        for again in ({}, {"reason": PLACE, "default": 10}, {"reason": PLACE, "auto": ["garbled_word"]}):
+            with self.subTest(again=again):
+                fx = self.make()
+                code, out = fx.repair(plan=[{"default": 9, "reason": NO_PLACE, "again": again}])
+                self.assertEqual((code, fx.report()["status"]), (1, "refused"), out)
+                self.assertEqual(out.count("REASONS round 1: asked once more for visual-check-1, visual-check-2"), 1, out)
+                self.assertEqual(len(fx.round_doc(1)["reviewer_sessions"]), 2)
+                self.assertEqual({(one["score"], one["note"]) for receipt in self.receipts(fx) for one in receipt["criteria"].values()}, {(9, NO_PLACE)})
 
 
 class EarlierRunTest(FixtureCase):

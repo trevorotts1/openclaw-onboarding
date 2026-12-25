@@ -55,6 +55,7 @@ sentences, no code names, no file names, no jargon.
 | `preflight-pass` | Everything checked out, so I am starting your video now. |
 | `KIE_DISPATCH_OK` | Good news! Your video is done. Tap the link below to watch it. |
 | `MODEL_REQUIRED` | I need to know which video style to use. Please pick one from the card. |
+| `KLING_NOT_USED` | The video style you picked is a Kling style, and Kling styles are not used any more. Pick another video style from the card. Nothing was sent and nothing was charged. |
 | `UNKNOWN_PRICE` | I do not know the price yet, so I stopped before spending. Tell me to go on once it is set. |
 | `adapter-not-found` | I hit a small snag on my side. I am fixing it. You do not need to do anything. |
 | `adapter-health-unreadable` | The video service is not answering. I will wait a minute and try again. |
@@ -159,6 +160,7 @@ money is never marked that way: it always ends with a real choice.
 | `approval-expired` | Your OK is too old to use, so I paused. Nothing new was charged. | An old yes is not used for new spending. | Say yes again. | Yes, start.<br>Show me the summary again first. |
 | `approval-out-of-scope` | Your OK was for a different video, so I paused. Nothing new was charged. | A yes only counts for the video you saw. | Say yes to this video. | Yes, start this video.<br>Show me the summary of this video first. |
 | `MODEL_REQUIRED` | I need to know which video style to use before I start. Nothing new was charged. | You pick the style and its price. | Pick one from the card. | Send me the choices with prices.<br>Use the one you recommend. |
+| `KLING_NOT_USED` | The video style you picked is a Kling style. Kling styles are not used any more. Nothing was sent and nothing was charged. | A style that is not used any more can not make your clip. | Pick another video style from the card. | Send me the choices with prices.<br>Use the one you recommend.<br>Wait here until I decide. |
 | `VIDEO_MODEL_LOCK_MISSING` | No video style is picked yet, so the clips have not started. Nothing new was charged. | You pick the style and its price. | Pick one from the card. | Send me the choices with prices.<br>Use the one you recommend. |
 | `VIDEO_MODEL_MISMATCH` | This clip asked for a different video style than the one you picked. I stopped. Nothing new was charged. | I never switch your style behind your back. | I can keep your style, or you can pick a new one. | Keep my style and go on.<br>Switch styles and show me the price first. |
 | `VIDEO_MODEL_DOWN` | The video style you picked did not take the job, so nothing was made. | I never switch to a different paid style without your yes. | Pick the next style, or wait and try the same one later. | Show me the next style and its price.<br>Wait a while and try the same style.<br>Wait here until I decide. |

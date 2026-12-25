@@ -286,6 +286,13 @@ class Stylesheet(unittest.TestCase):
         # .sl-cta is styled by page_css(), the credential's detail by design.css; a count's label is plain body text.
         self.assertEqual(used - styled, {"sl-cta", "sl-trust-credential-detail", "sl-trust-count-label"})
 
+    def test_the_portrait_beside_the_letter_keeps_its_own_shape(self):
+        """An owner's wide photo of an open notebook stood in a tall frame, and its left side was gone."""
+        said = [name for selectors, lines in RULES for name, _value in lines if ".sl-letter-frame .sl-letter-image" in selectors]
+        self.assertTrue(said)
+        self.assertNotIn("aspect-ratio", said)
+        self.assertNotIn(("position", "sticky"), [line for selectors, lines in RULES for line in lines if ".sl-letter-frame" in selectors])
+
     def test_words_on_a_photo_stand_on_a_tint_of_55_percent_or_more(self):
         tints = re.findall(r"var\(--sl-close-tint\) (\d+)%", CSS)
         self.assertEqual(len(tints), 2)  # from the foot of the photo on a phone, from its side on a wider screen

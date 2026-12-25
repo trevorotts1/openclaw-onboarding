@@ -9,6 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rig  # noqa: E402
+from ufa.adapters.skill71 import skill71  # noqa: E402
 from ufa.core.contracts import records, stand_ins  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[3]
@@ -83,6 +84,26 @@ class TestPageCheck(unittest.TestCase):
         self.assertEqual([True, False, True, True], [c["passed"] for c in kept()["body"]["measured_checks"]])
         self.assertIn("contrast is 2.0 to 1", kept()["body"]["measured_checks"][1]["detail"])
 
+    def test_a_page_whose_file_is_gone_is_told_in_plain_words_and_built_again(self):
+        r = rig.Rig(self)
+        fetched = r.adapter._fetch
+        r.adapter._fetch = lambda client, run, path: None if path.endswith(".html") else fetched(client, run, path)
+        result = page_check(r)
+        self.assertEqual(("failed", "missing_prerequisite"), (result["state"], result["failure_code"]))
+        self.assertEqual("This page is not there yet: the work on it was cut off before its files were kept, so it counts as not built.", result["message"])
+        self.assertIn("Build the page again", result["recovery_action"])
+
+    def test_a_scripts_folder_path_and_the_name_of_our_own_step_stay_in_the_details(self):
+        r = rig.Rig(self)
+        said = "the look refused: runs/client-a/run-1/look/packet.json is not there"
+
+        def refuses(*_given, **_more):
+            raise skill71.SkillRefused("the look", ["runs/client-a/run-1/look/packet.json is not there"], 1)
+        r.adapter._handlers["page.check"] = refuses
+        result = page_check(r)
+        self.assertEqual(("A file of the page is not there", said), (result["message"], result["details"]["full_text"]))
+        records.check("result", result)
+
     def test_without_a_look_no_receipt_is_reported(self):
         r = rig.Rig(self)
         result = page_check(r, with_look=False)
@@ -114,6 +135,19 @@ class TestPageCheck(unittest.TestCase):
         self.assertFalse(result["details"]["passed"])
         self.assertEqual("blocked", result["details"]["look_receipt"]["status"])
         self.assertIn("type is 7: headline is too small", result["details"]["failing_lines"])
+
+    def test_a_refused_look_fails_the_check_with_its_recorded_reason(self):
+        reason = ("visual-check-1: first_impression: its reason names no place on the page "
+                  "('section 4', 'part 2' or one of standard.places)")
+        r = rig.Rig(self, look_plan=[{**rig.look_doc("refused"), "reasons": [reason]}])
+        result = page_check(r)
+        self.assertEqual("done", result["state"])
+        self.assertFalse(result["details"]["passed"])
+        self.assertEqual("refused", result["details"]["look_receipt"]["status"])
+        failing = " ".join(result["details"]["failing_lines"])
+        self.assertIn("its reason names no place on the page", failing)
+        self.assertNotIn("at round 1 of 3", failing)
+        self.assertNotIn("once more", failing)
 
     def test_every_look_names_the_session_that_built_the_page(self):
         for ask in (page_check, version_b):  # Skill 71's real look refuses a page whose builder session is not known

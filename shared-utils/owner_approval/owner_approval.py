@@ -57,6 +57,7 @@ from pathlib import Path
 # ── The wire contract (change here, nowhere else) ────────────────────────────
 REQUEST_PATH = "/api/approval-requests"                    # POST: create a pending request
 STATUS_PATH = "/api/approval-requests/{request_id}"        # GET: status, short_code, approve_by, minted approval id
+APPROVAL_PATH = "/api/launch-approvals/{approval_id}"        # GET: the minted yes itself: active, expires_at
 CHAT_DECISION_PATH = "/api/approval-requests/{request_id}/chat-decision"  # POST: owner answered in chat
 _LOOPBACK = ("localhost", "127.0.0.1", "::1")
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,128}$")
@@ -74,13 +75,17 @@ EXIT_REFUSED = 7
 #: chat-decision / wait path; none implies another.
 KINDS = ("plan_build", "paid_asset_budget", "publish", "automation_write", "design_board",
          "pin_rotation", "stub_render", "email_deploy", "qc_session",
-         "traffic_routing", "paid_launch", "report_delivery")
+         "traffic_routing", "paid_launch", "report_delivery", "copy")
 #: Channels the helper itself can DELIVER a request into (it has a send command or posts in place).
 CHANNELS = ("telegram", "webchat")
 #: Any channel the owner may answer in (Telegram, the OpenClaw Mac or web chat, SMS, WhatsApp, ...).
 #: Approval from any channel is valid; the channel is recorded for the audit trail, never rejected.
 _CHANNEL_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 DECISIONS = ("approve", "changes")
+#: The owner's answer "may one person go through this follow-up more than once?", in the owner's words
+#: (Command Center shows the same two lines). The other PLAN MODE answer is always "draft".
+RE_ENTRY = {"ONCE": "Re-entry: one person can go through it once.",
+            "ALLOW-MULTIPLE": "Re-entry: one person can go through it more than once."}
 _TEXT_SUFFIXES = (".txt", ".md", ".markdown", ".json", ".csv", ".html", ".htm")
 _MEDIA_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf")
 _REF_RE = re.compile(r"^([a-z0-9_-]{1,32}):[^:\s]{1,128}:[^:\s]{1,128}$")
@@ -228,7 +233,32 @@ def _save(rec: dict) -> None:
 
 def _idem_key(a: dict) -> str:
     raw = "|".join(str(a.get(k, "")) for k in ("kind", "location_id", "action", "object_key", "plan_sha256"))
+    if a.get("plan_answers"):       # another answer is another question, not a reuse of the last yes
+        raw += "|" + a["plan_answers"]["reentry"]
     return hashlib.sha256(raw.encode()).hexdigest()[:24]
+
+
+def _ahead(iso, unknown: bool) -> bool:
+    """True while that time is still to come; `unknown` when no readable time was saved."""
+    try:
+        return datetime.fromisoformat(str(iso).replace("Z", "+00:00")) > datetime.now(timezone.utc)
+    except (TypeError, ValueError):
+        return unknown
+
+
+def _usable(rec: dict) -> dict:
+    """The saved request as Command Center knows it now, or {} when it can no longer give a yes.
+
+    Without an answer the saved times decide: a yes with no known end is not a yes, while a question
+    with no known end is still a question.
+    """
+    try:
+        rec = check_status(rec["request_id"])
+    except ApprovalError:
+        pass
+    if rec["status"] == "approved":
+        return rec if _ahead(rec.get("approval_expires_at"), unknown=False) else {}
+    return rec if rec["status"] == "pending" and _ahead(rec.get("expires_at"), unknown=True) else {}
 
 
 def _find_open(idem: str) -> dict:
@@ -238,7 +268,9 @@ def _find_open(idem: str) -> dict:
         except (OSError, ValueError):
             continue
         if rec.get("idem") == idem and rec.get("status") in ("pending", "approved"):
-            return rec
+            rec = _usable(rec)
+            if rec:
+                return rec
     return {}
 
 
@@ -264,6 +296,30 @@ def collect_preview(files: list) -> tuple[str, list]:
             raise ApprovalError(f"preview file {path.name!r} is not text, an image or a PDF; "
                                 "convert it so the owner can see it in chat.")
     return "\n\n".join(t for t in texts if t)[:PREVIEW_INLINE_LIMIT], attachments
+
+
+def copy_words(files: list, plan_sha256: str) -> str:
+    """Kind `copy`: the page's words, whole and unchanged. A yes counts only for the words the owner was shown,
+    so exactly one text file is taken and --plan-sha256 must be the sha256 of its bytes."""
+    path = Path(str(files[0])).expanduser() if len(files or []) == 1 else None
+    if path is None or not path.is_file() or path.suffix.lower() in _MEDIA_SUFFIXES:
+        raise ApprovalError("kind copy needs exactly one --preview-file: the text file with the page's words.")
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != str(plan_sha256).strip().lower().removeprefix("sha256:"):
+        raise ApprovalError(f"--plan-sha256 is not the sha256 of {path.name}: the owner would be shown other words "
+                            "than the ones being approved. Hash the file as it is now and ask again.")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ApprovalError(f"{path.name} is not UTF-8 text; save it as UTF-8, hash it and ask again.")
+
+
+def _chat_preview(kind: str, text: str) -> str:
+    """What fits in one chat message. Page words cut here are never cut silently."""
+    if kind != "copy" or len(text) <= PREVIEW_INLINE_LIMIT:
+        return text
+    return (text[:PREVIEW_INLINE_LIMIT].rstrip() + "\n\n(These are not all the words. Please read all of them "
+            "on the Command Center link below before you answer.)")
 
 
 def normalize_view_urls(items: list, legacy_preview_url: str = "") -> list:
@@ -297,7 +353,7 @@ def request_approval(*, kind: str, location_id: str, action: str, object_key: st
                      preview_url: str = "", skill: str = "", requested_by: str = "agent",
                      title: str = "", valid_until: str = "", owner_hours: int = 0,
                      attachments: list | None = None, view_urls: list | None = None,
-                     dry_run: bool = False, cap_minor: int = 0, currency: str = "") -> dict:  # BOX-HOTFIX 20261211: paid_asset_budget needs a cap
+                     dry_run: bool = False, cap_minor: int = 0, currency: str = "", re_entry: str = "") -> dict:  # BOX-HOTFIX 20261211: paid_asset_budget needs a cap
     """Register a pending request (idempotent for the same plan) and return its record.
 
     dry_run=True sends the same body with `dry_run: true`: Command Center runs
@@ -309,6 +365,8 @@ def request_approval(*, kind: str, location_id: str, action: str, object_key: st
         raise ApprovalError("kind, action, plan_sha256 and summary are required.")
     if kind not in KINDS:
         raise ApprovalError(f"unknown approval kind {kind!r}; use one of {', '.join(KINDS)}.")
+    if re_entry and (kind != "plan_build" or re_entry not in RE_ENTRY):
+        raise ApprovalError("re_entry goes with kind plan_build only and is ONCE or ALLOW-MULTIPLE.")
     pv = {}
     if preview_text:
         pv["text"] = preview_text
@@ -324,32 +382,50 @@ def request_approval(*, kind: str, location_id: str, action: str, object_key: st
     if cap_minor:  # BOX-HOTFIX 20261211: Command Center requires cap_minor + currency for paid_asset_budget and refuses them for every other kind
         body["cap_minor"] = int(cap_minor)
         body["currency"] = currency or "USD"
+    if re_entry:                    # the two PLAN MODE answers Skill 44 checks before it builds a follow-up
+        body["plan_answers"] = {"publish": "DRAFT", "reentry": re_entry}
     if valid_until:
         body["valid_until"] = valid_until
     if owner_hours:
         body["expires_at"] = (datetime.now(timezone.utc) + timedelta(hours=owner_hours)).isoformat(timespec="seconds")
+    def ask() -> dict:
+        try:
+            return _call("POST", REQUEST_PATH, body)
+        except ApprovalHTTPError as exc:
+            if exc.reason != "invalid_kind":
+                raise
+            raise ApprovalHTTPError(
+                f"This box's Command Center is an older version: it cannot ask the owner for a {kind!r} approval yet. "
+                "Nothing was asked and nothing was approved. Update Command Center, then ask again.",
+                exc.code, exc.reason) from None
+
     if dry_run:
         # Dry: Command Center checks the whole body and writes nothing. No state file here either.
         body["dry_run"] = True
-        resp = _call("POST", REQUEST_PATH, body)
+        resp = ask()
         return {"dry_run": True, "accepted": bool(resp.get("accepted")), "kind": kind,
                 "server": resp}
     idem = _idem_key(body)
     existing = _find_open(idem)
-    if existing:                       # same plan already asked: never create a second request
+    if existing:                       # same plan, still waiting or a yes that still counts: never ask twice
         existing["reused"] = True
         return existing
-    resp = _call("POST", REQUEST_PATH, body)
+    resp = ask()
     rid = _first(resp, _F_REQUEST_ID) or _first(resp.get("request", {}) if isinstance(resp.get("request"), dict) else {}, _F_REQUEST_ID)
     url = _first(resp, _F_URL) or _first(resp.get("request", {}) if isinstance(resp.get("request"), dict) else {}, _F_URL)
     if not rid or not url:
         raise ApprovalError("Command Center did not return a request id and an approval link.")
+    if _load(str(rid)).get("status") == "expired":
+        raise ApprovalError("This box's Command Center is an older version: it handed back a request that has run out "
+                            "or was taken back. Nothing was asked. Update Command Center, then ask again.")
     rec = {"request_id": str(rid), "approval_url": _abs_url(str(url)), "status": "pending",
            "approval_id": None, "idem": idem, "location_id": location_id, "object_key": object_key,
-           "plan_sha256": plan_sha256, "created_at": _now(), "last_reminded_at": None,
-           "summary": summary, "preview_text": preview_text, "preview_url": preview_url,
+           "plan_sha256": plan_sha256, "created_at": _now(), "expires_at": resp.get("expires_at"), "last_reminded_at": None,
+           "summary": summary, "preview_text": _chat_preview(kind, preview_text), "preview_url": preview_url,
            "attachments": list(attachments or []), "view_urls": views, "short_code": short_code(str(rid)),
            "kind": kind, "action": action, "skill": skill}
+    if re_entry:
+        rec["re_entry"] = re_entry
     _save(rec)
     rec["reused"] = False
     return rec
@@ -359,7 +435,19 @@ def check_status(request_id: str) -> dict:
     """Ask Command Center for the current answer; record it; return the state record."""
     rec = _load(request_id) or {"request_id": request_id}
     resp = _call("GET", STATUS_PATH.format(request_id=urllib.parse.quote(request_id, safe="")))
-    return _absorb(rec, request_id, resp)
+    rec = _absorb(rec, request_id, resp)
+    if rec["status"] == "approved":
+        # The request stays "approved" for good; only the approval record knows a yes that ran out or was taken back.
+        try:
+            yes = _call("GET", APPROVAL_PATH.format(approval_id=rec["approval_id"]))
+        except ApprovalError:
+            return rec
+        if yes.get("expires_at"):
+            rec["approval_expires_at"] = str(yes["expires_at"])
+        if yes.get("active") is False:
+            rec.update(status="expired", approval_id=None)
+        _save(rec)
+    return rec
 
 
 def _absorb(rec: dict, request_id: str, resp: dict) -> dict:
@@ -376,6 +464,8 @@ def _absorb(rec: dict, request_id: str, resp: dict) -> dict:
         rec["short_code"] = str(resp["short_code"])
     if resp.get("approve_by"):
         rec["approve_by"] = str(resp["approve_by"])
+    if resp.get("expires_at"):
+        rec["expires_at"] = str(resp["expires_at"])
     note = resp.get("decision_note") or resp.get("note") or ""
     if note:
         rec["note"] = str(note)
@@ -410,7 +500,7 @@ def chat_decision(request_id: str, *, decision: str, channel: str, source_messag
         raise ApprovalError("source message reference must look like <channel>:<chat_or_session_id>:<message_id> "
                             "and match --channel; it is the owner's real inbound message, never made up.")
     rec = _load(request_id) or {"request_id": request_id}
-    if rec.get("status") == "approved" and rec.get("approval_id"):
+    if rec.get("status") == "approved" and rec.get("approval_id") and _usable(rec):
         rec["already_approved"] = True            # never ask, or record, something already approved
         return rec
     body = {"decision": decision, "channel": channel, "source_message_ref": source_message_ref,
@@ -472,6 +562,8 @@ def owner_message(rec: dict, *, reminder: bool = False, chat_said_approved: bool
         lines.append("I have something ready for your OK.")
     if rec.get("summary"):
         lines += ["", "What will happen:", str(rec["summary"]).strip()]
+    if rec.get("re_entry"):
+        lines += ["", "Follow-up: drafted only, not switched on.", RE_ENTRY[rec["re_entry"]]]
     if rec.get("preview_text"):
         lines += ["", "Preview:", str(rec["preview_text"]).strip()]
     atts = [Path(a).name for a in rec.get("attachments") or []]
@@ -603,6 +695,9 @@ def main(argv=None) -> int:
     r.add_argument("--valid-until", default="", help="ISO end of the window being approved (e.g. end of the week)")
     r.add_argument("--owner-hours", type=int, default=0, help="hours the owner has to answer (default: server 7d)")
     r.add_argument("--message", action="store_true", help="print the owner message instead of JSON")
+    r.add_argument("--re-entry", choices=tuple(RE_ENTRY), default="",
+                   help="kind plan_build for a follow-up (Skill 44 PLAN MODE): the client's re-entry answer; the "
+                        "publish answer that goes with it is always DRAFT")
     r.add_argument("--dry-run", action="store_true",
                    help="send the body with dry_run=true: Command Center checks it and writes nothing")
     r.add_argument("--deliver", choices=CHANNELS, default="",
@@ -646,14 +741,18 @@ def main(argv=None) -> int:
             print(json.dumps(list_pending(), indent=2))
             return EXIT_OK
         if a.cmd == "request":
-            preview, attachments = collect_preview(a.preview_file)
-            preview = "\n\n".join(x for x in (a.preview_text, preview) if x)[:PREVIEW_INLINE_LIMIT]
+            if a.kind == "copy":
+                preview, attachments = copy_words(a.preview_file, a.plan_sha256), []
+            else:
+                preview, attachments = collect_preview(a.preview_file)
+                preview = "\n\n".join(x for x in (a.preview_text, preview) if x)[:PREVIEW_INLINE_LIMIT]
             rec = request_approval(kind=a.kind, location_id=a.location_id, action=a.action,
                                    object_key=a.object_key, plan_sha256=a.plan_sha256,
                                    summary=a.summary, preview_text=preview,
                                    preview_url=a.preview_url, skill=a.skill, title=a.title,
                                    valid_until=a.valid_until, owner_hours=a.owner_hours,
-                                   attachments=attachments, view_urls=a.view_url, dry_run=a.dry_run)
+                                   attachments=attachments, view_urls=a.view_url, dry_run=a.dry_run,
+                                   re_entry=a.re_entry)
             if a.dry_run:
                 print(json.dumps(rec, indent=2))
                 return EXIT_OK if rec.get("accepted") else EXIT_CC

@@ -1,6 +1,8 @@
 """Tests for owner_approval.py against a fake Command Center on loopback."""
+import hashlib
 import json
 import os
+import shlex
 import sys
 import tempfile
 import threading
@@ -11,7 +13,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owner_approval as oa  # noqa: E402
 
-STATE = {"posts": 0, "status": "pending", "auth": [], "bodies": [], "chat": [], "chat_reply": None}
+STATE = {"posts": 0, "status": "pending", "auth": [], "bodies": [], "chat": [], "chat_reply": None, "yes": None}
+LATER, PAST = "2099-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z"
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -44,6 +47,8 @@ class Fake(BaseHTTPRequestHandler):
 
     def do_GET(self):
         STATE["auth"].append(self.headers.get("Authorization"))
+        if self.path == "/api/launch-approvals/apr_12345678":
+            return self._send(200, STATE["yes"])
         if self.path != "/api/approval-requests/req_abc123":
             return self._send(404, {})
         out = {"status": STATE["status"], "short_code": "req_ab", "approve_by": "2026-11-19T00:00:00Z"}
@@ -66,7 +71,8 @@ class T(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         os.environ.update(MISSION_CONTROL_URL=f"http://127.0.0.1:{self.srv.server_port}",
                           MC_API_TOKEN="tok_test", OWNER_APPROVAL_STATE_DIR=self.tmp)
-        STATE.update(posts=0, status="pending", auth=[], bodies=[], chat=[], chat_reply=None)
+        STATE.update(posts=0, status="pending", auth=[], bodies=[], chat=[], chat_reply=None,
+                     yes={"active": True, "revoked": False, "expires_at": LATER})
 
     def req(self, **kw):
         base = dict(kind="publish", location_id="LOC1", action="social_publish", object_key="wk-46",
@@ -86,6 +92,79 @@ class T(unittest.TestCase):
         self.assertTrue(again["reused"])
         self.assertEqual(STATE["posts"], 1)
 
+    def approved(self, **kw):
+        rec = self.req(**kw)
+        STATE["status"] = "approved"
+        return oa.check_status(rec["request_id"])
+
+    def answers(self, rid, **request):
+        """Command Center hands out request `rid` from now on; the old one stays readable."""
+        old_get, old_post = Fake.do_GET, Fake.do_POST
+        self.addCleanup(lambda: (setattr(Fake, "do_GET", old_get), setattr(Fake, "do_POST", old_post)))
+
+        def do_POST(h):
+            h.rfile.read(int(h.headers.get("Content-Length", 0)))
+            STATE["posts"] += 1
+            h._send(201, dict({"request_id": rid, "status": "pending", "path": f"/approvals/{rid}"}, **request))
+
+        def do_GET(h):
+            if h.path == f"/api/approval-requests/{rid}":
+                return h._send(200, dict({"status": "pending"}, **request))
+            old_get(h)
+        Fake.do_POST, Fake.do_GET = do_POST, do_GET
+
+    def test_a_dead_yes_is_never_reused_for_any_kind(self):
+        for n, (dead, kind) in enumerate([(d, k) for d in ("run out", "taken back") for k in oa.KINDS]):
+            for status_first in (False, True):
+                with self.subTest(dead=dead, kind=kind, status_first=status_first):
+                    self.setUp()
+                    first = self.approved(kind=kind)
+                    STATE["yes"] = {"active": False, "revoked": dead == "taken back",
+                                    "expires_at": PAST if dead == "run out" else LATER}
+                    self.answers(f"req_new{n}")
+                    if status_first:
+                        self.assertEqual(oa.main(["status", "--request-id", first["request_id"]]), oa.EXIT_EXPIRED)
+                    again = self.req(kind=kind)
+                    self.assertFalse(again["reused"])
+                    self.assertEqual((again["request_id"], again["status"], again["approval_id"]),
+                                     (f"req_new{n}", "pending", None))
+                    self.assertEqual(self.req(kind=kind)["request_id"], f"req_new{n}", "the new question is asked once")
+                    self.assertEqual(STATE["posts"], 2)
+                    self.doCleanups()
+
+    def test_a_request_nobody_answered_in_time_is_asked_anew(self):
+        self.req()
+        STATE["status"] = "expired"
+        self.answers("req_new")
+        self.assertEqual(self.req()["request_id"], "req_new")
+
+    def test_without_command_center_the_saved_end_decides(self):
+        rec = self.approved()
+        os.environ["MISSION_CONTROL_URL"] = "http://127.0.0.1:1"
+        self.assertEqual(self.req()["approval_id"], "apr_12345678")
+        for end in (PAST, None, "soon"):
+            with self.subTest(end=end):
+                oa._save(dict(rec, approval_expires_at=end))
+                with self.assertRaises(oa.ApprovalError):
+                    self.req()
+
+    def test_a_waiting_request_is_reused_without_command_center(self):
+        self.req()
+        os.environ["MISSION_CONTROL_URL"] = "http://127.0.0.1:1"
+        self.assertTrue(self.req()["reused"])
+
+    def test_an_older_command_center_that_hands_the_dead_request_back_is_named(self):
+        self.approved()
+        STATE["yes"] = {"active": False, "revoked": True, "expires_at": LATER}
+        with self.assertRaisesRegex(oa.ApprovalError, "older version"):
+            self.req()
+
+    def test_a_chat_yes_on_a_dead_yes_does_not_hand_out_the_dead_id(self):
+        rec = self.approved()
+        STATE["yes"] = {"active": False, "revoked": True, "expires_at": LATER}
+        with self.assertRaises(oa.ApprovalError):
+            oa.chat_decision(rec["request_id"], decision="approve", channel="telegram", source_message_ref=REF)
+
     def test_body_matches_final_contract(self):
         self.req(preview_url="https://x.test/p")
         b = STATE["bodies"][0]
@@ -95,6 +174,23 @@ class T(unittest.TestCase):
         for k in ("location_id", "action", "object_key", "plan_sha256", "title", "summary"):
             self.assertIn(k, b)
         self.assertNotIn("preview_text", b)
+
+    def test_the_two_follow_up_answers_travel_and_the_owner_reads_them(self):
+        """Skill 44 builds a follow-up only on a yes that carries both answers; nothing sent them."""
+        ask = dict(kind="plan_build", action="follow_up.draft")
+        rec = self.req(re_entry="ONCE", **ask)
+        self.assertEqual(STATE["bodies"][0]["plan_answers"], {"publish": "DRAFT", "reentry": "ONCE"})
+        self.assertIn("drafted only, not switched on", oa.owner_message(rec))
+        self.assertIn("go through it once.", oa.owner_message(oa._load(rec["request_id"]), reminder=True))
+        self.assertTrue(self.req(re_entry="ONCE", **ask)["reused"])
+        self.assertFalse(self.req(re_entry="ALLOW-MULTIPLE", **ask)["reused"], "another answer is another question")
+        self.assertEqual(STATE["bodies"][1]["plan_answers"]["reentry"], "ALLOW-MULTIPLE")
+        self.req(**ask)
+        self.assertNotIn("plan_answers", STATE["bodies"][2])
+        for wrong in (dict(kind="publish", re_entry="ONCE"), dict(ask, re_entry="maybe")):
+            with self.assertRaises(oa.ApprovalError):
+                self.req(**wrong)
+        self.assertEqual(STATE["posts"], 3)
 
     def test_shell_export_binds_gate_env(self):
         import io, contextlib
@@ -361,6 +457,25 @@ class ChatApprovals(T):
         self.assertEqual(rc, oa.EXIT_OK)
         self.assertEqual(STATE["chat"][-1][1]["verbatim_text"], "do it")
 
+    def _ask_copy(self, words: bytes, sha=None, files=1):
+        f = Path(tempfile.mkdtemp()) / "copy.md"
+        f.write_bytes(words)
+        return oa.main(["request", "--kind", "copy", "--action", "page.copy", "--object-key", "job-1",
+                        "--location-id", "L", "--summary", "s", *(["--preview-file", str(f)] * files),
+                        "--plan-sha256", sha or hashlib.sha256(words).hexdigest()])
+
+    def test_copy_sends_every_word_unchanged(self):
+        words = ("status: APPROVED\r\n\n" + "Word \u2014 " * 2000 + "\n").encode()
+        self.assertEqual(self._ask_copy(words), oa.EXIT_OK)
+        self.assertEqual(STATE["bodies"][-1]["preview"]["text"].encode(), words)
+        rec = json.loads(next(Path(self.tmp).glob("*.json")).read_text())
+        self.assertIn("These are not all the words", rec["preview_text"])
+
+    def test_copy_refuses_another_hash_no_file_or_two(self):
+        for kw in ({"sha": "b" * 64}, {"files": 0}, {"files": 2}):
+            self.assertNotEqual(self._ask_copy(b"status: APPROVED\n", **kw), oa.EXIT_OK)
+        self.assertEqual(STATE["posts"], 0)
+
     def test_status_keeps_short_code_and_deadline(self):
         rec = self.req()
         out = oa.check_status(rec["request_id"])
@@ -380,7 +495,7 @@ class ChatApprovals(T):
         d, exe, log = self._fake_gateway()
         exe.write_text(exe.read_text().replace("FAIL_BUTTONS", "False"))
         exe.chmod(0o755)
-        os.environ["OWNER_APPROVAL_SEND_CMD"] = str(exe)
+        os.environ["OWNER_APPROVAL_SEND_CMD"] = shlex.quote(str(exe))
         try:
             (d / "wire.png").write_bytes(b"\x89PNG")
             rec = self.req(kind="design_board", preview_text="HERO copy", attachments=[str(d / "wire.png")])
@@ -401,7 +516,7 @@ class ChatApprovals(T):
         d, exe, log = self._fake_gateway()
         exe.write_text(exe.read_text().replace("FAIL_BUTTONS", "True"))
         exe.chmod(0o755)
-        os.environ["OWNER_APPROVAL_SEND_CMD"] = str(exe)
+        os.environ["OWNER_APPROVAL_SEND_CMD"] = shlex.quote(str(exe))
         try:
             rec = self.req()
             res = oa.deliver(rec, channel="telegram", target="555")
@@ -419,7 +534,7 @@ class ChatApprovals(T):
         exe = d / "bad"
         exe.write_text("#!/bin/sh\nexit 1\n")
         exe.chmod(0o755)
-        os.environ["OWNER_APPROVAL_SEND_CMD"] = str(exe)
+        os.environ["OWNER_APPROVAL_SEND_CMD"] = shlex.quote(str(exe))
         try:
             with self.assertRaises(oa.ApprovalError):
                 oa.deliver(self.req(), channel="telegram", target="555")

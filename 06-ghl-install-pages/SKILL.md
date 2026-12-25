@@ -10,7 +10,7 @@ description: >
   publish-with-approval, all without the human touching the builder.
 metadata:
   
-  version: "v27.1.127"
+  version: "v27.1.133"
   priority: HIGH
 ---
 
@@ -157,7 +157,7 @@ template-first matcher above:
 - `ROUTE_TO_ENGINE` → the request is routed to that engine's canonical fail-closed entry shell; the
   engine authors copy + images, then **delegates the GHL media + funnel/page build back to this skill**
   (`ghl_media.py` + `ghl_rest_canvas.py` / `ghl_builder.py`). **Skill 6 stays the ONE GHL delivery rail.**
-- `NO_ENGINE_MATCH` → fall through to `funnel_matcher.py` (the 38 templates) + the generic build. Never
+- `NO_ENGINE_MATCH` → fall through to `funnel_matcher.py` (the 39 templates) + the generic build. Never
   blocks a build.
 
 Registered engines: **`signature-funnel`** (Skill 49, the Trevor Otts 12-section Hero + 3/5/7
@@ -520,6 +520,9 @@ the RENDERED DOM via `ghl_verify.render_check`. GoHighLevel objects MUST be real
 
 ## Critical Things to Know
 
+- A page we write the words for ("write it for me") is built only after the owner said yes to those words. Write
+  `copy.md`, ask with the owner approval helper (`--kind copy`), and put the returned `approval_id` on the job as
+  `copy_approval_id`. The exact steps: `v2-autonomous-build-sop.md` P2.5. A changed word needs a new yes.
 - API-first, then ready Playwright recipes, then the current OpenClaw Chrome
   extension, managed Agent Browser and enabled computer use. See the named
   recipe reference above; older procedure documents' lane numbers are historical.

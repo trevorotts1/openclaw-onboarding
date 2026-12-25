@@ -69,8 +69,9 @@ def platform(monkeypatch):
     minted = {}
 
     def verify(aid, kind, plan_hash, scope, *, client_identity=None, cap=None,
-               test_only=False, record=None):
+               test_only=False, record=None, request=None):
         rec = minted.get(aid)
+        assert request == {"location_id": "L"} and scope is None  # the plan's own account, not a bare word
         if rec is None:
             raise _Refused("APPROVAL-NOT-FROM-AUTHORITY")
         if rec["kind"] != kind or rec["plan_hash"] != plan_hash:

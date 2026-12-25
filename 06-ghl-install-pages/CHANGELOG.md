@@ -1,3 +1,28 @@
+## [v27.1.133] - 2026-12-25 - small fixes: save_page waits for this save, the browser adapter checks OpenClaw first, and ten red tests are repaired
+
+- `tools/playwright_recipes/skill6_playwright.py`: `save_page` no longer takes an earlier save's "Last saved" words for the new one. It accepts them only when the loading picture, the words going, or the words changing shows this save began; otherwise it stops with the same "Page save never produced a completed-save indication" Stop. A quick save between two looks still passes when the words changed.
+- `tools/openclaw_browser_adapter.sh`: `_ocb_act_verb` calls `require_ocb_cli` before the `click`/`type` argument checks, as its own rule says (the OpenClaw check first on every verb); a `click` with no ref on a box without OpenClaw now says so.
+- Tests: the capability probe top-level list carries `selectedLaneScope` and `operationCapabilities`; the three Playwright proof records expect `closed` and `tempRemoved`; the version pair test compares `skill-version.txt` with `SKILL.md` instead of a fixed number; the image prompt floor test passes the known limit as fallback as the product does; the routing drift CLI tests supply a token; the ground-truth Mac receipt is emitted as a Mac on any host; the durable-root test uses a durable path that is not under /tmp.
+- No mark, limit or rule changes.
+- Version 27.1.131 belongs to the open branch XMAS-REDIRECT; 27.1.133 is this branch's number (27.1.132 is its merge).
+
+## [v27.1.130] - 2026-12-25 - a page whose words we write can go on after the owner's yes
+
+- The dispatcher asked for an owner approval of kind `copy`, and no part of the system could give one, so a "write it for me" page waited for good. The kind exists now in the owner approval helper, the approval check and Command Center (migration 197). It is a yes to the words only: it implies no other kind and permits no live write.
+- `v2_dispatcher.py` now asks for the account and the client the way Command Center records them. Before, both comparisons failed for every real record, so the yes would have been refused even with the kind known.
+- A waiting job says why: no yes yet, the words changed after the yes, another account, run out, taken back, or Command Center not reachable.
+- The steps stand where they are read: `v2-autonomous-build-sop.md` P2.5, `SKILL.md`, the copywriter's card and `routing/copy-dependency.json` (`next_steps`). Set `status: APPROVED` first, then ask, because the yes is bound to the whole file.
+- The helper takes exactly one file for this kind, refuses a hash that is not that file's, and says in plain words when Command Center is too old to know the kind.
+- When a yes has run out or was taken back, asking again really asks the owner again. Before, the helper handed the same dead yes back, so the job could never go on.
+
+## [v27.1.129] - 2026-12-25 - the template matcher knows the Ad to Text funnel type
+
+- `funnel-templates/lead/ad-to-text.json` adds the one short-form Ad to Text funnel type the spec calls for: a single mobile page, ten versioned `layoutVariants` (hero.ts design ids 1-10 + private custom), and `ghlBuild.workflowFamily: customer-replied-conversation-ai`. `funnel-templates/lead/_index.json` count 9->10, `tools/catalog-index.json` rebuilt 38->39, and the funnel-matcher selftests now cover the type (13->18 cases). Existing funnel types are unchanged.
+
+## [v27.1.128] - 2026-12-25 - the dispatcher's own look at the account names its sender
+
+- `v2_dispatcher.py` reads back which sub-account its token belongs to under a name of our own. Python's own name is refused there with 403 (error 1010), so the read-back was always empty and every real build ended in "sub-account location gate: token read-back did not confirm the task location". The gate itself is unchanged.
+
 ## [v27.1.127] - 2026-12-24 - what a click opens gets its time, and media calls name a browser
 
 - The check for a funnel's domain holds on every command line that puts a page in: `recipe_cli.py --execute` asks it like `host.py`, and both ask it for a website and for each step of a purchase flow.

@@ -231,24 +231,61 @@ def _load_approval_record():
     return mod
 
 
+def _box_tenant() -> "str | None":
+    """This box's own tenant id, from its Command Center settings (never from the record under check)."""
+    try:
+        import importlib.util
+        path = os.path.join(os.path.dirname(_TOOLS_DIR), "..", "shared-utils", "cc_loopback_host.py")
+        spec = importlib.util.spec_from_file_location("_s06_cc_loopback_host", os.path.normpath(path))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.tenant_ref()
+    except Exception:  # noqa: BLE001 - unknown tenant: verify() keeps its COMPANY_SLUG binding
+        return None
+
+
+# Why the owner's yes does not count, in words a person can act on.
+_COPY_REFUSALS = {
+    "APPROVAL-HASH": "the words of copy.md changed after the owner's yes, so that yes no longer counts; "
+                     "ask the owner again with the words as they are now",
+    "APPROVAL-SCOPE": "that yes was given for another account",
+    "APPROVAL-EXPIRED": "that yes has run out; ask the owner again",
+    "APPROVAL-REVOKED": "the owner took that yes back",
+    "APPROVAL-KIND": "that approval is for something else, not for the words of this page",
+    "APPROVAL-IDENTITY": "that approval belongs to another client",
+}
+
+
 def _verify_copy_approval(task: dict, copy_path: str) -> bool:
     """S06-15: True only when ``task['copy_approval_id']`` verifies, in the approval
     store, as a ``copy`` approval bound to this copy.md's sha256 and the task's
     location. Fail closed: no id, no approval_record, unreachable store or any
-    refusal -> False (the task stays WAITING). A self-written ``status: APPROVED``
-    header alone never clears the P2 dependency."""
+    refusal -> False (the task stays WAITING) and ``task['copy_approval_problem']``
+    says why. A self-written ``status: APPROVED`` header alone never clears the
+    P2 dependency."""
+    task.pop("copy_approval_problem", None)
     try:
         import hashlib
         approval_id = task.get("copy_approval_id")
-        if not approval_id:
+        location_id = str(task.get("location_id") or "")
+        if not approval_id or not location_id:
+            task["copy_approval_problem"] = (
+                "the job names no account (location_id)" if approval_id else
+                "copy.md says APPROVED, but the job has no copy_approval_id: the owner has not said yes to these words")
             return False
         with open(copy_path, "rb") as f:
             plan_hash = hashlib.sha256(f.read()).hexdigest()
+        # Command Center stores the scope as {"location_id":"...","action":...}. Asking for that exact first
+        # member binds the account; a bare id could also match words the owner typed in a chat reply.
+        scope = json.dumps({"location_id": location_id}, ensure_ascii=False, separators=(",", ":"))[:-1]
+        tenant = _box_tenant()
         res = _load_approval_record().verify(
-            approval_id, kind="copy", plan_hash=plan_hash,
-            scope=str(task.get("location_id") or ""))
+            approval_id, kind="copy", plan_hash=plan_hash, scope=scope,
+            **({"client_identity": tenant, "identity_kind": "tenant"} if tenant else {}))
         return bool(isinstance(res, dict) and res.get("ok") is True)
-    except Exception:  # noqa: BLE001 - ImportError / ApprovalUnavailable / refusal
+    except Exception as exc:  # noqa: BLE001 - ImportError / ApprovalUnavailable / refusal
+        task["copy_approval_problem"] = _COPY_REFUSALS.get(
+            getattr(exc, "code", ""), f"the owner's yes could not be checked ({type(exc).__name__}: {exc})")
         return False
 
 
@@ -274,7 +311,9 @@ def _rest_identity_readback(task: dict) -> dict:
         req = urllib.request.Request(
             "https://services.leadconnectorhq.com/locations/%s" % task["location_id"],
             headers={"Authorization": "Bearer " + pit, "Version": "2021-07-28",
-                     "Accept": "application/json"})
+                     "Accept": "application/json",
+                     # Python's own name is refused there (403, error code 1010)
+                     "User-Agent": "openclaw-skill6-dispatcher/1.0 (plain HTTPS request; no browser)"})
         with urllib.request.urlopen(req, timeout=20) as resp:
             loc = json.loads(resp.read().decode("utf-8"))["location"]
         return {"locationId": loc["id"], "companyId": loc.get("companyId")}
@@ -475,6 +514,25 @@ def _copy_md_is_approved(path: str) -> bool:
     return bool(_re.search(r"status[\s*:=_-]+approved", head) or _re.search(r"(^|\n)[*_>\s]*approved\b", head))
 
 
+def _copy_approval_steps(build_task_id: str, location_id: str) -> str:
+    """What the copywriter does with a finished copy.md. Goes on the P2-COPY card and in the receipt."""
+    from shlex import quote
+    helper = os.path.normpath(os.path.join(os.path.dirname(_TOOLS_DIR), "..", "shared-utils",
+                                           "owner_approval", "owner_approval.py"))
+    return (
+        "When copy.md has passed QC: "
+        "1. Set its header to `status: APPROVED` and save it. Change nothing in it after that; any change needs a new yes. "
+        "2. Ask the owner: "
+        f"python3 {quote(helper)} request --kind copy --action page.copy --object-key {quote(build_task_id)} "
+        f'--location-id {quote(location_id or "<the account id>")} '
+        """--plan-sha256 "$(python3 -c "import hashlib; print(hashlib.sha256(open('copy.md','rb').read()).hexdigest())")" """
+        '--preview-file copy.md --summary "The words of your page. Is this what you want to say?" '
+        '--deliver <the owner\'s channel> --target <the owner\'s chat>. '
+        "Only the owner answers; never decide for the owner. "
+        "3. After the yes, `status --request-id <id>` with the same helper gives `approval_id`. "
+        f"Put it on build job {build_task_id} as `copy_approval_id` and dispatch that job again.")
+
+
 def _open_copy_dependency(task: dict, evidence_root: str, intake_result: "dict | None") -> dict:
     """Open the P2-COPY mini-epic when copy must be authored and none is APPROVED.
 
@@ -493,6 +551,8 @@ def _open_copy_dependency(task: dict, evidence_root: str, intake_result: "dict |
     brand = str(task.get("brand") or "").strip()
     brief = str(task.get("brief") or task.get("text") or task.get("description") or "").strip()
 
+    steps = _copy_approval_steps(build_task_id, str(task.get("location_id") or ""))
+
     # (1) P2-COPY card → MARKETING department (Conversion Copywriter), fail-soft.
     p2_card_id = None
     if _cc_board is not None:
@@ -504,7 +564,7 @@ def _open_copy_dependency(task: dict, evidence_root: str, intake_result: "dict |
                     "Build task is held waiting_on_dependency until copy.md is APPROVED.\n\n"
                     f"Request brief: {brief}" if brief else
                     "Author + QC-approve copy.md before the page/website build runs."
-                ),
+                ) + "\n\n" + steps,
                 job_type="website",
                 department_slug="marketing",
                 source="marketing",
@@ -525,6 +585,7 @@ def _open_copy_dependency(task: dict, evidence_root: str, intake_result: "dict |
         "build_task_id": build_task_id,
         "has_copy_answer": has_copy,
         "mini_epic": ["p1-spec", "p2-copy", "p4-build"],
+        "next_steps": steps,
         "note": "SOP-07 Step 3 — copy authored + QC-approved before P4 build (FIX-COPY-01).",
     }
     task["waiting_on_dependency"] = "p2-copy: copy.md APPROVED"
@@ -1311,7 +1372,9 @@ def dispatch_one(
             "task_id": task_id, "state": STATE_WAITING,
             "reason": ("copy.md not APPROVED — held on P2-COPY dependency "
                        "(marketing). Build resumes once copy.md is APPROVED "
-                       "(FIX-COPY-01: no inline-improvised copy)."),
+                       "(FIX-COPY-01: no inline-improvised copy)."
+                       + (f" Why it waits: {task['copy_approval_problem']}."
+                          if task.get("copy_approval_problem") else "")),
             "copy_dependency": _copy_dep,
         }
         rp = _rec_write(rec)

@@ -275,6 +275,16 @@
       "status": "provided",
       "source": "client"
     },
+    "d6_reentry": {
+      "value": "Run it again for each new purchase",
+      "status": "provided",
+      "source": "client"
+    },
+    "d7_purchase_identity": {
+      "value": "Transaction ID (recommended)",
+      "status": "provided",
+      "source": "client"
+    },
     "business_outcome": {
       "value": "Fill all 12 seats in my coaching program this November.",
       "status": "provided",

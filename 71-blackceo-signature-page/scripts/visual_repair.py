@@ -31,6 +31,13 @@ A reviewer that stopped before its first score, a misread sight-test word includ
 once in that round by a second reviewer in a session of its own, on a new packet with a new word.
 There is one try for each packet, and a second stop ends the look.
 
+A reviewer that fails after it wrote visual-check-1 is followed once by a fresh reviewer in a
+session of its own that finishes only the missing visual-check-2 on the same packet; visual-check-1
+stays byte for byte what the first session wrote.
+
+A reader whose reasons alone are refused (too short, or naming no place on the page) is asked for
+those reasons once more, with why. Its marks stand: a receipt that moved one is put back.
+
 The reviewer is a different session: an OpenClaw reviewer session, or a claude-nine
 reviewer subagent (its model routed through 9Router). Both get the same packet, take the
 same sight test first, and write the same Review Receipt v2 files through
@@ -130,8 +137,7 @@ LINE_TOKEN_TARGET = {
 }
 TYPE_STEPS = ("small", "body", "lead", "subheading", "heading", "opening", "display", "numeral")
 REPAIR_PRIORITY = {SWAP_DESIGN: 0, CHANGE_GROUND: 1, MOVE_TOKEN: 2, RECROP: 3, REMAKE: 4}
-PAID_APPROVAL_KINDS = ("paid_asset_budget", "paid_picture", "picture")
-PAID_APPROVAL_ACTIONS = ("picture.make", "picture.remake")
+PAID_APPROVAL_KIND = "paid_asset_budget"
 PICTURE_POSITIONS = ("50% 35%", "50% 65%", "40% 50%", "60% 50%", "50% 50%")
 PAGE_FILES = ("responsive-html/index.html", "responsive-html/page.txt",
               "responsive-html/paste-ready.html", "final-mockups/mockup.html")
@@ -358,19 +364,18 @@ def _match_section(raw, rows):
 def section_from_text(text, rows):
     """The layout section a failing line's reason names, or None."""
     rows = rows or []
-    text = str(text or "")
+    text = visual_check.place_words(str(text or ""))
     match = _SECTION_RE.search(text)
     if match and rows:
         found = _match_section(match.group(1), rows)
         if found is not None:
             return found
-    low = text.lower()
     if rows:
         for place in _START_PLACES + _FORM_PLACES:
-            if place in low:
+            if visual_check.place_words(place) in text:
                 return rows[0].get("section")
         for place in _END_PLACES:
-            if place in low:
+            if visual_check.place_words(place) in text:
                 footer = next((r for r in rows if r.get("block") == "footer"), None)
                 return (footer or rows[-1]).get("section")
     return None
@@ -681,80 +686,49 @@ def apply_recrop(run_dir, section):
 
 
 # ---- paid picture approval and remake --------------------------------------------------------
-def _approval_records(run_dir):
-    run_dir = Path(run_dir)
-    found = []
-
-    def add_doc(doc):
-        if isinstance(doc, dict):
-            if isinstance(doc.get("approvals"), list):
-                found.extend(x for x in doc["approvals"] if isinstance(x, dict))
-            else:
-                found.append(doc)
-        elif isinstance(doc, list):
-            found.extend(x for x in doc if isinstance(x, dict))
-
-    for directory in (run_dir / "private" / "approvals", run_dir / "private" / "receipts"):
-        if directory.is_dir():
-            for path in sorted(directory.glob("*.json")):
-                if directory.name == "receipts" and "approval" not in path.name.lower():
-                    continue
-                add_doc(load_json(path))
-    add_doc(load_json(run_dir / "private" / "approvals.json"))
-    return found  # never intake.json: the builder writes it, so it cannot be the owner's yes
+def _approval_verifier():
+    """The one shared approval verifier (trusts only a record fetched live from Command Center)."""
+    import importlib.util
+    path = SKILL_ROOT.parent / "shared-utils" / "signature_launch_contract" / "approval_record.py"
+    if not path.is_file():
+        raise RepairBlocked("the shared approval checker (approval_record.py) is not installed here, so a "
+                            "Command Center approval cannot be verified; nothing was remade")
+    spec = importlib.util.spec_from_file_location("visual_repair_approval_record", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
-def _approval_is_current(record, approval_id, slot):
-    if not isinstance(record, dict):
-        return False
-    if record.get("revoked"):
-        return False
-    marks = {str(record.get(key) or "").strip().lower() for key in ("status", "decision", "state")}
-    if marks & {"revoked", "revoke", "withdrawn", "withdraw", "cancelled", "canceled"}:
-        return False
-    decision = None
-    for key in ("status", "decision", "state"):
-        if isinstance(record.get(key), str) and record[key].strip():
-            decision = record[key].strip().lower()
-            break
-    if decision not in ("approved", "approve", "yes"):
-        return False
-    kind = record.get("kind")
-    if str(kind or "").strip().lower() not in PAID_APPROVAL_KINDS:
-        return False
-    action = record.get("action")
-    if action is not None and str(action).strip().lower() not in PAID_APPROVAL_ACTIONS:
-        return False
-    expires = False
-    for key in ("expires_at", "valid_until"):
-        value = record.get(key)
-        if isinstance(value, str) and value.strip():
-            try:
-                when = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-            except ValueError:
-                return False
-            if when.tzinfo is None:
-                when = when.replace(tzinfo=timezone.utc)
-            if when <= datetime.now(timezone.utc):
-                return False
-            expires = True
-    if not expires:
-        return False
-    rid = record.get("approval_id") or record.get("id") or record.get("grant_id")
-    if not rid or (approval_id and str(rid) != str(approval_id)):
-        return False
-    if slot:
-        named = {str(record[key]) for key in ("slot", "slot_id", "object_id") if record.get(key) is not None}
-        if named != {str(slot)}:  # none named, or another picture named
-            return False
-    return True
+def _paid_picture_account(run_dir, ver):
+    """The run's own Convert and Flow account (launch record, else this box's account)."""
+    for name in ("launch.json", "page-request.json", "intake.json"):
+        doc = load_json(Path(run_dir) / name, {})
+        if isinstance(doc, dict) and isinstance(doc.get("location_id"), str) and doc["location_id"].strip():
+            return doc["location_id"].strip()
+    return ver.box_account()
 
 
 def recorded_paid_approval(run_dir, approval_id=None, slot=None):
-    for record in _approval_records(run_dir):
-        if _approval_is_current(record, approval_id, slot):
-            return record
-    return None
+    """The owner's paid-picture approval from Command Center, verified live for this account, page and slot.
+
+    Only a Command Center record counts: the shared verifier checks kind paid_asset_budget, the
+    sha256 of responsive-html/index.html (what a remake changes) and the request's account and slot.
+    A file under the run folder is never the owner's yes; anything unknown, expired, taken back or
+    for another account, page or slot gives None."""
+    if not (isinstance(approval_id, str) and approval_id.strip()) or not slot:
+        return None
+    try:
+        ver = _approval_verifier()
+        page = Path(run_dir) / "responsive-html" / "index.html"
+        plan_hash = sha256_file(page)
+        got = ver.verify(approval_id.strip(), PAID_APPROVAL_KIND, plan_hash, None, test_only=False,
+                         request={"location_id": _paid_picture_account(run_dir, ver), "object_key": str(slot)})
+    except Exception:  # noqa: BLE001 - refusal, unavailable store or missing verifier: no yes
+        return None
+    if not (isinstance(got, dict) and got.get("ok") is True and got.get("authority") == "command-center"
+            and got.get("approval_id") == approval_id.strip()):
+        return None
+    return got
 
 
 def _remake_argv(template, values):
@@ -898,9 +872,19 @@ def reviewer_argv(template, values):
     return argv
 
 
-def build_brief(run_dir, stage, round_no, packet, flag, follow_up=False, new_session=False):
+def build_brief(run_dir, stage, round_no, packet, flag, follow_up=False, new_session=False, notes=None,
+                finish_second=False):
     folder = packet_folder(run_dir, stage)
     steps = packet.get("steps") or []
+    if finish_second and len(steps) >= 6:
+        steps = [*steps[:4], steps[4].replace("visual-check-1", "visual-check-2"), steps[-1]]
+    if notes:
+        steps = [*(steps[:3] if new_session else []),
+                 "These reasons were refused. Your scores, verdict, automatic failures and defects stand: "
+                 + json.dumps(notes, ensure_ascii=False),
+                 f"Write each of these receipts (private/reviews/{stage}/) again with scripts/write_review.py, with the same values and a new "
+                 "reason for each line named here. A reason has 40 characters or more and names a place: 'section 4', 'part 2' or one of: "
+                 + ", ".join(packet["standard"]["places"]) + "."]
     lines = [
         f"# Skill 71 look, round {round_no} of {MAX_ROUNDS} ({stage})",
         "",
@@ -915,16 +899,22 @@ def build_brief(run_dir, stage, round_no, packet, flag, follow_up=False, new_ses
         "Follow the packet steps:",
     ]
     lines += [f"{n}. {step}" for n, step in enumerate(steps, 1)]
-    if new_session:
+    if notes:
+        lines += ["", "Then run the verify command. You are finished."]
+    elif finish_second:
+        lines += ["", "visual-check-1 is another session's: do not open it and leave it exactly as it is. "
+                      "Write only the missing visual-check-2."]
+    elif new_session:
         lines += ["", "visual-check-1 and visual-check-2 are another session's: leave them as they are."]
     if follow_up:
         lines += ["", "The verify command asked for a third look: write visual-check-3 with scripts/write_review.py "
                       "against the same packet, then run the verify command once more."]
-    else:
+    elif not notes:
         lines += ["", "After visual-check-2 and the verify command: if it asks for a third look, write visual-check-3 "
                       "with scripts/write_review.py and run verify once more. Otherwise you are finished."]
     text = "\n".join(lines) + "\n"
-    path = folder / f"reviewer-brief-round-{round_no}{'-third' if follow_up else ''}.md"
+    path = folder / (f"reviewer-brief-round-{round_no}{'-third' if follow_up else ''}"
+                     f"{'-second' if finish_second else ''}{'-reasons' if notes else ''}.md")
     path.write_text(text, encoding="utf-8")
     return path, text
 
@@ -937,6 +927,7 @@ def spawn_reviewer(template, values, run_dir, timeout):
     env["OPENCLAW_SESSION_ID"] = values["session"]
     env["SKILL71_REVIEWER_SESSION"] = values["session"]
     env["SKILL71_REVIEWER_ROUND"] = str(values["round"])
+    env["SKILL71_REVIEWER_TASK"] = values.get("task", "look")  # "reasons": only the refused reasons of result.json
     try:
         proc = subprocess.run(argv, cwd=str(run_dir), env=env, text=True, capture_output=True, timeout=timeout)
         return {"exit": proc.returncode, "stdout": proc.stdout or "", "stderr": proc.stderr or "", "argv": argv}
@@ -1030,13 +1021,43 @@ def run_verify(run_dir, flags):
     return result, code
 
 
+def written_looks(run_dir, stage, packet_sha):
+    """{look number: path} of the receipts written for this packet."""
+    run_dir = Path(run_dir)
+    packet_rel = (packet_folder(run_dir, stage) / "packet.json").relative_to(run_dir).as_posix()
+    found = {}
+    for path in (run_dir / "private" / "reviews" / stage).glob("visual-check-*.review.json"):
+        receipt = load_json(path)
+        if (isinstance(receipt, dict) and receipt.get("artifact") == packet_rel
+                and receipt.get("artifact_sha256") == packet_sha):
+            number = path.name[len("visual-check-"):].split(".", 1)[0]
+            if number.isdigit():
+                found[int(number)] = path
+    return found
+
+
 def stopped_before_a_score(run_dir, stage, spawn, result):
     """True when this packet's reviewer ended with no score written; a score that was given stands."""
     if spawn.get("exit") == 0 and result.get("status") != "no_sight":
         return False
     packet_sha = sha256_file(packet_folder(run_dir, stage) / "packet.json")
-    return all((load_json(path) or {}).get("artifact_sha256") != packet_sha
-               for path in (Path(run_dir) / "private" / "reviews" / stage).glob("visual-check-*.review.json"))
+    return not written_looks(run_dir, stage, packet_sha)
+
+
+def marks(receipt):
+    """What a reader decided, without its reasons."""
+    receipt = receipt or {}
+    return (receipt.get("verdict"), receipt.get("automatic_failures"), len(receipt.get("specific_defects") or []),
+            {line: entry.get("score") for line, entry in (receipt.get("criteria") or {}).items()})
+
+
+def reasons_once_more(run_dir, stage, result, ask):
+    """Let the reader write its refused reasons again; every receipt that differs in more than that is put back."""
+    kept = {path: path.read_bytes() for path in (Path(run_dir) / "private" / "reviews" / stage).glob("visual-check-*.review.json")}
+    ask(result["notes_to_write_again"])
+    for path, before in kept.items():
+        if path.name.removesuffix(".review.json") not in result["notes_to_write_again"] or marks(load_json(path)) != marks(json.loads(before)):
+            path.write_bytes(before)
 
 
 def write_report(run_dir, stage, report):
@@ -1123,16 +1144,25 @@ def main(argv=None):
             return 1
         sessions = []  # one for every start of this round, in order
         for second in (False, True):
+            finish_second, first_look = False, None
             if second:  # once a round, and never on the packet the first one was given
-                if not stopped_before_a_score(run_dir, stage, spawn, result):
+                packet_sha = sha256_file(packet_folder(run_dir, stage) / "packet.json")
+                written = written_looks(run_dir, stage, packet_sha)
+                if stopped_before_a_score(run_dir, stage, spawn, result):
+                    fresh = make_packet(run_dir, stage, flags, args, prior_lines)
+                    if fresh is None:
+                        break
+                    packet = fresh
+                elif 1 in written and 2 not in written:
+                    # The model died in the second look: a fresh reviewer writes only visual-check-2 on the
+                    # same packet, and visual-check-1 stays byte for byte what the first session wrote.
+                    finish_second, first_look = True, (written[1], written[1].read_bytes())
+                else:
                     break
-                fresh = make_packet(run_dir, stage, flags, args, prior_lines)
-                if fresh is None:
-                    break
-                packet = fresh
             session = reviewer_session_id(stage, round_no, builder, template, second)
             sessions.append(session)
-            brief_path, brief_text = build_brief(run_dir, stage, round_no, packet, " ".join(flags))
+            brief_path, brief_text = build_brief(run_dir, stage, round_no, packet, " ".join(flags),
+                                                 finish_second=finish_second)
             values = {"brief": str(brief_path), "brief_text": brief_text, "stage": stage,
                       "round": round_no, "session": session, "session_uuid": session, "run_dir": str(run_dir),
                       "packet": str(packet_folder(run_dir, stage) / "packet.json")}
@@ -1141,6 +1171,21 @@ def main(argv=None):
             if spawn.get("exit") not in (0,):
                 if spawn.get("stderr"):
                     print(spawn["stderr"].strip()[:500])
+            if first_look:
+                first_look[0].parent.mkdir(parents=True, exist_ok=True)
+                first_look[0].write_bytes(first_look[1])
+            result, verify_code = run_verify(run_dir, flags)
+
+        def for_reasons(notes):
+            session = reviewer_session_id(stage, round_no, builder, template, second=len(sessions) > 1)
+            path, text = build_brief(run_dir, stage, round_no, packet, " ".join(flags), new_session=session != sessions[-1], notes=notes)
+            sessions.append(session)
+            asked = spawn_reviewer(template, {**values, "brief": str(path), "brief_text": text, "task": "reasons",
+                                              "session": session, "session_uuid": session}, run_dir, args.reviewer_timeout)
+            print(f"REASONS round {round_no}: asked once more for {', '.join(notes)}: exit {asked.get('exit')}")
+
+        if result.get("notes_to_write_again"):
+            reasons_once_more(run_dir, stage, result, for_reasons)
             result, verify_code = run_verify(run_dir, flags)
         if result.get("status") == "third_look_needed":
             session = reviewer_session_id(stage, round_no, builder, template, second=len(sessions) > 1)
@@ -1149,8 +1194,14 @@ def main(argv=None):
             sessions.append(session)
             values.update({"brief": str(follow_path), "brief_text": follow_text,
                            "session": session, "session_uuid": session})
+            keep_first = written[1].read_bytes() if 1 in written else None
             spawn_reviewer(template, values, run_dir, args.reviewer_timeout)
+            if keep_first is not None:
+                written[1].write_bytes(keep_first)
             result, verify_code = run_verify(run_dir, flags)
+            if set(result.get("notes_to_write_again") or {}) == {"visual-check-3"}:
+                reasons_once_more(run_dir, stage, result, for_reasons)
+                result, verify_code = run_verify(run_dir, flags)
         packet = load_json(packet_folder(run_dir, stage) / "packet.json", packet) or packet
         lines_scored = list(packet.get("lines_to_score") or [])
         round_doc = dict(result)

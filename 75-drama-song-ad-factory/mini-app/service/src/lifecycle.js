@@ -58,8 +58,11 @@ const TRANSITIONS = {
   in_production: ['needs_you', 'ready', 'cancelled'],
   needs_you: ['in_production', 'ready', 'cancelled'],
   ready: ['delivered', 'cancelled'],
-  delivered: ['done'],
-  done: [],
+  // A changed video is delivered again: delivered -> delivered, and even
+  // done -> delivered (the client downloaded it, or the 14-day timer ran, and
+  // then asked for a change). Cancelled and expired never move again.
+  delivered: ['done', 'delivered'],
+  done: ['delivered'],
   cancelled: [],
   expired: [],
 };
@@ -80,7 +83,12 @@ export function transition(order, event, { nowMs, actor = 'service' } = {}) {
   if (!order || !STATES.includes(order.state)) {
     return { ok: false, code: AF_STATE_UNKNOWN, message: 'Unknown order state.' };
   }
-  if (TERMINAL_STATES.includes(order.state)) {
+  // Done stays terminal for every event except a fresh delivery: a client who
+  // accepted, downloaded or simply ran out the 14-day timer can still ask for
+  // a change, and the changed video must reach the Premiere screen. Cancelled
+  // and expired are terminal without exception.
+  if (TERMINAL_STATES.includes(order.state)
+      && !(order.state === 'done' && event === 'deliver')) {
     return { ok: false, code: AF_STATE_TERMINAL, message: `Order is ${order.state}; it never moves again.` };
   }
   const next = event === 'cancel' ? 'cancelled' : EVENTS[event];
@@ -94,8 +102,19 @@ export function transition(order, event, { nowMs, actor = 'service' } = {}) {
   if (!TRANSITIONS[order.state].includes(next)) {
     return { ok: false, code: AF_STATE_ILLEGAL, message: `${order.state} cannot move to ${next}.` };
   }
+  const base = { ...order };
+  if (event === 'deliver' && (order.state === 'delivered' || order.state === 'done')) {
+    // This delivery is a new video, not the one that was downloaded, accepted
+    // or timed out: those stamps would mark it done at once in
+    // resolveOrderState, so they go. The stamp below restarts every clock
+    // that counts from delivery (14-day done timer, 7-day fallback, 30-day
+    // status record) for the new video only.
+    delete base.accepted_at;
+    delete base.downloaded_at;
+    delete base.done_at;
+  }
   const stamp = { [`${next}_at`]: nowMs, last_actor: actor, updated_at: nowMs };
-  return { ok: true, order: { ...order, ...stamp, state: next } };
+  return { ok: true, order: { ...base, ...stamp, state: next } };
 }
 
 /**

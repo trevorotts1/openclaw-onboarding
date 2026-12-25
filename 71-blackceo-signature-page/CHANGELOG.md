@@ -1,3 +1,53 @@
+## [1.3.58] - 2026-12-25 - a headline and a step line are finished sentences, and the sign-up popup says what happens to the visitor's details
+
+- `shared-utils/signature_launch/design/conversion/conversion_plan.py`: a headline (a section's, the closing one, or the popup's) or a step line that is two scraps joined by a semicolon, a colon or a dash is refused, as a line under a button already is (Trevor's page rule 4, approved 1:50 PM Eastern). Those two places only: body text is never checked. A good short headline passes.
+- `shared-utils/signature_launch/design/conversion/conversion_plan.py`: the form popup's heading and one line, from `copy/copy-manifest.json` `parts.popup`, go into the plan's form as `heading` and `intro`; each must be a whole sentence of the approved copy or is refused.
+- `shared-utils/signature_launch/design/assemble.py`: the built sign-up popup renders the plan's heading and line as its heading and its intro paragraph (the selected-fields consent line still follows when present).
+- `shared-utils/signature_launch/design/interest_popup/interest_popup.py`: a popup given no heading shows its button's words, never the generic "Get the details".
+- No page check, mark, limit or number of rounds changes.
+## [1.3.59] - 2026-12-25 - a mean just under 8.5 fails, a missing automatic-failures list says so, and a fresh reviewer finishes only the missing second look
+
+- `scripts/visual_check.py`: the pass rule compares the unrounded mean: a page average just under 8.5 (8.49995) fails and is shown as 8.4999, never rounded up to 8.5 (Trevor's page rule 2). 8.5 and above still pass.
+- `scripts/visual_check.py`: a receipt whose `automatic_failures` is missing or not a list is refused with "the model left out its list of automatic failures" instead of the generic "not a complete Review Receipt v2" message; a line really not scored keeps its own reason.
+- `scripts/visual_repair.py`: a reviewer that fails after writing `visual-check-1` is followed once by a fresh reviewer in a session of its own that writes only the missing `visual-check-2` on the same packet; `visual-check-1` stays byte for byte what the first session wrote, and the fresh reviewer is asked only once (Trevor's page rule 1). A failing fresh reviewer ends the look blocked instead of refused after one start; `test_a_score_that_was_given_stands` follows the new rule (its 6 still stands).
+- No other mark, limit or number of rounds changes.
+- Versions 1.3.55 and 1.3.56 belong to other branches (XMAS-PAGE-WORDS and the small-fixes part 2), 1.3.57 is on main (XMAS-APPROVAL-CALLERS) and 1.3.58 belongs to XMAS-PAGE-WORDS after its merge of main; 1.3.59 is this branch's number.
+
+## [1.3.56] - 2026-12-25 - a Linux box makes the text logo too, and three red tests are repaired
+
+- `scripts/brand_colors.py`: the font folders are searched with the folders below them, so a Linux box finds its fonts (`truetype/dejavu`, `truetype/liberation`) and the brand's own font in a subfolder. `DejaVuSerif.ttf` and `LiberationSerif-Regular.ttf` stand at the end of the fallbacks. A Mac picks the font it picked before.
+- `assets/brand/brand.schema.json`: the written rule names the logo fields `scripts/brand_colors.py` writes (`origin`, `sha256`, `size`, `font`, `font_sha256`, `color`, all optional) and the optional `logo_unproduced` text, so a brand file made from the client's answers passes its own schema. Before, every such brand file broke the rule that allows no unknown field.
+- `tests/test_lane_builders_roles.py`: the stand-in for `subprocess.run` takes the runner's calls with options (`scripts/run_page_role_stages.py` line 110, `scripts/no_pitch_scan.py` line 56), and the same class standing twice is one copy.
+- `tests/test_review_pdf_stage.py`: the page count uses the product's `validate_review_pdf.py` `count_pages` and no longer needs `pypdf`.
+- No mark, limit or number of rounds changes.
+- Version 1.3.55 is taken by the open branch XMAS-APPROVAL-CALLERS.
+
+## [1.3.54] - 2026-12-25 - a slip in a reader's paper ends no page, and no mark moves
+
+- `scripts/visual_check.py`: "top-of-page", "Top of page" and "the top of the page" are one place. Before, a page that both readers had marked 8 or more in every line was thrown out for the hyphens. Where nothing but reasons is refused, `result.json` names them under `notes_to_write_again`.
+- `scripts/visual_repair.py`: that reader is then asked once more, for those reasons only, with why each was refused. `SKILL71_REVIEWER_TASK` says `reasons` to the reviewer command (it says `look` otherwise). A receipt that moved a mark, a verdict or an automatic failure is put back. Reasons that are refused again leave the page refused, as before.
+- `scripts/swarm_runner.py`: the same for the reviews of the words and the other stages. A review whose paper is refused (a note under 40 characters, a failed review without its defects, a scores file that cannot be read) is asked for once more with the exact reason. A review that comes back with other marks blocks the stage, and so does a second refusal.
+- `scripts/swarm_runner.py`: the writer of a page's words (stage `copy`) has 30 minutes instead of 15. The first draft of a real sign-up page was cut off at 15 with its last file still to write, and the second try then took 11 more. Every other worker keeps its time. The runner tells each worker how many seconds it has (`SKILL71_WORKER_SECONDS`), so it asks for no repair that cannot end in time.
+- No mark, no other limit and no number of rounds changes.
+- This entry also brings the changelog in step with `VERSION`, which stood at 1.3.53.
+## [1.3.56] - 2026-12-25 - a paid picture remake's yes comes from Command Center
+
+- `scripts/visual_repair.py`: a paid-picture remake read a JSON record from the run folder (`private/approvals/`, `private/receipts/`, `private/approvals.json`) and trusted its own `status: approved`, so a file the run could write unlocked a remake for any account or tenant. It now verifies the id live with the shared `approval_record.py`: kind `paid_asset_budget`, the sha256 of `responsive-html/index.html`, and the run's own account (this box's account when the run names none) with the picture slot named in the request. Unknown, expired, taken back, another account, another page or another slot is refused; no local file counts. `references/design-system-2.md` and `references/artifact-contracts.md` state the flow.
+
+## [1.3.55] - 2026-12-25 - the client's yes to the design board is recognized
+
+- `design_board.py approve --approval-id` asked Command Center's record for the bare word `design_board` and for a typed company name, so every honest yes was refused and the page stopped at its board. It now compares the record's account with the run's own (this box's account when the run names none) and the company with the one this box's Command Center serves. A yes for another account, another board or another kind, one that ran out or was taken back, is still refused.
+
+## [1.3.51] - 2026-12-25 - a picture beside the words keeps its own shape, and a line under a button says what the visitor gets
+
+- `shared-utils/signature_launch/design/blocks/close/close.css`: the picture beside the founder's letter keeps its own shape. It stood in a frame of 3 to 4, so an owner's wide photo of an open notebook lost its left side. On a wide screen it stays beside the letter's headline and no longer follows the reader down, which left a hole above it.
+- `shared-utils/signature_launch/design/blocks/story/story.css`, `blocks.json`: the same for the two sections with a picture in one half and the words in the other. Pictures that words stand on, and the round, arched and cut ones, are framed as before.
+- `shared-utils/signature_launch/design/conversion/conversion_plan.py`: a line under a button whose whole message is our checkout page or the next page ("You pay on the next page.", "Your next step is the checkout page.") is refused. A line that names it and says what the visitor gets passes.
+- No page check, mark or limit changes.
+## [1.3.52] - 2026-12-24 - the pin of Skill 74's KIE adapter follows the file
+
+- `references/external-authorities.json`: Skill 71 pin re-stamped to bffdd75a (2026-12-24), veo alias verified harmless to Skill 71.
+
 ## [1.3.50] - 2026-12-24 - the average of a look covers every line, one misread word ends no look, and the client hears first when a model cannot make a page
 
 - `scripts/render_page.py`: a page's pictures are taken with reduced motion, as the motion kit asks of picture tools. On a busy computer the scroll outran a part that appears on sight, and its logo or photo was missing from the picture.

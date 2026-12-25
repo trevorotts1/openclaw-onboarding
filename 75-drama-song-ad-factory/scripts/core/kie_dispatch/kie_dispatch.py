@@ -970,7 +970,8 @@ def submit_burst(jobs, *, spend=None, estimate=None, balance=None,
     """F-SPD-1: the production run path for a burst. Never a drip.
 
     One call sends every ready job at once, slowest route first (N-97),
-    paced at 20 per 15 s by the governor (N-79). The spend guard runs
+    paced at the one KIE pace in references/speed-limits.json by the governor
+    (N-79). The spend guard runs
     BEFORE the pass (N-87): a stop sends nothing and returns the one line.
     A caller that already sent part of these ready jobs (submitted_batches
     > 1) is refused STAGGERED_SEND (N-79). No H3 or lip-sync job is sent
@@ -1061,7 +1062,7 @@ def submit_burst(jobs, *, spend=None, estimate=None, balance=None,
                                   "reason": _link_hit.get("code")}]}
     receipt = submit_all_ready(ordered, max_concurrency=max_concurrency,
                                ledger=ledger, runner=runner, timeout=timeout)
-    receipt["paced_per_window"] = _pacer.max_at_once() if _pacer else 20
+    receipt["paced_per_window"] = _pacer.max_at_once() if _pacer else _LG.kie_pace()[0]
     # N-88: a failed/refused job costs 0 and comes back fast. Put the jobs to
     # send again at once in the receipt (same stage, up to twice); the run
     # loop resubmits them the moment this burst returns, never one by one.
@@ -2357,6 +2358,7 @@ def _dispatch_pipeline(*, model, request, save_dir, ledger_db, run_id, logical_k
             ML.assert_allowed(model)
         except ML.ModelLockError as e:
             return envelope("dispatch", "rejected", e.reason,
+                            e.message if e.reason == ML.KLING_CODE else
                             "the allowed video models are exactly the models "
                             "on price-menu.md (seedance-1.5-pro included). "
                             "Take the refusal to the owner.",

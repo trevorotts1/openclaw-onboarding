@@ -64,7 +64,7 @@ def test_transcript_one_question_per_turn_with_options_and_recommendation():
             assert not any(IC.REC in l for l in opts) and t.endswith("like $25.")
             continue
         assert sum(IC.REC in l for l in opts) == 1                   # one RECOMMENDED
-        assert re.search(r"I recommend option \d+ \(.+\) because .+\.", t)
+        assert re.search(r"I recommend .+ because .+\.", t)
         assert t.endswith('say "recommended".')
 
 

@@ -15,7 +15,8 @@ It speaks the U2 service contract verbatim (branch unit/U2, head 8f344a1d):
     GET  /api/studio/health
     POST /api/studio/enroll                      {enrollment_secret, label?}   no key
     POST /api/studio/link                        header x-ds-key  {rotate}
-    POST /api/studio/checkin                     header x-ds-key  {agnes_remembered, agnes_progress?}
+    POST /api/studio/checkin                     header x-ds-key  {agnes_remembered, agnes_progress?,
+                                                                   own_plan_ready?, own_plan_line?}
     GET  /api/studio/orders/<id>                 header x-ds-key
     POST /api/studio/orders/<id>/state           header x-ds-key  {event, reason?}
     POST /api/studio/uploads                     header x-ds-key  {channel, ...}
@@ -24,7 +25,8 @@ It speaks the U2 service contract verbatim (branch unit/U2, head 8f344a1d):
 `event` is one of claim | needs_you | answer | ready | deliver | done | cancel.
 The check-in carries the client's remembered Agnes answer and, while a run's
 Agnes job is active, that run's small progress record (SPEC A11) - neither is a
-secret, and the key never rides on either.
+secret, and the key never rides on either. Where the client's own plan may be
+picked as the video maker it says so, with the one line about it (T04-23).
 
 SECRETS: the presented key comes from env `DS_KEY` first, else the state
 folder's `machine.key` (SPEC §2/§6) — never argv, never a file the caller names
@@ -1172,10 +1174,31 @@ def active_agnes_progress(runs_root):
     return dict(record, order_id=order_id)
 
 
+def own_plan_line(skill_root):
+    """The one line about the client's own plan as a video maker, or None when it
+    may not be picked on this computer (T04-23, R-VID-9).
+
+    The engine's `video_generic` is the one judge: the plan's key is here AND its
+    entry in the model list is complete. Only that line leaves here: never the
+    key, its name or an address. A skill copy without that module, or any fault
+    in it, is a no, and the check-in goes on.
+    """
+    _skill_core(skill_root)
+    try:
+        from engine import video_generic  # noqa: PLC0415
+        return video_generic.plan_line(video_generic.OWN)
+    except Exception:  # noqa: BLE001 - never stop a check-in on this import
+        return None
+
+
 def checkin_body(skill_root, runs_root, client_dir=None):
-    """The check-in body (SPEC A11): the remembered Agnes answer, and the active
-    run's progress record while its Agnes job is still running."""
+    """The check-in body (SPEC A11): the remembered Agnes answer, the active run's
+    progress record while its Agnes job is still running, and the own plan where
+    it may be picked. A check-in that does not name the own plan is a no."""
     body = {"agnes_remembered": remembered_agnes(skill_root, client_dir)}
+    line = own_plan_line(skill_root)
+    if line:
+        body.update(own_plan_ready=True, own_plan_line=line)
     progress = active_agnes_progress(runs_root)
     if progress is not None:
         body["agnes_progress"] = progress
@@ -1818,6 +1841,61 @@ def _fetch_uploads(base, key, order, run_dir, *, timeout=120):
     return records, warnings
 
 
+def _engine_for(skill_root, run_dir, order):
+    """The skill's `factory` module when this order runs on the engine (U40), else None: today's flow.
+
+    A run that began stays where it began: `control/order.json` is the engine's and
+    `control/studio-order.json` without it is today's flow. The switch is asked for a new order
+    only, and only for one that answers the questions the engine works from (`video_kind`).
+    """
+    control = pathlib.Path(run_dir) / "control"
+    ours = (control / "order.json").is_file()
+    if not ours and ((control / "studio-order.json").is_file()
+                     or "video_kind" not in (order.get("reply_ids") or [])):
+        return None
+    _skill_core(skill_root)
+    from intake_preflight import card_session_cli, factory  # noqa: PLC0415
+    return factory if ours or card_session_cli.engine_enabled() else None
+
+
+def _start_on_engine(engine, run_dir, order, order_record):
+    """The answers into the run, then the engine's plan. The halt record when the order can not
+    start, else None. `control/order.json` says that this run is the engine's, so it comes before
+    `studio-order.json`, and an order that has it is not judged again. A plan that fails after that
+    is made by the next `resume`, which says what is wrong."""
+    from choice_card.intake_card import questionnaire  # noqa: PLC0415
+    from intake_preflight import card_session_cli  # noqa: PLC0415
+    saved = {"status": "started", "replies": order.get("replies"),
+             "reply_ids": order.get("reply_ids")}
+    control = run_dir / "control"
+
+    def keep(name, what):
+        part = control / (name + ".part")
+        part.write_text(json.dumps(what, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(part, control / name)
+
+    if not (control / "order.json").is_file():
+        (control / "intake-session.json").unlink(missing_ok=True)     # of a start that was cut off
+        try:
+            engine.engine_order(run_dir, saved, order_record)
+        except Exception as exc:  # noqa: BLE001 - one bad order never stops the box
+            sys.stderr.write("studio_bridge: %s: the engine has no order: %r\n" % (run_dir.name, exc))
+            return _write_halted(run_dir, 0, {}, "INVALID_OPTION" if isinstance(exc, engine.OrderRefused)
+                                 else "ENGINE_NOT_READY")
+        # A finished chat, as every run has one: `card` and `answer` never ask this client again.
+        keep("intake-session.json", {
+            "schema": card_session_cli.FILE_CARD, "done": True, "events": [], "answers": {},
+            "profile": {}, "pending": None, "questions": questionnaire.load_questions()})
+    keep("order.json", saved)
+    keep("studio-order.json", order_record)
+    (control / REPLAY_HALTED_FILE).unlink(missing_ok=True)
+    try:
+        engine.start_engine_run(run_dir)
+    except Exception as exc:  # noqa: BLE001 - the run is on the engine's list already
+        sys.stderr.write("studio_bridge: %s: the plan failed: %r\n" % (run_dir.name, exc))
+    return None
+
+
 def cmd_poll(args):
     """Check in, claim one waiting order, replay it, print one JSON line.
 
@@ -1994,6 +2072,11 @@ def cmd_poll(args):
         # print a relative run_dir and a next that resolves somewhere else).
         run_dir = (pathlib.Path(args.runs).expanduser() / order_id).resolve()
 
+        # The three checks below hold the answers against today's card. An order of the engine
+        # answers other questions: `engine_order` holds it against those.
+        engine = _engine_for(args.skill_root, run_dir, order)
+        judged = {} if engine else order
+
         # Each answer travels with the text of the option the client picked
         # (S75-059): a page whose option list was reordered would replay a
         # different choice than the one shown. The text after the number is
@@ -2001,7 +2084,7 @@ def cmd_poll(args):
         # reply the card receives is its number - a typed brief answer passes
         # through exactly as written.
         replies, text_mismatch = _plain_replies(args.skill_root,
-                                                order.get("replies") or [],
+                                                judged.get("replies") or [],
                                                 args.client_dir)
         if text_mismatch is not None:
             at, question_id, page_text, card_text = text_mismatch
@@ -2021,7 +2104,7 @@ def cmd_poll(args):
         # screen's answer onto another question, so the card's own ids are
         # compared first: a difference waits on the client (`halted`), never a
         # shifted run.
-        ids_mismatch = _reply_id_mismatch(args.skill_root, order.get("reply_ids"),
+        ids_mismatch = _reply_id_mismatch(args.skill_root, judged.get("reply_ids"),
                                           replies, args.client_dir)
         if ids_mismatch is not None:
             page_ids, asked_ids = ids_mismatch
@@ -2039,7 +2122,8 @@ def cmd_poll(args):
         # answers, so the order waits on the client (`needs_you`, never
         # cancelled) and nothing is written (SPEC B1). The claim is released so
         # a refused order never blocks the box, exactly as a halted one does not.
-        mismatch = _question_mismatch(args.skill_root, replies, args.client_dir)
+        mismatch = None if engine else _question_mismatch(
+            args.skill_root, replies, args.client_dir)
         if mismatch is not None:
             code = _refuse_mismatch(base, key, order_id, mismatch)
             led.release_order(order_id, BRIDGE_OWNER)
@@ -2058,29 +2142,36 @@ def cmd_poll(args):
                             "title": title, "base_url": base}
             if uploads:
                 order_record["uploads"] = uploads
-            # The run dir knows WHERE the studio is; it never holds the key.
-            (control / "studio-order.json").write_text(
-                json.dumps(order_record, sort_keys=True) + "\n",
-                encoding="utf-8")
+            if engine:
+                record = _start_on_engine(engine, run_dir, order, order_record)
+                if record:
+                    return _halt_order(led, base, key, order_id, record)
+                factory = engine.__file__
+            else:
+                # The run dir knows WHERE the studio is; it never holds the key.
+                (control / "studio-order.json").write_text(
+                    json.dumps(order_record, sort_keys=True) + "\n",
+                    encoding="utf-8")
 
-            # The run's state authority, at claim time, so the very next command works.
-            if _ensure_run_state(args.skill_root, run_dir, order_id) is None:
-                return EXIT["error"]
+                # The run's state authority, at claim time, so the very next command works.
+                if _ensure_run_state(args.skill_root, run_dir, order_id) is None:
+                    return EXIT["error"]
 
-            code, factory = _replay(args.skill_root, run_dir, replies)
-            if code == EXIT["halted"]:
-                # The order waits on the client: needs_you, the halt receipt and
-                # the claim released - no wake line and no run for it, and the
-                # box is free for the next order.
-                return _halt_order(led, base, key, order_id,
-                                   _read_halted(run_dir)
-                                   or {"reason_code": "REPLAY_HALTED"})
-            if code != EXIT["ok"]:
-                return code
-            _board_epic(args.skill_root, order_id, title)
+                code, factory = _replay(args.skill_root, run_dir, replies)
+                if code == EXIT["halted"]:
+                    # The order waits on the client: needs_you, the halt receipt and
+                    # the claim released - no wake line and no run for it, and the
+                    # box is free for the next order.
+                    return _halt_order(led, base, key, order_id,
+                                       _read_halted(run_dir)
+                                       or {"reason_code": "REPLAY_HALTED"})
+                if code != EXIT["ok"]:
+                    return code
+            if not engine:               # the engine keeps one card of its own (progress.py)
+                _board_epic(args.skill_root, order_id, title)
             out_line = {"order_id": order_id, "run_dir": str(run_dir),
-                        "next": "%s %s next --run-dir %s"
-                                % (sys.executable, factory, run_dir),
+                        "next": "%s %s %s --run-dir %s"
+                                % (sys.executable, factory, "resume" if engine else "next", run_dir),
                         "db": db, "fence": fence,
                         "claim_token": st.get("claim_token")}
             if upload_warnings:

@@ -4,7 +4,7 @@
 PURPOSE
 -------
 Make Skill 6 *template-first*. Before any net-new funnel is generated, classify the
-request, score it against the Brunson funnel-template library (the 38 structured
+request, score it against the Brunson funnel-template library (the 39 structured
 templates the group agents produced), and:
 
   * if the best score clears the confidence threshold  -> decision = USE_TEMPLATE
@@ -49,7 +49,7 @@ DESIGN
 * stdlib-only, deterministic, no network. Lexical scorer by default; an optional
   embedding hook (``embed_fn``) can be supplied for semantic re-ranking (scaffolded —
   see ``EmbeddingReranker``; the lexical path is the one that is wired and proven).
-* Robust loader: the 38 template JSONs use TWO schema dialects — camelCase
+* Robust loader: the 39 template JSONs use TWO schema dialects — camelCase
   (``whenToUse`` / ``pageStructure`` / ``copyFramework``) and snake_case
   (``when_to_use`` / ``page_structure`` / ``copy_framework``). ``primaryPersona`` may
   be a string, a persona-id, or an object ``{slug,book,script,role}``. The loader
@@ -415,7 +415,7 @@ class Catalog:
         self.root = root
         self.templates = templates
         self.personas = personas          # persona-id -> persona record (cross-group)
-        # The 38 funnel ids are currently UNIQUE, but key a collision-safe 'group/id'
+        # The 39 funnel ids are currently UNIQUE, but key a collision-safe 'group/id'
         # index too (mirrors the Skill-44 fix) so a future duplicate bare id can never
         # silently cross-wire the wrong template.
         self.by_id = {t["id"]: t for t in templates}

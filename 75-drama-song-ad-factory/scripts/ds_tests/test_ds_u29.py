@@ -6,13 +6,16 @@ R-SONG-8   each landed take has its own timings file before its delivery check r
 R-SONG-11  a 60-second order with a 64-second take gives a 64-second plan and a price that matches
            it; a 75-second take is remade; a take that pushes the price over the limit raises one
            money question and sends no clip
+R-SONG-10  "This check never stops a run": a take whose word times never come goes on without them
+           (rows U29-F1 to U29-F3)
 
 Free: the real plan, ledger, song part, ladder, sender, decisions and Skill 74 talk to the fake KIE
 on this computer. Two small parts stand in for units that are not built yet: the delivery check and
 the cut plan. They write down which files were there at the moment they could start.
 
 The fake answers the way KIE's own pages show it: a track id that can not be guessed from the task
-id, a section tag stuck to the first word, and the music before the voice.
+id, a section tag stuck to the first word, and the music before the voice. Where a wait is tested, the
+clock is a planted one.
 
 Run: python3 -m pytest 75-drama-song-ad-factory/scripts/ds_tests/test_ds_u29.py
 """
@@ -31,6 +34,7 @@ del _s75u, _s75o
 # --- end s75 test isolation ---
 import hashlib
 import io
+import itertools
 import json
 import shutil
 import subprocess
@@ -48,7 +52,7 @@ SKILL_74 = SKILL.parent / "74-kie-live-adapter" / "scripts" / "kie_live_adapter.
 sys.path[:0] = [str(CORE), str(SKILL.parent / "shared-utils")]
 
 from engine import decisions, ladder, ledger, planner, sender, song, timings    # noqa: E402
-from engine.testing.fake_kie import FakeKie                                     # noqa: E402
+from engine.testing.fake_kie import FakeClock, FakeKie                          # noqa: E402
 
 pytestmark = pytest.mark.skipif(not SKILL_74.is_file(), reason="Skill 74 is not beside this copy")
 
@@ -63,6 +67,7 @@ We rise above the noise tonight
 
 [End]"""
 SHEET = [line for line in LYRICS.splitlines() if line and not line.startswith("[")]
+WORDS = len(" ".join(SHEET).split())
 GENERATE = "ai-music-api/generate"
 ORDER = {"video": "music", "length_s": 60, "longest_clip_s": 45, "takes_per_clip": 1,
          "takes_per_request": 2, "characters": 1, "places": 1, "products": 0, "see": ["sound"],
@@ -90,12 +95,35 @@ def aligned(length_s):
     return {"alignedWords": words, "hootCer": 0.38, "isStreamed": False}
 
 
-class Suno(FakeKie):
-    """`lengths` holds what each song request in turn brings back, in seconds."""
+class Killed(BaseException):
+    """The engine died here."""
 
-    def __init__(self, lengths):
-        super().__init__(seconds=0.0)
+
+class Clock(FakeClock):
+    """Time stands still while a call to KIE is open, and moves on 5 seconds when the engine rests."""
+    calls, killed, stop_at = (lambda self: 0), (lambda self: False), float("inf")
+
+    def all_calls_over(self):
+        patience = time.monotonic() + 60
+        while self.calls():
+            assert time.monotonic() < patience, "a call never came back"
+            time.sleep(0.0002)
+
+    def sleep(self, seconds):
+        self.all_calls_over()
+        if self.now >= self.stop_at or self.killed():
+            raise Killed
+        self.now += 5
+
+
+class Suno(FakeKie):
+    """`lengths` holds what each song request in turn brings back, in seconds. Until `quiet_until`,
+    KIE says `quiet` when it is asked again about a song whose files are fetched already."""
+
+    def __init__(self, lengths, clock=time.time):
+        super().__init__(clock, seconds=0.0)
         self.lengths, self.tracks, self.split_names = list(lengths), {}, ("Instrumental", "Vocals")
+        self.quiet_until, self.quiet = 0, "{}"
         self.on(timings.TIMING, sync=aligned(60))
 
     def _create(self, asked):
@@ -115,6 +143,8 @@ class Suno(FakeKie):
             data["resultJson"] = json.dumps({"data": [
                 {"id": key, "audio_url": "%s/files/%s/%s.wav" % (self.url, task, key)}
                 for key, t in self.tracks.items() if t["task"] == task]})
+            if sum(t == task for _, t in self.looks) > 1 and self.clock() < self.quiet_until:
+                data["resultJson"] = self.quiet
         elif data.get("state") == "success" and job["model"] == timings.SPLIT:
             data["resultJson"] = json.dumps({"resultUrls": [
                 "%s/files/%s/ab12_%s.wav" % (self.url, task, name) for name in self.split_names]})
@@ -122,7 +152,7 @@ class Suno(FakeKie):
 
     def answer(self, method, path, body):
         name = path.rsplit("/", 1)[-1].split(".")[0]
-        if path.startswith("/files/"):
+        if path.startswith("/files/") and self.jobs[path.split("/")[2]]["model"] != timings.TIMING:
             return 200, (self.tracks[name]["data"] if name in self.tracks else
                          tone(60, 7777 if name.endswith("Vocals") else 5))
         return super().answer(method, path, body)
@@ -134,8 +164,9 @@ class Suno(FakeKie):
 class Run:
     """A clean run folder on the real engine."""
 
-    def __init__(self, folder, monkeypatch, lengths, **order):
-        self.patch, self.kie, self.seen = monkeypatch, Suno(lengths), {}
+    def __init__(self, folder, monkeypatch, lengths, clock=None, **order):
+        self.patch, self.clock, self.seen = monkeypatch, clock, {}
+        self.kie = Suno(lengths, clock.time if clock else time.time)
         (folder / "data").mkdir()
         for name, value in {
                 "OPENCLAW_HOME": folder / "openclaw", "OPENCLAW_DATA_ROOT": folder / "data",
@@ -147,11 +178,21 @@ class Run:
         monkeypatch.setattr(sender, "LOOK_GAPS_S", ((float("inf"), 0.01),))
         monkeypatch.setattr(decisions, "FACES", {})        # no chat, page or board in this test
         self.folder = (folder / "openclaw" / "drama-runs" / "run").resolve()
-        planner.plan(self.folder, dict(ORDER, **order))
+        planner.plan(self.folder, dict(ORDER, **order), self.kie.clock)
         self.sound = self.folder / "sound"
 
-    def engine(self, pick=None, money=None, parts=None):
-        """Turn the engine until nothing moves; the client answers as told."""
+    def plant(self, **do):
+        """The next word-times jobs go like this, and not the usual way."""
+        self.kie.on(timings.TIMING, **do)
+        self.kie.rules.insert(0, self.kie.rules.pop())
+
+    def lines(self):
+        return [json.loads(line) for line in (self.folder / "ledger.jsonl").read_text(
+            encoding="utf-8").splitlines()]
+
+    def engine(self, pick=None, money=None, parts=None, dies_after=float("inf")):
+        """Turn the engine until nothing moves; the client answers as told. With a planted clock it
+        can be killed after so many seconds."""
         answers, end = {"song-choice": pick, timings.MONEY: money}, time.monotonic() + 60
 
         def client(run):
@@ -167,10 +208,18 @@ class Run:
         def decide(run):
             decisions.work(run)
 
+        send, times = sender.Sender(), timings.Timings()
         self.patch.setattr(ledger, "_workers", lambda: parts or [
-            client, self.not_built_yet, decide, ladder.work, sender.Sender().work, song.work,
-            timings.Timings().work])
-        told = ledger.engine(sleep=lambda s: time.sleep(0.02))
+            client, self.not_built_yet, decide, ladder.work, send.work, song.work, times.work])
+        if self.clock:
+            self.clock.stop_at = self.clock.now + dies_after
+            self.clock.calls = lambda: len(send.busy) + len(times.asking)
+        try:
+            told = ledger.engine(self.kie.clock, self.clock.sleep if self.clock else (
+                lambda s: time.sleep(0.02)))
+        except Killed:
+            self.clock.all_calls_over()
+            return ledger.Ledger(self.folder)
         assert "error" not in told[str(self.folder)], told
         return ledger.Ledger(self.folder)
 
@@ -315,6 +364,211 @@ def test_a_voice_that_can_not_be_told_from_the_music_is_never_guessed(studio):
     end = run.engine(pick="Song 1")
     assert not (run.sound / "voice.wav").exists() and "cut-plan" not in run.seen
     assert "which of the 2 files is the voice" in end.items["voice-split"]["error"]
+
+
+# ── R-SONG-10: word times that never come do not stop the run (U29-F1 to U29-F3) ─
+
+def held_up(run, end):
+    """What still waits once a song is picked; [] when the run went on to the cut plan."""
+    return late_files(run) + [n for n in ("check-take-01", "check-take-02", "check-take-03")
+                              if n not in run.seen] + [
+        i["id"] for i in end.items.values() if i["kind"] == "timing" and i["status"] != "done"]
+
+
+def written(run):
+    """{take: the number of words in its file, once for every time the file was written}"""
+    found = {}
+    for line in run.lines():
+        if line["event"] == "timings" and "take" in line:
+            found.setdefault(line["take"], []).append(line["words"])
+    return found
+
+
+def waited(run):
+    """Seconds from the moment the songs were here to the moment every take had its words file."""
+    at = {line["item"]: line["at"] for line in run.lines() if line.get("to") == "landed"}
+    return max(at["words-%02d" % n] for n in (1, 2, 3)) - at["song-01"]
+
+
+def test_u29_f1_a_job_that_gave_no_file_does_not_hold_the_run(studio):
+    run = studio()
+    run.plant(files=0, times=1)                    # done, paid for, and nothing in the answer
+    run.engine()
+    bare, = [n for n, words in written(run).items() if words == [0]]
+    end = run.engine(pick="Song %d" % bare)        # and the client picks that very song
+    assert held_up(run, end) == [] and end.decisions["song-choice"]["status"] == "answered"
+    assert written(run) == {n: [0 if n == bare else WORDS] for n in (1, 2, 3)}       # each file once
+    assert len(run.kie.sent(timings.TIMING)) == 3 and len(run.kie.sent(timings.SPLIT)) == 1
+    assert end.items["words-%02d" % bare]["status"] == "done"
+    doc = read(run.sound / "words.json")
+    assert (doc["take"], doc["length_s"], doc["words"], doc["lines"]) == (bare, 60.0, [], [])
+    assert "did not come out right" not in end.state()["next"]        # nothing is being made again
+
+    sends = len(run.kie.sends)                     # a second engine, later
+    run.engine()
+    assert len(run.kie.sends) == sends and written(run)[bare] == [0]
+
+
+@pytest.mark.parametrize("quiet_s,quiet", [
+    (600, "{}"), (float("inf"), "{}"), (float("inf"), "<html>"), (float("inf"), '{"data": [7]}')])
+def test_u29_f2_kie_says_what_it_calls_the_songs_late_or_never(studio, quiet_s, quiet):
+    run = studio(clock=Clock())
+    run.kie.quiet_until, run.kie.quiet = run.clock.now + quiet_s, quiet
+    end = run.engine(pick="Song 1")
+    assert held_up(run, end) == []
+    split, = run.kie.sent(timings.SPLIT)
+    if quiet_s == 600:                             # late, and still used
+        assert written(run) == {1: [WORDS], 2: [WORDS], 3: [WORDS]}
+        assert len(run.kie.sent(timings.TIMING)) == 3 and 600 <= waited(run) < 660
+        assert sorted(split) == ["audio_id", "task_id", "type"]
+    else:
+        assert written(run) == {1: [0], 2: [0], 3: [0]} and run.kie.sent(timings.TIMING) == []
+        assert ladder.RESTART_S <= waited(run) < ladder.RESTART_S + 60
+        # KIE can not be told which song to split, so it is handed the file
+        file = Path(read(run.sound / "takes.json")["takes"][0]["file"])
+        assert split.pop("type") == "separate_vocal" and list(split) == ["audio_url"]
+        assert split["audio_url"].startswith(run.kie.url + "/uploads/")
+        assert split["audio_url"].endswith("/" + file.name)
+
+
+JSON_ANSWER = {"data": json.dumps(aligned(60)).encode(), "ext": ".json"}
+
+
+@pytest.mark.parametrize("job,words,wait", [
+    (dict(JSON_ANSWER, seconds=600), WORDS, 600), ({"never": True}, 0, ladder.RESTART_S)])
+def test_u29_f2_a_job_that_is_answered_late_or_never(studio, job, words, wait):
+    run = studio(clock=Clock())
+    run.plant(times=1, **job)
+    end = run.engine(pick="Song 1")
+    assert held_up(run, end) == [] and wait <= waited(run) < wait + 60
+    assert sorted(written(run).values()) == sorted([[words], [WORDS], [WORDS]])
+    assert len(run.kie.sent(timings.TIMING)) == 3                     # it is not sent again
+
+
+def test_u29_f2_a_dead_engine_does_not_start_the_wait_again_or_lose_an_answer(studio):
+    for silence in ("job", "song"):
+        run = studio(clock=Clock())
+        if silence == "job":
+            run.plant(never=True)
+        else:
+            run.kie.quiet_until = float("inf")
+        run.engine(dies_after=600)
+        assert written(run) == {}
+        run.engine()                               # 15 minutes in all, not 10 and then 15
+        assert written(run) == {1: [0], 2: [0], 3: [0]}
+        assert ladder.RESTART_S <= waited(run) < ladder.RESTART_S + 60
+
+    late = studio(clock=Clock())
+    late.plant(seconds=300, **JSON_ANSWER)
+    late.engine(dies_after=60)
+    late.clock.now += 3600                         # the answer came, and no engine was there
+    late.engine()
+    assert written(late) == {1: [WORDS], 2: [WORDS], 3: [WORDS]}
+    assert len(late.kie.sent(timings.TIMING)) == 3
+
+
+@pytest.mark.parametrize("fails,words", [(3 * 3, WORDS), (None, 0)])
+def test_a_word_times_job_that_always_fails_stops_after_the_last_wait_of_the_ladder(
+        studio, fails, words):
+    run = studio(clock=Clock())
+    run.plant(fail=True, times=fails)
+    end = run.engine(pick="Song 1")
+    assert held_up(run, end) == [] and written(run) == {1: [words], 2: [words], 3: [words]}
+    assert len(run.kie.sent(timings.TIMING)) == 3 * 4                 # sent, twice more, once more
+    assert waited(run) >= 2 * timings.AGAIN_S + ladder.RESTART_S
+
+
+def test_u29_f1_and_f2_go_red_when_nothing_ends_the_wait(studio, monkeypatch):
+    real = timings.Timings._send_again
+
+    def never_closed(self, run):                   # as it was: an item without a file stays as it is
+        for item in run.items.values():
+            if item["kind"] == "timing" and str(item.get("error")).startswith("no_file"):
+                return
+        real(self, run)
+
+    monkeypatch.setattr(timings.Timings, "_send_again", never_closed)
+    run = studio(clock=Clock())
+    run.plant(files=0, times=1)
+    bad = held_up(run, run.engine(pick="Song 1"))
+    assert sorted(b[:5] for b in bad) == ["check", "cut-p", "timin"]
+
+    monkeypatch.setattr(timings.Timings, "_send_again", real)
+    monkeypatch.setattr(timings.Timings, "_over", staticmethod(lambda run, item: False))
+    for silent in ({"never": True}, None):         # as it was: the asking has no end
+        run = studio(clock=Clock())
+        if silent:
+            run.plant(**silent)
+        else:
+            run.kie.quiet_until = float("inf")
+        end = run.engine(pick="Song 1", dies_after=2 * ladder.RESTART_S)
+        assert {"check-take-01", "check-take-02", "check-take-03", "cut-plan"} < set(
+            held_up(run, end)) and written(run) == {}
+
+
+class Death:
+    """Kills the engine at the `moment`-th line about the word times of song 1: an even moment is just
+    before the line is on the disk, an odd one just after. Nothing of a dead engine writes again."""
+
+    def __init__(self, monkeypatch, moment):
+        self.armed, self.died, self.files, count = True, False, 0, itertools.count()
+        write, write_json = ledger.Ledger._write, song._write_json
+
+        def about_song_1(line):
+            names = [line.get("item")] + [i["id"] for i in line.get("items", ())]
+            return {"timing-01", "words-01"} & set(names) or "tracks" in line or (
+                line["event"] == "timings" and line.get("take") == 1)
+
+        def one_line(book, lines, show=True):
+            if self.is_dead():
+                raise Killed
+            if self.armed and any(map(about_song_1, lines)) and next(count) == moment // 2:
+                self.died = True
+                if moment % 2:
+                    write(book, lines, show)
+                raise Killed
+            write(book, lines, show)
+
+        def one_file(path, doc):
+            if self.is_dead():
+                raise Killed
+            self.files += path.name == "take-1-words.json"
+            write_json(path, doc)
+
+        monkeypatch.setattr(ledger.Ledger, "_write", one_line)
+        monkeypatch.setattr(song, "_write_json", one_file)
+
+    def is_dead(self):
+        return self.armed and self.died
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+@pytest.mark.parametrize("planted", ["no file", "no name"])
+def test_u29_f3_a_kill_at_any_moment_leaves_one_words_file_and_no_second_send(
+        studio, monkeypatch, planted):
+    monkeypatch.setattr(ladder, "RESTART_S", 60)
+    for moment in itertools.count():
+        run = studio(clock=Clock())
+        if planted == "no file":
+            run.plant(files=0)
+        else:
+            run.kie.quiet_until = float("inf")
+        with monkeypatch.context() as patch:
+            death = Death(patch, moment)
+            run.clock.killed = death.is_dead
+            run.engine()
+            death.armed = False                    # the next engine lives
+            end = run.engine(pick="Song 1")
+        assert held_up(run, end) == [] and death.files == 1, moment
+        assert read(run.sound / "take-1-words.json")["words"] == []
+        # R-ENG-3: only a send whose own answer got lost with the engine may go out twice, marked
+        lost = sum(bool(i.get("possible_double_send")) for i in end.items.values())
+        most = 3 if planted == "no file" else 0
+        assert most <= len(run.kie.sent(timings.TIMING)) <= most + lost, moment
+        run.kie.close()
+        if not death.died:
+            break
+    assert moment > 15                             # every line was tried, before and after
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="no FFmpeg")

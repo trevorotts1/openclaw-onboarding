@@ -10,7 +10,8 @@ is down, stop and ask the owner with the next approved option and its price.
 Pieces:
 - ALLOWED_VIDEO_MODELS  static fallback list mirroring price-menu.md
 - parse_price_menu()    reads the men table; tests assert parse == static
-- assert_allowed(m)     raises ModelLockError(MODEL_NOT_ON_MENU) off-menu
+- assert_allowed(m)     raises ModelLockError(MODEL_NOT_ON_MENU) off-menu, and
+                        KLING_NOT_USED for a Kling id, on the menu or not
 - lock_run_model(...)   writes the chosen model into run state (choice card)
 - read_locked_model(..) the dispatch gate reads this; None = fail-closed
 - check_video_model_delivery(receipt, locked) for the delivery gate (F16)
@@ -23,7 +24,12 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+import sys
 from pathlib import Path
+
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from video_router.video_router import KLING_CODE, kling_refusal  # noqa: E402
 
 TOOL_NAME = "model_lock"
 SCHEMA_VERSION = "blackceo.model-lock/v1"
@@ -47,6 +53,7 @@ ALLOWED_VIDEO_MODELS = (
     "wan/3-0-video",
     "kling-3.0/video",
     "bytedance/seedance-2-mini",
+    "happywan/video",
 )
 
 # Decision 5 default: MiniMax H3 768P - the id price-menu.md names for the
@@ -198,10 +205,15 @@ def _hit(model):
 
 
 def assert_allowed(model):
-    """Refuse anything not on price-menu.md (seedance-1.5-pro included).
+    """Refuse anything not on price-menu.md (seedance-1.5-pro included), and
+    every Kling id, even while the menu still lists one.
 
-    Raises ModelLockError(reason='MODEL_NOT_ON_MENU'); returns model on pass.
+    Raises ModelLockError(reason='MODEL_NOT_ON_MENU' or 'KLING_NOT_USED');
+    returns model on pass.
     """
+    kling = kling_refusal(model)
+    if kling:
+        raise ModelLockError(KLING_CODE, kling, model=model)
     if model and _hit(model):
         return model
     raise ModelLockError(
@@ -230,8 +242,8 @@ def _db(state_store):
 def lock_run_model(state_store, run_id, model=None):
     """Write the chosen video model into run state (choice card step).
 
-    model None -> DEFAULT_VIDEO_MODEL. Refuses off-menu models with
-    MODEL_NOT_ON_MENU (the card only ever offers menu models). Re-locking
+    model None -> DEFAULT_VIDEO_MODEL. Refuses what assert_allowed refuses
+    (the card only ever offers menu models). Re-locking
     the same run replaces the choice (the card is the single writer).
     """
     chosen = model or DEFAULT_VIDEO_MODEL

@@ -122,8 +122,8 @@
   margin: calc(var(--sl-space-8) * -1) var(--sl-space-9) var(--sl-space-6) 0;
 }
 
+/* No words stand on this picture, so it keeps its own shape: an owner's wide photo lost its sides in a tall frame. */
 .sl-letter-frame .sl-letter-image {
-  aspect-ratio: 3 / 4;
   border-radius: var(--sl-radius-lg);
   box-shadow: var(--sl-shadow-4);
 }
@@ -323,10 +323,8 @@
     align-items: start;
   }
 
-  /* A long letter outruns the portrait, so the portrait keeps the reader company. */
+  /* It stays beside the letter's headline: one that followed the reader left a hole above it in a picture of the whole page. */
   .sl-letter-frame {
-    position: sticky;
-    top: var(--sl-space-6);
     margin-right: 0;
     margin-bottom: 0;
   }

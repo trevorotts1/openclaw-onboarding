@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import split_fixtures as fx  # noqa: E402
 from ufa.adapters.access import access as access_module  # noqa: E402
+from ufa.adapters.skill06.bridge import Skill6CallError  # noqa: E402
 from ufa.core.contracts import contract_tests as ct, records, stand_ins  # noqa: E402
 from ufa.core.contracts.interfaces import NotAuthorized  # noqa: E402
 
@@ -85,6 +86,47 @@ class A1DomainAndTrace(unittest.TestCase):
                         self.assertIsNone(parts.store.get("client-a", kind, "run-a:experiment-1"))
                 domain = parts.access.cached_report("client-a", "location-a", "binding-a")["domain"]
                 self.assertEqual((connected, step), (domain["connected"], domain["next_step"]), domain["how_read"])
+
+    def test_only_the_domain_of_this_pages_funnel_counts_for_the_split(self):
+        """Another funnel of the account has the domain; the funnel that holds this page has none."""
+        def skill6(domain_id):
+            def child(argv, environment, folder, input_text, timeout_seconds):
+                answer = {"ok": False, "error_type": "NotPlayed"}  # Access also asks for Skill 6's probe
+                if json.loads(input_text)["op"] == "list_funnels":
+                    answer = {"ok": True, "value": [{"locationId": "location-a", "domainId": domain_id},
+                                                    {"locationId": "location-a", "domainId": "domain-other"}]}
+                return {"exit_code": 0, "output": json.dumps(answer), "error_output": "", "timed_out": False}
+            return child
+        parts = fx.build(state="planned", skill06=fx.FakeSkill06("works", funnel={"domain": False, "pages": ["page-1"]}))
+        parts.host.skills, parts.host.child = {6: "skills/06"}, skill6("")
+        parts.store.put("binding", ct.example("binding"))
+        parts.access = access_module.Access(parts.store, host=parts.host, now=parts.now, prereq_reader=lambda *a: [])
+        self.assertEqual("yes", parts.access.report("client-a", "binding-a")["domain"]["connected"], "the account-wide answer stays")
+        result = ok(parts, "split.start")
+        self.assertEqual(("refused", "missing_prerequisite"), (result["state"], result["failure_code"]))
+        self.assertIn("new funnel starts without a domain", result["recovery_action"])
+        self.assertIn("Settings, Domain, Save", result["recovery_action"])
+        self.assertEqual([result["recovery_action"]], result["details"]["setup_steps"])
+        self.assertEqual(["funnel-1"], parts.skill06.funnels_asked, "the funnel that holds this page is the one asked about")
+        self.assertEqual([], parts.skill06.handled, "no split_step or page.install was sent")
+        self.assertEqual(parts.experiment, parts.store.get("client-a", "experiment", "experiment-1"))
+        for kind in ("split_draft", "split_run"):
+            self.assertIsNone(parts.store.get("client-a", kind, "run-a:experiment-1"))
+
+    def test_a_funnel_domain_that_cannot_be_read_is_not_a_yes(self):
+        for label, funnel, state, code in (
+                ("no answer from Skill 6", Skill6CallError("unknown", "Skill 6 did not answer in time.", retry="after_reconcile"),
+                 "unknown", "unknown_outcome"),
+                ("Skill 6 stopped", Skill6CallError("failed", "Skill 6 stopped: the funnel list does not name this funnel",
+                                                    failure_code="provider_refused"), "failed", "provider_refused"),
+                ("an answer with no domain field", {}, "failed", "check_failed")):
+            with self.subTest(label):
+                parts = fx.build(state="planned", skill06=fx.FakeSkill06("works", funnel=funnel))
+                result = ok(parts, "split.start")
+                self.assertEqual((state, code), (result["state"], result["failure_code"]), result["message"])
+                self.assertEqual([], parts.skill06.handled)
+                self.assertEqual(["funnel-1"], parts.skill06.funnels_asked)
+                self.assertEqual(parts.experiment, parts.store.get("client-a", "experiment", "experiment-1"))
 
     def test_owner_yes_is_checked_before_any_change(self):
         parts = fx.build(state="planned")

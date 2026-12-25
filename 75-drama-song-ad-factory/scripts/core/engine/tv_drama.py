@@ -974,6 +974,19 @@ def work(run):
         return False
     sound = Path(run.folder) / "sound"
     going = False
+    waiting = [item for item in list(run.items.values())
+               if item["kind"] == "text" and item["status"] == "todo"
+               and item["id"].startswith("script-") and item["id"][7:].isdigit()
+               and not item.get("brief")]
+    if waiting:
+        try:
+            brief = script_brief(order.get("length_s"))
+        except (TypeError, ValueError):
+            brief = None
+        if brief:
+            for item in waiting:
+                run.note(item["id"], brief=brief)
+            going = True
     track = run.items.get("voice-track")
     if track is not None and track["status"] == "ready":
         going = _voice_stage(run, track, sound) or going

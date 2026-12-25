@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """U03: one KIE pace number and one shared counter.
 
-R-KIE-1  the window length is written in one place; a planted second copy is found.
+R-KIE-1  the window length is written in one place; a planted second copy is found. No old 15 s pace
+         sentence stays in Skill 75 or shared-utils; a planted old copy in any corrected file is found.
 R-KIE-2  three programs, 40 fake jobs each, one key: never more than 20 in 10 s, out in 60 s, fair turns.
 R-REG-3  two programs, 100 fake jobs at the same moment, one key: never more than 20 in 10 s, out in 50 s.
 
@@ -42,9 +43,15 @@ import pytest
 S75 = Path(__file__).resolve().parents[2]
 SKILLS = S75.parent
 SHARED = SKILLS / "shared-utils"
-S74 = SKILLS / "74-kie-live-adapter"
-KIE_SKILLS = ("66-kie-image", "67-kie-video", "68-kie-audio", "74-kie-live-adapter")
-PACE_FILE = "75-drama-song-ad-factory/references/speed-limits.json"
+# Neighbours stand numbered in onboarding (66-kie-image, ...) and plain in a claude-nine install (kie-image, ...).
+def _neighbour(*names):
+    return next((SKILLS / n for n in names if (SKILLS / n).is_dir()), SKILLS / names[0])
+
+
+S74 = _neighbour("74-kie-live-adapter", "kie-live-adapter")
+KIE_SKILLS = tuple(p.name for p in (_neighbour("66-kie-image", "kie-image"), _neighbour("67-kie-video", "kie-video"),
+                                    _neighbour("68-kie-audio", "kie-audio"), S74))
+PACE_FILE = "%s/references/speed-limits.json" % S75.name
 KEY = "fake-key-for-u03"
 JOBS, SECONDS = 20, 10.0          # KIE's own limit, https://docs.kie.ai/
 
@@ -163,7 +170,8 @@ def problems(sent, jobs, limit_s, fair=0):
         start = times[0] + k * SECONDS
         for who in {w for w, _ in sent}:
             n = sum(w == who and start <= t < start + SECONDS for w, t in sent)
-            if n < fair:
+            left = sum(w == who and t >= start for w, t in sent)
+            if n < min(fair, left):      # fewer than `fair` left and all of them out: it finished, it was not starved
                 bad.append("%s got %d jobs out in window %d" % (who, n, k + 1))
     return bad
 
@@ -185,11 +193,25 @@ def test_the_sending_checks_can_fail(sends):
     assert "presentation got 0 jobs out in window 1" in problems(greedy, 120, 60, fair=4)
 
 
+@pytest.mark.parametrize("out,wrong", [      # jobs out in windows 1 to 6; every program has 40, every window holds 20
+    # as on GitHub, 24 December 2026: 38 of its 40 were out after five windows, so only 2 were left for the last one
+    ({"drama-studio": [6, 6, 6, 7, 7, 8], "presentation": [8, 8, 8, 7, 7, 2], "kie-skill": [6, 6, 6, 6, 6, 10]}, []),
+    # 24 jobs still waiting when window 3 opened, 3 out
+    ({"drama-studio": [6, 6, 9, 6, 6, 7], "presentation": [8, 8, 3, 8, 8, 5], "kie-skill": [6, 6, 8, 6, 6, 8]},
+     ["presentation got 3 jobs out in window 3"]),
+    # 2 jobs still waiting when window 5 opened, 1 out: nearly finished is not finished
+    ({"drama-studio": [5, 5, 6, 5, 10, 9], "presentation": [10, 10, 9, 9, 1, 1], "kie-skill": [5, 5, 5, 6, 9, 10]},
+     ["presentation got 1 jobs out in window 5"]),
+])
+def test_r_kie_2_fair_turns_are_for_a_program_that_still_has_jobs_waiting(out, wrong):
+    sent = [(who, k * 10.25 + i / 100) for who, windows in out.items() for k, n in enumerate(windows) for i in range(n)]
+    assert problems(sent, 120, 60, fair=4) == wrong
+
+
 # ── R-KIE-1: one number ──────────────────────────────────────────────────────
 # Copies that were on main before U03 and sit outside U03's paths. Each one goes when its owner moves that sender to
 # the shared counter; then its line here goes too. A copy that is not on this list fails the test.
 STILL_THERE = {
-    "75-drama-song-ad-factory/scripts/core/speed/speed.py",                                   # Skill 75, no unit yet
     "shared-utils/signature_launch/limiters.py",                                              # Signature Launch
     "46-kie-callback-relay/kie-slide-submitter.js",                                           # Skill 46
     "71-blackceo-signature-page/scripts/swarm_runner.py",                                     # Skill 71
@@ -209,7 +231,8 @@ _RATE_WORD = re.compile(r"(?i)kie|rate|cap|submit|request|limit|pace|bucket|crea
 def window_copies(root):
     """Every program or data file in a skill folder that writes the KIE window length down (10 or the old 15 seconds)."""
     found = set()
-    for top in sorted(p for p in root.iterdir() if p.is_dir() and (re.match(r"\d\d-", p.name) or p == root / "shared-utils")):
+    scanned = {S75.name, "shared-utils", *KIE_SKILLS} | {re.sub(r"^\d\d-", "", p.split("/")[0]) for p in STILL_THERE}
+    for top in sorted(p for p in root.iterdir() if p.is_dir() and (re.match(r"\d\d-", p.name) or p.name in scanned)):
         for base, dirs, files in os.walk(top):
             # department-groups is a second copy of the role library; tests write the number down to check it
             dirs[:] = [d for d in dirs if d not in ("node_modules", "__pycache__", "tests", "ds_tests", "department-groups")]
@@ -237,21 +260,80 @@ def test_r_kie_1_the_window_is_written_in_one_place():
     found = window_copies(SKILLS)
     left = sorted(found & STILL_THERE)
     print("copies outside U03's paths, still on main: %s" % left)
-    assert found - STILL_THERE == {PACE_FILE}
+    plain = lambda p: re.sub(r"^\d\d-", "", p, count=1)      # folder numbering differs between layouts; files are the same
+    assert {plain(p) for p in found} - {plain(p) for p in STILL_THERE} == {plain(PACE_FILE)}
     assert not [p for p in left if p.startswith(KIE_SKILLS)]
 
 
-@pytest.mark.parametrize("where,line", [      # the three copies U03 removed, as they stood on main, and one new one
-    ("75-drama-song-ad-factory/scripts/core/load_governor/load_governor.py", "KIE_MAX, KIE_WINDOW_S = 20, 15.0  # KIE"),
-    ("75-drama-song-ad-factory/references/time-budgets.json", '{"sending_pace_requests_per_15s": 20}'),
-    ("75-drama-song-ad-factory/scripts/core/lane_planner.py", "KIE_WINDOW_S = 10.0"),
-    ("66-kie-image/scripts/new_sender.py", 'KIE = {"rate_window_ms": 10000}'),
+@pytest.mark.parametrize("where,line", [      # the four copies U03 removed, as they stood on main, and one new one
+    (f"{S75.name}/scripts/core/load_governor/load_governor.py", "KIE_MAX, KIE_WINDOW_S = 20, 15.0  # KIE"),
+    (f"{S75.name}/references/time-budgets.json", '{"sending_pace_requests_per_15s": 20}'),
+    (f"{S75.name}/scripts/core/lane_planner.py", "KIE_WINDOW_S = 10.0"),
+    (f"{S75.name}/scripts/core/speed/speed.py", '"pacing": {"requests_per_window": 20, "window_seconds": 15.0},'),
+    (f"{KIE_SKILLS[0]}/scripts/new_sender.py", 'KIE = {"rate_window_ms": 10000}'),
 ])
 def test_r_kie_1_a_planted_second_copy_is_found(tmp_path, where, line):
-    for rel, text in ((PACE_FILE, (SKILLS / PACE_FILE).read_text()), (where, line)):
+    today = (SKILLS / where).read_text(encoding="utf-8") if (SKILLS / where).is_file() else ""
+    for rel, text in ((PACE_FILE, (SKILLS / PACE_FILE).read_text()), (where, today + "\n" + line)):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / rel).write_text(text)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
     assert window_copies(tmp_path) == {PACE_FILE, where}
+
+
+_OLD_PACE = re.compile(r"""(?ix) \b(?:20|twenty)\b [^.]{0,60}? \b(?:per|every|each|in|/)\b [^.]{0,25}?
+    \b(?:15|fifteen) [\s-]? (?:s\b|secs?\b|seconds?\b)""")
+_OLD_WINDOW = re.compile(r"""(?ix) \b(?:15|fifteen) [\s-]? (?:s\b|secs?\b|seconds?\b) \b [^.]{0,25}?
+    \b(?:window|bucket)\b""")
+
+
+def old_pace_statements(root):
+    """Files in Skill 75 and shared-utils, prose included, that still state the old 15 s KIE pace."""
+    found = set()
+    for top in (S75.name, "shared-utils"):
+        for base, dirs, files in os.walk(root / top):
+            dirs[:] = [d for d in dirs if d not in ("node_modules", "__pycache__", "tests", "ds_tests", "department-groups")]
+            for name in files:
+                if name.startswith("test_") or name == "CHANGELOG.md" or not name.endswith(
+                        (".py", ".json", ".js", ".mjs", ".cjs", ".ts", ".sh", ".md", ".txt", ".yaml", ".yml")):
+                    continue
+                path = Path(base) / name
+                flat = " ".join(path.read_text(encoding="utf-8", errors="replace").split())
+                if _OLD_PACE.search(flat) or _OLD_WINDOW.search(flat):
+                    found.add(path.relative_to(root).as_posix())
+    return found
+
+
+def test_r_kie_1_no_old_pace_stays_in_skill_75_or_shared_utils():
+    left = sorted(old_pace_statements(SKILLS))
+    print("old pace statements left: %s" % left)
+    assert left == []
+
+
+@pytest.mark.parametrize("where,line", [      # the old pace each corrected file carried on main
+    (f"{S75.name}/SKILL.md", "at most 20 NEW generation requests per rolling 15 s in total"),
+    (f"{S75.name}/references/stage-runbook.md", "at most 20 new generation requests per 15 s in total"),
+    (f"{S75.name}/scripts/core/never_again.py",
+     '"whole batch in one burst paced at 20 requests "\n"per 15 s (N-79)"'),
+    (f"{S75.name}/scripts/core/kie_dispatch/dispatch_gates.py",
+     '"%d ready jobs belong in one burst paced at 20 per 15 s; "'),
+    (f"{S75.name}/scripts/core/kie_dispatch/kie_dispatch.py",
+     "paced at 20 per 15 s by the governor (N-79)."),
+])
+def test_r_kie_1_a_planted_old_pace_in_a_corrected_file_is_found(tmp_path, where, line):
+    target = tmp_path / where
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(line + "\n", encoding="utf-8")
+    assert old_pace_statements(tmp_path) == {where}
+
+
+def test_r_kie_1_burst_receipt_reads_the_one_pace_not_a_typed_in_20(tmp_path):
+    """Without speed.pacer the burst receipt takes the pace from the one reader, never a typed-in number."""
+    code = ("import sys, types; sys.path.insert(0, sys.argv[1])\n"
+            "sys.modules['speed'] = types.ModuleType('speed')      # speed.pacer cannot be imported\n"
+            "import kie_dispatch.kie_dispatch as KD\n"
+            "KD._LG.kie_pace = lambda: (7, 2.0)\n"
+            "print(KD.submit_burst([])['paced_per_window'])")
+    assert python(code, S75 / "scripts/core", box=tmp_path).strip() == "7"
 
 
 def lone_tree(root, *parts):
@@ -264,15 +346,16 @@ def lone_tree(root, *parts):
 
 
 def test_r_kie_1_every_reader_follows_the_one_number(tmp_path):
-    read = ("import sys; sys.path[:0] = sys.argv[1:]\nimport kie_counter, lane_planner, load_governor\n"
-            "print(kie_counter.pace(), load_governor.load_governor.kie_pace(), lane_planner.lane_share(1), lane_planner.lane_share(3))")
-    assert python(read, SHARED, S75 / "scripts/core", box=tmp_path).strip() == "(20, 10.0) (20, 10.0) 20 6"
-    root = lone_tree(tmp_path / "skills", "shared-utils/kie_counter.py", PACE_FILE, "75-drama-song-ad-factory/scripts/core")
+    read = ("import sys; sys.path[:0] = sys.argv[1:]\nimport kie_counter, lane_planner, load_governor\nfrom speed import speed\n"
+            "print(kie_counter.pace(), load_governor.load_governor.kie_pace(), speed.pacing(), lane_planner.lane_share(1), "
+            "lane_planner.lane_share(3))")
+    assert python(read, SHARED, S75 / "scripts/core", box=tmp_path).strip() == "(20, 10.0) (20, 10.0) (20, 10.0) 20 6"
+    root = lone_tree(tmp_path / "skills", "shared-utils/kie_counter.py", PACE_FILE, f"{S75.name}/scripts/core")
     pace = json.loads((root / PACE_FILE).read_text())
     pace["pacing"] = {"requests_per_window": 40, "window_seconds": 7}
     (root / PACE_FILE).write_text(json.dumps(pace))
-    assert python(read, root / "shared-utils", root / "75-drama-song-ad-factory/scripts/core",
-                  box=tmp_path).strip() == "(40, 7.0) (40, 7.0) 40 12"
+    assert python(read, root / "shared-utils", root / S75.name / "scripts/core",
+                  box=tmp_path).strip() == "(40, 7.0) (40, 7.0) (40, 7.0) 40 12"
 
 
 # ── R-KIE-2: one counter ─────────────────────────────────────────────────────
@@ -367,17 +450,23 @@ def test_r_kie_2_every_job_start_in_the_four_kie_skills_is_counted(tmp_path):
 
 
 def test_no_counter_or_no_pace_file_is_a_plain_refusal_and_nothing_is_sent(tmp_path):
-    alone = lone_tree(tmp_path / "skills", "74-kie-live-adapter", "75-drama-song-ad-factory/scripts/core/load_governor")
+    alone = lone_tree(tmp_path / "skills", S74.name, f"{S75.name}/scripts/core/load_governor",
+                      f"{S75.name}/scripts/core/speed")
     submit = "n = []\ndef left(): n.append(1)\n" + SKILL74 + "r = submit()\nprint(r['state'], r['error']['code'], len(n))"
     govern = ("import sys; sys.path.insert(0, sys.argv[1])\nimport load_governor as G\nn = []\n"
               "try:\n    G.kie_request(lambda: n.append(1), generation=True)\n"
               "except G.KieRateLimitError as e:\n    print(e.code, 'No KIE job was sent' in str(e), len(n))")
-    core = alone / "75-drama-song-ad-factory/scripts/core"
-    assert python(submit, alone / "74-kie-live-adapter", box=tmp_path).split() == ["fail", "kie_counter_missing", "0"]
+    burst = ("import sys; sys.path.insert(0, sys.argv[1])\nfrom speed import burst\nn = []\n"
+             "try:\n    burst.run_burst(n.append, [{}], picture_gate_passed=True)\n"
+             "except Exception as e:\n    print(e.code, 'No KIE job was sent' in str(e), len(n))")
+    core = alone / S75.name / "scripts/core"
+    assert python(submit, alone / S74.name, box=tmp_path).split() == ["fail", "kie_counter_missing", "0"]
     assert python(govern, core, box=tmp_path).split() == ["KIE_COUNTER_MISSING", "True", "0"]
+    assert python(burst, core, box=tmp_path).split() == ["KIE_COUNTER_MISSING", "True", "0"]
     lone_tree(alone, "shared-utils/kie_counter.py")      # the counter is back, the pace file is not
-    assert python(submit, alone / "74-kie-live-adapter", box=tmp_path).split() == ["fail", "kie_counter_unusable", "0"]
+    assert python(submit, alone / S74.name, box=tmp_path).split() == ["fail", "kie_counter_unusable", "0"]
     assert python(govern, core, box=tmp_path).split() == ["KIE_COUNTER_UNUSABLE", "True", "0"]
+    assert python(burst, core, box=tmp_path).split() == ["KIE_PACE_UNREADABLE", "True", "0"]
 
 
 if __name__ == "__main__":

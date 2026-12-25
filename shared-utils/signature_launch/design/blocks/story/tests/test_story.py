@@ -183,10 +183,17 @@ class Stylesheet(unittest.TestCase):
         self.assertNotIn("!", CSS)
         self.assertEqual(set(re.findall(r"@[a-z-]+[^{]*", CSS)), {"@media (min-width: 60rem) "})
 
+    def test_a_picture_with_no_words_on_it_keeps_its_own_shape(self):
+        """An owner's wide photo stood in a tall frame, and its left side was gone."""
+        for block in (".sl-pain-split .sl-story-photo", ".sl-solution-split .sl-story-photo"):
+            said = [line for selector, lines in rules(CSS) if block in [one.strip() for one in selector.split(",")] for line in lines]
+            self.assertIn(("height", "auto"), said, block)
+            self.assertEqual({value for name, value in said if name == "aspect-ratio"}, {"auto"}, block)
+
     def test_no_section_has_a_fixed_height_or_hides_a_word(self):
         for selector, declarations in rules(CSS):
             for name, value in declarations:
-                self.assertFalse(name in ("height", "max-height") and value != "100%", selector)
+                self.assertFalse(name in ("height", "max-height") and value not in ("100%", "auto"), selector)
                 self.assertFalse(name == "min-height" and ".sl-cta" not in selector, selector)
                 self.assertNotIn(name, ("text-transform", "overflow", "visibility", "opacity", "text-indent"), selector)
                 self.assertNotEqual((name, value), ("display", "none"), selector)

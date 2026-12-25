@@ -248,13 +248,16 @@ def test_edited_shipped_file_keeps_both_copies():
     assert after.get("ship.txt.x11-kept") == b"client edit", after
 
 
-def test_no_manifest_on_a_populated_install_holds_and_changes_nothing():
+def test_no_manifest_on_a_populated_install_replaces_and_loses_nothing():
+    """Trevor, 2026-12-25. Until then this case was a HOLD."""
     proc, live, skills = run_update({}, tempfile.mkdtemp())
     out = proc.stdout + proc.stderr
     assert proc.returncode == 0, out
-    assert "HOLD" in out and "REMOVED_TREE" not in out, out
-    assert tree(live) == {"stale.txt": b"keep me"}, tree(live)
-    assert not [n for n in os.listdir(skills) if n.startswith(".")], os.listdir(skills)
+    assert "HOLD" not in out and "REMOVED_TREE" not in out, out
+    after = tree(live)
+    assert after["stale.txt"] == b"keep me" and after["new.txt"] == b"new", after
+    olds = [n for n in os.listdir(skills) if n.startswith(".%s.x11-old-" % NAME)]
+    assert len(olds) == 1 and tree(os.path.join(skills, olds[0])) == {"stale.txt": b"keep me"}, olds
 
 
 def test_staging_failure_leaves_the_old_tree_intact():

@@ -150,11 +150,11 @@ class Skill06:
         if got.get("ok") and command["location_id"] in (got.get("body") or ""):
             return
         if got.get("ok") or got.get("status") in (400, 404):
-            raise Skill6CallError("refused", clip(f"This page's sign-up form reaches nobody: the form {form_id} is not in this Convert & Flow "
-                                  "account."), failure_code="missing_prerequisite", retry="never",
+            raise Skill6CallError("refused", "This page's sign-up form reaches nobody: the form it names is not in this Convert & Flow account.",
+                                  failure_code="missing_prerequisite", retry="never",
                                   recovery="Make the form with form.prerequisites and form.build, then build the page with that form's id.")
-        raise Skill6CallError("failed", clip(f"Convert & Flow did not show the page's sign-up form {form_id}, so nobody knows yet where its "
-                              "entries go."), failure_code="unavailable", retry="same_request",
+        raise Skill6CallError("failed", "Convert & Flow did not show the page's sign-up form, so nobody knows yet where its entries go.",
+                              failure_code="unavailable", retry="same_request",
                               recovery="Send the same request again in a few minutes.")
 
     def _guard(self, operation, inputs):
@@ -584,10 +584,17 @@ class Skill06:
         existing_blocks = len(current["blocks"]) if on_existing_page else 0
         # A copied version B page goes in block by block by name; only a change of this same version may skip unchanged blocks.
         prior_blocks = current["blocks"] if (on_existing_page and same_version) else []
+        earlier = None
+        if on_existing_page:
+            try:
+                earlier = "".join(self.host.fetch_file(ctx.client_id, ctx.run_id, b["file"]).decode("utf-8")
+                                  for b in current["blocks"])
+            except (Refusal, UnicodeDecodeError):
+                earlier = None  # the earlier code cannot be read: the marker choice stays as it was
 
         whole = prefix + code
         try:
-            plan = blocks.plan_blocks(whole, page_key, existing_blocks)
+            plan = blocks.plan_blocks(whole, page_key, existing_blocks, earlier=earlier)
         except blocks.BlockPlanError as exc:
             raise Skill6CallError("refused", clip(str(exc)), failure_code="invalid_input", retry="never",
                                   recovery="Fix the page code so it can be cut into code blocks, then send it again.") from None

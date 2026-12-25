@@ -577,6 +577,19 @@ class PassesThePageCheck(CleanBuild):
         self.assertEqual(re.findall(r'<input id="sl-interest-(\w+)"', page), ["first_name", "last_name", "email"])
         self.assertIn('<p class="sl-popup-intro">%s</p>' % agreed, page)
 
+    def test_a2_the_sign_up_popup_carries_its_own_heading_and_line(self):
+        fixture = self.make(kind="opt_in", form="long-form", temperature="hot")
+        heading, line = "Send me the kettle plan", "Your email gets the plan, and your phone only gets a question from us."
+        manifest = json.loads((fixture.root / "copy/copy-manifest.json").read_text(encoding="utf-8"))
+        manifest["parts"]["popup"] = {"heading": heading, "line": line}
+        fixture.write("copy/copy-manifest.json", manifest)
+        fixture.write("copy/public-copy.md", (fixture.root / "copy/public-copy.md").read_text(encoding="utf-8") + "\n" + heading + "\n\n" + line + "\n")
+        fixture.plan = cp.build_plan(fixture.root)
+        fixture.write(cp.PLAN_FILE, fixture.plan)
+        built, page, full, rows = self.check_clean_page(fixture, kind="opt_in")
+        self.assertIn('<h2 id="sl-interest-heading">%s</h2>' % heading, page)
+        self.assertIn('<p class="sl-popup-intro">%s</p>' % line, page)
+
     def test_a2_a_warm_opt_in_page_gets_its_registration_strip_and_passes_the_checks(self):
         fixture = self.make(kind="opt_in", form="long-form", temperature="warm")
         built, page, full, rows = self.check_clean_page(fixture, kind="opt_in")

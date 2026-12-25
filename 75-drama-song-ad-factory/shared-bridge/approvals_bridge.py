@@ -44,10 +44,11 @@ STAGES = ("script", "song", "storyboard")
 
 # The only content types the service accepts for an approval file, and so the
 # only ones this bridge will ever PUT to a client page: a .json, .log, .py, a
-# video or a pdf handed to the publisher is refused HERE, locally, before any
-# request and before the key is used (SPEC §4: approvals carry stills and
-# audio only; `approvals-api.js` rejects anything else).
+# video other than mp4, or a pdf handed to the publisher is refused HERE,
+# locally, before any request and before the key is used (SPEC §4: approvals
+# carry stills, audio and a video/mp4; `approvals-api.js` rejects the rest).
 PUBLISHABLE_PREFIXES = ("image/", "audio/")
+PUBLISHABLE_TYPES = ("video/mp4",)
 
 # The service reads a file's SHA-256 declaration and verifies the stored copy
 # against it; _file_spec computes it here so the caller never has to.
@@ -55,7 +56,7 @@ SHA256_BLOCK = 1024 * 1024
 
 
 def _publishable(ctype):
-    return ctype.startswith(PUBLISHABLE_PREFIXES)
+    return ctype.startswith(PUBLISHABLE_PREFIXES) or ctype in PUBLISHABLE_TYPES
 
 
 def _url(base_url, order_id):
@@ -111,10 +112,10 @@ def _sha256_file(p):
 def _file_spec(entry):
     """One file to publish: a path on disk, or {path, name, content_type}.
 
-    Only image/* and audio/* are publishable; anything else raises locally,
-    with no request and no key involved. The service requires a SHA-256 for
-    every file, so it is computed here in the same pass that measures the
-    file's length.
+    Only image/*, audio/* and video/mp4 are publishable; anything else raises
+    locally, with no request and no key involved. The service requires a
+    SHA-256 for every file, so it is computed here in the same pass that
+    measures the file's length.
     """
     if isinstance(entry, dict):
         path = entry.get("path") or ""
@@ -131,7 +132,7 @@ def _file_spec(entry):
     if not _publishable(ctype):
         raise LedgerError("BAD_FILE_TYPE",
                           "refusing to publish %s: content type %s is not "
-                          "image or audio" % (name, ctype))
+                          "image, audio or video/mp4" % (name, ctype))
     return {"path": p, "name": name, "content_type": ctype,
             "bytes": p.stat().st_size, "sha256": _sha256_file(p)}
 
@@ -254,6 +255,8 @@ def answer_item(base_url, key, order_id, stage, version):
         return {"stage": item.get("stage"), "version": stored,
                 "question": item.get("text"), "choices": item.get("choices") or [],
                 "value": recorded.get("value"), "by": by, "at": at,
+                "upload_id": recorded.get("upload_id") if isinstance(
+                    recorded.get("upload_id"), str) else None,
                 "created_at": item.get("created_at"),
                 "digest": _item_digest(item)}
     return None

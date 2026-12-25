@@ -353,8 +353,8 @@ def staggered_send_refusal(ready_count, batch_send):
         return None
     if ready > 1 and not batch_send:
         return _ref("STAGGERED_SEND",
-                    "%d ready jobs belong in one burst paced at 20 per 15 s; "
-                    "never one by one" % ready)
+                    "%d ready jobs belong in one burst at the one KIE pace in "
+                    "references/speed-limits.json; never one by one" % ready)
     return None
 
 

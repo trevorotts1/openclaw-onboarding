@@ -57,7 +57,7 @@ python3 _matcher/cli.py --expand <funnel_template_id>                       # ex
 ## `_links/` — funnel→automation map (the complete-funnel handoff)
 
 - `funnel-to-automation.json` — **canonical (v2)**, `links[]` array, generator-backed by
-  `_build_link_map.py`. Maps every one of the 38 funnel templates to its recommended primary +
+  `_build_link_map.py`. Maps every one of the 39 funnel templates to its recommended primary +
   secondary + graduation follow-up automations, keyed by `funnel_template_id`. Read by both matchers
   and the CLIs.
 - `funnel-to-automation-link-map.json` — **DEPRECATED (v1)**, category-keyed, human-readable only.

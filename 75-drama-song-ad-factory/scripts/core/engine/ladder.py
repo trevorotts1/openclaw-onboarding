@@ -84,7 +84,6 @@ PICTURE_SLOW_S = 3 * MINUTE    # R-KIE-7: pictures, twins on from the start at 3
 SLOW_FACTOR = 3                # R-KIE-7: slow = 3 x the measured usual time
 TWIN_WAIT_FACTOR = 2           # neither landed in twice the slow limit -> both dropped
 TWIN_RETRY_S = 10              # wait this long after a refused twin send before trying again
-MAX_IMAGES_H3 = 9              # R-VID-5: the cheaper road takes up to 9 pictures
 VIDEO_OTHER = "minimax-h3/reference-to-video"
 VIDEO_BEST = "happywan/video"
 VIDEO_PRIME = "happywan/video-prime"
@@ -93,10 +92,13 @@ GPT_MODELS = ("gpt-image-2-6/sunburst-image-to-image", "gpt-image-2-6/sunburst-t
               "gpt-image-2-6/flare-image-to-image", "gpt-image-2-6/flare-text-to-image",
               "gpt-image-2-6/economy-image-to-image", "gpt-image-2-6/economy-text-to-image")
 
-STEP5_CARD = (
-    "One part of your video will not come out on the best video maker.",
-    "We need your OK to make that one part on the lower-cost one.",
-    "On Yes we carry on right away. On No we keep trying the best one.")
+def _parts(code, **facts):
+    """The three plain parts for `code` in references/client-messages.json. factory.py is
+    imported here, inside the function, so loading this file never pulls it in; a message
+    that is missing there reads as the safe words and stops nothing."""
+    from intake_preflight import factory
+    told = factory.client_message(code, facts)
+    return [told[part] for part in factory.CLIENT_MESSAGE_PARTS]
 
 
 def _found(folder):
@@ -283,6 +285,99 @@ def _value(picture):
     if "file" in picture:
         return {"file": picture["file"]}          # the sender's upload placeholder
     return None
+
+
+_END_OF = "\nImage%d is the last moment of the part before this one. Go on from there."
+_END_OF_RE = re.compile(r"\nImage(\d+) is the last moment of the part before this one\. Go on from there\.\s*$")
+
+
+_ABBR = {"st", "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "vs", "etc", "approx", "dept",
+         "fig", "no", "capt", "lt", "gen", "sgt", "rev", "hon"}
+
+
+def _own_legend(text, labels=()):
+    """(the names in the prompt's own picture lines, where these begin, where they end). A writer
+    may have put them in other words, or each on a line of its own. `labels` are the old list's
+    names, used only to tell a '. ' inside the last name from the end of the legend."""
+    first = re.search(r"(?i)\bimage\s*1\s*[=:]", text)
+    names, start = [], first.start() if first else 0
+    end = start
+    while first:
+        n = len(names) + 1
+        head = re.compile(r"(?i)\s*image\s*%d\s*[=:]\s*" % n).match(text, end)
+        if not head:
+            break
+        following = re.compile(r"(?i)\bimage\s*%d\s*[=:]" % (n + 1)).search(text, head.end())
+        if following:
+            names.append(text[head.end():following.start()].strip().rstrip(".;,").strip())
+            end = following.start()
+            continue
+        # the last name: to its line end, to the end of the legend at a '. ' that is not inside
+        # the name (an abbreviation, or one the old list's name shows is inside), or to the end.
+        # shortcut: a '. ' inside a reworded last name that is neither is taken as the end of the
+        # legend; text alone cannot tell that from the prompt following a one-line legend.
+        hint = labels[n - 1] if labels and n <= len(labels) else ""
+        stop, i = len(text), head.end()
+        while i < len(text):
+            if text[i] == "\n":
+                stop = i
+                break
+            if text[i] == "." and (i + 1 == len(text) or text[i + 1] in " \t\r\n"):
+                token = (re.search(r"([A-Za-z]+)$", text[head.end():i]) or [None, ""])[1]
+                candidate = text[head.end():i].strip()
+                if token.lower() in _ABBR or len(token) == 1 or (
+                        hint and ". " in hint and candidate != hint
+                        and hint.startswith(candidate)):
+                    i += 1
+                    continue
+                stop = i + 1
+                break
+            i += 1
+        names.append(text[head.end():stop].strip().rstrip(".;,").strip())
+        end = stop
+    return names, start, end
+
+
+def _cut_prompt(prompt, labels, mapping, keep_end):
+    """The prompt after its picture list was cut: a legend naming exactly the pictures sent, every
+    Image number outside the client's own quoted words renumbered to the file it now means (one
+    naming a picture that is gone is taken out), and the last-moment sentence kept with the new
+    number of the last-frame picture or dropped with it. `labels` are the names of the old list; when
+    the prompt has others, its own count. `mapping` is old Image number -> new one."""
+    if not isinstance(prompt, str) or not prompt:
+        return prompt
+    at = _END_OF_RE.search(prompt)
+    body = prompt[:at.start()] if at else prompt
+    legend = " ".join("Image%d = %s." % (n, label) for n, label in enumerate(labels, 1))
+    names, start, end = ((labels, 0, len(legend)) if labels and body.startswith(legend)
+                         else _own_legend(body, labels))
+    head = " ".join("Image%d = %s." % (new, names[old - 1]) for old, new in sorted(
+        mapping.items(), key=lambda pair: pair[1]) if old <= len(names))
+
+    def renumber(match):
+        new = mapping.get(int(match.group(1)))
+        return "Image%d" % new if new else ""
+
+    def around(text):                                 # a spoken line may say "Image1": leave it alone
+        return "".join(part if i % 2 else re.sub(r"(?i)\bimage\s*(\d+)\b", renumber, part)
+                       for i, part in enumerate(re.split(r'("[^"]*")', text)))
+    return around(body[:start]) + head + around(body[end:]) + (
+        _END_OF % mapping[int(at.group(1))] if at and keep_end else "")
+
+
+def _label(picture):
+    return picture.get("label") or picture.get("id") or ""
+
+
+def _sent_labels(pics, sent):
+    """The labels of the pictures actually sent, in sent order. After step 3 the item still lists
+    every picture it was given; the sent list is the shorter one the prompt now legends."""
+    by_value = {}
+    for p in pics:
+        value = _value(p)
+        if value is not None:
+            by_value.setdefault(repr(value), _label(p))
+    return [by_value[repr(v)] for v in sent if repr(v) in by_value]
 
 
 # ── prices and the spending limit (twins) ───────────────────────────────────
@@ -509,9 +604,20 @@ def _smaller_pictures(run, item, request):
             pics = [{"id": w, "kind": str(w).split("-")[0], "value": v}
                     for w, v in zip(waits, inp[field])]
     chosen = _picture_public(pics) if pics else []
-    values = [_value(p) for p in chosen if _value(p) is not None]
+    sent_pics = [p for p in chosen if _value(p) is not None]
+    values = [_value(p) for p in sent_pics]
     if not values:
         return req, None
+    at = _END_OF_RE.search(inp.get("prompt") or "")
+    keeps_end = bool(at and int(at.group(1)) == len(inp[field]) == len(pics) + 1)
+    if keeps_end:                                    # the end of the part before stays, last
+        values.append(inp[field][-1])
+    if isinstance(inp.get("prompt"), str):
+        where = {id(p): n for n, p in enumerate(pics)}
+        mapping = {where[id(p)] + 1: n + 1 for n, p in enumerate(sent_pics) if id(p) in where}
+        if keeps_end:
+            mapping[len(inp[field])] = len(values)
+        inp["prompt"] = _cut_prompt(inp["prompt"], [_label(p) for p in pics], mapping, keeps_end)
     inp[field] = values
     return req, [p.get("id") or i for i, p in enumerate(chosen)]
 
@@ -703,12 +809,11 @@ def _split_clip(run, item, name, state, request, total, step, error):
 
 
 def _step5_card(target):
-    what, todo, back = STEP5_CARD
     if target.get("card") == "standard":
-        todo = "We need your OK to make that one part on the standard video maker."
-    elif target.get("card") == "other":
-        todo = "We need your OK to make that one part on another video maker."
-    return [what, todo, back]
+        return _parts("ladder-standard")
+    if target.get("card") == "other":
+        return _parts("ladder-other-maker")
+    return _parts("ladder-lower-cost")
 
 
 def _decision_id(item, name):
@@ -733,6 +838,10 @@ def _do_step5(run, item, name, kind, state, now, error):
     target = step5_target(run, item)
     if target is None:
         return _do_last(run, item, name, kind, state, now, error)
+    limit = (_row(_catalogs(), "video", target["model"]) or {}).get("max_reference_images")
+    if target["model"] == VIDEO_OTHER and not (type(limit) is int and limit > 0):    # as video_h3.py
+        return _do_last(run, item, name, kind, state, now, error,
+                        why="the model list does not say how many pictures the other maker takes")
     root = _root_of(item, name)
     did = _decision_id(item, name)
     rec = run.decisions.get(did)
@@ -758,8 +867,17 @@ def _do_step5(run, item, name, kind, state, now, error):
     total = _length_s(item)
     if target["model"].startswith("minimax-h3/"):
         for key in ("reference_image_urls", "image_urls"):
-            if isinstance(inp.get(key), list) and len(inp[key]) > MAX_IMAGES_H3:
-                inp[key] = inp[key][:MAX_IMAGES_H3]
+            if isinstance(inp.get(key), list) and len(inp[key]) > limit:
+                sent = inp[key]
+                pics = item.get("reference_pictures") or []
+                labels = _sent_labels(pics, sent) or [_label(p) for p in pics]
+                at = _END_OF_RE.search(inp.get("prompt") or "")
+                keeps_end = bool(at and int(at.group(1)) <= limit)
+                kept = list(range(limit))
+                if isinstance(inp.get("prompt"), str):
+                    inp["prompt"] = _cut_prompt(inp["prompt"], labels,
+                                                 {n + 1: n + 1 for n in kept}, keeps_end)
+                inp[key] = sent[:limit]
     lengths = _pieces_for_length(total, target["max_s"])
     pieces = [(length, _with_length(request, length) if length else copy.deepcopy(request))
               for length in lengths]
@@ -1010,10 +1128,9 @@ def _money_verdict(run, item, name):
     if spent is not None and price is not None and spent + price <= limit + 1e-9:
         return "ok", None
     if spent is not None and price is not None:
-        ask = ("One part is taking too long. We need your OK to spend about $%.2f to make a "
-               "second copy." % price)
+        ask = _parts("ladder-twin-money", price="$%.2f" % price)[0]
     else:
-        ask = "One part is taking too long. We need your OK to make a second copy, which may cost extra."
+        ask = _parts("ladder-twin-money-no-price")[0]
     made = _ask_money(run, did, ask)
     return ("wait", made) if made else ("wait", None)
 

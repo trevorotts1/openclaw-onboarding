@@ -87,6 +87,58 @@ def host_header_for(base_url, env_paths=DEFAULT_ENV_PATHS):
         return {}
 
 
+def tenant_ref(env_paths=DEFAULT_ENV_PATHS):
+    """The tenant this box's Command Center serves ("self" when it has no registry), or None when unknown.
+
+    A registry with several companies: the host this box calls with (the public origin, or the
+    loopback entry registered for it) names its own tenant; then MC_TENANT_ID. Otherwise no guess."""
+    env = next((_read(p) for p in env_paths if os.path.isfile(p)), None)
+    if env is None and not os.environ.get("MC_TENANT_REGISTRY_JSON"):
+        return None
+    source = env if env is not None else os.environ
+    raw = source.get("MC_TENANT_REGISTRY_JSON", "").strip()
+    if not raw:
+        return "self"
+    try:
+        registry = json.loads(raw)
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(registry, dict):
+        return None
+    tenants = {v.get("tenantId") for v in registry.values()
+               if isinstance(v, dict) and isinstance(v.get("tenantId"), str) and v["tenantId"].strip()}
+    if len(tenants) == 1:
+        return tenants.pop()
+    host = loopback_host(source)
+    if host:
+        entry = registry.get(host) or registry.get(_hostname(host))
+    else:
+        entry = next((v for k, v in registry.items() if _hostname(k) in LOOPBACK), None)
+    if isinstance(entry, dict) and isinstance(entry.get("tenantId"), str) and entry["tenantId"].strip():
+        return entry["tenantId"]
+    own = (source.get("MC_TENANT_ID") or "").strip()
+    return own if own in tenants else None
+
+
+def tenant_ids(env_paths=DEFAULT_ENV_PATHS):
+    """Every tenantId this box's Command Center registration lists, or None when no registry is on record."""
+    env = next((_read(p) for p in env_paths if os.path.isfile(p)), None)
+    if env is None and not os.environ.get("MC_TENANT_REGISTRY_JSON"):
+        return None
+    source = env if env is not None else os.environ
+    raw = source.get("MC_TENANT_REGISTRY_JSON", "").strip()
+    if not raw:
+        return {"self"}
+    try:
+        registry = json.loads(raw)
+    except (ValueError, AttributeError):
+        return set()
+    if not isinstance(registry, dict):
+        return set()
+    return {v.get("tenantId") for v in registry.values()
+            if isinstance(v, dict) and isinstance(v.get("tenantId"), str) and v["tenantId"].strip()}
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 2:
         sys.stdout.write(loopback_host(_read(sys.argv[1])))

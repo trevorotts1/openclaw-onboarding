@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""U21: one decision record, shown everywhere at once; the first answer wins.
+"""U21: one decision record, shown everywhere at once; the first answer wins. And the run's one
+card on the Command Center, with the open question on it.
 
 Free: the fake KIE and fake writer, the mini app's own service and page code run in node on this
-computer over the fakes the skill ships, a pretend `openclaw` program and a pretend board.
+computer over the fakes the skill ships, a pretend `openclaw` program and a pretend board that holds
+every message to the Command Center's own schema.
 Run: python3 -m pytest 75-drama-song-ad-factory/scripts/ds_tests/test_ds_u21.py
 """
 # --- s75 test isolation: the one shared entry (tests/s75_isolation.py) ---
@@ -18,7 +20,6 @@ if _s75o.path.isfile(_s75f):
     _s75m.ensure_armed()
 del _s75u, _s75o
 # --- end s75 test isolation ---
-import datetime
 import http.server
 import json
 import os
@@ -36,7 +37,8 @@ SKILL = Path(__file__).resolve().parents[2]
 CORE = SKILL / "scripts" / "core"
 sys.path.insert(0, str(CORE))
 
-from engine import decisions, ledger, planner                        # noqa: E402
+import approval_send                                                 # noqa: E402
+from engine import decisions, ledger, pauses, planner, progress      # noqa: E402
 from engine.testing.fake_kie import FakeClock, FakeKie               # noqa: E402
 from engine.testing.fake_writer import FakeWriter                    # noqa: E402
 from choice_card.intake_card import channel_send, delivery_outbox    # noqa: E402
@@ -93,6 +95,8 @@ http.createServer(async (req, res) => {
 # line on stdin, one JSON answer a line on stdout. Its long timers run on the test's clock.
 PAGE = r'''
 import readline from "node:readline";
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
 const [, , skill, base, key] = process.argv;
 const later = [], realTimeout = globalThis.setTimeout, realFetch = globalThis.fetch;
@@ -105,7 +109,18 @@ globalThis.setTimeout = (fn, ms, ...a) => {
 };
 const realClear = globalThis.clearTimeout;
 globalThis.clearTimeout = (id) => { const i = later.findIndex((t) => t.id === id); if (i >= 0) later.splice(i, 1); else realClear(id); };
-globalThis.fetch = (u, o) => realFetch(String(u).startsWith("/") ? base + u : u, o);
+globalThis.fetch = (u, o) => {
+  const s = String(u);
+  if (s.startsWith("/")) return realFetch(base + s, o);
+  try {
+    const url = new URL(s);
+    if (url.hostname.endsWith(".r2.cloudflarestorage.com")) {
+      const key = "/" + url.pathname.split("/").filter(Boolean).slice(1).join("/");
+      return realFetch(base + "/r2" + key, o);
+    }
+  } catch { /* not a URL: the real fetch answers as it would */ }
+  return realFetch(s, o);
+};
 globalThis.location = { hash: "#k=" + key, origin: base };
 const make = (tag) => ({ tagName: tag.toUpperCase(), attrs: {}, children: [], listeners: {}, textContent: "", value: "",
   readyState: 4, decode: async () => {},
@@ -123,12 +138,26 @@ await renderApprovalsFor({ order_id: "r_ab12cd34" }, root); await settle();
 const look = () => ({ status: status.textContent, cards: root.children.map((c) => ({
   text: all(c).map((n) => n.textContent).filter(Boolean).join("\n"),
   buttons: all(c).filter((n) => n.tagName === "BUTTON").map((b) => ({ label: b.textContent, locked: "disabled" in b.attrs })),
-  media: all(c).filter((n) => ["AUDIO", "IMG"].includes(n.tagName)).map((n) => String(n.attrs.src || "").slice(0, 5)) })) });
+  media: all(c).filter((n) => ["AUDIO", "IMG", "VIDEO"].includes(n.tagName)).map((n) => String(n.attrs.src || "").slice(0, 5)),
+  videos: all(c).filter((n) => n.tagName === "VIDEO").map((n) => ({
+    src: String(n.attrs.src || "").slice(0, 5), controls: "controls" in n.attrs,
+    autoplay: "autoplay" in n.attrs, preload: n.attrs.preload || null,
+    label: n.attrs["aria-label"] || null, style: n.attrs.style || null })) })) });
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const c = JSON.parse(line);
   if (c.advance) {
     now += c.advance * 1000;
     for (const t of later.filter((x) => x.at <= now)) { later.splice(later.indexOf(t), 1); t.fn(); }
+  }
+  if (c.photo) {
+    const btn = all().find((n) => n.tagName === "BUTTON" && n.textContent.startsWith("Send a photo"));
+    const pending = (btn.listeners.click || []).map((f) => f());
+    const input = all().find((n) => n.tagName === "INPUT" && n.attrs.type === "file");
+    for (let i = 0; i < 100 && !(input.listeners.change || []).length; i++) await new Promise((r) => setTimeout(r, 20));
+    const data = readFileSync(c.photo);
+    input.files = [new File([data], basename(c.photo))];
+    for (const f of input.listeners.change || []) await f();
+    await Promise.all(pending);
   }
   if (c.words !== undefined) all().find((n) => n.tagName === "TEXTAREA").value = c.words;
   if (c.tap) for (const f of all().find((n) => n.tagName === "BUTTON" && n.textContent === c.tap).listeners.click) await f();
@@ -147,44 +176,93 @@ print(json.dumps({"action": sys.argv[2], "messageId": "m%%d" %% (len(lines) + 1)
 '''
 
 
+def text(low, high):
+    """A string as the Command Center counts it: in JavaScript's characters."""
+    return lambda v: isinstance(v, str) and low <= len(v.encode("utf-16-le")) // 2 <= high
+
+
+def each(**fields):
+    return lambda rows: isinstance(rows, list) and all(misfits(row, fields) == [] for row in rows)
+
+
+def maybe(check):
+    return lambda v: v is None or check(v)
+
+
+def misfits(got, fields, needed=None):
+    """The fields that are not in the schema, do not fit it, or are missing (all, or `needed`)."""
+    return ["%s: %.80r" % (k, v) for k, v in got.items() if k not in fields or not fields[k](v)] + [
+        "no " + k for k in (fields if needed is None else needed) if k not in got]
+
+
+# The Command Center's own schemas: CreateAdCampaignSchema and UpdateAdCampaignStageSchema in
+# src/lib/validation.ts, RunSummarySchema and RunDecisionSchema in src/lib/ad-campaigns.ts, RUN_COLUMNS
+# in src/components/kanban/run-columns.ts. The board forgives a summary field it cannot read by not
+# showing it; here that is a fault, and so is a field nobody there reads. A requester is left out on
+# purpose: with one, the board writes to the client's chat as well.
+COLUMNS = ["questions", "story", "sound", "pictures", "video", "editing", "delivered"]
+CREATE = {"job_id": text(1, 128), "show_name": text(1, 500), "title_prefix": text(0, 60),
+          "workspace": text(0, 200), "department": text(0, 100),
+          "contract": lambda v: v == {"kind": "skill75", "version": 1},
+          "stages": lambda rows: len(rows) <= 50 and all(misfits(
+              r, {"slug": text(1, 64), "title": text(0, 500)}, ["slug"]) == [] for r in rows)}
+MOVE = {"stage_slug": text(1, 64), "actor": text(0, 200), "evidence": text(0, 4000),
+        "status": ("backlog", "in_progress", "review", "blocked", "done").__contains__,
+        "reason": text(0, 2000), "ask": text(0, 500), "blocked_reason": text(1, 20),
+        "blocked_on_human": text(1, 20), "asked_in_chat": lambda v: v is True}
+SOME, MONEY = text(1, 4000), lambda v: isinstance(v, (int, float)) and v >= 0
+SUMMARY = {"run": SOME, "bar": SOME, "next": SOME, "done": lambda v: type(v) is int and v >= 0,
+           "total": lambda v: type(v) is int and v >= 0, "steps": each(name=SOME, says=SOME),
+           "why": maybe(lambda v: misfits(v, dict.fromkeys(
+               ("what_went_wrong", "what_to_do", "back_on_track"), SOME)) == []),
+           "spent_usd": maybe(MONEY), "spend_limit_usd": maybe(MONEY),
+           "decisions": each(id=text(1, 80), kind=SOME, ask=SOME, recommended=maybe(SOME),
+                             answer=maybe(SOME), status=("open", "answered", "closed").__contains__,
+                             parts=maybe(lambda v: len(v) == 3 and all(map(SOME, v))),
+                             options=lambda v: v != [] and each(label=SOME, note=maybe(SOME))(v))}
+LEGAL = {"backlog": ("in_progress", "review", "blocked"), "blocked": ("backlog", "in_progress"),
+         "in_progress": ("review", "blocked", "backlog"), "done": ("backlog",),
+         "review": ("done", "in_progress", "blocked", "backlog")}
+
+
 class Board(http.server.ThreadingHTTPServer):
-    """The Command Center's campaign door: the stage cards, and the questions on them."""
+    """The Command Center's doors for a run, the way src/lib/ad-campaigns.ts answers them."""
     daemon_threads = True
 
-    def __init__(self, clock):
-        self.cards, self.questions, self.clock = {}, [], clock
+    def __init__(self, monkeypatch):
+        self.runs, self.log, self.wrong, self.lock = {}, [], [], threading.RLock()
+        self.trouble = lambda n, what: None        # n-th request -> a status to say instead, "lost"
         board = self
 
         class Door(http.server.BaseHTTPRequestHandler):
-            def reply(self, body, code=200):
+            def do(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"] or 0)) or "null")
+                with board.lock:
+                    board.log.append((self.command, self.path, body))
+                    n = len(board.log)
+                bad = board.trouble(n, self.command)
+                with board.lock:
+                    code, told = (bad, {"code": "NO"}) if isinstance(bad, int) else board.answer(
+                        self.command, self.path, body)
+                if bad == "lost":                  # it was done, and the answer never arrives
+                    self.connection.close()
+                    return
                 self.send_response(code)
                 self.end_headers()
-                self.wfile.write(json.dumps(body).encode())
+                self.wfile.write(json.dumps(told).encode())
 
-            def body(self):
-                return json.loads(self.rfile.read(int(self.headers["Content-Length"] or 0)))
-
-            def do_POST(self):
-                got = self.body()
-                board.cards = {s["slug"]: "backlog" for s in got["stages"]}
-                self.reply({"created": True, "stages": [
-                    {"slug": s, "id": "t-" + s, "status": "backlog"} for s in board.cards]}, 201)
-
-            def do_PATCH(self):
-                got = self.body()
-                board.cards[got["stage_slug"]] = got["status"]
-                if got["status"] == "blocked":
-                    board.questions.insert(0, {"stage_slug": got["stage_slug"], "answer": None,
-                                               "question": got["ask"], "answered_at": None})
-                self.reply({})
-
-            def do_GET(self):
-                self.reply({"campaign": {}, "cards": [], "card_questions": board.questions})
+            do_GET = do_POST = do_PATCH = do
 
             def log_message(self, *a):
                 pass
 
+            def handle_error(self, *a):
+                pass
+
         super().__init__(("127.0.0.1", 0), Door)
+        self.url = "http://127.0.0.1:%d" % self.server_port
+        monkeypatch.setenv("CC_WORKSPACE", "ws-test")
+        monkeypatch.setenv("CC_BASE_URL", self.url)
         threading.Thread(target=self.serve_forever, args=(0.05,), daemon=True).start()
 
     def server_bind(self):                         # no name lookups here
@@ -192,9 +270,115 @@ class Board(http.server.ThreadingHTTPServer):
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
 
-    def click(self, reply):
-        at = datetime.datetime.fromtimestamp(self.clock(), datetime.timezone.utc)
-        self.questions[0].update(answer=reply, answered_at=at.isoformat().replace("+00:00", "Z"))
+    def handle_error(self, *a):                    # the lost answers
+        pass
+
+    def answer(self, method, path, body):
+        if path == "/api/ad-campaigns":
+            return self.create(body)
+        door, name, more = path[len("/api/"):].split("/") + [None] * (2 - path.count("/", 5))
+        if door == "ad-campaigns":
+            run = self.runs.get(name)
+            if method == "PATCH":
+                return self.move(run, body)
+            return (200, {"campaign": {}, "cards": run["cards"], "card_questions": run["pressed"]}
+                    ) if run else (404, {"error": "ad campaign not found"})
+        files = next(r for r in self.runs.values() if r["cards"][0]["id"] == name)["files"]
+        if method == "GET":
+            return 200, files
+        if not Path(body["path"]).exists():
+            return 422, {"error": "File does not exist"}
+        files.append(body)
+        return 201, body
+
+    def create(self, body):
+        self.wrong += misfits(body, CREATE, ["job_id", "show_name"])
+        run, slugs = self.runs.get(body["job_id"]), [s["slug"] for s in body["stages"]]
+        if run is None:                            # the seven columns are one card, all else one each
+            self.runs[body["job_id"]] = run = {"pressed": [], "files": [], "summary": None, "cards": [
+                {"id": "t%d-%s" % (len(self.runs), slug), "stage_slug": slug, "status": "backlog",
+                 "title": "%s \u2014 %s" % (body["title_prefix"], body["show_name"])} for slug in (
+                    COLUMNS[:1] if sorted(slugs) == sorted(COLUMNS) else ["epic"] + slugs)]}
+            return 201, {"created": True, "parent_id": run["cards"][0]["id"], "stages": []}
+        return 200, {"created": False, "parent_id": run["cards"][0]["id"], "stages": []}
+
+    def move(self, run, body):
+        self.wrong += misfits(body, MOVE, ["stage_slug", "status"])
+        slug, status = body["stage_slug"], body["status"]
+        one = run and len(run["cards"]) == 1 and slug in COLUMNS and run["cards"][0]
+        card = one or next((c for c in run["cards"] if c["stage_slug"] == slug), None) if run else None
+        if not card:
+            return 404, {"code": "CARD_NOT_FOUND"}
+        if one and status == "blocked":
+            return 400, {"code": "RUN_CARD_NOT_PARKED"}
+        if one and status == "done" and slug != COLUMNS[-1]:
+            return 400, {"code": "RUN_NOT_DELIVERED"}
+        if one and COLUMNS.index(slug) < COLUMNS.index(card["stage_slug"]):
+            return 200, {"task": card}
+        if one and card["status"] == "done" != status:
+            card["status"] = "backlog"
+        if status != card["status"] and status not in LEGAL[card["status"]]:
+            return 409, {"code": "ILLEGAL_TRANSITION"}
+        if status in ("review", "done") and not run["files"]:
+            return 422, {"code": "PRECONDITION_EVIDENCE"}
+        card.update(stage_slug=slug, status=status)
+        if one:
+            run["summary"] = json.loads(body["evidence"])
+            self.wrong += misfits(run["summary"], SUMMARY)
+        return 200, {"task": card}
+
+    # what a person sees and does there
+
+    def card(self, run="r1"):
+        """The run's one card. More than one is a fault."""
+        cards = self.runs[run]["cards"] if run in self.runs else []
+        assert len(cards) == 1, "%d cards for one run" % len(cards)
+        return cards[0]
+
+    def question(self, name, run="r1"):
+        summary = (self.runs.get(run) or {}).get("summary") or {"decisions": []}
+        return next((d for d in summary["decisions"] if d["id"] == name), None)
+
+    def closing(self, name, run="r1"):
+        """What the card says of a question once it is over; None while its buttons are there."""
+        d, (card, *_) = self.question(name, run), self.runs[run]["cards"]
+        if d["status"] != "open":
+            return "Answered: %s." % d["answer"] if d["status"] == "answered" else "taken care of"
+        pressed = [p["answer"] for p in self.runs[run]["pressed"] if p["decision_id"] == name]
+        return "Answered: %s." % next((o["label"] for o in d["options"] if pressed[0].startswith(
+            o["label"] + ": ")), pressed[0]) if pressed else (
+                "taken care of" if card["status"] == "done" else None)
+
+    def click(self, name, label, words=None, run="r1"):
+        """A press on a button of the card: POST /api/ad-campaigns/<run>/decision."""
+        with self.lock:
+            d = self.question(name, run)
+            if not d:
+                return 404, "Nothing is waiting for an answer there."
+            if self.closing(name, run):
+                return 409, "This was already answered. " + self.closing(name, run)
+            assert label in [o["label"] for o in d["options"]]
+            self.runs[run]["pressed"].insert(0, {
+                "card_id": self.runs[run]["cards"][0]["id"], "decision_id": name,
+                "question": d["ask"], "answer": "%s: %s" % (label, words) if words else label,
+                "answer_source": "board", "answered_at": "2026-01-01T00:00:00.000Z"})
+            return 200, "Thank you. " + self.closing(name, run)
+
+
+def card_turn(run):
+    """The card's part of the engine's turn, and the call it started has come back."""
+    progress._keep_card(run)
+    progress._cards[str(run.folder)]["last"].join(60)
+
+
+@pytest.fixture
+def board(root, monkeypatch):
+    """A scratch run root and a board that finds nothing wrong with what it is sent."""
+    made = Board(monkeypatch)
+    yield made
+    made.shutdown()
+    made.server_close()
+    assert made.wrong == []
 
 
 class Studio:
@@ -203,9 +387,7 @@ class Studio:
     def __init__(self, tmp, monkeypatch, order=None, push="off"):
         self.tmp, self.clock, self.procs = tmp, FakeClock(time.time()), []
         monkeypatch.setenv("OPENCLAW_HOME", str(tmp / "openclaw"))
-        monkeypatch.setenv("CC_WORKSPACE", "ws-test")
-        self.board = Board(self.clock.time)
-        monkeypatch.setenv("CC_BASE_URL", "http://127.0.0.1:%d" % self.board.server_port)
+        self.board = Board(monkeypatch)
         self.log = tmp / "sent.jsonl"
         self.log.write_text("")
         (tmp / "bin").mkdir()
@@ -274,11 +456,9 @@ class Studio:
 
     def turn(self):
         """One turn of the engine, and every call it started has come back."""
-        decisions.work(self.run)
-        for call in list(decisions._calls.values()):
-            if "thread" in call:
-                call["thread"].join(60)
-        decisions.work(self.run)
+        turn(self.run)
+        card_turn(self.run)
+        turn(self.run)
 
     def places(self):
         """What each place shows about the newest question: "open", "answered" or nothing."""
@@ -286,7 +466,7 @@ class Studio:
         cards = [c for c in self.seen["cards"] if d["ask"] in c["text"]]
         chat = [a for a in self.sent() if any(d["ask"] in x for x in a)]
         box = decisions.question_box(self.dir, clock=self.clock.time)
-        stage = self.board.cards.get(decisions._stage(d))
+        board = self.board.question(d["id"], ORDER)
         return {
             "mini app": None if not cards else "open" if cards[0]["buttons"] else
                         "answered" if "Answered: " in cards[0]["text"] else "unclear",
@@ -294,7 +474,7 @@ class Studio:
                 "Answered: " in x for x in chat[-1]) else "open",
             "question box": "open" if d["id"] in [c["id"] for c in box["ask"]] else
                             "answered" if d["answer"] else None,
-            "board": {"blocked": "open", "in_progress": "answered"}.get(stage)}
+            "board": board and ("answered" if self.board.closing(d["id"], ORDER) else "open")}
 
     def until(self, wanted, **every):
         """Seconds on the clock until every place shows `wanted` (more than 60 means never)."""
@@ -320,6 +500,7 @@ def studio(tmp_path, monkeypatch):
     yield start
     for s in made:
         s.close()
+        assert s.board.wrong == []
 
 
 @pytest.fixture
@@ -349,7 +530,7 @@ def give(s, place, option):
         s.seen = s.on_page(tap=next(b["label"] for c in s.seen["cards"] for b in c["buttons"]
                                     if b["label"].startswith(option)))
         return {"saved": "You picked" in s.seen["status"], "say": s.seen["status"]}
-    return s.board.click(option)
+    return s.board.click("song-choice", option, run=ORDER)
 
 
 @needs_node
@@ -375,8 +556,11 @@ def test_t04_14_one_question_in_every_place_and_the_first_answer_wins(studio, pl
     assert [o["label"] for o in box["question"]["options"]] == [b["label"] for b in card["buttons"]]
     assert box["question"]["options"][1]["description"] == "the opening is sung, not spoken."
     assert [a["label"] for a in box["above"]] == ["Song 1", "Song 2", "Song 3"]
-    question = s.board.questions[0]["question"]
-    assert s.board.cards["music"] == "blocked" and "Reply 1, 2, 3 or 4." in question
+    question = s.board.question("song-choice", ORDER)
+    assert question["ask"] == "Three songs for your video. Which one?"
+    assert [o["label"] for o in question["options"]] == ["Song 1", "Song 2", "Song 3", "Change it"]
+    assert question["options"][1]["note"] == "the opening is sung, not spoken."
+    assert question["recommended"] == "Song 1" and s.board.card(ORDER)["status"] == "in_progress"
 
     give(s, place, "Song 2")
     assert s.until("answered") <= 30, s.places()
@@ -395,10 +579,12 @@ def test_t04_14_one_question_in_every_place_and_the_first_answer_wins(studio, pl
     before = (s.dir / "ledger.jsonl").read_bytes()
     told = decisions.hand_in("the first one", "Telegram", str(s.dir), "song-choice")
     assert told == {"saved": False, "say": "This was already answered. Answered: Song 2."}
-    s.board.click("Song 3")
+    assert s.board.click("song-choice", "Song 3", run=ORDER) == (
+        409, "This was already answered. Answered: Song 2.")
     s.clock.sleep(60)
     s.turn()
     assert (s.dir / "ledger.jsonl").read_bytes() == before
+    s.board.card(ORDER)                            # and all of it on one card
 
 
 @needs_node
@@ -423,6 +609,36 @@ def test_the_page_refuses_a_late_tap_and_a_slow_engine_is_caught(studio, monkeyp
     s.until("open", **{"question box": None})
     s.seen = s.on_page(tap="Yes")
     assert s.until("answered", **{"mini app": "answered"}) > 30
+
+
+@needs_node
+def test_a_card_with_a_video_shows_it_on_the_page_and_still_answers(studio):
+    """U49 ADV-1, through the shipped service and page: the quick-test card and the delivery
+    card (the two cards that carry a video in `show`) play it in the page and answer."""
+    s = studio()
+    video = s.tmp / "joined.mp4"
+    video.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"v" * 64)
+
+    decisions.ask(s.run, "quick-test", show=[{"label": "Your quick test", "file": str(video)}])
+    assert s.until("open", **{"question box": None}) <= 30, s.places()
+    card = [c for c in s.seen["cards"] if "Here is your quick test" in c["text"]][0]
+    assert card["videos"] == [{"src": "blob:", "controls": True, "autoplay": False,
+                               "preload": "metadata", "label": "Your quick test",
+                               "style": "max-width:100%"}], card["videos"]
+    assert card["text"].index("Your quick test") < card["text"].index("Yes (recommended)")
+    assert not any(b["locked"] for b in card["buttons"])
+    s.seen = s.on_page(tap="Yes (recommended)")
+    assert s.until("answered") <= 30, s.places()
+    assert s.run.decisions["quick-test"]["answer"] == "Yes"
+
+    decisions.ask(s.run, "delivery", show=[{"label": "The video", "file": str(video)}])
+    delivery_ask = s.run.decisions["delivery"]["ask"]
+    assert s.until("open", **{"question box": None}) <= 30, s.places()
+    card = [c for c in s.seen["cards"] if delivery_ask in c["text"]][0]
+    assert card["videos"][0]["label"] == "The video" and card["videos"][0]["src"] == "blob:"
+    s.seen = s.on_page(tap="No, it is great (recommended)")
+    assert s.until("answered") <= 30, s.places()
+    assert s.run.decisions["delivery"]["answer"] == "No, it is great"
 
 
 def test_r_dec_2_of_many_programs_at_the_same_moment_one_gets_in(root):
@@ -452,6 +668,23 @@ def test_r_dec_2_of_many_programs_at_the_same_moment_one_gets_in(root):
     assert rec["status"] == "answered" and rec["answered_by"] == "p" + rec["answer"][-1]
     decisions.work(run)
     assert run.decisions["song-choice"]["answer"] == rec["answer"]         # and the engine has it
+
+
+def test_r_dec_2_an_answer_that_comes_between_the_look_and_the_write_is_the_first(root, monkeypatch):
+    run = planner.plan(root[0] / "r1", dict(MUSIC, see=["sound"]))
+    decisions.ask(run, "song-choice", options=SONGS)
+    write = decisions._first
+
+    def slow(path, line):                           # the chat has seen the question open, and is late
+        monkeypatch.setattr(decisions, "_first", write)
+        assert decisions.answer(run.folder, "song-choice", "Song 1", "Command Center")["saved"]
+        return write(path, line)
+
+    monkeypatch.setattr(decisions, "_first", slow)
+    assert decisions.answer(run.folder, "song-choice", "Song 2", "Telegram") == {
+        "saved": False, "say": "This was already answered. Answered: Song 1."}
+    decisions.work(run)
+    assert run.decisions["song-choice"]["answered_by"] == "Command Center"
 
 
 @needs_node
@@ -814,7 +1047,8 @@ def test_t04_19_plain_words_find_the_right_option(root, card, reply, option):
     assert (told["saved"], rec["answer"]) == (option is not None, option), told
     if option is None:
         assert told["say"] == (
-            decisions.MONEY if card == "money" and reply in ("you pick", "recommended") else
+            "This one is about money, so only you can say yes or no." if card == "money" and reply in (
+                "you pick", "recommended") else
             "I did not catch that. Tap one, or say yes or no." if card == "money" else
             "I did not catch that. Tap one, or say recommended.")
 
@@ -832,7 +1066,8 @@ def test_change_it_without_words_asks_what_and_takes_the_next_words(root):
 
     decisions.ask(run, "delivery")                  # "Want anything changed?" "Yes"
     decisions.ask(run, "money-01", kind="money", ask="About $4 more. OK?")
-    assert decisions.answer(run.folder, "delivery", "yes", "Telegram")["say"] == decisions.WHAT
+    assert decisions.answer(run.folder, "delivery", "yes", "Telegram")["say"] == (
+        "What should we change? Tell us in your own words.")
     both = decisions.hand_in("yes", "Telegram", str(run.folder))            # yes to which one?
     assert both["saved"] is False and "Which one is this about?" in both["say"]
 
@@ -949,6 +1184,370 @@ def test_a_place_that_is_down_gets_the_card_later_and_no_card_is_sent_twice(root
     assert decisions.hand_in("3", "Telegram", str(run.folder))["saved"]     # and still counts
     turn(later)
     assert later.decisions["song-choice"]["answer"] == "Song 3"
+
+
+# ── WALK-3, R-DEC-1, R-DEC-2: one card for a run, from start to delivery ───────────────────────
+
+class Minutes:
+    """The real engine on one run, started again and again as the computer's own timer does. A
+    finished run's last look waits its LATE_S until the engine has let the run go."""
+
+    def __init__(self, run, monkeypatch, kie, *parts):
+        self.run, self.patch, self.parts, self.trail = run, monkeypatch, parts, []
+        self.kie, self.gone, rest = kie, threading.Event(), time.sleep
+        monkeypatch.setattr(decisions, "LOOK_EVERY_S", 0)
+        monkeypatch.setattr(progress.time, "sleep", lambda s: self.gone.wait(60) if (
+            s == progress.LATE_S) else rest(s))
+
+    def card(self, run):
+        progress._keep_card(run)
+        if not run.finished():
+            progress._cards[str(run.folder)]["last"].join(60)
+        return False
+
+    def go(self, client=lambda: None):
+        self.gone.clear()
+        self.run = engine(self.run, self.patch, [self.card, *self.parts, joined, worker(self.kie)],
+                          client)
+        self.gone.set()                            # the engine has let it go
+        progress._cards[str(self.run.folder)]["last"].join(60)
+        return self.run
+
+
+def joined(run):
+    if run.items["join"]["status"] == "ready":
+        video = run.folder / "video.mp4"
+        video.write_bytes(b"the finished video")
+        run.land("join", file=video)
+    return False
+
+
+def with_delivery(folder, name, **order):
+    run = planner.plan(folder / name, dict(MUSIC, **order))
+    run.add([{"id": "delivery", "kind": "cut", "counted": False, "waits_for": ["join"],
+              "note": "Handing the video over"}])
+    return run
+
+
+PRESSES = {"script-ok": ("Change it", "make the ending happier"), "script-ok-2": ("Good to go",),
+           "song-choice": ("Song 2",), "pictures-ok": ("Looks right",)}
+
+
+def test_walk_3_one_card_from_start_to_delivery_and_every_answer_is_pressed_on_it(
+        board, root, monkeypatch):
+    run, sent = with_delivery(root[0], "r1", see=["script", "sound", "pictures"],
+                              spend_limit_usd=20), root[1]
+    trail, pressed = [], []
+
+    def client():
+        """Presses what is open on the card, and then the other button too."""
+        at = board.card()["stage_slug"]
+        if trail[-1:] != [at]:
+            trail.append(at)
+        for d in board.runs["r1"]["summary"]["decisions"]:
+            if d["id"] in PRESSES and board.closing(d["id"]) is None:
+                pressed.append(d["id"])
+                answer = PRESSES[d["id"]][0]
+                assert board.click(d["id"], *PRESSES[d["id"]]) == (
+                    200, "Thank you. Answered: %s." % answer)
+                assert board.click(d["id"], d["options"][0]["label"], "x") == (
+                    409, "This was already answered. Answered: %s." % answer)
+
+    with FakeKie() as kie:
+        pictures = [i for i in run.items if run.items[i]["kind"] == "picture"]
+        minutes = Minutes(
+            run, monkeypatch, kie, asker("script-ok", ["check-lyrics-%02d" % n for n in (1, 2, 3)],
+                                         show=lambda r: [{"item": "lyrics-01", "file": r.items[
+                                             "lyrics-01"]["file"]}]),
+            asker("song-choice", TAKES, options=songs(0.9, 0.5, 0.2)),
+            asker("pictures-ok", pictures, show=lambda r: [
+                {"item": n, "file": str(SKILL / "SKILL.md")} for n in pictures]),
+            asker("delivery", ["join"], show=lambda r: [{"file": r.items["join"]["file"]}]))
+        run = minutes.go(client)
+
+        # everything was asked on the card and answered there, by its own id, through the one door
+        assert sorted(pressed) == sorted(PRESSES)
+        for name, (answer, *words) in PRESSES.items():
+            d = run.decisions[name]
+            assert (d["status"], d["answer"], d["answered_by"], d["change_words"]) == (
+                "answered", answer, "Command Center", words[0] if words else None)
+        assert "lyrics-01-v2" in run.items         # the words that came with "Change it" did their work
+        assert decisions.answer(run.folder, "song-choice", "Song 1", "Telegram") == {
+            "saved": False, "say": "This was already answered. Answered: Song 2."}
+
+        # the video is there: the last question is on the card, and it is not called done for the client
+        assert run.finished() and board.card()["stage_slug"] == "delivered"
+        assert board.card()["status"] == "in_progress" and board.closing("delivery") is None
+        assert ledger.open_runs() == [str(run.folder)]                # so the board is looked at again
+        assert board.click("delivery", "No, it is great")[0] == 200
+        minutes.go()                               # the press is read
+        minutes.go()                               # and taken in
+    assert minutes.run.decisions["delivery"]["answered_by"] == "Command Center"
+    assert board.card()["status"] == "done" and ledger.open_runs() == []
+    assert [f["path"] for f in board.runs["r1"]["files"]] == [str(run.folder / "video.mp4")]
+    assert board.question("delivery")["status"] == "answered"
+
+    # one card, asked for once with the seven columns, and it only ever went forward
+    made = [body for method, path, body in board.log if method == "POST" and "tasks" not in path]
+    assert [[s["slug"] for s in body["stages"]] for body in made] == [COLUMNS]
+    assert made[0]["job_id"] == "r1" and board.card()["title"] == "Your video — r1"
+    posts = [body for method, _, body in board.log if method == "PATCH"]
+    went = [COLUMNS.index(body["stage_slug"]) for body in posts]
+    assert went == sorted(went) and {"story", "pictures", "video", "delivered"} <= set(trail) | {
+        body["stage_slug"] for body in posts}
+    assert all(a != b for a, b in zip(posts, posts[1:]))              # nothing is said twice
+    end = board.runs["r1"]["summary"]
+    assert (end["done"], end["total"], end["spend_limit_usd"]) == (end["total"], end["total"], 20)
+    assert not any(str(root[0]) in json.dumps(body) for body in posts)            # no file paths
+    assert sent == []
+
+
+def test_the_card_goes_through_the_seven_columns(board, root):
+    clock = FakeClock()
+    run = planner.plan(root[0] / "r1", MUSIC, clock=clock.time)
+    seen = []
+    for name in (None, "bible", "song-01", "face-01", "clip-01", "join", "the end"):
+        if name == "bible":
+            run.move(name, "writing")
+        elif name == "the end":
+            decisions.ask(run, "delivery")
+        elif name:
+            run.move(name, "ready")
+        clock.sleep(decisions.LOOK_EVERY_S)
+        card_turn(run)
+        seen.append(board.card()["stage_slug"])
+    assert seen == COLUMNS == list(progress.COLUMNS)
+    first = next(body for method, _, body in board.log if method == "POST")
+    assert [s["title"] for s in first["stages"]] == [
+        "Questions", "Story", "Sound", "Pictures", "Video", "Editing", "Delivered"]
+
+
+def test_the_chat_was_first_and_the_card_is_put_right(board, root):
+    clock = FakeClock()
+    run = planner.plan(root[0] / "r1", dict(MUSIC, see=["script"]), clock=clock.time)
+    decisions.ask(run, "script-ok", show=[{"item": "lyrics-01"}])
+    decisions.ask(run, "money-01", kind="money", ask="About $4 more. OK?")
+    decisions.ask(run, "sound-ok")                                    # not wanted: never on the card
+    card_turn(run)
+    assert [d["id"] for d in board.runs["r1"]["summary"]["decisions"]] == ["script-ok", "money-01"]
+    assert board.question("money-01")["recommended"] is None          # nobody answers that for them
+    assert decisions.answer(run.folder, "script-ok", "Change it: shorter", "Telegram")["saved"]
+    assert board.click("script-ok", "Good to go")[0] == 200           # the board could not know
+    for _ in range(2):
+        clock.sleep(decisions.LOOK_EVERY_S)
+        card_turn(run)
+        turn(run)
+    d = run.decisions["script-ok"]
+    assert (d["answer"], d["answered_by"]) == ("Change it", "Telegram")
+    assert board.closing("script-ok") == "Answered: Change it."
+    assert run.decisions["money-01"]["status"] == "open" and board.closing("money-01") is None
+
+
+@pytest.mark.parametrize("trouble", ["lost", 500, 401, 429, "slow", "gone", "typo", "video"])
+def test_a_board_in_trouble_never_holds_up_a_run_and_gets_its_one_card_later(
+        board, root, monkeypatch, capfd, trouble):
+    monkeypatch.setenv("MC_API_TOKEN", "not-a-real-token")
+    run, back = with_delivery(root[0], "r1"), threading.Event()
+    board.trouble = lambda n, what: None if back.is_set() else (
+        back.wait(60) and None if trouble == "slow" else trouble if trouble != "video" else
+        500 if what == "POST" and "/api/tasks/" in board.log[n - 1][1] else None)
+    if trouble in ("gone", "typo"):
+        monkeypatch.setenv("CC_BASE_URL", {
+            "gone": "http://127.0.0.1:9", "typo": "no-scheme.example"}[trouble])
+    with FakeKie() as kie:
+        minutes = Minutes(run, monkeypatch, kie, asker(               # settled: see is empty
+            "song-choice", TAKES, options=songs(0.9, 0.5, 0.2)))
+        minutes.card = lambda r: progress._keep_card(r)               # nobody waits for the call
+        monkeypatch.setattr(ledger, "_list_run", listed := Listed(ledger._list_run))
+        listed.when_let_go = back.set if trouble == "slow" else lambda: None
+        run = minutes.go()
+        assert run.finished()
+        assert {d["answered_by"] for d in run.decisions.values()} == {"question 15"}  # nobody asked
+        if trouble != "slow":
+            assert ledger.open_runs() == [str(run.folder)]            # it is tried again
+            back.set()
+            monkeypatch.setenv("CC_BASE_URL", board.url)
+            minutes.go()
+    assert (board.card()["stage_slug"], board.card()["status"]) == ("delivered", "done")
+    assert ledger.open_runs() == []
+    made = [path for method, path, _ in board.log if method == "POST" and "tasks" not in path]
+    assert len(made) == 1 or trouble not in ("lost", "slow")          # the lost one was there already
+    told = capfd.readouterr().err + "".join(p.read_text(encoding="utf-8") for p in (
+        run.folder / "control").glob("*")) + (run.folder / "ledger.jsonl").read_text()
+    assert not any(x in told for x in (
+        "not-a-real-token", board.url, "127.0.0.1", "no-scheme.example"))
+    if trouble != "slow":                          # told once, and not at every look
+        assert told.count("progress: r1:") == 1
+
+
+class Listed:
+    """ledger._list_run, which says when the engine lets a run go."""
+
+    def __init__(self, real):
+        self.real = real
+
+    def __call__(self, folder, wanted):
+        self.real(folder, wanted)
+        if not wanted:
+            self.when_let_go()
+
+
+def test_a_kill_between_the_post_and_its_note_makes_no_second_card(board, root, monkeypatch):
+    clock = FakeClock()
+    run = planner.plan(root[0] / "r1", dict(MUSIC, see=["sound"]), clock=clock.time)
+    decisions.ask(run, "song-choice", options=SONGS)
+    with monkeypatch.context() as dies:
+        dies.setattr(progress, "_keep", lambda *a: 1 / 0)
+        card_turn(run)
+    card = board.card()["id"]
+    monkeypatch.setattr(progress, "_cards", {})                       # a new engine, with no note
+    later = ledger.Ledger(run.folder, clock.time)
+    card_turn(later)
+    assert board.card()["id"] == card and board.closing("song-choice") is None
+    assert [m for m, _, _ in board.log if m == "POST"] == ["POST"]
+
+    # somebody deleted the card on the board: the run gets a new one, and still only one
+    del board.runs["r1"]
+    for _ in range(2):
+        clock.sleep(decisions.LOOK_EVERY_S)
+        card_turn(later)
+    assert board.card()["stage_slug"] == "questions" and board.closing("song-choice") is None
+
+
+def test_a_finished_run_that_has_work_again_keeps_its_card(board, root, monkeypatch):
+    with FakeKie() as kie:
+        run = Minutes(planner.plan(root[0] / "r1", TV), monkeypatch, kie).go()
+    assert board.card()["status"] == "done"
+    run.add([{"id": "clip-09", "kind": "clip", "note": "One more"}])  # the client wants a change
+    card_turn(run)
+    assert (board.card()["stage_slug"], board.card()["status"]) == ("delivered", "in_progress")
+
+    # the card is deleted while nothing is asked: the next move finds out, and it is made again
+    del board.runs["r1"]
+    run.move("clip-09", "ready")
+    for _ in range(2):
+        card_turn(run)
+    assert board.card()["status"] == "in_progress"
+
+
+def test_a_card_with_too_much_to_say_keeps_the_open_question(board, root):
+    run = planner.plan(root[0] / "r1", MUSIC, clock=FakeClock().time)
+    parts = ["The video maker \U0001f3ac is out of credits. " * 9, "Add credits. " * 9, "All is safe. " * 9]
+    for n in range(1, 9):
+        decisions.ask(run, "credits-%d" % n, kind="problem", options=["Show me how", "I added credits"],
+                      ask="The video maker is out of credits.", parts=parts)
+        if n < 8:
+            decisions.close(run, "credits-%d" % n)
+    card_turn(run)
+    shown = [d["id"] for d in board.runs["r1"]["summary"]["decisions"]]
+    assert shown[-1] == "credits-8" and 1 < len(shown) < 8            # and it fits: board.wrong is []
+
+
+def test_a_planted_stage_card_turns_the_one_card_check_red(board, root, monkeypatch):
+    """The parking of before U21, planted back: thirteen cards for one run."""
+    import media_campaign_adapter as adapter
+    from batch_mode.batch import STAGES
+    run = planner.plan(root[0] / "r1", dict(MUSIC, see=["sound"]), clock=FakeClock().time)
+    assert "Command Center" not in decisions.FACES
+
+    def park(folder, d, mark):
+        out, job = approval_send._card_outbox(str(folder))
+        adapter.ensure(out, job, "r1", [{"slug": s[0]} for s in STAGES])
+        adapter.park(out, job, "music", "drama-studio", d["ask"])
+        adapter.flush(out)
+        out.db.close()
+        return {}
+
+    monkeypatch.setitem(decisions.FACES, "Command Center", (park, None))
+    decisions.ask(run, "song-choice", options=SONGS)
+    turn(run)
+    with pytest.raises(AssertionError, match="13 cards for one run"):
+        board.card()
+
+
+def test_a_computer_without_a_command_center_asks_nobody(root, monkeypatch):
+    run = planner.plan(root[0] / "r1", MUSIC, clock=FakeClock().time)
+    assert progress.card(run) is None
+    assert progress.work(run) is False                                # and the engine may rest
+    progress._cards[str(run.folder)]["last"].join(60)
+    assert progress._cards[str(run.folder)]["error"] is None
+    assert not (run.folder / progress.CARD).exists()
+
+
+# ── a photo nobody can open: "Send a photo" takes a photo, from the page and from the chat ──────
+
+PHOTO_PARTS = ["We could not open the photo you sent.",
+               'Send it again as a JPG or PNG. Tap "Send a photo".',
+               "As soon as it arrives we carry on. Everything else is still being made."]
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"the sent picture"
+LEAD_PHOTO = "intake/uploads/star-photo.jpg"
+
+
+def photo_card(run):
+    return decisions.ask(run, "photo", kind="problem", parts=PHOTO_PARTS,
+                         options=["Send a photo", "I sent it"])
+
+
+@needs_node
+def test_send_a_photo_on_the_page_puts_the_picture_home_and_the_run_goes_on(studio):
+    s = studio(order=dict(MUSIC, see=[], star_photos=[LEAD_PHOTO]))
+    picture = s.tmp / "sent.png"
+    picture.write_bytes(PNG_BYTES)
+    photo_card(s.run)
+    assert s.until("open", **{"question box": None}) <= 30, s.places()
+    card = [c for c in s.seen["cards"] if "could not open the photo" in c["text"]][0]
+    assert [b["label"] for b in card["buttons"]] == ["Send a photo (recommended)", "I sent it"]
+
+    s.seen = s.on_page(photo=str(picture))                    # tap it, pick the picture
+    assert s.until("answered") <= 30, s.places()
+    dest = s.dir / LEAD_PHOTO
+    assert dest.read_bytes() == PNG_BYTES                     # home, at the place the order names
+    assert decisions.read(s.dir, "photo")["answer"] == "Send a photo"
+    pauses.work(s.run)                                        # the engine finds a picture there
+    assert s.run.decisions["photo"].get("over") is True       # ... and the pause is over by itself
+    assert pauses._on(pauses._last(s.run, "photo")) is False
+
+    # a second photo for a card that is closed changes nothing (R-DEC-2)
+    taken = decisions.place_photo(s.dir, str(picture))
+    assert taken["saved"] is False and dest.read_bytes() == PNG_BYTES
+    assert decisions.answer(s.dir, "photo", "1", "mini app")["saved"] is False
+
+
+def test_the_chat_photo_command_puts_the_picture_where_the_order_names_it(root):
+    folder, _sent = root
+    run = planner.plan(folder / "r1", dict(MUSIC, star_photos=[LEAD_PHOTO]))
+    photo_card(run)
+    picture = folder / "sent.webp"
+    picture.write_bytes(b"RIFF\x10\x00\x00\x00WEBP" + b"the sent picture")
+    assert "python3 -m engine.decisions photo" in (SKILL / "QUICKSTART.md").read_text(encoding="utf-8")
+
+    def agent(file):
+        return subprocess.run([sys.executable, "-m", "engine.decisions", "photo",
+                               "--run-dir", str(run.folder), "--file", str(file)],
+                              cwd=str(CORE), capture_output=True, text=True, timeout=60)
+
+    # a file that is no picture: nothing is written, the card stays
+    bad = folder / "bad.jpg"
+    bad.write_bytes(b"not a picture at all")
+    refused = agent(bad)
+    assert refused.returncode == 2 and "JPG or PNG" in refused.stdout
+    assert json.loads(refused.stdout)["say"] == (
+        'We could not open the photo you sent. Send it again as a JPG or PNG. '
+        'Tap "Send a photo".')
+    assert not (run.folder / LEAD_PHOTO).exists()
+    assert decisions.read(run.folder, "photo")["status"] == "open"
+
+    placed = agent(picture)
+    assert placed.returncode == 0 and json.loads(placed.stdout)["saved"] is True
+    assert (run.folder / LEAD_PHOTO).read_bytes() == picture.read_bytes()
+    pauses.work(run)
+    assert run.decisions["photo"]["status"] == "closed"
+
+    # and once it is closed, the same command changes nothing
+    again = agent(picture)
+    assert again.returncode == 2 and json.loads(again.stdout)["saved"] is False
+    assert json.loads(again.stdout)["say"] == "Nothing is waiting for an answer there."
+    assert (run.folder / LEAD_PHOTO).read_bytes() == picture.read_bytes()
 
 
 if __name__ == "__main__":
