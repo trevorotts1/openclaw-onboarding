@@ -197,6 +197,24 @@ class TestBlockPlan(unittest.TestCase):
         public = blocks.public_blocks(plan)
         self.assertEqual([{"name", "place", "bytes", "sha256"}], [set(b) for b in public])
 
+    def test_a_revision_with_new_words_prefers_a_marker_the_earlier_code_did_not_have(self):
+        old = STYLE + '<section id="hero"><h1>Plan your book in one evening</h1><p>Price 97</p></section>\n'
+        new = old.replace("97", "47")
+        before = self.plan(old)
+        after = blocks.plan_blocks(new, "solo", existing_blocks=1, earlier=old)
+        self.assertEqual("Plan your book in one evening", before["blocks"][0]["marker"])
+        self.assertEqual("Price 47", after["blocks"][0]["marker"])
+        self.assertNotIn(after["blocks"][0]["marker"], blocks.visible_text(old))
+        self.assertIn(after["blocks"][0]["marker"], blocks.visible_text(new))
+
+    def test_a_revision_whose_words_did_not_change_keeps_todays_marker(self):
+        old = STYLE + '<section id="hero"><h1>Plan your book in one evening</h1><p>Price 97</p></section>\n'
+        new = old.replace("#112233", "#443322")
+        before = self.plan(old)
+        after = blocks.plan_blocks(new, "solo", existing_blocks=1, earlier=old)
+        self.assertNotEqual(before["blocks"][0]["sha256"], after["blocks"][0]["sha256"])
+        self.assertEqual(before["blocks"][0]["marker"], after["blocks"][0]["marker"])
+
 
 if __name__ == "__main__":
     unittest.main()
