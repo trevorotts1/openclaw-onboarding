@@ -5,20 +5,6 @@ on:
 permissions:
   contents: read
 jobs:
-  shot:
-    strategy:
-      fail-fast: false
-      matrix: {kind: [one, three]}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: {python-version: '3.11'}
-      - run: |
-          python3 -m pip install -q pillow==11.3.0 playwright==1.64.0
-          python3 -m playwright install --with-deps chromium > /dev/null
-      - run: python3 trial/shot.py ${{ matrix.kind }}; sudo pkill -f "while 1" || true
   t:
     strategy:
       fail-fast: false
@@ -37,13 +23,13 @@ jobs:
           git checkout 32032ae97a54ef9efa65b36514828e3b2af07df8 -- .github/workflows
           python3 -m pip install -q pytest pyyaml pillow==11.3.0 jsonschema playwright==1.64.0 requests click
           python3 -m playwright install --with-deps chromium > /dev/null
-          [ "${{ matrix.code }}" = new ] || git checkout 32032ae97a54ef9efa65b36514828e3b2af07df8 -- 71-blackceo-signature-page/scripts
+          [ "${{ matrix.code }}" = new ] || git checkout 32032ae97a54ef9efa65b36514828e3b2af07df8 -- 71-blackceo-signature-page/scripts 86-ultimate-funnel-ai/ufa
       - shell: bash {0}
         run: |
           bad=0
           run() { echo "=== $2"; (cd "$1" && timeout 1500 python3 -B -m pytest -q -p no:cacheprovider --tb=short "$GITHUB_WORKSPACE/$2" > /tmp/l 2>&1); r=$?
-            [ $r = 0 ] || { bad=1; grep -E "^(FAILED|ERROR|SUBFAIL|E  )" /tmp/l | cut -c1-260 | head -60; }; tail -1 /tmp/l; }
+            [ $r = 0 ] || { bad=1; grep -E "^(FAILED|ERROR|SUBFAIL)" /tmp/l | cut -c1-260 | head -60; grep -E "^E  " /tmp/l | cut -c1-200 | head -40; }; tail -1 /tmp/l; }
           run 71-blackceo-signature-page 71-blackceo-signature-page/tests
-          for d in F22 F23 F25 F42 F60 F63 F72; do run 86-ultimate-funnel-ai 86-ultimate-funnel-ai/tests/$d; done
+          for d in F22 F23 F42 F60 F61 F63; do run 86-ultimate-funnel-ai 86-ultimate-funnel-ai/tests/$d; done
           run . shared-utils/signature_launch/design
           exit $bad

@@ -639,6 +639,8 @@ class PacketTest(LookCase):
         self.assertEqual(self.shapes()[-2:], [("form-390", 780, 1688), ("form-1440", 1440, 900)])
         with Image.open(self.run_dir / self.packet["pictures"][-2]["path"]) as im:
             self.assertEqual(im.getcolors(), [(780 * 1688, (200, 30, 30))])
+        self.assertEqual([p["cut_from"] for p in self.packet["pictures"][-2:]],
+                         [write_review.sha256_file(self.run_dir / name) for name in ("form-phone.png", "form-desktop.png")])
 
     def test_no_page_or_no_render_means_no_packet_and_no_pass(self):
         with mock.patch.object(render_page, "main", return_value=2):

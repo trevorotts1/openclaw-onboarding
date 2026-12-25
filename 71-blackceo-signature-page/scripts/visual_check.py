@@ -248,7 +248,9 @@ def cmd_packet(args, run_dir, stage):
     pictures = [p for w in SCREENS for p in cut(run_dir, folder, w, full[w])]
     forms = [f"form-{w}" for w in SCREENS if f"form-{w}" in given]
     # The open form stands over the first screen: on a page many screens tall it is too small to read.
-    pictures += [first_screen(run_dir, folder, role, given[role]) for role in forms]
+    # cut_from: the fingerprint of the picture it was cut from, for a caller that made that picture.
+    pictures += [{**first_screen(run_dir, folder, role, given[role]), "cut_from": write_review.sha256_file(given[role])}
+                 for role in forms]
     if not args.live and len(forms) < len(SCREENS):
         kind = None if args.look_only else page_kinds.declared(run_dir, {})
         if kind and page_kinds.entry(kind)["action"] == "form":

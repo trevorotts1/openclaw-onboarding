@@ -383,7 +383,7 @@ class Skill71Adapter:
         last = reports[-1]["doc"] if reports else None
         if not isinstance(last, dict) or last.get("status") != "passed":
             return reports
-        seen = {p.get("role"): p.get("sha256") for p in last.get("pictures") or []}
+        seen = {p.get("role"): p.get("cut_from") or p.get("sha256") for p in last.get("pictures") or []}
         if (any(seen.get(role) != digest for role, digest in made.items())
                 or any(self._fetch(client_id, run_id, rel) != html_raw for rel in (page, html_file))):
             raise skill71.SkillRefused("the look", ["the pictures that were looked at are not pictures of this page "
