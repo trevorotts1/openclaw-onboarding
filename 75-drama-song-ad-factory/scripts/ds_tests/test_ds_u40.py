@@ -972,6 +972,8 @@ def test_u40_a4_an_order_begun_with_the_switch_off_finishes_on_the_old_flow(stud
         assert not a.factory.start_engine_run(folder)
     assert studio.resume("--all")[1]["reason_code"] == "no-open-runs"        # what the timer does
     assert not list(studio.runs.glob("*/ledger.jsonl"))
+    # not even with the answers of the new card, had it begun there
+    assert a.bridge._engine_for(a.skill, studio.runs / "os-today", answers(a)) is None
     # what begins now is a new order, and that one is the engine's, with a card of its own on the board
     assert studio.factory("card", "--step", "--run-dir", studio.runs / "later")[1].startswith("Question 1 of 16")
     assert " resume --run-dir" in studio.page("r_0a1b2c3d", answers(a))[1]["next"] and boards == ["os-today"]
@@ -1172,7 +1174,7 @@ WRITTEN = set("""video length_s quality takes_per_clip characters places product
     score_style takes_per_request song answers episode_after deliverables spend_limit_usd""".split())
 #: What the engine can read from an order besides, and why no answer fills it.
 NOT_ASKED = dict({name: "the engine writes it" for name in (
-    "asked_length_s", "script_item", "ultra_size", "writer", "measured_s")}, **{
+    "asked_length_s", "script_item", "ultra_size", "writer", "measured_s", "kept")}, **{
     name: "the same is there under another name" for name in (
         "length", "style", "negative_tags", "vocal_gender", "quick_test_seconds", "spend_limit", "writer_profile")}, **{
     name: "the story and the words find it" for name in ("props", "key_props", "lyrics")}, **{
