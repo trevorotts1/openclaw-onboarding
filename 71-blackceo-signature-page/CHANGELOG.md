@@ -2,6 +2,7 @@
 
 - `scripts/visual_repair.py`: a reviewer that stopped before its first score, a misread sight-test word included, is followed by a second reviewer in a session of its own, on a new packet with a new word: once in each round, in every round. A second stop ends the look as before. A score that was given stands.
 - `scripts/visual_check.py`: the word is never drawn with the same letter twice in a row (a reviewer that sees read `ZPXXAM` wrong), and it has seven letters. A model that only guesses passes one word in 38,817,792 (it was one in 4,826,809), so two tries in a round are together harder than one was. One try for each packet, unchanged.
+- `scripts/write_review.py`: a look that scored every line it was asked for, and one more, is refused before it is written, with the words `visual_check.py verify` uses, so the reviewer that gave the scores writes the look again. One line too many had ended a whole install. A look with a missing line is written as before and `verify` refuses it, and no score is kept or made up.
 
 ## [1.3.50] - 2026-12-24 - the average of every look round covers every line
 

@@ -6,6 +6,7 @@ All notable changes to this skill are documented here.
 
 ### Fixed
 - One misread code word no longer ends a page's look. Skill 71 1.3.51 starts the second reviewer of a round itself, on a new packet with a new word, so page.build and page.check ask for the look once. The look of a step page does the same. A second misread word ends it as before.
+- A page the look sent back is no longer lost in the rewrite over something that is not the writer's to choose. After every draft the desk sets again what the intake and the page's plan decide: the kind and the address of the buttons, the offer's and the business's name, the form of the page, its list of sections, and what the font map says of itself. Every check stays as it was.
 
 ## [v1.0.8] - December 24, 2026
 
