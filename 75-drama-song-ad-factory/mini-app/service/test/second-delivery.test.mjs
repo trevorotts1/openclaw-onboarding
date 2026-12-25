@@ -93,7 +93,7 @@ test('lifecycle: deliver again from delivered and from done; cancelled/expired n
 
 test('second delivery after a download replaces the link and clears the download stamp', async () => {
   const s = await deliveredOrder();
-  const downloaded = { ...s.raw(), downloaded_at: Date.now() - 1000 };
+  const downloaded = { ...s.raw(), delivered_at: Date.now() - DAY, downloaded_at: Date.now() - 1000 };
   await s.put(downloaded);
   const read = await handle(get(`/api/studio/orders/${s.orderId}`, s.key), {}, s.store, s.objects);
   assert.equal((await read.json()).order.state, 'done', 'downloaded reads as done before the change');
