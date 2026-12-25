@@ -228,7 +228,7 @@ def test_both_1_the_plan_has_one_more_clip_for_every_clip_and_one_more_join(tmp_
          if re.match(r"(check-)?clip-0%d" % n, row["id"])] + ["join-wide"])
     by_id = {row["id"]: row for row in both}
     assert by_id["clip-01-wide"]["waits_for"] == by_id["clip-01"]["waits_for"]
-    assert [w for w in by_id["join"]["waits_for"]] == [row["id"] for row in both if row["kind"] == "clip"]
+    assert by_id["join"]["waits_for"] == [row["id"] for row in both if row["kind"] == "clip"]
     assert by_id["join-wide"]["waits_for"] == ["join"]
 
     # the ledger's own order gives the same list again: cut_plan.py, timings.py and deliver.py work from it
@@ -253,7 +253,7 @@ def test_both_1_and_2_two_finished_videos_for_one_more_set_of_clips(whole, monke
 
     # two videos, each of its own clips, over the whole sound, and each with its captions
     assert shown(run) == {TALL: ["red"] * 2, WIDE: ["blue"] * 2}
-    there = {p.name: p for p in (run.folder / "delivery").iterdir()}
+    there = {file.name: file for file in (run.folder / "delivery").iterdir()}
     assert {name: size(file) for name, file in there.items()} == {
         "video.mp4": SIZES[TALL], "captioned.mp4": SIZES[TALL], "cover.jpg": SIZES[TALL],
         "video-wide.mp4": SIZES[WIDE], "captioned-wide.mp4": SIZES[WIDE]}
