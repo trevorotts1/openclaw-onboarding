@@ -14,7 +14,8 @@ never touches the order of the sections: that is the copy spec's own sequence. I
                               handoff scripts/validate_handoff.py reads
   copy/internal-manuscript.md the buttons, their sections and their microcopy
   copy/public-copy.md         the approved words: a strip or a reassurance line holding anything
-                              else is refused
+                              else is refused, and so is a line under a button that speaks about
+                              the page itself or is two scraps joined by a mark
   copy/copy-manifest.json     offer_name
 
 --offer-line     one approved sentence for the offer strip (default: the first approved sentence
@@ -62,6 +63,16 @@ trust_block = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(trust_block)
 
 QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', " ": " "})
+
+
+# How the page is built or works is an order to its builder, never a line for its visitor. Only what no
+# offer's own words say is named here: "opens the checkout page", not "open your page every Monday".
+ABOUT_THE_PAGE = re.compile(
+    r"\b(?:no|zero|without(?: an?| any)?) (?:[\w-]+ ){0,2}forms?\b|\bforms? (?:here|on this page)\b"
+    r"|\b(?:this|the|each|every) (?:button|link|pop-?up)\b"
+    r"|\bopens (?:up )?(?:in )?(?:(?:the|a|an|our) )?(?:(?:new|next|short|secure|sign-?up|registration|"
+    r"order|booking|payment) ){0,2}(?:checkout|forms?|page|pop-?up|window|tab|link)\b", re.I)
+JOINED_SCRAPS = re.compile(r"[;\u2014]|:(?!\d)|\s[-\u2013]\s")
 
 
 class PlanError(Exception):
@@ -123,6 +134,22 @@ def refuse_unapproved(what, lines, approved):
         if norm(line) not in approved:
             raise PlanError(f"{what}: {line!r} is not a sentence of the approved copy "
                             "(copy/public-copy.md); only approved sentences may be used, whole")
+
+
+def refuse_unfit_small_print(lines):
+    """The small print under a button is true words for the visitor, in finished English, or it is refused."""
+    lines = list(dict.fromkeys(lines))
+    built = [repr(line) for line in lines if ABOUT_THE_PAGE.search(line)]
+    joined = [repr(line) for line in lines if JOINED_SCRAPS.search(line)]
+    wrong = []
+    if built:
+        wrong.append(f"{', '.join(built)} says how the page is built or works. Say what the visitor gets, "
+                     "does or pays next, in words a visitor would use")
+    if joined:
+        wrong.append(f"{', '.join(joined)} is two scraps joined by a mark. Write one finished sentence "
+                     "about one thing, with no semicolon, colon or dash")
+    if wrong:
+        raise PlanError("the line under a button: " + ". And ".join(wrong))
 
 
 def words(text):
@@ -245,6 +272,7 @@ def build_plan(run_dir, offer_lines=(), reassurance=None, proof=None, proof_aske
         (b["reassurance"] for b in buttons if b["reassurance"]), None)
     for button in buttons:
         button["reassurance"] = button["reassurance"] or shared
+    refuse_unfit_small_print(b["reassurance"] for b in buttons if b["reassurance"])
     refuse_unapproved("reassurance line", {b["reassurance"] for b in buttons} - {None}, approved)
     needs = [] if buttons[0]["reassurance"] else [
         "no approved reassurance line for the buttons: name one approved sentence with --reassurance"]

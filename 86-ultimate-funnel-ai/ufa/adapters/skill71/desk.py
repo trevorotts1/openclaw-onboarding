@@ -33,6 +33,7 @@ LIBRARY = re.compile(r"files\.leadconnectorhq\.com/file/([A-Za-z0-9]+)/([^\s/?#]
 LIBRARY_LIST = "https://services.leadconnectorhq.com/medias/files"
 MOST_BYTES = 25_000_000
 WRITING = "writing"
+SMALL_TEXTS, SHORT_TEXT = f"{WRITING}/small-texts.md", 60  # what the reviewer reads line by line, and how many letters a short text has at most
 NO_WORDS = ("page_pictures", "checkout_price", "brand_colors", "logo_colors", "logo_picture", "fonts")  # answers that no sentence of the page is made from
 PHONE_BODY_PX = 18
 # how wide a paragraph can be on a phone of 390 pixels: beside an icon or inside a caption, and on any card (blocks/story/story.css, blocks/offer/offer.css)
@@ -52,8 +53,8 @@ LOOK_ASKS = {
     "first_button": "The first button names what the visitor gets, never only Submit, Learn more or Join.",
     "path_down": "The last sentence of each section makes the reader want the next one, most of all in the long sections that have no button.",
     "offer_clear": "Section 7 says all of the offer in one place: each thing by its plain name first, then what it does for the reader.",
-    "doubts_answered": "Write the line under every button new. Each answers another doubt the reader has at that place, with one of the owner's facts.",
-    "form_short_safe": "The lines under the first and the last button say where the button leads and what is asked of the reader there.",
+    "doubts_answered": "Write the line under every button new. Each is one finished sentence that answers another doubt the reader has at that place, with one of the owner's facts.",
+    "form_short_safe": "The lines under the first and the last button tell the reader what comes next and what is asked there, in a visitor's words, never how the page is built.",
     "phone_design": "Shorter headlines and paragraphs of at most two or three short sentences.",
     "ad_match": "The first section holds the ad's promise word for word.",
     "one_action": "Nothing on the page asks for another step, names another offer or gives another address.",
@@ -395,6 +396,7 @@ class Desk:
     # ---- the brief the writer and the reviewer both read ----------------------------------------------------------------
     def brief(self):
         self.brand()
+        (self.run / SMALL_TEXTS).unlink(missing_ok=True)  # another page's: all pages of a campaign share this folder
         assemble, intake, chosen, rows = self.layout()
         pictures, form = self.pictures(self.picture_places(rows)), intake["copy_version"]
         references = self.skill / "references"
@@ -434,8 +436,9 @@ class Desk:
             + "; ".join(f"{part['n']} {part['label']}" for part in spec["founder_letter"]["parts"])
             + f". The first section and part 5 of the letter name the offer exactly: {offer}. "
             f"Parts 1 and 6 of the letter are shown large: every paragraph of them stays under {LONG_TEXT} characters. The line under a button has at most "
-            f"{MOST_LETTERS} characters with its spaces. Count the words and characters before you answer.",
+            f"{MOST_LETTERS} characters with its spaces: say a smaller thing in it rather than leave words out. Count the words and characters before you answer.",
             self.graded(sales),
+            self.finished(sales),
             "## copy/public-copy.md",
             "The same public words without a section heading, a part heading, a CTA marker or any note. One text on each paragraph, in page order: "
             "an item's title and its text are two paragraphs, never `<title>: <text>` on one line. "
@@ -448,7 +451,7 @@ class Desk:
             json.dumps(manifest, indent=1, ensure_ascii=False),
             f"## The layout ({chosen['id']})",
             "What each section can show. kind text is one string; paragraphs is a list of strings; items is a list of objects with these fields, "
-            "at least `min` and at most `max` of them. A section given no headline shows its first paragraph as one, so that paragraph stays "
+            "at least `min` and at most `max` of them. Every section with items also gets a headline that says what the list is. A section given no headline shows its first paragraph as one, so that paragraph stays "
             f"under {LONG_TEXT} characters. A picture slot marked per_entry takes one picture for each item: give exactly three such items.",
             json.dumps([{**{k: v for k, v in row.items() if k != "drawn"}, "copy": {k: v for k, v in row["copy"].items() if v["kind"] != "button"}}
                         for row in rows], indent=1, ensure_ascii=False),
@@ -457,7 +460,7 @@ class Desk:
             "stands on the page twice. Never use one of a person who is not the founder as the founder's portrait when another is given. A slot's name says only where it "
             "is: when none of these pictures shows the founder, a slot named portrait takes another one that fits the words beside it, and that is no fault.",
             "\n".join(f"- {one['id']}: {one['alt_text']} ({one['width']} x {one['height']})" for one in pictures),
-            "## Read", "\n".join(f"- references/{name}" for name in (
+            "## Read", f"- {SMALL_TEXTS}\n" + "\n".join(f"- references/{name}" for name in (
                 "BlackCEO-Page-Brand-Law.md", f"copy-specs/{form}-v6.json", f"copy-specs/{form}-emotional-quality.md",
                 f"BlackCEO-Signature-Landing-Page-{'Standard' if form == 'standard' else 'Long-Form'}-v6.md"))]) + "\n")
         brand = read(self.run / intake["brand_file"])
@@ -536,8 +539,8 @@ class Desk:
                                                           ", that only a name, an email address and a phone number are asked for.")
             + " A line that only repeats the button, like 'Join the live class.', answers nothing. No promise the owner did not give: no refund, no "
             "'secure', no 'no spam'.",
-            "- The next step looks short and safe: " + ("this page has no form, so the lines under the first and the last button say in plain words that the "
-                                                         "button opens the checkout page." if sales else
+            "- The next step looks short and safe: " + ("the visitor pays on the checkout page, so the lines under the first and the last button each say in a "
+                                                         "visitor's own words what comes next there, like 'You pay on the next page.'" if sales else
                                                          "the button opens a short form, so the lines under the first and the last button say what it asks for. "
                                                          "Nothing about what comes after it is sent: the owner was not asked."),
             "- The offer is unmistakable in section 7: each thing by its plain name first, then what it does for the reader, short enough to take in at a glance.",
@@ -549,6 +552,47 @@ class Desk:
             "together. A button's words have at most " + str(BUTTON) + " letters with their spaces. Paragraphs have two or three short sentences.",
             "- One step runs the whole page: no other offer, link, address or invitation beside it.",
             "- Every word is spelled right, and no word meant for the team (a section's number, a slot's name, a note in brackets) is on the page."])
+
+    @staticmethod
+    def finished(sales):
+        """The rule for every word that the writer holds before and the reviewer after; the page's plan refuses the plainest breaks of it itself."""
+        return "\n".join([
+            "## Finished words",
+            "The writer writes by these two rules, and the reviewer refuses words that break one:",
+            "- Every word speaks to the visitor. What the owner says about the page itself, how it is built or how it works (that it has no form, what a button "
+            "opens, its layout, pictures, colors or length), is an order to you and never copy. Never "
+            + ("'No form; opens the checkout page.' or 'Opens the checkout page.'" if sales else "'Opens a short form.' or 'The button opens a form.'")
+            + " under a button: what stands there is true and is for the visitor.",
+            "- Every short text, like the line under a button, an eyebrow or a title in a list, is finished English that the client would sign: one whole sentence, "
+            "or a short phrase people really say, about one thing. No word is left out to save room, and no two scraps are joined by a semicolon, a colon or a "
+            "dash. Never 'Missed it; recording yours.', 'Two hours; workbook kept.' or 'One page; Friday checklist.' Finished, where the owner's facts say so: "
+            "'You get the recording if you miss it.', 'The workbook is yours to keep.', 'Recording included.'",
+            f"The reviewer reads each line of {SMALL_TEXTS} by itself, as a visitor would, beside the rest of the copy, and scores them all in one criterion named "
+            "finished_words. One line that breaks a rule makes it 5 at most and the verdict fail, and the defects quote that line and say what is wrong with it. "
+            "A line that is only short, or that says in a visitor's words what comes next, breaks no rule."])
+
+    def small_texts(self):
+        """The short texts of the page in a list of their own, for the reviewer: between long ones they are read over."""
+        import assemble
+
+        held, lines = read(self.run / "copy" / "copy-manifest.json"), []
+
+        def short(where, value):
+            if isinstance(value, dict):
+                for name, one in value.items():
+                    short(f"{where}, {name}", one)
+            elif isinstance(value, list):
+                for one in value:
+                    short(where, one)
+            elif isinstance(value, str) and re.search(r"[^\W\d_]", value) and len(value) <= SHORT_TEXT:
+                lines.append(f"- {where}: {value}")
+
+        for button in assemble.cp.build_plan(self.run)["buttons"]:
+            lines += [f"- section {button['section']}, button: {button['label']}", f"- section {button['section']}, line under the button: {button['reassurance']}"]
+        for section, blocks in held["copy"].items():
+            short(f"section {section}", blocks)
+        short("end of the page", held.get("parts"))
+        write(self.run / SMALL_TEXTS, "# The short texts a visitor reads on this page\n\n" + "\n".join(lines) + "\n")
 
     @staticmethod
     def together(run):
@@ -707,7 +751,7 @@ class Desk:
         write(self.run / WRITING / "version-b.md", "\n\n".join([
             f"# Version B of this page: {builder.IDEAS[idea]['name']}", f"Version B changes {builder.IDEAS[idea]['changes']}, and nothing else. Why: {reason}",
             "## What the owner said (the only facts there are)", json.dumps(said, indent=1, ensure_ascii=False),
-            "Claim nothing the owner did not say.",
+            "Claim nothing the owner did not say. New words are finished English and speak to the visitor, never about how the page is built or works.",
             *([f"The owner chose these words and said yes to them: \"{own}\". They stand {'as the headline of the hero' if idea == 'B0' else 'there'} "
                "exactly so."] if own else []), "## Version A's words in the places that change", json.dumps(now, indent=1, ensure_ascii=False).replace("\u00a0", " "),
             "Write new words for every place, as one JSON object with exactly these keys and shapes, each about as long as the words it replaces. "
@@ -754,6 +798,8 @@ class Desk:
         stopped += self.trial(stage)
         if stopped:
             raise Stop(*stopped)
+        if stage == "copy":
+            self.small_texts()
 
     def trial(self, stage):
         """What stops the page from being put together from these words, tried in a folder of its own."""
@@ -777,9 +823,18 @@ class Desk:
                     if assemble.GROUP_OF[row["block"]] == "story" and not words.get("headline") and len((words.get(first) or [""])[0]) >= LONG_TEXT:
                         long.append(f"copy/copy-manifest.json: section {row['section']} has no headline, so its first paragraph is shown as one, and "
                                     f"it is too long for that: give the section a headline, or a first paragraph under {LONG_TEXT} characters")
+                    if "headline" in row["copy"] and any(rule["kind"] == "items" for rule in row["copy"].values()) and not (words.get("headline") or words.get("intro")):
+                        long.append(f"copy/copy-manifest.json: section {row['section']} shows a list and nothing above it says what it is: give the section a "
+                                    "headline, in every file, within its limit of words")
                     large = [text for part in ("message", "close") for text in words.get(part) or []] if "signature" in row["copy"] else []
                     long += [f"copy/copy-manifest.json: the letter shows this paragraph large, and on a phone it is too long for that, so make it shorter "
                              f"or two paragraphs, each under {LONG_TEXT} characters: '{text[:60]}...'" for text in large if len(text) >= LONG_TEXT]
+                manuscript = copy / "copy" / "internal-manuscript.md"
+                if manuscript.is_file():  # told together with the rest, for the writer has only a few tries
+                    try:
+                        assemble.cp.refuse_unfit_small_print(re.findall(r"\[CTA MICROCOPY:\s*(.*?)\]", manuscript.read_text(encoding="utf-8")))
+                    except assemble.cp.PlanError as why:
+                        long.append(f"{why}. Change it in every file that holds it")
                 if long:
                     return long
                 empty = [f"section {row['section']} slot {slot}" for row in rows for slot in row["pictures"]

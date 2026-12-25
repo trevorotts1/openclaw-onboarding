@@ -5,6 +5,9 @@ All notable changes to this skill are documented here.
 ## [v1.0.6] - December 24, 2026
 
 ### Fixed
+- Notes on the building of a page are no longer printed on it. "No form; opens the checkout page." stood under two buttons because the writer was told "this page has no form" for that very line. The writer now hears what the visitor does next, and that what the owner says about the page itself is an order and never copy; the page's plan refuses a line under a button that says how the page is built or works.
+- Broken short sentences ("Missed it; recording yours.") are refused under a button, and the writer is told the rule before it writes: finished English about one thing, no word left out to save room. The reviewer reads every short text in a list of its own (writing/small-texts.md) and scores them in one criterion, finished_words.
+- A section that shows a list, like who the page is for, always has a headline above it.
 - An owner who ends a split test reads before the press that the other version's page leaves the step, where it goes, and which button does it: "Declare this as Winner". The words said only "keep version B".
 - The groups of people an offer is for are asked with the first questions, as an optional one. They used to be asked only when the pages were planned, which cost one more question, one more card and several commands.
 - One misread code word no longer ends a page's look. Skill 71 starts the second reviewer of a round itself, on a new packet with a new word, so page.build and page.check ask for the look once. The look of a step page does the same. A second misread word ends it as before.
