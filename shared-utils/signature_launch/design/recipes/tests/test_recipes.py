@@ -244,6 +244,16 @@ class Choosing(unittest.TestCase):
         self.assertIn("overlay-light", used(got, "standard"))
         self.assertIn("a photo treatment the brand prefers (1 of 12)", reason)
 
+    def test_only_the_layouts_that_lack_the_fewest_pictures_stay(self):
+        direction = DIRECTIONS["bold-stage"]  # style A: Cover Story, Spotlight and Bold Bands
+        choose = lambda short, last=None: recipes.choose(ALPHA, dict(intake(), pictures_short=short), direction, last)  # noqa: E731
+        usual = recipes.choose(ALPHA, intake(), direction)
+        self.assertEqual(choose({}), usual)
+        got, reason = choose({"spotlight": 1, "bold-bands": 1}, "cover-story")
+        self.assertEqual(got["id"], "cover-story", "a layout with no room is not taken in place of the last one")
+        self.assertIn("it lacks the fewest pictures (0)", reason)
+        self.assertEqual(choose({"cover-story": 2, "spotlight": 1, "bold-bands": 4})[0]["id"], "spotlight")
+
     def test_same_inputs_same_layout_same_printed_reason(self):
         inputs = (brand(forbidden=["mask-circle"]), intake(style="A"), DIRECTIONS["editorial-luxe"], "heirloom")
         before = copy.deepcopy(inputs)

@@ -33,13 +33,13 @@ class Writing(unittest.TestCase):
         said = {**{name: "said" for name, _ in writing.QUESTIONS}, "deliverables": "a; b; c; d; e", "page_pictures": "said"}
         self.assertEqual(writing.missing(said, "opt_in", "standard"), [])
 
-    def test_the_most_pictures_are_the_layouts_own(self):
+    def test_the_fewest_and_the_most_pictures_are_the_layouts_own(self):
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / "writing").mkdir()
             (Path(folder) / "writing/facts.json").write_text("{}")
             desk.Desk(SKILL_71, folder)  # puts Skill 71's modules where they can be loaded
             import assemble
-        shown, fewest = {form: {} for form in writing.PICTURES}, []
+        shown = {form: {} for form in writing.PICTURES}
         for form in writing.PICTURES:
             for layout in assemble.recipes.load()["layouts"]:
                 count = 0
@@ -47,32 +47,64 @@ class Writing(unittest.TestCase):
                     slots = assemble.GROUPS[assemble.GROUP_OF[row["block"]]].BLOCKS[row["block"]]["pictures"]
                     count += sum(3 if rule.get("per_entry") else 1 for rule in slots.values()
                                  if rule["treatment"] != "band-light-field" and (rule["required"] or rule["treatment"] == row.get("treatment")))
-                fewest.append(count)
                 for look in layout["suits_styles"]:
-                    shown[form][look] = max(count, shown[form].get(look, 0))
+                    few, most = shown[form].get(look, (count, count))
+                    shown[form][look] = min(count, few), max(count, most)
         self.assertEqual(shown, writing.PICTURES)
-        self.assertEqual(min(fewest), writing.FEWEST_PICTURES, "fewer would put one picture on every page twice")
+        self.assertEqual(min(few for looks in shown.values() for few, _ in looks.values()), writing.FEWEST_PICTURES, "fewer would put one picture on every page twice")
 
     def test_too_few_pictures_are_asked_for_before_the_writing(self):
-        lines = [f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Bread {n}" for n in range(12)]
+        lines = [f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Bread {n}" for n in range(11)]
         said = {**{name: "said" for name, _ in writing.QUESTIONS}, "deliverables": "a; b; c; d; e", "design_style": "C",
                 "page_pictures": "\n".join([*lines, lines[0]])}
         asked = writing.missing(said, "opt_in", "standard")
         self.assertEqual([one["name"] for one in asked if not one.get("optional")], ["page_pictures"])
-        self.assertRegex(asked[0]["question"], "^This page has up to 13 places for a picture and shows none twice, and you sent 12 different ones. Send 1 more. Send the "
+        self.assertRegex(asked[0]["question"], "^This page needs 12 different pictures at least, because it shows none twice, and you sent 11. Send 1 more. Send the "
                                                  "addresses of your own pictures")
-        said["page_pictures"] += "\nhttps://storage.googleapis.com/msgsndr/here/media/12.png Bread 12"
+        said["page_pictures"] += "\nhttps://storage.googleapis.com/msgsndr/here/media/11.png Bread 11"
         self.assertEqual(writing.missing(said, "opt_in", "standard"), [])
-        for look, places in (("A", 13), ("Block", 13), ("B Circle", 15), ("the hybrid one", 15)):  # 14 places were found only in a cloud computer
-            asked = writing.missing({**said, "design_style": look, "page_pictures": "\n".join(lines)}, "opt_in", "long-form")
-            self.assertIn(f"has up to {places} places", asked[0]["question"])
-        self.assertEqual(writing.missing({**said, "design_style": "A", "page_pictures": "\n".join(lines[:10])}, None, "long-form"), [],
-                         "what a sign-up page needs more is asked once the page's kind is known")
+        # The yes card is asked with no kind of page yet, and page.build with one: the same pictures are enough, or too few, for both.
+        for look, places in (("A", 9), ("Block", 9), ("B Circle", 12), ("the hybrid one", 12)):
+            for kind, form in (("sales", "standard"), ("opt_in", "long-form"), (None, "long-form")):
+                for sent in range(places - 1, 12):
+                    with self.subTest(look=look, kind=kind, sent=sent):
+                        asked = writing.missing({**said, "design_style": look, "page_pictures": "\n".join(lines[:sent]), "price": "$97",
+                                                 "checkout_url": "https://pay.example.com", "checkout_price": "$97"}, kind, form)
+                        self.assertEqual([one["name"] for one in asked if not one.get("optional")], ["page_pictures"] if sent < places else [])
+
+    def test_a_page_gets_a_layout_with_room_for_the_pictures_that_were_sent(self):
+        """An owner with 12 pictures was refused in a cloud computer for a layout of 14 places, although two of the look's layouts have 12."""
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as folder:
+            run, looks = Path(folder), {"A": "opt_in", "B": "opt_in", "C": "sales"}
+            for look, kind in looks.items():
+                form = "standard" if kind == "sales" else "long-form"
+                for sent in range(writing.PICTURES[form][look][0], writing.PICTURES[form][look][1] + 1):
+                    said = {"logo_colors": "#3B2A1E and #FFFFFF", "design_style": look, "price": "$97", "checkout_price": "$97", "offer_name": "Class",
+                            "checkout_url": "https://pay.example.com/bread",
+                            "page_pictures": "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Bread" for n in range(sent))}
+                    desk.write(run / "writing/facts.json", {"run_id": "run-1", "page_kind": kind, "form": form, "answers": said})
+                    desk.write(run / "intake.json", {"page_kind": kind, "copy_version": form, "design_style": look, "brand_file": "brand.json",
+                                                     "answers_file": "intake/answers.json"})
+                    desk.write(run / "brand.json", {})
+                    at_work = desk.Desk(SKILL_71, folder)
+                    at_work.answers()
+                    import assemble
+                    for direction in assemble.art_direction.load_directions():
+                        if look not in direction["suits_styles"]:
+                            continue
+                        with self.subTest(look=look, sent=sent, direction=direction["id"]), \
+                                mock.patch.object(assemble.art_direction, "choose", lambda *_, one=direction: (one, "")):
+                            places = at_work.picture_places(at_work.layout()[3])
+                            # Two directions have no sign-up layout of 9 places in look A: the one that lacks a single picture is named, not one of 13.
+                            alone = look == "A" and sent == 9 and direction["id"] in ("modern-authority", "street-energy")
+                            self.assertLessEqual(places, 10 if alone else sent)
 
     def test_the_app_tells_the_agent_the_picture_question_before_anything_is_known(self):
         name, asked = writing.picture_question("long-form")  # engine/host/compose.py of the app calls it so
         self.assertEqual(name, "page_pictures")
-        self.assertIn("13 different ones at least and 15 at most", asked)
+        self.assertIn("9 different ones at least and 15 at most", asked)
 
     def test_a_part_of_the_pictures_joins_the_ones_sent_before_and_a_whole_list_takes_their_place(self):
         def lines(*numbers, words="Bread"):
@@ -191,7 +223,7 @@ class Writing(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             run = Path(folder)
             facts = {**offer(business_name="Walk Bakery", **said)}
-            desk.write(run / "writing/facts.json", {"run_id": "run-1", "page_kind": "opt_in", "answers": writing.answers(facts)})
+            desk.write(run / "writing/facts.json", {"run_id": "run-1", "page_kind": "opt_in", "form": "long-form", "answers": writing.answers(facts)})
             at_work = desk.Desk(SKILL_71, folder)
             at_work.answers()
             desk.write(run / "intake.json", {"brand_owner": "Walk Bakery"})
