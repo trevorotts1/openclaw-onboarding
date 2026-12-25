@@ -43,7 +43,7 @@ INPUTS = {
     "ads.plan_search": _object(["ad_set_id", "objective", "locations", "ad", "intent_groups", "keyword_fallback"], ad_set_id=ID, objective=LINE,
                                locations={"type": "array", "items": LINE, "minItems": 1}, ad=OBJECT, intent_groups=OBJECTS, keyword_fallback=OBJECT,
                                tracking_labels=OBJECT),
-    "pages.plan": _object(["promise_id"], promise_id=ID, page_kind=_ref("landing_kind"), picture_approval_id=ID, form_id=ID,
+    "pages.plan": _object(["promise_id"], promise_id=_ref("promise_id"), page_kind=_ref("landing_kind"), picture_approval_id=ID, form_id=ID,
                           ad_match_brief=_ref("ad_match_brief", "shapes.json")),
     "pages.check_set": _object(),
     "chooser.build": _object(["destination_id"], destination_id=ID),

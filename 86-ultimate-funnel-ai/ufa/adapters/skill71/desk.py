@@ -3,7 +3,8 @@
     desk.py answers <Skill 71 folder> <run folder>          writing/facts.json -> intake/answers.json, writing/attestation.json
     desk.py brief   <Skill 71 folder> <run folder>          the owner's pictures -> image map, a light copy of each heavy one into
                                                             the same library; writing/copy.md, writing/font-action-plan.md
-    desk.py version_b <Skill 71 folder> <run folder> <idea> <reason>   what Version B may change -> writing/version-b.md
+    desk.py version_b <Skill 71 folder> <run folder> <idea> <reason> [words]   what Version B may change -> writing/version-b.md
+    desk.py own_words <Skill 71 folder> <run folder> <file> <idea> <words>   the owner's own new words, in Version B's words file
     desk.py hold    <Skill 71 folder> <run folder> <file>   the last two words of version B's accepted words stay on one line
     desk.py primary <Skill 71 folder> <run folder>          the page's first button is named its main one in the copy manifest, the pale
                                                             pattern its place, and the body typeface's width goes into the font map
@@ -648,7 +649,7 @@ class Desk:
                 held.setdefault("pictures", {}).setdefault(row["section"], {})[slot] = assemble.DRAWN_FIELD
         write(run / "copy" / "copy-manifest.json", held)
 
-    def version_b(self, idea, reason):
+    def version_b(self, idea, reason, own=None):
         """What Version B may change for this idea, beside the words version A has there (version_b.py's own rule)."""
         from version_b import version_b as builder
 
@@ -668,11 +669,23 @@ class Desk:
         write(self.run / WRITING / "version-b.md", "\n\n".join([
             f"# Version B of this page: {builder.IDEAS[idea]['name']}", f"Version B changes {builder.IDEAS[idea]['changes']}, and nothing else. Why: {reason}",
             "## What the owner said (the only facts there are)", json.dumps(said, indent=1, ensure_ascii=False),
-            "Claim nothing the owner did not say.", "## Version A's words in the places that change", json.dumps(now, indent=1, ensure_ascii=False).replace("\u00a0", " "),
+            "Claim nothing the owner did not say.",
+            *([f"The owner chose these words and said yes to them: \"{own}\". They stand {'as the headline of the hero' if idea == 'B0' else 'there'} "
+               "exactly so."] if own else []), "## Version A's words in the places that change", json.dumps(now, indent=1, ensure_ascii=False).replace("\u00a0", " "),
             "Write new words for every place, as one JSON object with exactly these keys and shapes, each about as long as the words it replaces. "
             "A second angle says the same offer another way; it is never the same line with a word changed."
             + (" The new promise stands once, in the hero's headline. The statement and the form_headline each say another thing in other words: the form's "
                "headline asks for the one step to take now. The reviewer refuses two of these that say the same sentence twice." if idea == "B0" else "")]) + "\n")
+
+    def own_words(self, words, idea, own):
+        """The owner's own new words in their one place, whatever was written there."""
+        path = self.run / words
+        if idea == "B0":
+            held = read(path)
+            held["copy"][self.layout()[3][0]["section"]]["headline"] = own
+        else:
+            held = {"claim" if idea == "B3" else "button_label": own}
+        write(path, held)
 
     def hold(self, words):
         """Version B's accepted words, with no word left alone on a line either; a button is found by its label, so that stays as it was written."""
@@ -768,7 +781,7 @@ class Desk:
 def main(what, skill, run_dir, *rest):
     try:
         desk = Desk(skill, run_dir)
-        {"answers": desk.answers, "brief": desk.brief, "primary": desk.finish, "version_b": desk.version_b, "hold": desk.hold, "look": desk.look, "check": desk.check}[what](*rest)
+        {"answers": desk.answers, "brief": desk.brief, "primary": desk.finish, "version_b": desk.version_b, "own_words": desk.own_words, "hold": desk.hold, "look": desk.look, "check": desk.check}[what](*rest)
     except Stop as stop:
         for line in stop.lines:
             print(" ".join(str(line).split()))
