@@ -2,6 +2,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
+from test_slow_screen import Clock, clocked
 from test_split_variant_native import inputs, job
 from playwright_recipes import split_variant as native
 from skill6_playwright import Stop
@@ -111,7 +112,7 @@ class ActiveInventoryTests(unittest.TestCase):
             self.assertEqual(native._ui_state(Mock(),active_inputs()),
                              {'variant_present':True,'control_traffic':50,'active':True})
             stats.count.return_value=0
-            with self.assertRaisesRegex(Stop,'statistics'):
+            with clocked(Clock()),self.assertRaisesRegex(Stop,'statistics'):
                 native._ui_state(Mock(),active_inputs())
             stats.count.return_value=1;apply.count.return_value=1
             with self.assertRaisesRegex(Stop,'still staged'):
@@ -149,6 +150,101 @@ class ConfirmationTests(unittest.TestCase):
                 self.assertIsInstance(result,Stop)
                 if kinds==['alert']:dialogs[0].dismiss.assert_called_once();dialogs[0].accept.assert_not_called()
                 if len(kinds)>1:dialogs[1].dismiss.assert_called_once();dialogs[1].accept.assert_not_called()
+
+
+class Part:
+    """One part of the overview that is on the screen from its own moment on, as the real editor draws it."""
+    def __init__(self,screen,*names):self.screen,self.names=screen,names
+    def count(self):return sum(self.screen.shown(name) for name in self.names)
+    def is_visible(self):return self.count()==1
+    def is_enabled(self):return True
+    def nth(self,_):return self
+    def wait_for(self,**_):
+        if not self.is_visible():raise TimeoutError(self.names)
+    def click(self,**_):self.screen.clicked(self.names[0])
+    def get_attribute(self,name):
+        return {'aria-valuemin':'0','aria-valuemax':'100','aria-disabled':'false',
+                'aria-orientation':'horizontal','aria-valuenow':'100'}[name]
+
+
+class Card(Part):
+    def __init__(self,screen,kind):super().__init__(screen,'cards');self.kind=kind
+    def get_by_text(self,text,**_):return Part(self.screen,text if text==self.kind else 'nothing')
+    def get_by_role(self,role,name,**_):return Part(self.screen,self.kind+' '+name)
+
+
+class Screen:
+    """The overview; at = the second each part is drawn, None = never."""
+    def __init__(self,clock,**at):
+        self.clock,self.url,self.coming=clock,inputs()['start_url'],None
+        names=('panel','cards','Approved funnel','Approved page','https://example.com/approved',
+               'CONTROL','VARIATION','CONTROL Edit','VARIATION Create variation')
+        self.at={**{name:0 if name in ('panel','cards') else 1 for name in names},**at}
+    def shown(self,name):return self.at.get(name) is not None and self.clock.t>=self.at[name]
+    def wait_for_timeout(self,_):
+        # As in the browser: url moves on only while it is listened to.
+        if self.coming:self.url,self.coming=self.coming,None
+    def go_back(self,**_):self.coming=inputs()['start_url']
+    def clicked(self,name):
+        later=self.clock.t+1
+        if name=='CONTROL Edit':self.coming='https://app.convertandflow.com/location/LOC/page-builder/CONTROL'
+        if name=='VARIATION Create variation':
+            self.at.update({'VARIATION '+n:later for n in ('Duplicate Control Page','Use existing','Create from blank','Cancel')})
+        if name=='VARIATION Duplicate Control Page':
+            self.at.update({'VARIATION Create variation':None,'VARIATION Edit':later,'made':later})
+    def locator(self,selector):
+        if selector=='#funnel-page-card':return Cards(self)
+        return Panel(self) if selector.startswith('#steps-tab') else Part(self,selector)
+    def get_by_text(self,text,**_):return Part(self,text)
+    def get_by_role(self,role,name=None,**_):return Part(self,name or role)
+
+
+class Panel(Part):
+    def __init__(self,screen):super().__init__(screen,'panel')
+    def locator(self,selector):return self.screen.locator(selector)
+    def get_by_role(self,*names,**more):return self.screen.get_by_role(*names,**more)
+    def get_by_text(self,text,**_):
+        part=Part(self.screen,text);part.within_panel=True
+        return part
+
+
+class Cards(Part):
+    def __init__(self,screen):super().__init__(screen,'cards','cards')
+    def filter(self,has):
+        # As in the browser: a label asked for from the panel has to hold the panel itself, which no card does.
+        return Part(self.screen,'nothing') if getattr(has,'within_panel',False) else Card(self.screen,has.names[0])
+
+
+class LateDrawingTests(unittest.TestCase):
+    """The real overview draws the two cards first and their parts afterwards."""
+    def seen(self,run,**at):
+        clock=Clock();screen=Screen(clock,**at)
+        with clocked(clock),patch.object(native,'assert_tenant'):return run(screen),screen,clock
+
+    def test_parts_drawn_a_second_after_the_cards_are_waited_for(self):
+        state,_,_=self.seen(lambda screen:native._ui_state(screen,inputs()))
+        self.assertEqual(state,{'variant_present':False,'control_traffic':100,'active':False})
+
+    def test_an_inactive_split_drawn_late_is_read_as_inactive(self):
+        late={'VARIATION Create variation':None,'VARIATION Edit':2,'Slider Handle':3,'Start split test':4,'Almost there!':5}
+        state,_,_=self.seen(lambda screen:native._ui_state(screen,inputs()),**late)
+        self.assertEqual(state,{'variant_present':True,'control_traffic':100,'active':False})
+
+    def test_the_page_number_is_read_from_the_address_the_edit_click_leads_to(self):
+        def run(screen):return native._page_id(screen,inputs(),native._overview(screen,inputs())[1])
+        self.assertEqual(self.seen(run)[0],'CONTROL')
+
+    def test_the_choices_a_click_opens_are_waited_for_and_one_copy_is_made(self):
+        _,screen,_=self.seen(lambda screen:native._create(screen,inputs()))
+        self.assertTrue(screen.at['made'])
+
+    def test_a_missing_domain_and_a_part_that_never_comes_still_stop(self):
+        never='https://example.com/approved'
+        for at,words in (({never:None,native.MISSING_DOMAIN:2},'domain prerequisite is missing'),
+                         ({never:None},'step URL differs'),({'CONTROL Edit':None},'control Edit is missing'),
+                         ({'VARIATION Create variation':None},'presence is not authoritative')):
+            with self.subTest(words=words),self.assertRaisesRegex(Stop,words):
+                self.seen(lambda screen:native._ui_state(screen,inputs()),**at)
 
 
 if __name__=='__main__':unittest.main()

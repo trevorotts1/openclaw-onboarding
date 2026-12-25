@@ -14,11 +14,11 @@ import re
 if __package__:
     from .split_finish import approved_capture, configuration_hash, split_payload, validate_split
     from .split_variant import _ui_state
-    from .skill6_playwright import Stop, assert_tenant
+    from .skill6_playwright import Stop, assert_tenant, settle, visible
 else:
     from split_finish import approved_capture, configuration_hash, split_payload, validate_split
     from split_variant import _ui_state
-    from skill6_playwright import Stop, assert_tenant
+    from skill6_playwright import Stop, assert_tenant, settle, visible
 
 COUNT = re.compile(r'[0-9]+|[0-9]{1,3}(,[0-9]{3})+')
 
@@ -50,6 +50,7 @@ def _count(text):
 
 def read_table(page, capture):
     table = page.locator(capture['stats_table'])
+    settle(lambda: visible(table))
     if table.count() != 1 or not table.is_visible():
         raise Stop('Captured split numbers table is missing or ambiguous')
     headers = table.get_by_role('columnheader')

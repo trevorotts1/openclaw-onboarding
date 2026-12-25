@@ -20,10 +20,10 @@ import re
 from urllib.parse import urlsplit
 
 if __package__:
-    from .split_variant import ID, _text, _ui_state
+    from .split_variant import ID, _address, _text, _ui_state
     from .skill6_playwright import Stop, assert_tenant, click, wait_until
 else:
-    from split_variant import ID, _text, _ui_state
+    from split_variant import ID, _address, _text, _ui_state
     from skill6_playwright import Stop, assert_tenant, click, wait_until
 import ghl_split_variant as gate
 
@@ -175,14 +175,14 @@ def _kept_page_id(page, data):
     route = re.compile(r'/(?:v2/)?location/' + re.escape(data['location_id']) + r'/page-builder/([A-Za-z0-9_-]+)')
 
     def opened():
-        current = urlsplit(page.url)
+        current = urlsplit(_address(page))
         same_app = (current.scheme, current.netloc) == (origin.scheme, origin.netloc)
         return route.fullmatch(current.path) if same_app and not current.query and not current.fragment else None
     click(panel.locator('#funnel-page-card').get_by_role('button', name='Edit', exact=True))
     wait_until(opened, 'Kept split page Edit did not expose a same-origin page ID')
     identity = opened().group(1)
     page.go_back(wait_until='domcontentloaded', timeout=45000)
-    wait_until(lambda: page.url == data['start_url'], 'Kept split page Edit did not return to its exact overview')
+    wait_until(lambda: _address(page) == data['start_url'], 'Kept split page Edit did not return to its exact overview')
     return identity
 
 

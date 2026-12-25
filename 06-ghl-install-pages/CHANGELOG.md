@@ -8,6 +8,7 @@
 - A changed code block holds the new code only. The editor put it in front of the old code, so every new install made the page one copy longer, unseen by any check. The recipe now reads the whole editor before it saves, and stops when it holds anything else.
 - An installed page reaches the edges of the screen, as built. The builder's own padding on the section, row and column stood round it as a white frame, 40 points at the top and 10 at each side. One rule in the page's Custom CSS takes it off at every width; the owner's own CSS stays. A section that holds anything but code blocks keeps its spacing.
 - A sign-in that takes two seconds or longer no longer ends in "location identity could NOT be confirmed": the asked address is opened once more, signed in, and the same check is made again. A second refusal is final.
+- A split test can be read and started on the real screen again. The recipe looked for its two cards in a way no card could match ("Split control card changed"), read the Edit button, the public address, the start button and the numbers in the instant they were asked for, and after a click on Edit never saw the browser's new address. Stopping a split had the same address fault. Every refusal stays, the missing domain first.
 - A stopped step keeps the recipe's own fixed words in `state.json` and in its answer (`reason`). The text of any other error is still never kept.
 
 ## [v27.1.127] - 2026-12-24 - media calls name a browser
