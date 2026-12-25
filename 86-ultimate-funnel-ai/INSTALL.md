@@ -214,7 +214,8 @@ python3 -m ufa.campaign.commands.run move --client <id> [--campaigns-only]
 `connect` stores the client's one Convert & Flow account as its binding; `prove` stores what each
 operation allows; `count` hands one real sign-up, payment, booking or attendance to the engine's
 counts, and the same record handed in twice is counted once; `move` moves the company's campaigns into
-the app, once, before the company is switched on there.
+the app, once, before the company is switched on there. No client types `move`: the owner presses
+"Move my campaigns from this box" in Command Center (Settings, Connect Funnel Studio), which starts it.
 
 ## The schedule
 
