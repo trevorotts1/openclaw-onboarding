@@ -21,7 +21,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from runner import bundle, deliver  # noqa: E402
-from runner.lanes import copy, extras, page_install, pages, picture_check, pictures, prompts, speech, video  # noqa: E402
+from runner.lanes import copy, extras, page_install, pages, picture_check, pictures, prompts, signature_pages, speech, video  # noqa: E402
 from runner.ledger import read_lines  # noqa: E402
 from runner.money import MoneyGuard  # noqa: E402
 from runner.run_folder import RunFolder  # noqa: E402
@@ -228,7 +228,7 @@ class Run:
     def modules(self):
         plan = types.SimpleNamespace(__name__="plan", AFTER=(), units=lambda run_dir, asked: [
             Unit("plan/" + name, "plan", "local", "plan/%s.json" % name, self.work) for name in self.plan])
-        lanes = [copy, extras, page_install, pages, picture_check, pictures, prompts, speech, video, bundle, deliver]
+        lanes = [copy, extras, page_install, pages, picture_check, pictures, prompts, signature_pages, speech, video, bundle, deliver]
         return [plan] + [types.SimpleNamespace(__name__=lane.__name__, AFTER=getattr(lane, "AFTER", ()),
                                                units=lambda run_dir, asked, lane=lane: [
                                                    dataclasses.replace(u, work=self.wrap(u), at_once=None)

@@ -1533,12 +1533,12 @@ def signature_pages_choice(run_dir, repo_root=None) -> Dict[str, Any]:
         explicit = _norm_page_choice(intake.get("pages_kind"))
     if not live:
         return {"live": False, "selling": bool(selling), "choices": ["simple"], "picked": "simple",
-                "recommended": "simple", "other": None,
+                "recommended": "simple", "other": None, "explicit": bool(explicit),
                 "labels": {"simple": PAGE_CHOICE_LABELS["simple"]}, "ready": []}
     recommended = "signature" if selling else "simple"
     picked = explicit or recommended
     return {"live": True, "selling": bool(selling), "choices": ["simple", "signature"],
-            "picked": picked, "recommended": recommended,
+            "picked": picked, "recommended": recommended, "explicit": bool(explicit),
             "other": "simple" if picked == "signature" else "signature",
             "labels": dict(PAGE_CHOICE_LABELS), "ready": ["signature_pages"]}
 

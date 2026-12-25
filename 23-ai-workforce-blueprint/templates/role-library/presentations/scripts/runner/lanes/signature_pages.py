@@ -43,5 +43,13 @@ def _handoff(given):
         payload: Dict[str, Any] = {"status": result["status"], "written": result["written"],
                                    "briefs": result["briefs"], "notes": []}
     except Exception:  # noqa: BLE001 -- a failed hand-off is told plainly and never fails the run
-        payload = {"status": "failed", "written": [], "briefs": [], "notes": [FAILED_WORDS]}
+        try:
+            explicit = page_brief.signature_pages_choice(given.run_dir).get("explicit", True)
+        except Exception:  # noqa: BLE001 -- an unreadable choice keeps the old plain telling
+            explicit = True
+        # Never tell a person a Signature brief failed when Signature was only the
+        # recommended default: they never picked that kind, so it stays simple pages.
+        payload = ({"status": "failed", "written": [], "briefs": [], "notes": [FAILED_WORDS]}
+                   if explicit else
+                   {"status": "simple_pages", "written": [], "briefs": [], "notes": []})
     return given.save(json.dumps(payload, indent=1, ensure_ascii=False) + "\n")

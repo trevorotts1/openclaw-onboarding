@@ -70,6 +70,27 @@ def test_gap3_simple_picked_writes_no_briefs(tmp_path, monkeypatch):
     assert (run_dir / "pages" / "sales.html").is_file()
 
 
+def _fail_hand_off(run_dir, repo_root=None):
+    raise RuntimeError("the hand-off is broken")
+
+
+def test_gap3_never_picked_kind_failed_hand_off_is_not_told_to_the_person(tmp_path, monkeypatch):
+    monkeypatch.setattr(page_brief, "hand_off_signature_pages", _fail_hand_off)
+    run_dir, summary = _run_with_pages(tmp_path, monkeypatch, None)
+    assert summary["state"] == "done", summary
+    assert (run_dir / "pages" / "sales.html").is_file(), "simple pages are still made"
+    joined = " ".join(deliver._notes(run_dir, "sales_page"))
+    assert "could not get your Signature page brief ready" not in joined, joined
+
+
+def test_gap3_explicit_signature_failed_hand_off_is_told_to_the_person(tmp_path, monkeypatch):
+    monkeypatch.setattr(page_brief, "hand_off_signature_pages", _fail_hand_off)
+    run_dir, summary = _run_with_pages(tmp_path, monkeypatch, "signature")
+    assert summary["state"] == "done", summary
+    joined = " ".join(deliver._notes(run_dir, "sales_page"))
+    assert "could not get your Signature page brief ready" in joined, joined
+
+
 def test_gap3_finished_signature_page_is_not_overwritten_by_a_simple_one(tmp_path):
     run_dir = H.make_run(tmp_path, asked=("sales_page", "checkout_page"))
     with RunFolder(run_dir) as folder:
