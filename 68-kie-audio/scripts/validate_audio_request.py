@@ -387,6 +387,8 @@ def validate_music(p):
     # LEGACY: dedicated /api/v1/generate family (V4..V5_5, marked Discontinued
     # on the live pages -- accepted with a warning, never dropped).
     endpoint = p.get("endpoint") or _infer_endpoint(p)
+    if not endpoint and p.get("model") in AI_MUSIC_API_MODELS:
+        endpoint = "/api/v1/jobs/createTask"  # ai-music-api/* only rides createTask; infer it
     if not endpoint:
         _warn("music: no 'endpoint' field in payload; endpoint inferred from required fields")
 
@@ -475,6 +477,21 @@ def _validate_ai_music_envelope(p):
         _err("music: createTask Suno envelope requires an 'input' object "
              "(route model at top-level 'model', version at 'input.model')")
         return
+    inp = dict(inp)
+    for _snake, _camel in (("custom_mode", "customMode"), ("vocal_gender", "vocalGender"),
+                           ("negative_tags", "negativeTags"), ("style_weight", "styleWeight"),
+                           ("weirdness_constraint", "weirdnessConstraint"),
+                           ("audio_weight", "audioWeight"), ("persona_id", "personaId"),
+                           ("persona_model", "personaModel"), ("continue_at", "continueAt"),
+                           ("upload_url", "uploadUrl"), ("upload_url_list", "uploadUrlList"),
+                           ("audio_id", "audioId"), ("task_id", "taskId"),
+                           ("sound_loop", "soundLoop"), ("sound_tempo", "soundTempo"),
+                           ("sound_key", "soundKey"), ("grab_lyrics", "grabLyrics"),
+                           ("vocal_start", "vocalStart"), ("vocal_end", "vocalEnd"),
+                           ("infill_start_s", "infillStartS"), ("infill_end_s", "infillEndS")):
+        if _camel in inp and _snake not in inp:  # accept camelCase input; live schema wants snake_case
+            inp[_snake] = inp[_camel]
+            _warn("music: camelCase input key %r accepted by this validator; rewrite the request file with snake_case keys before Skill 74 submit (live schema requires snake_case)" % _camel)
     ver = inp.get("model", "V6")  # live schema default
     if ver not in SUNO_MODELS:
         _err(f"music: input.model must be one of {', '.join(SUNO_MODELS)} (default V6), got {ver!r}")
@@ -981,6 +998,18 @@ def self_test():
                         "lyrics": "verbatim lyrics are exempt from the floor"},
               "callBackUrl": "https://x/cb"}
         _expect_exit(write("cur-gen-ok.json", cg), "music", 0)
+        # No endpoint field: ai-music-api/* model alone infers createTask -> exit 0
+        cg_noep = {"model": "ai-music-api/generate",
+                   "input": {"custom_mode": False, "instrumental": False, "model": "V6",
+                             "prompt": "upbeat pop song about summer", "title": "t"}}
+        _expect_exit(write("cur-gen-noendpoint.json", cg_noep), "music", 0)
+        # camelCase input keys are accepted and normalized -> exit 0
+        cg_camel = {"endpoint": "/api/v1/jobs/createTask", "model": "ai-music-api/generate",
+                    "input": {"customMode": True, "instrumental": False, "model": "V6",
+                              "style": "x" * 950, "title": "t",
+                              "lyrics": "verbatim lyrics are exempt from the floor"}}
+        _expect_exit(write("cur-gen-camelcase.json", cg_camel), "music", 0,
+                     expect_out="rewrite the request file with snake_case")
         # WW-30: the legacy ROUTE itself is retired, so a legacy model on it is
         # a hard violation (it used to be a Discontinued warning at rc 0).
         cg_leg = {"endpoint": "/api/v1/generate", "model": "V4_5", "customMode": True,
