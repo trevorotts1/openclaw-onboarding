@@ -5,12 +5,14 @@ All notable changes to this skill are documented here.
 ## [v1.0.6] - December 24, 2026
 
 ### Fixed
-- `move --look` says how many campaigns, pages and quizzes this box holds and whether they are already in the app. It changes nothing. Command Center uses it so the owner moves the campaigns with a press in Settings and types no command.
+- Pictures sent in two answers are all kept. A second answer with fewer than nine pictures used to take the place of the first without a word. Now it is added, nine or more take the earlier ones' place, and the owner reads which of the two before saying yes.
+- "None." with a full stop, and "none yet", say that an offer has no terms. They used to be kept as a term, and the page was then asked to show that word.
 - The page stands dimmed behind the open form. A doubled percent sign made that color invalid, and the browser left it out.
 - The page's writer is no longer asked what follows the form or the checkout. The owner is never asked that, and the lines held promises nobody gave.
 - A page the look keeps refusing always ends with an answer in the app. A job that reaches its time limit goes on in a new computer, and the two rewrites are now counted across all of them.
 - A rewrite that was cut off goes on with what the look had named, instead of looking at the same words again.
 - A look that is cut off three times ends the job and the owner is told so, instead of beginning again without end.
+- `move --look` says how many campaigns, pages and quizzes this box holds and whether they are already in the app. It changes nothing. Command Center uses it so the owner moves the campaigns with a press in Settings and types no command.
 - The pop-up form of an opt-in page now delivers. The visitor's entries go into the owner's own Convert and Flow form, which opens inside the pop-up already filled in; the visitor presses its button once more, and that form makes the contact and shows the owner's thank-you. Before, the entries went nowhere while the page said they were received.
 - A page is no longer installed or published while its pop-up form reaches nobody. Convert and Flow must show the page's form, and in this account. A page built before this version must be built again first.
 - On the client's own box, that check and every read-back of a live page now name their sender. Convert and Flow answers a request under the name of Python itself with a refusal, so no opt-in page could have been installed there.

@@ -42,7 +42,7 @@ from . import rules, website
 BIO_PATH = "profile/product-bio.json"
 INTERVIEW_PATH = "profile/workforce-interview-answers.md"
 SOURCE_NOTES = ("product_bio", "workforce_interview")
-NONE_WORDS = ("none", "no", "n/a", "not applicable", "nothing")
+NONE_WORDS = ("none", "none yet", "no", "n/a", "not applicable", "nothing")
 CORE_QUESTIONS = (
     ("offer_name", "What are you offering? Give the offer's name."),
     ("primary_action", "What should a person do next?"),
@@ -153,7 +153,7 @@ class Intake:
             if not found:
                 return None
             value = found["value"].strip()
-            return None if value.lower() in none_words else value
+            return None if value.lower().strip(" .!") in none_words else value
 
         name = text("offer_name", NONE_WORDS) or text("business_name", NONE_WORDS)
         if not name:

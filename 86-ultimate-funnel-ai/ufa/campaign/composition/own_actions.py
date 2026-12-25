@@ -9,6 +9,7 @@ from datetime import timedelta
 
 from ufa.adapters.skill06 import placed
 from ufa.adapters.skill48.selection import Skill48Selection
+from ufa.adapters.skill71 import writing
 from ufa.campaign.admatch import build_brief
 from ufa.campaign.commands import events
 from ufa.campaign.commands.connect import CONNECT_COMMAND
@@ -168,10 +169,14 @@ class OwnActions:
         """The offer as it stands, and what the owner would be saying about it."""
         offer, asked = self.engine.intake.offer(command["client_id"], command["run_id"]), command["inputs"]
         thing = {"kind": "offer", "id": command["run_id"], **({"revision": offer["revision"]} if offer else {})}
+
+        def said(one):
+            what = writing.with_kept_pictures(offer and offer["body"], one["value"])[1] if one["name"] == "page_pictures" else ""
+            return quoted(one["value"]) + (f" ({what})" if what else "")
         if "answers" in asked:
-            return thing, "What the offer's page may say: " + "; ".join(f"{one['name'].replace('_', ' ')}: {quoted(one['value'])}" for one in asked["answers"])
+            return thing, "What the offer's page may say: " + "; ".join(f"{one['name'].replace('_', ' ')}: {said(one)}" for one in asked["answers"])
         if "value" in asked:
-            return thing, f"The offer's {asked['name']} is {quoted(asked['value'])}"
+            return thing, f"The offer's {asked['name']} is {said(asked)}"
         found = [f for f in (offer["body"]["facts"] if offer else ()) if f["name"] == asked["name"] and f["state"] != "not_found"]
         if not found:
             raise Refusal(f"nothing was found for {asked['name']}, so there is nothing to say yes to; ask the owner for its value")
@@ -180,7 +185,10 @@ class OwnActions:
     def _offer_answered(self, command):
         intake, client_id, run_id, asked = self.engine.intake, command["client_id"], command["run_id"], command["inputs"]
         for one in asked.get("answers") or ([asked] if "value" in asked else []):
-            intake.answer(client_id, run_id, one["name"], one["value"], command=command)
+            value, offer = one["value"], intake.offer(client_id, run_id)
+            if one["name"] == "page_pictures":
+                value = writing.with_kept_pictures(offer and offer["body"], value)[0]
+            intake.answer(client_id, run_id, one["name"], value, command=command)
         if "name" in asked and "value" not in asked:
             intake.confirm(client_id, run_id, asked["name"], command=command)
         after, offer = intake.next_question(client_id, run_id), intake.offer(client_id, run_id)
