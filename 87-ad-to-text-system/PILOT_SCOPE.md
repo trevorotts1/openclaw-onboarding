@@ -62,3 +62,85 @@ On success `grant.json` retains evidence digests, the shortest expiry, exact sco
 
 
 For this reviewed single-contact restart path, after independent review and preservation of the setup pair, provide a private `pilot-grant-path.json` in the owner evidence folder containing exactly `{"directory":"/absolute/private/review-directory"}` and use the identical reviewed `pilot-services.json` under the documented controlled setup replacement procedure. Do not copy an expired candidate. The Access plan digest binds the grant digest; a changed grant requires a new plan review. Binding pins the grant directory, board directory and digest in `provision-fields.json`. Provisioning repeats validation, requires the frozen digest and rechecks the draft revision. A candidate expires no later than 30 minutes after the independent managed-user observation; refresh evidence rather than changing timestamps. These commissioning checks do not themselves expire a running service or replace provider-side authorization, recipient consent checks, approvals, or a separate release decision.
+
+## Operator evidence assembler and exact owner decision request
+
+`pilot_evidence.py` is the offline operator command that assembles the reviewed inputs so the
+operator does not have to hand-write the 15 operation records or the decision. It does not
+approve anything: it validates operator-supplied observations through the original
+`pilot_permissions.reconcile`, `crm.routes.supported_routes` and `pilot_grant.compile_grant`
+checks. An operator assertion is still an assertion, not proof of authenticity.
+
+Three capture files are the only operator inputs:
+
+* **Permission** (`permissions.json`) — schema `ats.pilot-permissions-input.v1` as described
+  above: `evidenceRef`, integer `observedAt`/`expiresAt`, and the independently observed
+  `location`, `principal`, `user`, `independent` and controlled `pilot` objects. The assembler
+  derives the permission revision from `pilot_permissions.reconcile`, not from input.
+* **Route/schema capture** (`routes-capture.json`) — schema `ats.pilot-routes-capture.v1` with
+  `schema`, `reviewed`, `evidenceRef`, integer `observedAt`/`expiresAt`, a non-secret
+  `connectionRef`, `methods` for `agentApi`, `agentActionsApi` and `workflowApi` (each exactly
+  `v3` or `managed`; optional `workflowDriver: skill44-draft` only with `workflowApi: managed`),
+  and `operations` holding **exactly the 15 scoped operation records** from `crm.routes.ROUTES`
+  (`agentApi.search` … `workflowApi.status`). Each record holds `evidenceRef`, `schemaRef`,
+  `permitted`, `observedAt` and `expiresAt`; the record method is written from its family
+  `methods` value. `reviewed: true` and each `permitted: true` must come from the actual
+  independent review and current provider entitlement. The assembler writes the exact
+  `ats.pilot-routes-evidence.v1` object with `scope`, `permissionRevision` and `installationId`
+  derived from the frozen owner context and the one existing Draft campaign. Extra operations,
+  an unreviewed capture and a non-permitted operation are refused by name.
+* **Owner decision capture** (`decision-capture.json`) — schema
+  `ats.pilot-owner-decision-capture.v1` with the owner's own explicit JSON `true` values for
+  `approved`, `consentConfirmed` and `restartEveryMatchingText`, the separately retained
+  `decisionRef` and `consentRef`, and integer `observedAt`/`expiresAt`. The bound fields
+  (tenant, installation, scope, contact, receiving number, `permissionRevision`,
+  `routeEvidenceSha256`, `campaignRevision`) are filled by the assembler and **must be echoed
+  in the capture**: copy all 12 from `decisionRequest.bound` /
+  `decisionCaptureTemplate`. Each required echo (`ownerSubject`, `installationId`,
+  `tenantId`, `companyId`, `workspaceId`, `locationId`, `contactId`, `receivingNumber`,
+  `campaignId`, `campaignRevision`, `permissionRevision`, `routeEvidenceSha256`) must be
+  present and equal; an omitted or different echo is refused by field name, so a bare or
+  stale capture is never auto-bound to the current scope. Missing or non-true booleans
+  block. The assembler never records an owner decision on its own.
+
+Run from the installed Skill 87 `onb` directory, with `python3 -B`:
+
+```sh
+python3 -B pilot_evidence.py request "$OWNER" --domain-observation "$OBSERVATION" \
+  --out "$PRIVATE/pilot-evidence-request.json"
+
+python3 -B pilot_evidence.py status "$OWNER" --domain-observation "$OBSERVATION" \
+  --permissions "$PERMISSIONS" --routes "$ROUTES" --decision "$DECISION"
+
+python3 -B pilot_evidence.py assemble "$OWNER" --domain-observation "$OBSERVATION" \
+  --permissions "$PERMISSIONS" --routes "$ROUTES" --decision "$DECISION" \
+  --out-dir "$NEW_INPUT_DIR" [--stage "$NEW_REVIEW_DIRECTORY"] [--campaign-id "$CAMPAIGN_ID"]
+```
+
+`request` reads only the frozen owner context and the isolated board and prints the complete
+operator capture request: exact scope, required scopes and flags, the nested permission
+`requiredFieldTree` / `requiredFieldPaths` (including `independent.matchedSessionUser`,
+`independent.locationInRoles` and `user.roles.locationIds`), the required independent
+booleans and arrays, all 15 operation keys, freshness limits and bound decision fields.
+`status` classifies each missing or unusable item separately as `absent`, `expired`,
+`invalid` or `blocked` `{field, detail}` objects (expired detail names the age limit or
+boundary); once permission and route evidence
+are current it also emits `decisionRequest`, the exact bound
+`ats.pilot-owner-decision-request.v1` and a decision-capture template whose owner fields are
+`null`. `assemble` writes `permissions.json`, `routes.json` and `decision.json` into a new
+private directory after `compile_grant` accepts them; with `--stage` it then calls the unchanged
+`pilot_grant.stage` into a new review directory. It exits 2 with the diagnostics when evidence
+is not ready. A missing Draft campaign, or more than one Draft campaign without `--campaign-id`,
+is refused rather than guessed.
+
+Absent and expired are different: absent fields or records must be captured; expired fields must
+be freshly observed rather than have timestamps edited. The independent managed-user observation
+is limited to 30 minutes, and all other evidence to 24 hours at assembly time. The 15-operation
+inventory is now exact: `crm.routes.supported_routes` requires all 15 records and rejects
+unknown extras, and `compile_grant` refuses a grant whose shortest expiry already arrived.
+Evidence authenticity still belongs to the operator and the independent reviewer; these
+commands make no provider call.
+
+The operator CLI has no clock override: `request`, `status` and `assemble` always use
+the current wall-clock time (`--now` is rejected). Deterministic self-tests call the
+functions directly with `now=` instead.

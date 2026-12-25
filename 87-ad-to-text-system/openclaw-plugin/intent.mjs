@@ -6,14 +6,14 @@ const uuid = '[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}';
 const slash = new RegExp('^/adtext (resume|open|export)(?: (' + uuid + '))?$');
 const target = /^(?:(?:ad (?:to|two|2) text|ad2text)(?: system)?|text me now(?: funnel| page| campaign)|priority code (?:campaign|funnel)|ad to sms(?: campaign)?|skill87|skill ?(?:number |# ?)?(?:87|eighty seven|eight seven)|# ?87)$/;
 const action = /^(start|create|build|make|set up|begin|get started with|open|show me|run|use|launch|go to|bring up|pull up|fire up|activate|take me to|resume|continue|reopen|return to|pick up|pick up where (?:i|we) left off (?:in|on|with)|export|download) (.+)$/;
-const campaignId = new RegExp(' (' + uuid + ')$');
+const campaignId = new RegExp('(?:^| )(' + uuid + ')$');
 const followUp = /^(?:resume|continue|pick up where (?:i|we) left off|(?:resume|continue|reopen) (?:my|the) campaign)$/;
 
 const createFromAd = [
   /^(?:make|build|create|set up|i'd like|i want|i need) (?:my|this|the|an) ad (?:to )?(?:open|launch) (?:a |an )?(?:text|text message|sms)(?: draft)?$/,
   /^(?:i want |i need |let |have |get )(?:people|customers|leads|prospects) (?:to )?(?:click|tap) (?:on )?(?:my|our|the|an) ad and (?:send (?:me|us) a text|text (?:me|us))$/,
   /^(?:turn|convert|make) (?:my|our|this|an|the) ads? into (?:a |an )?(?:text|text message|sms|text me now) (?:campaign|funnel)$/,
-  /^(?:(?:create|build|make|set up|start|run|i want|i need|i'd like) )?(?:(?:an|my|our|some|the) )?ads? (?:so|where|that (?:let|lets)) (?:people|customers|leads|prospects) (?:can )?text (?:me|us)(?: now)?$/,
+  /^(?:create|build|make|set up|start|run|i want|i need|i'd like) (?:(?:an|my|our|some|the) )?ads? (?:so|where|that (?:let|lets)) (?:people|customers|leads|prospects) (?:can )?text (?:me|us)(?: now)?$/,
   /^(?:get |have |let |i want |i need |i'd like )(?:people|customers|leads|prospects) (?:to (?:be able to )?)?text (?:me|us) (?:from|through|directly from) (?:my|our|an|the|this) ads?$/,
   /^(?:build|make|create|set up|start)(?: me)? (?:a |an |the )?(?:landing page|page|site|website) (?:where|so|that) (?:customers|people|leads|prospects|visitors) (?:can )?(?:tap|click) (?:to )?text (?:me|us)(?: now)? (?:from|off|on) (?:my|our|the|this|an|a) ads?$/,
 ];
@@ -67,6 +67,8 @@ export function parseAdToTextIntent(message, inContext = false) {
   // Accept them only inside a complete command with an explicit action verb.
   if (!target.test(name)) name = name.replace(/\badd (?:to|the) text\b/, 'ad to text');
   if (!target.test(name)) name = name.replace(/ (?:campaign|project|workspace)$/, '');
+  if (!target.test(name)) name = name.replace(/ now$/, '');
+  if (id && (name === '' || /^(?:campaign|project|workspace)$/.test(name))) return { verb: isNew ? 'new' : isExport ? 'export' : 'resume', id };
   if (!target.test(name) && !(name === '87' && /^(?:run|use|open|start)$/.test(verb))) return null;
   return { verb: isNew ? 'new' : isExport ? 'export' : 'resume', ...(id && { id }) };
 }

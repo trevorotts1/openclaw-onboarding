@@ -14,9 +14,9 @@ import socketserver
 import threading
 import time
 
-from crm.inbound import _timestamp, inbound_sms_event
+from crm.inbound import MissingDeliveryReadback, _timestamp, inbound_sms_event
 from crm.journal import digest
-from ghl_ingress import IDENTITY, MissingDeliveryReadback, classify, identity_of, live_routes, lookup_event, process, verified_event
+from ghl_ingress import IDENTITY, classify, identity_of, live_routes, lookup_event, process, verified_event
 from provider_feed import (MAX_PAYLOAD, allowed_contact, database, pilot_contacts, parse, receive, reference, require, retention,
                            source_key, state_dir)
 
@@ -51,11 +51,16 @@ def enqueue(raw, signature, kid):
         return
     routes = live_routes()
     original = event
+    recipient_resolved = True
     try:
         event = lookup_event(original, routes)
     except (KeyError, ValueError, RuntimeError, TypeError):
-        return
-    if pilot_contacts() and not any(route["number"] == event.get("to") for route in routes):
+        # A signed inbound SMS whose opaque recipient label has no unique
+        # managed lookup is kept for operator review, never discarded and
+        # never treated as a route. Its destination is still unverified.
+        recipient_resolved = False
+        event = original
+    if recipient_resolved and pilot_contacts() and not any(route["number"] == event.get("to") for route in routes):
         return
     now = int(time.time())
     fingerprint = digest({key: original.get(key) for key in
@@ -63,24 +68,31 @@ def enqueue(raw, signature, kid):
                            "messageType", "messageTypeId", "messageTypeString")})
     request = None
     expires = now
-    try:
-        key = event_key(event)
-    except (KeyError, ValueError):
-        key = "unresolved-" + hashlib.sha256(raw).hexdigest()
-        state = "missing-id"
+    if not recipient_resolved:
+        try:
+            key = event_key(event)
+        except (KeyError, ValueError):
+            key = "unresolved-" + hashlib.sha256(raw).hexdigest()
+        state = "destination-unresolved"
     else:
         try:
-            identity = identity_of(event)
-            at = _timestamp(event["dateAdded"])
-            expires = at // 1000 + 120
-            state, route = classify(event, routes)
-            if not now < expires <= now + 125:
-                state = "outside-window"
-            elif route:
-                request = json.dumps({**identity, "campaignId": route["campaignId"],
-                                      "revision": route["revision"], "pilot": route["pilot"]})
-        except (ValueError, KeyError, TypeError, RuntimeError):
-            state = "malformed"
+            key = event_key(event)
+        except (KeyError, ValueError):
+            key = "unresolved-" + hashlib.sha256(raw).hexdigest()
+            state = "missing-id"
+        else:
+            try:
+                identity = identity_of(event)
+                at = _timestamp(event["dateAdded"])
+                expires = at // 1000 + 120
+                state, route = classify(event, routes)
+                if not now < expires <= now + 125:
+                    state = "outside-window"
+                elif route:
+                    request = json.dumps({**identity, "campaignId": route["campaignId"],
+                                          "revision": route["revision"], "pilot": route["pilot"]})
+            except (ValueError, KeyError, TypeError, RuntimeError):
+                state = "malformed"
     with closing(database()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT fingerprint FROM webhook WHERE key=?", (key,)).fetchone()

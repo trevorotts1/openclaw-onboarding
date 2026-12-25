@@ -58,6 +58,36 @@ The pins file contains only `ATS_MEDIA_MANIFEST_SHA256`, `ATS_MEDIA_PUBLIC_KEY`,
 
 An exact retry reuses the catalog entry. Apply the signed pins and media configuration to the authorized runtime during the separate deployment phase. The app continues to offer the exact written scripts when the video release is unavailable.
 
+## Owner-side readiness and registration handoff
+
+The independent reviewer opens the rendered `review.html` locally and records an explicit decision for each of the 13 clips (all six checks, an evidence reference, cue timing and the reviewer reference). The page never sets a check or a decision by itself, never defaults the owner distribution authorization reference, clears an approval when its evidence is edited, and exports the completed record as JSON. Save it to a new path in the private portable directory; do not edit the staged `review.json` in place. `render_review.py` refuses to render unless the staged pre-release, 39 media files, captions, transcripts and the pending review baseline validate.
+
+Before every handoff step, run the read-only owner readiness helper. It validates evidence but never creates a review decision, an approval, a distribution reference or a signature:
+
+```sh
+python3 -B "$GUIDES/guide_readiness.py" "$MEDIA/pre-release" \
+  --review "$REVIEWED" --library "$LIBRARY" \
+  --signing-receipt "$SIGNING_RECEIPT" \
+  --public-key-file "$MEDIA/signing/public.pem" \
+  --fingerprint-file "$MEDIA/signing/public-fingerprint.txt" \
+  --protected-receipt "$MEDIA/ghl/protected.json" \
+  --media-key-file "$MEDIA/ghl/media.key" \
+  --pins-file "$MEDIA/signing/registered-pins.json"
+```
+
+Omit the optional paths that do not exist yet. The JSON report has a `state` (`awaiting-review`, `changes-requested`, `awaiting-owner-authorization`, `ready-to-assemble`, `ready-to-sign`, `ready-to-register`, `registered` or `blocked`), per-check results, clip counts, the outstanding human decisions and the exact next operator command. Exit code 0 means no supplied evidence failed validation (a human decision may still be outstanding); exit code 1 means the evidence is blocked. The helper never prints a media key, protected URL, provider task ID or reviewer name. `--report FILE` saves the report to a new private file; `--handoff FILE` writes an `ats.guide-registration-handoff.v1` file once the signature has been verified (digests, counts and private path references only). `registered` is reported only after the protected upload receipt validated and the media location matched (`locationIdMatched: true`); pins alone leave the state at `ready-to-register` with the outstanding item. Whenever `--protected-receipt` is supplied, the verified media location (`--location-id` or `ATS_GHL_MEDIA_LOCATION_ID`) and the owner-only `--media-key-file` are both mandatory for the receipt location and key-ID binding checks. Omitting either makes the check fail closed: state `blocked`, exit 1, with the failed `protected-receipt` detail; it is not reported as `ready-to-register`.
+
+The completed review record must be a fresh decision over this pre-release: `state: approved`, `reviewerRef` (the independent reviewer or review-evidence identifier), the owner's separate `authorizationRef`, `preReleaseSha256` and all thirteen clip entries with `state: approved`, the six `checks: true`, `reviewRef`, `decidedAt`, reconciled `taskId`, duration, script/media digests and measured `cues`. `guide_pipeline.py assemble` now also verifies that the pending baseline inside the pre-release was not altered and that each review entry still matches its staged cut; a `changes-requested` or `rejected` decision refuses assembly rather than being treated as approval. `reviewerRef` and `authorizationRef` must be real references: values such as `pending`, `todo`, `tbd`, `none`, `n/a`, `null` or `unset` are refused (case-insensitive, trimmed), and the review page refuses a placeholder reviewer reference on export.
+
+Once the signed receipt exists, the same evidence can be confirmed with the non-mutating central verifier (no database connection, no upload, no configuration change):
+
+```sh
+python3 -B "$GUIDES/guide_ghl_release.py" verify "$LIBRARY" "$SIGNING_RECEIPT" \
+  "$MEDIA/ghl/protected.json" "$MEDIA/ghl/media.key"
+```
+
+Set `ATS_MEDIA_MANIFEST_SHA256` and `ATS_MEDIA_PUBLIC_KEY` as for `sign`, and the verified `ATS_GHL_MEDIA_LOCATION_ID` as for `register`; the signing receipt supplies the other two pins. `verify` does not use a database URL. It calls `publish-media.ts verify`, which reconstructs and checks the signed index, checks every existing protected upload digest and the key-ID binding, then prints a redacted `ats.guide-verify.v1` JSON summary. Nothing is uploaded and no upload credential is required: the same 13 encrypted guides already in the library owner's Convert and Flow Go High Level location are reused. Re-signing a new manifest (for example after a corrected review reference) does not require uploading them again while the `mp4`, `jpg`, `vtt` and `txt` bytes are unchanged. The registration command repeats these checks inside its database transaction.
+
 ## HappyWan production handoff
 
 Use Skill 67 for creative policy and Skill 74 for approved provider discovery and execution. The offline mapping pins `happywan/video` and the reference branch. The mapping record contains `profile: ad-to-text.guide.happywan.v1`, `model: happywan/video`, `mode: reference`, `schemaDigest`, `promptField`, `imageArrayField`, optional `audioArrayField`, and the pinned vendor-supported `settings` object. Populate this record from the approved schema. Include the actual resolution, duration, and aspect ratio settings the provider accepts. The approval record pins `model`, `referenceMode: single-presenter`, `clipId`, `scriptSha256`, `language`, `presenterRevision`, `authorizationRef`, `sourceApprovalRef`, `renderSettingsDigest`, `plannedSeconds` and `maxCredits`. Voice use also requires `voiceAuthorizationRef` and `voiceRevision`. The source record carries the approved `imageUrl` and optional `audioUrl`. The packet's event photo is a layout reference.
