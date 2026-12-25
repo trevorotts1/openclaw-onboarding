@@ -323,10 +323,8 @@
     align-items: start;
   }
 
-  /* A long letter outruns the portrait, so the portrait keeps the reader company. */
+  /* It stays beside the letter's headline: one that followed the reader left a hole above it in a picture of the whole page. */
   .sl-letter-frame {
-    position: sticky;
-    top: var(--sl-space-6);
     margin-right: 0;
     margin-bottom: 0;
   }
