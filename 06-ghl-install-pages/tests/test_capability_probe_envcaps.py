@@ -298,7 +298,8 @@ def test_playwright_proof_recorded_from_injected_launcher_success():
                        pw_launcher=_proof_ok)
     assert res["environmentCapabilities"]["playwrightProof"] == {
         "attempted": True, "launched": True, "screenshotTaken": True,
-        "errorClass": None, "evidenceAt": NOW,
+        "errorClass": None, "closed": False, "tempRemoved": False,
+        "evidenceAt": NOW,
     }
 
 
