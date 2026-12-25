@@ -127,6 +127,16 @@ def public_at_once(path):
             f"at that domain, under {path}, and search engines may list it.")
 
 
+def seen_there(address, page_key, version):
+    """What only the owner can say of a page whose address answers every program with a bot check."""
+    return f"I opened {address} in a private browser window and saw version {version} of {page_key} there, the same as its preview."
+
+
+def ask_what_the_owner_saw(kind, action, thing):
+    return (f"That address shows a bot check, so only the owner can look. Once the owner sees it there, use approval.ask: kind {kind}, action {action}, "
+            f"{thing}, details.plan as the plan. Then send {action} with that yes.")
+
+
 class Ctx:
     def __init__(self, client_id, run_id, run_folder, location_name):
         self.client_id, self.run_id, self.run_folder, self.location_name = client_id, run_id, run_folder, location_name

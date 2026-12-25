@@ -133,7 +133,10 @@ class FakeSkill06:
     """The Skill 6 adapter stand-in for the split finish, put-back and publish calls."""
 
     def __init__(self, world, *, behavior="done"):
-        self.world, self.behavior, self.calls = world, behavior, []
+        self.world, self.behavior, self.calls, self.held = world, behavior, [], True
+
+    def holds(self, command, page_key, version, page_id):
+        return self.held
 
     def handle(self, command):
         records.check("command", command)
@@ -191,13 +194,13 @@ class FakePage:
     """The live page read-back a test answers; never a network call."""
 
     def __init__(self):
-        self.served, self.ok, self.status, self.calls = "", True, 200, []
+        self.served, self.ok, self.status, self.calls, self.bot_check = "", True, 200, [], False
 
     def __call__(self, url):
         self.calls.append(url)
         if not self.ok:
             return {"ok": False, "status": self.status, "seconds": 0.1, "body": "",
-                    "error": f"HTTP {self.status}", "address": url}
+                    "error": f"HTTP {self.status}", "address": url, "bot_check": self.bot_check}
         return {"ok": True, "status": self.status, "seconds": 0.1, "body": self.served,
                 "error": None, "address": url}
 
@@ -306,12 +309,12 @@ class World:
     # ---- approvals and commands ---------------------------------------------------------------------
     def approve(self, *, approval_id="approval-1", action="split.finish", kind="traffic_routing",
                 status="approved", object_ref=None, expires_at="2027-01-01T00:00:00Z",
-                client_id=None, location_id="location-a", run_id=None):
+                client_id=None, location_id="location-a", run_id=None, plan="Stop the split and keep the winner."):
         experiment = self.store.get(client_id or self.client_id, "experiment", "experiment-1")
         object_ref = object_ref or {"kind": "experiment", "id": "experiment-1",
                                     "revision": experiment["revision"]}
         request = {"kind": kind, "action": action, "object": object_ref,
-                   "plan": "Stop the split and keep the winner.",
+                   "plan": plan,
                    "audience": "Solo owners who clicked the ad", "amount": None,
                    "expires_at": expires_at,
                    "undo": "The losing version's stored revision goes back in through F46."}

@@ -13,13 +13,14 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from ufa.core.authority import said
 from ufa.core.contracts import records, tables
 from ufa.core.contracts.interfaces import NotAuthorized, NotAvailable, Refusal
 from . import blocks, steps as step_actions
 from .bridge import Skill6Bridge, Skill6CallError, clip
 from .guards import (APP_ORIGIN, CURRENT_KIND, INSTALL_KIND, LIFTED_BYTES, PUBLISH_KIND, STEP_KIND, SUCCESS,
-                     UNFINISHED_KIND, Ctx, check_direct, https_ok, id_ok, public_at_once, read_back_split, recipe_error, require_id, safe_name, seo_payload,
-                     steps_of, time_ok, utcnow)
+                     UNFINISHED_KIND, Ctx, ask_what_the_owner_saw, check_direct, https_ok, id_ok, public_at_once, read_back_split, recipe_error,
+                     require_id, safe_name, seen_there, seo_payload, steps_of, time_ok, utcnow)
 
 # The same words ufa.studio.quizview marks; it imports this package, so the rule is written here too.
 PLACEHOLDER_WORDS = re.compile(r"\bto\s+be\s+written\b", re.I)
@@ -719,23 +720,32 @@ class Skill06:
                                   recovery="Settle the reason Skill 6 gives, then send page.publish again. Nobody publishes this page before the gate passes.") from None
         value = self.bridge.publish_page(ctx.client_id, ctx.run_id, page_id, command["location_id"], body.get("preview_address"))
         if isinstance(value, dict) and value.get("owner_proof_run_required"):
-            value = self._served_live(ctx, body, at) or self._press_publish(ctx, command, body, approval_ref)
+            value, bot_check = self._served_live(ctx, body, at)
+            says = seen_there(body["seo"]["canonical"], page_key, version) if bot_check else None
+            seen_at = says and said(self.authority, command, "publish", object_ref, says)
+            if seen_at and self.holds(command, page_key, version, page_id):
+                value = {"address": body["seo"]["canonical"], "read_back_at": None, "seen_by_owner_at": seen_at}
+            value = value or self._press_publish(ctx, command, body, approval_ref, says)
         address = value.get("address") if isinstance(value, dict) else None
         read_back_at = value.get("read_back_at") if isinstance(value, dict) else None
-        if not https_ok(address) or not time_ok(read_back_at):
+        seen = {"seen_by_owner_at": value["seen_by_owner_at"]} if isinstance(value, dict) and time_ok(value.get("seen_by_owner_at")) else {}
+        if not https_ok(address) or not (seen or time_ok(read_back_at)):
             raise Skill6CallError("failed", "Skill 6 returned no live address and time for the published page.",
                                   failure_code="check_failed", retry="after_reconcile",
                                   recovery="Read the page back through Skill 6 before claiming it is live.")
         publish_body = {"page_key": page_key, "version": version, "revision": revision, "page_id": page_id,
-                        "address": address, "read_back_at": read_back_at, "published": True, "approval_id": approval_ref}
+                        "address": address, "read_back_at": read_back_at, "published": True, "approval_id": approval_ref, **seen}
         self._save_state(ctx, command, PUBLISH_KIND, f"{ctx.run_id}:{page_key}:{version}:r{revision}", publish_body)
         details = {"page_key": page_key, "version": version, "revision": revision, "page_id": page_id,
-                   "address": address, "read_back_at": read_back_at}
-        return records.result_for(command, "done", "Published the page after the owner's decided yes and read it back.", at,
+                   "address": address, "read_back_at": read_back_at, **seen}
+        return records.result_for(command, "done", "The page is published after the owner's decided yes. The owner saw it at its address; its domain shows "
+                                  "a bot check, so the engine has not read it there and cannot watch it." if seen else
+                                  "Published the page after the owner's decided yes and read it back.", at,
                                   details=details, object_refs=[object_ref])
 
     def _served_live(self, ctx, body, at):
-        """The live address and time when a visitor already gets every code block of this revision there, or None."""
+        """The live address and time when a visitor already gets every code block of this revision there, or None; and
+        whether a bot check stood in front of the page, so that nobody knows."""
         address = body["seo"]["canonical"]
         try:
             got = self.page_read(address) if self.page_read else {}
@@ -743,7 +753,16 @@ class Skill06:
             got = {}
         served = "".join((got.get("body") or "").split())
         codes = ["".join(self.host.fetch_file(ctx.client_id, ctx.run_id, b["file"]).decode("utf-8").split()) for b in body["blocks"]]
-        return {"address": address, "read_back_at": at} if got.get("ok") and all(code in served for code in codes) else None
+        live = {"address": address, "read_back_at": at} if got.get("ok") and all(code in served for code in codes) else None
+        return live, got.get("bot_check") is True
+
+    def holds(self, command, page_key, version, page_id):
+        """What the account itself says without the public address: the page we put in stands in a funnel that has a domain."""
+        installed = self.store.get(command["client_id"], CURRENT_KIND, f"{command['run_id']}:{page_key}:{version}")
+        if not installed or installed["body"]["page_id"] != page_id:
+            return False
+        funnel = self.bridge.funnel(command["client_id"], command["run_id"], command["location_id"], funnel_id=installed["body"]["funnel_id"])
+        return funnel["domain"] and page_id in funnel["pages"]
 
     def _without_a_yes(self, ctx, command, body, pages):
         """The other pages of ours in this funnel with no publish yes to what is on them now: its domain would open them too."""
@@ -762,9 +781,10 @@ class Skill06:
                 waiting.add(f"{its['page_key']} version {its['version']}")
         return sorted(waiting)
 
-    def _press_publish(self, ctx, command, body, approval_ref):
+    def _press_publish(self, ctx, command, body, approval_ref, says=None):
         """Skill 6 has no publish operation until its first live proof run: the owner gets the exact clicks.
-        Choosing the domain is the first of them, because that alone already makes the page public."""
+        Choosing the domain is the first of them, because that alone already makes the page public.
+        `says`: what only the owner can say, when a bot check at the address keeps the engine from looking."""
         funnel = self.bridge.funnel(ctx.client_id, ctx.run_id, command["location_id"], funnel_id=body["funnel_id"])
         if not funnel["domain"]:
             page = f"{ctx.run_id}:{body['page_key']}:{body['version']}:r{body['page_revision']}"
@@ -787,12 +807,16 @@ class Skill06:
                 "anyone can open every page of this funnel.",)),
             f"Open this page's editor: {builder}",
             "Click the blue Publish button at the top right. If Convert & Flow asks you to confirm, confirm.",
-            f"Open {address} in a private browser window and check that the new page shows.",
-            "Tell your agent it is published. The agent sends page.publish again with the same yes; the engine then reads the address itself and records the page as live.")]
+            *((f"Open {address} in a private browser window. This domain shows a bot check to every program, so only you can see the page there.",
+               f"Compare it with its preview: {body['preview_address']}",
+               "Tell your agent whether it is there. The agent then asks you to confirm just that, and the page is recorded as seen by you.") if says else (
+                f"Open {address} in a private browser window and check that the new page shows.",
+                "Tell your agent it is published. The agent sends page.publish again with the same yes; the engine then reads the address itself and records the page as live.")))]
         raise Skill6CallError("refused", f"Your yes is good and every check passed. Version {body['version']} of {body['page_key']} waits in Convert & Flow for "
                               + ("your press of Publish. " if funnel["domain"] else "your domain and your press of Publish. Until then it has no public address. ") + "The engine does not press it before an owner-gated proof run.",
-                              failure_code="unavailable", retry="after_owner", details={"by_hand": by_hand},
-                              recovery=("" if funnel["domain"] else "Choose the domain in the funnel's Settings. ") + f"Open {builder} and click Publish at the top right. Then tell your agent, who sends page.publish again.")
+                              failure_code="unavailable", retry="after_owner", details={"by_hand": by_hand, **({"plan": says} if says else {})},
+                              recovery=ask_what_the_owner_saw("publish", "page.publish", "this page and revision") if says else
+                              ("" if funnel["domain"] else "Choose the domain in the funnel's Settings. ") + f"Open {builder} and click Publish at the top right. Then tell your agent, who sends page.publish again.")
 
     # ---- page.put_back -----------------------------------------------------------------------------------
     def _put_back(self, command, at):

@@ -5,6 +5,8 @@ All notable changes to this skill are documented here.
 ## [v1.0.6] - December 24, 2026
 
 ### Fixed
+- A page on a domain with a bot check can be recorded as live, put back and kept as a winner. Such a domain shows "Performing security verification" to every program, so the engine never saw the page and gave the owner the same clicks again without end. The check is told apart from a missing or wrong page and is never gone round: the owner opens the address and confirms one sentence, the account must hold the page in a funnel with a domain, and the record says "seen by the owner", not "read by us". A missing page, another page or no answer stays refused as before.
+- The watch over live pages no longer takes a bot check for a broken page. It sent a false alert and stopped every decision about a winner.
 - An owner who ends a split test reads before the press that the other version's page is deleted from the step, and which button does it: "Declare this as Winner". The words said only "keep version B".
 - The groups of people an offer is for are asked with the first questions, as an optional one. They used to be asked only when the pages were planned, which cost one more question, one more card and several commands.
 - One misread code word no longer ends a page's look. Skill 71 starts the second reviewer of a round itself, on a new packet with a new word, so page.build and page.check ask for the look once. The look of a step page does the same. A second misread word ends it as before.
