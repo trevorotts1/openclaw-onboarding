@@ -186,11 +186,16 @@ def _gated_run(tmp_path, export):
         "GOOD = {'appr-good-0001': ('launch_plan_build', {'publish:DRAFT', 'reentry:ONCE'}),\n"
         "        'appr-qc-b-0001': ('qc_session', {'qc_model:qc-model-b', 'qc_session:sess-b-0001'})}\n"
         "\n"
+        "def box_account():\n"
+        "    return 'LOC1'\n"
+        "\n"
         "def verify(approval_id, kind, plan_hash, scope, **kw):\n"
         "    entry = GOOD.get(approval_id)\n"
         "    if entry is None or kind != entry[0] or plan_hash != 'abcd1234':\n"
         "        raise ApprovalRefused('APPROVAL-NOT-FROM-AUTHORITY', 'unknown approval')\n"
-        "    if not set(scope) <= entry[1]:\n"
+        "    asked = kw.get('request') or {}\n"
+        "    words = set(scope or []) | {asked[k] for k in ('action', 'object_key') if k in asked}\n"
+        "    if asked.get('location_id') != 'LOC1' or not words <= entry[1]:\n"
         "        raise ApprovalRefused('APPROVAL-SCOPE', 'scope not covered')\n"
         "    return {'ok': True}\n",
         encoding="utf-8",

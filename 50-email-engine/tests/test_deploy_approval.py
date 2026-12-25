@@ -46,12 +46,18 @@ class ApprovalUnavailable(Exception):
     pass
 
 
+def box_account():
+    return "boxAccount0001"
+
+
 def verify(approval_id, kind, plan_hash, scope, *, test_only=False, **kw):
     if test_only is not False:
         raise ApprovalRefused("a file or test-only record is not an approval")
-    want = ({minted!r}, "email_deploy", {plan_hash!r}, {scope!r})
+    want = ({minted!r}, "email_deploy", {plan_hash!r}, None)
     if (approval_id, kind, plan_hash, scope) != want:
         raise ApprovalRefused("not the minted approval for this copy and this run")
+    if kw.get("request") != {{"location_id": "boxAccount0001", "object_key": {run!r}}}:
+        raise ApprovalRefused("the approval is for another account or run")
     return {{"ok": True}}
 '''
 
@@ -72,7 +78,7 @@ class DeployApprovalTests(unittest.TestCase):
     def _install_stub(self):
         digest = hashlib.sha256(self.emails.read_bytes()).hexdigest()
         self.stub.write_text(STUB.format(minted=MINTED, plan_hash=digest,
-                                         scope=[self.run_dir.name]), encoding="utf-8")
+                                         run=self.run_dir.name), encoding="utf-8")
         patcher = mock.patch.object(engine, "_APPROVAL_RECORD", self.stub)
         patcher.start()
         self.addCleanup(patcher.stop)

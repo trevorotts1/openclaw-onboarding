@@ -13,6 +13,10 @@ All notable changes to this skill are documented here.
 - A Stop that worked is told as one. Work that was sent and has not answered stands under "Stopped", as told to stop and not started again, and only a step that really goes on stands under "Could not stop". The card says each kind of work once and in words. Before, an owner whose page build had stopped read three times "Could not stop work; already sent and the answer is not known", with the command's number. The numbers stay in the result's details.
 - An owner reads the name of the sign-up form and never its number: 'Your sign-up form "Join the class" has no fields yet'. The name is read from the form's own public page; where that shows none, the message says "your sign-up form". Before, it said the form's number, which the owner had never seen.
 - The reason of a page that was not made begins with the reason itself. "The page's preparation refused:" and the names of our other steps stand in `details.full_text` only. A page whose words were not finished says that, or the writer's own reason; before, it showed the runner's note to the next writer.
+## [v1.0.11] - December 25, 2026
+
+### Fixed
+- Skill 44's real gate refuses follow-up answers typed inside the approval text; the test now requires that refusal. The owner approval helper's chat test expects both read-backs, the request and the yes itself. Tests only: this skill's approval rules and behavior are unchanged.
 
 ## [v1.0.8] - December 25, 2026
 

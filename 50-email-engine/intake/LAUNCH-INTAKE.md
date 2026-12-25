@@ -69,14 +69,17 @@ replicates `_check_approval_record`:
   compact separators, sha256). It must equal the session plan_hash and the
   approval `plan_hash`. Any commercial change after approval invalidates
   the brief.
-- The approval must be of kind launch_plan_build, its scope list must
-  contain launch_plan_build, it must not be revoked, its verification class
+- The approval must be of kind launch_plan_build (Command Center writes
+  `plan_build`), it must be given for the launch record's own account
+  (`location_id`; a local record of a test_only launch: its scope list must
+  contain launch_plan_build), it must not be revoked, its verification class
   must be recognized, and it must carry the platform reference of the
   client's own response.
 - The approver (`client_identity`) must be the client identity recorded in
   the intake session, and must differ from the worker identity operating the
   adapter when one is supplied. A bare `"approved": true` flag anywhere is
-  never read as evidence.
+  never read as evidence. The brief keeps the fields the check confirmed,
+  not the ones handed in.
 - Expiry is the record's own `expires_at`; the old "no 72 hour expiry"
   difference between the adapter and the gate is gone.
 

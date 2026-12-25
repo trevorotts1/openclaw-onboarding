@@ -262,6 +262,7 @@ wireframes or mockups are part of the review, those images or the review PDF are
 
 ```
 python3 shared-utils/owner_approval/owner_approval.py request --kind design_board \
+  --location-id <the run's account id> \
   --action design_board_approve --object-key <page_role> --plan-sha256 <board sha256> --skill 71 \
   --summary "<one plain sentence>" --preview-file <copy.md> --preview-file design-board/design-board.png \
   --deliver telegram --target <client chat id>
@@ -272,6 +273,6 @@ Pass `--view-url "Design board PDF=<link>"` (repeatable; the review PDF, a Googl
 The client may approve in any channel, and any one is enough: reply in the same chat ("approve", "yes", "changes: ..."), tap the
 Approve button in Telegram, or optionally use the Command Center link. A chat reply or button tap is recorded by
 `owner_approval.py chat-decision` with the reference of the real inbound message; it is stored as the `design_board` approval. Then `design_board.py approve <run_dir> --approval-id <that id>` re-checks the
-record live (kind `design_board`, bound to this board's sha256, authority Command Center) and writes it into the board
+record live (kind `design_board`, bound to this board's sha256, given for the run's account, authority Command Center) and writes it into the board
 record, so a remade board needs a fresh approval and a made-up id records nothing. A change request ("changes: ...")
 remakes the board and the new board goes back into the chat. Something already approved is never asked again.

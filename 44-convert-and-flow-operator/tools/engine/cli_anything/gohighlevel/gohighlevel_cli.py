@@ -1402,14 +1402,14 @@ def _campaign_from_automation_build(doc, folder):
     return campaign, folder_name
 
 
-def _plan_mode_refusal(path):
+def _plan_mode_refusal(path, location_id=None):
     """Why a PLAN MODE run file does not verify (``None`` when it does).
 
     The same check qc-built-workflow.sh runs after the fact (S44-24), moved in
     front of the write (S44-47): the file must carry the client's two gating
     answers (publish intent, re-entry) and the approval flow's verifier (kind
     ``launch_plan_build``, scope ``publish:<INTENT>`` + ``reentry:<DECISION>``)
-    must confirm the Command Center record. A file the AI wrote itself cannot
+    must confirm the Command Center record for this account. A file the AI wrote itself cannot
     satisfy that, and a verifier that cannot be loaded or reached is a refusal.
     """
     if not path or not os.path.isfile(path):
@@ -1429,7 +1429,8 @@ def _plan_mode_refusal(path):
         return "plan_mode_answers_invalid (publish_intent DRAFT|LIVE, re_entry ONCE|ALLOW-MULTIPLE)"
     try:
         _approval_record().verify(record["approval_id"].strip(), "launch_plan_build",
-                                  record["plan_hash"], ["publish:" + publish, "reentry:" + reentry])
+                                  record["plan_hash"], ["publish:" + publish, "reentry:" + reentry],
+                                  request={"location_id": location_id or os.environ.get("GHL_LOCATION_ID")})
     except Exception as exc:  # ApprovalRefused / ApprovalUnavailable / verifier missing: all fail closed
         return "approval_not_verified %s" % getattr(exc, "code", type(exc).__name__)
     return None
@@ -1492,7 +1493,7 @@ def workflows_build(ctx, plan_file, automation_file, journal_path, plan_mode_fil
         _require_experimental(ctx)
         if automation_file:
             # S44-47: PLAN MODE is a precondition of the write, not a check after it.
-            refusal = _plan_mode_refusal(plan_mode_file)
+            refusal = _plan_mode_refusal(plan_mode_file, ctx.obj.get("location_id"))
             if refusal:
                 click.echo("REFUSED: PLAN MODE record missing or unverified (%s). Run PLAN MODE "
                            "(INSTRUCTIONS.md Step 0.5), get the client's publish and re-entry "
@@ -2261,11 +2262,13 @@ def _approval_record():
     raise RuntimeError("approval_record.py not found (looked in: %s)" % ", ".join(candidates))
 
 
-def _verify_automation_write(approval_id, plan_sha256, action):
-    """Verify an ``automation_write`` approval for one action against the approval
-    authority (Command Center). Returns approval_record's result dict
+def _verify_automation_write(approval_id, plan_sha256, location_id, action, object_key):
+    """Verify an ``automation_write`` approval for one action on one object of one account against
+    the approval authority (Command Center). Returns approval_record's result dict
     (``ok`` True) or raises. This is the CLI's verify hook."""
-    return _approval_record().verify(approval_id, "automation_write", plan_sha256, [action])
+    return _approval_record().verify(
+        approval_id, "automation_write", plan_sha256, None,
+        request={"location_id": location_id, "action": action, "object_key": object_key})
 
 
 def _write_approval(pp, approval_id, plan_sha256, action, key):
@@ -2278,14 +2281,18 @@ def _write_approval(pp, approval_id, plan_sha256, action, key):
     try:
         if not plan_sha256:
             raise ValueError("--plan-sha256 is required with --approval-id")
-        verified = _verify_automation_write(approval_id, plan_sha256, action)
+        object_key = ":".join(key.as_tuple())
+        verified = _verify_automation_write(approval_id, plan_sha256, key.location_id, action, object_key)
         expiry = datetime.fromisoformat(str(verified["expires_at"]).replace("Z", "+00:00")).timestamp()
         return {"kind": "automation_write", "approval_id": approval_id,
                 "location_id": key.location_id, "action": action,
-                "object_key": ":".join(key.as_tuple()), "plan_sha256": plan_sha256,
+                "object_key": object_key, "plan_sha256": plan_sha256,
                 "approver": verified["client_identity"], "expiry": expiry}
     except Exception as exc:  # noqa: BLE001 - refusal, unavailable authority, bad shape
-        raise pp.ApprovalRequired("%s: approval %s" % (action, exc)) from exc
+        raise pp.ApprovalRequired(
+            "%s: approval %s. The owner's yes for this write is asked for with owner_approval.py request "
+            "--kind automation_write --location-id %s --action %s --object-key '%s'"
+            % (action, exc, key.location_id, action, ":".join(key.as_tuple()))) from exc
 
 
 def _products_prices_adapter(pp):
@@ -2294,7 +2301,8 @@ def _products_prices_adapter(pp):
     def _reverify(record):
         try:  # the authority re-checks the very record the adapter is about to trust
             return _verify_automation_write(
-                record["approval_id"], record["plan_sha256"], record["action"]).get("ok") is True
+                record["approval_id"], record["plan_sha256"], record["location_id"], record["action"],
+                record["object_key"]).get("ok") is True
         except Exception:  # noqa: BLE001 - fail closed
             return False
     return pp.ProductsPricesAdapter(_GhlApiTransport(pp), pp.InMemoryStore(),
@@ -2322,7 +2330,8 @@ def payments_create_product(ctx, name, product_type, description, image_url,
     name, type and location; a mismatch is a failure, never a success. A product
     is the catalog entry; attach prices with ``payments create-price``. A create
     needs a verified ``automation_write`` approval (``--approval-id`` and
-    ``--plan-sha256``); without one nothing is POSTed. The safety gate runs
+    ``--plan-sha256``) for action ``products.create`` and object
+    ``<location id>:product::<name>``; without one nothing is POSTed. The safety gate runs
     inside ``api.post``.
     """
     try:
@@ -2384,7 +2393,8 @@ def payments_create_price(ctx, product_id, name, amount, currency, price_type,
     /products/{id}/price, and reads the price back (amount, currency, type,
     interval, trial); a mismatch is a failure. The body is built only by
     ``products_prices.price_request_body``. A create needs a verified
-    ``automation_write`` approval (``--approval-id`` and ``--plan-sha256``);
+    ``automation_write`` approval (``--approval-id`` and ``--plan-sha256``) for action
+    ``products.prices.create`` and object ``<location id>:price:<product id>:<name>``;
     without one nothing is POSTed. The safety gate runs inside ``api.post``.
     """
     try:

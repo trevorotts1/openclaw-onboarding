@@ -92,13 +92,18 @@ A reviewer that stopped before its first score, a misread sight-test word includ
 once in that round by a second reviewer in a session of its own, on a new packet with a new
 word. Each packet still takes one try, and a second stop ends the look.
 
-The paid-picture approval is a recorded approval under `private/approvals/` (or the keys
-`picture_approval`, `paid_picture_approval`, `paid_picture_approvals` in `intake.json`)
-with a decision of `approved` and a paid-picture kind (`paid_asset_budget` or
-`paid_picture`). With no recorded approval a remake writes nothing and calls nothing. When
-one is recorded, the remake command comes from `--remake-cmd` or
-`SKILL71_PICTURE_REMAKE_CMD`; with no route configured the approved request is recorded
-and the provider action stays switched off.
+The paid-picture approval is a Command Center `paid_asset_budget` record, verified live
+through `shared-utils/signature_launch_contract/approval_record.py` for the run's own
+account (this box's account when the run names none), the sha256 of this page
+(`responsive-html/index.html`) and the picture slot named in the request. It is asked for as
+a `paid_asset_budget` request whose location is that account, whose action is
+`picture.remake`, whose object key is `<slot>` and whose plan sha256 is the sha256 of
+`responsive-html/index.html` (with the spend cap the request needs), and its id is given
+with `--paid-picture-approval`. A file under the run folder, or a yes that is unknown,
+expired, taken back, for another account, another page or another slot, never counts. With
+no approval a remake writes nothing and calls nothing. When one is verified, the remake
+command comes from `--remake-cmd` or `SKILL71_PICTURE_REMAKE_CMD`; with no route
+configured the approved request is recorded and the provider action stays switched off.
 
 ## The same through OpenClaw and claude-nine
 

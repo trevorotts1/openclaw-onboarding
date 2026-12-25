@@ -34,11 +34,16 @@ GOOD = {
     "appr-qc-same-1": ("qc_session", {"qc_model:build-model-a", "qc_session:sess-same-1"}),
 }
 
+def box_account():
+    return "LOC1"
+
 def verify(approval_id, kind, plan_hash, scope, **kw):
     entry = GOOD.get(approval_id)
     if entry is None or kind != entry[0] or plan_hash != "abcd1234":
         raise ApprovalRefused("APPROVAL-NOT-FROM-AUTHORITY", "unknown approval")
-    if not set(scope) <= entry[1]:
+    asked = kw.get("request") or {}
+    words = set(scope or []) | {asked[k] for k in ("action", "object_key") if k in asked}
+    if asked.get("location_id") != "LOC1" or not words <= entry[1]:
         raise ApprovalRefused("APPROVAL-SCOPE", "scope not covered")
     return {"ok": True}
 PY

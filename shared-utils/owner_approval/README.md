@@ -28,6 +28,20 @@ change to the file needs a new request. A long copy is cut in the chat message, 
 Command Center link, where every word stands. An older Command Center answers `invalid_kind`; the helper says so in
 plain words and exits 6.
 
+## What a yes is good for
+
+The check of every skill compares the owner's yes with the job in hand: the account (`--location-id`, else
+`GHL_LOCATION_ID`), the kind, the hash of what the owner saw, and that it has not run out or been taken back. So ask
+with the account the job runs in; without one no yes can count. Where a skill names an `--action` and an `--object-key`
+they must be exactly those:
+
+| For | `--kind` | `--action` | `--object-key` | More |
+|---|---|---|---|---|
+| a follow-up build (Skill 44 PLAN MODE) | `plan_build` | free | free | `--re-entry ONCE` or `--re-entry ALLOW-MULTIPLE`: the client's own answer. The publish answer that goes with it is always DRAFT. Without it the build refuses the yes |
+| the follow-up's quality check (Skill 44 Step 9) | `qc_session` | `qc_model:<model>` | `qc_session:<session id>` | |
+| a new product (`caf payments create-product`) | `automation_write` | `products.create` | `<location id>:product::<name>` | |
+| a new price (`caf payments create-price`) | `automation_write` | `products.prices.create` | `<location id>:price:<product id>:<name>` | |
+
 ## The steps
 
 1. **Register and deliver in one go.** The agent hashes the plan it is asking about (`PLAN_SHA`, the
