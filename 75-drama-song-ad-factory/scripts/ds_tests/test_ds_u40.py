@@ -833,6 +833,196 @@ def first(run, name, what):
                 and what in (line.get("to"), line.get("status")))
 
 
+# ── R-ERR-3 for scripts nobody can read: told, asked again after a rest, never a silent stall ──
+
+TV_ORDER = {"video": "tv", "length_s": 60, "longest_clip_s": 45, "takes_per_clip": 1,
+            "characters": 1, "places": 1, "products": 0, "see": [], "music": False}
+NONSENSE = "I can not write this NONSENSETHING at all."
+
+
+def planted_scripts(install, tmp_path, clock, texts, tries=3):
+    """A planned TV run whose script items have landed with the given answers."""
+    folder = tmp_path / "planted-tv"
+    run = install.planner.plan(folder, TV_ORDER, clock=clock.time)
+    for name, text in texts.items():
+        path = folder / "words" / (name + ".txt")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        run.move(name, "writing")
+        run.land(name, file=str(path))
+        run.note(name, tries=tries)
+    return folder, install.ledger.Ledger(folder, clock.time)
+
+
+def land_again(run, name, text):
+    item = run.items[name]
+    Path(item["file"]).write_text(text, encoding="utf-8")
+    if item["status"] == "retry":
+        run.move(name, "writing")
+    run.land(name)
+
+
+def operator_lines(folder):
+    path = Path(folder) / "operator-report.jsonl"
+    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x] if path.exists() else []
+
+
+def client_notices(folder):
+    path = Path(folder) / "control" / "client-notices.jsonl"
+    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x] if path.exists() else []
+
+
+def test_all_scripts_unreadable_are_told_asked_again_after_a_rest_then_wait_visibly(install, tmp_path):
+    clock = install.FakeClock()
+    folder, run = planted_scripts(install, tmp_path, clock,
+                                  {"script-01": NONSENSE, "script-02": NONSENSE, "script-03": NONSENSE})
+    safe = install.factory.client_message("problem-unknown")
+    still = install.factory.client_message("problem-still-stuck")
+    install.factory._tv_scripts(run)
+
+    # at once: the safe message with its three parts, and the raw detail for the operator only, once
+    told = json.loads((folder / "STATE.json").read_text(encoding="utf-8"))
+    assert told["trouble"] == {k: safe[k] for k in install.factory.CLIENT_MESSAGE_PARTS}
+    assert told["next"] == " ".join(safe[k] for k in install.factory.CLIENT_MESSAGE_PARTS)
+    assert "NONSENSETHING" not in (folder / "STATE.json").read_text(encoding="utf-8")
+    report = operator_lines(folder)
+    assert len(report) == 1 and report[0]["kind"] == "unknown-error" and report[0]["at"] == clock.now
+    assert "NONSENSETHING" in report[0]["raw_detail"] and report[0]["item"] == "script-01"
+    assert {k: report[0][k] for k in install.factory.CLIENT_MESSAGE_PARTS} == {
+        k: safe[k] for k in install.factory.CLIENT_MESSAGE_PARTS}
+    for name in ("script-01", "script-02", "script-03"):
+        item = run.items[name]
+        assert item["status"] == "check_failed" and item["retry_at"] == clock.now + 60, item
+    install.factory._tv_scripts(run)                       # again at once: nobody hears it twice
+    assert len(operator_lines(folder)) == 1
+
+    # after the rest the writer is asked again: two further rounds, and no more
+    for reruns in (1, 2):
+        clock.now += 59
+        install.factory._tv_scripts(install.ledger.Ledger(folder, clock.time))
+        assert install.ledger.Ledger(folder, clock.time).items["script-01"]["status"] == "check_failed"
+        clock.now += 1
+        fresh = install.ledger.Ledger(folder, clock.time)
+        install.factory._tv_scripts(fresh)
+        assert fresh.items["script-01"]["status"] == "retry" and fresh.items["script-01"]["reruns"] == reruns
+        land_again(fresh, "script-01", NONSENSE)
+        install.factory._tv_scripts(fresh)
+    fresh = install.ledger.Ledger(folder, clock.time)
+    assert fresh.items["script-01"]["status"] == "waiting_client"     # then it waits, and says so
+    assert len(operator_lines(folder)) == 1 and client_notices(folder) == []
+
+    # minute 15 on the planted clock: the follow-up and the operator notice, once each
+    first_at = report[0]["at"]
+    clock.now = first_at + 899
+    install.factory._tv_scripts(install.ledger.Ledger(folder, clock.time))
+    assert client_notices(folder) == [] and len(operator_lines(folder)) == 1
+    clock.now = first_at + 900
+    install.factory._tv_scripts(install.ledger.Ledger(folder, clock.time))
+    notices = client_notices(folder)
+    assert len(notices) == 1 and {k: notices[0][k] for k in install.factory.CLIENT_MESSAGE_PARTS} == {
+        k: still[k] for k in install.factory.CLIENT_MESSAGE_PARTS}
+    assert [r["kind"] for r in operator_lines(folder)] == ["unknown-error", "still-stuck"]
+    assert "NONSENSETHING" in operator_lines(folder)[1]["raw_detail"]
+    told = json.loads((folder / "STATE.json").read_text(encoding="utf-8"))
+    assert told["trouble"] == {k: still[k] for k in install.factory.CLIENT_MESSAGE_PARTS}
+    clock.now += 600
+    install.factory._tv_scripts(install.ledger.Ledger(folder, clock.time))
+    assert len(client_notices(folder)) == 1 and len(operator_lines(folder)) == 2
+
+
+def test_a_readable_script_before_minute_15_ends_the_trouble_and_sends_no_follow_up(install, tmp_path):
+    clock = install.FakeClock()
+    folder, run = planted_scripts(install, tmp_path, clock,
+                                  {"script-01": NONSENSE, "script-02": NONSENSE, "script-03": NONSENSE})
+    install.factory._tv_scripts(run)
+    assert run.trouble is not None and len(operator_lines(folder)) == 1
+    clock.now += 60                                          # the rest is over: the writer is asked again
+    fresh = install.ledger.Ledger(folder, clock.time)
+    install.factory._tv_scripts(fresh)
+    assert fresh.items["script-01"]["status"] == "retry"
+    land_again(fresh, "script-01", spoken(60))               # this time it can be read
+    install.factory._tv_scripts(fresh)
+    done = fresh.items["script-01"]
+    assert done["file"].endswith(".json") and Path(done["file"]).is_file()
+    fresh.move("script-01", "checked", "done")               # the beat and its look, as the engine does
+    install.factory._tv_scripts(fresh)
+    assert fresh.trouble is None and fresh.order["script_item"] == "script-01"
+    assert "trouble" not in json.loads((folder / "STATE.json").read_text(encoding="utf-8"))
+    clock.now += 900
+    install.factory._tv_scripts(install.ledger.Ledger(folder, clock.time))
+    assert client_notices(folder) == [] and len(operator_lines(folder)) == 1
+
+
+def test_one_unreadable_of_three_never_blocks_the_run_or_tells_the_client(install, tmp_path):
+    clock = install.FakeClock()
+    folder, run = planted_scripts(install, tmp_path, clock, {
+        "script-01": NONSENSE, "script-02": spoken(60), "script-03": spoken(60)})
+    install.factory._tv_scripts(run)
+    for name in ("script-02", "script-03"):
+        run.move(name, "checked", "done")                    # the beat and their looks
+    install.factory._tv_scripts(run)
+    assert run.items["script-01"]["status"] == "done"        # settled: the readable ones carry the voices
+    assert run.order["script_item"] == "script-02"
+    assert run.trouble is None and operator_lines(folder) == [] and client_notices(folder) == []
+    assert all(run.items["script-%02d" % n]["status"] == "done" for n in (1, 2, 3))
+
+
+def test_the_two_card_labels_are_read_from_client_messages(install):
+    doc = json.loads((install.skill / "references" / "client-messages.json").read_text(encoding="utf-8"))
+    assert doc["labels"]["story-and-words"] == "The story and the words"
+    assert doc["labels"]["voices-and-music"] == "The voices and the music"
+    assert install.factory._card_label("story-and-words") == "The story and the words"
+    assert install.factory._card_label("voices-and-music") == "The voices and the music"
+    source = Path(install.factory.__file__).read_text(encoding="utf-8")
+    assert '"The story and the words"' not in source and '"The voices and the music"' not in source
+    assert '_card_label("story-and-words")' in source and '_card_label("voices-and-music")' in source
+
+
+@needs_ffmpeg
+def test_a_tv_drama_whose_writer_answers_nonsense_is_told_then_goes_on_when_a_script_can_be_read(studio):
+    base = writes(60)
+
+    def words(body):
+        head = body["messages"][-1]["content"].split("\n")[0]
+        return NONSENSE if head.startswith("WRITE script-") else base(body)
+
+    studio.writer.words = words
+    studio.page("r_0a1b2c3d", answers(studio.at, {"video_kind": 2}, CAST))
+    run = studio.runs / "r_0a1b2c3d"
+    studio.clock.now = max(studio.clock.now, time.time())
+    studio.start, studio.dead = studio.clock.time(), lambda: False
+
+    def resume():
+        code, told = studio.factory("resume", "--run-dir", run)
+        assert code == 0, told
+        return json.loads(told)
+
+    resume()
+    held = studio.read(run)
+    safe = {k: studio.at.factory.client_message("problem-unknown")[k]
+            for k in studio.at.factory.CLIENT_MESSAGE_PARTS}
+    assert held.trouble["parts"] == safe                     # the client reads the safe message, three parts
+    assert [held.items["script-%02d" % n]["status"] for n in (1, 2, 3)] == ["check_failed"] * 3
+    assert [r["kind"] for r in operator_lines(run)] == ["unknown-error"]
+    assert "NONSENSETHING" in operator_lines(run)[0]["raw_detail"]
+    assert any(i["kind"] == "picture" and i["status"] == "done" for i in held.items.values())
+    script_calls = [c for c in studio.writer.calls
+                    if c["body"]["messages"][-1]["content"].startswith("WRITE script-")]
+    assert 0 < len(script_calls) <= 18, len(script_calls)    # a small fixed number, never an endless loop
+
+    studio.clock.now += 900                                  # minute 15 on the planted clock
+    resume()
+    assert [r["kind"] for r in operator_lines(run)] == ["unknown-error", "still-stuck"]
+    assert len(client_notices(run)) == 1
+
+    studio.writer.words = writes(60)                         # now a readable script comes in
+    studio.clock.now += 120
+    resume()
+    delivered(studio, run)
+    assert "trouble" not in json.loads((run / "STATE.json").read_text(encoding="utf-8"))
+    assert all(studio.read(run).items["script-%02d" % n]["status"] == "done" for n in (1, 2, 3))
+
+
 # ── U40-A2: with the switch off nothing of this is there ────────────────────
 
 def old_flow(skill, folder, service, settings="as shipped"):
