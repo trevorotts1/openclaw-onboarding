@@ -120,9 +120,10 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(f.get("name"), str) or not re.fullmatch(NAME, f["name"]):
                 return self._send(400, {"ok": False, "code": "AF-APPROVAL-BAD",
                                         "message": "bad file name"})
-            if not re.match(r"^(audio|image)/", str(f.get("content_type") or "")):
+            ctype = str(f.get("content_type") or "")
+            if not (re.match(r"^(audio|image)/", ctype) or ctype == "video/mp4"):
                 return self._send(400, {"ok": False, "code": "AF-APPROVAL-BAD",
-                                        "message": "approval files must be audio or image"})
+                                        "message": "approval files must be audio, image or video/mp4"})
             if not isinstance(f.get("bytes"), int) or not (0 < f["bytes"] <= MAX_APPROVAL_FILE_BYTES):
                 return self._send(400, {"ok": False, "code": "AF-APPROVAL-BAD",
                                         "message": "bad file length"})
@@ -324,15 +325,29 @@ class PublishFinalizeTests(unittest.TestCase):
 
     # 3 ------------------------------------------------------------------
     def test_video_is_refused_locally_with_no_request_made(self):
-        clip = pathlib.Path(self.tmp.name) / "clip.mp4"
-        clip.write_bytes(b"\x00\x00\x00\x18ftypmp42vid-bytes")
+        # a video that is not mp4 is still refused locally; video/mp4 travels
+        clip = pathlib.Path(self.tmp.name) / "clip.webm"
+        clip.write_bytes(b"\x1aE\xdf\xa3webm-bytes")
         with self.assertRaises(LedgerError) as caught:
             self.publish([clip])
         self.assertEqual(caught.exception.code, "BAD_FILE_TYPE")
-        self.assertIn("clip.mp4", str(caught.exception))
+        self.assertIn("clip.webm", str(caught.exception))
         self.assertEqual(self.st.calls, [])
         self.assertEqual(self.st.intents, {})
         self.assertEqual(self.st.items, {})
+
+    def test_mp4_is_published_and_finalized_through_the_stub(self):
+        clip = pathlib.Path(self.tmp.name) / "clip.mp4"
+        data = b"\x00\x00\x00\x18ftypmp42vid-bytes"
+        clip.write_bytes(data)
+        item = self.publish([clip])
+        self.assertTrue(item["ready"])
+        self.assertEqual([c[0] for c in self.st.calls], ["publish", "put", "finalize"])
+        self.assertEqual(item["files"][0]["name"], "clip.mp4")
+        self.assertEqual(item["files"][0]["content_type"], "video/mp4")
+        self.assertEqual(item["files"][0]["sha256"], hashlib.sha256(data).hexdigest())
+        self.assertEqual(self.st.staged["clip.mp4"], data)
+        self.assertEqual(self.st.digests[("storyboard", 1)], item["presentation_digest"])
 
 
 if __name__ == "__main__":
