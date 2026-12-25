@@ -319,6 +319,7 @@ class TestPublishGate(unittest.TestCase):
             self.assertIn(f"Open {builder} and click Publish", res["recovery_action"])
             self.assertIn(builder, res["details"]["by_hand"][0])
             self.assertIn("blue Publish button at the top right", res["details"]["by_hand"][1])
+            self.assertTrue(res["details"]["by_hand"][2].endswith("choose your domain under Domain and press Save."))  # a new funnel has no domain
             w.module.page_read = mock.Mock(side_effect=OSError("no such address yet"))
             res = w.module.handle(w.publish_ask(revision=1, page_id="page-1"))
             self.assertEqual(("refused", "unavailable", 4), (res["state"], res["failure_code"], len(res["details"].get("by_hand", ()))), res["message"])

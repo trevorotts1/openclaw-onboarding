@@ -51,7 +51,7 @@ RETRIES = ("never", "same_request", "after_fresh_diff", "after_reconcile", "afte
 ID = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 MAX_BLOCK_BYTES = 256 * 1024
-SETUP_STEP = "Connect a domain in Convert & Flow: Settings > Domains > Add domain, then run split.start again."
+SETUP_STEP = "Connect a domain in Convert & Flow: Settings > Domains > Add domain. Choose it in the funnel's own Settings, then run split.start again."
 
 
 def _find_step(place):

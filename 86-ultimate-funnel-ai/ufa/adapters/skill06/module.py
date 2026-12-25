@@ -722,7 +722,8 @@ class Skill06:
         by_hand = [clip(line) for line in (
             f"Sign in to Convert & Flow as {ctx.location_name}, then open this page's editor: {builder}",
             "Click the blue Publish button at the top right. If Convert & Flow asks you to confirm, confirm.",
-            f"Open {address} in a private browser window and check that the new page shows.",
+            f"Open {address} in a private browser window and check that the new page shows. If it does not, the funnel has no domain yet: open Sites, Funnels, "
+            "this funnel, Settings, choose your domain under Domain and press Save.",
             "Tell your agent it is published. The agent sends page.publish again with the same yes; the engine then reads the address itself and records the page as live.")]
         raise Skill6CallError("refused", f"Your yes is good and every check passed. Version {body['version']} of {body['page_key']} now waits as a draft in "
                               "Convert & Flow until you press Publish there. The engine does not press it before an owner-gated proof run.",

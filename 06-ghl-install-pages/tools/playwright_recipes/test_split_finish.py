@@ -84,17 +84,22 @@ class Page:
         self.selectors = selectors_data or selectors()
         self.clicks = []
         self.gotos, self.reloads, self.go_backs = 0, 0, 0
+        self.coming = None  # as in the browser, url moves on only while it is listened to
 
     def goto(self, url, **kwargs):
         self.gotos += 1
         self.url = url
+
+    def wait_for_timeout(self, _):
+        if self.coming:
+            self.url, self.coming = self.coming, None
 
     def reload(self, **kwargs):
         self.reloads += 1
 
     def go_back(self, **kwargs):
         self.go_backs += 1
-        self.url = inputs()['start_url']
+        self.coming = inputs()['start_url']
 
     def visible(self, loc):
         if loc.role == 'button' and loc.name == self.selectors['stop_control']['name']:
@@ -121,7 +126,7 @@ class Page:
                 return Locator(self, role, name, click=keep)
         if role == 'button' and name == 'Edit':
             def edit(_):
-                self.url = 'https://app.convertandflow.com/v2/location/LOC/page-builder/' + self.kept_page_id
+                self.coming = 'https://app.convertandflow.com/v2/location/LOC/page-builder/' + self.kept_page_id
             return Locator(self, role, name, click=edit)
         return Locator(self, role, name)
 
