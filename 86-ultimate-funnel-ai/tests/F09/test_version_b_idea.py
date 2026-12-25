@@ -9,7 +9,8 @@ from ufa.campaign.commands import ideas  # noqa: E402
 from ufa.campaign.composition import own_actions  # noqa: E402
 from ufa.core.contracts import validate  # noqa: E402
 
-CARD = "Version B changes only the opening claim, the big headline at the top: Print one sunrise of your own in four weeks."
+CARD = "Version B changes only the opening claim, the big headline at the top: \"Print one sunrise of your own in four weeks.\" All else stays."
+OWN = "Print one sunrise of your own in four weeks."
 
 
 def ask_for(plan, number=1):
@@ -18,9 +19,14 @@ def ask_for(plan, number=1):
 
 
 class TestTheIdeaOfVersionB(World):
-    def build(self, idea, number, *yes):
+    def build(self, idea, number, *yes, **more):
         ask = command("page.build_version_b", number, approval_refs=list(yes))
-        return self.dispatcher.submit({**ask, "inputs": {**ask["inputs"], "idea": idea}})
+        return self.dispatcher.submit({**ask, "inputs": {**ask["inputs"], "idea": idea, **more}})
+
+    def yes_to(self, plan, number):
+        approval = self.dispatcher.submit(ask_for(plan, number))["details"]["approval_id"]
+        self.approvals.owner_decides("client-a", approval, "approved")
+        return approval
 
     def test_the_agent_reads_what_each_code_means(self):
         idea = validate.load("common.json")["$defs"]["idea"]
@@ -38,13 +44,25 @@ class TestTheIdeaOfVersionB(World):
         self.assertEqual("done", self.dispatcher.submit(ask_for(CARD, 9))["state"])
 
     def test_only_the_idea_on_the_card_is_built(self):
-        approval = self.dispatcher.submit(ask_for(CARD))["details"]["approval_id"]
-        self.approvals.owner_decides("client-a", approval, "approved")
+        approval = self.yes_to(CARD, 1)
         other = self.build("B1", 2, approval)
         self.assertEqual(("refused", "invalid_input"), (other["state"], other["failure_code"]))
         self.assertIn("yes to idea B3, the opening claim", other["message"])
         self.assertEqual([], [name for name in self.handled() if name == "page.build_version_b"])
-        self.assertEqual("done", self.build("B3", 3, approval)["state"])
+        self.assertEqual("done", self.build("B3", 3, approval, words=OWN)["state"])
+
+    def test_the_owners_own_new_words_are_the_ones_on_the_card(self):
+        bare = f"{ideas.SAY}{ideas.IDEAS['B3']}: {OWN}"
+        self.assertIn("in double quotes", self.dispatcher.submit(ask_for(bare, 1))["message"])
+        approval = self.yes_to(CARD.replace('\"', "\u201c", 1).replace('\"', "\u201d"), 2)
+        for number, more in enumerate(({}, {"words": "Finish the photos you want to print"}), 3):
+            refused = self.build("B3", number, approval, **more)
+            self.assertEqual("refused", refused["state"])
+            self.assertIn(OWN, refused["message"])
+        self.assertEqual("done", self.build("B3", 5, approval, words=OWN)["state"])
+        writers = self.yes_to(f"{ideas.SAY}{ideas.IDEAS['B4']}. {ideas.WRITER}", 6)
+        self.assertEqual("refused", self.build("B4", 7, writers, words="Come along")["state"])
+        self.assertEqual("done", self.build("B4", 8, writers)["state"])
 
     def test_the_agent_is_told_there_is_no_promise_to_look_for(self):
         for inputs in (tables.actions()["page.build"]["inputs"], tables.actions()["destination.save"]["inputs"], own_actions.INPUTS["pages.plan"]):

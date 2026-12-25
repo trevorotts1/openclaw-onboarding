@@ -668,6 +668,9 @@ class Skill71Adapter:
                                  "Idea B2 makes one paid picture, which needs its own owner approval first (picture_approval_id is null).",
                                  "not_authorized", "Ask the owner to approve the paid picture for idea B2, then ask again.",
                                  retry="after_owner")
+        if inputs.get("words") and idea not in ("B0", "B3", "B4"):
+            return self._refused(command, f"Idea {idea} puts no new words on the page, so nothing was built.", "invalid_input",
+                                 "Leave words out, or ask for idea B0, B3 or B4.")
         folder, problem_result = self._require_skill71(command)
         if problem_result:
             return problem_result
@@ -693,6 +696,10 @@ class Skill71Adapter:
                     command, f"Idea {idea} changes words, and the approved words for this page are not written yet ({words}).",
                     "missing_prerequisite",
                     "Have the words written and reviewed under the page copy rules, save them as that file, then ask again.")
+            held = [line.replace("\u00a0", " ") for line in _strings(self._json_first(client_id, run_id, words)[2])]
+            if inputs.get("words") and inputs["words"] not in held:
+                return self._refused(command, f"The words file of this page does not hold the owner's own new words ({words}).",
+                                     "missing_prerequisite", "Put the owner's words into that file exactly, then ask again.")
             argv += ["--changes", str(run_dir / words)]
         if self._fetch(client_id, run_id, approved) is not None:
             argv += ["--approved-copy", str(run_dir / approved)]
@@ -714,11 +721,12 @@ class Skill71Adapter:
     def _version_b_words(self, folder, command, run_dir, words, approved):
         """Version B's own words, by a writer session and a reviewer session of the page worker; kept until another idea is asked for."""
         inputs, client_id, run_id = command["inputs"], command["client_id"], command["run_id"]
-        asked = json.dumps({name: inputs[name] for name in ("idea", "from_revision", "reason")}, sort_keys=True).encode("utf-8")
+        asked = json.dumps({name: inputs[name] for name in ("idea", "from_revision", "reason", "words") if name in inputs}, sort_keys=True).encode("utf-8")
         marker, scores = words.replace("-changes.json", "-asked.json"), "writing/version-b-review.json"
         if self._fetch(client_id, run_id, marker) == asked:
             return
-        self._desk("version_b", folder, run_dir, inputs["idea"], inputs["reason"])
+        own = [inputs["words"]] if inputs.get("words") else []  # the owner's own, said yes to: they stand on the page as they are
+        self._desk("version_b", folder, run_dir, inputs["idea"], inputs["reason"], *own)
         brief, sent_back = self._fetch(client_id, run_id, "writing/version-b.md").decode("utf-8"), ""
 
         def session(role, instructions):
@@ -726,8 +734,12 @@ class Skill71Adapter:
             if worker.get("state") != "started":
                 raise skill71.SkillRefused("the writing of version B", [str(worker.get("line"))], code="unavailable")
 
-        for _ in range(2):  # the reviewer may send the words back once, as Skill 71's own runner does
-            session("builder", f"{brief}{sent_back}\n\ndraft_file={words}")
+        writes = not own or inputs["idea"] == "B0"  # the one place of B3 and B4 is the owner's; B0 has more places
+        for _ in range(2 if writes else 1):  # the reviewer may send the words back once, as Skill 71's own runner does
+            if writes:
+                session("builder", f"{brief}{sent_back}\n\ndraft_file={words}")
+            if own:
+                self._desk("own_words", folder, run_dir, words, inputs["idea"], *own)
             written = self._json_first(client_id, run_id, words)[2]
             session("reviewer", f"{brief}\n\n## The new words\n\n{json.dumps(written, indent=1, ensure_ascii=False)}\n\nscores_file={scores}")
             said = self._json_first(client_id, run_id, scores)[2] or {}

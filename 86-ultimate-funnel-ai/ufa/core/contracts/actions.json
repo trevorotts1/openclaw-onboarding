@@ -421,6 +421,10 @@
      "from_revision": {"type": "integer", "minimum": 1},
      "idea": {"$ref": "common.json#/$defs/idea"},
      "reason": {"$ref": "common.json#/$defs/line"},
+     "words": {
+      "description": "The new words the owner's yes shows in quotes, exactly. Only for B0 (the big headline at the top), B3 and B4. Leave it out when the plan says that the writer chooses the words.",
+      "$ref": "common.json#/$defs/line"
+     },
      "number_to_move": {"$ref": "common.json#/$defs/id"},
      "picture_approval_id": {
       "description": "Needed only by the idea that makes one paid picture.",

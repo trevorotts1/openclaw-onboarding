@@ -182,7 +182,9 @@ send `test.register` under a new test id. The owner may leave out an idea that n
 or real proof (B8); the idea after it is accepted too.
 
 What each idea B0 to B8 changes stands in `ufa/core/contracts/schemas/common.json`, under `idea`. The plan of a yes to
-version B says "Version B changes only" and those exact words; a build of another idea than the yes named is refused.
+version B says "Version B changes only" and those exact words. For B0, B3 and B4 it goes on with a colon and the owner's own
+new words in double quotes, which `words` then carries, or says "The writer chooses the words." A build of anything else
+than the yes named is refused.
 
 A `page.restore` that did not verify locks the page. Read the live page, settle it, then send
 `page.unlock` (`page_key`).

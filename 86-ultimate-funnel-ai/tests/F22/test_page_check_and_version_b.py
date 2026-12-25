@@ -352,6 +352,36 @@ class TestTheWordsOfTwoAudienceGroups(unittest.TestCase):
         self.assertEqual(pages["solo", "A"], pages["creators", "A"])
         self.assertEqual(self.own_words, self.words_now())
 
+    def test_the_owners_own_new_words_stand_on_version_b_exactly(self):
+        self.built("solo", "A")
+        host, asked = self.r.host, []
+        host.writes_pages, host.real = True, (*host.real, "desk.py")
+        host.keep_file(rig.CLIENT, rig.RUN, "writing/facts.json", json.dumps({"answers": {}}).encode("utf-8"))
+        intake = self.run_dir / "intake.json"
+        intake.write_text(json.dumps({**json.loads(intake.read_text(encoding="utf-8")), "answers_file": "intake/none.json"}), encoding="utf-8")
+        host.keep_file(rig.CLIENT, rig.RUN, "intake/none.json", b"{}")
+        drafted = json.loads((self.run_dir / "page/solo/version-b-changes.json").read_text(encoding="utf-8"))
+
+        def worker(client_id, run_id, role, instructions):
+            asked.append((role, instructions))
+            path = instructions.rsplit("_file=", 1)[1]
+            scored = {"verdict": "pass", "criteria": {"fit": {"score": 9}}}
+            host.keep_file(client_id, run_id, path, json.dumps(drafted if role == "builder" else scored).encode("utf-8"))
+            return {"state": "started"}
+        host.start_skill71_worker = worker
+        for idea, own, sessions in (("B3", "Print one sunrise of your own in four weeks.", ["reviewer"]), ("B4", "Print my sunrise", ["reviewer"]),
+                                    ("B0", "Print one sunrise of your own this month.", ["builder", "reviewer"])):
+            with self.subTest(idea=idea):
+                asked.clear()
+                result = version_b(self.r, idea=idea, words=own)
+                self.assertEqual("done", result["state"], result["message"])
+                page = (Path(self.r.workspace) / result["details"]["html_file"]).read_text(encoding="utf-8")
+                self.assertIn(own, page.replace("\u00a0", " ").replace("&nbsp;", " ").replace("&#160;", " "))
+                self.assertEqual(sessions, [role for role, _ in asked])
+                self.assertIn(f'said yes to them: "{own}"', asked[-1][1])
+        refused = version_b(self.r, idea="B7", words="Print my sunrise")
+        self.assertEqual(("refused", "invalid_input"), (refused["state"], refused["failure_code"]))
+
     def test_the_runs_own_words_are_back_after_a_failure_at_any_step_of_version_b(self):
         self.built("solo", "A")
         for name, failure in (("build_version_b.py", None), ("validate_page.py", (1, "FAIL: a check")),
