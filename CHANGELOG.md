@@ -1,3 +1,9 @@
+## [Unreleased]  -  2026-12-25  -  a held Skill 75 gets the missing KIE pace file
+
+- `update-skills.sh`: the shared KIE counter refuses every paid KIE job without `references/speed-limits.json` of Skill 75. A box whose existing Skill 75 is held by the x11 gate, or an `--only` run for another skill, got the counter and never the file. The updater now adds that one file when it is missing, before the counter is delivered. A file, link or linked folder already there is not touched, the hold is unchanged, and no other file in the folder changes. If it cannot be written the updater says so in one line and goes on. An absent or empty Skill 75 folder gets nothing, because one file in it would make the gate hold it on the next full update.
+- `update-skills.sh`: after delivery the counter is asked once for its pace. If it still refuses, the updater prints a warning and goes on.
+- Test: `tests/unit/kie-pace-file-held-skill75.test.sh` (`updater-skill-box-state-guard`). Risk: LOW.
+
 ## [Unreleased]  -  2026-12-24  -  Presentations, new builder only (Skill 23 role library): a finished interview now starts the new builder. Its start makes `RUN.json` from the person's answers when it is missing; before, nothing made it, so the new builder had nothing to work on. Voice work is planned only when the voice recording or the video was picked, and a finished interview whose answers could not be signed is told that reason. The switch is not touched: `PRESENTATION_ENGINE` stays on `old` unless it is set to `new`. Risk: LOW.
 ## [Unreleased]  -  2026-12-24  -  Skill 51 (v2.1.17): the 999 front door part of `51-signature-presentation/SKILL.md` names the new builder commands `--start`, `--status` and `--decide`, and says to read `host/FRONT-DOOR.md` first. Text only. Risk: LOW.
 ## [Unreleased]  -  2026-12-23  -  the Command Center is re-headed even when an earlier step of the update fails (U35)
