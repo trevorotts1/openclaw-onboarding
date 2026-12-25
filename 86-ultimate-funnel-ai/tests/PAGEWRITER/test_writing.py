@@ -393,7 +393,7 @@ class Writing(unittest.TestCase):
         from unittest import mock
 
         with tempfile.TemporaryDirectory() as folder:
-            desk.write(Path(folder) / "writing/facts.json", {"run_id": "run-1", "answers": {"offer_name": "The Class", "business_name": "Walk Bakery"}})
+            desk.write(Path(folder) / "writing/facts.json", {"run_id": "run-1", "answers": {"offer_name": "The Class", "business_name": "Walk Bakery", "proof": "None yet."}})
             at_work = desk.Desk(SKILL_71, folder)
             import assemble
             intake = {"copy_version": "long-form", "page_kind": "opt_in", "traffic_temperature": "warm"}
@@ -411,12 +411,22 @@ class Writing(unittest.TestCase):
         self.assertIn("Every section with items also gets a headline", guide)
         self.assertIn("## What the finished page is graded on", guide)
         self.assertIn("no two of these lines are the same", guide)
-        self.assertIn("the button opens a short form", guide)
+        self.assertIn("in a visitor's own words what is asked of them there", guide)
+        self.assertNotIn("the button opens a short form", guide, "that order puts 'Opens a short form.' under the button")
+        self.assertIn("No proof was given, so the page shows none.", guide)
+        self.assertNotIn("None yet", guide)
         self.assertNotIn("checkout page", guide)
         for sales in (False, True):  # the owner is never asked what follows the form or the checkout, so the writer is not either
             for asked in ("what comes after it.", "what happens after", "what happens there"):
                 self.assertNotIn(asked, at_work.graded(sales))
         self.assertIn("No picture stands on the page twice", guide)
+
+    def test_an_owner_who_says_there_is_no_proof_gave_none(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for said, kept in (("none yet", False), ("None", False), ("No.", False), ("N/A", False), ("No other class helped me this much. Ann, Walk Bakery", True)):
+                with self.subTest(said=said):
+                    desk.write(Path(folder) / "writing/facts.json", {"answers": {"proof": said}})
+                    self.assertEqual("proof" in desk.Desk(SKILL_71, folder).facts["answers"], kept)
 
     def test_the_writer_is_told_every_line_of_the_look_that_words_decide(self):
         """A new line of the standard has to be given to the writer, or named here as the layout's own."""

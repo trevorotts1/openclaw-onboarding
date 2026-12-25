@@ -27,6 +27,11 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+try:
+    from . import writing
+except ImportError:  # run as a child process, this file's own folder is where Python looks
+    import writing
+
 HOSTED = re.compile(r"(?:storage\.googleapis\.com/msgsndr|assets\.cdn\.filesafe\.space)/([A-Za-z0-9_-]+)/media/([A-Za-z0-9_.-]+)")
 # The form the library gives an owner now. It names no account, so the account's own library is asked whose file it is.
 LIBRARY = re.compile(r"files\.leadconnectorhq\.com/file/([A-Za-z0-9]+)/([^\s/?#]+)")
@@ -116,6 +121,9 @@ class Desk:
         for folder in (self.shared, self.shared / "signature_launch", self.shared / "signature_launch" / "design", self.skill / "scripts"):
             sys.path.insert(0, str(folder))
         self.facts = read(self.run / WRITING / "facts.json")
+        said = self.facts.get("answers") or {}
+        if " ".join(re.findall(r"[^\W_]+", (said.get("proof") or "").casefold())) in writing.NO_PROOF:
+            said.pop("proof")  # "none yet" is no proof: from here on it is a question the owner left open
 
     # ---- the owner's stored answers become Skill 71's intake --------------------------------------------------------
     def answers(self):
@@ -541,8 +549,9 @@ class Desk:
             "'secure', no 'no spam'.",
             "- The next step looks short and safe: " + ("the visitor pays on the checkout page, so the lines under the first and the last button each say in a "
                                                          "visitor's own words what comes next there, like 'You pay on the next page.'" if sales else
-                                                         "the button opens a short form, so the lines under the first and the last button say what it asks for. "
-                                                         "Nothing about what comes after it is sent: the owner was not asked."),
+                                                         "the visitor only leaves a name, an email address and a phone number next, so the lines under the first and "
+                                                         "the last button each say in a visitor's own words what is asked of them there. "
+                                                         "Nothing about what comes after that: the owner was not asked."),
             "- The offer is unmistakable in section 7: each thing by its plain name first, then what it does for the reader, short enough to take in at a glance.",
             "- Every section makes the next one wanted. The sections with no button (6 to 9, the steps and the letter) are where the pull goes slack: keep their "
             "texts short and end each with a sentence that leads on.",
