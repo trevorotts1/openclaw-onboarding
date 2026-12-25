@@ -140,7 +140,7 @@ class SafeHttp(unittest.TestCase):
         self.assertIn("not https or not public", str(error))
         self.assertEqual(self.second.calls, [])
         for inside in ("127.0.0.1", "localhost", "[::1]", "[::ffff:127.0.0.1]", "0.0.0.0", "10.0.0.1", "172.17.0.1",
-                       "192.168.1.1", "169.254.169.254", "100.64.0.1", "[fe80::1]", "[fd00::1]", "2130706433"):
+                       "192.168.1.1", "169.254.169.254", "100.64.0.1", "[fe80::1]", "[fd00::1]", "0x7f000001"):
             self.assertFalse(safe_http._public_https("https://%s:4000/x" % inside), inside)
 
         def names(*addresses):
