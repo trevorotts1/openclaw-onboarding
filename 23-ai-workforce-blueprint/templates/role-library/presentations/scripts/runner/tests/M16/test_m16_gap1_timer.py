@@ -93,7 +93,10 @@ def test_gap1_timer_picks_try_again_until_the_ladder_says_stop(tmp_path):
 
 
 def test_gap1_timer_never_picks_crash_loop_but_still_picks_other_questions(tmp_path):
+    """The watchdog's tick (progress close first) and the runner's tick leave crash_loop
+    alone; a plain Decisions.tick() still picks it, as U10's catalogue promise says."""
     from datetime import datetime, timedelta, timezone
+    from runner import watchdog
     base = datetime(2026, 12, 22, 21, 0, tzinfo=timezone(timedelta(hours=-5)))
     moment = [base]
     run_dir = tmp_path / "run"
@@ -104,12 +107,49 @@ def test_gap1_timer_never_picks_crash_loop_but_still_picks_other_questions(tmp_p
                           [{"key": "A", "label": "Keep trying"}], "A")
         other = book.open("unit_fix", "copy/slide-001", "Try again?",
                           [{"key": "A", "label": "Try again"}], "A", blocks=["copy/slide-001"])
-        assert timer_may_answer(crash.decision) is False
+        assert timer_may_answer(crash.decision) is True
         assert timer_may_answer(other.decision) is True
         moment[0] = base + timedelta(minutes=16)
-        book.tick()
+        sup = watchdog.Supervisor(folder.path, clock=lambda: moment[0])
+        sup.state["phase"] = "waiting"
+        sup.state["next_restart_at"] = (base + timedelta(days=1)).isoformat(timespec="seconds")
+        sup.tick(moment[0])
         assert book.get("crash_loop", "run")["state"] == "open"
         assert book.get("unit_fix", "copy/slide-001")["state"] == "picked_for_you"
+
+
+def test_gap1_runner_timer_leaves_crash_loop_to_the_watchdog(tmp_path):
+    run_dir, runner, clock, calls = _broken_run(tmp_path)
+    Decisions(run_dir).open("crash_loop", "run", "Keep trying?",
+                            [{"key": "A", "label": "Keep trying"}], "A")
+    thread = start(runner)
+    try:
+        wait_for(lambda: len(open_questions(run_dir)) == 2 and len(calls) == 4, timeout=20)
+        _backdate(run_dir, "run", 16)
+        _backdate(run_dir, "copy/slide-001", 16)
+        clock.advance(60)
+        # The runner picks its own question (Try again: 3 more calls) and leaves crash_loop open.
+        wait_for(lambda: len(calls) == 7 and len(open_questions(run_dir)) == 1, timeout=20)
+        assert Decisions(run_dir).get("crash_loop", "run")["state"] == "open"
+    finally:
+        runner.stop()
+        thread.join(timeout=5)
+    assert not thread.is_alive()
+
+
+def test_gap1_third_ask_only_the_person_can_answer_keeps_try_again():
+    from runner.ladder import MAX_TRY_AGAIN, Ladder
+    for ask_id in ("key_refused", "credits_out"):
+        ladder = Ladder("bulk", "copy/slide-001", run_id="run-1", passes=MAX_TRY_AGAIN)
+        step = ladder.failed("Add a key or credits, then pick Try again.", ask=ask_id)
+        labels = [c["label"].lower() for c in step.decision["choices"]]
+        assert "try again" in labels, (ask_id, labels)
+        assert ladder.answer("A").action == "try"
+    ladder = Ladder("bulk", "copy/slide-001", run_id="run-1", passes=MAX_TRY_AGAIN)
+    step = ladder.failed("This piece is broken.", ask="unit_fix")
+    labels = [c["label"].lower() for c in step.decision["choices"]]
+    assert "try again" not in labels
+    assert step.decision["person_only"] is True and step.decision["auto_pick_after_seconds"] is None
 
 
 def test_gap1_pick_for_me_off_never_picks(tmp_path):

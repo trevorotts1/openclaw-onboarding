@@ -21,7 +21,6 @@ import page_brief  # noqa: E402
 from helpers import lane  # noqa: E402
 from runner import deliver  # noqa: E402
 from runner.lanes import pages as pages_lane  # noqa: E402
-from runner.lanes import signature_pages as signature_lane  # noqa: E402
 from runner.ledger import read_lines  # noqa: E402
 from runner.money import MoneyGuard  # noqa: E402
 from runner.run_folder import RunFolder  # noqa: E402
@@ -60,7 +59,7 @@ def _real_run(tmp_path, monkeypatch, *, sales, checkout=KEPT_CHECKOUT, writer=No
     (run_dir / "pages" / "checkout.html").write_bytes(checkout)
     H.install_fake_kie(monkeypatch, H.FakeKie())
     calls: list = []
-    modules = [H.FakePlanLane(), pages_lane, signature_lane]
+    modules = [H.FakePlanLane(), pages_lane]
     if redo:
         modules.append(_redo_lane(calls))
     runner = Runner(run_dir, modules=modules, writer=writer or H.FakeWriter(),

@@ -622,9 +622,23 @@ class Runner:
             return
         self._last_decision_tick, self._last_decision_turn = now, self._loop_turns
         try:
-            self._decisions.tick()
+            self._decisions.tick(leave_alone=self._not_runners_question)
         except Exception as exc:  # noqa: BLE001 -- checking the timer must never stop the run
             self._warn(f"The 15 minute picks could not be checked just now. The run goes on. ({exc})")
+
+    def _not_runners_question(self, rec: Mapping[str, Any]) -> bool:
+        """Questions another program owns and times, which the runner's tick must leave
+        alone, ledger lines included: the watchdog's crash_loop, the page install lane's
+        two questions (it waits and ticks itself), and a picture_fix while that slide's
+        picture check is the active unit waiting on it (it ticks itself too). The runner's
+        own picture_fix, opened for a picture unit that is not being checked, it still ticks."""
+        if decisions_module.watchdog_owned(rec) or rec.get("id") in ("connect_pages", "publish_pages"):
+            return True
+        if rec.get("id") == "picture_fix":
+            unit = str(rec.get("unit") or "")
+            slide = unit.split("/", 1)[-1] if "/" in unit else ""
+            return bool(slide) and ("picture_check/%s" % slide) in self._active
+        return False
 
     def _loop(self) -> None:
         while not self._stop.is_set():

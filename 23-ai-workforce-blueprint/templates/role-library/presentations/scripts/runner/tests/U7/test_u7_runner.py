@@ -244,7 +244,7 @@ def test_at7_spend_at_1_6_times_opens_one_question_holds_only_new_paid_work_and_
         assert len(open_questions(run_dir)) == 1 and len(events(run_dir, "decision_opened")) == 1  # exactly one
         assert not events(run_dir, "started", "prompt/slide-005")
 
-        answer(run_dir, "run", "A")  # yes, keep going
+        answer(run_dir, None, "A")  # yes, keep going
         wait_for(lambda: p8_started.is_set() and
                  all(unit_states(run_dir).get(f"prompt/slide-{n:03d}") == "done" for n in (5, 6, 7)))
         assert len(open_questions(run_dir)) == 0 and len(events(run_dir, "decision_opened")) == 1, \

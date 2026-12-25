@@ -144,8 +144,7 @@ class World:
 
     def start(self):
         self.runner = Runner(self.run_dir, modules=[FakePagesLane(), lane], writer=None,
-                             provider_limit=50, safe_width=FakeRoom(), money=MoneyGuard(50.0),
-                             decision_clock=self.clock)
+                             provider_limit=50, safe_width=FakeRoom(), money=MoneyGuard(50.0))
         self.box = {}
         self.thread = threading.Thread(
             target=lambda: self.box.setdefault("summary", self.runner.run()), daemon=True)

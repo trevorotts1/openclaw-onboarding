@@ -1349,7 +1349,7 @@ class WriterClient:
             from .ledger import now as ledger_now
             opened_at = ledger_now().isoformat(timespec="seconds")
         return {
-            "id": "slow_provider", "unit": "run", "run": run, "state": "open", "opened_at": opened_at,
+            "id": "slow_provider", "unit": None, "run": run, "state": "open", "opened_at": opened_at,
             "question": SLOW_PROVIDER_QUESTION,
             "choices": [
                 {"key": "A", "label": "Keep going", "recommended": True},

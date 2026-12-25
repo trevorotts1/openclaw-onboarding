@@ -88,9 +88,43 @@ _PLACEHOLDER = re.compile(r"\[[^\]]*\]|\{[^}]*\}|\bTBD\b|\bTODO\b|insert here", 
 # the lane
 # --------------------------------------------------------------------------------------------------
 
+_HANDOFF_FAILED_WORDS = ("I could not get your Signature page brief ready. "
+                         "Your simple pages are still being made.")
+
+
+def _hand_off_signature(run_dir) -> None:
+    """Hand the Signature brief over once, as part of the first page-copy unit (which already
+    needs plan/outline and plan/offer). Never raises: a failed hand-off is saved in plain
+    words in pages/signature-brief.json for the delivery receipt to tell, or not told at all
+    when Signature was only the recommended default and the person never picked that kind."""
+    payload = None
+    try:
+        result = page_brief.hand_off_signature_pages(run_dir)
+        payload = {"status": result["status"], "written": result["written"],
+                   "briefs": result["briefs"], "notes": []}
+    except Exception:  # noqa: BLE001 -- a failed hand-off never fails the page copy
+        try:
+            explicit = page_brief.signature_pages_choice(run_dir).get("explicit", True)
+        except Exception:  # noqa: BLE001 -- an unreadable choice keeps the old plain telling
+            explicit = True
+        payload = ({"status": "failed", "written": [], "briefs": [], "notes": [_HANDOFF_FAILED_WORDS]}
+                   if explicit else
+                   {"status": "simple_pages", "written": [], "briefs": [], "notes": []})
+    try:
+        try:
+            from runner.run_folder import save as _save_file
+        except ImportError:  # loaded as a bare file with the scripts folder on the path
+            from run_folder import save as _save_file  # type: ignore
+        _save_file(Path(run_dir), "pages/signature-brief.json",
+                   json.dumps(payload, indent=1, ensure_ascii=False) + "\n")
+    except Exception:  # noqa: BLE001 -- the copy still goes on; delivery simply says nothing about a brief
+        pass
+
+
 def units(run_dir, asked):
     """The page lanes this run asks for, three units each. Asked at the start (no AFTER)."""
     wanted = {str(lane) for lane in (asked or ())}
+    first_role = next((role for role in PAGE_ROLES if LANE_FOR_ROLE[role] in wanted), None)
     out: List[Unit] = []
     for role in PAGE_ROLES:
         lane = LANE_FOR_ROLE[role]
@@ -100,7 +134,8 @@ def units(run_dir, asked):
         design_name = "page_design/%s" % role
         page_name = "page/%s" % role
         out.append(Unit(copy_name, lane, "bulk", "copy/page-%s.json" % role,
-                        _copy_work(role), needs=("plan/outline", "plan/offer")))
+                        _copy_work(role, hand_off=(role == first_role)),
+                        needs=("plan/outline", "plan/offer")))
         out.append(Unit(design_name, lane, "picture", "renders/page-%s.png" % role,
                         _design_work(role), needs=(copy_name,)))
         out.append(Unit(page_name, lane, "local", "pages/%s.html" % role,
@@ -108,8 +143,10 @@ def units(run_dir, asked):
     return out
 
 
-def _copy_work(role):
+def _copy_work(role, hand_off=False):
     def work(given):
+        if hand_off:
+            _hand_off_signature(given.run_dir)
         return write_copy(given, role)
     return work
 

@@ -253,7 +253,7 @@ def over_budget_decision(guard: MoneyGuard, *, run: str, opened_at: str,
     """The one `over_budget` question. A person must answer it; the timer never says yes to money."""
     return {
         "id": "over_budget",
-        "unit": "run",
+        "unit": None,
         "run": run,
         "state": "open",
         "opened_at": opened_at,

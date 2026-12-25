@@ -202,9 +202,10 @@ class Ledger:
         rec = self._record(line.get("lane"), unit)
         rec.update({key: line[key] for key in ("t", "event", "rung", "file") if key in line})
         new_state = STATE_AFTER.get(event, rec["state"])
-        if event in ("decision_opened", "decision_answered", "picked_for_you") \
-                and rec["state"] in ("started", "done"):
-            new_state = rec["state"]  # a question about work already started or done must not move it
+        if rec["state"] == "done" and event in ("decision_opened", "decision_answered", "picked_for_you"):
+            new_state = rec["state"]  # a question about finished work (a check waiting on it) must not move it
+        elif rec["state"] == "started" and event in ("decision_answered", "picked_for_you"):
+            new_state = rec["state"]  # a late answer line must not rewind work already started again
         rec["state"] = new_state
         if rec["state"] != "done":
             rec["file"] = None

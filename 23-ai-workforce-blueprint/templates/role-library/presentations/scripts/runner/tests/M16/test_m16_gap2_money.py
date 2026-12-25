@@ -115,7 +115,7 @@ def _spending_run(tmp_path, monkeypatch, word):
         assert len(events(run_dir, "decision_opened")) == 1, "over_budget opens once"
         assert writer.calls == 2, "new paid work waits while the money question is open"
         assert unit_states(run_dir).get("prompt/slide-003") != "done"
-        answer(run_dir, "run", word)
+        answer(run_dir, None, word)  # the money question is written with unit null, as on main
         if word == "A":
             wait_for(lambda: unit_states(run_dir).get("prompt/slide-003") == "done", timeout=25)
             assert writer.calls == 3, "yes lets the waiting paid work go on"

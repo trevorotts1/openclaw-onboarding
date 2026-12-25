@@ -19,7 +19,6 @@ import harness as H  # noqa: E402
 from harness import pages_lane  # noqa: E402
 import page_brief  # noqa: E402
 from runner import deliver  # noqa: E402
-from runner.lanes import signature_pages as signature_lane  # noqa: E402
 from runner.money import MoneyGuard  # noqa: E402
 from runner.run_folder import RunFolder  # noqa: E402
 from runner.runner import Runner  # noqa: E402
@@ -33,7 +32,7 @@ def _run_with_pages(tmp_path, monkeypatch, pages):
         with RunFolder(run_dir) as folder:
             folder.update(pages=pages)
     H.install_fake_kie(monkeypatch, H.FakeKie())
-    runner = Runner(run_dir, modules=[H.FakePlanLane(), pages_lane, signature_lane],
+    runner = Runner(run_dir, modules=[H.FakePlanLane(), pages_lane],
                     writer=H.FakeWriter(), provider_limit=100, safe_width=H.FakeRoom(),
                     money=MoneyGuard(100.0), tick_seconds=0.01, idle_seconds=0.05)
     summary = H.run_runner(runner, timeout=90)

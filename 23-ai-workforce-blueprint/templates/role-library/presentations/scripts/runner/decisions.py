@@ -121,8 +121,6 @@ def timer_may_answer(decision: Mapping[str, Any]) -> bool:
     """May the 15 minute timer record the recommended answer for this decision?"""
     if decision.get("id") in PERSON_ONLY or decision.get("person_only"):
         return False
-    if decision.get("id") == "crash_loop" and decision.get("unit") in (None, "run"):
-        return False  # the watchdog's progress close owns this one; the timer must leave it alone
     if decision.get("auto_pick_after_seconds") is None:
         return False
     chosen = _by_key(decision.get("choices") or (), decision.get("recommended"))
@@ -131,6 +129,26 @@ def timer_may_answer(decision: Mapping[str, Any]) -> bool:
     if decision.get("id") == "publish_pages" and not _is_not_yet(chosen):
         return False
     return True
+
+
+def watchdog_owned(decision: Mapping[str, Any]) -> bool:
+    """The crash_loop question belongs to the watchdog's progress close, not to any timer
+    that ticks beside it (the runner, another door, a re-check). A plain Decisions.tick()
+    with no owner passed still picks it, as the catalogue promise says."""
+    return decision.get("id") == "crash_loop" and decision.get("unit") in (None, "run")
+
+
+def lane_waited(decision: Mapping[str, Any]) -> bool:
+    """Questions whose opener waits inside its own work and ticks the timer itself:
+    the picture check's picture_fix and the page install's two whole-run questions.
+    Anybody else ticking them puts a second hand on a waiting lane's question."""
+    return decision.get("id") in ("connect_pages", "publish_pages", "picture_fix")
+
+
+def others_question(decision: Mapping[str, Any]) -> bool:
+    """A question some other program owns and times; a bystander tick must leave it alone,
+    picks and ledger lines included."""
+    return watchdog_owned(decision) or lane_waited(decision)
 
 
 def waiting_units(decisions: Iterable[Mapping[str, Any]]) -> set:
@@ -171,7 +189,7 @@ class Decisions:
         """Open one decision. Writes its line to decisions.jsonl and the token to decision-tokens.json."""
         if decision_id not in DECISION_IDS:
             raise ValueError(f"there is no decision named {decision_id!r}")
-        unit = _words(unit, "unit")
+        unit = _words("run" if unit is None else unit, "unit")
         question = _words(question, "question")
         options, recommended = _choices(decision_id, choices, recommended)
         blocked = _blocks(blocks)
@@ -206,6 +224,7 @@ class Decisions:
     def answer(self, decision_id: str, unit: str, choice: str, *, answered_from: str,
                answered_by: str = "person", now: Optional[datetime] = None) -> Dict[str, Any]:
         """Record a person's answer. First answer wins: a later one raises AlreadyAnswered."""
+        unit = "run" if unit is None else unit  # a whole-run question may be written with unit null
         if answered_from not in PERSON_PLACES:
             raise ValueError(f"a person answers from one of {PERSON_PLACES}, not {answered_from!r}")
         answered_by = _words(answered_by, "answered_by")
@@ -254,12 +273,16 @@ class Decisions:
             return None
         return found[0]
 
-    def tick(self, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+    def tick(self, now: Optional[datetime] = None, *,
+             leave_alone: Optional[Callable[[Mapping[str, Any]], bool]] = None) -> List[Dict[str, Any]]:
         """One turn of the runner's loop.
 
         Picks the recommended answer for every open decision whose 15 minutes are up; sends any reminders
         that are due; and writes the ledger line for an answer another program put in decisions.jsonl.
         Returns the events it wrote, each with `event`, `id`, `unit` and its own fields.
+        `leave_alone` marks questions another program owns and times: this tick neither picks
+        them nor writes their ledger or reminder lines. With none passed, every question is
+        this book's to tick, as the catalogue promise says.
         """
         when = self._now(now)
         stamp = when.isoformat(timespec="seconds")
@@ -269,6 +292,8 @@ class Decisions:
             records = _load(self.run_dir)
             if self._pick:
                 for key, (rec, offset) in list(records.items()):
+                    if leave_alone is not None and leave_alone(rec):
+                        continue
                     if rec["state"] != "open" or not timer_may_answer(rec):
                         continue
                     age = (when - _parse(rec["opened_at"])).total_seconds()
@@ -286,6 +311,8 @@ class Decisions:
             lines = _ledger.read_lines(self.run_dir / _ledger.LEDGER_FILE)
             ordinals = _state_ordinals(self.run_dir)
             for rec, offset in records.values():
+                if leave_alone is not None and leave_alone(rec):
+                    continue
                 n_open, n_answered, n_picked = ordinals.get((rec["id"], rec["unit"]), (0, 0, 0))
                 if not _already(lines, rec, offset, "decision_opened", n_open):
                     events.append({"event": "decision_opened", "id": rec["id"], "unit": rec["unit"],
@@ -314,7 +341,7 @@ class Decisions:
 
     def get(self, decision_id: str, unit: str) -> Optional[Dict[str, Any]]:
         """The last line for this id and unit, or None."""
-        found = _load(self.run_dir).get((decision_id, unit))
+        found = _load(self.run_dir).get((decision_id, "run" if unit is None else unit))
         return found[0] if found else None
 
     def current(self, open_only: bool = False) -> List[Dict[str, Any]]:
