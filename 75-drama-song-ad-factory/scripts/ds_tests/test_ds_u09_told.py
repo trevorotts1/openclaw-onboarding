@@ -43,11 +43,12 @@ MUSIC = {"video": "music", "length_s": 60, "longest_clip_s": 45, "takes_per_clip
 TV = dict(MUSIC, video="tv", music=False, characters=1, places=1, products=0)
 
 #: What the client reads: the words of R-ERR-3 in the spec, and the follow-up, three parts each.
-SAFE = ("Something went wrong that we have not seen before. You do not need to do anything. Your work "
-        "is saved and we are trying another way. If it is still stuck in 15 minutes, we will tell you "
-        "what we need.")
-STUCK = ("That part of your video is still stuck. You do not need to do anything. Our team has been "
-         "told and is looking at it now. Your work is saved.")
+SAFE_PARTS = ("Something went wrong that we have not seen before.", "You do not need to do anything.",
+              "Your work is saved and we are trying another way. If it is still stuck in 15 minutes, "
+              "we will tell you what we need.")
+STUCK_PARTS = ("That part of your video is still stuck.", "You do not need to do anything.",
+               "Our team has been told and is looking at it now. Your work is saved.")
+SAFE, STUCK = " ".join(SAFE_PARTS), " ".join(STUCK_PARTS)
 RAW = "PLANTED_BACKEND_CODE at /srv/odd"
 
 
@@ -110,8 +111,9 @@ def test_r_err_3_the_client_and_the_operator_hear_of_a_part_that_breaks(clock, m
     # at once: the safe message with its three parts, and the raw detail for the operator only
     line, status = client_reads(folder)
     assert line == SAFE and status.endswith("What the engine will do next: %s\n" % SAFE)
-    assert list(state_of(folder)["trouble"]) == list(factory.CLIENT_MESSAGE_PARTS)
-    assert progress.text(progress.read(folder, clock.time())).endswith("\n" + SAFE)
+    assert state_of(folder)["trouble"] == dict(zip(factory.CLIENT_MESSAGE_PARTS, SAFE_PARTS))
+    block = progress.text(progress.read(folder, clock.time()))
+    assert all(part in block for part in SAFE_PARTS)
     assert "PLANTED" not in (folder / "STATE.json").read_text(encoding="utf-8") + status
     report = rows(folder / "operator-report.jsonl")
     assert [(r["kind"], r["at"]) for r in report] == [("unknown-error", start)]
@@ -127,6 +129,7 @@ def test_r_err_3_the_client_and_the_operator_hear_of_a_part_that_breaks(clock, m
     assert said(folder) == once
     line, status = client_reads(folder)
     assert line == STUCK and STUCK in status and "PLANTED" not in status
+    assert state_of(folder)["trouble"] == dict(zip(factory.CLIENT_MESSAGE_PARTS, STUCK_PARTS))
     assert RAW in rows(folder / "operator-report.jsonl")[1]["raw_detail"]
     assert [r["text"].count("PLANTED") for r in rows(folder / "control/client-notices.jsonl")] == [0]
 
@@ -138,6 +141,15 @@ def test_r_err_3_the_client_and_the_operator_hear_of_a_part_that_breaks(clock, m
     timer(monkeypatch, clock, 15, broken)
     assert said(folder) == (once[0] + [("unknown-error", again)], once[1])
     assert client_reads(folder)[0] == SAFE
+
+
+def test_r_err_3_a_question_that_is_open_is_still_shown_beside_it(clock, monkeypatch):
+    folder = plan(clock)
+    ledger.Ledger(folder, clock.time).decision("song-choice", kind="approval", status="open",
+                                               ask="Three songs. Which one?")
+    timer(monkeypatch, clock, 1, broken)
+    assert client_reads(folder)[1].splitlines()[1:] == [
+        "What it is waiting for: Three songs. Which one?", "What the engine will do next: " + SAFE]
 
 
 def test_r_err_3_mended_before_minute_15_sends_no_follow_up(clock, monkeypatch):
@@ -240,9 +252,11 @@ def test_r_err_3_a_kill_before_any_write_loses_nothing_and_says_nothing_twice(cl
     assert any(len(kinds) > 2 or notices > 1 for kinds, notices, _ in tell("blind").values())
 
 
-def test_r_err_3_the_clients_chat_hears_it_when_an_earlier_part_is_the_broken_one(clock, monkeypatch):
+@pytest.mark.parametrize("first", [True, False], ids=["breaks before it", "breaks after it"])
+def test_r_err_3_the_clients_chat_hears_it_wherever_the_broken_part_stands(clock, monkeypatch, first):
     """progress.py keeps the client's one message; a part that breaks before its turn must not keep
-    the news from the client."""
+    the news from the client. shortcut: this is the first 5 minutes; then progress.py says in its own
+    words why nothing moves, until it reads `trouble` in STATE.json."""
     folder, sent = plan(clock), []
     delivery_outbox.save_origin(str(folder), delivery_outbox.origin_record(
         channel="telegram", conversation_id="4242", account_id="bot-1", thread_id="7"))
@@ -250,11 +264,11 @@ def test_r_err_3_the_clients_chat_hears_it_when_an_earlier_part_is_the_broken_on
     monkeypatch.setattr(progress, "_openclaw", lambda argv: sent.append(
         (argv[2], argv[argv.index("--message") + 1])) or {"messageId": 88})
     for _ in range(3):
-        timer(monkeypatch, clock, 1, broken, progress.work)
+        timer(monkeypatch, clock, 1, *((broken, progress.work) if first else (progress.work, broken)))
         for thread in (progress._turns[str(folder)][1], progress._cards[str(folder)]["last"]):
             thread.join(20)
-    assert [verb for verb, _ in sent] == ["send"]                  # one message, and it says it
-    assert sent[0][1].endswith("\n" + SAFE) and "PLANTED" not in sent[0][1]
+    assert [verb for verb, _ in sent] == ["send", "edit"][:2 - first]      # one message, and it says it
+    assert all(part in sent[-1][1] for part in SAFE_PARTS) and "PLANTED" not in sent[-1][1]
 
 
 def test_r_err_3_a_run_whose_ledger_can_not_be_read_stops_nobody(clock, monkeypatch, capsys):
@@ -363,6 +377,14 @@ def test_r_lg_2_no_send_starts_once_the_engine_has_gone(clock, monkeypatch):
     timer(monkeypatch, clock, 1, lambda run: bool(run.items["face-01"]["status"] == "ready" and run.send(
         "face-01", lambda: posts.append(1) or "task-1") and None))
     assert posts == [1]
+    later = ledger.Ledger(folder, clock.time)
+    later.move("place-01", "ready")
+
+    def post():
+        with pytest.raises(ValueError):                            # a second send of the same is refused,
+            later.send("place-01", post)
+        return "task-2" if later.leave() is False else None        # and the first is still on its way
+    assert later.send("place-01", post) == "task-2" and later.leave() is True
     assert runs[0].leave() is True and runs[0].beat([]) is False and runs[0]._leaving is False
 
 

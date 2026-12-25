@@ -65,7 +65,7 @@ class Ledger:
         self.changes = 0
         self.trouble = None                        # what _tell() has said and is not over yet
         self._lost, self._hello, self._lock = set(), [], threading.RLock()
-        self._sending, self._leaving = set(), False
+        self._sending, self._leaving = 0, False    # paid jobs on their way to KIE; leave()
         told = self.path.read_bytes() if self.path.exists() else b""
         self._torn = bool(told) and not told.endswith(b"\n")
         for raw in told.split(b"\n"):
@@ -126,14 +126,8 @@ class Ledger:
         with self._lock:
             if self._leaving:
                 return None
-            self._sending.add(item_id)
-        try:
             self.move(item_id, "sending")
-            return self._post(item_id, post)
-        finally:
-            self._sending.discard(item_id)
-
-    def _post(self, item_id, post):
+            self._sending += 1
         told = self.items[item_id]["since"]
         try:
             task_id = post()
@@ -147,6 +141,9 @@ class Ledger:
             self._lost.add(item_id)
             self.note(item_id, error=repr(why))
             return None
+        finally:
+            with self._lock:
+                self._sending -= 1
 
     def leave(self):
         """The engine wants to go. From here on no paid job is started, and it may not go while one is
@@ -218,12 +215,12 @@ class Ledger:
     def state(self):
         """What STATE.json holds. A part is an item that counts (planner.py says which)."""
         with self._lock:
-            items = list(self.items.values())
+            items, trouble = list(self.items.values()), self.trouble
         parts = [i["status"] == "done" for i in items if i.get("counted", True)]
         doc = {"run": self.folder.name, "next": "", "done": sum(parts), "total": len(parts),
                "decisions": list(self.decisions.values()), "items": items}
-        if self.trouble:
-            doc["trouble"] = self.trouble["parts"]
+        if trouble:
+            doc["trouble"] = trouble["parts"]
         doc["next"] = next_line(doc)
         return doc
 
@@ -394,8 +391,8 @@ def _tell(run, detail):
 
     The run's own ledger says it first, with the moment; then the line of that moment is written,
     unless it is there. So a kill, or a new engine every minute, loses nothing and says nothing twice.
-    The helpers of factory.py open a Ledger of their own, so they get no item to move: what was sent
-    stays sent, and `run` knows all that the disk does."""
+    The helpers of factory.py open a Ledger of their own, so they get no item to move and nobody else
+    writes meanwhile: what was sent stays sent, and `run` knows all that the disk does."""
     from intake_preflight import factory
     now, report = round(run.clock(), 3), run.folder / factory.OPERATOR_REPORT
 
@@ -419,9 +416,8 @@ def _tell(run, detail):
     _row(run, item=stuck, detail=detail, first_seen=first, status="stuck",
          follow_up_sent=_told(run.folder.joinpath(*factory.CLIENT_NOTICES), at, "client"),
          operator_notified=_told(report, at, "still-stuck"))
-    factory.trouble_tick(run.folder, lambda: at)
-    with run._lock:                                # it showed the run as it stood when it began
-        run._show()
+    with run._lock:
+        factory.trouble_tick(run.folder, lambda: at)
 
 
 def _told(path, at, what):
