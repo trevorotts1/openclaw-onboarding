@@ -37,6 +37,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -476,6 +477,109 @@ def test_a_place_in_trouble_does_not_keep_the_video_from_the_client(desk, monkey
         assert argv[argv.index("--media") + 1] == desk.board()[0][1] == str(desk.dir / "delivery" / "video.mp4")
 
 
+def test_premiere_sends_wide_url_only_for_both_and_a_retry_after_a_kill_sends_nothing_twice(
+        tmp_path, monkeypatch):
+    """The body the Premiere screen is sent: both links for an order with two videos, the body of
+    one shape byte for byte as it was, and a kill after the send sends nothing twice when the
+    service kept both links. An older service that kept only the tall link is sent the same body
+    again without an error being written down."""
+    monkeypatch.syspath_prepend(str(SKILL / "shared-bridge"))
+    import studio_bridge
+
+    tall, wide = "https://media.example/1/video.mp4", "https://media.example/2/video-wide.mp4"
+    tall_label, wide_label = deliver.CALLED[""] % deliver.VIDEO, deliver.CALLED[planner.WIDE] % deliver.VIDEO
+    both = [{"label": tall_label, "link": tall}, {"label": wide_label, "link": wide}]
+
+    class FakeRun:
+        def __init__(self):
+            self.folder, self.items, self.logs = tmp_path / "run", {"delivery": {}}, []
+
+        def note(self, name, **facts):
+            self.items[name].update(facts)
+
+        def log(self, *args, **facts):
+            self.logs.append((args, facts))
+
+    class FakeService:
+        """The studio service as _premiere meets it: GET the order, POST state events."""
+
+        def __init__(self, old=False):
+            self.order, self.bodies, self.old, self.kill = {"state": "waiting", "delivery": {}}, [], old, False
+
+        def http(self, method, url, key=None, body=None):
+            if method == "GET":
+                return 200, {"order": dict(self.order)}
+            self.bodies.append(body)
+            if body.get("event") == "ready":
+                self.order["state"] = "ready"
+                return 200, {"ok": True}
+            sent = body["delivery"]
+            kept = {"url": sent["url"], "kind": sent["kind"]}
+            if not self.old and "wide_url" in sent:
+                kept["wide_url"] = sent["wide_url"]
+            self.order.update(state="delivered", delivery=kept)
+            if self.kill:
+                self.kill = False
+                raise Dead                      # the computer went off after the send landed
+            return 200, {"order": dict(self.order)}
+
+        def deliveries(self):
+            return [body["delivery"] for body in self.bodies if body.get("event") == "deliver"]
+
+    def premiere(service, rows):
+        run = FakeRun()
+        monkeypatch.setattr(channel_send, "studio_order",
+                            lambda folder: {"base_url": "https://studio.example", "order_id": "o1"})
+        monkeypatch.setattr(channel_send, "_bridge_key", lambda: "k")
+        monkeypatch.setattr(studio_bridge, "_http", service.http)
+        deliver._premiere(run, rows)
+        return run
+
+    one = FakeService()
+    premiere(one, [{"label": deliver.VIDEO, "link": tall}])
+    assert one.deliveries() == [{"url": tall, "kind": "ghl"}]
+    assert json.dumps(one.deliveries()[0]) == json.dumps({"url": tall, "kind": "ghl"})   # as it was
+    assert list(one.deliveries()[0]) == ["url", "kind"]
+
+    two = FakeService()
+    premiere(two, both)
+    assert two.deliveries() == [{"url": tall, "kind": "ghl", "wide_url": wide}]
+
+    no_link = FakeService()                     # the wide row got no link: the tall one goes alone
+    premiere(no_link, [both[0], {"label": wide_label, "file": "/here/video-wide.mp4"}])
+    assert no_link.deliveries() == [{"url": tall, "kind": "ghl"}]
+
+    killed = FakeService()
+    killed.kill = True
+    with pytest.raises(Dead):
+        premiere(killed, both)
+    assert killed.deliveries() == [{"url": tall, "kind": "ghl", "wide_url": wide}]
+    seen = len(killed.bodies)
+    premiere(killed, both)                      # the service kept both links: nothing is sent again
+    assert len(killed.bodies) == seen
+
+    old = FakeService(old=True)                 # an older service forgets wide_url and takes the tall one
+    run = premiere(old, both)
+    assert old.order["delivery"] == {"url": tall, "kind": "ghl"}
+    premiere(old, both)                         # a retry after a kill: the same body, no error written down
+    assert old.deliveries() == [{"url": tall, "kind": "ghl", "wide_url": wide}] * 2
+    assert run.logs == [] and old.order["state"] == "delivered"
+
+
+def test_the_delivery_card_words_for_two_videos_come_from_client_messages():
+    from intake_preflight import factory
+    two = deliver._line("card-delivery-two", {})
+    assert two == "Your two videos are ready, tall and wide. Want anything changed?"
+    assert two == factory.client_message("card-delivery-two")["what_went_wrong"]
+    assert len(two.split()) <= 25 and "_" not in two
+    assert deliver._line("card-delivery", {}) == decisions.CARDS["delivery"]["ask"] == (
+        "Your video is ready. Want anything changed?")          # one shape keeps today's words
+    entry = json.loads((SKILL / "references" / "client-messages.json").read_text(encoding="utf-8"))[
+        "messages"]["card-delivery-two"]
+    assert set(entry) == {"what_went_wrong", "what_to_do", "getting_back_on_track"}
+    assert all(entry.values()) and sum(len(part.split()) for part in entry.values()) <= 30
+
+
 def test_the_client_is_told_that_there_is_no_copy_with_captions():
     from intake_preflight import factory
     for code, facts in (("delivery-no-captions", {}), ("change-new-picture", {"price": "$0.05"}),
@@ -520,6 +624,90 @@ def test_a_file_goes_to_the_clients_own_library_and_the_link_is_looked_at(tmp_pa
         deliver.gives_back(link, hashlib.sha256(b"another film").hexdigest())
     with pytest.raises(ValueError):
         deliver.gives_back("http://media.example/1/video.mp4", hashlib.sha256(b"film").hexdigest())
+
+
+def test_media_library_and_skill72_find_their_neighbour_under_both_folder_names(tmp_path, monkeypatch):
+    """On one kind of install the neighbours stand as 06-ghl-install-pages and 72-motion-video-plus,
+    on the other as ghl-install-pages and motion-video-plus. Both are found, the numbered name first."""
+    from compose_layer.engine import SKILL72_ENV, skill72_root
+
+    skills, skill75 = tmp_path / "skills", tmp_path / "skills" / SKILL.name
+    (skills / "motion-video-plus").mkdir(parents=True)
+    assert skill72_root(start=str(skill75)) == str(skills / "motion-video-plus")
+    (skills / "72-motion-video-plus").mkdir()
+    assert skill72_root(start=str(skill75)) == str(skills / "72-motion-video-plus")     # numbered first
+    monkeypatch.setenv(SKILL72_ENV, str(skills / "motion-video-plus"))
+    assert skill72_root(start=str(skill75)) == str(skills / "motion-video-plus")        # the setting wins
+    monkeypatch.delenv(SKILL72_ENV)
+    shutil.rmtree(skills / "motion-video-plus")
+    shutil.rmtree(skills / "72-motion-video-plus")
+    (skill75 / "skills" / "motion-video-plus").mkdir(parents=True)
+    assert skill72_root(start=str(skill75)) == str(skill75 / "skills" / "motion-video-plus")
+
+    def fake_tools(folder, origin):
+        tools = skills / folder / "tools"
+        tools.mkdir(parents=True)
+        (tools / "ghl_media.py").write_text(
+            "import os, types\n"
+            "GHL_SERVICES_ORIGIN = %r\nGHL_MEDIA_UPLOAD_PATH = '/upload'\nGHL_MEDIA_VERSION = 'v1'\n"
+            "_GHL_ENV_STORES = ()\n"
+            "_resolver = types.SimpleNamespace(attempt_resolution=lambda none, aliases, stores: "
+            "types.SimpleNamespace(value=os.environ.get(aliases[0])))\n"
+            "_multipart_encode = lambda fields, name, path: (b'film', 'multipart/form-data')\n" % origin)
+        (tools / "ghl_sender.py").write_text(
+            "import types\n"
+            "ghl_sender = types.SimpleNamespace(TOKEN_ENV_ALIASES=('FAKE_TOKEN',), "
+            "LOCATION_ENV_ALIASES=('FAKE_LOC',))\n")
+        return tools
+
+    anchor = skill75 / "scripts" / "core" / "engine" / "deliver.py"
+    anchor.parent.mkdir(parents=True)
+    anchor.write_text("# the file deliver.py stands in, so its parents are this tree\n")
+    monkeypatch.setattr(deliver, "__file__", str(anchor))
+    monkeypatch.setenv("FAKE_TOKEN", "tok")
+    monkeypatch.setenv("FAKE_LOC", "loc")
+    file = tmp_path / "video.mp4"
+    file.write_bytes(b"film")
+
+    class Told(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    asked = []
+
+    def web(request, timeout=None):
+        asked.append(request)
+        return Told(json.dumps({"url": request.full_url}).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", web)
+    saved = {name: sys.modules.get(name) for name in ("ghl_media", "ghl_sender")}
+    path_before = list(sys.path)
+
+    def forget():
+        sys.path[:] = path_before
+        for name in saved:
+            sys.modules.pop(name, None)
+
+    try:
+        monkeypatch.syspath_prepend(str(fake_tools("ghl-install-pages", "https://plain.example")))
+        assert deliver.media_library(file) == "https://plain.example/upload"
+        assert asked[-1].get_header("Authorization") == "Bearer tok"
+        forget()
+        shutil.rmtree(skills / "ghl-install-pages")
+        monkeypatch.syspath_prepend(str(fake_tools("06-ghl-install-pages", "https://numbered.example")))
+        assert deliver.media_library(file) == "https://numbered.example/upload"
+        forget()
+        fake_tools("ghl-install-pages", "https://plain.example")       # both there: numbered first
+        monkeypatch.syspath_prepend(str(skills / "06-ghl-install-pages" / "tools"))
+        assert deliver.media_library(file) == "https://numbered.example/upload"
+    finally:
+        forget()
+        for name, module in saved.items():
+            if module is not None:
+                sys.modules[name] = module
 
 
 # ── R-DEL-3: "Change something" makes one piece again ───────────────────────
