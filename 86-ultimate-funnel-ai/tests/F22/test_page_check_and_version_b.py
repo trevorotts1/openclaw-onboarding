@@ -352,6 +352,35 @@ class TestTheWordsOfTwoAudienceGroups(unittest.TestCase):
         self.assertEqual(pages["solo", "A"], pages["creators", "A"])
         self.assertEqual(self.own_words, self.words_now())
 
+    def test_a_page_begun_or_sent_back_later_leaves_every_other_page_its_own_words_for_its_version_b(self):
+        self.built("solo", "A")
+        names = ("copy/copy-manifest.json", "copy/public-copy.md", "copy/internal-manuscript.md", "conversion-plan.json", "font-action-plan/font-map.json")
+        written = {name: (self.run_dir / name).read_bytes() for name in names}
+
+        def the_run_holds(change):
+            for name in names:
+                (self.run_dir / name).write_bytes(change(written[name]))
+
+        def words_of(who):
+            return lambda raw: raw.replace(b"Section 3 ", who + b" 3 ").replace(b"DM Sans", b"Jost").replace(b"DM+Sans", b"Jost")
+
+        the_run_holds(lambda raw: b"\n")  # as page.build empties them when it begins another page
+        self.assertIn("Section 3 ", self.built("solo", "B"))
+        self.assertEqual([b"\n"] * 5, [(self.run_dir / name).read_bytes() for name in names])
+        for who in (b"Creators", b"Makers"):  # the other page as it was written, and again after its look sent it back
+            the_run_holds(words_of(who))
+            self.assertIn(f"{who.decode()} 3 ", self.built("creators", "A"))
+        the_run_holds(words_of(b"Teams"))  # a third page is being written
+
+        for key, revision, own, face in (("solo", 1, "Section 3 ", "DM+Sans"), ("creators", 1, "Creators 3 ", "Jost"), ("creators", 2, "Makers 3 ", "Jost")):
+            with self.subTest(page=key, revision=revision):
+                result = version_b(self.r, page_key=key, from_revision=revision)
+                self.assertEqual("done", result["state"], result["message"])
+                page = (Path(self.r.workspace) / result["details"]["html_file"]).read_text(encoding="utf-8")
+                self.assertEqual([own], [one for one in ("Section 3 ", "Creators 3 ", "Makers 3 ", "Teams 3 ") if one in page])
+                self.assertEqual([face], [one for one in ("DM+Sans", "Jost") if one in page])
+                self.assertEqual([True] * 5, self.holds(key, page))
+
     def test_the_owners_own_new_words_stand_on_version_b_exactly(self):
         self.built("solo", "A")
         host, asked = self.r.host, []

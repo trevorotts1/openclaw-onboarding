@@ -48,10 +48,12 @@ LOOK_COUNT = "writing/look-count.json"  # the rewrites used and the looks begun,
 RETURNED = "The reviewer failed this item. Defects:"  # Skill 71's runner says it so (swarm_runner.py), and the page worker reads it so
 LOOK_SECONDS = 9000  # three rounds of at most three reviewer sessions, which visual_repair.py gives 900 seconds each, and the pictures
 
-# the run's words, pictures and layout, which build_version_b.py reads as Version A's and writes over with Version B's own
-# (its image map is one of the two; the layout is in the design record), and the intake its plan is compared with
+# the run's words, typefaces, pictures and layout, which build_version_b.py reads as Version A's and writes over with Version B's own
+# (its image map is one of the two; the layout is in the design record), and the intake its plan is compared with; the next page
+# of the run is written over them too
 WORDS_FILES = ("intake.json", "copy/copy-manifest.json", "copy/public-copy.md", "conversion-plan.json",
-               "image-map-upload/image-map.json", "image-map.json", "responsive-html/design-record.json")
+               "image-map-upload/image-map.json", "image-map.json", "responsive-html/design-record.json",
+               "copy/internal-manuscript.md", "font-action-plan/font-map.json", "intake/answers.json")
 # Where Skill 71's validate_handoff.py reads a sales page's checkout: under funnel_handoff or at the top of the intake.
 CHECKOUT_FIELDS = ("checkout_url", "checkout", "approved_price", "checkout_attestation", "checkout_result")
 # What write_intake.py records only when it is given an imported launch plan or a publishing target, which page.build never gives.
@@ -169,8 +171,8 @@ class Skill71Adapter:
     @contextmanager
     def _words_of(self, client_id, run_id, run_dir, body):
         """The words files and the layout a stored page revision was built from, in their place in the run folder; the run's own
-        are back afterwards, whatever happened. The files are shared by every page of the run, so a page built as
-        Version B has its own kept beside its design record, which stays with it when it is promoted to Version A."""
+        are back afterwards, whatever happened. The files are shared by every page of the run, so every built page has
+        its own kept beside its design record, which stays with a Version B when it is promoted to Version A."""
         self._put_words_back(run_dir)
         fresh = run_dir / f"{KEPT_WORDS}-new"
         shutil.rmtree(fresh, ignore_errors=True)
@@ -767,10 +769,6 @@ class Skill71Adapter:
         if problems:
             raise skill71.SkillRefused("the Version B record", problems, 1, code="check_failed")
         kept = self.host.keep_file(client_id, run_id, f"{page_key}/{VERSION_B}/r{revision}-version-b.json", raw)
-        for name in WORDS_FILES:  # this page's own words and layout, for every later check of it (_words_of)
-            words = self._fetch(client_id, run_id, name)
-            if words is not None:
-                self.host.keep_file(client_id, run_id, f"{page_key}/{VERSION_B}/r{revision}-words/{name}", words)
         try:
             return records.check_shape("version_b_record", {
                 "idea": doc.get("idea"), "reason": doc.get("reason"), "number_to_move": doc.get("number_to_move"),
@@ -805,6 +803,10 @@ class Skill71Adapter:
                 "sha256": skill71.sha256_hex(design_raw)})
         except records.ContractError as exc:
             raise skill71.SkillRefused("the design record", [f"the design record is not valid: {exc}"], 1, code="check_failed") from None
+        for name in WORDS_FILES:  # this page's own words and layout, for its Version B and every later check of it (_words_of)
+            words = self._fetch(client_id, run_id, name)
+            if words is not None:
+                self.host.keep_file(client_id, run_id, f"{page_key}/{version}/r{next_rev}-words/{name}", words)
         reports = skill71.read_look_reports(self.host, client_id, run_id, stage)
         if not reports:
             raise skill71.SkillRefused("the look", ["Skill 71 reported no look result for the page"], 1, code="check_failed")
