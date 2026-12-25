@@ -46,7 +46,7 @@ REWRITES = 2  # how often a refused look sends the page back to its writer; each
 MOST_LOOKS = 3  # how often one look may be begun: a look a computer's time limit cuts off every time would begin again without end
 LOOK_COUNT = "writing/look-count.json"  # the rewrites used and the looks begun, for a page job that goes on in another computer
 RETURNED = "The reviewer failed this item. Defects:"  # Skill 71's runner says it so (swarm_runner.py), and the page worker reads it so
-LOOK_SECONDS = 6000  # three rounds of two reviewer sessions, which visual_repair.py gives 900 seconds each, and the pictures
+LOOK_SECONDS = 9000  # three rounds of at most three reviewer sessions, which visual_repair.py gives 900 seconds each, and the pictures
 
 # the run's words, pictures and layout, which build_version_b.py reads as Version A's and writes over with Version B's own
 # (its image map is one of the two; the layout is in the design record), and the intake its plan is compared with
@@ -330,25 +330,23 @@ class Skill71Adapter:
         elif builder:  # a page Skill 71 built: the look still needs the session that built it named (F22FU3-A4)
             argv += ["--builder-session", builder]
         written = run_dir / "private" / "reviews" / ("look-only" if look_only else "responsive-html")
-        for _ in range(2):  # a reviewer that stopped before its first score is asked once more, with new pictures and a new code word
-            for old in written.glob("visual-check-*"):  # an earlier page's review would hide why this one has none
-                old.unlink()
-            answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=max(self.timeout, LOOK_SECONDS))
-            if not self._reviewer_stopped(answer) or any(written.glob("visual-check-*")):
-                break
+        for old in written.glob("visual-check-*"):  # an earlier page's review would hide why this one has none
+            old.unlink()
+        # visual_repair.py itself starts the second reviewer of a round, on a new packet; asking again here would add tries at the code word.
+        answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=max(self.timeout, LOOK_SECONDS))
         if answer.get("exit_code") not in (0, 1):
             raise skill71.SkillRefused("visual_repair.py", skill71.output_lines(answer) or [], answer.get("exit_code"))
         return answer
 
     @staticmethod
     def _reviewer_stopped(answer):
-        """The reviewer's own last words where it ended without finishing, "" where it finished."""
+        """The last reviewer's own last words where it ended without finishing, "" where it finished."""
         lines = [line.strip() for line in str(answer.get("output") or "").splitlines()]
-        for number, line in enumerate(lines):
-            if re.match(r"REVIEWER round \d+: exit (?!0 )", line):
-                said = lines[number + 1] if number + 1 < len(lines) else ""
-                return "it gave no reason" if said.startswith(("FAIL", "REVIEWER")) or not said else said
-        return ""
+        started = [number for number, line in enumerate(lines) if re.match(r"REVIEWER round \d+: exit ", line)]
+        if not started or re.match(r"REVIEWER round \d+: exit 0 ", lines[started[-1]]):
+            return ""
+        said = lines[started[-1] + 1] if started[-1] + 1 < len(lines) else ""
+        return "it gave no reason" if said.startswith("FAIL") or not said else said
 
     def _look_only(self, command, folder, run_dir, html_file, html_raw, brief):
         """Look at one stored revision of a page Skill 71 did not build, and return the look's reports.

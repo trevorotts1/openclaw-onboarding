@@ -1,3 +1,15 @@
+## [1.3.51] - 2026-12-24 - one misread sight-test word no longer ends a look
+
+- `scripts/visual_repair.py`: a reviewer that stopped before its first score, a misread sight-test word included, is followed by a second reviewer in a session of its own, on a new packet with a new word: once in each round, in every round. A second stop ends the look as before. A score that was given stands.
+- `scripts/visual_check.py`: the word is never drawn with the same letter twice in a row (a reviewer that sees read `ZPXXAM` wrong), and it has seven letters. A model that only guesses passes one word in 38,817,792 (it was one in 4,826,809), so two tries in a round are together harder than one was. One try for each packet, unchanged.
+
+## [1.3.50] - 2026-12-24 - the average of every look round covers every line
+
+- Trevor's decision of 2026-12-24. `scripts/visual_check.py`: in rounds 2 and 3 only the repaired lines are scored again, and the average was taken over those lines alone, so a page repaired to a good 8 was refused for "the average is 8, needs 8.5". The average now covers every line of the page, with the newest score of each line from each look. `result.json` and `round-N.json` hold those scores under `scores`.
+- Nothing else in the rule moves: every line still needs 8, the average still needs 8.5, an automatic fail still fails, and a line scored again never keeps its old score. A packet that asks for some lines only, with no earlier round that holds the others, is refused.
+- The packet's steps tell the reviewer to leave the average to `verify`.
+- Because the spread between the two looks is the difference of the same two averages, it is now measured over every line in rounds 2 and 3 as well.
+
 ## [1.3.49] - 2026-12-24 - a reader for the run's page brief
 
 - New `scripts/read_page_brief.py`: reads the run's page brief for Skill 71 from the run's work folder and prints it as JSON.
