@@ -595,12 +595,12 @@ def test_a_double_press_is_one_run(root):
     for picture in books[0].order["kept"]["pictures"]:
         assert Path(picture["file"]).read_bytes() == b"a picture: " + picture["id"].encode()
     assert json.loads((root / "two" / tv_drama.VOICES_FILE).read_text())["voices"] == {"MAYA": "v1"}
-    # a press long after that touches no file of the run, whatever happened to the first one
-    shutil.rmtree(root / "one" / "made")
+    # a press long after that touches no file of the run, and the first one may be gone by then
+    assert tree(root / "one") == before
+    shutil.rmtree(root / "one")
     whole = tree(root / "two")
     again = planner.plan(root / "two", dict(NEXT, spend_limit_usd=1), clock)
     assert again.items == books[0].items and tree(root / "two") == whole
-    assert before.keys() > tree(root / "one").keys()
 
 
 @pytest.mark.parametrize("name", ["nothing-here", "two", ".", "..", "../drama-runs/none", "one/made", "/"])

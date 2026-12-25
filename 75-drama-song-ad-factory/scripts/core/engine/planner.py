@@ -43,13 +43,15 @@ import shutil
 import time
 from pathlib import Path
 
-from . import ledger, reference_planner, story, tv_drama, writers
+from . import ledger
 
 SONG_TAKES = 3        # the client picks from three songs
 WORD_VERSIONS = 3     # three lyric sheets, or three scripts, at once
 KEPT = "kept"         # in the order, and the folder of the copied pictures
 HOLD = "episode-page"                              # no item: the look at the bible waits for _bible()
 JOINTS, LEAST = 100, 1000                          # characters: what _page() adds; room for a story
+# shortcut: a kept page within LEAST of story.BIBLE_CHARS makes the whole page too long for the later
+# writers, who then miss its first beats; a series that long needs a page with only who is in the episode.
 
 EPISODE_BRIEF = """This is the next episode of a story. Its people, places, things and look are there
 already, on this page. The page stays as it is, do not write it again:
@@ -81,16 +83,18 @@ def plan(run_dir, order, clock=time.time):
 
 def _next_episode(folder, order):
     """The order with what is kept in it. Until the ledger is there only copies were made, so after a
-    kill this is simply done again; once it is there no kept file is touched any more."""
-    before = ledger.Ledger(folder.parent / str(order["episode_after"]))
-    bible = before.items.get(story.BIBLE, {})
-    text = story._item_text(bible) if bible.get("status") == "done" else None
-    # the name comes from the client's page: it may lead to another run of this computer, and no further
-    if before.folder.parent != folder.parent or before.folder == folder or not text:
-        raise ValueError("there is no finished episode %r next to this one" % order["episode_after"])
+    kill this is simply done again; once it is there no kept file is touched any more.
+    The parts are imported here: a clean install of the engine may hold nothing but ledger and this."""
+    from . import story, tv_drama                           # noqa: PLC0415
     with ledger._locked(ledger.INDEX + ".lock"):   # two starts at once do not write one file together
-        if (folder / ledger.LEDGER).exists():
+        if (folder / ledger.LEDGER).exists():      # planned already: the run before may be gone by now
             return ledger.Ledger(folder).order
+        before = ledger.Ledger(folder.parent / str(order["episode_after"]))
+        bible = before.items.get(story.BIBLE, {})
+        text = story._item_text(bible) if bible.get("status") == "done" else None
+        # the name comes from the client's page: it may lead to a run in this folder, and no further
+        if before.folder.parent != folder.parent or before.folder == folder or not text:
+            raise ValueError("there is no finished episode %r next to this one" % order["episode_after"])
         voices = before.folder / tv_drama.VOICES_FILE
         if voices.is_file():
             _copy(voices, folder / tv_drama.VOICES_FILE)
@@ -109,6 +113,7 @@ def _copy(source, target):
 def _library(before, folder):
     """Copy every picture the run before has, as the client saw it last. A scene of the old story says
     nothing about the new one, so it stays behind."""
+    from . import reference_planner                         # noqa: PLC0415
     rows = []
     for row in reference_planner._pictures(before):
         there = [i for i in (before.items[reference_planner._now(before, row["id"])],
@@ -127,6 +132,7 @@ def _library(before, folder):
 def _kept(pictures):
     """The items of the kept library. They were paid for in the run before: the price is 0, and the
     request that is not there is said, or timings.py counts what a new picture costs."""
+    from . import reference_planner                         # noqa: PLC0415
     for row in pictures:
         for item in reference_planner._listed(row, pictures):
             yield dict(item, status="done", counted=False, **(
@@ -159,6 +165,7 @@ def items(order):
     kept = order.get(KEPT)
     bible = words("bible", "The story, the people, the places and the look")
     if kept:                                       # story.py leaves a bible that has its brief alone
+        from . import story                             # noqa: PLC0415
         rows[-2].update(story_brief=True, max_chars=max(
             LEAST, story.BIBLE_CHARS - JOINTS - len(kept["bible"])), brief=EPISODE_BRIEF % (
                 kept["bible"], "\n".join(kept["story"]), story._story_brief(order), order["length_s"]))
@@ -233,6 +240,7 @@ def items(order):
 def _parts(text):
     """[(which part of the bible, its lines with the heading in front)], as story.py names the parts.
     What stands before the first heading is of no part: None."""
+    from . import story                                     # noqa: PLC0415
     parts = [(None, [])]
     for line in str(text or "").splitlines():
         head = re.match(r"##\s+(.+)", line.replace("**", ""))
@@ -245,6 +253,7 @@ def _parts(text):
 def _page(page, reply):
     """The bible of this episode: its own beats, the kept page word for word, and after each part of it
     who and what is new. Made from its own result it comes out the same, so a kill does no harm."""
+    from . import story                                     # noqa: PLC0415
     told, known = _parts(reply), {
         name.upper() for names in story.names(page).values() for name in names}
     lines = [line.replace("**", "").strip() for head, part in told if head in (None, "story")
@@ -275,6 +284,7 @@ def _page(page, reply):
 def _bible(run):
     """The writer's words are the new story; what the client knows from the episode before goes in
     unchanged. Everything that reads the bible waits for the look at it, and that waits for this."""
+    from . import story, writers                            # noqa: PLC0415
     bible, look = run.items[story.BIBLE], run.items["check-" + story.BIBLE]
     if bible["status"] == "landed" and HOLD in look["waits_for"]:
         writers._save(run, story.BIBLE, _page(run.order[KEPT]["bible"], story._item_text(bible)))
@@ -285,6 +295,7 @@ def _new_pictures(run):
     """Open the gate of the pictures before reference_planner.py does: it would also make what the
     library has already, and new pictures of the same people together. All of it is one ledger line, so
     no kill can list a picture twice. While the client has to say yes to the money nothing opens."""
+    from . import reference_planner, story                  # noqa: PLC0415
     gate = run.items.get(reference_planner.LIBRARY, {})
     if (gate.get("status") != "ready"
             or run.decisions.get(reference_planner.MONEY, {}).get("status") == "open"
