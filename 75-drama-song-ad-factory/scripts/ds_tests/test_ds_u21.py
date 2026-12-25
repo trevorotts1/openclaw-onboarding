@@ -605,7 +605,7 @@ def test_a_card_with_a_video_shows_it_on_the_page_and_still_answers(studio):
     assert card["text"].index("Your quick test") < card["text"].index("Yes (recommended)")
     assert not any(b["locked"] for b in card["buttons"])
     s.seen = s.on_page(tap="Yes (recommended)")
-    assert s.until("answered", **{"question box": None}) <= 30, s.places()
+    assert s.until("answered") <= 30, s.places()
     assert s.run.decisions["quick-test"]["answer"] == "Yes"
 
     decisions.ask(s.run, "delivery", show=[{"label": "The video", "file": str(video)}])
@@ -614,7 +614,7 @@ def test_a_card_with_a_video_shows_it_on_the_page_and_still_answers(studio):
     card = [c for c in s.seen["cards"] if delivery_ask in c["text"]][0]
     assert card["videos"][0]["label"] == "The video" and card["videos"][0]["src"] == "blob:"
     s.seen = s.on_page(tap="No, it is great (recommended)")
-    assert s.until("answered", **{"question box": None}) <= 30, s.places()
+    assert s.until("answered") <= 30, s.places()
     assert s.run.decisions["delivery"]["answer"] == "No, it is great"
 
 
