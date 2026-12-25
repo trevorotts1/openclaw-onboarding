@@ -1,5 +1,10 @@
 # Changelog — Skill 50 (email-engine)
 
+## [2.0.15] - 2026-12-25 - the launch plan's yes is recognized in the email intake
+
+- `tools/s49_launch_shape.py` asked Command Center's record for a bare word it never holds, so the owner's yes to the plan was refused and no email brief could be made. It now compares the record's account with the launch's own `location_id`; plan hash, kind, person, end date and taking back are checked as before.
+- The brief keeps the approval as the check confirmed it, in the one spelling `prove-email.py` reads, instead of a copy of what was handed in.
+
 ## [2.0.14] - 2026-12-23 - version level with the 999 edition
 
 - Version stamp only: the 999 edition of this skill already carries v2.0.14, and the launch-family parity check wants the version files byte-equal in both repositories, so this repository moves up to the same number. No behavior changed; `ENGINE-PIN.sha256` stays the same.

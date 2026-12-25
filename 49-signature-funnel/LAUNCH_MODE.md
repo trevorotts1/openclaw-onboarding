@@ -114,3 +114,4 @@ the review material is delivered into the owner's chat (Telegram and the OpenCla
 replying on any channel, by button, or in Command Center. The verifier (shared-utils/signature_launch_contract/approval_record.py)
 accepts a record fetched live from Command Center (class authenticated_platform_record, or
 recorded_consent_not_cryptographically_sealed for a reply given in chat) that names the owner's source_message_ref, and still checks plan hash, scope, expiry, revocation and identity.
+The scope is the launch's own account: ask with `--location-id <location_id of launch.json>`, or the yes does not count.

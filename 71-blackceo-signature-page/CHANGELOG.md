@@ -1,3 +1,7 @@
+## [1.3.55] - 2026-12-25 - the client's yes to the design board is recognized
+
+- `design_board.py approve --approval-id` asked Command Center's record for the bare word `design_board` and for a typed company name, so every honest yes was refused and the page stopped at its board. It now compares the record's account with the run's own (this box's account when the run names none) and the company with the one this box's Command Center serves. A yes for another account, another board or another kind, one that ran out or was taken back, is still refused.
+
 ## [1.3.51] - 2026-12-25 - a picture beside the words keeps its own shape, and a line under a button says what the visitor gets
 
 - `shared-utils/signature_launch/design/blocks/close/close.css`: the picture beside the founder's letter keeps its own shape. It stood in a frame of 3 to 4, so an owner's wide photo of an open notebook lost its left side. On a wide screen it stays beside the letter's headline and no longer follows the reader down, which left a hole above it.

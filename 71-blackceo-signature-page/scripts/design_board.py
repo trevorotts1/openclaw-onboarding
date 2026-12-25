@@ -1006,12 +1006,12 @@ def gate_failures(run_dir: Path, request_name=DEFAULT_REQUEST) -> list:
     return validate(Path(run_dir), require_approval=True, request_name=request_name)
 
 
-def launch_client_ref(run_dir: Path):
-    """The launch's client identity ref: tenant_id of the run's launch record (launch.json), else its
-    page request or intake. None for a run that carries no launch context."""
+def launch_client_ref(run_dir: Path, field="tenant_id"):
+    """The launch's client identity ref: tenant_id (or another field) of the run's launch record
+    (launch.json), else its page request or intake. None for a run that carries no launch context."""
     for name in ("launch.json", "page-request.json", "intake.json"):
         try:
-            value = read_json(run_dir / name).get("tenant_id")
+            value = read_json(run_dir / name).get(field)
         except (BoardError, AttributeError):
             continue
         if isinstance(value, str) and value.strip():
@@ -1099,7 +1099,8 @@ def approve_with_command_center(run_dir: Path, approval_id: str, request_name=DE
 
     Command Center mints that record when the client approves in chat (it verifies the real inbound
     message itself), taps the Telegram button, or uses the link: all three arrive here the same way.
-    The record is fetched live and must be bound to THIS board's sha256, so a remade board needs a
+    The record is fetched live and must be bound to THIS board's sha256 and given for the run's own
+    Convert and Flow account (this box's account when the run names none), so a remade board needs a
     fresh approval. The agent's own text, a file or a made-up id is refused by the verifier.
     """
     fails = validate(run_dir, request_name=request_name)
@@ -1111,7 +1112,8 @@ def approve_with_command_center(run_dir: Path, approval_id: str, request_name=DE
     extra = {"client_identity": ident, "identity_kind": "tenant"} if ident else {}
     try:
         got = ver.verify(str(approval_id or "").strip(), "design_board", rec["board"]["sha256"],
-                         ["design_board"], test_only=False, **extra)
+                         None, test_only=False, **extra,
+                         request={"location_id": launch_client_ref(run_dir, "location_id") or ver.box_account()})
     except (ver.ApprovalRefused, ver.ApprovalUnavailable) as exc:
         raise BoardError(f"{approval_id!r} is not a verified design board approval on record "
                          f"({getattr(exc, 'code', type(exc).__name__)}); nothing was recorded. Ask the client "

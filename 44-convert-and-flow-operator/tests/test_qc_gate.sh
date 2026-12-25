@@ -41,6 +41,9 @@ GOOD = {
     "appr-qc-ok3-0001": ("qc_session", {"qc_model:" + "m" * 80, "qc_session:" + "s" * 80}),
 }
 
+def box_account():
+    return "LOC1"
+
 def verify(approval_id, kind, plan_hash, scope, **kw):
     if kw.get("test_only", False) is not False:  # the real verifier accepts a local test record under test_only=True
         raise ApprovalRefused("APPROVAL-NOT-FROM-AUTHORITY", "test_only must be exactly False")
@@ -51,7 +54,9 @@ def verify(approval_id, kind, plan_hash, scope, **kw):
     h = h[7:] if h.startswith("sha256:") else h
     if entry is None or kind != entry[0] or h != "abcd1234":
         raise ApprovalRefused("APPROVAL-NOT-FROM-AUTHORITY", "unknown approval")
-    if not set(scope) <= entry[1]:
+    asked = kw.get("request") or {}
+    words = set(scope or []) | {asked[k] for k in ("action", "object_key") if k in asked}
+    if asked.get("location_id") != "LOC1" or not words <= entry[1]:
         raise ApprovalRefused("APPROVAL-SCOPE", "scope not covered")
     return {"ok": True}
 PY
