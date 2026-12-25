@@ -29,6 +29,7 @@ REMOTION = "remotion"
 FFMPEG_FALLBACK = "ffmpeg-fallback"
 
 SKILL72_DIRNAME = "72-motion-video-plus"
+SKILL72_DIRNAMES = (SKILL72_DIRNAME, "motion-video-plus")
 SKILL72_ENV = "DSAF_SKILL72_ROOT"
 
 #: Refusal codes (fail closed, never a silent install or guess).
@@ -77,12 +78,13 @@ def skill72_root(start=None):
         return os.path.abspath(env)
     here = os.path.abspath(start or os.path.join(os.path.dirname(__file__), "..", "..", ".."))
     for base in (os.path.dirname(here), here):
-        cand = os.path.join(base, SKILL72_DIRNAME)
-        if os.path.isdir(cand):
-            return cand
-        cand = os.path.join(base, "skills", SKILL72_DIRNAME)
-        if os.path.isdir(cand):
-            return cand
+        for dirname in SKILL72_DIRNAMES:
+            cand = os.path.join(base, dirname)
+            if os.path.isdir(cand):
+                return cand
+            cand = os.path.join(base, "skills", dirname)
+            if os.path.isdir(cand):
+                return cand
     return None
 
 
