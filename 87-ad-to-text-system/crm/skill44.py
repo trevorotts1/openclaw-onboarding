@@ -312,6 +312,35 @@ class Workflow:
             require(reference["version"] == self.client._section("skill44")["reference"]["version"],
                     "reference changed after approval")
 
+        def snapshot(identifier, row, label):
+            # Avoid persisting provider-signed storage URLs or user profile data.
+            snap = {k: row[k] for k in ("name", "version", "workflowData", "allowMultiple", "status") if k in row}
+            self.snapshots.capture_payload(self.location, identifier, snap, label)
+
+        def save_steps(identifier, row):
+            snapshot(identifier, row, "before-steps")
+            body = self.contract.save_steps_body(draft["name"], draft["templates"], row["version"])
+            body["allowMultiple"] = draft["allowMultiple"]
+            require_fence()
+            require(self.op.put_workflow(identifier, body).ok, "could not confirm guarded draft save")
+            saved, triggers = self.read(identifier)
+            require(saved["status"] == "draft" and saved["name"] == draft["name"] and not triggers
+                    and saved.get("allowMultiple") is draft["allowMultiple"]
+                    and saved.get("parentId") == draft["folderId"]
+                    and digest(definition(saved["workflowData"]["templates"], draft["trigger"], saved["allowMultiple"]))
+                    == digest(definition(draft["templates"], draft["trigger"], draft["allowMultiple"])),
+                    "saved steps changed, trigger withheld")
+            snapshot(identifier, saved, "before-trigger")
+            return saved
+
+        def link_trigger(identifier):
+            tr = {**draft["trigger"], "status": "draft", "active": False, "workflowId": identifier,
+                  "location_id": self.location, "masterType": "highlevel", "schedule_config": {},
+                  "actions": [{"workflow_id": identifier, "type": "add_to_workflow"}], "triggersChanged": True}
+            require_fence()
+            result = self.op.create_trigger(self.contract.trigger_link_body(tr, root))
+            require(result.ok and result.data.get("id"), "trigger outcome uncertain, reconcile without another write")
+
         def write(key):
             self.client.check_location()
             require_fence()
@@ -327,41 +356,95 @@ class Workflow:
                     and row["status"] == "draft" and type(row.get("version")) is int
                     and not triggers and not row.get("workflowData", {}).get("templates"),
                     "the allocated draft is not empty")
-            # Avoid persisting provider-signed storage URLs or user profile data.
-            snap = {k: row[k] for k in ("name", "version", "workflowData", "allowMultiple", "status") if k in row}
-            self.snapshots.capture_payload(self.location, identifier, snap, "before-steps")
-            body = self.contract.save_steps_body(draft["name"], draft["templates"], row["version"])
-            body["allowMultiple"] = draft["allowMultiple"]
-            require_fence()
-            require(self.op.put_workflow(identifier, body).ok, "could not confirm guarded draft save")
-            saved, triggers = self.read(identifier)
-            require(saved["status"] == "draft" and saved["name"] == draft["name"] and not triggers
-                    and saved.get("allowMultiple") is draft["allowMultiple"]
-                    and saved.get("parentId") == draft["folderId"]
-                    and digest(definition(saved["workflowData"]["templates"], draft["trigger"], saved["allowMultiple"]))
+            save_steps(identifier, row)
+            link_trigger(identifier)
+            return identifier
+
+        def partial_state(identifier):
+            """Classify a saved draft from independent GETs only.
+
+            'empty' and 'steps' are the exact unfinished states a prior attempt may leave.
+            None means the whole approved graph and its trigger are saved and match.
+            """
+            row, triggers = self.read(identifier)
+            require(row.get("name") == draft["name"] and row.get("parentId") == draft["folderId"]
+                    and row["status"] == "draft" and type(row.get("version")) is int,
+                    "saved workflow is not the approved draft")
+            templates = row.get("workflowData", {}).get("templates") or []
+            if not templates:
+                require(not triggers, "trigger exists without saved steps")
+                return "empty"
+            require(row.get("stopOnResponse") is False and row.get("autoMarkAsRead") is False
+                    and row.get("allowMultiple") is draft["allowMultiple"]
+                    and isinstance(templates, list) and len(templates) == 6
+                    and digest(definition(templates, draft["trigger"], row["allowMultiple"]))
                     == digest(definition(draft["templates"], draft["trigger"], draft["allowMultiple"])),
-                    "saved steps changed, trigger withheld")
-            self.snapshots.capture_payload(self.location, identifier, {
-                k: saved[k] for k in ("name", "version", "workflowData", "allowMultiple", "status")
-            }, "before-trigger")
-            tr = {**draft["trigger"], "status": "draft", "active": False, "workflowId": identifier,
-                  "location_id": self.location, "masterType": "highlevel", "schedule_config": {},
-                  "actions": [{"workflow_id": identifier, "type": "add_to_workflow"}], "triggersChanged": True}
-            require_fence()
-            result = self.op.create_trigger(self.contract.trigger_link_body(tr, root))
-            require(result.ok and result.data.get("id"), "trigger outcome uncertain, reconcile without another write")
+                    "saved draft steps differ from the approved graph")
+            if not triggers:
+                return "steps"
+            require(len(triggers) == 1 and triggers[0].get("active") is False,
+                    "unexpected saved trigger for a draft")
+            current = self.observed(identifier)
+            require(digest(current["definition"]) == digest(wanted), "saved draft differs from the approved graph")
+            return None
+
+        def resume(identifier):
+            """Finish the same recorded draft under the same approved intent.
+
+            A timeout after allocation or after the step save must not strand the journal.
+            One independent read decides which exact write is still missing; nothing is
+            reallocated and no other workflow is touched. A changed draft blocks.
+            """
+            self.client.check_location()
+            state = partial_state(identifier)
+            if state is None:
+                return identifier
+            row, triggers = self.read(identifier)
+            if state == "empty":
+                save_steps(identifier, row)
+                saved, triggers = self.read(identifier)
+            elif state == "steps":
+                # The first attempt may have died after the step PUT and before its
+                # before-trigger snapshot; record the same evidence now before the trigger.
+                snapshot(identifier, row, "before-trigger")
+            if not triggers:
+                link_trigger(identifier)
             return identifier
 
         data_dir = Path(os.environ.get("CAF_DATA_DIR", ""))
         require(data_dir.is_absolute() and data_dir.is_dir() and not data_dir.is_symlink()
                 and data_dir.stat().st_uid == os.getuid() and not data_dir.stat().st_mode & 0o077,
                 "private Skill 44 lock and snapshot directory required")
+
         def apply():
             return journal.apply("workflow", intent, write, observe, ("workflowFolderId", "workflowDigest"))
 
-        if "workflow" in journal.state["operations"]:
+        entry = journal.state["operations"].get("workflow")
+        resume_id = None
+        if "workflow" in journal.state["operations"] and not entry:
+            # journal.apply treats a falsy entry as absent (`if entry:`): an empty
+            # placeholder is the "not started" state. Take its observe-before-write
+            # path; a real recorded intent is handled by the block below.
             with self.locks.WriteLock(self.location):
                 return apply()
+        if entry is not None:
+            require(isinstance(entry, dict) and entry.get("fingerprint") == expected,
+                    "workflow: saved intent conflicts with this revision")
+            if entry.get("state") == "observed":
+                # The draft was already confirmed; an independent re-read is enough.
+                with self.locks.WriteLock(self.location):
+                    return apply()
+            if not entry.get("id"):
+                raise InstallationBlocked(
+                    "workflow: allocation outcome was never recorded; run workflow_commission.py "
+                    "reconcile and adopt the exact empty draft before retrying")
+            resume_id = native_id(entry["id"])
+            with self.locks.WriteLock(self.location):
+                if partial_state(resume_id) is None:
+                    return apply()
+            # An exact but unfinished draft is not a fresh allocation: only its recorded
+            # intent may finish it, after the same live approval and gate are rechecked.
+
         from .approval import live_reader, request_draft
         from .journal import write_json
         write_json(journal.path.parent / ("skill44-" + expected + ".json"), packet)
@@ -369,4 +452,6 @@ class Workflow:
         approval_id = request_draft(plan, packet)
         with self.locks.WriteLock(self.location), live_reader(plan, packet, approval_id):
             authorize()
+            if resume_id is not None:
+                resume(resume_id)
             return apply()

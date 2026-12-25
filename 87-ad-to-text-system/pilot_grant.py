@@ -41,7 +41,7 @@ def compile_grant(owner, plan, account, contact, setup, permissions, route_evide
     require(permissions['schema'] == 'ats.pilot-permissions-input.v1')
     reference(permissions['evidenceRef']); fresh(permissions['observedAt'],permissions['expiresAt'],now)
     observed = reconcile(owner,plan,account,permissions['location'],permissions['principal'],permissions['user'],
-                         permissions['independent'],contact,permissions['pilot'])
+                         permissions['independent'],contact,permissions['pilot'],now=now)
     revision = observed['permissionRevision']
     require(re.fullmatch(r'managed-[a-f0-9]{64}',revision) is not None and not revision.startswith('setup-'))
     require(decision['schema'] == 'ats.pilot-owner-decision.v1' and decision['approved'] is True)
@@ -75,6 +75,8 @@ def compile_grant(owner, plan, account, contact, setup, permissions, route_evide
            'permissionEvidenceSha256':digest(permissions),'routeEvidenceSha256':digest(route_evidence),
            'ownerDecisionSha256':digest(decision),'setupReceiptSha256':digest(setup),
            'crmWritesVerified':False,'nativeReadbackRequired':True}
+    # A grant whose shortest expiry has already arrived cannot authorize a later step.
+    require(now < grant['expiresAt'])
     services={'domain':setup_scope['domain'],'publicBase':setup_scope['publicBase'],'calendars':[],
               'permissionRevision':revision,'pilotEveryMessage':True}
     return grant,services
@@ -145,4 +147,4 @@ if __name__=='__main__':
         stage(args.owner,args.domain_observation,args.permissions,args.routes,args.decision,args.destination)
         print('Reviewed pilot inputs prepared disabled. Release, sending and native readback remain separate.')
     except Exception as exc:
-        sys.exit('Pilot grant refused. Preserve the setup and input evidence. '+type(exc).__name__)
+        sys.exit('Pilot grant refused. Preserve the setup and input evidence. '+type(exc).__name__+': '+str(exc))

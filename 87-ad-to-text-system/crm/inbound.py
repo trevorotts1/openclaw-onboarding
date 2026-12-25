@@ -10,6 +10,27 @@ from .journal import InstallationBlocked
 E164 = re.compile(r"\+[1-9][0-9]{7,14}")
 STOP = re.compile(r"^\s*(?:stopall|stop|unsubscribe|cancel|end|quit)\b", re.IGNORECASE)
 OWNERS = {"none", "human", "native_ghl", "openclaw", "other-bot", "suppressed"}
+DELIVERY_KIND = "inbound-sms-destination"
+DELIVERY_CHANNEL = "SMS"
+
+
+class MissingDeliveryReadback(InstallationBlocked):
+    """The independent per-message destination proof was not supplied."""
+
+
+def labeled_recipient(value):
+    """An opaque recipient label has letters but no phone digits or plus sign."""
+    return (isinstance(value, str) and value == value.strip() and 0 < len(value) < 256
+            and value.isprintable() and any(c.isalpha() for c in value)
+            and not any(c.isnumeric() or c == "+" for c in value))
+
+
+def _conflict(condition, message):
+    # Match provider_feed.require: invalid evidence is a ValueError. A missing
+    # delivery readback is a MissingDeliveryReadback so the receiver records a
+    # delivery_readback_missing issue for the operator.
+    if not condition:
+        raise ValueError(message)
 
 
 def _field(value, description):
@@ -38,6 +59,69 @@ def _fresh(record, label, now, message_at):
     if type(observed) is not int or not now - 120_000 <= observed <= now + 5_000 or observed < message_at - 5_000:
         raise InstallationBlocked(f"Trusted {label} provider readback is stale")
     return record
+
+
+def _delivery(original, target, labels, observed, now, at):
+    """Validate a fresh per-message inbound-sms-destination observation."""
+    if observed.get("delivery") is None:
+        raise MissingDeliveryReadback("Independent inbound delivery readback is missing")
+    delivery = _fresh(observed.get("delivery"), "SMS delivery", now, at)
+    _conflict(delivery.get("kind") == DELIVERY_KIND,
+              "Inbound delivery readback has an unexpected kind")
+    _conflict(delivery.get("channel") == DELIVERY_CHANNEL,
+              "Inbound delivery readback does not name the SMS channel")
+    _conflict(delivery.get("direction") == "inbound",
+              "Inbound delivery readback is not for an inbound message")
+    _conflict(delivery.get("to") == target and isinstance(target, str) and E164.fullmatch(target),
+              "Inbound delivery readback does not verify the configured receiving number")
+    _conflict(delivery.get("recipientLabel") in labels
+              and labeled_recipient(delivery.get("recipientLabel")),
+              "Inbound delivery readback does not bind the callback recipient label")
+    line, message = observed.get("line"), observed.get("message")
+    _conflict(isinstance(line, dict) and isinstance(message, dict),
+              "Independent message and line readback is missing")
+    _conflict(delivery.get("evidenceRef") != line.get("evidenceRef")
+              and delivery.get("evidenceRef") != message.get("evidenceRef"),
+              "Inbound delivery readback is not a separate observation")
+    _conflict(abs(_timestamp(delivery.get("dateAdded")) - at) <= 1000,
+              "Inbound delivery readback is for a different message time")
+    for key in ("locationId", "messageId", "conversationId", "contactId", "from", "conversationProviderId"):
+        _conflict(delivery.get(key) == original.get(key),
+                  "Inbound delivery readback belongs to a different message")
+    return delivery
+
+
+def confirm_delivery(original, candidate, observed, route, *, now_ms=None):
+    """Resolve an opaque recipient label only from a fresh per-message destination receipt.
+
+    The signed callback's recipient may be an opaque label. The lookup event
+    (candidate) carries only the approved route's configured E.164 as a lookup
+    hint. It becomes a destination only when a fresh independent
+    inbound-sms-destination observation names the exact channel, location,
+    contact, message, conversation and provider, and confirms the E.164 line.
+    Send From, a label, a suffix, an outbound delivery or a configured number
+    alone can never resolve the recipient.
+    """
+    now = int(time.time() * 1000) if now_ms is None else now_ms
+    message = observed.get("message") if isinstance(observed, dict) else None
+    record = message.get("record") if isinstance(message, dict) else None
+    if (not isinstance(record, dict) or not isinstance(candidate, dict)
+            or not isinstance(original, dict)):
+        raise InstallationBlocked("Independent inbound message readback is missing")
+    target = candidate.get("to")
+    parties = (original.get("to"), record.get("to"))
+    if parties == (target, target):
+        return observed
+    if not (isinstance(route, dict) and route.get("messageRead") == "managed"
+            and target == route.get("number") and isinstance(target, str)
+            and E164.fullmatch(target) and sms_kind(record, webhook=False) == 20
+            and sms_kind(original, webhook=True) in (20, "SMS")):
+        raise InstallationBlocked("An opaque recipient label requires a managed per-message destination binding")
+    labels = {value for value in parties if value != target}
+    if len(labels) != 1 or not labeled_recipient(next(iter(labels))):
+        raise InstallationBlocked("The inbound recipient label is missing or conflicts with the message record")
+    _delivery(original, target, labels, observed, now, _timestamp(original.get("dateAdded")))
+    return {**observed, "message": {**message, "record": {**record, "to": target}}}
 
 
 def sms_kind(record, *, webhook):
