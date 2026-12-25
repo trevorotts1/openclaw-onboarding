@@ -1,0 +1,63 @@
+name: Trial, never merged
+on:
+  push:
+    branches: [OPUS-PAGE-TEST-REPAIRS-3-RUN3]
+permissions:
+  contents: read
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, others, control, layouts, layouts-control, kept, red]
+    name: part ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: |
+          python3 -m pip install -q pytest pyyaml pillow==11.3.0 jsonschema playwright==1.64.0 requests click
+          python3 -m playwright install --with-deps chromium > /dev/null
+          echo "UFA_HEADLESS_SHELL=$(find "$HOME/.cache/ms-playwright" -type f \( -name chrome-headless-shell -o -name headless_shell \) | head -n 1)" >> "$RUNNER_TEMP/shell"
+      - if: contains(matrix.part, 'control')
+        run: git checkout -q 89d5ea2799709cc86c3de053d629d5cc21572f93
+      - shell: bash {0}
+        run: |
+          bad=0; n=0; [ "${{ matrix.part }}" = kept ] || git rm -rfq trial-kept
+          run() { echo "=== $2"; (cd "$1" && timeout 1500 python3 -B -m pytest -q -p no:cacheprovider --tb=short "$GITHUB_WORKSPACE/$2" > /tmp/l 2>&1); r=$?
+            [ $r = 0 ] || { bad=1; echo "RED $r $2"; grep -E '^(FAILED|ERROR|SUBFAIL)' /tmp/l | cut -c1-300; grep -E '^E   +[A-Za-z.]+(Error|Exception|Refusal|Stop|Timeout)' /tmp/l | cut -c1-300 | sort | uniq -c | head -40; }; tail -1 /tmp/l; }
+          if [ "${{ matrix.part }}" = others ] || [ "${{ matrix.part }}" = control ]; then
+            run 71-blackceo-signature-page 71-blackceo-signature-page/tests
+            run shared-utils shared-utils/signature_launch
+            run 06-ghl-install-pages 06-ghl-install-pages/tests
+            for t in 06-ghl-install-pages/tools/test_*.py; do run 06-ghl-install-pages "$t"; done
+            export PYTHONPATH="$GITHUB_WORKSPACE/06-ghl-install-pages/tools:$GITHUB_WORKSPACE/06-ghl-install-pages/tools/playwright_recipes"
+            run 06-ghl-install-pages 06-ghl-install-pages/tools/playwright_recipes
+          elif [ "${{ matrix.part }}" = kept ]; then
+            export $(cat "$RUNNER_TEMP/shell"); bash trial-kept/kept.sh; exit $?
+          elif [ "${{ matrix.part }}" = layouts ] || [ "${{ matrix.part }}" = layouts-control ]; then
+            export $(cat "$RUNNER_TEMP/shell")
+            run shared-utils/signature_launch/design/tests shared-utils/signature_launch/design/tests/test_layouts_in_browser.py
+          elif [ "${{ matrix.part }}" = red ]; then
+            git checkout -q 89d5ea2799709cc86c3de053d629d5cc21572f93 -- 86-ultimate-funnel-ai/ufa shared-utils/signature_launch/design/blocks/close/close.css shared-utils/signature_launch/design/blocks/story/story.css shared-utils/signature_launch/design/conversion/conversion_plan.py
+            for t in blocks/close/tests blocks/story/tests conversion/tests; do run shared-utils/signature_launch/design/$t shared-utils/signature_launch/design/$t; done
+            run 86-ultimate-funnel-ai 86-ultimate-funnel-ai/tests/PAGEWRITER/test_writing.py
+          else
+            for d in 86-ultimate-funnel-ai/tests/*/; do [ $((n % 8)) = "${{ matrix.part }}" ] && run 86-ultimate-funnel-ai "${d%/}"; n=$((n+1)); done
+          fi
+          if [ "${{ matrix.part }}" = others ]; then
+            echo "THE PIN MINTED ON THIS COMPUTER ONLY, never committed"
+            python3 49-signature-funnel/scripts/front_door.py --skill-dir 49-signature-funnel mint-pin --ci | tail -2
+            unset PYTHONPATH
+            run 71-blackceo-signature-page 71-blackceo-signature-page/tests/test_lane49_folded_levels.py
+            run shared-utils shared-utils/signature_launch/tests/test_reports_bound_to_manifest.py
+          fi
+          exit $bad
+      - if: always() && matrix.part == 'kept'
+        uses: actions/upload-artifact@v4
+        with: {name: kept, path: trial-kept}

@@ -1,0 +1,18 @@
+name: Trial guards
+on: { push: { branches: [OPUS-PAGE-TEST-REPAIRS-3-RUN3] } }
+jobs:
+  guards:
+    strategy: { fail-fast: false, matrix: { include: [ {job: box-safety, r: ubuntu-24.04, p: "3.9\n3.11"}, {job: updater-installer, r: ubuntu-latest, p: "3.11"}, {job: command-center-workforce, r: ubuntu-latest, p: "3.11"}, {job: agent-runtime, r: ubuntu-latest, p: "3.11"}, {job: skills, r: ubuntu-24.04, p: "3.11"} ] } }
+    runs-on: ${{ matrix.r }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, ref: 89d5ea2799709cc86c3de053d629d5cc21572f93 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ matrix.p }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: |
+          echo '{"pull_request":{"number":9999,"title":"x","body":"","labels":[],"base":{"sha":"58b67e8f9f05803f98982a3d11d5bf00780b7efd","ref":"main"},"head":{"sha":"89d5ea2799709cc86c3de053d629d5cc21572f93","ref":"OPUS-PAGE-TEST-REPAIRS-2"}}}' > /tmp/event.json
+          export GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH=/tmp/event.json GITHUB_BASE_REF=main GITHUB_HEAD_REF=OPUS-PAGE-TEST-REPAIRS-2
+          python3 scripts/ci/fast_guards.py --job ${{ matrix.job }}

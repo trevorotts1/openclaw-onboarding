@@ -1,0 +1,49 @@
+{
+  "artifact": "font-map",
+  "stage": "font-action-plan",
+  "fonts_source": "derived",
+  "font_reviewer": "the visual-mockup stage's independent bible reviewer",
+  "fonts": {
+    "display": "Fraunces",
+    "body": "Source Serif 4",
+    "accent": "Karla"
+  },
+  "font_rationale": "The brand file names no fonts, so these three faces are derived under the brand-law font carve-out. Fraunces is the display face: its soft, high-contrast serif forms give the promise 'A Steady Week You Can Finish on Friday.' warmth and authority without sounding corporate. Source Serif 4 is the body face: it is compact, sturdy, and comfortable at length, so the problem passages, the inclusions list, the eight steps, and the founder letter hold a calm measure and fit the set lines. Karla is the accent face: a plainspoken, grounded sans for buttons and small labels, giving each call to action a clear, steady voice against the two serifs. All three are Google Fonts families, none is on the banned list, and final approval is recorded at the visual-mockup review by the independent bible reviewer.",
+  "families": {
+    "display": {
+      "family": "Fraunces",
+      "role": "display",
+      "provider": "Google Fonts",
+      "css2_request": "https://fonts.googleapis.com/css2?family=Fraunces:wght@600;700&display=swap",
+      "fallback_stack": [
+        "Fraunces",
+        "Georgia",
+        "serif"
+      ]
+    },
+    "body": {
+      "family": "Source Serif 4",
+      "role": "body",
+      "provider": "Google Fonts",
+      "css2_request": "https://fonts.googleapis.com/css2?family=Source+Serif+4:wght@400;600&display=swap",
+      "fallback_stack": [
+        "Source Serif 4",
+        "Georgia",
+        "serif"
+      ],
+      "zero_em": 0.529,
+      "average_em": 0.475
+    },
+    "accent": {
+      "family": "Karla",
+      "role": "accent",
+      "provider": "Google Fonts",
+      "css2_request": "https://fonts.googleapis.com/css2?family=Karla:wght@500;700&display=swap",
+      "fallback_stack": [
+        "Karla",
+        "Verdana",
+        "sans-serif"
+      ]
+    }
+  }
+}

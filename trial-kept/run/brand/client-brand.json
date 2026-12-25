@@ -1,0 +1,105 @@
+{
+  "brand_id": "owner-1",
+  "source": "client answers file 2026-12-25 (brand_colors.py record-answers)",
+  "palette": {
+    "gold": "#101828",
+    "navy": "#101828",
+    "cream": "#FFFFFF"
+  },
+  "palette_roles": {
+    "primary": "#101828",
+    "background": [
+      "#FFFFFF"
+    ],
+    "text": "#101828"
+  },
+  "palette_status": "provided",
+  "logo_only_colors": {
+    "black": "#101828",
+    "white": "#FFFFFF"
+  },
+  "color_tolerance": 3,
+  "fonts": {
+    "display": "CLIENT_MUST_SUPPLY",
+    "body": "CLIENT_MUST_SUPPLY",
+    "accent": "CLIENT_MUST_SUPPLY"
+  },
+  "font_policy": {
+    "when_brand_fonts_missing": "derive-document",
+    "requires_rationale": true,
+    "requires_reviewer": true,
+    "note": "CLIENT context: agent derives best display/body/accent for this client's job, documents rationale in bible, reviewer approves. Never blocked on fonts."
+  },
+  "banned_fonts": [
+    "Inter",
+    "Arial",
+    "Helvetica",
+    "Helvetica Neue",
+    "Roboto",
+    "Open Sans",
+    "system-ui",
+    "-apple-system",
+    "BlinkMacSystemFont",
+    "Segoe UI",
+    "sans-serif-only"
+  ],
+  "logo": {
+    "files": "CLIENT_MUST_SUPPLY",
+    "masthead_files": "CLIENT_MUST_SUPPLY",
+    "wordmark_text": "Steady Week Studio",
+    "status": "default_to_confirm"
+  },
+  "founder_photos": "CLIENT_MUST_SUPPLY",
+  "photos": {
+    "status": "default_to_confirm",
+    "permission": "not_asked",
+    "empty_frame": true,
+    "likeness_generation": "never"
+  },
+  "people_rule": "CLIENT_MUST_SUPPLY",
+  "default_creative_direction": "SECRET_SAUCE_ONLY",
+  "grade": {
+    "block_file": "assets/brand/signature-grade-block.txt",
+    "min_mean_saturation": null,
+    "min_luma_std": null
+  },
+  "layout_thresholds": {
+    "note": "Item 15 layout metric defaults, read by scripts/validate_page.py; declare mandated editorial structures in card_grid_allowlist so the repeated-card-grid metric passes them by declaration: each entry is a sibling group's parent selector, its structure signature, or the pair joined by a space. Worked examples: \"section.persona-rows\", \"div(p,h3,p)\", \"section.letter-body div(p)\".",
+    "signature_monotony_max_share": 0.6,
+    "image_ratio_same_class_tolerance": 0.05,
+    "image_ratio_min_images": 3,
+    "centering_max_share": 0.7,
+    "card_grid_min_repetitions": 3,
+    "card_grid_size_tolerance": 0.02,
+    "empty_width_min_span": 0.6,
+    "cta_size_tolerance_px": 2,
+    "single_cta_design": true,
+    "card_grid_allowlist": [
+      "div.sl-letter-body",
+      "div.sl-offer-panel.sl-offer-words",
+      "div.sl-offer-words",
+      "div.sl-story-body",
+      "div.sl-story-inner.sl-story-beneath",
+      "ol.sl-offer-list",
+      "section.sl-trust",
+      "ul.sl-levels",
+      "ul.sl-offer-list"
+    ]
+  },
+  "page_design_rules": [
+    "CLIENT_MUST_SUPPLY",
+    "CLIENT_MUST_SUPPLY",
+    "CLIENT_MUST_SUPPLY",
+    "CLIENT_MUST_SUPPLY"
+  ],
+  "banned_page_patterns": [
+    "CLIENT_MUST_SUPPLY"
+  ],
+  "fonts_status": "default_to_confirm",
+  "fonts_suggested": {
+    "display": "Playfair Display",
+    "body": "Source Sans 3",
+    "accent": "Source Sans 3"
+  },
+  "logo_unproduced": "no font file is installed on this machine (looked in /System/Library/Fonts/Supplemental, /Library/Fonts, /System/Library/Fonts, /usr/share/fonts)"
+}
