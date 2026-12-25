@@ -2,6 +2,18 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.13] - December 25, 2026
+
+### Fixed
+- The owner's new words with unusual spaces (two spaces, a non-breaking space, a tab) are taken as the card shows them: the words sent are folded the same way as the card's words, and the folded words go on to the page. Before, one needless refusal named single-spaced words, and an agent keeping the owner's own spacing was refused again.
+- A split test reads the domain of the page's own funnel through Skill 6 (`Skill6Bridge.funnel`) before any write, and refuses with the set-up step when that funnel has none; the account-wide answer stays for the plan, and the set-up words now say a new funnel starts without a domain. A funnel read that cannot tell is never a yes.
+- Read-back markers of a changed block prefer words the earlier page did not have, so a changed revision (same headline, new price) is read back by its new words; a colour- or link-only change keeps today's choice, and an unreadable earlier code keeps it too.
+- A long reviewer note on the page card ends at its last whole sentence, "..." only when it has none (the 300 limit stays); a stopped reviewer is told with its last words and the missing look, never "stopped twice" or a score it never gave; a refused look names its safe recorded reasons and mentions a retry only when one is recorded.
+- A sign-up page in look A whose art direction needs ten pictures asks for ten in the chat before the owner's yes, instead of accepting nine and stopping later; no limit moves.
+- "none" clears an optional answer out of the offer (single or batch, one versioned save), and the owner's approval names the exact clear; "none" for a needed answer is refused and stays required; form-field wording is checked the same way for the owner's own command; a cleared form preference leaves the account's own form and reads its fields with the email rule.
+- Tests: `tests/F42` fake Skill 6 answers its funnel's domain; `tests/F60` seed_split sets it true for its connected account.
+- Version 1.0.11 and 1.0.12 are on main (XMAS-APPROVAL-CALLERS); 1.0.13 is this branch's number.
+
 ## [v1.0.10] - December 25, 2026
 
 ### Fixed

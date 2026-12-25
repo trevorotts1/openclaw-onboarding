@@ -1,3 +1,11 @@
+## [1.3.58] - 2026-12-25 - a mean just under 8.5 fails, a missing automatic-failures list says so, and a fresh reviewer finishes only the missing second look
+
+- `scripts/visual_check.py`: the pass rule compares the unrounded mean: a page average just under 8.5 (8.49995) fails and is shown as 8.4999, never rounded up to 8.5 (Trevor's page rule 2). 8.5 and above still pass.
+- `scripts/visual_check.py`: a receipt whose `automatic_failures` is missing or not a list is refused with "the model left out its list of automatic failures" instead of the generic "not a complete Review Receipt v2" message; a line really not scored keeps its own reason.
+- `scripts/visual_repair.py`: a reviewer that fails after writing `visual-check-1` is followed once by a fresh reviewer in a session of its own that writes only the missing `visual-check-2` on the same packet; `visual-check-1` stays byte for byte what the first session wrote, and the fresh reviewer is asked only once (Trevor's page rule 1). A failing fresh reviewer ends the look blocked instead of refused after one start; `test_a_score_that_was_given_stands` follows the new rule (its 6 still stands).
+- No other mark, limit or number of rounds changes.
+- Versions 1.3.55 and 1.3.57 belong to other branches (XMAS-PAGE-WORDS and XMAS-APPROVAL-CALLERS; 1.3.56 is the small-fixes part 2 commit); 1.3.58 is this branch's number.
+
 ## [1.3.56] - 2026-12-25 - a Linux box makes the text logo too, and three red tests are repaired
 
 - `scripts/brand_colors.py`: the font folders are searched with the folders below them, so a Linux box finds its fonts (`truetype/dejavu`, `truetype/liberation`) and the brand's own font in a subfolder. `DejaVuSerif.ttf` and `LiberationSerif-Regular.ttf` stand at the end of the fallbacks. A Mac picks the font it picked before.
