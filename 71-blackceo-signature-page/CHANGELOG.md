@@ -1,3 +1,7 @@
+## [1.3.50] - 2026-12-24 - the pin of Skill 74's KIE adapter follows the file
+
+- `references/external-authorities.json`: Skill 71 pin re-stamped to bffdd75a (2026-12-24), veo alias verified harmless to Skill 71.
+
 ## [1.3.49] - 2026-12-24 - a reader for the run's page brief
 
 - New `scripts/read_page_brief.py`: reads the run's page brief for Skill 71 from the run's work folder and prints it as JSON.
