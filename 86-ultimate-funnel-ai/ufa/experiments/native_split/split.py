@@ -67,7 +67,10 @@ def read_by_hand(place, page_ids):
 
 def finish_by_hand(place, page_ids, keep):
     return [_find_step(place),
-            f"Open that page's step, end its split test, and keep version {keep} (page id {page_ids[keep]}).",
+            f"Open that page's step. To end its split test and keep version {keep} (page id {page_ids[keep]}), hold the pointer on the picture "
+            f"on the {'CONTROL' if keep == 'A' else 'VARIATION'} card and press 'Declare this as Winner'.",
+            f"Convert & Flow asks once more. If you press OK, version {'B' if keep == 'A' else 'A'}'s page is DELETED from this step at once. "
+            "Press Cancel to keep both. Your agent holds a stored copy of both versions.",
             f"Reload the step, press Edit on the page that is left, and check that its address holds the page id {page_ids[keep]}.",
             "Send the result to the agent with today's date; the agent itself has changed nothing."]
 

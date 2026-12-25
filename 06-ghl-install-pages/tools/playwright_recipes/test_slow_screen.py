@@ -892,6 +892,30 @@ class OpenPreviewTests(unittest.TestCase):
                 finally:
                     self.assertFalse(asked.exists())
 
+    def test_a_page_whose_funnel_has_a_domain_is_checked_at_the_shared_address_not_the_public_one(self):
+        page = SimpleNamespace(url=BASE + 'page-builder/page-1')
+        shared = 'https://link.convertandflow.com/preview/page-1?notrack=true'
+        for links, public, expected in ((1, 0, 'https://www.example.com/preview/p1'), (0, 1, shared), (2, 0, None), (0, 0, None), (0, 2, None)):
+            frame = SimpleNamespace(locator=lambda selector: SimpleNamespace(
+                count=lambda: links if 'preview' in selector else public, get_attribute=lambda _: 'https://www.example.com/preview/p1'))
+            with self.subTest(links=links, public=public), clocked(Clock()):
+                if expected:
+                    self.assertEqual(expected, runner.preview_link(frame, page))
+                else:
+                    self.assertRaises(runner.Stop, runner.preview_link, frame, page)
+
+    def test_a_bot_check_on_the_accounts_own_address_sends_the_check_to_the_shared_one(self):
+        asked = []
+        def goto(status):
+            def load(href, **_):
+                asked.append(href)
+                return SimpleNamespace(status=200 if 'link.convertandflow.com' in href else status)
+            return SimpleNamespace(goto=load)
+        self.assertEqual(200, runner.open_preview(goto(403), self.LINK + '?notrack=true').status)
+        self.assertEqual([self.LINK + '?notrack=true', 'https://link.convertandflow.com/preview/p1?notrack=true'], asked)
+        self.assertEqual(404, runner.open_preview(goto(404), self.LINK).status)
+        self.assertEqual(3, len(asked), 'any other refusal stays')
+
     def test_an_opened_address_loads(self):
         response, links, _ = self.open('open')
         self.assertEqual((200, [self.LINK]), (response.status, links))

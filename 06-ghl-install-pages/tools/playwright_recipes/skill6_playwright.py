@@ -1204,8 +1204,34 @@ def placement_column_id(frame, placement):
     return column_id
 
 
+SHARED_PREVIEW = "link.convertandflow.com"  # Convert & Flow serves every page's preview here, whatever branded domain an account has
+
+
+def preview_link(frame, page):
+    """The address that shows the page as it is saved. In a funnel that has a domain the editor shows only the public
+    address, which goes on showing what was published before; the shared address serves the saved page there too."""
+    link = frame.locator('a[href*="/preview/"]')
+    public = lambda: frame.locator('a[href^="https://"]:text("https://")').count()
+    settle(lambda: link.count() or public())
+    if link.count() == 1:
+        return link.get_attribute("href")
+    named = re.search(r"/page-builder/([A-Za-z0-9_-]+)$", urlparse(page.url).path)
+    if link.count() or public() != 1 or not named:
+        raise Stop("The page's preview address is missing or ambiguous")
+    return f"https://{SHARED_PREVIEW}/preview/{named.group(1)}?notrack=true"
+
+
 def open_preview(check, href):
-    """Open a page's Preview link. A host that lets the job reach only named addresses names a file in
+    """Open a page's Preview link. An account's own branded domain can stand behind a bot check that answers 403 to every
+    automatic browser; Convert & Flow serves the same preview on its shared address, and there the same checks follow."""
+    answer = _open_preview(check, href)
+    if answer is not None and answer.status == 403 and urlparse(href).hostname != SHARED_PREVIEW:
+        return _open_preview(check, urlparse(href)._replace(netloc=SHARED_PREVIEW).geturl())
+    return answer
+
+
+def _open_preview(check, href):
+    """Open one address. A host that lets the job reach only named addresses names a file in
     UFA_PREVIEW_ASK: it reads there the link Convert & Flow gave, and answers beside it whether it opened that address."""
     def load():
         return check.goto(href, wait_until="domcontentloaded", timeout=45000)
@@ -1299,7 +1325,7 @@ def install_html(page, step):
         if code.count() != 1 or code.evaluate("el => el.closest('.c-column')?.id || null") != target_column:
             raise Stop('Inserted code is outside the requested native column; page was not saved')
     save_page(frame)
-    href = frame.locator('a[href*="/preview/"]').get_attribute("href")
+    href = preview_link(frame, page)
     check = page.context.new_page()
     try:
         response = open_preview(check, href)
@@ -1353,7 +1379,7 @@ def seo(page, step):
     waited("choose-language", lambda: click(frame.locator('[class*="base-selection-label"]:has(> input)').filter(has=lang)))
     waited("confirm-language", lambda: click(frame.get_by_text("en - English", exact=True).last))
     waited("save-seo", lambda: save_page(frame))
-    href=waited("preview-link", lambda: frame.locator('a[href*="/preview/"]').get_attribute('href'))
+    href=waited("preview-link", lambda: preview_link(frame, page))
     check=page.context.new_page()
     try:
         response=waited("preview-load", lambda: open_preview(check, href))

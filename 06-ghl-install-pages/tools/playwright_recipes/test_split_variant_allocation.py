@@ -238,6 +238,37 @@ class LateDrawingTests(unittest.TestCase):
         _,screen,_=self.seen(lambda screen:native._create(screen,inputs()))
         self.assertTrue(screen.at['made'])
 
+    def test_a_copy_unseen_until_the_screen_is_loaded_again_is_found_without_a_second_create(self):
+        clock=Clock();screen=Screen(clock);made=[]
+        def clicked(name,was=screen.clicked):
+            was(name)
+            if name=='VARIATION Duplicate Control Page':made.append(name);screen.at['VARIATION Edit']=None
+        screen.clicked=clicked
+        screen.reload=lambda **_:screen.at.update({'VARIATION Edit':clock.t+1})
+        with clocked(clock),patch.object(native,'assert_tenant'):native._create(screen,inputs())
+        self.assertEqual(1,len(made))
+
+    def test_a_page_not_published_as_it_is_saved_is_neither_copied_nor_given_visitors(self):
+        for shown,published in (('Last saved Dec 24\nhttps://example.com/a\n• Live\nPublish',True),
+                                ('Last saved Dec 24\nhttps://example.com/a\nPublish\nGo Live Now',False)):
+            frame=Mock();frame.locator.return_value.inner_text.return_value=shown
+            for words in (native.A_NOT_PUBLIC,native.B_NOT_PUBLIC):
+                run=lambda screen:native._page_id(screen,inputs(),native._overview(screen,inputs())[1],words)
+                with self.subTest(shown=shown,words=words),patch.object(native,'page_builder_ready',return_value=frame):
+                    if published:self.assertEqual('CONTROL',self.seen(run)[0])
+                    else:
+                        with self.assertRaisesRegex(Stop,'press the blue Publish button'):self.seen(run)
+        none={'variant_present':False,'control_page_id':'CONTROL','variant_page_id':None,'control_traffic':100,'active':False}
+        start=inputs();start.update(expected_variant_id='VARIANT',allow_creation=False,active=True,control_traffic=50,traffic_change_authorized=True)
+        for data,before,words in ((inputs(),none,native.A_NOT_PUBLIC),(start,inventory(100,False),native.B_NOT_PUBLIC)):
+            with self.subTest(words=words),patch.object(native,'read_inventory',return_value=before), \
+                 patch.object(native,'_overview',return_value=('panel','A','B')), \
+                 patch.object(native,'_create') as create,patch.object(native,'_allocate') as allocate, \
+                 patch.object(native,'_page_id',side_effect=Stop('not public')) as asked,self.assertRaisesRegex(Stop,'not public'):
+                native.configure(Mock(),job(data)['steps'][0])
+            self.assertEqual(('A' if words==native.A_NOT_PUBLIC else 'B',words),asked.call_args.args[2:])
+            create.assert_not_called();allocate.assert_not_called()
+
     def test_a_missing_domain_and_a_part_that_never_comes_still_stop(self):
         never='https://example.com/approved'
         for at,words in (({never:None,native.MISSING_DOMAIN:2},'domain prerequisite is missing'),

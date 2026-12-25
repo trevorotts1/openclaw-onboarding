@@ -114,7 +114,9 @@ drives the browser, pastes the code, and handles all the clicks and navigation.
 
 > **SPLIT STATUS (F42 — read with the status above).** The native same-step split
 > test is Convert & Flow's own, driven through Skill 6's `funnels.split_variant`
-> recipe (`PROFILE`, tested offline, never run live, never proven live). The older
+> recipe (`PROFILE`). Its copy step and its 50/50 start ran once on a real account on
+> December 24, 2026; the two Publish presses and the ending were made by hand, so the
+> whole path is not proven live. The older
 > gate `tools/ghl_split_variant.py` and the recipe now report ONE state from ONE
 > capture and review receipt. `funnels.split_finish` (stop and keep one version)
 > and `funnels.split_stats` (read each version's visits and sign-ups, read only)
