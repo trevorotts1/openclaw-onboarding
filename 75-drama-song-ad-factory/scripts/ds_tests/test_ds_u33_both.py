@@ -466,6 +466,25 @@ def test_both_1_mouths_and_a_change_stay_in_their_shape_and_a_change_is_one_prom
     assert [row["label"] for row in end.decisions["delivery-2"]["show"]] == ["The video, tall", "The video, wide"]
 
 
+@needs_ffmpeg
+def test_both_1_after_a_change_the_better_take_is_picked_again_in_each_shape(tmp_path, monkeypatch):
+    run = u39.Run(tmp_path, monkeypatch, quality="ultra", takes_per_clip=2, shape="both")
+    try:
+        run.kie.on(u33.PRIME, data=u33.video(41, 41, "red"), ext=".mp4")
+        run.kie.rules.insert(0, run.kie.rules.pop())
+        assert run.engine().finished() and u39.paid(run) == ["video"] * 8
+        run.clock.now += 5
+        run.change()                                                   # of the second piece
+        end = run.engine()
+        assert end.finished() and u39.paid(run)[8:] == ["video"] * 4
+        assert [line["piece"] for line in run.lines() if line["event"] == "takes"] == [1, 1, 2, 2, 2, 2]
+        assert end.items["join"]["waits_for"] == ["clip-01", "clip-01-wide", "clip-02", "clip-02-wide"]
+        for name in ("clip-02", "clip-02-wide"):                       # one of its own two takes
+            assert end.items[name]["kept"] in (name, name + "-take-2")
+    finally:
+        run.kie.close()
+
+
 def test_both_1_two_takes_in_two_shapes_are_two_choices_for_the_mouths(tmp_path, monkeypatch):
     """lipsync.py picks the better take of each shape: with the four in one heap it would pick two of one take."""
     monkeypatch.setenv("OPENCLAW_HOME", str(tmp_path))
