@@ -308,7 +308,8 @@ def test_playwright_proof_recorded_from_injected_launcher_failure():
                        pw_launcher=_proof_failed)
     assert res["environmentCapabilities"]["playwrightProof"] == {
         "attempted": True, "launched": False, "screenshotTaken": False,
-        "errorClass": "browser-binary-missing", "evidenceAt": NOW,
+        "errorClass": "browser-binary-missing", "closed": False,
+        "tempRemoved": False, "evidenceAt": NOW,
     }
 
 
