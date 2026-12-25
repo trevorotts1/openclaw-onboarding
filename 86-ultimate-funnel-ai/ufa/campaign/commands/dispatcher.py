@@ -18,7 +18,7 @@ from ufa.core.contracts import records, tables, validate
 from ufa.core.contracts.interfaces import Conflict, LostLease, NotAvailable, Refusal
 from ufa.studio import registry as studio_registry
 
-from . import events, recall
+from . import events, ideas, recall
 from .own_actions import OwnActions
 
 FINAL = ("done", "refused", "failed", "cancelled")
@@ -153,6 +153,7 @@ class Dispatcher(OwnActions):
         outer = self.store.origin
         self.store.origin = command.get("origin") or outer
         try:
+            ideas.check(command, self.modules.get("approvals"), self.store)
             return records.check("result", self._handlers[command["action"]](command))
         except Refusal as why:
             return self.refuse(command, why.code, why, "Put right what is named here, then ask again.")

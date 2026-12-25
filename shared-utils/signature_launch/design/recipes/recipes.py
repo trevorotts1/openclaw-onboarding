@@ -47,7 +47,9 @@ def choose(brand, intake, direction, last_layout=None):
     layout id recorded for this client's last page (None when there is none).
 
     A layout stays in when it suits the client's style and the art direction and
-    uses no treatment the brand forbids. Then the client's last layout goes out,
+    uses no treatment the brand forbids. When the intake says how many pictures
+    more a layout shows than the client sent (`pictures_short`, by layout id),
+    only those that lack the fewest stay. Then the client's last layout goes out,
     unless it is the only one left. The rest are ranked by how many sections use
     a treatment the brand prefers, then one the art direction favors; file order
     breaks a full tie.
@@ -87,6 +89,12 @@ def choose(brand, intake, direction, last_layout=None):
                % (kind, form, style, direction["name"])]
     if forbidden:
         because.append("it uses no treatment the brand forbids (%s)" % ", ".join(forbidden))
+    short = intake.get("pictures_short") or {}
+    fewest = min(short.get(layout["id"], 0) for layout in left)
+    roomy = [layout for layout in left if short.get(layout["id"], 0) == fewest]
+    if len(roomy) < len(left):
+        because.append("it lacks the fewest pictures (%d)" % fewest)
+    left = roomy
     others = [layout for layout in left if layout["id"] != last_layout]
     last_note = None
     if len(others) < len(left):

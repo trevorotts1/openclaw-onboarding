@@ -46,6 +46,8 @@ Outage policy (20.5: which outages permit work, which stop spend):
     continue; flush reports degraded=True (visibility degradation surfaced).
   timeout/5xx (maybe dispatched)     -> stays sent (UNKNOWN); next flush GET-
     reconciles before any resend; no new paid intent is enqueued during outage.
+  3xx redirect                       -> never followed; stays sent (UNKNOWN), and
+    the operator is told to check the address.
   401/403                            -> AuthError, flush stops; operator fixes creds.
   4xx validation / 409 stale / 404   -> rejected terminal with code; operator reconciles.
 Result column holds tiny ack summaries ({http, created|stage|code}) — never raw
@@ -216,6 +218,20 @@ class SelfApprovalError(BoardSyncError):
 
 class AuthError(BoardSyncError):
     pass
+
+
+REDIRECT_SENTENCE = (
+    "The Command Center address tried to send this call on to another address, so I stopped before "
+    "your private token or signature could go there; check that CC_BASE_URL is Command Center's own "
+    "address, then try again."
+)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A followed redirect would carry the token and signature to another address."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
 
 
 class WorkspaceBindingError(BoardSyncError):
@@ -1053,10 +1069,15 @@ class Outbox:
         for name, value in _cc_host_header(self.base_url).items():
             req.add_header(name, value)
         try:
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with urllib.request.build_opener(_NoRedirect).open(req, timeout=15) as r:
                 text = r.read().decode() or "{}"
                 return r.status, json.loads(text)
         except urllib.error.HTTPError as e:
+            if 300 <= e.code < 400:
+                e.close()
+                _loud("warn", "COMMAND_CENTER_REDIRECT_REFUSED", REDIRECT_SENTENCE)
+                # The first address may have acted before it answered: reconcile first.
+                raise TransportOutage(REDIRECT_SENTENCE, dispatched=True)
             try:
                 err_body = json.loads(e.read().decode() or "{}")
             except ValueError:

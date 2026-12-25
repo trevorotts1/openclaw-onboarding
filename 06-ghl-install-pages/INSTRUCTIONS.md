@@ -291,16 +291,36 @@ The full iframe snippet code and setup instructions are in the ghl-install-pages
 > GitHub repo is the archived SOURCE, not what the iframe loads.
 
 
+## Before a page goes in: is the funnel public already?
+
+Convert and Flow shows a page to everyone at its public address **as soon as its funnel has a domain, although
+nobody pressed Publish** (seen live December 24, 2026). "Saved as a draft" is not private there, and an address
+nobody would guess is not privacy either.
+
+- Put a new page into a **new funnel**. A new funnel has no domain, also in an account with connected domains.
+- Do not choose the funnel's domain while building. That is a step of publishing, after the user's yes.
+- If the funnel has a domain already, STOP before any write. Tell the user in plain words that the page would be
+  open to everyone at once at that address, and go on only after a yes to exactly that, or in a new funnel.
+- `host.py` and `recipe_cli.py --execute` check this themselves for the recipes that put a page or its code in, a
+  purchase flow and its example client included, and stop with `OWNER_YES_REQUIRED`.
+  Only after that yes run it again with `--owner-said-yes-public`. Any other route (`host.run_recipe` in Python, REST, a browser by hand) asks
+  first: `ghl_funnels_read.funnel_domain(location_id, funnel_id=...)["domain"]` must be false.
+- The preview link works for whoever has it. Convert and Flow itself tells search engines to keep out there; the
+  page carries no such line of its own, so do not promise one.
+
+
 ## Publishing (ONLY When User Approves)
 
-NEVER publish without explicit user approval. The publishing workflow is:
+NEVER publish without explicit user approval. The user's yes covers choosing the funnel's domain too (Sites,
+Funnels, the funnel, Settings, Domain, Save), and that opens **every** page of the funnel, so name them all when
+you ask. The publishing workflow is:
 
 1. Build all pages
 2. Save all pages
 3. Preview all pages and verify they render correctly
 4. Send the user a deployment report (see below) with preview screenshots
 5. WAIT for the user to say "go ahead" or "publish" or give explicit approval
-6. ONLY THEN click "Publish" on each page
+6. ONLY THEN choose the funnel's domain, if it has none, and click "Publish" on each page
 7. Verify the live URLs are working after publishing
 
 

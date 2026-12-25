@@ -41,6 +41,7 @@ def _upload(a):
         req.add_header("Authorization", "Bearer " + pit)
         req.add_header("Version", ghl_media.GHL_MEDIA_VERSION)
         req.add_header("Content-Type", content_type)
+        req.add_header("User-Agent", "Mozilla/5.0")  # Python's own name is refused there (error code 1010)
         try:
             with urllib.request.urlopen(req, timeout=a.get("timeout", 300)) as resp:
                 code, raw = resp.getcode(), resp.read().decode("utf-8", "replace")
@@ -168,6 +169,9 @@ def _value(op, args):
         rows = ghl_funnels_read.list_pages(args["funnel_id"], args["location_id"])
         page = next((row for row in rows if row.get("id") == args["page_id"]), {})
         return {"step_id": page.get("stepId"), "page_name": page.get("name")}
+    if op == "funnel":
+        import ghl_funnels_read
+        return ghl_funnels_read.funnel_domain(args["location_id"], funnel_id=args["funnel_id"], name=args["funnel_name"])
     if op == "record_ids":
         import ghl_id_handoff
         handoff = ghl_id_handoff.new_handoff(run_id=args.get("run_id"), location_ref=args.get("location_ref"))
@@ -349,6 +353,19 @@ class Skill6Bridge:
         folder = str(self.host.run_folder(client_id, run_id))
         return self._call(client_id, run_id, "page_step", {"funnel_id": funnel_id, "page_id": page_id, "location_id": location_id},
                           timeout=120, optional_settings=PIT_SETTINGS, folder=folder)
+
+    def funnel(self, client_id, run_id, location_id, *, funnel_id, funnel_name=None):
+        """Whether a funnel has a domain of its own, and the ids of its pages; by name when it has no id yet, and then none need exist."""
+        folder = str(self.host.run_folder(client_id, run_id))
+        try:
+            return self._call(client_id, run_id, "funnel", {"funnel_id": funnel_id, "funnel_name": funnel_name, "location_id": location_id},
+                              timeout=120, optional_settings=PIT_SETTINGS, folder=folder)
+        except Skill6CallError as exc:
+            if exc.state == "unknown":
+                raise
+            raise Skill6CallError("failed", clip("Convert & Flow did not say whether this funnel has a domain, so nobody knows whether its pages "
+                                                 "are public. Nothing was written. " + exc.message), failure_code="unavailable", retry="same_request",
+                                  recovery="Check the funnel's id and name and the client's Convert & Flow access key, then send the same request again.") from None
 
     def record_ids(self, client_id, run_id, run_dir, *, funnel_id, page_id, page_name, run_name, location_ref):
         folder = str(self.host.run_folder(client_id, run_id))

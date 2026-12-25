@@ -5,17 +5,21 @@ Standard library only; no network (the page reader is a fake), no browser, no mo
 from __future__ import annotations
 
 import copy
+import io
 import json
 import sys
 import tempfile
 import unittest
+import urllib.error
 from datetime import datetime, timedelta, timezone
+from email.message import Message
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ufa.core.contracts import contract_tests, records, stand_ins, tables  # noqa: E402
 from ufa.core.contracts.interfaces import NoClient, NotAuthorized, Refusal  # noqa: E402
+from ufa.experiments.finish import finish  # noqa: E402
 from ufa.releases.restore import recovery  # noqa: E402
 
 SCOPE = {"client_id": "client-a", "workspace_id": "workspace-a", "location_id": "location-a", "run_id": "run-a"}
@@ -33,6 +37,9 @@ def ok_read(body="<html>ok</html>", status=200, seconds=0.2):
 
 def failed_read(status=500, seconds=0.4):
     return {"ok": False, "status": status, "seconds": seconds, "body": "", "error": f"HTTP {status}"}
+
+
+BOT_CHECK = {"ok": False, "status": 403, "seconds": 0.1, "body": "", "error": "HTTP 403", "bot_check": True}
 
 
 class FakeHttp:
@@ -228,10 +235,10 @@ class World:
 
     def plant_approval(self, object_ref=None, *, approval_id="approval-1", status="approved", action="page.restore",
                        client_id="client-a", location_id="location-a", run_id="run-a",
-                       expires_at="2027-01-01T00:00:00Z"):
+                       expires_at="2027-01-01T00:00:00Z", plan="Put the last good page back live."):
         request = {"kind": "publish", "action": action,
                    "object": object_ref or {"kind": "page", "id": "run-a:solo:A", "revision": 1},
-                   "plan": "Put the last good page back live.", "audience": "Solo owners who clicked the ad",
+                   "plan": plan, "audience": "Solo owners who clicked the ad",
                    "amount": None, "expires_at": expires_at,
                    "undo": "The page can be published again from its stored revision."}
         approval = records.check_shape("approval", {
@@ -335,7 +342,7 @@ class TestBeforeStateOwnershipAndScope(RestoreCase):
             self.assertEqual({"page_key": "solo", "version": "A", "revision": 1, "page_id": "page-1"}, command["inputs"])
             self.assertEqual({"kind": "page", "id": "run-a:solo:A"}, command["target"])
             self.assertEqual(1, command["expected_revision"])
-        self.assertEqual([], put_back["approval_refs"])
+        self.assertEqual(["approval-1"], put_back["approval_refs"], "in a funnel with a domain the code is public once it is back")
         self.assertEqual(["approval-1"], publish["approval_refs"])
 
     def test_a_change_of_words_is_put_back_by_the_release_it_left(self):
@@ -641,6 +648,48 @@ class TestRestorationIsNotDeclaredByACommandAlone(RestoreCase):
         release = world.store.get("client-a", "release", "release-1")
         self.assertEqual(("restored", 3), (release["state"], release["revision"]))
 
+    def test_a_bot_check_waits_for_the_owners_own_word_and_locks_nothing(self):
+        says = "I opened https://www.example.com/solo in a private browser window and saw version A of solo there, the same as its preview."
+        world = World(self, http=BOT_CHECK)
+        first = world.restore()
+        self.assertEqual(("refused", "unavailable", "after_owner"), (first["state"], first["failure_code"], first["retry"]), first)
+        self.assertEqual({"plan": says}, first["details"])
+        self.assertIn("action page.restore", first["recovery_action"])
+        self.assertFalse(world.recovery.switches_locked("client-a", "run-a", "solo"))
+        self.assertEqual([], world.owner_texts())
+        self.assertEqual("applied", world.store.get("client-a", "release", "release-1")["state"])
+        world.plant_approval(approval_id="approval-2", plan=says)
+        done = world.restore(command_id="command-2", request_key="request-2", approval_refs=["approval-2"])
+        self.assertEqual("done", done["state"], done)
+        self.assertIsNone(done["details"]["read_back_at"])
+        self.assertTrue(done["details"]["seen_by_owner_at"])
+        self.assertIn("The owner saw it", done["message"])
+        self.assertNotIn("reads back", done["message"])
+        kept = world.evidence(done)
+        self.assertEqual((None, done["details"]["seen_by_owner_at"], False), (kept["read_back_at"], kept["seen_by_owner_at"], kept["checks"]["content"]))
+        self.assertEqual("restored", world.store.get("client-a", "release", "release-1")["state"])
+
+    def test_the_owners_word_never_stands_in_for_a_missing_or_another_page(self):
+        says = "I opened https://www.example.com/solo in a private browser window and saw version A of solo there, the same as its preview."
+        for label, answer in (("404", {**failed_read(), "status": 404}), ("403 without a bot check", {**failed_read(), "status": 403}),
+                              ("another page", ok_read(body="<p>another page</p>")), ("no answer", {**failed_read(), "status": None})):
+            with self.subTest(label):
+                world = World(self, http=answer)
+                world.plant_approval(plan=says)
+                self.assertEqual("failed", world.restore()["state"])
+                self.assertTrue(world.recovery.switches_locked("client-a", "run-a", "solo"))
+
+    def test_only_cloudflares_own_mark_is_a_bot_check(self):
+        for module in (recovery, finish):
+            for headers, expected in (({"cf-mitigated": "challenge"}, True), ({}, False), ({"Server": "cloudflare"}, False)):
+                sent = Message()
+                for name, value in headers.items():
+                    sent[name] = value
+                refused = urllib.error.HTTPError("https://www.example.com/solo", 403, "Forbidden", sent, io.BytesIO(b""))
+                with self.subTest(module=module.__name__, headers=headers), mock.patch("urllib.request.urlopen", side_effect=refused):
+                    read = module._http_get("https://www.example.com/solo")
+                    self.assertEqual((False, 403, expected), (read["ok"], read["status"], read["bot_check"]))
+
     def test_readback_uses_the_fetch_it_was_given(self):
         world = World(self)
         world.recovery = recovery.Recovery(
@@ -722,6 +771,17 @@ class TestPageAlerts(AlertCase):
         self.assertEqual(2, len(world.owner_texts()))
         self.assertEqual([], world.checks())
         self.assert_alert_events(world, ["open", "recovered"])
+
+    def test_a_bot_check_is_neither_a_failed_load_nor_a_recovery(self):
+        world = World(self, http=BOT_CHECK)
+        for _ in range(4):
+            self.assertEqual([], world.checks())
+        self.assertFalse(world.recovery.winner_decisions_frozen("client-a", "run-a", "solo"))
+        world = World(self, http=[failed_read()] * 3 + [BOT_CHECK])
+        for _ in range(3):
+            world.checks()
+        self.assertEqual([], world.checks())
+        self.assertEqual("open", world.alert("page_error_spike:solo")["state"], "a page nobody can read has not recovered")
 
     def test_a_page_that_fails_to_load_counts_as_a_failure(self):
         unreachable = {"ok": False, "status": None, "seconds": None, "body": "", "error": "TimeoutError"}

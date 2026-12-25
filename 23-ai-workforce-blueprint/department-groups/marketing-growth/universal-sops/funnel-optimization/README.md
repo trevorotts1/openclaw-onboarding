@@ -40,7 +40,7 @@ part of this cluster's test cycle: UFA-05 registers a test only on a pair that p
 1. UFA-01 confirms the offer, the audiences and which page answers which ad.
 2. UFA-07 page 1 chooses the look. UFA-04 settles the fields, tags and forms. UFA-02 writes the ads.
 3. UFA-03 builds each page. UFA-07 page 2 looks at it. UFA-03 repairs what failed.
-4. UFA-03 puts the passed page in as a draft and publishes it on the owner's yes. UFA-04 drafts the follow-up and turns it on.
+4. UFA-03 puts the passed page into a funnel without a domain and publishes it on the owner's yes. UFA-04 drafts the follow-up and turns it on.
 5. UFA-05 proves the counting. UFA-02 launches the ads on the owner's yes.
 6. UFA-06 watches the live pages from the first publish onward.
 7. UFA-05 reports each week. UFA-07 page 3 picks one idea for Version B, and the cycle repeats from step 3.

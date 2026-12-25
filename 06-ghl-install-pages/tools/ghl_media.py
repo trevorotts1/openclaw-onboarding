@@ -862,6 +862,7 @@ def upload_media(
     req = urllib.request.Request(url, data=body, method="POST")
     req.add_header("Authorization", f"Bearer {pit}")
     req.add_header("Version", GHL_MEDIA_VERSION)
+    req.add_header("User-Agent", "Mozilla/5.0")  # Python's own name is refused there (Cloudflare 1010)
     req.add_header("Content-Type", content_type)
 
     _opener = opener or (lambda r, t: urllib.request.urlopen(r, timeout=t))
@@ -1084,6 +1085,7 @@ def create_media_folder(
     req = urllib.request.Request(url, data=body, method="POST")
     req.add_header("Authorization", f"Bearer {pit}")
     req.add_header("Version", GHL_MEDIA_VERSION)
+    req.add_header("User-Agent", "Mozilla/5.0")  # Python's own name is refused there (Cloudflare 1010)
     req.add_header("Content-Type", "application/json")
     req.add_header("Accept", "application/json")
 

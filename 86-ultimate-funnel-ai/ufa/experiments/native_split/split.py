@@ -51,7 +51,7 @@ RETRIES = ("never", "same_request", "after_fresh_diff", "after_reconcile", "afte
 ID = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 MAX_BLOCK_BYTES = 256 * 1024
-SETUP_STEP = "Connect a domain in Convert & Flow: Settings > Domains > Add domain, then run split.start again."
+SETUP_STEP = "Connect a domain in Convert & Flow: Settings > Domains > Add domain. Choose it in the funnel's own Settings, then run split.start again."
 
 
 def _find_step(place):
@@ -67,7 +67,10 @@ def read_by_hand(place, page_ids):
 
 def finish_by_hand(place, page_ids, keep):
     return [_find_step(place),
-            f"Open that page's step, end its split test, and keep version {keep} (page id {page_ids[keep]}).",
+            f"Open that page's step. To end its split test and keep version {keep} (page id {page_ids[keep]}), hold the pointer on the picture "
+            f"on the {'CONTROL' if keep == 'A' else 'VARIATION'} card and press 'Declare this as Winner'.",
+            f"Convert & Flow asks once more and calls it deleting. If you press OK, version {'B' if keep == 'A' else 'A'}'s page leaves this step at once. Press Cancel to keep both.",
+            "After OK that page stands under 'Archived pages' on the step with a Restore button; nobody has tried that button, so do not count on it. Your agent holds a stored copy of both versions.",
             f"Reload the step, press Edit on the page that is left, and check that its address holds the page id {page_ids[keep]}.",
             "Send the result to the agent with today's date; the agent itself has changed nothing."]
 
@@ -426,7 +429,7 @@ class Split:
             "page_name": facts["page_name"], "path": urlsplit(facts["step_url"]).path or "/",
             "seo": {name: seo[name] for name in SEO_FIELDS}, "chooser_file": None,
         }, target={"kind": "page", "id": f"{command['run_id']}:{page_key}:B"},
-            expected_revision=exp["challenger"]["revision"], approval_refs=[])
+            expected_revision=exp["challenger"]["revision"], approval_refs=approval_refs)
         installed = self._call(install_child)
         failed = self._failed_child(command, installed, proven_live, "Installing revision B on version B's page")
         if failed:
@@ -436,12 +439,12 @@ class Split:
         if problem:
             return self._answer(command, "failed", problem, proven_live=proven_live, failure_code="check_failed",
                                 retry="after_fresh_diff",
-                                recovery_action="Fix the block plan through F25; version B stays unpublished and the split is not started.")
+                                recovery_action="Fix the block plan through F25; the split is not started and sends version B no visitors.")
         # 3. the owner's yes again, then start the even split
         second_grant, second_reason = self._grant(command, exp)
         if second_grant is None:
             return self._not_authorized(command, proven_live, second_reason,
-                                        "Version B was installed as a draft, unchanged; the owner's yes is needed again before traffic starts.")
+                                        "Version B is installed and the split sends it no visitors; the owner's yes is needed again before traffic starts.")
         activate_child = self._split_step(command, exp, "start-split", "funnels.split_variant", {
             **facts, "control_page_id": control_page_id,
             "expected_variant_id": variant_page_id, "allow_creation": False,
@@ -506,7 +509,7 @@ class Split:
             if type(got_place) is not int or got_place != place:
                 return "Version B's blocks are not installed in plan order."
             if type(size) is not int or not 1 <= size <= MAX_BLOCK_BYTES:
-                return "A version B block is empty or over 256 KB; version B stays unpublished and the split is not started."
+                return "A version B block is empty or over 256 KB; the split is not started and sends version B no visitors."
             if not isinstance(digest, str) or not SHA256.fullmatch(digest) or not isinstance(receipt, str) or not receipt:
                 return "A version B block receipt or digest is missing."
             names.append(name)

@@ -20,11 +20,16 @@ after a failed round the named lines are mapped to one allowed repair each:
 
 A repair never writes under copy/: the copy hashes are taken before and after and a
 change refuses the round. After a repair only the failed lines (and the lines behind any
-automatic fail) are scored again. A page that has not passed in three rounds stops:
+automatic fail) are scored again; the average still covers every line, the others with their
+scores from the round before. A page that has not passed in three rounds stops:
 round-3.json reads "blocked" (with the visual_check status kept as "reported_status"),
 the repair report names the exact lines still failing, and the run emits one item_blocked
 event for item id visual-check on every failed round (one item_closed on a pass) so
 Command Center shows the look and moves the linked board card to blocked.
+
+A reviewer that stopped before its first score, a misread sight-test word included, is followed
+once in that round by a second reviewer in a session of its own, on a new packet with a new word.
+There is one try for each packet, and a second stop ends the look.
 
 The reviewer is a different session: an OpenClaw reviewer session, or a claude-nine
 reviewer subagent (its model routed through 9Router). Both get the same packet, take the
@@ -846,7 +851,7 @@ def apply_repairs(run_dir, intents, *, approval_id=None, remake_cmd=None, used_b
 
 
 # ---- the reviewer session ---------------------------------------------------------------------
-def reviewer_session_id(stage, round_no, builder_session, template=""):
+def reviewer_session_id(stage, round_no, builder_session, template="", second=False):
     """The session of one reviewer start: a readable name, or a new random UUID where the command
     asks for {session_uuid} (claude takes nothing else, and refuses a UUID it has used before)."""
     if "{session_uuid}" in template:
@@ -854,7 +859,7 @@ def reviewer_session_id(stage, round_no, builder_session, template=""):
         while session == str(builder_session).strip().lower():
             session = str(uuid.uuid4())
         return session
-    base = f"skill71-look-{stage}-r{round_no}"
+    base = f"skill71-look-{stage}-r{round_no}" + ("-second" if second else "")
     if builder_session and base.strip() == str(builder_session).strip():
         return base + "-reviewer"
     return base
@@ -1025,6 +1030,15 @@ def run_verify(run_dir, flags):
     return result, code
 
 
+def stopped_before_a_score(run_dir, stage, spawn, result):
+    """True when this packet's reviewer ended with no score written; a score that was given stands."""
+    if spawn.get("exit") == 0 and result.get("status") != "no_sight":
+        return False
+    packet_sha = sha256_file(packet_folder(run_dir, stage) / "packet.json")
+    return all((load_json(path) or {}).get("artifact_sha256") != packet_sha
+               for path in (Path(run_dir) / "private" / "reviews" / stage).glob("visual-check-*.review.json"))
+
+
 def write_report(run_dir, stage, report):
     path = Path(run_dir) / "private" / "repairs" / stage / "report.json"
     write_json(path, report)
@@ -1107,23 +1121,32 @@ def main(argv=None):
             write_report(run_dir, stage, report)
             print(f"FAIL: {no_reviewer} (or set SKILL71_REVIEWER_CMD or pass --reviewer-cmd)")
             return 1
-        session = reviewer_session_id(stage, round_no, builder, template)
-        sessions = [session]  # one for every start of this round, in order
-        brief_path, brief_text = build_brief(run_dir, stage, round_no, packet, " ".join(flags))
-        values = {"brief": str(brief_path), "brief_text": brief_text, "stage": stage,
-                  "round": round_no, "session": session, "session_uuid": session, "run_dir": str(run_dir),
-                  "packet": str(packet_folder(run_dir, stage) / "packet.json")}
-        spawn = spawn_reviewer(template, values, run_dir, args.reviewer_timeout)
-        print(f"REVIEWER round {round_no}: exit {spawn.get('exit')} (session {session})")
-        if spawn.get("exit") not in (0,):
-            if spawn.get("stderr"):
-                print(spawn["stderr"].strip()[:500])
-        result, verify_code = run_verify(run_dir, flags)
-        if result.get("status") == "third_look_needed":
-            session = reviewer_session_id(stage, round_no, builder, template)
+        sessions = []  # one for every start of this round, in order
+        for second in (False, True):
+            if second:  # once a round, and never on the packet the first one was given
+                if not stopped_before_a_score(run_dir, stage, spawn, result):
+                    break
+                fresh = make_packet(run_dir, stage, flags, args, prior_lines)
+                if fresh is None:
+                    break
+                packet = fresh
+            session = reviewer_session_id(stage, round_no, builder, template, second)
             sessions.append(session)
+            brief_path, brief_text = build_brief(run_dir, stage, round_no, packet, " ".join(flags))
+            values = {"brief": str(brief_path), "brief_text": brief_text, "stage": stage,
+                      "round": round_no, "session": session, "session_uuid": session, "run_dir": str(run_dir),
+                      "packet": str(packet_folder(run_dir, stage) / "packet.json")}
+            spawn = spawn_reviewer(template, values, run_dir, args.reviewer_timeout)
+            print(f"REVIEWER round {round_no}: exit {spawn.get('exit')} (session {session})")
+            if spawn.get("exit") not in (0,):
+                if spawn.get("stderr"):
+                    print(spawn["stderr"].strip()[:500])
+            result, verify_code = run_verify(run_dir, flags)
+        if result.get("status") == "third_look_needed":
+            session = reviewer_session_id(stage, round_no, builder, template, second=len(sessions) > 1)
             follow_path, follow_text = build_brief(run_dir, stage, round_no, packet, " ".join(flags), follow_up=True,
-                                                   new_session=session != sessions[0])
+                                                   new_session=session != sessions[-1])
+            sessions.append(session)
             values.update({"brief": str(follow_path), "brief_text": follow_text,
                            "session": session, "session_uuid": session})
             spawn_reviewer(template, values, run_dir, args.reviewer_timeout)

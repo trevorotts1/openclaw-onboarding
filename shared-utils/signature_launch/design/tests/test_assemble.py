@@ -560,7 +560,22 @@ class PassesThePageCheck(CleanBuild):
         self.assertIn('data-form-id="%s"' % FORM_ID, page)
         self.assertIn('data-sl-motion="%s"' % fixture.direction["motion"], page)
         self.assertIn('<form class="sl-popup-form"', page)
+        # the dim layer behind the open form: a browser drops a color whose percent sign is doubled
+        self.assertIn("--sl-color-scrim: color-mix(in srgb, var(--sl-color-ground-dark) 55%, transparent);", page)
+        self.assertNotIn("%%", page)
+        # the popup's entries go to the owner's own form, and nothing says they arrived before that form was sent
+        self.assertIn((ASSEMBLE_FILE.parent / "native_form_delivery.js").read_text(encoding="utf-8").strip(), page)
+        self.assertNotIn("Your details were received", page)
         self.assertEqual(ghl_method.classify_page_from_html(full).method, ghl_method.PageMethod.DIRECT)
+
+    def test_a2_the_form_asks_only_for_what_the_owner_chose_and_passes_the_checks(self):
+        fixture = self.make(kind="opt_in", form="long-form", temperature="hot")
+        agreed = "By sending this form you agree that we may contact you by email."
+        fixture.write("launch/popup-config.json", {"fields": ["first_name", "last_name", "email"], "consent": agreed})
+        fixture.write(cp.PLAN_FILE, cp.build_plan(fixture.root))
+        built, page, full, rows = self.check_clean_page(fixture, kind="opt_in")
+        self.assertEqual(re.findall(r'<input id="sl-interest-(\w+)"', page), ["first_name", "last_name", "email"])
+        self.assertIn('<p class="sl-popup-intro">%s</p>' % agreed, page)
 
     def test_a2_a_warm_opt_in_page_gets_its_registration_strip_and_passes_the_checks(self):
         fixture = self.make(kind="opt_in", form="long-form", temperature="warm")

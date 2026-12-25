@@ -241,9 +241,17 @@ def main():
     p.add_argument('--inputs',type=Path,required=True)
     p.add_argument('--execute',action='store_true')
     p.add_argument('--evidence-root',type=Path)
+    p.add_argument('--owner-said-yes-public',action='store_true',
+                   help='Only after the owner said yes to this page being open to everyone at once: its funnel has a domain')
     a=p.parse_args()
     try:
         data = json.loads(a.inputs.read_text())
+        if a.execute and not a.owner_said_yes_public:
+            from playwright_recipes.host import public_at_once
+            public = public_at_once(a.recipe, data)
+            if public:
+                print(json.dumps({'status':'OWNER_YES_REQUIRED','recipe':a.recipe,'reason':public}))
+                return 2
         if a.recipe == 'checkout.purchase_flow':
             from playwright_recipes.native_purchase_flow import prepare_flow, dispatch_flow
             if not {'route_graph', 'stages'} <= set(data) or set(data) - {'route_graph', 'stages', 'page_bindings'}:

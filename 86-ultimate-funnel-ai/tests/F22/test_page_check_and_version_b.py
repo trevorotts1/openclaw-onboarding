@@ -352,6 +352,65 @@ class TestTheWordsOfTwoAudienceGroups(unittest.TestCase):
         self.assertEqual(pages["solo", "A"], pages["creators", "A"])
         self.assertEqual(self.own_words, self.words_now())
 
+    def test_a_page_begun_or_sent_back_later_leaves_every_other_page_its_own_words_for_its_version_b(self):
+        self.built("solo", "A")
+        names = ("copy/copy-manifest.json", "copy/public-copy.md", "copy/internal-manuscript.md", "conversion-plan.json", "font-action-plan/font-map.json")
+        written = {name: (self.run_dir / name).read_bytes() for name in names}
+
+        def the_run_holds(change):
+            for name in names:
+                (self.run_dir / name).write_bytes(change(written[name]))
+
+        def words_of(who):
+            return lambda raw: raw.replace(b"Section 3 ", who + b" 3 ").replace(b"DM Sans", b"Jost").replace(b"DM+Sans", b"Jost")
+
+        the_run_holds(lambda raw: b"\n")  # as page.build empties them when it begins another page
+        self.assertIn("Section 3 ", self.built("solo", "B"))
+        self.assertEqual([b"\n"] * 5, [(self.run_dir / name).read_bytes() for name in names])
+        for who in (b"Creators", b"Makers"):  # the other page as it was written, and again after its look sent it back
+            the_run_holds(words_of(who))
+            self.assertIn(f"{who.decode()} 3 ", self.built("creators", "A"))
+        the_run_holds(words_of(b"Teams"))  # a third page is being written
+
+        for key, revision, own, face in (("solo", 1, "Section 3 ", "DM+Sans"), ("creators", 1, "Creators 3 ", "Jost"), ("creators", 2, "Makers 3 ", "Jost")):
+            with self.subTest(page=key, revision=revision):
+                result = version_b(self.r, page_key=key, from_revision=revision)
+                self.assertEqual("done", result["state"], result["message"])
+                page = (Path(self.r.workspace) / result["details"]["html_file"]).read_text(encoding="utf-8")
+                self.assertEqual([own], [one for one in ("Section 3 ", "Creators 3 ", "Makers 3 ", "Teams 3 ") if one in page])
+                self.assertEqual([face], [one for one in ("DM+Sans", "Jost") if one in page])
+                self.assertEqual([True] * 5, self.holds(key, page))
+
+    def test_the_owners_own_new_words_stand_on_version_b_exactly(self):
+        self.built("solo", "A")
+        host, asked = self.r.host, []
+        host.writes_pages, host.real = True, (*host.real, "desk.py")
+        host.keep_file(rig.CLIENT, rig.RUN, "writing/facts.json", json.dumps({"answers": {}}).encode("utf-8"))
+        intake = self.run_dir / "solo/A/r1-words/intake.json"  # the page's own, which its version B is built from
+        intake.write_text(json.dumps({**json.loads(intake.read_text(encoding="utf-8")), "answers_file": "intake/none.json"}), encoding="utf-8")
+        host.keep_file(rig.CLIENT, rig.RUN, "intake/none.json", b"{}")
+        drafted = json.loads((self.run_dir / "page/solo/version-b-changes.json").read_text(encoding="utf-8"))
+
+        def worker(client_id, run_id, role, instructions):
+            asked.append((role, instructions))
+            path = instructions.rsplit("_file=", 1)[1]
+            scored = {"verdict": "pass", "criteria": {"fit": {"score": 9}}}
+            host.keep_file(client_id, run_id, path, json.dumps(drafted if role == "builder" else scored).encode("utf-8"))
+            return {"state": "started"}
+        host.start_skill71_worker = worker
+        for idea, own, sessions in (("B3", "Print one sunrise of your own in four weeks.", ["reviewer"]), ("B4", "Print my sunrise", ["reviewer"]),
+                                    ("B0", "Print one sunrise of your own this month.", ["builder", "reviewer"])):
+            with self.subTest(idea=idea):
+                asked.clear()
+                result = version_b(self.r, idea=idea, words=own)
+                self.assertEqual("done", result["state"], result["message"])
+                page = (Path(self.r.workspace) / result["details"]["html_file"]).read_text(encoding="utf-8")
+                self.assertIn(own, page.replace("\u00a0", " ").replace("&nbsp;", " ").replace("&#160;", " "))
+                self.assertEqual(sessions, [role for role, _ in asked])
+                self.assertIn(f'said yes to them: "{own}"', asked[-1][1])
+        refused = version_b(self.r, idea="B7", words="Print my sunrise")
+        self.assertEqual(("refused", "invalid_input"), (refused["state"], refused["failure_code"]))
+
     def test_the_runs_own_words_are_back_after_a_failure_at_any_step_of_version_b(self):
         self.built("solo", "A")
         for name, failure in (("build_version_b.py", None), ("validate_page.py", (1, "FAIL: a check")),

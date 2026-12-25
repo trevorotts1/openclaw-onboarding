@@ -27,10 +27,10 @@ No exceptions.
 | step | page |
 | step path | web address |
 | deploy / deployment | build / put it up |
-| draft | only you can see it right now |
+| draft | not live yet: only people who have this link can see it |
 | publish | go live |
 | published / live | live — anyone can see it now |
-| preview URL | a private link just for you to check |
+| preview URL | a link for you to check; whoever has it can open the page |
 | public URL | your real web address |
 | embed | (say nothing — 100% internal, client never hears this word) |
 | iframe | (say nothing — 100% internal) |
@@ -72,7 +72,7 @@ The following words are **permanently forbidden** in any client-facing message:
 - sub-account, step, step path
 - deploy, deployment
 - preview URL, public URL
-- draft (alone — always pair it with the plain phrase "only you can see it")
+- draft (alone — always pair it with the plain phrase "not live yet: only people who have this link can see it")
 - Firebase, token, IndexedDB
 - HTTP, curl, 200, 404, PASS, FAIL
 - px, viewport, 1440, 375, 768
@@ -95,7 +95,7 @@ Here is your page. Tap to see it:
 
 [PASTE THE PREVIEW LINK HERE — one bare URL, no other text around it]
 
-Right now it is a **DRAFT** — only you can see it. Your customers cannot see it yet.
+Right now it is a **DRAFT** — it is not on your web address yet. Only people who have this link can see it.
 
 Reply **GO LIVE** when you are happy with how it looks and want the world to see it.
 
@@ -105,6 +105,8 @@ Here is how it looks on your phone:
 ```
 
 Rules for this template:
+- It is true only while the page's funnel has no domain. A funnel with a domain shows its pages to everyone
+  without any press of Publish, so read "Before a page goes in" in `INSTRUCTIONS.md` first.
 - One sentence. One link. One bold line about draft vs live. One screenshot.
 - No IDs, no account names, no location IDs, no funnel/step IDs in the link or anywhere.
 - The preview link must be the bare URL — no wrapping text like "(preview URL)" or "(draft link)."
@@ -145,7 +147,7 @@ Rules for Template C:
 ```
 Got it. You want a page where people can [RESTATE THEIR GOAL IN THEIR WORDS].
 
-I will build it as a draft first so you can check it before anyone else sees it.
+I will build it as a draft first and send you a link, so you can check it before it goes on your web address.
 Once you say it looks good, I will make it live. Sound right?
 ```
 

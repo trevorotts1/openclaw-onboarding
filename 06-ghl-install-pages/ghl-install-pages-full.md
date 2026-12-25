@@ -1801,6 +1801,7 @@ else:
 
 12. PUBLISHING (Only When User Approves)
 ⚠️ NEVER publish without explicit user approval.
+⚠️ A page in a funnel that has a domain is public WITHOUT any press of Publish. Build in a new funnel and choose its domain only after the yes.
 
 WORKFLOW:
 1. Build all pages

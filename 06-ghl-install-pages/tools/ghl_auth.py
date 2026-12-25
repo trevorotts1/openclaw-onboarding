@@ -359,6 +359,10 @@ class AuthBridgeError(RuntimeError):
     and redacted — never a token/cookie/PII value."""
 
 
+class LocationNotReported(AuthBridgeError):
+    """Seeded, but the page's address no longer named a location, so nothing could be compared with the asked one."""
+
+
 def redact_secrets(text, secrets) -> str:
     """B19: mask every secret VALUE appearing in text before it can reach a
     prompt, log, trace, or git. Names and paths survive; values never do."""
@@ -469,7 +473,7 @@ def validate_location_identity(actual, expected_location_id=None,
         elif expected_company_id and got_company == str(expected_company_id):
             pass  # company-confirmed when the location id is not reported
         else:
-            raise AuthBridgeError(
+            raise LocationNotReported(
                 "REFUSE (P4): location identity could NOT be confirmed after "
                 "seeding (the session reports no location, and no matching "
                 "company expectation). Not just token presence — STOP before "
@@ -887,7 +891,7 @@ def mint_and_bridge(context, session, out, *,
     except _bm.SessionExpiredError as exc:
         raise AuthBridgeError(redact_secrets(str(exc), secrets)) from exc
     except AuthBridgeError as exc:
-        raise AuthBridgeError(redact_secrets(str(exc), secrets)) from exc
+        raise type(exc)(redact_secrets(str(exc), secrets)) from exc
 
     receipt = receipt.copy()  # keeps the seeded page handle off the dict keys
     receipt["reseed_count"] = reseed_state["count"]

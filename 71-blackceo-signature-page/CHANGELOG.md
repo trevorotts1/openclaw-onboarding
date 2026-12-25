@@ -1,6 +1,21 @@
-## [1.3.50] - 2026-12-24 - the pin of Skill 74's KIE adapter follows the file
+## [1.3.51] - 2026-12-24 - the pin of Skill 74's KIE adapter follows the file
 
 - `references/external-authorities.json`: Skill 71 pin re-stamped to bffdd75a (2026-12-24), veo alias verified harmless to Skill 71.
+
+## [1.3.50] - 2026-12-24 - the average of a look covers every line, one misread word ends no look, and the client hears first when a model cannot make a page
+
+- `scripts/render_page.py`: a page's pictures are taken with reduced motion, as the motion kit asks of picture tools. On a busy computer the scroll outran a part that appears on sight, and its logo or photo was missing from the picture.
+- `scripts/visual_check.py`: the reviewer is given each open form as its first screen, readable, instead of one picture as tall as the whole page. The packet keeps the fingerprint of the whole picture too (`cut_from`), and `scripts/blind_compare.py` compares that one.
+- `scripts/visual_repair.py`: a reviewer that stopped before its first score, a misread sight-test word included, is followed by a second reviewer in a session of its own, on a new packet with a new word: once in each round, in every round. A second stop ends the look as before. A score that was given stands.
+- `scripts/visual_check.py`: the word is never drawn with the same letter twice in a row (a reviewer that sees read `ZPXXAM` wrong), and it has seven letters. A model that only guesses passes one word in 38,817,792 (it was one in 4,826,809), so two tries in a round are together harder than one was. One try for each packet, unchanged.
+- `scripts/write_review.py`: a look that scored every line it was asked for, and one more, is refused before it is written, with the words `visual_check.py verify` uses, so the reviewer that gave the scores writes the look again. One line too many had ended a whole install. A look with a missing line is written as before and `verify` refuses it, and no score is kept or made up.
+- Trevor's decision of 2026-12-24. `scripts/visual_check.py`: in rounds 2 and 3 only the repaired lines are scored again, and the average was taken over those lines alone, so a page repaired to a good 8 was refused for "the average is 8, needs 8.5". The average now covers every line of the page, with the newest score of each line from each look. `result.json` and `round-N.json` hold those scores under `scores`.
+- Nothing else in the rule moves: every line still needs 8, the average still needs 8.5, an automatic fail still fails, and a line scored again never keeps its old score. A packet that asks for some lines only, with no earlier round that holds the others, is refused.
+- The packet's steps tell the reviewer to leave the average to `verify`.
+- New `scripts/page_model.py`: names the model OpenClaw or claude-nine starts a worker with, and says what was measured of it. `deepseek-flash` is proven. `deepseek-chat` never passed the page checks in 12 tries, and `deepseek-v4-pro` cannot see pictures. Any other model is used and called not proven.
+- `scripts/swarm_runner.py`: a design system 2 run starts no worker with a model that is known to fail, and says what to connect instead. A worker command of the caller's own is not asked.
+- `SKILL.md`: this is said before the first question. No page check changes.
+- The third look is decided as before, on the lines scored in that round: it is asked for when the two looks' averages of those lines are more than 1.5 apart, and those averages choose the middle look. Only the 8.5 is over every line.
 
 ## [1.3.49] - 2026-12-24 - a reader for the run's page brief
 

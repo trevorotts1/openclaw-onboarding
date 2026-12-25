@@ -122,17 +122,23 @@ letters = json.loads(visual_check.LETTERS.read_text(encoding="utf-8"))
 with Image.open(folder / "sight-test.png") as im:
     grey = im.convert("L")
 word = ""
-for i in range(6):
+for i in range((grey.width // 18 - 3) // 6):
     rows = ["".join("1" if grey.getpixel(((2 + 6 * i + x) * 18 + 9, (2 + y) * 18 + 9)) < 128 else "0"
                     for x in range(5)) for y in range(7)]
     word += next(letter for letter, shape in letters.items() if shape == rows)
-flags = ["--look-only"] if stage == "look-only" else ["--live"] if stage == "ghl-install-test" else []
-with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-    code = visual_check.main(["sight-test", str(run_dir), *flags, "--word", word])
-if code != 0:
-    sys.exit(1)
 plan = json.loads(Path(os.environ["SKILL71_TEST_PLAN"]).read_text(encoding="utf-8"))
 entry = plan[min(round_no - 1, len(plan) - 1)] if plan else {}
+with Path(os.environ["SKILL71_TEST_PLAN"]).with_name("words.txt").open("a+") as drawn:  # round:word of every start
+    drawn.write(f"{round_no}:{word}\n")
+    drawn.seek(0)
+    nth = sum(line.startswith(f"{round_no}:") for line in drawn)  # which start of this round this is
+flags = ["--look-only"] if stage == "look-only" else ["--live"] if stage == "ghl-install-test" else []
+with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    code = visual_check.main(["sight-test", str(run_dir), *flags, "--word", "QQQQQQQ" if nth <= entry.get("misread", 0) else word])
+if code != 0:
+    sys.exit(1)
+if nth <= entry.get("stops", 0):  # it can see, and ends before a score
+    sys.exit(1)
 low = entry.get("low") or {}
 reason = entry.get("reason") or "In section 1 the page is clean, readable and clearly made for this test."
 if len(reason) < 45:
@@ -157,7 +163,7 @@ for number in map(int, (flag("--looks") or "1 2").split()):
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         sys.argv = argv
         code = write_review.main()
-    if code != 0:
+    if code != 0 or number == entry.get("ends_after"):
         sys.exit(1)
 sys.exit(0)
 '''
@@ -569,6 +575,17 @@ class RepairLoopTest(FixtureCase):
         report = fx.report()
         self.assertEqual((report["status"], report["failing_lines"]), ("passed", []))
 
+    def test_a_page_repaired_to_eight_passes_and_one_under_eight_does_not(self):
+        for repaired, status in ((8, "passed"), (7, "blocked")):
+            with self.subTest(repaired=repaired):
+                fx = self.make()
+                code, out = fx.repair(plan=[{"low": {"type": 6}}, {"default": repaired}])
+                self.assertEqual((code, fx.report()["status"]), (0 if status == "passed" else 1, status), out)
+                self.assertEqual(fx.round_doc(2)["lines_scored"], ["type"])
+                self.assertEqual(fx.round_doc(2)["averages"]["1"], round((16 * 9 + repaired) / 17, 4))
+                brief = fx.folder() / f"reviewer-brief-round-{fx.report()['stopped_after_round']}.md"
+                self.assertIn("leave the average to verify", brief.read_text(encoding="utf-8"))
+
     def test_d16_a4_a_look_without_receipts_never_records_a_pass(self):
         fx = self.make()
         code, out = fx.repair(plan=[{"default": 9}], reviewer=False,
@@ -801,8 +818,8 @@ class ReviewerSessionTest(FixtureCase):
             flat(fx.run_dir / "ghl-install-test" / "evidence" / "desktop.png", 1440, 1000)
             code, out = self.look(fx, "--live", "--runtime", "claude-nine")
             self.assertEqual(code, 0, out)
-        self.assertEqual(len(self.started()), 6)
-        self.assertEqual(len(set(self.started())), 6)
+        self.assertEqual(len(self.started()), 7, "the one that stopped was followed by a second")
+        self.assertEqual(len(set(self.started())), 7)
 
     def test_d16fu2_a2_a3_the_third_look_is_a_new_start_and_the_record_and_receipts_name_both(self):
         fx = self.make()
@@ -836,6 +853,21 @@ class ReviewerSessionTest(FixtureCase):
                 self.assertNotIn("another session's",
                                  (fx.folder() / "reviewer-brief-round-1-third.md").read_text(encoding="utf-8"))
 
+    def test_the_second_reviewer_and_its_third_look_have_sessions_of_their_own(self):
+        plan = [{"misread": 1, "averages": {"1": 9.8, "2": 8, "3": 8.6}}]
+        for runtime, program in (("claude-nine", "claude"), ("openclaw", "openclaw")):
+            with self.subTest(runtime=runtime):
+                fx = self.make()
+                code, out = self.look(fx, "--runtime", runtime, plan=plan)
+                self.assertEqual(code, 0, out)
+                first, second, third = self.started(program)
+                self.assertNotEqual(first, second)
+                self.assertEqual(third == second, program == "openclaw", "claude never takes an id twice")
+                self.assertEqual(fx.round_doc(1)["reviewer_sessions"], [first, second, third])
+                self.assertEqual(self.reviewers(fx), {1: second, 2: second, 3: third})
+                self.assertEqual("another session's" in (fx.folder() / "reviewer-brief-round-1-third.md").read_text(encoding="utf-8"),
+                                 program == "claude")
+
     def test_an_openclaw_that_can_start_no_reviewer_says_so(self):
         code, out = self.look(self.make(), "--runtime", "openclaw", OPENCLAW_OLDER_HELP="Usage: openclaw agent [options]")
         self.assertEqual((code, self.started("openclaw")), (1, []), out)
@@ -855,6 +887,53 @@ class ReviewerSessionTest(FixtureCase):
                 self.assertEqual(seen.read_text(encoding="utf-8"), name)
                 self.assertEqual(fx.round_doc(1)["reviewer_sessions"], [name])
                 self.assertEqual(self.reviewers(fx), {1: name, 2: name})
+
+
+class SecondReviewerTest(FixtureCase):
+    """One misread code word does not end a build, and no packet takes a second try."""
+
+    def words(self, fx):
+        """[(round, word)] of every reviewer that was started, in order."""
+        return [tuple(line.split(":")) for line in fx.plan_path.with_name("words.txt").read_text().splitlines()]
+
+    def test_a_word_misread_once_in_any_round_brings_a_second_reviewer_with_a_new_word(self):
+        for wrong in (1, 2, 3):
+            with self.subTest(round=wrong):
+                fx, plan = self.make(), [dict(TYPE_TOO_SMALL), dict(TYPE_TOO_SMALL), {"default": 9}]
+                plan[wrong - 1]["misread"] = 1
+                code, out = fx.repair(plan=plan)
+                self.assertEqual((code, fx.round_doc(3)["status"]), (0, "passed"), out)
+                words = self.words(fx)
+                self.assertEqual([n for n, _ in words], sorted(["1", "2", "3", str(wrong)]))
+                self.assertEqual(len({word for _, word in words}), 4, "every start has a word of its own")
+                self.assertEqual([len(set(fx.round_doc(n)["reviewer_sessions"])) for n in (1, 2, 3)],
+                                 [2 if n == wrong else 1 for n in (1, 2, 3)])
+                self.assertEqual(fx.round_doc(3)["lines_scored"], ["type"], "the new packet asks for the same lines")
+                self.assertEqual(len(fx.round_doc(3)["scores"]["1"]), 17, "and the other lines keep their scores")
+
+    def test_a_second_misread_word_ends_the_look_with_no_score(self):
+        for wrong in (1, 3):
+            with self.subTest(round=wrong):
+                fx, plan = self.make(), [dict(TYPE_TOO_SMALL) for _ in range(3)]
+                plan[wrong - 1]["misread"] = 99
+                code, out = fx.repair(plan=plan)
+                self.assertEqual((code, fx.report()["status"]), (1, "no_sight"), out)
+                self.assertEqual([n for n, _ in self.words(fx)].count(str(wrong)), 2)
+                self.assertEqual((fx.round_doc(wrong)["scores"], fx.round_doc(wrong)["averages"]), ({}, {}))
+                self.assertIn("no model here can see pictures", out)
+
+    def test_a_reviewer_that_sees_and_stops_before_a_score_is_followed_once_too(self):
+        fx = self.make()
+        code, out = fx.repair(plan=[{"default": 9, "stops": 1}])
+        self.assertEqual((code, len(self.words(fx))), (0, 2), out)
+        fx = self.make()
+        code, out = fx.repair(plan=[{"default": 9, "stops": 99}])
+        self.assertEqual((code, len(self.words(fx)), fx.report()["status"]), (1, 2, "refused"), out)
+
+    def test_a_score_that_was_given_stands(self):
+        fx = self.make()
+        code, out = fx.repair(plan=[{"default": 6, "ends_after": 1}])
+        self.assertEqual((code, len(self.words(fx)), fx.report()["status"]), (1, 1, "refused"), out)
 
 
 class EarlierRunTest(FixtureCase):

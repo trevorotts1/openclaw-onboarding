@@ -22,7 +22,7 @@ if __package__:
     from .native_payment_policy import validate_payment_inputs
     from .route import decide, recovery
     from .intake import captured_script_mode
-    from .skill6_playwright import PreviewNotOpened, Stop, execute, run_on_page, secure_json, validate_job
+    from .skill6_playwright import Stop, execute, run_on_page, secure_json, validate_job
 else:
     from recipe_cli import compile_recipe
     from evidence_lease import evidence_lease, journal_present, read_journal
@@ -30,7 +30,7 @@ else:
     from native_payment_policy import validate_payment_inputs
     from route import decide, recovery
     from intake import captured_script_mode
-    from skill6_playwright import PreviewNotOpened, Stop, execute, run_on_page, secure_json, validate_job
+    from skill6_playwright import Stop, execute, run_on_page, secure_json, validate_job
 
 
 def _terminal_auth_stop(operation, inputs, root, error_type, *, contract=False, browser_used=None):
@@ -491,14 +491,39 @@ def run_recipe(operation, inputs, probes, evidence_root, *, input_dir, page=None
             'state_file': str(blocked_state),
             'instruction': 'Inspect recorded objects and the failed step. Do not rerun a create/save until its persisted outcome is reconciled.',
         }
-        if isinstance(exc, PreviewNotOpened):
-            handoff['reason'] = str(exc)  # names only the address of the Preview link
+        if isinstance(exc, Stop):
+            handoff['reason'] = str(exc)  # the recipe's own words, never another error's text
         if handoff['route'].get('native_payment_policy'):
             policy = handoff['route']['native_payment_policy']
             handoff['instruction'] += ' ' + policy['instruction'] + ' ' + policy['verification']
         if not journal_present(root / 'handoff.json'):
             secure_json(root / 'handoff.json', handoff)
         return handoff
+
+
+# What puts a page or its code into a funnel or a website.
+PUTS_A_PAGE_IN = ('funnels.create', 'funnels.add_page', 'websites.create', 'websites.add_page', 'pages.install_code', 'pages.install_embed', 'checkout.wrap_native')
+
+
+def public_at_once(operation, inputs):
+    """Why this job would show a page to everyone now, or None when the funnel has no domain."""
+    if operation == 'checkout.purchase_flow':
+        return next(filter(None, (public_at_once(stage['operation'], stage['inputs']) for stage in inputs['stages'])), None)
+    if operation not in PUTS_A_PAGE_IN:
+        return None
+    page = re.search(r'/page-builder/([A-Za-z0-9_-]+)', str(inputs.get('start_url') or ''))
+    named = ({'name': inputs.get('container_name')} if operation.split('.')[0] in ('funnels', 'websites')
+             else {'page_id': inputs.get('page_id') or (page and page.group(1))})
+    try:
+        from ghl_funnels_read import funnel_domain
+        if not funnel_domain(inputs['location_id'], **named)['domain']:
+            return None
+        why = 'This funnel already has a domain'
+    except Exception as exc:
+        why = f'Nobody can say whether this funnel has a domain ({type(exc).__name__})'
+    return (f'{why}, and Convert and Flow shows a page of such a funnel to everyone without any press of Publish. Nothing was written. '
+            'Use a new funnel and choose its domain when the owner says GO LIVE, or run this again with --owner-said-yes-public '
+            'after the owner said yes to this page being public at once.')
 
 
 def main(argv=None):
@@ -510,6 +535,8 @@ def main(argv=None):
     parser.add_argument('--probes', type=Path, required=True)
     parser.add_argument('--evidence-root', type=Path, required=True)
     parser.add_argument('--check', action='store_true', help='Validate and select a lane without opening a browser or writing evidence')
+    parser.add_argument('--owner-said-yes-public', action='store_true',
+                        help='Only after the owner said yes to this page being open to everyone at once: its funnel has a domain')
     args = parser.parse_args(argv)
     try:
         inputs = json.loads(args.inputs.read_text())
@@ -599,6 +626,10 @@ def main(argv=None):
             print(json.dumps({'status':status, 'route':selected,
                               'browser_used':False}))
             return 2 if selected['lane'].startswith('STOP_') or status in ('API_PROBE_REQUIRED', 'PORTAL_CONTEXT_REQUIRED') else 0
+        public = None if args.owner_said_yes_public else public_at_once(args.operation, inputs)
+        if public:
+            print(json.dumps({'status':'OWNER_YES_REQUIRED', 'reason':public, 'browser_used':False}))
+            return 2
         result = run_recipe(args.operation, inputs, probes, args.evidence_root,
                             input_dir=args.inputs.resolve().parent)
         # Print a small named receipt; provider payloads never reach stdout.

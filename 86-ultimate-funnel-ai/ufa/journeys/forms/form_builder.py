@@ -1,9 +1,10 @@
 """F27 form builder: the `form_builder` module and its action `form.build`.
 
 One call builds one version's own copy of the form through Skill 6's form operations
-(`forms.create`, `forms.configure`, and `forms.submission` / `forms.settings` when the plan carries
-approved values for them), reached through the Skill 6 adapter as `convert_flow.form_step` commands
-the same way F25 calls it. The copy carries the hidden fields of `marks.hidden_fields()`: the visit
+(`forms.create`, `forms.configure`, `forms.style` when the owner wants no phone number asked, and
+`forms.submission` / `forms.settings` when the plan carries approved values for them), reached through the Skill 6 adapter as `convert_flow.form_step` commands
+the same way F25 calls it. A new form of Convert & Flow asks for first name, last name, phone and email;
+the ones the owner did not name in the offer's `form_fields` are hidden. The copy carries the hidden fields of `marks.hidden_fields()`: the visit
 reference and the audience tag filled from query keys of the address, and the hidden Tags field
 preset to this version's mark. The built copy is kept as a `form_copy` stored record so the intake
 and the restriction inspection find it by its stored id, never by its name.
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import json
 
+from ufa.adapters.skill71 import writing
 from ufa.core.contracts import interfaces, records
 
 from . import marks, restrictions
@@ -20,6 +22,9 @@ MODULE = "form_builder"
 ACTION = "form.build"
 STEP_ACTION = "convert_flow.form_step"
 FORM_COPY = restrictions.FORM_COPY
+
+CONTACT_FIELDS = {"first_name": "First Name", "last_name": "Last Name", "phone": "Phone"}  # Skill 6's names; Email stays on every form
+NO_TEXT_MESSAGES = {"custom_css": ".terms-and-conditions { display: none !important; }", "css_key": "no-text-messages"}
 
 
 class PlanError(ValueError):
@@ -89,14 +94,17 @@ def configure_fields(plan, page_key, version):
     return out
 
 
-def form_steps(plan, page_key, version):
-    """The ordered Skill 6 operations for one version's own copy of the form, with their inputs."""
+def form_steps(plan, page_key, version, asked=tuple(writing.FORM_FIELDS)):
+    """The ordered Skill 6 operations for one version's own copy of the form, with their inputs. `asked` is what the form may ask for."""
     tag = marks.version_tag(page_key, version)
     steps = [
         ("forms.create", {"name": marks.form_name(page_key, version), "allow_creation": True,
                           "required": {"Email": True}, "plain_names": True}),
-        ("forms.configure", {"fields": configure_fields(plan, page_key, version)}),
+        ("forms.configure", {"fields": configure_fields(plan, page_key, version) + [
+            {"field": name, "hidden": True, "required": False} for key, name in CONTACT_FIELDS.items() if key not in asked]}),
     ]
+    if "phone" not in asked:
+        steps.append(("forms.style", dict(NO_TEXT_MESSAGES)))  # a new form's two boxes agree to text messages, to a number nobody gives
     if plan.get("submission") is not None:
         if not isinstance(plan["submission"], dict):
             raise PlanError("the plan's submission must be an object")
@@ -157,7 +165,9 @@ class FormBuilder:
                 command, "refused", "The form plan is not in this run's workspace.", at,
                 failure_code="missing_prerequisite", recovery_action="Run form.prerequisites for this page first.")
         try:
-            tag, steps = form_steps(read_plan(raw), page_key, version)
+            offer = self.store.find(command["client_id"], "offer", run_id=command["run_id"]) or [{}]
+            asked = writing.form_fields(writing.answers(offer[-1].get("body")).get("form_fields"))
+            tag, steps = form_steps(read_plan(raw), page_key, version, asked)
         except ValueError as exc:
             return records.result_for(
                 command, "refused", _line(str(exc)), at, failure_code="invalid_input",

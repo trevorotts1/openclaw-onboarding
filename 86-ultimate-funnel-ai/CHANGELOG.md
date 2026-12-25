@@ -2,6 +2,64 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.6] - December 24, 2026
+
+### Fixed
+- A page whose install broke off is counted too: the domain clicks of another page in its funnel are held back, and name it, until it is deleted. Before, that yes would have made it public.
+- An owner without a public address is told the second half too: a connected domain must also be chosen in the funnel's own Settings. A new funnel has none, so a published page showed nowhere and a split test never started, however often the domain was connected.
+- The look of a page with a pop-up form is accepted with each open form shown to the reviewer as its first screen; the picture it was cut from is still the one the desk made.
+- Nothing we install is public before the owner's yes. Convert & Flow shows a page to everyone as soon as its funnel has a domain, although nobody pressed Publish, so "installed as a draft" was untrue there. `page.install` and `page.put_back` read the funnel's own domain first and refuse before any write; they go on in a new funnel, or with a yes that says exactly that. A version B goes in on the yes to its own test, a restore on the yes to the restore. When the domain cannot be read, nothing is written.
+- The same holds from the moment a publish yes is given in a funnel, because the owner then holds the click that chooses its domain: a second page, or a change of the first, is refused before any write until the owner says yes to exactly that. The domain is always read for the funnel the page is in: another funnel's id beside a page, a page that Convert & Flow does not list in its funnel, or a funnel name that is not the one of the id is refused.
+- Choosing the domain is part of the publish step the owner says yes to, and it comes only when every page of ours in that funnel has a publish yes, because it opens them all. The clicks say so.
+- The words "as a draft" and "goes back to a draft" are gone where they promised privacy. The owner reads whether the page has a public address, and that whoever has the preview link can open it.
+- A winner that has no yes yet says which yes it needs: `split.finish` on that test. Asked for under its own name, `finish.promote`, the yes never counted.
+- Notes on the building of a page are no longer printed on it. "No form; opens the checkout page." stood under two buttons because the writer was told "this page has no form" for that very line. The writer now hears what the visitor does next, and that what the owner says about the page itself is an order and never copy; the page's plan refuses a line under a button that says how the page is built or works.
+- Broken short sentences ("Missed it; recording yours.") are refused under a button, and the writer is told the rule before it writes: finished English about one thing, no word left out to save room. The reviewer reads every short text in a list of its own (writing/small-texts.md) and scores them in one criterion, finished_words.
+- A section that shows a list, like who the page is for, always has a headline above it.
+- An owner who ends a split test reads before the press that the other version's page leaves the step, where it goes, and which button does it: "Declare this as Winner". The words said only "keep version B".
+- A page on a domain with a bot check can be recorded as live, put back and kept as a winner. Such a domain shows "Performing security verification" to every program, so the engine never saw the page and gave the owner the same clicks again without end. The check is told apart from a missing or wrong page and is never gone round: the owner opens the address and confirms one sentence, the account must hold the page in a funnel with a domain, and the record says "seen by the owner", not "read by us". A missing page, another page or no answer stays refused as before.
+- The watch over live pages no longer takes a bot check for a broken page. It sent a false alert and stopped every decision about a winner.
+- One page asked for is one page built. After a yes to one sales page the agent sent `pages.plan`, which builds a page for every group in two versions and a main page. Both commands now say what they build, the card for `pages.plan` must say in fixed words how many pages it builds, and a yes to one page, or to another number of pages, is refused there.
+- Version B of a page is built from that page's own words. All pages of a campaign share one set of words files, and only a version B kept its own beside its revision, so once a second page was begun, version B of the first failed or took the other page's words. Every built version A keeps its own set now. A page built before this has none: build it again before its version B when another page was written since.
+- Words the copy review refused can be written again. Asked for once more, the page was given new words, but the old review stood as done, so the page ended in a minute with the old marks and the writer never heard what was wrong. Now the new words are reviewed anew and the writer reads the review's points. The review and its marks stay as they were.
+- A page for sign-ups without its form is refused in the chat, with the same sentence, and no longer only in a cloud computer. So is one with fewer pictures than any layout of the owner's look shows (9, or 12 for looks B and C), and it says how many are missing. The page then gets a layout with room for the pictures that were sent, so 12 pictures no longer end in a cloud computer because the layout has 14 places.
+- The groups of people an offer is for are asked with the first questions, as an optional one. They used to be asked only when the pages were planned, which cost one more question, one more card and several commands.
+- One misread code word no longer ends a page's look. Skill 71 starts the second reviewer of a round itself, on a new packet with a new word, so page.build and page.check ask for the look once. The look of a step page does the same. A second misread word ends it as before.
+- A page the look sent back is no longer lost in the rewrite over something that is not the writer's to choose. The first button was still named the main one from the page before, so Skill 71's copy check asked for a button to a form, the writer obeyed, and the page's builder refused it. After every draft the desk sets again what the intake and the page's plan decide: the kind and the address of the buttons, the offer's and the business's name, the form of the page, its list of sections, and what the font map says of itself. Every check stays as it was.
+- The page stands dimmed behind the open form. A doubled percent sign made that color invalid, and the browser left it out.
+- The page's writer is no longer asked what follows the form or the checkout. The owner is never asked that, and the lines held promises nobody gave.
+- A page the look keeps refusing always ends with an answer in the app. A job that reaches its time limit goes on in a new computer, and the two rewrites are now counted across all of them.
+- A rewrite that was cut off goes on with what the look had named, instead of looking at the same words again.
+- A look that is cut off three times ends the job and the owner is told so, instead of beginning again without end.
+- A page that exists is opened in Convert & Flow's editor at the editor's own address. At the address with `/v2` the editor never opened, so no change of an installed page went through, and the owner was sent there to press Publish.
+- An owner who answers "none yet" to the question about proof has given no proof. The finished page was refused because those words were not on it.
+- Version B is built as the idea the owner said yes to. The agent now reads in plain words what each code B0 to B8 changes, the card must say it in the same words ("Version B changes only ..."), and a build of another idea than the card named is refused before anything starts.
+- The owner's own new words reach version B. The card shows them in quotes, `page.build_version_b` carries them in its new optional input `words`, and they stand on the page exactly so; the reviewer still scores them.
+- After the owner's yes to a page the agent no longer looks for a "promise id". It reads that no promise record exists, that the page key is the name to send, and that the build is sent again at once.
+- Pictures sent in two answers are all kept. A second answer with fewer than nine pictures used to take the place of the first without a word. Now it is added, nine or more take the earlier ones' place, and the owner reads which of the two before saying yes.
+- "None." with a full stop, and "none yet", say that an offer has no terms. They used to be kept as a term, and the page was then asked to show that word.
+- `move --look` says how many campaigns, pages and quizzes this box holds and whether they are already in the app. It changes nothing. Command Center uses it so the owner moves the campaigns with a press in Settings and types no command.
+- The pop-up form of an opt-in page now delivers. The visitor's entries go into the owner's own Convert and Flow form, which opens inside the pop-up already filled in; the visitor presses its button once more, and that form makes the contact and shows the owner's thank-you. Before, the entries went nowhere while the page said they were received.
+- A page is no longer installed or published while its pop-up form reaches nobody. Convert and Flow must show the page's form, and in this account. A page built before this version must be built again first.
+- On the client's own box, that check and every read-back of a live page now name their sender. Convert and Flow answers a request under the name of Python itself with a refusal, so no opt-in page could have been installed there.
+- The page's writer is told, before the writing, every line the finished page is graded on that its words decide, such as a different answer to a doubt under each button.
+- The owner is asked for at least nine different pictures, and hears before the writing starts how many more the chosen layout needs. No picture stands on a page twice while another one is free.
+- A refused look sends what it named back to the page's writer. The copy's checks, the layout and a new look follow, at most twice. When only the owner can help, the page stops and says what is needed.
+- The reason for a refused look is given in whole sentences.
+- No text of a page leaves one short word alone on its last line.
+- Version B's writer is told that the new promise stands on the page once.
+- The letter's large paragraphs and the line under a button are kept to the length a phone can show, before the page is laid out.
+- A look whose reviewer stopped without a score is asked for once more, and the reviewer's own reason reaches the owner.
+- The words set aside for version B come back once, never over the words of a newer page.
+- A picture under the media library's new address is looked up in the account's own library.
+- A picture that is too heavy for a page gets a light copy in the same library before the writing starts. If that cannot be done, the owner is told then.
+- The owner is asked for at least five things the buyer gets, and the page leaves out what was not given.
+- Version B goes onto its own page, and an install after a failed look uses the same draft page.
+- A Command Center token never follows a redirect.
+- The sign-up form asks for what the owner said, and nothing else. It always asked for first name, last name, email and phone, whatever the owner had said yes to. The answer `form_fields` now holds the owner's choice, the card before the yes names the fields and the sentence of consent, and the page's form, the page's own words and the form made in Convert & Flow follow it. A form the owner names that asks for something else is said before any word is written. With no answer it asks for all four, as before. A lead without a phone number is stored like any other: every later step finds it by its contact id.
+- A page is no longer refused for lines a hair too short on a phone. The browser's own margin took 16 pixels of every line, which the desk had not counted, and an icon beside its words took 64 more. The page has no margin now, and on a phone the icon stands above its words. On a wide screen the parts of the offer, the steps, the light story and the letter beside a portrait are set to fit too. The limits of 30 to 45 and 45 to 75 letters stay.
+- A picture whose middle is as light as the page is kept out of the round places before the page is built, and the writer is told which others fit there. The page check, which refuses such a picture, stays as it is.
+
 ## [v1.0.4] - December 24, 2026
 
 ### Added

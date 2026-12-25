@@ -36,6 +36,10 @@ from ufa.core.contracts import records, validate
 from ufa.core.contracts.interfaces import (Conflict, NoClient, NotAuthorized, NotAvailable, Refusal,
                                            StaleRevision)
 from ufa.adapters.skill06 import blocks
+from ufa.adapters.skill06.bridge import Skill6CallError
+from ufa.adapters.skill06.guards import ask_what_the_owner_saw, seen_there
+from ufa.campaign.intake import website
+from ufa.core.authority import said
 from ufa.experiments.native_split import capture_file, step_facts
 from ufa.releases.history.history import write_note
 
@@ -150,13 +154,15 @@ def _http_get(url: str, timeout: int = HTTP_TIMEOUT_SECONDS) -> Dict[str, Any]:
     """One plain web request for the read-back. Never raises."""
     started = time.monotonic()
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as answer:
+        # A front door such as Convert & Flow's refuses the name of Python itself (403, error code 1010).
+        with urllib.request.urlopen(urllib.request.Request(url, headers={
+                "User-Agent": f"{website.AGENT}/1.0 (plain HTTPS request; no browser)"}), timeout=timeout) as answer:
             body = answer.read().decode("utf-8", "replace")
             return {"ok": True, "status": int(answer.status), "seconds": time.monotonic() - started,
                     "body": body, "error": None, "address": url}
     except urllib.error.HTTPError as exc:
         return {"ok": False, "status": int(exc.code), "seconds": time.monotonic() - started,
-                "body": "", "error": f"HTTP {exc.code}", "address": url}
+                "body": "", "error": f"HTTP {exc.code}", "address": url, "bot_check": website.bot_check(exc.headers)}
     except Exception as exc:  # a load failure is an observation, not a crash
         return {"ok": False, "status": None, "seconds": time.monotonic() - started,
                 "body": "", "error": type(exc).__name__, "address": url}
@@ -214,7 +220,8 @@ class Finish:
         except NotAuthorized as exc:
             return records.result_for(command, "refused", _line(str(exc)), self._at(),
                                       failure_code="not_authorized", retry="after_owner",
-                                      recovery_action="Ask the owner for a traffic_routing yes that covers stopping the split and keeping the winner.")
+                                      recovery_action="Ask with approval.ask: kind traffic_routing, action split.finish, this test at its present revision, and in the plan "
+                                                      "which version is kept. Then send this again.")
         except Refusal as exc:
             code = _valid_code(getattr(exc, "code", "invalid_input"), "invalid_input")
             return records.result_for(command, "refused", _line(str(exc)), self._at(), failure_code=code,
@@ -282,7 +289,10 @@ class Finish:
         steps = [
             f"Open Convert & Flow, open Funnels, and open the funnel that holds page {page_key}.",
             f"Open the split step for page {page_key} and open its overview.",
-            f"Use the control that ends the split test, choose version {keep} as the version to keep, and confirm.",
+            f"The control that ends the split test is 'Declare this as Winner'. Hold the pointer on version {keep}'s picture "
+            f"(the {'CONTROL' if keep == 'A' else 'VARIATION'} card) and press it there.",
+            f"Convert & Flow asks once more and calls it deleting. If you press OK, version {'B' if keep == 'A' else 'A'}'s page leaves this step at once. Press Cancel to keep both.",
+            "After OK that page stands under 'Archived pages' on the step with a Restore button; nobody has tried that button, so do not count on it.",
             "Use only the end-split and keep-version controls: never set the share to 99/1 and never reset the percentages during the test.",
             f"Reload the split step and check that its Edit page id is version {keep}'s page id{kept_text}.",
             "Send the result and today's date to the agent so it can read the page back, verify it and promote the winner.",
@@ -445,6 +455,11 @@ class Finish:
     def _grant(self, command: Dict[str, Any], experiment: Dict[str, Any], keep: str) -> Dict[str, Any]:
         if self.authority is None:
             raise NotAuthorized("no authority is connected")
+        return self.authority.check(*self._the_finish(command, experiment, keep))
+
+    @staticmethod
+    def _the_finish(command: Dict[str, Any], experiment: Dict[str, Any], keep: str) -> Any:
+        """What the owner's yes to a finish is checked against: the split's own command, the kind and the test."""
         experiment_id = experiment["experiment_id"]
         split_command = records.check("command", {
             **{key: command[key] for key in records.SCOPE}, "schema_version": records.SCHEMA_VERSION,
@@ -456,8 +471,7 @@ class Finish:
             "inputs": {"experiment_id": experiment_id, "keep": keep},
             "approval_refs": list(command["approval_refs"]),
         })
-        return self.authority.check(split_command, "traffic_routing",
-                                    {"kind": "experiment", "id": experiment_id, "revision": experiment["revision"]})
+        return split_command, "traffic_routing", {"kind": "experiment", "id": experiment_id, "revision": experiment["revision"]}
 
     def _child_command(self, command: Dict[str, Any], experiment: Dict[str, Any],
                        context: Dict[str, Any], capture: str) -> Dict[str, Any]:
@@ -703,11 +717,11 @@ class Finish:
         try:
             got = self.http_get(address)
         except Exception as exc:  # a read failure is an observation
-            return {"ok": False, "status": None, "body": "", "error": type(exc).__name__, "address": address}
+            return {"ok": False, "status": None, "body": "", "error": type(exc).__name__, "address": address, "bot_check": False}
         if not isinstance(got, dict):
-            return {"ok": False, "status": None, "body": "", "error": "bad reading", "address": address}
+            return {"ok": False, "status": None, "body": "", "error": "bad reading", "address": address, "bot_check": False}
         return {"ok": bool(got.get("ok")), "status": got.get("status"), "body": got.get("body") or "",
-                "error": got.get("error"), "address": got.get("address") or address}
+                "error": got.get("error"), "address": got.get("address") or address, "bot_check": got.get("bot_check") is True}
 
     def _verify_readback(self, context: Dict[str, Any], winner_body: Dict[str, Any],
                          winner_code: bytes) -> Dict[str, Any]:
@@ -740,7 +754,29 @@ class Finish:
         verified = traffic and content and form_ok and events_ok
         return {"verified": verified, "read_at": self._at(), "http_status": status, "address": context["address"],
                 "checks": {"traffic": traffic, "content": content, "form": form_ok, "events": events_ok},
-                "problems": problems}
+                "problems": problems, "bot_check": read["bot_check"]}
+
+    def _look(self, command: Dict[str, Any], experiment: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
+        """The read-back of the kept page. Behind a bot check nobody can read it, so the owner looks; until then nothing is decided."""
+        found = self._verify_readback(context, context["winner"], context["winner_paste_bytes"])
+        if not found["bot_check"]:
+            return found
+        keep, page_key = context["keep"], context["page_key"]
+        says = f"The split test on {page_key} is ended. " + seen_there(context["address"], page_key, keep)
+        seen_at = said(self.authority, *self._the_finish(command, experiment, keep), says)
+        if not seen_at:
+            raise _Refuse("unavailable", f"The kept page's domain shows a bot check, so the engine cannot read it. Nothing is promoted until the owner has seen "
+                          f"version {keep} there.", retry="after_owner", details={"plan": says, "kept": keep, "address": context["address"]},
+                          recovery=ask_what_the_owner_saw("traffic_routing", "split.finish", "this test and revision").replace(
+                              "send split.finish", "send finish.promote"))
+        try:
+            held = self.skill06 is not None and self.skill06.holds(command, page_key, keep, context["kept_page_id"])
+        except Skill6CallError as exc:
+            raise _Refuse(exc.failure_code, exc.message, retry=exc.retry, recovery=exc.recovery) from None
+        if not held:
+            raise _Refuse("conflict", f"The account does not hold version {keep}'s page in a funnel with a domain, so it cannot be what the owner saw.",
+                          retry="after_reconcile", recovery="Read the split step in Convert & Flow and settle which page is kept, then finish again.")
+        return {**found, "verified": True, "read_at": None, "seen_by_owner_at": seen_at, "problems": []}
 
     # ---- typed path: finish.promote ----------------------------------------------------------------
     def _promote(self, command: Dict[str, Any]) -> Dict[str, Any]:
@@ -816,7 +852,7 @@ class Finish:
 
         # An answer that never came is reconciled by reading the live page before anything is sent again.
         if finish is not None and finish["body"].get("state") in ("stopping", "unknown"):
-            verification = self._verify_readback(context, context["winner"], context["winner_paste_bytes"])
+            verification = self._look(command, experiment, context)
             if not verification["verified"]:
                 raise _Refuse("conflict",
                               "The earlier finish outcome is still unknown and the live page does not show the kept version yet; nothing was sent again.",
@@ -830,10 +866,11 @@ class Finish:
                 raise _Refuse("check_failed", "The live page reconciled the earlier finish, but its evidence could not be kept.",
                               retry="after_reconcile", recovery="Keep the finish evidence under the run folder before promoting.")
             return self._apply_promotion(command, experiment, context, decision, finish,
-                                         read_back_at=verification["read_at"], evidence_kept=kept)
+                                         read_back_at=verification["read_at"], seen_by_owner_at=verification.get("seen_by_owner_at"),
+                                         evidence_kept=kept)
 
         if args.get("operator_confirmed"):
-            verification = self._verify_readback(context, context["winner"], context["winner_paste_bytes"])
+            verification = self._look(command, experiment, context)
             payload = {"kind": "finish_evidence", "experiment_id": experiment_id, "page_key": context["page_key"],
                        "keep": keep, "release_id": args["release_id"], "operator_confirmed": True,
                        "verification": verification, "at": self._at()}
@@ -850,7 +887,8 @@ class Finish:
                     "The by-hand read-back passed but its evidence could not be kept; nothing was promoted.",
                     "Keep the finish evidence under the run folder, then finish again.", payload=payload)
             return self._apply_promotion(command, experiment, context, decision, finish,
-                                         read_back_at=verification["read_at"], evidence_kept=kept,
+                                         read_back_at=verification["read_at"], seen_by_owner_at=verification.get("seen_by_owner_at"),
+                                         evidence_kept=kept,
                                          via_operator=True)
 
         if self.skill06 is None:
@@ -901,7 +939,7 @@ class Finish:
                     "Skill 6 did not confirm the kept page id, so the winner was not promoted.",
                     "Read the split step in Convert & Flow and reconcile the kept page id before finishing again.",
                     payload=payload)
-            verification = self._verify_readback(context, context["winner"], context["winner_paste_bytes"])
+            verification = self._look(command, experiment, context)
             payload = {"kind": "finish_evidence", "experiment_id": experiment_id, "page_key": context["page_key"],
                        "keep": keep, "release_id": args["release_id"], "child_state": "done",
                        "verification": verification, "at": self._at()}
@@ -919,7 +957,8 @@ class Finish:
                     "The read-back passed but its evidence could not be kept; the winner was not promoted.",
                     "Keep the finish evidence under the run folder, then finish again.", payload=payload)
             return self._apply_promotion(command, experiment, context, decision, stopping,
-                                         read_back_at=verification["read_at"], evidence_kept=kept)
+                                         read_back_at=verification["read_at"], seen_by_owner_at=verification.get("seen_by_owner_at"),
+                                         evidence_kept=kept)
 
         # refused, failed or any other non-final state: nothing is promoted, and the failure is named.
         fallback_state = "refused" if answer_state == "refused" else "failed"
@@ -1027,7 +1066,7 @@ class Finish:
     # ---- the promotion itself -----------------------------------------------------------------------
     def _apply_promotion(self, command: Dict[str, Any], experiment: Dict[str, Any], context: Dict[str, Any],
                          decision: Dict[str, Any], previous_finish: Optional[Dict[str, Any]], *,
-                         read_back_at: str, evidence_kept: Optional[str],
+                         read_back_at: Optional[str], evidence_kept: Optional[str], seen_by_owner_at: Optional[str] = None,
                          via_operator: bool = False) -> Dict[str, Any]:
         client_id, run_id = command["client_id"], command["run_id"]
         keep, page_key, new_rev = context["keep"], context["page_key"], context["new_a_revision"]
@@ -1076,6 +1115,8 @@ class Finish:
                                             evidence=evidence_kept, problems=[], verified=True,
                                             operator_confirmed=bool(via_operator))
             finish_revision = 1
+        if seen_by_owner_at:
+            finish_body["seen_by_owner_at"] = seen_by_owner_at
         finish_record = records.new("stored_record", **scope, kind=KIND_FINISH,
                                     record_id=f"{run_id}:{context['experiment_id']}", revision=finish_revision,
                                     body=finish_body)
@@ -1177,6 +1218,10 @@ class Finish:
         if via_operator or body.get("operator_confirmed"):
             details["operator_confirmed"] = True
             details["by_hand_verified"] = True
+        read = "the page read back correctly"
+        if body.get("seen_by_owner_at"):
+            details["seen_by_owner_at"] = body["seen_by_owner_at"]
+            read = "the owner saw the page at its address, which a bot check keeps the engine from reading"
         idea = body.get("next_idea")
         tail = (f", and the next idea offered is {idea}." if idea
                 else ", and no untested idea is left in the learning ledger.")
@@ -1184,10 +1229,10 @@ class Finish:
             message = (f"This test is already finished: version {keep} is the new Version A, the result is written once "
                        f"to the client's learning ledger, and no new test has started.")
         elif keep == "B":
-            message = ("Finished the test: version B became the new Version A, the page read back correctly, the result was written once "
+            message = (f"Finished the test: version B became the new Version A, {read}, the result was written once "
                        "to the client's learning ledger" + tail)
         else:
-            message = ("Finished the test: version A stays as Version A, the page read back correctly, the result was written once "
+            message = (f"Finished the test: version A stays as Version A, {read}, the result was written once "
                        "to the client's learning ledger" + tail)
         refs = [{"kind": "experiment", "id": body["experiment_id"], "revision": experiment["revision"]}]
         if isinstance(release, dict):
