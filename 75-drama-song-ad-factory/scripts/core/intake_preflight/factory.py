@@ -38,7 +38,9 @@ import argparse
 import contextlib
 import fcntl
 import hashlib
+import importlib
 import json
+import math
 import os
 import re
 import shlex
@@ -236,6 +238,11 @@ def client_message_for_place(place, code, facts=None, settings=None):
     if place not in CLIENT_PLACES:
         raise ValueError("unknown client message place: %r" % (place,))
     return client_message(code, facts=facts, settings=settings)
+
+
+def _card_label(name):
+    """One card label from the message list's own labels, never typed here."""
+    return str((client_messages_doc().get("labels") or {}).get(name) or "")
 
 
 def _client_explanation(code, env, data=None):
@@ -4566,6 +4573,658 @@ def trouble_tick(run_dir, clock=time.time):
     return events
 
 
+# ── THE ENGINE (U40): the client's answers become the engine's order ─────────
+#
+# `control/order.json` with status "started" is the choice for the engine. It is written when
+# the run starts: by questionnaire._save_order() for a chat, by studio_bridge.py for the mini
+# app. From then on nobody looks at the switch for this run: with that file it finishes on the
+# engine, without it on the old flow, also after a crash and when the switch moves.
+
+ORDER_FILE = ("control", "order.json")
+SHAPES = ("9:16", "16:9", "both")              # question 11, in the words the video makers read
+FIRST_LOOKS = ("script", "sound", "pictures")  # what question 15 can show, as studio.js names it
+PLACE_EVERY_S = 45     # a start value: one place for this much video, as in the price on the page
+SINGERS = {1: ("female lead vocal", "f"), 2: ("male lead vocal", "m"),
+           3: ("female and male duet vocals", None)}      # Suno has a field for one singer only
+UPLOAD_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+class OrderRefused(ValueError):
+    """An answer that is no choice of its card. Only the client can put it right."""
+
+
+def _engine_part(name):
+    """One module of the engine, loaded when it is needed: a status or a chat never pays for it."""
+    core = str(Path(__file__).resolve().parent.parent)
+    if core not in sys.path:
+        sys.path.insert(0, core)
+    return importlib.import_module("engine." + name)
+
+
+def _order_answers(saved, card):
+    """{question: {"n", "text", "option", ... its details}} of a saved order. Every answer is held
+    against the card it was given on, so none can land on another question."""
+    replies, ids, said = saved.get("replies"), saved.get("reply_ids"), {}
+    if not (isinstance(replies, list) and isinstance(ids, list) and len(ids) == len(replies)
+            and all(isinstance(x, str) for x in ids + replies)):
+        raise OrderRefused("the answers and their questions do not belong together")
+    given = {qid: reply for qid, reply in zip(ids, replies) if qid and reply.strip()}
+    for q in card.questions:                       # the kind of video comes first: it changes others
+        if q["id"] not in given:
+            continue
+        head, _, more = given[q["id"]].partition("\n")
+        if q["kind"] == "text":
+            said[q["id"]] = {"text": given[q["id"]].strip()}
+            continue
+        try:
+            more = json.loads(more) if more.strip() else {}
+        except (ValueError, RecursionError):
+            more = None
+        if not isinstance(more, dict):
+            raise OrderRefused("%s: its details can not be read" % q["id"])
+        if q["kind"] == "two-part":
+            said[q["id"]] = more
+            continue
+        found, options = re.fullmatch(r"\s*(\d+)\.\s+(.+?)\s*", head), card.options_for(q, said)
+        n = int(found[1]) if found else 0
+        if not 0 < n <= len(options) or options[n - 1]["text"] != found[2]:
+            raise OrderRefused("%s: %r is no choice of this card" % (q["id"], head[:80]))
+        said[q["id"]] = dict(more, n=n, text=found[2], option=options[n - 1])
+    missing = [q["id"] for q in card.path(said) if q["id"] not in said]
+    if missing or said.get("permission", {}).get("n") == 2:
+        raise OrderRefused("still open: %s" % (", ".join(missing) or "the permission"))
+    return said
+
+
+def _sound_words(style, singer):
+    """(the style box, what to keep out) for a song: the sound words of this style's own sheet, as
+    many as the box holds beside the words song.py adds for a spoken part (R-SONG-1)."""
+    song = _engine_part("song")
+    sheet = next(doc for doc in (_load(at) for at in sorted(
+        (song.SHEET_PATH.parents[1] / "music").glob("*.json"))) if doc["label"] == style)
+    rules, words = song.sheet()["style_rules"], [style, singer]
+    room = rules["max_chars"] - 2 - max(map(len, rules["spoken_phrases"].values()))
+    for piece in re.split(r"[,;]\s+", sheet["style_parts"][0].rstrip(".")):
+        if (len(", ".join(words + [piece])) <= room and not re.search(r"[()]|^no ", piece)
+                and piece.lower() != style.lower() and not song.check_style(piece + ", " + style)):
+            words.append(piece)
+    return ", ".join(words), sheet["negative_tags"]
+
+
+def _title(offer):
+    """The name in front of the offer, the same way the end card finds it (polish.py); with only a
+    link there, the name of the page."""
+    from urllib.parse import urlsplit                            # noqa: PLC0415
+    name = re.split(r"[.,:;!?\n](?:\s|$)|\s-\s", offer)[0].strip()
+    if re.match(r"(?i)https?://|www\.", name):
+        name = re.sub(r"(?i)^www\.", "", urlsplit(
+            name if "://" in name else "https://" + name).hostname or name)
+    return name if len(name) <= 60 else name[:60].rsplit(" ", 1)[0]
+
+
+def _character_voices(said, rows):
+    """{name: voice id} for a TV drama. "Voice 2" is the voice of the model list whose label has the
+    most of that choice's own words in it. Two people never share one (R-SCORE-2), so of a voice that
+    was picked twice only the first counts, and tv_drama.py finds the other person one."""
+    voice, tv, out = said["voice"], _engine_part("tv_drama"), {}
+    listed, taken = tv.voice_model(), set()
+    options = said["voice"]["options"]
+    for row, n in zip(rows, voice.get("voices") or [voice["n"]]):
+        if not (type(n) is int and 0 < n <= len(options)):
+            raise OrderRefused("voice: %r is no choice of this card" % (n,))
+        wanted = set(re.findall(r"[a-z]{4,}", options[n - 1]["detail"].lower())) - {"voice"}
+        best = max(listed["voices"], key=lambda one: len(wanted & set(re.findall(
+            r"[a-z]+", listed["labels"].get(one, "").lower()))))
+        if row.get("name") and best not in taken:
+            taken.add(best)
+            out.update({row["name"]: best, row["name"].upper(): best})
+    return out
+
+
+def _spend_limit(order, asked, multiplier):
+    """The most this run may cost without a question (question 16). "Leave as shown" is the estimate
+    of R-PRICE-1 with the card's own share on top, which is the number the page has shown. With no
+    amount from the client, or no price to work one out from, the card has said that we ask before
+    we spend: a limit of nothing does that."""
+    if type(asked) in (int, float) and 0 < asked < 10 ** 6:
+        return float(asked)
+    if asked == "recommended":
+        from types import SimpleNamespace                        # noqa: PLC0415
+        items = {i["id"]: i for i in _engine_part("planner").items(order)
+                 if not (order.get("episode_after") and i["kind"] == "picture")}     # it has them
+        usd = _engine_part("timings").price(
+            SimpleNamespace(order=order, items=items),
+            order["length_s"] * (2 if order["shape"] == "both" else 1))["usd"]
+        if usd:
+            return round(usd * multiplier, 2)
+    return 0.0
+
+
+def engine_order(run_dir, saved=None, studio=None):
+    """The engine's order (engine/planner.py) from the answers the client locked in: the one place
+    where that is done, for a chat and for the mini app. Nothing is written here.
+
+    question              in the order                            who reads it
+    video_kind            video                                   planner.py and every part after it
+    offer, link, action   answers; title                          story.py, polish.py, deliver.py,
+                                                                  song.py, tv_drama.py
+    audience, look        answers                                 story.py
+    story_source          answers with the client's own words;    story.py; planner.py
+                          episode_after
+    who_stars             star_photos, product_photos, answers    reference_planner.py, pauses.py
+    characters            characters, people, answers             planner.py, reference_planner.py
+    length                length_s, places                        planner.py, song.py, tv_drama.py
+    shape                 shape                                   the video parts
+    sound                 song.style, song.negative_tags;         song.py; tv_drama.py
+                          a TV drama: music, score_style
+    voice                 song.vocal_gender; a TV drama: voices   song.py; tv_drama.py
+    quality               quality, takes_per_clip, quick_test,    ladder.py, reference_planner.py,
+                          longest_clip_s, picture_maker, for      planner.py, quick_test.py,
+                          another maker video_model, resolution   pictures.py, the video parts
+    checkpoints           see                                     planner.py, decisions.py
+    deliverables          deliverables, spend_limit_usd           deliver.py, ladder.py, pauses.py
+    permission            nothing: "Not yet" is no order
+    where                 answers: no part places captions by it
+    Not asked: takes_per_request (the model list), products, profile (roads.py).
+
+    `saved` is what control/order.json holds and `studio` what control/studio-order.json holds;
+    without them both are read from the run. OrderRefused: only the client can put it right."""
+    from types import SimpleNamespace                            # noqa: PLC0415
+    planner = _engine_part("planner")                            # puts scripts/core on the path
+    from choice_card.intake_card import questionnaire            # noqa: PLC0415
+    run = Path(run_dir)
+    saved = saved or _read_json(run.joinpath(*ORDER_FILE), {})
+    studio = studio or _studio_order(run) or {}
+    chat = next(filter(None, (_read_json(run / at, {}) for at in (      # a chat keeps its own words
+        "control/intake-session.json", "intake-session.json"))), {})
+    card = questionnaire.Questionnaire(chat.get("questions") or questionnaire.load_questions(),
+                                       {"ultra_priced": True, "own_plan_ready": True})
+    said = _order_answers(saved, card)
+    said["voice"]["options"] = card.options_for(card.by_id["voice"], said)
+
+    def texts(rows):
+        return [str(one).strip() for one in rows or () if str(one).strip()]
+
+    def photos(rows):
+        """Where the bridge has put them. One that never came, or that the client only spoke of (a chat
+        takes no photo), keeps the place it should have, with the ending an upload needs: then pauses.py
+        asks the client for it, and no face is made up in silence."""
+        here = {one["upload_id"]: one["path"] for one in studio.get("uploads") or ()}
+        ids = [one for one in texts(rows) if UPLOAD_ID.fullmatch(one)]
+        return [here.get(one) or "intake/uploads/%s.jpg" % one for one in ids]
+
+    tv, seconds = said["video_kind"]["n"] == 2, said["length"]["option"]["seconds"]
+    modes = _load(Path(__file__).resolve().parents[3] / "references" / "quality-modes.json")
+    level = next(m for m in modes["modes"] + [modes["ultra"]] if m["label"] == said["quality"]["text"])
+    order = {"video": "tv" if tv else "music", "length_s": seconds, "quality": level["id"],
+             "takes_per_clip": level.get("takes_per_piece", 1), "characters": said["characters"]["n"],
+             "places": math.ceil(seconds / PLACE_EVERY_S), "products": 1,
+             "shape": SHAPES[said["shape"]["n"] - 1], "title": _title(said["offer"]["text"]),
+             "profile": _engine_part("roads").profile_for()}
+
+    tools = said["quality"].get("tools") or {}
+    if tools.get("video_maker") not in (None, level["id"]):
+        facts = _engine_part("video_generic").order_facts(tools["video_maker"])
+        if facts is None:
+            raise OrderRefused("quality: %r can not be used here" % (tools["video_maker"],))
+        order.update(facts, takes_per_clip=1)
+    if tools.get("picture_maker") in [c["id"] for c in card.by_id["quality"]["which_tools"][
+            "picture_maker"]["choices"]]:
+        order["picture_maker"] = tools["picture_maker"]
+    order["longest_clip_s"] = _engine_part("cut_plan").longest_piece(SimpleNamespace(order=order))
+    test = said["quality"].get("quick_test") or {}
+    if test.get("on") is True:
+        order["quick_test"] = {"on": True, "seconds": test.get("seconds")}
+
+    picked, ticked = said["checkpoints"]["n"], said["checkpoints"].get("show", FIRST_LOOKS)
+    order["see"] = [one for one in FIRST_LOOKS if picked == 1 or picked == 2 and one == "script"
+                    or picked == 4 and one in ticked]
+
+    rows = [{k: " ".join(str(row.get(k) or "").split()) for k in ("name", "about", "photo")}
+            if isinstance(row, dict) else {} for row in (said["characters"].get("rows") or [])[
+                :order["characters"]]]
+    order["people"] = [{"name": row.get("name", ""), **(
+        {"photo": photos([row["photo"]])[0]} if photos([row.get("photo")]) else {})} for row in rows]
+    order["product_photos"] = photos(said["who_stars"].get("product_photos"))
+    if said["who_stars"]["n"] > 1:
+        order["star_photos"] = photos(said["who_stars"].get("star_photos")) or [
+            "intake/uploads/star-photo.jpg"]
+
+    if tv:
+        order.update(music=not said["sound"]["text"].lower().startswith("no music"),
+                     voices=_character_voices(said, rows), score_style="cinematic film score, %s, %s" % (
+                         said["sound"]["text"].lower(), said["sound"]["option"]["detail"].lower().rstrip(".")))
+    else:
+        singer, gender = SINGERS[said["voice"]["n"]]
+        style, keep_out = _sound_words(said["sound"]["text"], singer)
+        order.update(takes_per_request=_engine_part("song").takes_per_request(), song={
+            "style": style, "negative_tags": keep_out, "vocal_gender": gender})
+
+    order["answers"] = told = {qid: said[qid]["text"] for qid in (
+        "offer", "link", "audience", "action", "story_source", "who_stars", "characters", "look",
+        "where", "sound", "voice") if qid in said}
+    for qid in ("look", "sound"):
+        told[qid] += " - " + said[qid]["option"]["detail"]
+    if said["story_source"].get("story"):
+        told["story_source"] += "\n" + str(said["story_source"]["story"]).strip()
+    people = ["%s%s" % (row["name"].upper() or "person %d" % n, ": " + row["about"] if row["about"] else "")
+              for n, row in enumerate(rows, 1) if row.get("name") or row.get("about")]
+    if people:
+        told["characters"] += ". Use their names just as they stand here: " + "; ".join(people)
+
+    before = said["story_source"].get("episode_after")
+    if before:                                                   # planner.py does not look whose it is
+        theirs = _studio_order(run.parent / before) if UPLOAD_ID.fullmatch(str(before)) else None
+        if not theirs or not studio.get("client_id") or theirs.get("client_id") != studio["client_id"]:
+            raise ValueError("the episode before this one is not this client's")
+        order["episode_after"] = before
+    order["deliverables"] = texts(said["deliverables"].get("items"))
+    order["spend_limit_usd"] = _spend_limit(order, said["deliverables"].get("spend"), next(
+        part["recommended_multiplier"] for part in card.by_id["deliverables"]["parts"]
+        if part["type"] == "money"))
+    planner.items(order)                                         # it says so when a number is missing
+    return order
+
+
+def on_engine(run_dir):
+    """Was this order locked in for the engine? Then it finishes there, whatever the switch says."""
+    return _read_json(Path(run_dir).joinpath(*ORDER_FILE), {}).get("status") == "started"
+
+
+def start_engine_run(run_dir, clock=time.time):
+    """Plan the run of an order that was locked in for the engine. True when the run is the engine's.
+    It may be called any number of times: a run that is planned stays as it is."""
+    ledger, run = _engine_part("ledger"), Path(run_dir).expanduser().resolve()
+    if not on_engine(run):
+        return False
+    if not (run / ledger.LEDGER).exists():
+        ledger.open_run(run)       # first, so a start that dies here is finished by the next `resume`
+        _engine_part("planner").plan(run, engine_order(run), clock)
+    return True
+
+
+# ── what the client asked to see first (question 15) ────────────────────────
+#
+# planner.py lets the songs, the voices and the video pieces wait for "script-ok", "sound-ok"
+# and "pictures-ok", and decisions.py has the three cards. No part of the engine opens them, so
+# such a run would wait for ever. first_looks() opens them: `resume` gives it a turn in front of
+# every part of the engine.
+
+MOST_SHOWN = 40        # files on one card: MAX_APPROVAL_FILES of the mini app's service
+SCRIPT_TRIES = 3       # a script nobody can read is written again this often
+SCRIPT_RERUNS = 2      # further writer rounds after the trouble is told, with a rest before each:
+                       # a writer call costs the client's limit, so the rounds are a small fixed
+                       # number, and then the item waits visibly with the trouble told
+SCRIPT_REST_S = 60     # the rest between those rounds, as the engine's own rest after a break
+LINE_GAP_S = 0.4       # the quiet after a spoken line, as in tv_drama.py's own example
+
+#: shortcut: tv_drama.py asks for its script as JSON, and writers.py sends back every text with
+#: curly brackets as "an empty slot". So the writer gets plain lines to fill in and they are turned
+#: into that JSON here. Drop this once writers.py lets the JSON of a script through.
+SCRIPT_LAYOUT = """
+Answer in these plain lines and nothing else. No JSON and no curly brackets:
+ACT 1
+SCENE: the place, day or night
+NAME (how it is said): the words that are said
+Every line that is said has the name in capitals. Start a new ACT when the story turns, about every
+two minutes, and a new SCENE when the place changes."""
+SCRIPT_LINE = re.compile(r"([^\W\d_][\w .'’&-]{0,39}?)\s*(?:\(([^()]*)\))?\s*:\s*(\S.*)")
+
+
+def _script_doc(text):
+    """The writer's plain lines as the script tv_drama.py reads, or None when they are no script."""
+    lines = [raw.replace("*", "").strip(" #\t") for raw in str(text).splitlines()]
+    people = {said[1] for said in map(SCRIPT_LINE.fullmatch, lines)     # "TITLE: ..." is nobody's line
+              if said and said[2] and said[1].isupper()}
+    scenes, act = [], 1
+    for line in lines:
+        turn, place = re.match(r"(?i)act\s+(\w+)", line), re.match(r"(?i)scene\b[\s\d]*:\s*(.*)", line)
+        said = SCRIPT_LINE.fullmatch(line)
+        if turn:
+            act = max(1, int(turn[1])) if turn[1].isdecimal() else act + bool(scenes)
+        elif place:
+            scenes.append({"heading": place[1], "act": act, "lines": []})
+        elif said and said[1].isupper() and (not people or said[1] in people):
+            if not scenes or scenes[-1]["lines"] and scenes[-1]["act"] != act:
+                scenes.append({"heading": "", "act": act, "lines": []})
+            scenes[-1]["lines"].append({"speaker": said[1], "feeling": said[2] or "naturally",
+                                        "words": said[3], "gap_s": LINE_GAP_S})
+    scenes = [scene for scene in scenes if scene["lines"]]
+    return {"title": "", "scenes": scenes} if scenes else None
+
+
+def _script_text(item):
+    """The script of this item as a person reads it."""
+    text = _engine_part("story")._item_text(item) or ""
+    tv = _engine_part("tv_drama")
+    try:
+        script = tv.parse_script(text)
+    except tv.ScriptError:
+        return text
+    return "\n\n".join("\n".join(filter(None, [scene["heading"]] + [
+        "%s (%s): %s" % (line["speaker"], line["feeling"], line["words"])
+        for line in scene["lines"]])) for scene in script["scenes"])
+
+
+def _write_script(run, item):
+    """The brief of one script, or of one that is made to fit or changed, in the plain layout."""
+    tv = _engine_part("tv_drama")
+    brief = item.get("brief")
+    if brief:                                      # tv_drama.py has said what to cut or to add
+        brief = "%s\n\nThe script now:\n%s" % (brief.partition(" Answer with the script JSON")[0], _script_text(
+            {"file": run.items["voice-track"]["tv_script_file"]}))
+    else:
+        was = run.items[item["remakes"]] if item.get("remakes") else item.get("change_words") and {
+            "file": run.items["voice-track"]["tv_script_file"]}
+        brief = "Write the script of a TV-style drama of %g seconds. People talk, nobody sings. %d to %d spoken words." % (
+            (run.order["length_s"],) + tv.word_bounds(run.order["length_s"]))
+        if was:
+            brief += ("\nThe client has read or heard the script below and wants this changed: %s\nKeep every "
+                      "other line word for word.\n\n%s" % (item["change_words"], _script_text(was)))
+    run.note(item["id"], brief=brief + "\n" + SCRIPT_LAYOUT, max_chars=tv.TRIM_MAX_CHARS, plain_lines=True)
+
+
+def _script_alt(run, item):
+    """Is there a readable script this run can go on with instead of this item?"""
+    if re.fullmatch(r"script-\d+", item["id"]):
+        for other in run.items.values():
+            if other["id"] == item["id"] or not re.fullmatch(r"script-\d+", other["id"]):
+                continue
+            if other["status"] == "done" and str(other.get("file") or "").endswith(".json"):
+                return True
+            if other["status"] in ("landed", "checked") and str(other.get("file") or "").endswith(".txt"):
+                if _script_doc(_engine_part("story")._item_text(other) or ""):
+                    return True
+        return False
+    file = (run.items.get("voice-track") or {}).get("tv_script_file") or ""
+    return str(file).endswith(".json") and Path(file).is_file()
+
+
+def _script_settle(run, item):
+    """An unreadable script that a readable one replaces is over: settled done, so the run can finish."""
+    status = item["status"]
+    if status == "landed":
+        run.move(item["id"], "checked", "done")
+    elif status == "check_failed":
+        run.move(item["id"], "waiting_client", "done")
+    elif status == "waiting_client":
+        run.move(item["id"], "done")
+    else:
+        return False
+    run.note(item["id"], error=None, script_settled=True)
+    if not re.fullmatch(r"script-\d+", item["id"]):
+        track = run.items.get("voice-track") or {}
+        if track.get("tv_trim_item") == item["id"]:
+            run.note("voice-track", tv_trim_item=None, tv_trim_invalid=True)
+    return True
+
+
+def _script_episode(run):
+    """The moment this script trouble was first told, or None while no such trouble stands."""
+    first = (getattr(run, "trouble", None) or {}).get("first")
+    if first is None:
+        return None
+    return float(first) if any(i.get("script_trouble_first") == first for i in run.items.values()) else None
+
+
+def _script_tell(run, item):
+    """R-ERR-3 on the live run: the safe message in STATE.json at once, one operator line with the raw
+    detail. No second Ledger (the engine holding this run would go on with its older picture, and a
+    paid job could be sent twice). A kill between the lines loses nothing: the moment stands in the ledger, and
+    the operator line is written unless that moment is already there."""
+    ledger, now = _engine_part("ledger"), round(float(run.clock()), 3)
+    first = (getattr(run, "trouble", None) or {}).get("first")
+    if first is None:
+        plain = client_message("problem-unknown")
+        run.log("trouble", at=now, first=now,
+                parts={part: plain[part] for part in CLIENT_MESSAGE_PARTS})
+        first = now
+    report = Path(run.folder) / OPERATOR_REPORT
+    if not ledger._told(report, first, "unknown-error"):
+        plain = client_message("problem-unknown")
+        _jsonl_append(report, {
+            "at": float(first), "kind": "unknown-error", "code": "problem-unknown",
+            "raw_detail": "%s: writer answer is not a readable script after %d tries: %s" % (
+                item["id"], int(item.get("tries") or 0),
+                (_engine_part("story")._item_text(item) or "")[:500]),
+            "item": item["id"], "ladder_step": None, "ladder_road": None,
+            **{part: plain[part] for part in CLIENT_MESSAGE_PARTS}})
+    return float(first)
+
+
+def _script_clear(run):
+    """A readable script is here: the trouble this telling opened is over."""
+    if _script_episode(run) is not None:
+        run.log("trouble", parts=None)
+
+
+def _script_follow_up(run):
+    """Minute 15, if still stuck: the follow-up to the client and the operator notice, once each,
+    stamped with the moment the still-stuck line goes in the ledger, so a kill loses nothing."""
+    first = _script_episode(run)
+    if first is None:
+        return
+    now = round(float(run.clock()), 3)
+    if now - first < TROUBLE_WAIT_S:
+        return
+    ledger = _engine_part("ledger")
+    still = client_message("problem-still-stuck")
+    parts = {part: still[part] for part in CLIENT_MESSAGE_PARTS}
+    if (run.trouble or {}).get("parts") != parts:
+        run.log("trouble", at=now, first=first, parts=parts)
+    at = float((run.trouble or {}).get("at") or now)
+    item = next((i["id"] for i in run.items.values() if i.get("script_trouble_first") == first), "engine")
+    notices = Path(run.folder).joinpath(*CLIENT_NOTICES)
+    if not ledger._told(notices, at, "client"):
+        _jsonl_append(notices, {"at": at, "to": "client", "item": item, **parts, "text": still["text"]})
+    report = Path(run.folder) / OPERATOR_REPORT
+    if not ledger._told(report, at, "still-stuck"):
+        detail = "%s: readable script still not here" % item
+        if report.exists():
+            for line in report.read_text(encoding="utf-8", errors="replace").splitlines():
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if row.get("at") == first and row.get("kind") == "unknown-error":
+                    detail = row.get("raw_detail") or detail
+                    break
+        _jsonl_append(report, {"at": at, "kind": "still-stuck", "code": "problem-still-stuck",
+                               "raw_detail": detail, "item": item, **parts})
+
+
+def _script_failed(run, item):
+    """One landed script nobody can read. Settled when another readable script carries the run;
+    otherwise told, parked past a rest, and asked for again a small fixed number of rounds, then
+    left waiting visibly in waiting_client, with the trouble standing."""
+    name, now = item["id"], float(run.clock())
+    reruns = int(item.get("reruns") or 0)
+    initial = bool(re.fullmatch(r"script-\d+", name))
+    if initial and _script_alt(run, item):
+        _script_settle(run, item)
+        return
+    if not initial and reruns >= SCRIPT_RERUNS and _script_alt(run, item):
+        if _script_settle(run, item):
+            _script_clear(run)
+        return
+    if int(item.get("tries") or 0) < SCRIPT_TRIES and not reruns:
+        run.move(name, "check_failed", "retry", error="it is not in the lines that were asked for")
+        return
+    first = _script_tell(run, item)
+    if reruns >= SCRIPT_RERUNS:
+        run.move(name, "check_failed", "waiting_client",
+                 error="it is not in the lines that were asked for", retry_at=None,
+                 script_trouble_first=first)
+    else:
+        run.move(name, "check_failed", error="it is not in the lines that were asked for",
+                 retry_at=round(now + SCRIPT_REST_S, 3), script_trouble_first=first)
+
+
+def _script_rerun(run, item):
+    """A parked script whose rest is over is asked for again, a small fixed number of rounds."""
+    name = item["id"]
+    if re.fullmatch(r"script-\d+", name) and _script_alt(run, item):
+        _script_settle(run, item)
+        return
+    if float(run.clock()) >= float(item.get("retry_at") or 0) \
+            and int(item.get("reruns") or 0) < SCRIPT_RERUNS:
+        run.move(name, "retry", reruns=int(item.get("reruns") or 0) + 1, retry_at=None)
+
+
+def _script_raise(run):
+    """The last turn of a beat (cmd_resume puts it there): while a script trouble stands, raise, so
+    the engine rests this run and tells it once more by its own road, and the trouble in STATE.json
+    is not cleared after the beat. Every part has had its turn by then: the writers were asked again
+    after their rest and the pictures went on meanwhile, which a raise in first_looks would hold back."""
+    if _script_episode(run) is None:
+        return False
+    item = next((i["id"] for i in run.items.values()
+                 if i.get("script_trouble_first") == _script_episode(run)), "script")
+    raise RuntimeError("%s: readable script still not here" % item)
+
+
+def _tv_scripts(run):
+    """Every script of a TV drama is asked for in plain lines and kept as the JSON tv_drama.py reads.
+    One nobody can read after SCRIPT_TRIES is told (R-ERR-3), asked for again after a rest a small
+    fixed number of rounds, and never holds up a run that has another readable version."""
+    for item in list(run.items.values()):
+        if item["kind"] != "text" or not re.fullmatch(r"script-(\d+(-v\d+)?|(trim|change)-\d+)", item["id"]):
+            continue
+        if item["status"] == "todo" and not item.get("plain_lines"):
+            _write_script(run, item)
+        elif item["status"] in ("landed", "checked", "done") and str(item["file"]).endswith(".txt"):
+            doc = _script_doc(_engine_part("story")._item_text(item) or "")
+            if doc:
+                file = Path(item["file"]).with_suffix(".json")
+                _write_json(file, doc)
+                run.note(item["id"], file=str(file), error=None)
+            elif item["status"] == "landed":
+                _script_failed(run, item)
+        elif item["status"] == "check_failed" and item.get("retry_at") is not None:
+            _script_rerun(run, item)
+    versions = [i for i in run.items.values() if re.fullmatch(r"script-\d+", i["id"])]
+    readable = [i for i in versions if i["status"] == "done" and str(i["file"]).endswith(".json")]
+    if readable and not run.order.get("script_item"):
+        _use_script(run, readable[0]["id"])
+    if readable:
+        _script_clear(run)
+        for other in versions:
+            if other["status"] in ("landed", "check_failed", "waiting_client") \
+                    and str(other.get("file") or "").endswith(".txt") \
+                    and (int(other.get("tries") or 0) >= SCRIPT_TRIES or other.get("reruns")
+                         or other["status"] == "waiting_client"):
+                _script_settle(run, run.items[other["id"]])
+    _script_follow_up(run)
+
+
+def _use_script(run, name):
+    """The script the voices say from now on. An "add" line holds an order, as in timings.replan()."""
+    run._write([{"event": "add", "items": [], "order": dict(run.order, script_item=name)}])
+
+
+def _this_round(run, card, item):
+    """The item this card has to show now, or None while its last round is not over."""
+    name = card
+    while name in run.decisions:
+        remade = run.decisions[name].get("remade") or {}
+        if name not in remade:
+            return None
+        name, item = remade[name], remade.get(item, item)
+    return item
+
+
+def _show_script(run, tv, decisions):
+    """The script page. With "Change it" the client's words go to the writer (decisions.py),
+    and the next round is opened here too, so that it is a page to read again and not a raw file."""
+    if "script-ok" not in run.decisions and any(i["status"] != "done" for i in run.items.values()
+                                                if re.fullmatch(r"(script|lyrics)-\d+", i["id"])):
+        return
+    name = _this_round(run, "script-ok", run.order.get("script_item") if tv else "lyrics-01")
+    if not name or run.items.get(name, {}).get("status") != "done":
+        return
+    story = _engine_part("story")
+    if tv:
+        text = _script_text(run.items[name])
+    else:
+        song = _engine_part("song")
+        text = "\n\n".join(["\n".join(story.parse(story._item_text(run.items[story.BIBLE]) or "")["story"]),
+                            song.strip_mark(song.Song._lyrics_from_item(run, run.items[name]) or "")])
+    page = run.folder / "words" / ("first-look-%s.txt" % name)
+    _engine_part("ledger")._replace(page, text.strip() + "\n")
+    if tv and run.order.get("script_item") != name:
+        _use_script(run, name)
+    decisions.ask(run, "script-ok", show=[{"item": name, "file": str(page), "label": _card_label("story-and-words")}])
+
+
+def _show_pictures(run, decisions):
+    """Every picture that was made for this video, once. What the client sent, and what an episode
+    before this one has shown already, is not asked about again."""
+    planned = _engine_part("reference_planner")
+    if "pictures-ok" in run.decisions or run.items.get(planned.LIBRARY, {}).get("status") != "done":
+        return
+    kept = [p["id"] for p in (run.order.get("kept") or {}).get("pictures") or ()]
+    rows = [row for row in planned._pictures(run) if not row["photo"] and row["id"] not in kept]
+    made = [run.items[planned._now(run, row["id"])] for row in rows]
+    if any(item["status"] != "done" for item in made):
+        return
+    if not made:
+        run.decision("pictures-ok", status="closed")
+        return
+    decisions.ask(run, "pictures-ok", show=[
+        {"item": item["id"], "file": str(run.folder / item["file"]), "label": row["label"]}
+        for item, row in zip(made, rows)][:MOST_SHOWN])
+
+
+def _show_sound(run, decisions):
+    """The sound page of a TV drama. "Change it" has the lines written again with the
+    client's words: what stays word for word keeps its voice file, and the music is made anew.
+    shortcut: a wish about the sound of a voice, or how loud the music is, does nothing yet."""
+    last = run.items.get("mix") or run.items["voice-track"]
+    rec, waits = run.decisions.get("sound-ok"), run.items["cut-plan"]
+    while rec and (rec.get("remade") or {}).get(rec["id"]) in run.decisions:
+        rec = run.decisions[rec["remade"][rec["id"]]]
+    if rec is None and last["status"] == "done":
+        decisions.ask(run, "sound-ok", show=[{
+            "file": str(run.folder / "sound" / "master.wav"), "label": _card_label("voices-and-music")}])
+    if not rec or not rec.get("change_words") or rec.get("remade"):
+        return
+    name, after = "script-change-%d" % rec["round"], "%s-%d" % (rec["card"], rec["round"] + 1)
+    track = run.items["voice-track"]
+
+    def anew(item, **facts):                       # what was paid for it stays paid
+        return dict({k: item[k] for k in ("id", "kind", "counted", "note", "waits_for", "jobs", "cost")}, **facts)
+
+    # one line of the ledger, as in deliver.py, so a kill can not part it; decisions.py brings the
+    # card back when `last` is done again
+    run._write([{"event": "add", "items": [
+        {"id": name, "kind": "text", "counted": False, "waits_for": [], "note": "The script with your change",
+         "change_words": rec["change_words"]},
+        dict(track, status="ready", tv_trim_item=name, tv_trim_invalid=None),
+        *[anew(i) for i in run.items.values() if i["id"].startswith("score-") or i["id"] == "mix"],
+        anew(waits, waits_for=[after if w == rec["id"] else w for w in waits["waits_for"]])]},
+        {"event": "decision", "id": rec["id"], "remade": {rec["id"]: after, last["id"]: last["id"]}}])
+
+
+def first_looks(run):
+    """The engine's turn (ledger.py) for the cards of question 15, and for the scripts of a TV drama."""
+    see, tv = run.order.get("see") or (), run.order.get("video") == "tv"
+    if not (see or tv) or run.finished():
+        return False
+    try:
+        decisions = _engine_part("decisions")
+    except ImportError:                            # an engine without these parts asks nobody anything
+        return False
+    if tv:
+        _tv_scripts(run)
+    if "script" in see:
+        _show_script(run, tv, decisions)
+    if "pictures" in see:
+        _show_pictures(run, decisions)
+    if tv and "sound" in see:
+        _show_sound(run, decisions)
+    return False
+
+
 def cmd_resume(a):
     """resume (--run-dir R | --all): carry on from the ledger. Safe to run any number of times.
 
@@ -4584,15 +5243,30 @@ def cmd_resume(a):
     if target:
         run = Path(target).expanduser().resolve()
         sid = run.name or "run"
+    failed = {}
+    for folder in [str(run)] if target else ledger.open_runs():
+        try:
+            start_engine_run(folder)               # a start that died half way is finished here
+        except Exception as why:                   # noqa: BLE001 - one bad run never stops the others
+            failed[folder] = {"run": Path(folder).name, "error": repr(why)}
+            print("engine: %s: %r" % (folder, why), file=sys.stderr)
+    if target and not failed:
         if not (run / ledger.LEDGER).exists():
             return envelope("resume", sid, "rejected", "no-ledger",
                             "There is no ledger in that folder, so there is nothing to resume.")
         ledger.open_run(run)
-    told = ledger.engine()
+    parts = ledger._workers                        # each part of the engine, with first_looks() before it,
+    # and _script_raise() last, so a script trouble stands in STATE.json while every part had its turn
+    ledger._workers = lambda: [turn for part in parts() for turn in (first_looks, part)] + [_script_raise]
+    try:
+        told = ledger.engine()
+    finally:
+        ledger._workers = parts
     if told is None:
         return envelope("resume", sid, "ok", "engine-already-running",
                         "Another engine is already working the open runs. Nothing was changed.",
                         data={"ran": False})
+    told.update(failed)
     states = [told[str(run)]] if target else list(told.values())
     errors = [s for s in states if "error" in s]
     if errors:
@@ -4830,6 +5504,12 @@ def cmd_next(a):
     if boot_snapshot[0]:
         return _next_stage(a, boot_snapshot=boot_snapshot)
     run_dir = Path(a.run_dir or ".").expanduser().resolve()
+    if on_engine(run_dir):               # today's stages never touch it, whoever still asks for one
+        carry_on = "python3 %s resume --run-dir %s" % (
+            shlex.quote(str(Path(__file__).resolve())), shlex.quote(str(run_dir)))
+        return envelope("next", run_dir.name, "error", "continuation-waiting",
+                        "The engine works this run and there is no stage to run: %s" % carry_on,
+                        data={"stage": None, "command": None, "resume_command": carry_on})
     # An incomplete intake remains the primary gate; it has not bound its AI
     # answer yet and must not be told to replace it with a default model pair.
     if _intake_session_gate(run_dir, run_dir.name or "run") is not None:

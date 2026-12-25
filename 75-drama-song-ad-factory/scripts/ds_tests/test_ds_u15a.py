@@ -95,8 +95,9 @@ def work(run):
 
 #: In front of the copy's factory.py: the interview (U18) and the switch that hands a locked-in order
 #: to the engine (U40) are not on main yet. This is those two, and nothing else of factory.py changes.
+#: Only when it is run as a program: the engine may import factory.py while it holds the lock plan() needs.
 LOCK_IN = '''import json, sys
-if sys.argv[1:2] == ["card"]:
+if __name__ == "__main__" and sys.argv[1:2] == ["card"]:
     if "yes" in sys.argv:
         from pathlib import Path
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent))

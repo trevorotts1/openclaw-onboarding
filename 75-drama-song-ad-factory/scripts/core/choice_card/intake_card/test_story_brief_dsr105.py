@@ -4,8 +4,8 @@
 The chat intake asks for the offer, the web address, the audience, the
 character and the photos (SKILL.md); the Drama Studio page asked only the
 production choices, so an order placed on the page carried no brief at all and
-the crew had nothing to write from. intake_card.py stays the ONE place
-questions are defined, and the brief is part of the card.
+the crew had nothing to write from. The brief is part of today's card; the
+mini app's own questions are in mini-app/ui/questions.json (U17).
 
 S75-006 moved the brief's screens: OFFER now takes the web address in the same
 reply, and PHOTOS is a recap line rather than a screen the client must get
@@ -140,25 +140,6 @@ def test_the_saved_character_pick_replaces_the_brief_character_question():
     assert ids.index("saved_character") == [q["id"] for q in IC.QUESTIONS].index("character")
     # no folder at all: the plain card, typed CHARACTER included
     assert IC._with_saved_character("") == IC.QUESTIONS
-
-
-def test_the_studio_export_marks_the_brief_as_typed_and_still_refuses_a_half_screen():
-    screens = {s["id"]: s for s in IC.studio_json()["questions"]}
-    for qid in IC.BRIEF_IDS:
-        assert screens[qid]["typed"] is True, qid
-        # S75-074 step 2: the page asks for the words itself; no option row.
-        assert screens[qid]["options"] == [], qid
-    for qid in ("models", "length", "music", "look", "checkpoints", "spend"):
-        assert screens[qid]["typed"] is False, qid
-    # the export still refuses a screen the studio cannot render
-    bad = [dict(q) for q in IC.QUESTIONS]
-    bad[0].pop("ask")
-    try:
-        IC.studio_json(bad)
-    except IC.StudioExportError as e:
-        assert "field=question" in str(e) and "id='offer'" in str(e), e
-    else:
-        raise AssertionError("export accepted a brief screen with no question text")
 
 
 def test_the_cli_still_prints_the_whole_card_and_the_step():

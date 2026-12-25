@@ -170,6 +170,35 @@ test('first answer wins: a second answer is refused with APPROVAL_ANSWER_TAKEN',
   assert.equal(stored.at, NOW);
 });
 
+test('an answer may carry an upload id; a malformed one is refused and nothing is stored', async () => {
+  const ctx = await setup();
+  const UPLOAD_ID = `u_${'a'.repeat(24)}`;
+  await call(ctx, { path: `/api/studio/orders/${ORDER}/approvals`, body: PUBLISH_BODY });
+  await stageAndFinalize(ctx);
+  const answerPath = `/api/studio/orders/${ORDER}/approvals/script/answer`;
+
+  const first = await call(ctx, { path: answerPath, body: { version: 1, value: '1', upload_id: UPLOAD_ID }, kind: 'link' });
+  assert.equal(first.status, 200);
+  const env1 = (await first.json()).answer;
+  assert.equal(env1.value, '1');
+  assert.equal(env1.upload_id, UPLOAD_ID);
+
+  const listed = await (await call(ctx, { path: `/api/studio/orders/${ORDER}/approvals`, method: 'GET', kind: 'link' })).json();
+  assert.equal(listed.items[0].answer.upload_id, UPLOAD_ID);
+
+  // A second version, fileless (ready at publish): a path is never an upload id.
+  await call(ctx, { path: `/api/studio/orders/${ORDER}/approvals`, body: { ...PUBLISH_BODY, version: 7, files: [] } });
+  const bad = await call(ctx, { path: answerPath, body: { version: 7, value: '1', upload_id: '../evil' }, kind: 'link' });
+  assert.equal(bad.status, 400);
+  assert.equal((await bad.json()).code, 'APPROVAL_BAD_INPUT');
+  assert.equal(await ctx.bucket.get(decisionPath(CLIENT_A, ORDER, 'script', 7)), null);
+
+  // Optional on both sides: no upload_id answers exactly as before.
+  const plain = await call(ctx, { path: answerPath, body: { version: 7, value: '2' }, kind: 'link' });
+  assert.equal(plain.status, 200);
+  assert.equal((await plain.json()).answer.upload_id, null);
+});
+
 test('another client\'s key cannot read or answer this order', async () => {
   const ctx = await setup();
   await call(ctx, { path: `/api/studio/orders/${ORDER}/approvals`, body: PUBLISH_BODY });
@@ -202,8 +231,9 @@ test('a bad stage, file name, content type or size is refused', async () => {
     { ...PUBLISH_BODY, stage: 'lighting' },
     { ...PUBLISH_BODY, files: [{ name: '../evil.png', content_type: 'image/png', bytes: 10 }] },
     { ...PUBLISH_BODY, files: [{ name: '..', content_type: 'image/png', bytes: 10 }] },
-    { ...PUBLISH_BODY, files: [{ name: 'cut.mp4', content_type: 'video/mp4', bytes: 10 }] },
-    { ...PUBLISH_BODY, files: [{ name: 'cut.mp3', content_type: 'audio/mpeg', bytes: 30 * 1024 * 1024 }] },
+    { ...PUBLISH_BODY, files: [{ name: 'cut.webm', content_type: 'video/webm', bytes: 10, sha256: FILE_SHA256 }] },
+    { ...PUBLISH_BODY, files: [{ name: 'big.mp4', content_type: 'video/mp4', bytes: 30 * 1024 * 1024, sha256: FILE_SHA256 }] },
+    { ...PUBLISH_BODY, files: [{ name: 'cut.mp3', content_type: 'audio/mpeg', bytes: 30 * 1024 * 1024, sha256: FILE_SHA256 }] },
     { ...PUBLISH_BODY, version: 0 },
     { ...PUBLISH_BODY, files: [{ name: 'script.mp3', content_type: 'audio/mpeg', bytes: 4096 }] }, // FIXTURE: no sha256 must be refused
   ];
@@ -268,6 +298,75 @@ test('the file route streams the object with no-store and 404s when absent', asy
 
   const badName = await call(ctx, { path: exactFileRouteUrl(ORDER, 'script', 1, digest, 'a%2Fb.mp3'), method: 'GET' });
   assert.equal(badName.status, 400);
+});
+
+// A real tiny MP4 made by FFmpeg (libx264 + aac, 16x16, 0.2 s, 869 bytes):
+// `ffmpeg -f lavfi -i color=c=black:s=16x16:d=0.2:r=1 -f lavfi -i anullsrc=r=8000:cl=mono
+//  -t 0.2 -pix_fmt yuv420p -c:v libx264 -c:a aac -shortest tiny.mp4`
+const MP4_BYTES_FIXTURE = Buffer.from(
+  'AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAAIZnJlZQAAACNtZGF03ABMYXZjNjMu' +
+  'MS4xMDIAAjBADgEYIAcBGCAHAAADGm1vb3YAAABsbXZoZAAAAAAAAAAAAAAAAAAAH0AAAAZAAAEA' +
+  'AAEAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAA' +
+  'AAAAAAAAAAAAAAAAAAAAAAAAAAMAAAJFdHJhawAAAFx0a2hkAAAAAwAAAAAAAAAAAAAAAgAAAAAA' +
+  'AAZAAAAAAAAAAAAAAAABAQAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAQAAAAAAA' +
+  'AAAAAAAAAAAAJGVkdHMAAAAcZWxzdAAAAAAAAAABAAAGQAAABAAAAQAAAAABvW1kaWEAAAAgbWRo' +
+  'ZAAAAAAAAAAAAAAAAAAAH0AAAApAVcQAAAAAAC1oZGxyAAAAAAAAAABzb3VuAAAAAAAAAAAAAAAA' +
+  'U291bmRIYW5kbGVyAAAAAWhtaW5mAAAAEHNtaGQAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAA' +
+  'AAAAAQAAAAx1cmwgAAAAAQAAASxzdGJsAAAAfnN0c2QAAAAAAAAAAQAAAG5tcDRhAAAAAAAAAAEA' +
+  'AAAAAAAAAAABABAAAAAAH0AAAAAAADZlc2RzAAAAAAOAgIAlAAIABICAgBdAFQAAAAAAu4AAAAKS' +
+  'BYCAgAUViFblAAaAgIABAgAAABRidHJ0AAAAAAAAu4AAAAKSAAAAIHN0dHMAAAAAAAAAAgAAAAIA' +
+  'AAQAAAAAAQAAAkAAAAAcc3RzYwAAAAAAAAABAAAAAQAAAAMAAAABAAAAIHN0c3oAAAAAAAAAAAAA' +
+  'AAMAAAATAAAABAAAAAQAAAAUc3RjbwAAAAAAAAABAAAAMAAAABpzZ3BkAQAAAHJvbGwAAAACAAAA' +
+  'Af//AAAAHHNiZ3AAAAAAcm9sbAAAAAEAAAADAAAAAQAAAGF1ZHRhAAAAWW1ldGEAAAAAAAAAIWhk' +
+  'bHIAAAAAAAAAAG1kaXJhcHBsAAAAAAAAAAAAAAAALGlsc3QAAAAkqXRvbwAAABxkYXRhAAAAAQAA' +
+  'AABMYXZmNjMuMS4xMDI=',
+  'base64');
+const MP4_SHA256 = '19fe653c5f89e447a97f1d435d6ec8576fd5e08c3aeef48a1afdcb1595495b59';
+
+test('a real FFmpeg mp4 rides a card: publish, finalize, exact bytes, first answer wins', async () => {
+  assert.equal(MP4_BYTES_FIXTURE.length, 869);
+  const ctx = await setup();
+  const body = {
+    ...PUBLISH_BODY,
+    stage: 'script',
+    version: 7,
+    text: 'Here is your quick test. Make the full video?',
+    choices: [{ n: 1, label: 'Yes (recommended)' }, { n: 2, label: 'Change something' },
+      { n: 3, label: 'Stop here' }],
+    files: [{ name: '1-Your-quick-test.mp4', content_type: 'video/mp4',
+      bytes: MP4_BYTES_FIXTURE.length, sha256: MP4_SHA256 }],
+  };
+  assert.equal(validatePublish(body).ok, true);
+  assert.equal(validatePublish({ ...body, files: [{ ...body.files[0], content_type: 'video/webm' }] }).ok, false);
+  assert.equal(validatePublish({ ...body, files: [{ ...body.files[0], bytes: 25 * 1024 * 1024 + 1 }] }).ok, false);
+  const pub = await call(ctx, { path: `/api/studio/orders/${ORDER}/approvals`, body });
+  assert.equal(pub.status, 201);
+  const published = await pub.json();
+  assert.equal(published.ready, false);
+  assert.equal(published.uploads[0].name, '1-Your-quick-test.mp4');
+  await ctx.bucket.put(
+    stagingPath(CLIENT_A, ORDER, 'script', 7, '1-Your-quick-test.mp4'),
+    MP4_BYTES_FIXTURE,
+    { httpMetadata: { contentType: 'video/mp4' }, sha256: MP4_SHA256 },
+  );
+  const fin = await call(ctx, { path: `/api/studio/orders/${ORDER}/approvals/script/7/finalize`, body: {} });
+  assert.equal(fin.status, 201);
+  const listed = await (await call(ctx, { path: `/api/studio/orders/${ORDER}/approvals`, method: 'GET' })).json();
+  assert.deepEqual(listed.items[0].files, [
+    { name: '1-Your-quick-test.mp4',
+      url: exactFileRouteUrl(ORDER, 'script', 7, published.item.presentation_digest, '1-Your-quick-test.mp4'),
+      content_type: 'video/mp4', bytes: 869, sha256: MP4_SHA256 },
+  ]);
+  const streamed = await call(ctx, { path: listed.items[0].files[0].url, method: 'GET' });
+  assert.equal(streamed.status, 200);
+  assert.equal(streamed.headers.get('Content-Type'), 'video/mp4');
+  assert.deepEqual(Buffer.from(await streamed.arrayBuffer()), MP4_BYTES_FIXTURE);
+  const answer = await call(ctx, {
+    path: `/api/studio/orders/${ORDER}/approvals/script/answer`,
+    body: { version: 7, value: '1' }, kind: 'link',
+  });
+  assert.equal(answer.status, 200);
+  assert.equal((await answer.json()).answer.value, '1');
 });
 
 test('a missing order and a path that is not an approval route', async () => {

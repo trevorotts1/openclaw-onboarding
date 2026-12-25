@@ -23018,6 +23018,7 @@
     1
    ],
    "variant": null,
+   "owner_prompt_cap_chars": 5000,
    "pricing": {
     "raw": "Lite mode (text-to-video / image-to-video/ reference-to-video): 720P \u2014 30 credits (\u2248 $0.15) per video; 1080P \u2014 35 credits (\u2248 $0.175) per video; 4K \u2014 150 credits (\u2248 $0.75) per video.\nFast mode (text-to-video / image-to-video / reference-to-video): 720P \u2014 60 credits (\u2248 $0.30) per video; 1080P \u2014 65 credits (\u2248 $0.325) per video; 4K \u2014 180 credits (\u2248 $0.90) per video.\nQuality mode (text-to-video / image-to-video): 720P \u2014 250 credits (\u2248 $1.25) per video; 1080P \u2014 255 credits (\u2248 $1.275) per video; 4K \u2014 370 credits (\u2248 $1.85) per video.\n\nHigh-tier top-ups (+10% bonus) reduce the effective cost by about 10%, making pricing even lower for Lite, Fast, and Quality mode across all resolutions.",
     "status": "ok",

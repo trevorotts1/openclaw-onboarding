@@ -33,6 +33,7 @@ from types import SimpleNamespace
 
 from load_governor import free_pct
 
+from . import decisions
 from .ledger import LEDGER
 
 PROBE = 5            # this many of a kind are measured before more of them start
@@ -43,11 +44,6 @@ GB = 1024 ** 3
 #: The engine's one settings file. "reserve_gb" in it changes the reserve; without it, 2.
 SETTINGS = Path(__file__).resolve().parents[3] / "references" / "engine-settings.json"
 CGROUP = Path("/sys/fs/cgroup")
-
-BUSY = "Your computer is busy, so the work is going slower. Nothing is lost."
-LOW_SPACE = ("Your computer is low on space, so some files are waiting to come down. Free up some "
-             "space and they carry on by themselves.")
-
 
 # ── what this computer has ──────────────────────────────────────────────────
 
@@ -137,9 +133,9 @@ class Meter:
             waits.pop(kind, None)
             if more < ready:
                 if size and not self._disk_has(run, size):
-                    waits[kind] = LOW_SPACE
+                    waits[kind] = decisions.client_line("meter-low-space")
                 elif self.free < reserve(self.total):
-                    waits[kind] = BUSY
+                    waits[kind] = decisions.client_line("meter-busy")
             if look:
                 self._log(run, kind=kind, width=self._count(kind) + more,
                           cost=round(self.cost[kind]) if kind in self.cost else None)

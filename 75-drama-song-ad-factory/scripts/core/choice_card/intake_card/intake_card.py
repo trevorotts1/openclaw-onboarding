@@ -12,10 +12,7 @@ DSR-105: the studio page used to ask only the production choices, so an
 order placed on the page carried no brief at all -- no offer, no link, no
 audience, no character, no photos -- while an order started in chat did. The
 BRIEF questions close that gap. They are typed answers, not picks, so each
-one carries a single option whose detail starts "Reply with" on the chat card;
-the studio export marks the screen ``typed`` and sends no option row, so the
-page asks for the words itself (S75-074). This module stays the one place their
-text lives.
+one carries a single option whose detail starts "Reply with" on the chat card.
 
 Trevor 2026-10-08: the questions arrived "smashed together, no spaces, nothing
 on different lines". Cause: nothing built the card -- the agent wrote it free
@@ -37,11 +34,10 @@ under Telegram's 4096-character limit. ``telegram_payload`` and
 ``openclaw_send_argv`` build the exact send payloads with the text untouched
 (an argv list, never a shell string, so no shell flattens the newlines).
 
-``--format studio-json`` (U1) is the studio-shaped export: every question as a
-screen carrying a plain heading, its question text, the example a typed answer
-shows, and the price inputs the page turns into a true price for the length the
-client picks (``studio_json``), so the Drama Studio renders the same questions
-the card asks.
+This card is what a chat is asked while ``engine_enabled`` is off, because
+today's flow reads its answers. The questions of the mini app, and of every new
+chat once the switch is on, are in ``mini-app/ui/questions.json`` only
+(``questionnaire.py``); ``--format studio-json`` prints that file.
 
 Stdlib only. No network: this module builds text and reads one local guide.
 """
@@ -74,9 +70,7 @@ _SHORT_CLOSING_FMT = ('How to answer: reply with one number per question, in ord
 
 REC = "(RECOMMENDED)"
 
-#: The line a typed (brief) question ends with. The studio reads the same
-#: sentence off that question's single option detail, so the card and the page
-#: always agree about which answers are typed rather than picked.
+#: The line a typed (brief) question ends with.
 FREE_TEXT_HINT = "Reply with your own words."
 
 
@@ -186,7 +180,6 @@ def spend_question(price=None, limit=None, from_brief=False):
                     "What's the most you want to spend on this video? Reply with a dollar amount, like $25."),
             # no price and no limit: nothing to recommend, the client types an amount
             "options": opts, "values": vals, "recommended": 0 if opts[:-1] else None,
-            #: the price line the studio BUDGET screen shows (U1 studio-json export);
             #: None when no price and no limit is known yet.
             "price": (_usd(price) if price is not None else
                       "up to " + _usd(limit) if limit is not None else None)}
@@ -308,9 +301,7 @@ def _music_q():
             "label": "MUSIC STYLE", "ask": "Which sound fits your story?",
             "options": styles[:3] + [("Show me all %d styles" % len(styles), None)],
             #: U-GEN437: the last option answers nothing -- it opens the
-            #: ``music_full`` screen. The chat card serves that (``_shaped``
-            #: places it); the Studio export cannot, because the page branches
-            #: on no answer, so the export does not offer the opener either.
+            #: ``music_full`` screen (``_shaped`` places it).
             "opens_screen": {"n": len(styles[:3]) + 1, "id": "music_full"},
             "full_options": styles, "recommended": 0}
 
@@ -339,7 +330,7 @@ def _checkpoints_q():
                 "2. Just the storyboard.",
                 "3. Nothing - just make it.",
                 "",
-                "I recommend option 1 because fixing a script or a song is cheap, "
+                "I recommend the first choice because fixing a script or a song is cheap, "
                 "and fixing a finished video is not.",
                 'Reply with a number, or say "recommended". You can also say '
                 '"custom" to choose each one.',
@@ -445,8 +436,7 @@ def _new_questions():
 
 def _model_price_line(length_label):
     """The one price sentence the VIDEO MODEL screen shows, from the length the
-    client chose. The card's ask and the studio-json export both read it here,
-    so the two price surfaces cannot drift apart."""
+    client chose."""
     from choice_card.video_models import video_models as VM
     return ("Prices are for your %s ad, with the song, pictures and a %s "
             "redo allowance." % (VM.length_phrase(VM.length_seconds(length_label)),
@@ -850,8 +840,7 @@ def _remember_agnes(client_dir, answers, qs):
 def _remember_ai_setup(client_dir, answers, qs):
     """Save this computer's AI setup once the client has chosen it (S75-006).
 
-    The saved pair is what later runs reuse instead of asking again; it is
-    never a per-machine answer the Studio export reads."""
+    The saved pair is what later runs reuse instead of asking again."""
     a = next((x for x in answers if x.get("id") == "models"), None)
     if not isinstance((a or {}).get("value"), dict):
         return
@@ -1190,9 +1179,7 @@ BRIEF_REQUIRED = ("offer", "link", "audience", "character")
 
 
 def _typed(id_, label, why, ask):
-    """One typed brief question. The single option is what the studio renders
-    and what the card's parser keys off; its detail opens "Reply with" so the
-    page knows to show a text box instead of a menu."""
+    """One typed brief question. The card's parser keys off its single option."""
     return {"id": id_, "label": label, "why": why, "ask": ask, "free_text": True,
             "options": [("Type it in", FREE_TEXT_HINT)]}
 
@@ -1376,7 +1363,7 @@ def _question_step(i, total, q):
         return "\n".join(lines)
     lines.append("")
     if q.get("reason"):                     # a question may only mark its pick
-        lines.append("I recommend option %d (%s) because %s" % (r + 1, q["options"][r][0], q["reason"]))
+        lines.append("I recommend %s because %s" % (q["options"][r][0], q["reason"]))
     if q.get("id") == "music":
         # S75-T23: the plain help for every offered style is one word away; the
         # question, its options and its recommendation are unchanged.
@@ -2104,335 +2091,11 @@ except ImportError:                                # run as a plain script
 _INTRO = _intro_build(intro_question_count())
 
 
-# --- U1 / S75-074: the studio-shaped export (studio-json) ---------------------
-#: The Drama Studio renders one screen per intake question: a plain heading, the
-#: question text, the example a typed answer shows, and -- for a priced option --
-#: the price inputs the page turns into a true price for the length the client
-#: picks. This export hands those to the studio from the SAME question list the
-#: card uses, so the card and the studio can never disagree about a question.
-#:
-#: A typed screen with no example, or a choice screen with no question text or
-#: no options, is a broken screen, not a thin one: studio_json REFUSES it
-#: (StudioExportError -> exit 1) instead of writing a json file the studio would
-#: render half-empty.
-
-#: question id -> the Client Guide STEP that carries that question's example.
-GUIDE_STEP = {
-    "models": 3, "saved_character": 6, "length": 7, "music": 8, "look": 9,
-    "model": 10, "spend": 11, "script": 13, "song": 14, "storyboard": 15,
-    # DSR-105: the brief. STEP 4 covers the offer name, its web address and the
-    # assets to use (logo, photos, one proof), so offer, link and photos all
-    # take its example; STEP 5 is the audience and the action, STEP 6 casting.
-    "offer": 4, "link": 4, "audience": 5, "character": 6, "photos": 4,
-    # W1-card-questions-U1: the purpose screens (SPEC B1) carry their own steps
-    # at the end of the guide, each with one Great answer line.
-    "purpose": 18, "episode_length": 19, "shape": 20, "permission": 21,
-    "where": 22, "agnes": 23,
-    # S75-006: the CHECKPOINTS screen's own step (lane F adds it to the guide).
-    "checkpoints": 24,
-}
-
-_HERE = os.path.dirname(os.path.abspath(__file__))
-CLIENT_GUIDE = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(_HERE)))),
-    "references", "CLIENT-GUIDE.md")
-
-#: question id -> the heading the page shows (S75-074 step 1). The page never
-#: turns the card's shouting LABEL into a heading.
-STUDIO_TITLES = {
-    "purpose": "What is this video for?",
-    "permission": "Your client's permission",
-    "where": "Where it will run",
-    "offer": "What you are promoting",
-    "link": "Where to send people",
-    "audience": "Who it is for",
-    "character": "Who stars in it",
-    "photos": "Photos and logos",
-    "models": "Who builds and who checks",
-    "length": "How long",
-    "episode_length": "How long",
-    "shape": "Tall or wide",
-    "music": "The sound",
-    "music_full": "The sound",
-    "look": "The look",
-    "agnes": "Your Agnes plan",
-    "model": "Picture quality",
-    "spend": "Your spending limit",
-    #: the three approvals CHECKPOINTS replaces all say the same thing
-    "checkpoints": "What you want to see first",
-    "script": "What you want to see first",
-    "song": "What you want to see first",
-    "storyboard": "What you want to see first",
-}
-
-#: The exact example a typed screen shows (S75-074 step 3). Every other typed
-#: screen takes its example from the Client Guide; a choice screen shows none.
-STUDIO_EXAMPLES = {
-    "link": '"https://example.com/speaker"',
-    "photos": '"My logo and one product photo. I will send them after this."',
-    "character": '"Tasha, a warm 40-year-old braider with locs, in a denim apron."',
-}
-
-#: S75-074 step 4: BUDGET in the page's own words. The chat card keeps its own
-#: wording (``spend_question``); this is the exporter half the page renders.
-STUDIO_BUDGET_ASK = ("What is the most this video may spend? Work stops and asks "
-                     "you before going over.")
-STUDIO_BUDGET_USE = "Use the recommended limit - about %s"
-STUDIO_BUDGET_OWN = "Set my own limit"
-
-#: The price function adds this many keyframes on top of the one-per-shot count
-#: (the cover and the character plates). The page needs it to reproduce the
-#: total exactly.
-#: ponytail: a constant because the price function's plan is fixed today; derive
-#: it from card_render's line items once the keyframe plan varies by length.
-_KEYFRAME_EXTRA = 7
-
-
-class StudioExportError(ValueError):
-    """A studio screen is missing a field the studio cannot render without."""
-
-
-def _great_answers(path=None):
-    """STEP number -> the '**Great answer:**' line under that STEP in the guide.
-
-    One example per step: the first 'Great answer' line after the heading, never
-    one carried over from the previous step (the step resets on every heading).
-    """
-    import re
-    try:
-        with open(path or CLIENT_GUIDE, encoding="utf-8") as f:
-            lines = f.read().splitlines()
-    except OSError as e:
-        raise StudioExportError("STUDIO_JSON_GUIDE_UNREADABLE %s" % e)
-    out, step = {}, None
-    for line in lines:
-        m = re.match(r"^## STEP (\d+):", line)
-        if m:
-            step = int(m.group(1))
-            continue
-        if step and step not in out and line.startswith("**Great answer:**"):
-            out[step] = line.split("**Great answer:**", 1)[1].strip()
-    return out
-
-
-def _rate_fields(n):
-    """The price inputs the page turns into a true price for the length the
-    client picks (S75-059 step 1), read from the same table and the same policy
-    the one price function reads."""
-    from catalog_calculator import card_render as CR
-    vm = _vm()
-    row = next((m for m in vm.MODELS if m.get("n") == n), None)
-    if row is None:
-        return {}
-    return {"rate_usd": row["rate_usd"], "unit": row["unit"],
-            "shot_s": row["shot_s"],
-            "keyframe_usd": vm.RATES["keyframe_usd"],
-            "song_usd": vm.RATES["song_usd"],
-            #: the live planning allowance, not the stale figure in the table
-            "redo_rate": CR.RETAKE_RATE,
-            "keyframe_count_extra": _KEYFRAME_EXTRA}
-
-
-def _recommended_model_n():
-    """The model row the card marks recommended (the table's own default)."""
-    models = _vm().require_choices()
-    return next((m["n"] for m in models if m.get("recommended")), models[0]["n"])
-
-
-def _recommended_limit_usd(length_label="60 seconds"):
-    """The card total for the recommended model at the card's default length,
-    from the one price function. None when the card cannot price it."""
-    from catalog_calculator import card_render as CR
-    try:
-        return CR.quote(_recommended_model_n(), length_label)
-    except (KeyError, ValueError, TypeError):
-        return None
-
-
-def _studio_title(q):
-    """The page heading for a screen (S75-074 step 1), never the LABEL."""
-    return STUDIO_TITLES.get(q.get("id")) or str(q.get("label") or "").title()
-
-
-def _studio_example(q, answers):
-    """The "great answer" a screen shows, or None (S75-074 step 3).
-
-    A choice screen shows none: the option text is the answer. A typed screen
-    shows its exact page example, or the Client Guide's example for its step."""
-    if not q.get("free_text"):
-        return None
-    if q.get("id") in STUDIO_EXAMPLES:
-        return STUDIO_EXAMPLES[q["id"]]
-    step = GUIDE_STEP.get(q.get("id"))
-    return answers.get(step) if step is not None else None
-
-
-def _studio_option(q, n, opt, priced=False):
-    """One option as the studio sees it: number, text, one sentence, whether it
-    is the recommended pick, its sample link when one exists, and -- for a
-    priced option -- the price inputs instead of a fixed dollar string."""
-    text = opt[0] if isinstance(opt, (tuple, list)) else str(opt)
-    detail = opt[1] if isinstance(opt, (tuple, list)) and len(opt) > 1 else ""
-    if priced and " - about $" in detail:
-        #: the card prices this option for its default length; the page prices
-        #: the length the client picks, so the fixed figure never travels.
-        detail = detail.split(" - about $")[0]
-    rec = q.get("recommended")
-    out = {"n": n, "text": text, "detail": detail or "", "price": None,
-           "recommended": rec is not None and n - 1 == rec}
-    if priced:
-        out.update(_rate_fields(n))
-    links = q.get("links") or {}
-    if isinstance(links, dict) and n in links:
-        out["sample_url"] = links[n]
-    return out
-
-
-def _studio_screen(q, answers):
-    """One question as the studio sees it. Raises StudioExportError when a
-    screen has no question text, a typed screen has no example, or a choice
-    screen has no options -- a broken screen, never a thin one."""
-    ask = str(q.get("ask") or "")
-    if not ask:
-        raise StudioExportError(
-            "STUDIO_JSON_FIELD_MISSING id=%r field=question" % q.get("id"))
-    qid = q.get("id")
-    typed = bool(q.get("free_text"))
-    #: S75-059 step 2: the fixed "60-second ad ... 50% redo allowance" sentence
-    #: is gone from the screen the page draws; the page prices the length it is
-    #: given instead.
-    priced = qid == "model"
-    if priced and q.get("price"):
-        ask = ask.replace(str(q["price"]), "").strip()
-    example = _studio_example(q, answers)
-    if typed and not example:
-        raise StudioExportError(
-            "STUDIO_JSON_FIELD_MISSING id=%r field=example" % qid)
-    offered = list(q.get("options") or [])
-    opens = q.get("opens_screen") or {}
-    if opens:
-        #: U-GEN437: an option that only opens another screen is not a choice on
-        #: this one. The export carries every screen it can show, and it cannot
-        #: show one opened by an answer, so it does not offer the opener either --
-        #: an option nothing serves is the defect, not a feature.
-        offered = [o for n, o in enumerate(offered, 1) if n != opens.get("n")]
-    options = [] if typed else [_studio_option(q, n, o, priced=priced)
-                                for n, o in enumerate(offered, 1)]
-    if not typed and not options:
-        raise StudioExportError(
-            "STUDIO_JSON_FIELD_MISSING id=%r field=options" % qid)
-    screen = {
-        "id": qid, "label": q.get("label", ""), "title": _studio_title(q),
-        "question": ask, "price": None, "why": q.get("why"),
-        "example": example,
-        #: DSR-105 / S75-074 step 2: the page asks for the words itself, so a
-        #: typed screen carries no option row at all.
-        "typed": typed,
-        #: S75-006: a screen the card never asks one by one. The page shows it
-        #: behind "More options" and still sends its default answer in order.
-        "optional": bool(q.get("optional")),
-        "options": options,
-    }
-    if qid == "agnes":
-        #: S75-020 / S75-074 step 7: the page marks an Agnes option recommended
-        #: only when the client's remembered answer is yes -- and this export
-        #: reads no per-machine state, so here it marks none.
-        for o in screen["options"]:
-            o["recommended"] = False
-        from choice_card.intake_card.agnes_explanation import lines as explanation_lines
-        screen["supplementary_explanation"] = explanation_lines()
-    return screen
-
-
-def _studio_spend_screen(q):
-    """BUDGET in the page's own words (S75-074 step 4): the computed
-    recommended limit first, the client's own limit second."""
-    limit = _recommended_limit_usd()
-    options = []
-    if limit is not None:
-        options.append({
-            "n": 1, "text": STUDIO_BUDGET_USE % _usd(limit),
-            "detail": ("the estimated price for your video, including a %s "
-                       "allowance for redoing shots" % BC.label()),
-            "price": None, "recommended": True,
-            **_rate_fields(_recommended_model_n())})
-    options.append({"n": len(options) + 1, "text": STUDIO_BUDGET_OWN,
-                    "detail": "type a dollar amount, like $25",
-                    "price": None, "recommended": False})
-    return {"id": "spend", "label": q.get("label", "BUDGET"),
-            "title": _studio_title(q), "question": STUDIO_BUDGET_ASK,
-            "why": q.get("why"), "price": None, "example": None,
-            "typed": False, "optional": bool(q.get("optional")),
-            "options": options}
-
-
-#: W1-card-questions-U1 (SPEC B1): which screens the studio page shows, and on
-#: what. The page evaluates this instead of guessing, so a screen a purpose
-#: never asks is never rendered. ``length_s_max`` is Trevor's rule that Agnes
-#: only makes up to five minutes of video (SPEC A15).
-_SHOWS_WHEN = {
-    "purpose": {"purpose": [1, 2, 3, 4]},
-    "episode_length": {"purpose": [1]},
-    "shape": {"purpose": [1, 2, 3]},
-    "permission": {"purpose": [2]},
-    "where": {"purpose": [4]},
-    #: a campaign answers EPISODE LENGTH instead, so LENGTH is not its screen
-    "length": {"purpose": [2, 3, 4]},
-    #: S75-006: CHECKPOINTS replaces the three approval screens for every purpose
-    "checkpoints": {"purpose": [1, 2, 3, 4]},
-    "agnes": {"agnes_remembered": ["unknown", "yes"],
-              "purpose": [1, 2, 3, 4], "length_s_max": _AGNES_MAX_LENGTH_S},
-}
-
-#: Every screen the purpose flow never conditions on is shown for every purpose.
-_EVERY_PURPOSE = {"purpose": [1, 2, 3, 4]}
-
-
-def _conditional_questions():
-    """The screens that are not on the plain card: they only exist for some
-    purposes, so they ride beside the card's own list rather than in it.
-    SHAPE is not one of them since S75-006: it is on the card as a defaulted
-    recap screen, and it carries its purpose rule from ``_SHOWS_WHEN``."""
-    return [_purpose_q(), _episode_length_q(), _permission_q(),
-            _where_q(), _agnes_q("unknown")]
-
-
-def _studio_for(q, answers):
-    """One question as its studio screen; BUDGET in the page's own words."""
-    return _studio_spend_screen(q) if q.get("id") == "spend" else _studio_screen(q, answers)
-
-
-def studio_questions(questions=None, guide=None, conditional=False):
-    """The card's questions as studio screens: id, label, title, question, why,
-    example, typed, options. Raises StudioExportError when a screen has no
-    question text, a typed screen has no example, or a choice screen has no
-    options.
-
-    conditional (SPEC B1) adds the purpose screens -- which the card only asks
-    once it knows what the video is for -- each with the ``shows_when`` the page
-    evaluates, and stamps every screen with its own condition. The card's own
-    list is left as it is, so the page and the card still read the same source.
-    """
-    qs = QUESTIONS if questions is None else questions
-    answers = _great_answers(guide)
-    out = [_studio_for(q, answers) for q in qs]
-    if not conditional:
-        return out
-    for screen in out:
-        screen["shows_when"] = _SHOWS_WHEN.get(screen["id"], _EVERY_PURPOSE)
-    for q in _conditional_questions():
-        screen = _studio_for(q, answers)
-        screen["shows_when"] = _SHOWS_WHEN[screen["id"]]
-        out.append(screen)
-    return out
-
-
-def studio_json(questions=None, guide=None, conditional=False):
-    """The studio-json envelope (version 0): every intake question as a studio
-    screen carrying its heading, question, example and price inputs."""
-    screens = studio_questions(questions, guide, conditional)
-    return {"format": "studio-json", "version": 0,
-            "question_count": len(screens), "questions": screens}
+def studio_json():
+    """The questions the mini app shows: ``mini-app/ui/questions.json``, the one file
+    they are written in. Nothing here holds a second copy of their words."""
+    from choice_card.intake_card import questionnaire
+    return questionnaire.load_questions()
 
 
 def main(argv=None):
@@ -2445,7 +2108,7 @@ def main(argv=None):
                     default="text",
                     help="text: raw card for the Claude Code chat. "
                          "openclaw-json / telegram-json: one send payload per message. "
-                         "studio-json: the studio question/price/example export (U1).")
+                         "studio-json: the mini app's questions file.")
     ap.add_argument("--target", default="", help="Telegram chat id (send formats)")
     ap.add_argument("--step", action="store_true",
                     help="one question at a time: print only the NEXT message, "
@@ -2508,13 +2171,10 @@ def main(argv=None):
     #: unbound preview (it shows what a client starting today is asked), and
     #: the frozen one only for a run that already asked it (S75-006 step 5).
     qs = _priced_card(_base_card(a.run_dir or None, purpose_flow))
-    if a.format == "studio-json":                  # U1: the studio export, whole card
+    if a.format == "studio-json":                  # the mini app's questions file
         try:
-            #: the purpose screens ride along with their shows_when, so the
-            #: page can render the flow the card asks (SPEC B1). The export is
-            #: always the NEW card the page serves, never a legacy list.
-            payload = studio_json(_priced_card(QUESTIONS), conditional=True)
-        except StudioExportError as e:
+            payload = studio_json()
+        except (OSError, ValueError) as e:
             sys.stderr.write("studio-json: %s\n" % e)
             return 1                               # refuse loudly, never a half file
         sys.stdout.write(json.dumps(payload, indent=2) + "\n")

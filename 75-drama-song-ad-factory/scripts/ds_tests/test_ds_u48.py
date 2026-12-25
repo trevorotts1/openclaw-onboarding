@@ -42,7 +42,7 @@ SKILL = Path(__file__).resolve().parents[2]
 CORE = SKILL / "scripts" / "core"
 sys.path.insert(0, str(CORE))
 
-from engine import ledger, meter                                      # noqa: E402
+from engine import decisions, ledger, meter                           # noqa: E402
 from engine.testing.fake_kie import FakeClock                         # noqa: E402
 from engine.testing.fake_writer import FakeWriter                     # noqa: E402
 
@@ -461,8 +461,9 @@ def test_r_mem_5_one_of_each_kind_and_every_item_still_finishes(root, monkeypatc
     run = carry_out(new_run(root, text=50, check=50), do, monkeypatch)
     assert_all_done_once(run, 100)
     assert inside.most == {"text": 1, "check": 1}
-    assert "Your computer is busy" in meter.BUSY and "\n" not in meter.BUSY
-    assert said[:90] == [meter.BUSY] * 90           # the one line, all the way through
+    busy = decisions.client_line("meter-busy")
+    assert "Your computer is busy" in busy and "\n" not in busy
+    assert said[:90] == [busy] * 90           # the one line, all the way through
     assert meter.say(run.folder) is None            # and gone when nothing waits any more
     assert all(r["free"] < r["reserve"] for r in readings(run))
 
@@ -528,8 +529,9 @@ def test_r_mem_6_no_download_starts_on_a_full_disk(root, monkeypatch):
     run = new_run(root, clock.time)
     try:
         assert m.room(run, "download", 1, size=10 * MB) == 0
-        assert meter.say(run.folder) == meter.LOW_SPACE
-        assert "low on space" in meter.LOW_SPACE and "\n" not in meter.LOW_SPACE
+        low_space = decisions.client_line("meter-low-space")
+        assert meter.say(run.folder) == low_space
+        assert "low on space" in low_space and "\n" not in low_space
         assert m.room(run, "text", 9) == 5          # only downloads wait
         clock.sleep(2)
 

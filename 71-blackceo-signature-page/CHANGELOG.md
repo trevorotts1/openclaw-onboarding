@@ -4,6 +4,9 @@
 - `shared-utils/signature_launch/design/blocks/story/story.css`, `blocks.json`: the same for the two sections with a picture in one half and the words in the other. Pictures that words stand on, and the round, arched and cut ones, are framed as before.
 - `shared-utils/signature_launch/design/conversion/conversion_plan.py`: a line under a button whose whole message is our checkout page or the next page ("You pay on the next page.", "Your next step is the checkout page.") is refused. A line that names it and says what the visitor gets passes.
 - No page check, mark or limit changes.
+## [1.3.52] - 2026-12-24 - the pin of Skill 74's KIE adapter follows the file
+
+- `references/external-authorities.json`: Skill 71 pin re-stamped to bffdd75a (2026-12-24), veo alias verified harmless to Skill 71.
 
 ## [1.3.50] - 2026-12-24 - the average of a look covers every line, one misread word ends no look, and the client hears first when a model cannot make a page
 

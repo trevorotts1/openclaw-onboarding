@@ -87,6 +87,8 @@ export const AF_LINK_KIND = 'AF-DS-LINK-KIND';
 export const AF_ORDER_MISSING = 'AF-DS-ORDER-MISSING';
 export const AF_FILE_MISSING = 'AF-DS-FILE-MISSING';
 export const AF_STORAGE = 'AF-DS-UP-CAPABILITY';
+/** An upload id as acceptUpload mints it (uploads.js: `u_` + 24 hex). */
+export const UPLOAD_ID_RE = /^u_[a-f0-9]{24}$/;
 /** Same version, different presentation: still immutable, still refused. */
 export const AF_APPROVAL_REVISION = 'APPROVAL_REVISION_CONFLICT';
 /** An upload never arrived, or arrived with different bytes. */
@@ -177,8 +179,9 @@ export function validatePublish(body) {
     }
     if (names.has(f.name)) return bad('file names must be unique.');
     names.add(f.name);
-    if (typeof f.content_type !== 'string' || !/^(audio|image)\//.test(f.content_type)) {
-      return bad('approval files must be audio or image.');
+    if (typeof f.content_type !== 'string'
+      || !(/^(audio|image)\//.test(f.content_type) || f.content_type === 'video/mp4')) {
+      return bad('approval files must be audio, image or video/mp4.');
     }
     if (!Number.isSafeInteger(f.bytes) || f.bytes <= 0 || f.bytes > MAX_APPROVAL_FILE_BYTES) {
       return bad('each file must be a whole number of bytes, under 25 MB.');
@@ -253,6 +256,7 @@ function decisionEnvelope(record) {
     version: record.version,
     presentation_digest: record.presentation_digest,
     decision_id: record.decision_id,
+    upload_id: record.upload_id || null,
   };
 }
 
@@ -505,6 +509,13 @@ async function routeFor(request, c) {
     if (typeof value !== 'string' || value.trim() === '' || value.length > MAX_APPROVAL_TEXT) {
       return fail(400, AF_APPROVAL_BAD, 'value is required.');
     }
+    // Optional on both sides: an older page sends none and answers as today;
+    // an older service ignores it. When present it must be an id this service
+    // minted, never a path: the box fetches the bytes by id alone.
+    const uploadId = body.upload_id === undefined || body.upload_id === null ? null : body.upload_id;
+    if (uploadId !== null && (typeof uploadId !== 'string' || !UPLOAD_ID_RE.test(uploadId))) {
+      return fail(400, AF_APPROVAL_BAD, 'upload_id is not a studio upload.');
+    }
     if (!bucket) return noStore();
 
     const ready = await readJson(bucket, readyPath(clientId, orderId, stage, version));
@@ -527,6 +538,7 @@ async function routeFor(request, c) {
       version,
       presentation_digest: ready.presentation_digest,
       decision_id: decisionId,
+      ...(uploadId ? { upload_id: uploadId } : {}),
     };
     const written = await createOnce(bucket, decisionPath(clientId, orderId, stage, version), record);
     if (written.error) return noStore();

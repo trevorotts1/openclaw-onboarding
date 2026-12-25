@@ -1565,9 +1565,11 @@
       "auth_env": "KIE_API_KEY",
       "vendor_hard_cap_chars": null,
       "vendor_hard_cap_tokens": null,
+      "owner_prompt_cap_chars": 5000,
       "cap_status": "NOT_PUBLISHED",
       "known_inconsistencies": [
-        "image_urls carries [start, end] with generationType FIRST_AND_LAST_FRAMES_2_VIDEO (start AND end picture)."
+        "image_urls carries [start, end] with generationType FIRST_AND_LAST_FRAMES_2_VIDEO (start AND end picture).",
+        "owner_prompt_cap_chars 5,000 is ours, not the vendor's: https://docs.kie.ai/veo3-api/generate-veo-3-video states no prompt maxLength (read 2026-12-24), so the conservative sibling cap of 5,000 that Skill 75 prompt_limits.py carries UNVERIFIED is adopted here as the owner cap."
       ],
       "house_prompt_min_chars": null,
       "house_prompt_target_chars": null,

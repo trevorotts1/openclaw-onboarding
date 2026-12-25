@@ -176,6 +176,16 @@
       "opens_permission": [
         3
       ],
+      "story_detail": {
+        "question": "Tell your story here, in your own words. Say skip if we should write one for you.",
+        "help": "Send one message with your story. Say skip to leave it blank.",
+        "too_long": "That is too long to save. Make it a little shorter and send it again.",
+        "skip": [
+          "skip",
+          "recommended",
+          "none"
+        ]
+      },
       "shows_when": {}
     },
     {
@@ -281,6 +291,17 @@
             3
           ]
         }
+      },
+      "rows_detail": {
+        "name_question": "What name should we use for Person %d? Say skip if we can pick one.",
+        "about_question": "Tell a few words about %s. Say skip if we can write that part.",
+        "help": "Send one short message for each part, or say skip to leave it blank.",
+        "too_long": "That is too long to save. Make it a little shorter and send it again.",
+        "skip": [
+          "skip",
+          "recommended",
+          "none"
+        ]
       },
       "shows_when": {}
     },
@@ -701,6 +722,15 @@
         }
       },
       "recommended_from": "character",
+      "voices_detail": {
+        "question": "Pick a voice for Person %d. Say 1, 2 or 3, or say skip.",
+        "help": "Say the number of a voice for this person, or say skip. Skip keeps your pick above for Person 1. For the rest, skip keeps Voice 1.",
+        "skip": [
+          "skip",
+          "recommended",
+          "none"
+        ]
+      },
       "recommended_fallback": {
         "music": 1,
         "tv": 1
@@ -768,6 +798,14 @@
       "recommended_from": null,
       "quick_test": {
         "label": "Make a quick test first",
+        "question": "Do you want a quick test first? Say yes or no, or say skip.",
+        "help": "Say yes if you want a short test first. Say no or skip if you do not.",
+        "size_question": "Pick a size for your quick test. Say 15 or 30, or say recommended.",
+        "skip": [
+          "skip",
+          "recommended",
+          "none"
+        ],
         "default": false,
         "sizes": [
           {

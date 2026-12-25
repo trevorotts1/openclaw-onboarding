@@ -1,7 +1,7 @@
 ---
 name: drama-song-ad-factory
 description: End-to-end drama-song advertisement factory on OpenClaw: a sung direct-response story (twelve-beat drama song) carried through intake, preflight, storyboard, shot planning, KIE music/lyric/vocal generation (Suno via Skill 68's createTask contract), timed film assembly (FFmpeg), independent music/timing/QC gates, Command Center ad-campaigns delivery, delivery variants and retake management. Standard-library Python control layer with transactional state, spend ledger with recorded ceilings, bounded worker leases and fail-closed recovery. Same canonical methodology and control CLI as the Claude-Nine / Claude Code distribution (999-setup .claude/skills/drama-song-ad-factory) — one skill folder per runtime, shared core, shared exit codes, no bypass of a failed shared guard. Use when asked to produce a drama song ad or song-driven video ad, or to run intake, preflight, resume or QC gates for an existing drama-song campaign run. Not for motion graphics (use motion-video-plus), plain AI video generation (use 67-kie-video), or landing pages (use blackceo-signature-page).
-version: v2.9.261
+version: v2.9.262
 priority: MEDIUM
 ---
 # Drama Song Ad Factory (Skill 75)
@@ -1017,7 +1017,7 @@ send the four-part message ("When something stops the work").
   up to the rate limit; a drip split across passes refuses `RETAKE_DRIP`
   (`core/never_again.py::check_blast`, wired in `retake_manager.plan` and
   `kie_dispatch.refuse_drip`).
-- **KIE rate limit:** new generation submits are paced to **20 per rolling 15 s** per KIE key (the governor's `KIE_MAX = 20`, `KIE_WINDOW_S = 15.0`, a little under KIE's documented 20 per 10 s, so no test batch is needed - one number everywhere, S-13); a 429 means not run and not queued, so resubmit after a wait. See `references/kie-rate-limit.md`.
+- **KIE rate limit:** new generation submits are paced to **20 per rolling 10 s** per KIE key, KIE's documented limit (written once, in `references/speed-limits.json`, and counted by `shared-utils/kie_counter.py` for every skill, so no test batch is needed - one number everywhere, S-13); a 429 means not run and not queued, so resubmit after a wait. See `references/kie-rate-limit.md`.
 
 ## Agnes path (optional)
 
@@ -1333,8 +1333,9 @@ already route through it, and a test fails if one stops.
   output is verified. Masters, SRT files, the song, stems needed for lip-sync and receipts
   are never deleted. Every deletion is logged in the receipt; a failed one prints a WARNING.
 - KIE pacing follows `references/kie-rate-limit.md`. Only NEW generation requests (submit
-  and create task: image, video, lip-sync, music, extend) draw from the bucket of at most 20
-  per rolling 15 seconds, shared across all processes, one bucket per KIE key. Status polls,
+  and create task: image, video, lip-sync, music, extend) draw from the one bucket paced at
+  the KIE pace in `references/speed-limits.json` (20 per rolling 10 seconds, counted by
+  `shared-utils/kie_counter.py`), shared across all processes, one bucket per KIE key. Status polls,
   health checks and record-info reads use a separate gentler limiter (1 request per second
   per process by default, `DSAF_KIE_POLL_INTERVAL_S`) and never consume generation tokens.
   A 429 on a generation request means the job did NOT run and is not queued: back off and
@@ -1363,8 +1364,9 @@ for the whole ad (hard audio-length rule, captions = lyrics, face through the
 call to action), and one repair.
 
 - **ONE shared KIE governor across all lanes** (`SharedGovernor`): at most 20
-  NEW generation requests per rolling 15 s in total, **per-lane share
-  floor(18 / N)** (so 3 lanes -> 6 each), and every submit rides
+  NEW generation requests per rolling 10 s in total (the one pace in
+  `references/speed-limits.json`), **per-lane share floor(18 / N)** (so 3 lanes
+  -> 6 each), and every submit rides
   `load_governor.kie_request`, so a 429 is backed off and **resubmitted, never
   dropped**.
 - **Heavy local jobs (ffmpeg) at most 2 at once across all lanes**, through the
@@ -1375,7 +1377,7 @@ call to action), and one repair.
   twice. Every lane plans against the ONE ledger run, so spend stays under the
   run cap across all lanes together.
 - Tests: `python3 scripts/core/test_lane_planner.py` (180 s -> 3 lanes on shot
-  boundaries; 90 s -> 1 lane; shared governor <= 20 per 15 s across 3 lanes on a
+  boundaries; 90 s -> 1 lane; shared governor <= 20 per 10 s across 3 lanes on a
   fake clock; a ledger-known tag is polled).
 
 ## Installation
@@ -1409,7 +1411,7 @@ with `python3 scripts/core/intake_preflight/factory.py character --client-dir
 <client data folder> save --name <name> --description <text> --image <file>
 [--image ...] --voice-notes <text>`. The library lives inside that client's own
 data folder (`character-library/<name>/`), never shared between clients. Later
-intake cards open with a CHARACTER question when the client has saved characters ("Do you want to create a new character for this ad, or use one you've used before? You have N characters saved with us.", option 1 = create a new character, recommended, then one "Use <Name> - <description>" option per saved character; the recap reads "Character: new" or "Character: <Name> (saved)"). With none saved there is no question: one line says a new character will be created and saved for next time (`character
+intake cards open with a CHARACTER question when the client has saved characters ("Do you want to create a new character for this ad, or use one you've used before? You have N characters saved with us."; the first choice creates a new character, recommended, and each saved character gets its own "Use <Name> - <description>" choice; the recap reads "Character: new" or "Character: <Name> (saved)"). With none saved there is no question: one line says a new character will be created and saved for next time (`character
 --client-dir <dir> card`; `factory.py card --client-dir <dir>` where the
 intake card exists). `character --client-dir <dir> use --name <name>` prints
 the brief fields (name, description, reference images, voice notes) to reuse.

@@ -25,6 +25,8 @@ exits with the code for its `outcome`.
 }
 ```
 
+`client_message` is an optional top-level key (the three plain parts: what went wrong, what to do, getting back on track) added when `outcome` is not `ok`.
+
 Execution outcomes are separate from QC verdicts and board statuses. A
 runtime adapter stops on a nonzero exit instead of guessing from prose.
 

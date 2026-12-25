@@ -10,6 +10,13 @@ frontmatter `version:` field).
 - A Command Center row met by a redirect is not lost: it stays queued and is checked with a GET before anything is sent again.
 - Test: `scripts/core/test_no_redirect_keys.py`.
 
+## v2.9.262 - 2026-12-25 - the Drama Studio engine, phase one, with its switch off
+
+- `scripts/core/engine/`: the parts that were missing between the script and the finished video: the cut plan, the picture prompts and pictures, the clip prompts and the video makers, the join, the polish, the mouth check, the quick test, the reminders and the delivery. The switch ships off: `engine_enabled` is `false` in `references/engine-settings.json`, so new orders do not use it yet.
+- Mini app: the delivery page shows both videos of an order for both shapes, the "Send a photo" button takes a photo, and a video plays on its approval card.
+- Delivery and the edit step find their helper skills under both folder names, with and without the number (`06-ghl-install-pages` or `ghl-install-pages`, `72-motion-video-plus` or `motion-video-plus`).
+- Tests: `scripts/ds_tests/test_ds_*.py`.
+
 ## v2.9.233 - 2026-12-13 - Z18: an install that cannot prove preservation holds instead of replacing
 
 - `scripts/core/x11_install_gate.sh`: `preserve-list` now exits **3**, never 0, when no reviewed manifest could be read, so "no keep list" and "nothing to keep" are finally different answers. A readable manifest with an empty `files` list still exits 0 — that is a proof, not a bypass.

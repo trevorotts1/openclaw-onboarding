@@ -15,6 +15,10 @@ Covers R-SONG-1 to R-SONG-7, the tests written under each rule:
   R-SONG-7  V6_1 and variety 1: with takes_per_request 2 two requests leave in one 10-second
             window; with it set to 1 three leave; exactly 3 takes reach the client; a planted
             variety 0 fails the check
+  R-VID-4   for a music video: the writer's ONE LONG SCENE answer marks one part of the delivery
+            map; through words.json, cut_plan.plan() marks "continuous" only the piece whose cut
+            falls inside that part (the second of one marked pair, pieces 2 and 3 of three); a
+            part no cut touches, a strange answer and an unmarked song mark nothing
 
 Free: the real engine, the real Skill 74 door, the real sender and the song part talk to the
 fake KIE on this computer. Nothing is spent and the network is never touched.
@@ -35,9 +39,12 @@ if _s75o.path.isfile(_s75f):
 del _s75u, _s75o
 # --- end s75 test isolation ---
 import copy
+import hashlib
+import io
 import json
 import sys
 import time
+import wave
 from pathlib import Path
 
 import pytest
@@ -47,7 +54,8 @@ CORE = SKILL / "scripts" / "core"
 SKILL_74 = SKILL.parent / "74-kie-live-adapter" / "scripts" / "kie_live_adapter.py"
 sys.path[:0] = [str(CORE), str(SKILL.parent / "shared-utils")]
 
-from engine import ledger, meter, sender, song                        # noqa: E402
+from engine import (cut_plan, decisions, delivery_check, ladder, ledger, meter,  # noqa: E402
+                    planner, sender, song, timings)
 from engine.testing.fake_kie import FakeKie                          # noqa: E402
 
 GB = 1024 ** 3
@@ -432,6 +440,437 @@ def test_r_song_7_with_one_take_per_request_three_requests_leave(tmp_path, monke
     assert sorted(end.items) == ["song-01", "song-02", "song-03"]
     takes = json.loads((run_folder / "sound" / "takes.json").read_text(encoding="utf-8"))
     assert len(takes["takes"]) == 3 and len({t["file"] for t in takes["takes"]}) == 3
+
+
+# ── Wave-4 walk D1/D2: a map for every sheet, a brief for every sheet ───────
+
+#: Three distinct valid sheets: the same sung body, a different spoken opener and close each.
+SHEETS = [
+    LYRICS,
+    LYRICS.replace("The phone rang at midnight and I almost let it go.",
+                   "My brother called at midnight and I picked up fast.")
+          .replace("And that is where the story starts for us.",
+                   "And by sunrise the whole street smells of cinnamon."),
+    LYRICS.replace("The phone rang at midnight and I almost let it go.",
+                   "The oven clicked at midnight and the kitchen woke.")
+          .replace("And that is where the story starts for us.",
+                   "And every neighbour knocks before the coffee brews."),
+]
+
+
+class _AllSungDetector:
+    """The fake singing detector: every part comes back sung, planted misses included."""
+
+    def score_stem_window(self, file, start, end):
+        return {"sung": True, "appendix_a_sung": True, "pcr": 0.9, "notes": 9}
+
+
+def test_walk_three_sheets_each_mapped_and_briefed_and_sheet3_miss_counted(
+        tmp_path, monkeypatch):
+    room_to_work(monkeypatch)
+    assert "Your change: sing lower." in song.lyrics_brief(
+        60, "Song words. Your change: sing lower.")
+    folder = tmp_path / "run-sheets"
+    order = {"video": "music", "length_s": 60, "takes_per_request": 2,
+             "song": {"style": STYLE, "title": "Rise", "negative_tags": "",
+                      "vocal_gender": "f"}}
+    items = [{"id": "lyrics-%02d" % n, "kind": "text", "counted": True,
+              "note": "The song words, version %d" % n, "waits_for": []}
+             for n in (1, 2, 3)] + song_items(1)
+    with FakeKie(seconds=0.0) as kie:
+        kie.on("ai-music-api/generate", songs=2, ext=".mp3", data=b"la la la")
+        run_folder = start_song_run(folder, monkeypatch, kie, order, items)
+        run = ledger.Ledger(run_folder)
+        # D2: the briefs land on the waiting sheets before any sheet is written
+        song.Song().work(run)
+        for n in (1, 2, 3):
+            brief = run.items["lyrics-%02d" % n].get("brief") or ""
+            assert "Spoken Intro" in brief and "2 choruses" in brief \
+                and "120 sung words" in brief, brief
+        for n, text in enumerate(SHEETS, 1):
+            path = run_folder / "words" / ("lyrics-%02d.txt" % n)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+            run.move("lyrics-%02d" % n, "writing")
+            run.land("lyrics-%02d" % n, file=str(path))
+        end = drive(run_folder, monkeypatch)
+        sends = sends_ok(kie)
+
+    assert len(sends) == 2
+    assert sends[0]["input"]["lyrics"] == SHEETS[0]      # the sheet in use, as today
+    # D1: every landed sheet has its map, and delivery.json is still the sheet in use
+    for n, text in enumerate(SHEETS, 1):
+        path = run_folder / "sound" / ("delivery-%02d.json" % n)
+        assert json.loads(path.read_text(encoding="utf-8")) == song.make_map(text), n
+    assert song.load_map(run_folder) == song.make_map(SHEETS[0])
+    assert song.load_map(run_folder, "sound/delivery-03.json") == song.make_map(SHEETS[2])
+
+    # A planted miss on sheet 3 (its spoken opener and ending sung) is caught and counted
+    monkeypatch.setitem(sys.modules, "singing_detector", _AllSungDetector())
+    lines = [ln for ln in SHEETS[2].splitlines() if ln and not ln.startswith("[")]
+    flat = [w for ln in lines for w in ln.split()]
+    step = 60.0 / len(flat)
+    words = [{"word": w, "start": round(i * step, 3), "end": round((i + 1) * step, 3)}
+             for i, w in enumerate(flat)]
+    got = delivery_check.verdict(delivery_check.listen(
+        "take.wav", song.load_map(run_folder, "sound/delivery-03.json"), words))
+    assert got["off"] == 2 and "opening" in got["line"] and "ending" in got["line"], got
+
+    # ...and the remake count for a landed request stops at two
+    end.add([{"id": "song-99", "kind": "sound", "counted": True,
+              "note": "Song request 99", "waits_for": []}])
+    take_file = end.items["song-01"]["files"][0]
+    for want in (1, 2):
+        end.move("song-99", "ready")
+        end.land("song-99", file=take_file, job={"task_id": "again-%d" % want})
+        assert timings.remake(end, "song-99", "delivery: planted miss") is True, \
+            end.items["song-99"]["status"]
+        assert end.items["song-99"]["remade"] == want
+    end.move("song-99", "ready")
+    end.land("song-99", file=take_file, job={"task_id": "again-3"})
+    assert timings.remake(end, "song-99", "delivery: planted miss") is False
+    assert end.items["song-99"]["remade"] == 2
+
+
+# ── R-VID-4: one long scene, marked by the story on a part of the delivery map ──
+
+#: A clean song with the writer's one-line answer: Verse 2 is one long scene.
+ANSWERED = LYRICS + "\n\nONE LONG SCENE: Verse 2"
+#: Where every lyric line of LYRICS sits in a 90-second take. The cut at 45 falls inside Verse 2:
+#: its third line ends at 44.75 and its fourth starts at 45.25, a half-second gap centred on 45.
+SPANS_90 = [
+    ("The phone rang at midnight and I almost let it go.", 0.5, 3.5),
+    ("I packed my bag and left the town", 4.5, 7.0),
+    ("The rain was falling on my face", 7.5, 10.0),
+    ("I did not turn to look behind", 10.5, 13.0),
+    ("I found a quieter, kinder place", 13.5, 16.5),
+    ("We rise above the noise tonight", 17.5, 20.5),
+    ("We hold the line and burn the light", 21.0, 24.0),
+    ("No storm can take what we have found", 24.5, 27.5),
+    ("We rise together, safe and sound", 28.0, 31.0),
+    ("The morning came in silver light", 32.0, 35.0),
+    ("I heard a new song in the air", 38.0, 41.0),
+    ("The fear went out with each small step", 42.0, 44.75),
+    ("I stood up tall and walked away", 45.25, 48.5),
+    ("We rise above the noise tonight", 49.5, 52.5),
+    ("We hold the line and burn the light", 53.0, 56.0),
+    ("No storm can take what we have found", 56.5, 59.5),
+    ("We rise together, safe and sound", 60.0, 63.0),
+    ("And that is where the story starts for us.", 64.0, 67.0),
+]
+
+#: A 120-second song (three choruses) whose Verse 2 has twelve lines and spans both cuts, 45 and 90.
+LONG_SCENE = """[Spoken Intro]
+The phone rang at midnight and I almost let it go.
+
+[Verse 1]
+I packed my bag and left the town
+The rain was falling on my face
+I did not turn to look behind
+I found a quieter, kinder place
+
+[Chorus]
+We rise above the noise tonight
+We hold the line and burn the light
+No storm can take what we have found
+We rise together, safe and sound
+
+[Verse 2]
+I packed my bag and left the town
+The rain was falling on my face
+I did not turn to look behind
+I found a quieter, kinder place
+We rise above the noise tonight
+We hold the line and burn the light
+No storm can take what we have found
+We rise together, safe and sound
+The morning came in silver light
+I heard a new song in the air
+The fear went out with each small step
+I stood up tall and walked away
+
+[Chorus]
+We rise above the noise tonight
+We hold the line and burn the light
+No storm can take what we have found
+We rise together, safe and sound
+
+[Chorus]
+We rise above the noise tonight
+We hold the line and burn the light
+No storm can take what we have found
+We rise together, safe and sound
+
+[Spoken Outro]
+And that is where the story starts for us.
+
+[End]"""
+SPANS_120 = [
+    ("The phone rang at midnight and I almost let it go.", 0.5, 3.5),
+    ("I packed my bag and left the town", 4.5, 7.0),
+    ("The rain was falling on my face", 7.5, 10.0),
+    ("I did not turn to look behind", 10.5, 13.0),
+    ("I found a quieter, kinder place", 13.5, 16.0),
+    ("We rise above the noise tonight", 17.0, 20.0),
+    ("We hold the line and burn the light", 20.5, 23.0),
+    ("No storm can take what we have found", 23.5, 26.0),
+    ("We rise together, safe and sound", 26.5, 29.0),
+    ("I packed my bag and left the town", 30.0, 32.0),
+    ("The rain was falling on my face", 33.0, 35.0),
+    ("I did not turn to look behind", 36.0, 38.0),
+    ("I found a quieter, kinder place", 39.0, 41.0),
+    ("We rise above the noise tonight", 42.0, 44.75),
+    ("We hold the line and burn the light", 45.25, 48.0),
+    ("No storm can take what we have found", 50.0, 52.0),
+    ("We rise together, safe and sound", 53.0, 55.0),
+    ("The morning came in silver light", 60.0, 63.0),
+    ("I heard a new song in the air", 87.5, 89.75),
+    ("The fear went out with each small step", 90.25, 93.0),
+    ("I stood up tall and walked away", 95.0, 97.0),
+    ("We rise above the noise tonight", 99.0, 101.5),
+    ("We hold the line and burn the light", 102.0, 104.5),
+    ("No storm can take what we have found", 105.0, 107.5),
+    ("We rise together, safe and sound", 108.0, 110.5),
+    ("We rise above the noise tonight", 111.0, 112.5),
+    ("We hold the line and burn the light", 112.75, 114.25),
+    ("No storm can take what we have found", 114.5, 116.0),
+    ("We rise together, safe and sound", 116.25, 117.75),
+    ("And that is where the story starts for us.", 118.5, 119.5),
+]
+
+
+def test_r_vid_4_the_writers_answer_marks_one_part_of_the_map():
+    brief = song.lyrics_brief(90, "")
+    assert "ONE LONG SCENE:" in brief and brief.count("ONE LONG SCENE:") == 2
+    built = song.build_song(ANSWERED, STYLE, "Rise", 90, negative_tags="")
+    doc = built["delivery_map"]
+    assert [p["name"] for p in doc["parts"] if p.get("long_scene")] == ["Verse 2"]
+    assert sum(p.get("long_scene") is True for p in doc["parts"]) == 1
+    assert song.check_map(doc) == []
+    # the answer line is not a lyric line and never goes to Suno
+    assert "ONE LONG SCENE" not in built["lyrics"]
+    assert built["lyrics"].strip() == LYRICS.strip()
+    assert built["request"]["input"]["lyrics"].strip() == LYRICS.strip()
+    assert len(song.parse_sheet(ANSWERED)) == len(song.parse_sheet(LYRICS)) == 6
+    # the map made from the text holds the same mark; the answer may sit at the top too
+    assert song.make_map(ANSWERED) == doc
+    assert song.make_map("ONE LONG SCENE: Verse 2\n" + LYRICS) == doc
+    # a spoken part answers to its Spoken name as well
+    spoken = song.make_map(LYRICS + "\n\nONE LONG SCENE: Spoken Intro")
+    assert [p["name"] for p in spoken["parts"] if p.get("long_scene")] == ["Intro"]
+    # the check can fail: a mark that is not true, and two marked parts
+    bad = copy.deepcopy(doc)
+    bad["parts"][3]["long_scene"] = "yes"
+    assert any("long_scene is not true" in p for p in song.check_map(bad)), song.check_map(bad)
+    two = copy.deepcopy(doc)
+    two["parts"][1]["long_scene"] = True
+    assert any("only one part is one long scene" in p for p in song.check_map(two))
+
+
+def test_r_vid_4_a_wrong_or_strange_answer_means_no_mark_and_never_stops_the_song():
+    for answer in ("Verse 9", "Chorus", "banana", "", "Spoken Chorus", "none"):
+        text = LYRICS + "\n\nONE LONG SCENE: " + answer
+        built = song.build_song(text, STYLE, "Rise", 90, negative_tags="")
+        assert not any(p.get("long_scene") for p in built["delivery_map"]["parts"]), answer
+        assert built["request"]["input"]["lyrics"].strip() == LYRICS.strip(), answer
+    # two answer lines, and a sheet with no answer line at all: no mark either
+    twice = song.make_map(LYRICS + "\nONE LONG SCENE: Verse 2\nONE LONG SCENE: Verse 1")
+    assert not any(p.get("long_scene") for p in twice["parts"])
+    plain = song.make_map(LYRICS)
+    assert not any(p.get("long_scene") for p in plain["parts"])
+    # and the one-long-scene sentence is in every brief the writer gets
+    assert "ONE LONG SCENE:" in song.lyrics_brief(60, "Song words. Your change: sing lower.")
+
+
+def aligned_words(spans):
+    """Suno's alignedWords for these (text, start, end) lines: each line's words spread evenly."""
+    words = []
+    for text, start, end in spans:
+        tokens = text.split()
+        step = (end - start) / len(tokens)
+        words += [{"word": word, "success": True, "startS": round(start + k * step, 3),
+                   "endS": round(start + (k + 1) * step, 3)} for k, word in enumerate(tokens)]
+    return words
+
+
+def tone(length_s, number=0):
+    """A real WAV take of this many seconds; `number` tells one file from another."""
+    out = io.BytesIO()
+    with wave.open(out, "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(1000)
+        f.writeframes((b"|%05d" % number).ljust(int(length_s * 2000), b"\0"))
+    return out.getvalue()
+
+
+class PickedSuno(FakeKie):
+    """The fake KIE for a picked song: real WAV takes, Suno's word times, and the voice split."""
+
+    def __init__(self, lengths, aligned):
+        super().__init__(seconds=0.0)
+        self.takes, self.tracks, self.aligned = list(lengths), {}, aligned
+        self.on(timings.TIMING, sync={"alignedWords": aligned})
+
+    def _create(self, asked):
+        told = super()._create(asked)
+        task = (told.get("data") or {}).get("taskId")
+        if task and asked["model"] == "ai-music-api/generate":
+            made = self.takes.pop(0) if len(self.takes) > 1 else self.takes[0]
+            for n, length in enumerate(made):
+                key = hashlib.sha256(("%s/%d" % (task, n)).encode()).hexdigest()[:32]
+                self.tracks[key] = {"task": task, "data": tone(length, len(self.tracks) + 1)}
+        return told
+
+    def _info(self, task):
+        told = super()._info(task)
+        job, data = self.jobs.get(task), told.get("data") or {}
+        if data.get("state") == "success" and job["model"] == "ai-music-api/generate":
+            data["resultJson"] = json.dumps({"data": [
+                {"id": key, "audio_url": "%s/files/%s/%s.wav" % (self.url, task, key)}
+                for key, t in self.tracks.items() if t["task"] == task]})
+        elif data.get("state") == "success" and job["model"] == timings.SPLIT:
+            data["resultJson"] = json.dumps({"resultUrls": [
+                "%s/files/%s/ab12_%s.wav" % (self.url, task, n) for n in ("Instrumental", "Vocals")]})
+        return told
+
+    def answer(self, method, path, body):
+        name = path.rsplit("/", 1)[-1].split(".")[0]
+        if path.startswith("/files/"):
+            return 200, self.tracks[name]["data"] if name in self.tracks else tone(60)
+        return super().answer(method, path, body)
+
+
+class PickedRun:
+    """A clean run on the real engine up to the picked song: the song part, the fake writer, the
+    fake KIE's takes, word times and split, and timings.py writing sound/words.json."""
+
+    def __init__(self, folder, monkeypatch, length, sheet):
+        (folder / "data").mkdir()
+        self.patch, self.sheet_text, self.length = monkeypatch, sheet, length
+        self.kie = PickedSuno([[length, length]], aligned_words(SPANS_120 if length == 120 else SPANS_90))
+        for name, value in {
+                "OPENCLAW_HOME": folder / "openclaw", "OPENCLAW_DATA_ROOT": folder / "data",
+                "DSAF_GOVERNOR_DIR": folder / "counter", "KIE_LIVE_CACHE_DIR": folder / "cache",
+                "KIE_API_KEY": "not-a-real-key", "KIE_LIVE_ADAPTER_MODE": "active",
+                "KIE_LIVE_API_BASE": self.kie.url, "KIE_LIVE_UPLOAD_BASE": self.kie.url,
+                "KIE_LIVE_MIN_SPACING": "0", "KIE_PROMPT_POLICY_TEST_OFF": "1"}.items():
+            monkeypatch.setenv(name, str(value))
+        monkeypatch.setattr(sender, "LOOK_GAPS_S", ((float("inf"), 0.01),))
+        monkeypatch.setattr(decisions, "FACES", {})
+        monkeypatch.setattr(meter, "METER", meter.Meter(
+            memory=lambda: (64 * GB, 60 * GB), used_by=lambda pid: 0, files=lambda: 4096,
+            disk=lambda folder: 10 ** 12))
+        self.folder = (folder / "openclaw" / "drama-runs" / "run").resolve()
+        planner.plan(self.folder, {
+            "video": "music", "length_s": length, "longest_clip_s": 45, "takes_per_clip": 1,
+            "takes_per_request": 2, "characters": 1, "places": 1, "products": 0, "see": ["sound"],
+            "quality": "best", "song": {"title": "Rise", "style": STYLE}})
+
+    def stand_in(self, run):
+        """The fake writer and looks: every lyric sheet is the test's sheet; nothing else writes."""
+        for item in list(run.items.values()):
+            name = item["id"]
+            if item["kind"] == "text" and item["status"] == "todo" and run.can_start(item):
+                run.move(name, "writing")
+                if name.startswith("lyrics"):
+                    path = self.folder / "words" / (name + ".txt")
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(self.sheet_text, encoding="utf-8")
+                    run.land(name, file=str(path))
+                else:
+                    run.land(name)
+            elif (item["status"] == "ready" and name.startswith("check-")
+                    and not name.startswith("check-take-")):
+                run.land(name)
+        takes = timings._json(self.folder / song.TAKES_FILE) or {}
+        if len(takes.get("takes") or ()) == 3 and "song-choice" not in run.decisions:
+            decisions.ask(run, "song-choice", options=["Song 1", "Song 2", "Song 3"])
+        return False
+
+    def engine(self):
+        def client(run):
+            if run.decisions.get("song-choice", {}).get("status") == "open":
+                decisions.answer(self.folder, "song-choice", "Song 1", "question box")
+            return False
+
+        def decide(run):
+            decisions.work(run)
+
+        made = [client, self.stand_in, decide, meter.work, song.work, timings.Timings().work,
+                ladder.work, sender.Sender().work]
+        self.patch.setattr(ledger, "_workers", lambda: made)
+        told = ledger.engine(sleep=lambda seconds: time.sleep(0.01))
+        assert "error" not in told[str(self.folder)], told
+        return ledger.Ledger(self.folder)
+
+
+def picked_plan(tmp_path, monkeypatch, name, length, sheet):
+    """The cut plan of a picked song, from the writer's sheet through song.py, timings.py and
+    cut_plan.plan() -- never from a hand-written plan."""
+    folder = tmp_path / name
+    folder.mkdir()
+    run = PickedRun(folder, monkeypatch, length, sheet)
+    end = run.engine()
+    assert end.decisions["song-choice"]["status"] == "answered"
+    words = json.loads((run.folder / "sound" / "words.json").read_text(encoding="utf-8"))
+    assert words["lines"] and words["length_s"] == float(length)
+    doc = cut_plan.plan(run.folder, 45)
+    run.kie.close()
+    return run, words, doc
+
+
+def marked_line_parts(piece):
+    return {line["part"] for line in piece["lines"] if line.get("long_scene")}
+
+
+def expected_continuous(doc):
+    """A piece is marked exactly when it and the piece before both hold a line of the marked part."""
+    out = [False]
+    for before, piece in zip(doc["pieces"], doc["pieces"][1:]):
+        out.append(bool(marked_line_parts(before) & marked_line_parts(piece)))
+    return out
+
+
+def test_r_vid_4_one_marked_part_across_a_cut_marks_the_second_piece(tmp_path, monkeypatch):
+    run, words, doc = picked_plan(tmp_path, monkeypatch, "across", 90, ANSWERED)
+    assert (run.folder / "sound" / "delivery.json").is_file()
+    assert [p["name"] for p in song.load_map(run.folder)["parts"] if p.get("long_scene")] == [
+        "Verse 2"]
+    assert [line.get("long_scene") for line in words["lines"]] == [
+        None] * 9 + ["Verse 2"] * 4 + [None] * 5
+    assert [line["part"] for line in words["lines"][9:13]] == ["Verse 2"] * 4
+    assert [p["length_s"] for p in doc["pieces"]] == [45.0, 45.0]
+    assert [marked_line_parts(p) for p in doc["pieces"]] == [{"Verse 2"}, {"Verse 2"}]
+    assert [p.get("continuous") for p in doc["pieces"]] == [None, True]
+    assert expected_continuous(doc) == [False, True]
+
+
+def test_r_vid_4_three_pieces_inside_one_part_mark_pieces_2_and_3(tmp_path, monkeypatch):
+    run, words, doc = picked_plan(tmp_path, monkeypatch, "inside", 120,
+                                  LONG_SCENE + "\n\nONE LONG SCENE: Verse 2")
+    assert [p["length_s"] for p in doc["pieces"]] == [45.0, 45.0, 30.0]
+    assert [marked_line_parts(p) for p in doc["pieces"]] == [{"Verse 2"}] * 3
+    assert [p.get("continuous") for p in doc["pieces"]] == [None, True, True]
+    assert expected_continuous(doc) == [False, True, True]
+
+
+def test_r_vid_4_a_part_no_cut_touches_and_an_unmarked_song_mark_nothing(tmp_path, monkeypatch):
+    # Verse 1 sits wholly inside the first piece: it holds no cut, so no piece is marked
+    run, words, doc = picked_plan(tmp_path, monkeypatch, "untouched", 90,
+                                  LYRICS + "\n\nONE LONG SCENE: Verse 1")
+    assert [marked_line_parts(p) for p in doc["pieces"]] == [{"Verse 1"}, set()]
+    assert not any("continuous" in p for p in doc["pieces"])
+    # no answer line at all: still every piece, none marked and none held back
+    run, words, doc = picked_plan(tmp_path, monkeypatch, "plain", 90, LYRICS)
+    assert "long_scene" not in json.dumps(words)
+    assert [p["length_s"] for p in doc["pieces"]] == [45.0, 45.0]
+    assert not any("continuous" in p for p in doc["pieces"])
+    # the mark is not read from a hand-written plan: with no mark in words.json, even a marked
+    # map file leaves every piece unmarked
+    run, words, doc = picked_plan(tmp_path, monkeypatch, "none", 90,
+                                  LYRICS + "\n\nONE LONG SCENE: none")
+    assert not any("continuous" in p for p in doc["pieces"])
 
 
 if __name__ == "__main__":

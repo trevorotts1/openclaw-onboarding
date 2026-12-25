@@ -1,8 +1,19 @@
 """Shared durable card adapter for the factory and direct intake-card CLI.
 
-All question text and option data come from intake_card. The adapter changes
-transport and persistence only; intake_session owns answer validation.
+A chat is asked from one of two cards, and ``_asks_from_file`` is the one place
+that picks:
+
+  * ``mini-app/ui/questions.json``, the file the mini app reads, through
+    ``questionnaire.py``: every new chat once ``engine_enabled`` is on;
+  * today's card (``intake_card``, ``intake_session``) while it is off. Today's
+    flow reads that card's answers (purpose, episode length, budget, photos).
+
+A chat keeps the card it began with, whatever the switch says later. When it is
+locked in, the answers of the file go to the engine (``factory.engine_order``),
+and only there: the flow of today cannot read them. Apart from that the adapter
+changes transport and persistence only.
 """
+import contextlib
 import importlib
 import json
 import os
@@ -12,6 +23,37 @@ from pathlib import Path
 
 EXIT = {"ok": 0, "waiting": 2, "parked": 3, "rejected": 4, "error": 1}
 SCHEMA = "blackceo.intake-session/cli/v1"
+#: The saved chat of a client who is asked from questions.json.
+FILE_CARD = "blackceo.intake-session/questions-file/v1"
+SETTINGS = Path(__file__).resolve().parents[3] / "references" / "engine-settings.json"
+
+
+def engine_enabled():
+    """The one switch (U40): off unless the settings file says true. Only a new chat and a new
+    mini app order ask it; what has begun stays where it began."""
+    try:
+        return json.loads(SETTINGS.read_text(encoding="utf-8"))["engine_enabled"] is True
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _asks_from_file(a, card, purpose_flow):
+    """True when this chat is asked from questions.json (see the top of this file)."""
+    def saved(path):
+        try:
+            doc = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            doc = None                   # today's card reports an unreadable file
+        return doc if isinstance(doc, dict) else {}
+    if _session_path(a).exists():
+        return saved(_session_path(a)).get("schema") == FILE_CARD
+    launch = getattr(a, "run_state_file", "")
+    launch = saved(launch) if launch else {}
+    if launch.get("intro_shown"):
+        return launch.get("intake_card") == FILE_CARD
+    run_dir = getattr(a, "run_dir", "")  # without one (SKILL.md), only the run state says new
+    return ((bool(purpose_flow) or not run_dir) and getattr(a, "purpose_flow", None) is None
+            and card._run_history(run_dir) is None and engine_enabled())
 
 
 def _error(code, detail):
@@ -27,7 +69,7 @@ def _session_path(a):
     return Path(a.run_state_file).resolve().with_name("intake-session.json")
 
 
-def _intro(a, purpose_flow, session):
+def _intro(a, purpose_flow, session, from_file=False):
     """Return (intro message or None, frozen flow).
 
     No pending question is recorded behind the intro: the first question is
@@ -52,7 +94,12 @@ def _intro(a, purpose_flow, session):
         if (getattr(a, "reply", []) or getattr(a, "seed_answers_file", None)
                 or state.get("intro_shown") or _session_path(a).exists()):
             return None, purpose_flow
-        from choice_card.intake_card.intro import INTRO
+        from choice_card.intake_card import intro, questionnaire
+        if from_file:
+            words = intro.build(questionnaire.load_questions()["main_question_count"])
+            state["intake_card"] = FILE_CARD
+        else:
+            words = intro.INTRO
         state["intro_shown"] = True
         state["intake_purpose_flow"] = bool(purpose_flow)
         fd, tmp = tempfile.mkstemp(prefix=".intake-intro-", suffix=".json", dir=str(path.parent))
@@ -66,7 +113,132 @@ def _intro(a, purpose_flow, session):
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)
-        return INTRO, purpose_flow
+        return words, purpose_flow
+
+
+def _to_the_engine(a, path, locked_in):
+    """What the run needs of a chat: where the client is (a question of the engine goes to that chat),
+    and at the end the locked-in answers. ``questionnaire`` saved the order beside the chat.
+
+    Nothing that goes wrong here costs the client a message: a run whose start did not work is on the
+    engine's list, and the next ``factory.py resume`` starts it or says what is wrong."""
+    run = path.parent.parent if path.parent.name == "control" else path.parent
+    try:
+        if getattr(a, "target", ""):
+            from choice_card.intake_card import delivery_outbox
+            with contextlib.suppress(delivery_outbox.OriginConflict):       # it knows its chat already
+                delivery_outbox.save_origin(str(run), {"channel": "telegram", "conversation_id": a.target})
+        if locked_in:
+            order = run / "control" / "order.json"
+            if not order.exists():           # a chat without a run folder keeps its files in one place
+                order.parent.mkdir(exist_ok=True)
+                os.replace(path.with_name("order.json"), order)
+            from intake_preflight import factory
+            factory.start_engine_run(run)
+    except Exception as why:                 # noqa: BLE001 - see above
+        print("engine: %s: %r" % (run, why), file=sys.stderr)
+
+
+def _file_turn(a, session):
+    """One turn of a chat asked from questions.json: at most one reply, saved
+    before the next message goes out.
+
+    The file is kept with the chat, so an update cannot change the choices under
+    a question the client is looking at. Only the client's own plan is looked at
+    again on every turn: when it came or went, what the client sees because of it
+    is shown again before a reply counts."""
+    from choice_card.intake_card import questionnaire
+    if getattr(a, "seed_answers_file", None):
+        raise ValueError("earlier answers cannot be loaded into this card; ask the client")
+    path = _session_path(a)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    replies = list(getattr(a, "reply", None) or [])
+    with session.session_lock(str(path) + ".lock"):
+        new = not path.exists()
+        state = ({"schema": FILE_CARD, "created_at": session._now(), "events": [], "answers": {},
+                  "done": False, "questions": questionnaire.load_questions(),
+                  "profile": _profile(a, questionnaire)}
+                 if new else json.loads(path.read_text(encoding="utf-8")))
+
+        def talk(said):
+            return questionnaire.conversation(
+                said, questions=state["questions"], profile=state["profile"],
+                answers=state["answers"], save_dir=str(path.parent))
+
+        def show(turn):
+            pending = {"id": turn["next"] or "recap", "message": turn["message"]}
+            state["pending"] = dict(pending, digest=session._digest(pending))
+
+        before = None
+        if not (new or state["done"]):
+            state["profile"].setdefault("own_plan_ready", False)      # begun before the chat had it
+            before = talk([])["message"]
+            state["profile"].update(_own_plan())
+        turn = talk([])
+        changed = before not in (None, turn["message"])
+        if new or changed:
+            state["answers"] = turn["answers_by_id"]
+            show(turn)
+        shown, reason = state["pending"], None
+        if replies:
+            given = (getattr(a, "question_id", None), getattr(a, "question_digest", None))
+            reason = ("INTAKE_ALREADY_CONFIRMED" if state["done"] else
+                      "QUESTION_NOT_PRESENTED" if new else
+                      "ONE_REPLY_AT_A_TIME" if len(replies) > 1 else
+                      "ANSWER_SOURCE_REQUIRED" if getattr(a, "reply_source", "client") != "client" else
+                      "QUESTION_ID_MISMATCH" if changed or given[0] not in (None, shown["id"])
+                      or given[1] not in (None, shown["digest"]) else None)
+        message = questionnaire.LOCKED_IN if state["done"] else shown["message"]
+        if reason == "QUESTION_ID_MISMATCH":
+            message = session.QUESTION_CHANGED_TEXT + "\n\n" + message
+        if replies and reason is None:
+            turn = talk(replies)
+            fits = turn["exit_code"] == 0
+            state["events"].append({
+                "sequence": len(state["events"]) + 1, "raw_answer": replies[0], "source": "client",
+                "source_ref": getattr(a, "answer_source_ref", None), "at_utc": session._now(),
+                "question_id": shown["id"], "question_digest": shown["digest"], "accepted": fits})
+            if fits:
+                state["answers"], state["done"] = turn["answers_by_id"], turn["done"]
+                message = turn["message"]
+                # after "Not yet" the Permission question is still the one waiting
+                show(talk([]) if turn["outcome"] == "waiting_permission" else turn)
+            else:                        # R-INT-8: how to answer, then the same question
+                reason, message = "INVALID_OPTION", turn["message"] + "\n\n" + shown["message"]
+        if new or changed or replies:
+            session._write(path, state)
+    _to_the_engine(a, path, state["done"])
+    return {"done": state["done"], "answers": turn["answers"], "message": message,
+            "outcome": "waiting" if reason else "ok",
+            "reason_code": reason or ("INTAKE_CONFIRMED" if state["done"] else "INTAKE_WAITING"),
+            "question_id": None if state["done"] else state["pending"]["id"],
+            "question_digest": None if state["done"] else state["pending"]["digest"],
+            "answered_count": len(turn["answers"]), "total_count": turn["total"],
+            "session_path": str(path), "pending": state["pending"]}
+
+
+def _profile(a, questionnaire):
+    """What this computer has, for the choices and the one tip (R-INT-10). No key is read,
+    only whether one is set."""
+    from engine import roads
+    key = roads.load()["roads"]["openrouter"]["key_env"]
+    return {"runtime": getattr(a, "runtime", None) or roads.profile_for(),
+            "openrouter": bool(os.environ.get(key)),
+            "ultra_priced": questionnaire.ultra_priced({}), **_own_plan()}
+
+
+def _own_plan():
+    """May the client's own plan be picked here, and the one line about it (T04-23, R-VID-9).
+
+    The engine's `video_generic` is the one judge, as for the mini app
+    (studio_bridge.own_plan_line). Any fault in it is a no: the chat goes on. Only the yes
+    or no and that line are kept: never the plan's key, its name or an address."""
+    try:
+        from engine import video_generic
+        line = video_generic.plan_line(video_generic.OWN)
+    except Exception:  # noqa: BLE001 - never stop a chat on this
+        line = None
+    return {"own_plan_ready": bool(line), "own_plan_line": line}
 
 
 def _emit(a, state, stdout):
@@ -107,8 +279,9 @@ def run(a, questions=None, purpose_flow=None, stdout=None):
         return _emit(a, _error("INTAKE_SESSION_UNAVAILABLE", str(exc)), stdout)
     try:
         from choice_card.intake_card import intake_card as card
-        intro, purpose_flow = _intro(a, purpose_flow, session)
-        if questions is None:
+        from_file = _asks_from_file(a, card, purpose_flow)
+        intro, purpose_flow = _intro(a, purpose_flow, session, from_file)
+        if questions is None and not from_file:
             #: S75-006 / S75X-W1-U1: a run that keeps the frozen pre-S75-006 card
             #: must be presented with THAT list -- defaulting to the new card here
             #: printed a ten-screen preview under a run about to be asked
@@ -126,6 +299,8 @@ def run(a, questions=None, purpose_flow=None, stdout=None):
                      "question_id": None, "question_digest": None,
                      "answered_count": 0, "total_count": None,
                      "session_path": str(_session_path(a)), "pending": None}
+        elif from_file:
+            state = _file_turn(a, session)
         else:
             # A default recomputed from the intro marker or other progress is
             # not an instruction to switch a session that already chose its flow.

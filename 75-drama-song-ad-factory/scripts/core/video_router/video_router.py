@@ -24,6 +24,8 @@ Contract:
   model-agnostic; explicit model wins).
 - Catalog rows marked pin_only serve an explicit pin only; unpinned routing
   never selects them.
+- No Kling model is ever routed (kling_refusal): a Kling pin is REJECTED with
+  a plain reason, and unpinned routing leaves every Kling row out.
 - Unmet capability parks with a reason, no model id. Undetermined catalog data
   (NOT_PUBLISHED / empty lists / no such field) never becomes support: it is
   reported as undetermined and, for capabilities, blocks selection
@@ -134,6 +136,25 @@ AUDIO_OFF_FIELDS = frozenset({
     "audio", "generate_audio", "generate_audio_switch", "audio_setting",
     "audio_url", "sound"})
 AUDIO_MODES = ("disabled", "enabled", "any")
+
+
+#: Reason code for a Kling id, here and at the model lock.
+KLING_CODE = "KLING_NOT_USED"
+
+
+def kling_refusal(model_id):
+    """The plain reason a Kling id is refused, or None for any other id.
+
+    Trevor's order (Drama Studio spec, R-VID-1): "no id that starts with
+    `kling` can be sent by the engine". The rule stands here only;
+    kie_dispatch.model_lock imports it.
+    """
+    name = str(model_id or "").strip()
+    if not name.lower().startswith("kling"):
+        return None
+    return ("%s is a Kling model, and Kling models are not used any more. "
+            "Nothing was sent and nothing was charged. Pick another video "
+            "model." % name)
 
 
 class CatalogError(Exception):
@@ -515,6 +536,9 @@ def route(req, catalog_path=None):
         errors.append("prefer must be 'fast' when present")
     if errors:
         return _reject("INVALID_REQUEST", "; ".join(errors))
+    kling = kling_refusal(pin)
+    if kling:
+        return _reject(KLING_CODE, kling)
 
     req = dict(req)
     req["audio"] = audio_mode
@@ -621,8 +645,10 @@ def route(req, catalog_path=None):
     # Eligible set: proven-unmet capability blocks; undetermined capability
     # also blocks (fail-closed); constraints block only on proven mismatch.
     # pin_only rows serve an explicit pin only, so the unpinned pool excludes
-    # them and routing matches a catalog without those rows.
-    pool = [m for m in models if not m.get("pin_only")]
+    # them and routing matches a catalog without those rows. Kling rows are out
+    # of it too, so a request only they can serve parks as UNMET_CAPABILITY.
+    pool = [m for m in models if not m.get("pin_only")
+            and not kling_refusal(m.get("canonical_model_id"))]
     considered, eligible_rows = [], []
     for index, model in enumerate(pool):
         model_id = model.get("canonical_model_id")

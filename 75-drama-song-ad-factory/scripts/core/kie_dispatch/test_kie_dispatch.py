@@ -262,8 +262,8 @@ def test_video_wait_budget():
                      "credits_consumed": 30}),
     })
     env, db, fake, _ = run_case(script, "vidwait",
-                                model="kling-3.0/video",
-                                lock_model="kling-3.0/video")
+                                model="bytedance/seedance-2-mini",
+                                lock_model="bytedance/seedance-2-mini")
     w_argv = fake.argv_of("wait")
     check("video: wait budget 1200",
           w_argv and w_argv[w_argv.index("--timeout") + 1] == "1200",
@@ -303,8 +303,8 @@ def test_wait_timeout_keeps_task_id():
                                "msg": "deadline 300s reached"}}),
     })
     env, db, fake, _ = run_case(script, "waittimeout",
-                                model="kling-3.0/video",
-                                lock_model="kling-3.0/video")
+                                model="bytedance/seedance-2-mini",
+                                lock_model="bytedance/seedance-2-mini")
     check("wait-timeout: waiting", env["outcome"] == "waiting",
           str(env["outcome"]))
     check("wait-timeout: reason unknown-outcome-no-retry",

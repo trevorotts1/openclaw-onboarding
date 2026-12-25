@@ -2,7 +2,7 @@
 """speed.py: pure send-and-read rules for the KIE dispatch path.
 
 Plan 06 F-SPD-1..3 (blast, tiered poll, chain child), F-SPD-7 (ledger
-stamps), and plan section 9 rows N-79 (one burst, paced 20 per 15 s, no
+stamps), and plan section 9 rows N-79 (one burst at the one KIE pace, no
 drip), N-80 (outlier re-send), N-87 (spend guard), N-88 (resubmit at
 once), N-92 (read by expected finish, clip length shot+1), N-97 (slow
 route head start), 10B/10D.
@@ -13,7 +13,7 @@ network, no spend. Callers do the sleeping and the sending.
 from __future__ import annotations
 
 import json
-import os
+import sys
 from pathlib import Path
 
 TOOL_NAME = "speed"
@@ -23,9 +23,9 @@ _HERE = Path(__file__).resolve()
 SPEED_LIMITS_PATH = _HERE.parents[3] / "references" / "speed-limits.json"
 
 # Static fallback mirrors references/speed-limits.json. A missing or
-# unreadable file falls back to these, never to zero.
+# unreadable file falls back to these, never to zero. The pace has no
+# fallback: see pacing().
 _DEFAULT = {
-    "pacing": {"requests_per_window": 20, "window_seconds": 15.0},
     "poll_tiers_seconds": [2.0, 5.0, 10.0],
     "poll_early_window_seconds": 30.0,
     "poll_tier_mid_seconds": 180.0,
@@ -60,16 +60,17 @@ def load_limits(path=None):
     return merged
 
 
-def pacing(limits=None):
-    """(requests, window_seconds) - the one send pace everywhere (N-79)."""
-    lim = limits if isinstance(limits, dict) else load_limits()
-    raw = lim.get("pacing") or {}
-    try:
-        req = int(raw.get("requests_per_window") or 20)
-        win = float(raw.get("window_seconds") or 15.0)
-    except (TypeError, ValueError):
-        req, win = 20, 15.0
-    return req, win
+def pacing():
+    """(requests, window_seconds) - the one send pace everywhere (N-79).
+
+    Read by the reader every KIE sender uses (shared-utils/kie_counter.py).
+    No readable pace file is its plain KieRateLimitError, never a number.
+    """
+    core = str(_HERE.parents[1])
+    if core not in sys.path:
+        sys.path.insert(0, core)
+    from load_governor.load_governor import kie_pace
+    return kie_pace()
 
 
 def poll_interval_s(elapsed_s, limits=None):
