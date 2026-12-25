@@ -3,7 +3,8 @@
 - `scripts/visual_check.py`: "top-of-page", "Top of page" and "the top of the page" are one place. Before, a page that both readers had marked 8 or more in every line was thrown out for the hyphens. Where nothing but reasons is refused, `result.json` names them under `notes_to_write_again`.
 - `scripts/visual_repair.py`: that reader is then asked once more, for those reasons only, with why each was refused. `SKILL71_REVIEWER_TASK` says `reasons` to the reviewer command (it says `look` otherwise). A receipt that moved a mark, a verdict or an automatic failure is put back. Reasons that are refused again leave the page refused, as before.
 - `scripts/swarm_runner.py`: the same for the reviews of the words and the other stages. A review whose paper is refused (a note under 40 characters, a failed review without its defects, a scores file that cannot be read) is asked for once more with the exact reason. A review that comes back with other marks blocks the stage, and so does a second refusal.
-- No mark, limit or number of rounds changes.
+- `scripts/swarm_runner.py`: the writer of a page's words (stage `copy`) has 30 minutes instead of 15. The first draft of a real sign-up page was cut off at 15 with its last file still to write, and the second try then took 11 more. Every other worker keeps its time. The runner tells each worker how many seconds it has (`SKILL71_WORKER_SECONDS`), so it asks for no repair that cannot end in time.
+- No mark, no other limit and no number of rounds changes.
 - This entry also brings the changelog in step with `VERSION`, which stood at 1.3.53.
 
 ## [1.3.51] - 2026-12-25 - a picture beside the words keeps its own shape, and a line under a button says what the visitor gets

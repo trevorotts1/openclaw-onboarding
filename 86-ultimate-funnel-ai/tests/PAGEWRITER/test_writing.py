@@ -231,6 +231,17 @@ class Writing(unittest.TestCase):
             adapter._answered("", command, run, "opt_in", "long-form", None)
             again = desk.read(run / "private/runner-state.json")["nodes"]
             self.assertEqual(again, {"copy:work:stage": {"status": "pending", "attempts": [], "retry_context": f"\n{adapter_module.RETURNED}\n{said}\n"}})
+            # Words that were never finished: the runner's own lines to the next writer stay in the record, and a writer's own reason is said.
+            for held, told in (("\n## Retry context (failure class: timeout)\n\nThe previous attempt timed out with no valid partial outputs. Retry once in the retry lane.\n",
+                                "No page was made: its words were not finished."),
+                               ("\n## Retry context (failure class: validation)\n\nThe previous attempt exited 2. Stderr tail:\n\nThe model refused the key.\n",
+                                "No page was made: The model refused the key.")):
+                desk.write(run / "private/runner-state.json", {"nodes": {"copy:work:stage": {
+                    "status": "blocked", "blocked_reason": "timeout failure after 1 retry (attempt 2)", "retry_context": held}}})
+                with mock.patch.object(adapter_module.skill71, "call", return_value={"exit_code": 1, "output": "- blocked: copy:work:stage"}):
+                    answer = adapter.handle(command)
+                self.assertEqual(answer["message"], told)
+                self.assertRegex(answer["details"]["full_text"], "^the writing of the page refused: copy:work:stage: ")
         words = adapter_module.skill71
         quoted = words.remarks_in_words(json.dumps(["1) Remove additions such as 'I did not take a dozen pictures' and 'That is the part I did not say out loud. I loved "
                                                     "those mornings.' Use only the owner's events.; claims scored 4: The letter adds 'I loved it. So did they."]))
@@ -886,7 +897,7 @@ class Writing(unittest.TestCase):
 
             wanted = {"fields": ["first_name", "last_name", "email"], "consent": "By sending this form you agree that we may contact you by email."}
             self.assertEqual(settle(page("phone", "zhc_visit_ref"), form_fields="name and email"), (1, wanted))
-            with self.assertRaisesRegex(desk.Stop, "asks for first name, last name and email address, but the form form-1 in your account asks for "
+            with self.assertRaisesRegex(desk.Stop, "asks for first name, last name and email address, but your sign-up form asks for "
                                                    "first name, last name, email address, phone number. Change that form"):
                 settle(page("zhc_visit_ref"), form_fields="name and email")
             # Where the owner said nothing, the form is read too, and its own fields are the ones the words name.
@@ -902,7 +913,7 @@ class Writing(unittest.TestCase):
             settled = settle(page("last_name", "phone", "zhc_visit_ref") + upload)
             self.assertEqual(settled, (1, {**wanted, "fields": ["first_name", "email"], "asks": ["first_name", "email", "Your logo & font"]}))
             self.assertIn("asks only for first name, email address and Your logo & font", desk.Desk(SKILL_71, folder).graded(False))
-            with self.assertRaisesRegex(desk.Stop, "your account asks for first name, last name, email address, Your logo & font. Change that form"):
+            with self.assertRaisesRegex(desk.Stop, "but your sign-up form asks for first name, last name, email address, Your logo & font. Change that form"):
                 settle(page("phone", "zhc_visit_ref") + upload, form_fields="name and email")
             self.assertEqual(desk.form_asks(upload.replace(b'"file-upload"', b'"file-upload d-none"').decode()), set())
             with self.assertRaisesRegex(desk.Stop, "asks for first name, and it has to ask for an email address too. Add one to it in Convert & Flow"):
@@ -950,12 +961,18 @@ class Writing(unittest.TestCase):
             desk.write(Path(folder) / "writing/facts.json", {"page_kind": "opt_in", "form_id": "form-1", "answers": {"form_fields": "email"}})
             desk.Desk(SKILL_71, folder).form_fields()
             self.assertEqual(names, [f"{website.AGENT}/1.0 (plain HTTPS request; no browser)"])
-            for answer[:], said in (([200, button], "form-1 has no fields yet, so nobody can fill it in. Add email address to it"),
-                                    ([200, item.format('<input name="company">')], "but the form form-1 in your account asks for company. Change that form"),
+            # The name stands in the form's page as Convert & Flow sends it: one list, where every thing says at which places its own values stand.
+            named = ('<script type="application/json" data-nuxt-data="nuxt-app" data-ssr="true" id="__NUXT_DATA__">'
+                     '[["ShallowReactive",1],{"data":2},{"name":7,"domain":3},"x",{"form":5,"locationId":6,"name":8},{},"location-1","Convert & Flow","THE NAME"]</script>')
+            for answer[:], said in (([200, button], "Your sign-up form has no fields yet, so nobody can fill it in. Add email address to it"),
+                                    ([200, button + named.replace("THE NAME", "Join | the class")], r'^Your sign-up form "Join \| the class" has no fields yet, so nobody'),
+                                    ([200, item.format('<input name="company">') + named.replace("THE NAME", "Form 7")],
+                                     'but your sign-up form "Form 7" asks for company. Change that form'),
+                                    ([200, item.format('<input name="company">')], "but your sign-up form asks for company. Change that form"),
                                     ([200, item.format('<input name="company" type="hidden">')], "asks for nothing I can read"),
-                                    ([200, "<p>One moment</p>"], r"did not show me your sign-up form form-1 \(it sent another page\).*Open http.*/form-1 in your browser"),
-                                    ([403, ""], r"did not show me your sign-up form form-1 \(it answered 403\).*ask for this page again in a few minutes"),
-                                    ([404, ""], "form-1 is not in Convert & Flow: its page answers 404. Name a form that is in your account")):
+                                    ([200, "<p>One moment</p>"], r"did not show me the sign-up form you named \(it sent another page\).*Open http.*/form-1 in your browser"),
+                                    ([403, ""], r"did not show me the sign-up form you named \(it answered 403\).*ask for this page again in a few minutes"),
+                                    ([404, ""], "^The sign-up form you named is not in Convert & Flow: its page answers 404. Name a form that is in your account")):
                 with self.subTest(said), self.assertRaisesRegex(desk.Stop, said):
                     desk.Desk(SKILL_71, folder).form_fields()
 
@@ -967,7 +984,7 @@ class Writing(unittest.TestCase):
             desk.write(Path(folder) / "writing/facts.json", {"page_kind": "opt_in", "form_id": "form-1", "answers": {}})
             empty = b'<form class="form-builder--wrap"><button type="submit">Send</button></form>'
             with mock.patch.object(desk.urllib.request, "urlopen", side_effect=lambda *_, **__: io.BytesIO(empty)), \
-                    self.assertRaisesRegex(desk.Stop, "form-1 has no fields yet, so nobody can fill it in. Add first name, last name, email address and phone number"):
+                    self.assertRaisesRegex(desk.Stop, "Your sign-up form has no fields yet, so nobody can fill it in. Add first name, last name, email address and phone number"):
                 desk.Desk(SKILL_71, folder).form_fields()
 
     def test_the_first_button_is_the_main_one(self):

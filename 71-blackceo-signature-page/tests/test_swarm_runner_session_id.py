@@ -220,6 +220,21 @@ class SwarmSessionIdTest(unittest.TestCase):
                 self.assertIn("is not valid JSON" if papers[0] == "no JSON" else "note is 5 characters; at least 40 required"
                               if papers[0] == short else "note is 4 characters", brief)
 
+    def test_the_words_of_a_page_have_30_minutes_and_every_worker_is_told_its_own_time(self):
+        """A real first draft was cut off at 15 minutes, with its last file still to write."""
+        run = self.new_run("time")
+        (run / "brief.md").write_text("The brief.\n", encoding="utf-8")
+        runner = swarm_runner.Runner(run, self.contract, {}, {}, "generic-shell", "custom-worker", stages=["copy", "font-action-plan"])
+        minutes = {name: runner.timeout_for(node) / 60 for name, node in runner.nodes.items() if node["kind"] != "stageclose"}
+        self.assertEqual(minutes, {"copy:work:stage": 30, "copy:review:stage": 10, "font-action-plan:work:stage": 15})
+        with mock.patch.object(swarm_runner.governed_runner, "admit"), \
+                mock.patch.object(swarm_runner.subprocess, "run", side_effect=subprocess.TimeoutExpired("custom-worker", 1)) as start:
+            for name in minutes:
+                node = runner.nodes[name]
+                runner.spawn_worker(node, run / "brief.md", "note.md", runner.timeout_for(node))
+        self.assertEqual([(one.kwargs["timeout"], one.kwargs["env"]["SKILL71_WORKER_SECONDS"]) for one in start.call_args_list],
+                         [(1800, "1800"), (600, "600"), (900, "900")])
+
     def test_d16fu4_a3_a_start_that_times_out_is_recorded_under_its_id(self):
         for runtime in CLAUDE_RUNTIMES:
             with self.subTest(runtime=runtime):

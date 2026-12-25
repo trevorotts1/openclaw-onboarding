@@ -116,7 +116,10 @@ RUNTIME_TEMPLATES = {
 # Plan timeouts (seconds): prompt write 15m, prompt review 10m, image review
 # 10m, wireframe part render 20m. Generation is bounded by Skill 74's own
 # wait unless --timeout-generation is given.
+# The words of a page have 30m: a real draft and the repairs its checks asked
+# for took 26, and at 15 it was cut off with nothing to review (2026-12-25).
 TIMEOUTS = {
+    ("copy", "work"): 30 * 60,
     ("image-inventory-prompts", "work"): 15 * 60,
     ("image-inventory-prompts", "review"): 10 * 60,
     ("image-generation-qc", "review"): 10 * 60,
@@ -761,8 +764,10 @@ class Runner:
         argv = fill_command(cmd, values)
         started = self.clock.now()
         try:
+            # The worker is told how long it has, so it asks for no repair that cannot end in time.
             proc = subprocess.run(argv, text=True, capture_output=True,
-                                  timeout=timeout_s, cwd=str(self.run_dir))
+                                  timeout=timeout_s, cwd=str(self.run_dir),
+                                  env={**os.environ, "SKILL71_WORKER_SECONDS": str(timeout_s or "")})
             out = proc.stdout or ""
             session = None
             for line in out.splitlines():

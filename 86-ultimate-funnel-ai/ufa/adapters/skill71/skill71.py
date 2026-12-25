@@ -67,10 +67,11 @@ class NoAnswer(Exception):
 class SkillRefused(Exception):
     """Skill 71 refused the step, or one of its checks refused the page."""
 
-    def __init__(self, what, lines, exit_code=1, *, code="provider_refused", remarks=None):
+    def __init__(self, what, lines, exit_code=1, *, code="provider_refused", remarks=None, plain=None):
         super().__init__("; ".join(lines) or what)
         self.what, self.lines, self.exit_code, self.code = what, list(lines), exit_code, code
         self.remarks = remarks  # what the reviewer of the words said, as it wrote it, when that is what stopped the page
+        self.plain = plain  # what the owner reads where the lines are a program's own
 
 
 def line_text(text):

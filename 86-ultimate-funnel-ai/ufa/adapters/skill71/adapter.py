@@ -39,7 +39,7 @@ from ufa.releases.history.history import write_note
 from . import asking, promise, question_block, skill71, writing
 
 VERSION_A, VERSION_B = "A", "B"
-WRITE_SECONDS = 7200  # the swarm runner's own limits (900 seconds a writer, 600 a reviewer, one retry each) end it much sooner
+WRITE_SECONDS = 7200  # a runner that hangs ends here: its own limits (1800 seconds for the words, 900 for the fonts, 600 a review) come first
 WRITTEN = ("copy/internal-manuscript.md", "copy/public-copy.md", "copy/copy-manifest.json",
            "font-action-plan/font-map.json", "font-action-plan/action-plan.md")
 REWRITES = 2  # how often a refused look sends the page back to its writer; each time the copy's own checks and a whole new look follow
@@ -122,12 +122,12 @@ class Skill71Adapter:
                     command, "failed", skill71.review_message(sentences), self._at(), failure_code=exc.code,
                     recovery_action="Ask for the page again: the writer starts from the reviewer's remarks, and the new words are reviewed anew.",
                     details={"remarks": sentences, "full_text": "\n".join(exc.lines)})
-            message = " ".join([f"{exc.what} refused:", "; ".join(exc.lines) or f"exit code {exc.exit_code}"])
-            plain = skill71.without_paths(message)
+            said = "; ".join(exc.lines)
+            full = f"{exc.what} refused: {said or f'exit code {exc.exit_code}'}"  # which of our steps it was says nothing to an owner
+            plain = re.sub(r"^[a-z]+(?= )", lambda word: word[0].capitalize(), skill71.without_paths(exc.plain or said or full))
             return records.result_for(
                 command, "failed", skill71.line_text(plain), self._at(), failure_code=exc.code,
-                recovery_action="Read what Skill 71 reported, fix it, then ask again.",
-                **({"details": {"full_text": message}} if plain != message else {}))
+                recovery_action="Read what Skill 71 reported, fix it, then ask again.", details={"full_text": full})
 
     # ---- small helpers ------------------------------------------------------------------------------
 
@@ -657,7 +657,8 @@ class Skill71Adapter:
                 _, by_review, remarks = str(node.get("blocked_reason") or "").partition(REVIEW_FAILED)
                 if by_review:
                     raise skill71.SkillRefused("the writing of the page", [f"{name}: {node['blocked_reason']}"], remarks=remarks)
-            raise skill71.SkillRefused("the writing of the page", self._why_stopped(client_id, run_id) or stopped or skill71.output_lines(answer))
+            raise skill71.SkillRefused("the writing of the page", self._why_stopped(client_id, run_id) or stopped or skill71.output_lines(answer),
+                                       plain=f"No page was made: {self._worker_said(client_id, run_id) or 'its words were not finished.'}")
         self._desk("primary", folder, run_dir)
         answer = skill71.call(self.host, [sys.executable, Path(folder).parent / "shared-utils/signature_launch/design/conversion/conversion_plan.py",
                                           run_dir], folder=str(run_dir), timeout=self.timeout)
@@ -672,6 +673,11 @@ class Skill71Adapter:
         """What each stopped piece of writing said last: the runner itself keeps only that it stopped."""
         return [skill71.line_text(f"{name}: {str(node.get('retry_context') or node.get('blocked_reason')).split('Stderr tail:')[-1]}")
                 for name, node in self._stopped(client_id, run_id)]
+
+    def _worker_said(self, client_id, run_id):
+        """The writer's own reason, such as a model that cannot be reached. The runner's other words are for the next writer, not for an owner."""
+        said = (str(node.get("retry_context") or "").partition("Stderr tail:")[2].strip() for _, node in self._stopped(client_id, run_id))
+        return next(filter(None, said), "")
 
     def _keep_client_choices(self, client_id, run_id, kept):
         """Put the client's checkout, imported launch plan and publishing target back in the intake Skill 71 wrote anew:

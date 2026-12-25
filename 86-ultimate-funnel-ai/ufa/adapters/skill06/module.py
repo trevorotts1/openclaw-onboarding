@@ -150,11 +150,11 @@ class Skill06:
         if got.get("ok") and command["location_id"] in (got.get("body") or ""):
             return
         if got.get("ok") or got.get("status") in (400, 404):
-            raise Skill6CallError("refused", clip(f"This page's sign-up form reaches nobody: the form {form_id} is not in this Convert & Flow "
-                                  "account."), failure_code="missing_prerequisite", retry="never",
+            raise Skill6CallError("refused", "This page's sign-up form reaches nobody: the form it names is not in this Convert & Flow account.",
+                                  failure_code="missing_prerequisite", retry="never",
                                   recovery="Make the form with form.prerequisites and form.build, then build the page with that form's id.")
-        raise Skill6CallError("failed", clip(f"Convert & Flow did not show the page's sign-up form {form_id}, so nobody knows yet where its "
-                              "entries go."), failure_code="unavailable", retry="same_request",
+        raise Skill6CallError("failed", "Convert & Flow did not show the page's sign-up form, so nobody knows yet where its entries go.",
+                              failure_code="unavailable", retry="same_request",
                               recovery="Send the same request again in a few minutes.")
 
     def _guard(self, operation, inputs):

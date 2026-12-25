@@ -93,7 +93,7 @@ class TestPageCheck(unittest.TestCase):
         self.assertEqual("This page is not there yet: the work on it was cut off before its files were kept, so it counts as not built.", result["message"])
         self.assertIn("Build the page again", result["recovery_action"])
 
-    def test_a_scripts_folder_path_stays_in_the_details(self):
+    def test_a_scripts_folder_path_and_the_name_of_our_own_step_stay_in_the_details(self):
         r = rig.Rig(self)
         said = "the look refused: runs/client-a/run-1/look/packet.json is not there"
 
@@ -101,7 +101,7 @@ class TestPageCheck(unittest.TestCase):
             raise skill71.SkillRefused("the look", ["runs/client-a/run-1/look/packet.json is not there"], 1)
         r.adapter._handlers["page.check"] = refuses
         result = page_check(r)
-        self.assertEqual(("the look refused: a file of the page is not there", said), (result["message"], result["details"]["full_text"]))
+        self.assertEqual(("A file of the page is not there", said), (result["message"], result["details"]["full_text"]))
         records.check("result", result)
 
     def test_without_a_look_no_receipt_is_reported(self):

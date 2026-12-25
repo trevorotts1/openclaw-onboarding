@@ -141,6 +141,16 @@ def form_asks(page):
     return asked - {"full_name"} | ({"first_name", "last_name"} if "full_name" in asked else set())
 
 
+def form_name(page):
+    """The name the owner gave a form, or None. Its public page holds it in one list of values, where every thing says at which places its own stand."""
+    held = re.search(r"<script\b[^>]*\bid=\"__NUXT_DATA__\"[^>]*>(.*?)</script>", page, re.S)
+    try:
+        values = json.loads(held[1])
+        return " ".join(values[next(one["name"] for one in values if isinstance(one, dict) and {"form", "locationId", "name"} <= one.keys())].split()) or None
+    except (TypeError, ValueError, StopIteration, IndexError, AttributeError):
+        return None
+
+
 def in_words(text):
     """The words of a text without its marks and markers: how a sentence is compared between files that write it differently."""
     return " ".join(re.findall(r"[^\W_]+", re.sub(r"\]\([^)\s]*\)", "] ", text).casefold()))
@@ -248,31 +258,32 @@ class Desk:
 
     def form_read(self, fields, chosen):
         """The names of what the account's own form asks for, in the order the page's words use; stops when that cannot be known or used."""
-        form, page, told = self.facts["form_id"], "", "it sent another page"
-        address = FORM_PAGE + urllib.parse.quote(form, safe="")
+        page, told = "", "it sent another page"
+        address = FORM_PAGE + urllib.parse.quote(self.facts["form_id"], safe="")
         try:
             with urllib.request.urlopen(urllib.request.Request(address, headers={"User-Agent": OUR_NAME}), timeout=60) as answer:
                 page = answer.read(MOST_BYTES).decode("utf-8", errors="replace")
         except urllib.error.HTTPError as why:
             if why.code in (400, 404):
-                raise Stop(f"Your sign-up form {form} is not in Convert & Flow: its page answers {why.code}. Name a form that is in your account, "
+                raise Stop(f"The sign-up form you named is not in Convert & Flow: its page answers {why.code}. Name a form that is in your account, "
                            "then ask for this page again.") from None
             told = f"it answered {why.code}"
         except (OSError, http.client.HTTPException):
             told = "no full answer came"
         if "form-builder--" not in page:  # stands in the page of every form, an empty one too
-            raise Stop(f"Convert & Flow did not show me your sign-up form {form} ({told}), so I cannot tell what it asks for. Open {address} in your "
+            raise Stop(f"Convert & Flow did not show me the sign-up form you named ({told}), so I cannot tell what it asks for. Open {address} in your "
                        "browser. If you see the form there, ask for this page again in a few minutes. If you do not, name another form.")
-        shown = form_asks(page)
+        shown, name = form_asks(page), form_name(page)
+        form = f'sign-up form "{name}"' if name else "sign-up form"  # the number of a form says nothing to its owner
         if not shown and not re.search(r"<(?:input|select|textarea)\b", page):
-            raise Stop(f"Your sign-up form {form} has no fields yet, so nobody can fill it in. Add {writing.in_words(fields)} to it in Convert & Flow "
+            raise Stop(f"Your {form} has no fields yet, so nobody can fill it in. Add {writing.in_words(fields)} to it in Convert & Flow "
                        "and save it, or name another form. Then ask for this page again.")
         asks = [one for one in (*writing.FORM_FIELDS, *sorted(shown - {*writing.FORM_FIELDS})) if one in shown]
         if chosen and shown != set(fields):
-            raise Stop(f"You said the sign-up form asks for {writing.in_words(fields)}, but the form {form} in your account asks for "
+            raise Stop(f"You said the sign-up form asks for {writing.in_words(fields)}, but your {form} asks for "
                        f"{writing.named(asks) or 'nothing I can read'}. Change that form, name another one, or say which of these the form may ask for.")
         if "email" not in shown:  # the page's own form cannot be made without it
-            raise Stop(f"Your sign-up form {form} asks for {writing.named(asks) or 'nothing I can read'}, and it has to ask for an email address too. Add one "
+            raise Stop(f"Your {form} asks for {writing.named(asks) or 'nothing I can read'}, and it has to ask for an email address too. Add one "
                        "to it in Convert & Flow and save it, or name another form. Then ask for this page again.")
         return asks
 
