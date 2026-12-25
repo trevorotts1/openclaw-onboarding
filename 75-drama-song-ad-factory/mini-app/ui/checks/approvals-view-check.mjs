@@ -519,6 +519,83 @@ const first = await render(SAMPLE);
   }
 }
 
+// ── 6b. a decision card with a video: native player, named, above the buttons ──
+{
+  const D64 = "e".repeat(64);
+  const vUrl = `/api/studio/orders/${ORDER_ID}/approvals/script/5/${D64}/file/1-Your-quick-test.mp4`;
+  const vFile = { name: "1-Your-quick-test.mp4", url: vUrl, content_type: "video/mp4",
+    sha256: "3".repeat(64), bytes: 869 };
+  const vItem = { stage: "script", version: 5,
+    text: "Here is your quick test. Make the full video?",
+    choices: [{ n: 1, label: "Yes (recommended)" }, { n: 2, label: "Change something" },
+      { n: 3, label: "Stop here" }],
+    files: [vFile], answer: null };
+  const origCreateVideo = globalThis.document.createElement;
+  globalThis.document.createElement = function (tag) {
+    const n = origCreateVideo(tag);
+    if (String(tag).toUpperCase() === "VIDEO") {
+      n.readyState = 0;
+      n.error = null;
+      n.paused = true;
+      n.pause = () => { n.paused = true; };
+      n.dispatch = (type) => { for (const fn of (n.listeners[type] || []).slice()) fn({ type }); };
+      n.removeEventListener = (type, fn) => {
+        n.listeners[type] = (n.listeners[type] || []).filter((f) => f !== fn);
+      };
+      n.load = () => setTimeout(() => {
+        n.readyState = 3;
+        n.dispatch("canplaythrough");
+      }, 60);
+    }
+    return n;
+  };
+  try {
+    const svc = fakeService([vItem]);
+    const seenV = [];
+    svc.fetchApprovalMedia = async (url) => {
+      seenV.push(url);
+      const blob = typeof Blob === "function"
+        ? new Blob([new Uint8Array(869)], { type: "video/mp4" }) : { size: 869 };
+      return { blob, sha256: vFile.sha256 };
+    };
+    globalThis.studioService = svc;
+    const root = makeElement("div");
+    await renderApprovalsFor({ order_id: ORDER_ID }, root);
+    const card = findCard(root, "script");
+    const video = walk(card).find((n) => n.tagName === "VIDEO");
+    const decisionButtons = buttonsIn(card);
+    rule("a decision video is a native player with controls and no autoplay",
+      !!video && video.getAttribute("controls") !== null
+        && video.getAttribute("autoplay") === null
+        && video.getAttribute("preload") === "metadata",
+      video ? `controls=${video.getAttribute("controls")} autoplay=${video.getAttribute("autoplay")}` : "no video");
+    rule("a decision video fits a phone width and carries its name",
+      !!video && video.getAttribute("style") === "max-width:100%"
+        && video.getAttribute("aria-label") === "Your quick test"
+        && textOf(card).includes("Your quick test"), video ? video.getAttribute("aria-label") : "no video");
+    rule("a decision video sits above the three buttons, locked until it can play",
+      !!video && decisionButtons.length === 3
+        && walk(card).indexOf(video) < walk(card).indexOf(decisionButtons[0])
+        && decisionButtons.every((b) => "disabled" in b.attrs)
+        && seenV.includes(vUrl), seenV.join(","));
+    await new Promise((r) => setTimeout(r, 200));
+    const settled = findCard(root, "script");
+    const settledVideo = walk(settled).find((n) => n.tagName === "VIDEO");
+    const settledButtons = buttonsIn(settled);
+    rule("a decision video shows the fetched blob and unlocks the buttons",
+      !!settledVideo && String(settledVideo.getAttribute("src") || "").startsWith("blob:")
+        && settledButtons.length === 3
+        && settledButtons.every((b) => !("disabled" in b.attrs)),
+      settledVideo ? String(settledVideo.getAttribute("src")) : "no video");
+    await click(findButton(settled, "Yes (recommended)"));
+    rule("the video card still answers: Yes (recommended) sends 1",
+      svc.sent()[0]?.[4] === "1" && svc.sent()[0]?.[2] === "script" && svc.sent()[0]?.[3] === 5,
+      JSON.stringify(svc.sent()[0]));
+  } finally {
+    globalThis.document.createElement = origCreateVideo;
+  }
+}
+
 // ── 7. the answer lands back on the card, in words ───────────────────────────
 {
   const { root } = await render(SAMPLE);
