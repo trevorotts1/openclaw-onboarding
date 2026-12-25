@@ -691,6 +691,7 @@ def test_media_library_and_skill72_find_their_neighbour_under_both_folder_names(
         for name in saved:
             sys.modules.pop(name, None)
 
+    forget()                                     # an earlier test may have imported the real modules
     try:
         monkeypatch.syspath_prepend(str(fake_tools("ghl-install-pages", "https://plain.example")))
         assert deliver.media_library(file) == "https://plain.example/upload"
