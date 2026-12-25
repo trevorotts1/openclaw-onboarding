@@ -103,6 +103,19 @@ class _Again(Exception):
         self.unreadable = unreadable
 
 
+REDIRECT_SENTENCE = (
+    "The vision model's address tried to send this call on to another address, so I stopped before "
+    "your private key could go there; check the vision address in this computer's settings."
+)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A followed redirect would carry the key to another address."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 # ── which model sees ────────────────────────────────────────────────────────
 
 def catalog(path=None):
@@ -250,10 +263,12 @@ def _ask(cfg, prompt, images):
     if key:
         request.add_header("Authorization", "Bearer " + key)
     try:
-        with urllib.request.urlopen(request, timeout=ASK_TIMEOUT_S) as got:
+        with urllib.request.build_opener(_NoRedirect).open(request, timeout=ASK_TIMEOUT_S) as got:
             answer = json.loads(got.read().decode("utf-8"))
         content = answer["choices"][0]["message"]["content"]
     except Exception as why:                       # noqa: BLE001 - tried again with a gap
+        if isinstance(why, urllib.error.HTTPError) and 300 <= why.code < 400:
+            raise _Again(REDIRECT_SENTENCE) from None
         raise _Again("the eyes road did not answer: %s: %s" % (type(why).__name__, why)) from why
     return content, _cost(answer)
 

@@ -386,13 +386,13 @@ class RetryClassification(unittest.TestCase):
         # (a) the stdlib transport maps the three transient codes to an
         # un-dispatched TransportOutage instead of returning a terminal 4xx.
         outbox = CS.Outbox(db_path=":memory:", workspace=WS)
-        original = CS.urllib.request.urlopen
-        self.addCleanup(setattr, CS.urllib.request, "urlopen", original)
+        opener = CS.urllib.request.OpenerDirector
+        self.addCleanup(setattr, opener, "open", opener.open)
         for code in (408, 425, 429):
             def transient(*args, **kwargs):
                 raise urllib.error.HTTPError("http://cc.test/api/ad-campaigns/j",
                                              code, "transient", {}, io.BytesIO(b""))
-            CS.urllib.request.urlopen = transient
+            opener.open = transient
             with self.assertRaises(CS.TransportOutage) as caught:
                 outbox._http_sender("PATCH", "/api/ad-campaigns/j",
                                     {"stage_slug": "research", "status": "in_progress"})

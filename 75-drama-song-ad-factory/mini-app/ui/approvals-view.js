@@ -58,7 +58,7 @@
 // =============================================================================
 
 // The page's link key parser — T07 owns service-client.js (32 or 64 hex).
-import { linkKey } from "./service-client.js";
+import { keyedFetch, linkKey } from "./service-client.js";
 
 // The page's own heading words. A card past its first version says so, so the
 // client can tell a first look from a second one.
@@ -228,7 +228,7 @@ async function fetchMedia(file) {
   if (typeof entry.url !== "string" || !MEDIA_ROUTE.test(entry.url)) {
     throw named("That media address is not this studio's approval route.", "APPROVAL_MEDIA_REFUSED");
   }
-  const res = await fetch(entry.url, { headers: { "x-ds-key": key }, cache: "no-store" });
+  const res = await keyedFetch(entry.url, { headers: { "x-ds-key": key }, cache: "no-store" });
   if (!res.ok) {
     if (Number(res.status) === 400) {
       const data = await res.json().catch(() => null);

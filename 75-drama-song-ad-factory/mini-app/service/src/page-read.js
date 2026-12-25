@@ -109,6 +109,7 @@ async function askWriter(text, choices, env, signal) {
   if (!env.DS_WRITER_URL || !env.DS_WRITER_MODEL) return null;
   const res = await fetch(env.DS_WRITER_URL, {
     method: 'POST',
+    redirect: 'manual', // a followed redirect would carry the key to another address
     signal,
     headers: {
       'content-type': 'application/json',
