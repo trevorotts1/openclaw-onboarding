@@ -127,8 +127,11 @@ def check(command, approvals, store):
                 named = f"idea {yes[0]}, {IDEAS[yes[0]]}" if len(yes) == 1 else "a card that names no one idea"
                 raise Refusal(f"The owner said yes to {named}. This asks for idea {idea}, {IDEAS[idea]}, so nothing was built.")
             shown, sent = new_words(request["plan"], idea), command["inputs"].get("words")
-            if shown == "" or (shown and shown != sent and re.search(re.escape(shown) + r'["“”]\s*\S', sent or "")):
+            folded = " ".join(sent.split()) if isinstance(sent, str) else sent  # the card's spaces are folded the same way
+            if shown == "" or (shown and shown != folded and re.search(re.escape(shown) + r'["“”]\s*\S', folded or "")):
                 raise Refusal(f"Nothing was built. {NO_END} Then ask for a new yes.")
-            if shown != sent:
+            if shown != folded:
                 raise Refusal(f"Nothing was built. The owner said yes to these new words, so send them as words, exactly: {shown}" if shown else
                               "Nothing was built. The owner's yes shows no new words of the owner's, so leave words out or ask for a new yes that shows them.")
+            if folded != sent:
+                command["inputs"]["words"] = folded  # the adapter checks the same words again, and holds them to one space

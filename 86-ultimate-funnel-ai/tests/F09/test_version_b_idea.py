@@ -81,6 +81,19 @@ class TestTheIdeaOfVersionB(World):
                 self.assertTrue(refused["message"].endswith(f"exactly: {whole}"), refused["message"])
                 self.assertEqual("done", self.build("B3", number, approval, words=whole)["state"])
 
+    def test_new_words_with_unusual_spaces_are_taken_as_the_card_shows_them(self):
+        """Words with two spaces, a non-breaking space or a tab were refused once, naming single-spaced words."""
+        claim = f"{ideas.SAY}{ideas.IDEAS['B3']}: "
+        for number, sent in enumerate(("Print  one sunrise of your own in four weeks.",
+                                       "Print\u00a0one sunrise of your own in four weeks.",
+                                       "Print\tone sunrise of your own in four weeks."), 1):
+            with self.subTest(sent):
+                approval = self.yes_to(claim + f'"{sent}" All else stays.', number * 10)
+                self.assertEqual("done", self.build("B3", number * 10 + 1, approval, words=sent)["state"])
+                handled = [one for one in self.modules["skill71"].handled if one["action"] == "page.build_version_b"]
+                self.assertEqual("Print one sunrise of your own in four weeks.", handled[-1]["inputs"]["words"],
+                                 "the folded words are what the adapter checks and puts on the page")
+
     def test_a_card_that_does_not_show_where_the_new_words_end_is_not_shown_and_not_built(self):
         claim, number = f"{ideas.SAY}{ideas.IDEAS['B3']}: ", 0
         for shown in ('"Lose 3" in four weeks." All else stays.', '"Frame 5" prints and 7" prints"', '"Get "fit now." All else stays.', '"Get fit now.'):
