@@ -11,6 +11,7 @@ import hashlib
 import tempfile
 from types import SimpleNamespace
 
+from ufa.adapters.skill06.bridge import Skill6CallError
 from ufa.core.contracts import contract_tests as ct, records, stand_ins
 from ufa.core.contracts.interfaces import NotAuthorized
 
@@ -98,13 +99,23 @@ class FakeSkill06:
     module = "skill06"
 
     def __init__(self, world="works", *, variant_id="page-2", stats=None, finish_by_hand=None,
-                 blocks=None, fail_on=None):
+                 blocks=None, fail_on=None, funnel=None):
         self.world, self.variant_id = world, variant_id
         self.stats = dict(stats or {})
         self.finish_by_hand = finish_by_hand
         self.blocks = blocks
         self.fail_on = dict(fail_on or {})
         self.handled = []
+        # F25's Skill6Bridge.funnel: the funnel of the page installed here has a domain unless a test says otherwise
+        self.funnel = {"domain": True, "pages": []} if funnel is None else funnel
+        self.funnels_asked = []
+        self.bridge = SimpleNamespace(funnel=self._funnel)
+
+    def _funnel(self, client_id, run_id, location_id, *, funnel_id, funnel_name=None):
+        self.funnels_asked.append(funnel_id)
+        if isinstance(self.funnel, Exception):
+            raise self.funnel
+        return copy.deepcopy(self.funnel)
 
     def _done(self, command, details):
         return records.result_for(command, "done", "Done.", AT, details=details)

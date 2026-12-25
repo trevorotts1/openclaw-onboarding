@@ -243,10 +243,9 @@ class DomainSiblingLayoutTests(unittest.TestCase):
         # name. Extended at the v1.2 acceptance step: domain/ on main
         # now carries v1.2 un-suffixed, v1.1 and v1.0 versioned.
         lane = Path(__file__).parent
-        # work-layout adaptation (Lane B REPORT section 4A.3): the
-        # domain source is the vendored domain-src/ copy beside this
-        # file, holding the domain files under their domain names
-        domain_src = lane / "domain-src"
+        # The repo's domain/ folder beside events/ (events.py
+        # _SCHEMA_CANDIDATES reads the sibling domain/ directory).
+        domain_src = lane.parent / "domain"
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             (root / "events").mkdir()

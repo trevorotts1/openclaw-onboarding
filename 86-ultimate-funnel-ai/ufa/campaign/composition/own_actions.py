@@ -35,7 +35,7 @@ OBJECTS, OBJECT = {"type": "array", "items": {"type": "object"}, "minItems": 1},
 INPUTS = {
     "campaign.start": _object(["goal"], goal=LINE, offer_name=LINE, visitor_temperature=_ref("visitor_temperature"), working_mode=_ref("working_mode")),
     "offer.answer": {"description": "When the owner says what the sign-up form asks for, send that too, under the name form_fields: any of first name, last "
-                                    "name, email, phone, like 'name, email'. Without it the form asks for all four.",
+                                    "name, email, phone, like 'name, email'. Without it the form asks for all four. Say none to clear an optional answer.",
                      **_object(name=ID, value={"type": "string", "minLength": 1}, answers={"type": "array", "minItems": 1, "items": _object(
                          ["name", "value"], name=ID, value={"type": "string", "minLength": 1})})},
     "audiences.propose": _object(request=LINE),
@@ -64,6 +64,18 @@ INPUTS = {
     "full_funnel.mark": _object(["stage", "status"], stage={"enum": list(sop07.STAGES)}, status={"enum": [*sop07.DONE_STATES, "failed"]},
                                 result_ref=_ref("result_ref"), reason=LINE),
 }
+
+
+def _answer_refusal(name, value):
+    """What is wrong with one offer.answer value, in plain words, or None when it can be saved or clears an optional answer."""
+    if writing.refuses_clear(name, value):
+        return f"The {name.replace('_', ' ')} answer is needed and cannot be cleared. Give it a value, or change it."
+    if name == "form_fields" and not writing.clears(name, value):
+        try:
+            writing.form_fields(value)
+        except ValueError as why:
+            return str(why)
+    return None
 
 
 def page_set_problems(store, client_id, run_id):
@@ -176,14 +188,20 @@ class OwnActions:
         thing = {"kind": "offer", "id": command["run_id"], **({"revision": offer["revision"]} if offer else {})}
 
         def said(one):
-            what = writing.with_kept_pictures(offer and offer["body"], one["value"])[1] if one["name"] == "page_pictures" else ""
-            if one["name"] == "form_fields":
-                try:
-                    fields = writing.form_fields(one["value"])
-                except ValueError as why:
-                    raise Refusal(str(why)) from None
+            name, value = one["name"], one["value"]
+            wrong = _answer_refusal(name, value)
+            if wrong:
+                raise Refusal(wrong)
+            if writing.clears(name, value):
+                what = ("clears your answer to form fields: your sign-up form in Convert & Flow is left as it is, and its own fields are used, "
+                        "or all four fields when no form is named" if name == "form_fields" else
+                        f"clears your answer to {name.replace('_', ' ')}; the page goes on without it")
+                return quoted(value) + f" ({what})"
+            what = writing.with_kept_pictures(offer and offer["body"], value)[1] if name == "page_pictures" else ""
+            if name == "form_fields":
+                fields = writing.form_fields(value)
                 what = f"the form asks for {writing.in_words(fields)}, nothing else, and says: {writing.consent_line(fields)}"
-            return quoted(one["value"]) + (f" ({what})" if what else "")
+            return quoted(value) + (f" ({what})" if what else "")
         if "answers" in asked:
             return thing, "What the offer's page may say: " + "; ".join(f"{one['name'].replace('_', ' ')}: {said(one)}" for one in asked["answers"])
         if "value" in asked:
@@ -195,11 +213,20 @@ class OwnActions:
 
     def _offer_answered(self, command):
         intake, client_id, run_id, asked = self.engine.intake, command["client_id"], command["run_id"], command["inputs"]
-        for one in asked.get("answers") or ([asked] if "value" in asked else []):
-            value, offer = one["value"], intake.offer(client_id, run_id)
-            if one["name"] == "page_pictures":
+        ones = asked.get("answers") or ([asked] if "value" in asked else [])
+        for one in ones:  # every value is checked before any is saved
+            wrong = _answer_refusal(one["name"], one["value"])
+            if wrong:
+                raise Refusal(wrong)
+        for one in ones:
+            name, value = one["name"], one["value"]
+            if writing.clears(name, value):
+                intake.clear(client_id, run_id, name, command=command)
+                continue
+            offer = intake.offer(client_id, run_id)
+            if name == "page_pictures":
                 value = writing.with_kept_pictures(offer and offer["body"], value)[0]
-            intake.answer(client_id, run_id, one["name"], value, command=command)
+            intake.answer(client_id, run_id, name, value, command=command)
         if "name" in asked and "value" not in asked:
             intake.confirm(client_id, run_id, asked["name"], command=command)
         after, offer = intake.next_question(client_id, run_id), intake.offer(client_id, run_id)

@@ -109,9 +109,16 @@
         "files": {"type": "string", "minLength": 1},
         "masthead_files": {"type": "string", "minLength": 1},
         "wordmark_text": {"type": "string", "minLength": 1, "description": "The business name set as a text logo when the client has no logo file."},
-        "status": {"type": "string", "enum": ["provided", "suggested", "default_to_confirm", "missing"]}
+        "status": {"type": "string", "enum": ["provided", "suggested", "default_to_confirm", "missing"]},
+        "origin": {"type": "string", "enum": ["client_file", "wordmark"], "description": "client_file: the client's own logo file, as handed over. wordmark: the business name set in type by scripts/brand_colors.py, which then also records size, font, font_sha256 and color."},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the logo file."},
+        "size": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 1}, "description": "Width and height in px."},
+        "font": {"type": "string", "minLength": 1, "description": "The font file the wordmark was set in."},
+        "font_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"}
       }
     },
+    "logo_unproduced": {"type": "string", "minLength": 1, "description": "Why the business name could not be set in type on this machine (scripts/brand_colors.py). The logo then stays CLIENT_MUST_SUPPLY."},
     "founder_photos": {
       "type": ["string", "array"],
       "minLength": 1,

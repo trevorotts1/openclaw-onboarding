@@ -42,6 +42,7 @@ Exit codes: 0 resolved/recorded, 1 unresolved/refused, 2 usage.
 from __future__ import annotations
 
 import argparse
+import glob
 import hashlib
 import json
 import re
@@ -60,11 +61,13 @@ WORDMARK_REL = "brand/wordmark.png"
 WORDMARK_HEIGHT_PX = 96
 WORDMARK_PADDING_PX = 24
 WORDMARK_MAX_WIDTH_PX = 2000
-# Where a font file may be found. A wordmark is never set in a font this list cannot name.
+# Where a font file may be found, in these folders or below them. A wordmark is never set in a font this list cannot name.
 FONT_DIRS = (Path("/System/Library/Fonts/Supplemental"), Path("/Library/Fonts"),
              Path("/System/Library/Fonts"), Path("/usr/share/fonts"))
-# Serif fallbacks, in order, when the brand names a font this machine does not carry.
-FALLBACK_FONTS = ("Georgia.ttf", "Times New Roman.ttf", "Palatino.ttc", "Charter.ttc")
+# Serif fallbacks, in order, when the brand names a font this machine does not carry:
+# a Mac's first, then the two a Linux box carries.
+FALLBACK_FONTS = ("Georgia.ttf", "Times New Roman.ttf", "Palatino.ttc", "Charter.ttc",
+                  "DejaVuSerif.ttf", "LiberationSerif-Regular.ttf")
 # A path under private/ that never exists: callers that must hand a Path to a reader get
 # an honest "unreadable" instead of another client's palette.
 UNRESOLVED = "brand.UNRESOLVED"
@@ -298,9 +301,10 @@ def font_file_for(display_font=None):
             [base + ext for ext in (".ttf", ".ttc", ".otf")]
         for directory in FONT_DIRS:
             for candidate in names:
-                path = directory / candidate
-                if path.is_file():
-                    return path
+                # Linux keeps no font in /usr/share/fonts itself, only in folders below it
+                for path in (directory / candidate, *sorted(directory.rglob(glob.escape(candidate)))):
+                    if path.is_file():
+                        return path
     return None
 
 

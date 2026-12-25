@@ -34,6 +34,7 @@ Exit codes: 0 passed or not applicable, 1 did not pass, 2 usage error.
 import argparse
 import hashlib
 import json
+import math
 import re
 import secrets
 import shutil
@@ -377,9 +378,10 @@ def receipt_problems(receipt, packet, builders):
         bad.append("it is not marked an independent review")
     if (receipt.get("verdict") not in ("pass", "fail")
             or not isinstance(receipt.get("reviewed_at"), str)
-            or not isinstance(receipt.get("automatic_failures"), list)
             or not isinstance(receipt.get("specific_defects"), list)):
         bad.append("it is not a complete Review Receipt v2")
+    if not isinstance(receipt.get("automatic_failures"), list):
+        bad.append("the model left out its list of automatic failures")
     criteria = receipt.get("criteria")
     criteria = criteria if isinstance(criteria, dict) else {}
     wanted = packet["lines_to_score"]
@@ -418,7 +420,15 @@ def earlier_scores(folder, packet, packet_sha):
 
 
 def average(sheet):
-    return round(statistics.fmean(sheet.values()), 4)
+    """The look's mean, unrounded: the pass rule compares this number itself."""
+    return statistics.fmean(sheet.values())
+
+
+def shown_average(value, mark):
+    """The average as the report shows it: four places, and a failing mean is never rounded up to the mark."""
+    if value < mark and round(value, 4) >= mark:
+        return math.floor(value * 10000) / 10000
+    return round(value, 4)
 
 
 def changed_files(run_dir, packet):
@@ -505,14 +515,15 @@ def look(run_dir, stage, folder):
         refused += bad
     if refused:
         return done("refused", refused)
-    averages, scores = result["averages"], result["scores"]
+    means, averages, scores = {}, result["averages"], result["scores"]
     scores.update({n: sheet(n) for n in looks})
-    averages.update({n: average(s) for n, s in scores.items()})
+    means.update({n: average(s) for n, s in scores.items()})
+    averages.update({n: shown_average(v, rule["average"]) for n, v in means.items()})
     counted = [1, 2]
     # The twice-then-middle guard of shared-utils/page_qc.py. Not imported: the 999 repository
     # carries this skill without that file. test_visual_check.py holds the two to one rule.
     # Only the lines scored in this round: over the whole page, kept scores would hide any disagreement.
-    apart = {n: average(given(n)) for n in looks}
+    apart = {n: round(average(given(n)), 4) for n in looks}
     # round(): 9.3 - 7.8 is 1.5000000000000009, and that is a spread of 1.5.
     if round(abs(apart[1] - apart[2]), 4) > rule["spread"]:
         looks[3], bad = read(3)
@@ -523,8 +534,9 @@ def look(run_dir, stage, folder):
         if bad:
             return done("refused", bad)
         scores[3] = sheet(3)
-        averages[3] = average(scores[3])
-        apart[3] = average(given(3))
+        means[3] = average(scores[3])
+        averages[3] = shown_average(means[3], rule["average"])
+        apart[3] = round(average(given(3)), 4)
         counted = [sorted(apart, key=apart.get)[1]]
     result["counted"] = counted
 
@@ -542,7 +554,7 @@ def look(run_dir, stage, folder):
                                                 "reason": entry["note"]})
                 reasons.append(f"look {number}: {line} is {entry['score']:g}, needs {rule['each']:g}: "
                                f"{entry['note']}")
-        if averages[number] < rule["average"]:
+        if means[number] < rule["average"]:
             reasons.append(f"look {number}: the average is {averages[number]:g}, needs {rule['average']:g}")
         if looks[number]["verdict"] == "fail":
             reasons.append(f"look {number}: the reviewer's verdict is fail: "

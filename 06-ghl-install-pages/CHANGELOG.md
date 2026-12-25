@@ -1,3 +1,11 @@
+## [v27.1.133] - 2026-12-25 - small fixes: save_page waits for this save, the browser adapter checks OpenClaw first, and ten red tests are repaired
+
+- `tools/playwright_recipes/skill6_playwright.py`: `save_page` no longer takes an earlier save's "Last saved" words for the new one. It accepts them only when the loading picture, the words going, or the words changing shows this save began; otherwise it stops with the same "Page save never produced a completed-save indication" Stop. A quick save between two looks still passes when the words changed.
+- `tools/openclaw_browser_adapter.sh`: `_ocb_act_verb` calls `require_ocb_cli` before the `click`/`type` argument checks, as its own rule says (the OpenClaw check first on every verb); a `click` with no ref on a box without OpenClaw now says so.
+- Tests: the capability probe top-level list carries `selectedLaneScope` and `operationCapabilities`; the three Playwright proof records expect `closed` and `tempRemoved`; the version pair test compares `skill-version.txt` with `SKILL.md` instead of a fixed number; the image prompt floor test passes the known limit as fallback as the product does; the routing drift CLI tests supply a token; the ground-truth Mac receipt is emitted as a Mac on any host; the durable-root test uses a durable path that is not under /tmp.
+- No mark, limit or rule changes.
+- Version 27.1.131 belongs to the open branch XMAS-REDIRECT; 27.1.133 is this branch's number (27.1.132 is its merge).
+
 ## [v27.1.130] - 2026-12-25 - a page whose words we write can go on after the owner's yes
 
 - The dispatcher asked for an owner approval of kind `copy`, and no part of the system could give one, so a "write it for me" page waited for good. The kind exists now in the owner approval helper, the approval check and Command Center (migration 197). It is a yes to the words only: it implies no other kind and permits no live write.
