@@ -399,14 +399,17 @@ def test_u34_a1_a_piece_with_no_voice_hears_the_music(studio):
 
 @pytest.mark.parametrize("order, size, shape, takes", [
     ({"resolution": "2K", "shape": "16:9", "takes_per_clip": 2}, "2K", "16:9", 2),
-    ({"resolution": "1080P", "shape": "both"}, "768P", "9:16", 1),          # a size of another maker
+    ({"resolution": "1080P", "shape": "both"}, "768P", "9:16 and 16:9", 1),      # a size of another maker
     ({"quality": "best", "video_model": H3}, "768P", "9:16", 1)])           # picked under "Which tools?"
 def test_u34_a1_the_size_the_shape_and_the_takes_of_the_order(studio, order, size, shape, takes):
     run = studio.engine(studio.run(**order))
     all_made(run)
-    assert h3_problems(studio.at, run, studio.kie.sends, takes) == []
-    assert {(s["input"]["resolution"], s["input"]["aspect_ratio"]) for s in studio.kie.sends} == {(size, shape)}
-    assert [len(sends) for sends in by_piece(studio.kie).values()] == [takes] * 4
+    shapes = shape.split(" and ") * takes                  # Both: every piece is a tall and a wide one
+    assert h3_problems(studio.at, run, studio.kie.sends, len(shapes)) == []
+    for sends in by_piece(studio.kie).values():
+        assert sorted((s["input"]["resolution"], s["input"]["aspect_ratio"]) for s in sends) == sorted(
+            (size, one) for one in shapes)
+    assert len(by_piece(studio.kie)) == 4
 
 
 def test_u34_a1_a_video_shorter_than_h3_makes_asks_for_the_least_it_makes(studio):

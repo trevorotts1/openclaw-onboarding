@@ -20,7 +20,8 @@ For the card and the plan screen, before there is a run:
                                    questionnaire.py takes bool() of it as profile["own_plan_ready"]
     order_facts(choice, profile)   what a pick under "Which tools?" puts in the order
     plan_line(choice, profile)     the one line that says the own plan is slower, and why
-What the order may hold: video_model, resolution, and shape ("16:9" is wide, everything else is tall).
+What the order may hold: video_model, resolution, and shape ("16:9" is wide, everything else is tall; with
+"both" the clip says which, as planner.py names it).
 
 shortcut: the one sender knows one door, KIE. An own plan at an address of its own (`create_endpoint` of
 the Agnes entry) needs a door in sender.py before its entry is completed and the choice shows.
@@ -31,7 +32,7 @@ import os
 import re
 from types import SimpleNamespace
 
-from . import clips, cut_plan, ladder, reference_planner, story, timings
+from . import clips, cut_plan, ladder, planner, reference_planner, story, timings
 
 OWN = "own-plan"                                           # the id of the choice in questions.json
 NAMES = ("canonical_model_id", "display_name", "family", "aliases", "model_enum")
@@ -150,8 +151,7 @@ def _request(run, clip, model, row):
     piece = timings._json(run.items[cut_plan.CUTS]["file"])["pieces"][number - 1]
     asks = {"prompt": story._item_text(prompt), "duration": _seconds(row, piece["ask_s"]),
             "resolution": _size(run.order, row),
-            # shortcut: "both" is made tall; the wide one needs a second set of clips
-            "aspect_ratio": "16:9" if run.order.get("shape") == "16:9" else "9:16"}
+            "aspect_ratio": "16:9" if run.order.get("shape") == "16:9" or planner.wide(clip) else "9:16"}
     files = [{"file": picture["file"]} for picture in given]
     heard = clips.facts(run, prompt)["sound"]              # what its prompt says Audio1 is
     if heard:

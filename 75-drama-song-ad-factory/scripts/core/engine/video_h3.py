@@ -10,14 +10,14 @@ part only puts `request` on a clip that is ready and has none. sender.py sends i
 makes of it after a failure stays as it is. With a spending limit and no price for H3 in the list, the
 client is asked first (R-DEC-6). What the order may hold:
     resolution    a size of H3 in the model list; any other one means the first of them
-    shape         "9:16", "16:9" or "both", the words of intake.py
+    shape         "9:16", "16:9" or "both", the words of intake.py; with "both" the clip says which (planner.py)
 """
 from __future__ import annotations
 
 import math
 import re
 
-from . import clips, cut_plan, ladder, pictures, reference_planner, story
+from . import clips, cut_plan, ladder, pictures, planner, reference_planner, story
 
 MODEL = ladder.VIDEO_OTHER
 
@@ -52,8 +52,7 @@ def _request(run, item, lists):
     size = order.get("resolution") or reference_planner._quality(run).get("resolution")
     asks = {"prompt": _words(text, given), "reference_image_urls": files, "duration": seconds,
             "resolution": size if size in sizes else sizes[0],
-            # shortcut: "both" is made tall; the wide one needs a second set of clips or a new cut
-            "aspect_ratio": "16:9" if order.get("shape") == "16:9" else "9:16"}
+            "aspect_ratio": "16:9" if order.get("shape") == "16:9" or planner.wide(item) else "9:16"}
     if given["sound"]:                             # clips.py leaves it out for a maker without ears
         sound = next((run.items.get(w) for w in item.get("waits_for") or ()
                       if w.startswith(cut_plan.SOUND_PIECE)), None)

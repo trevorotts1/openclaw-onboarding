@@ -15,7 +15,8 @@ R-VID-7  sender.py sends the piece, and saves its file in the same call that fin
 The pictures come from reference_planner.py, the words and what Audio1 is from clips.py, the sound from
 cut_plan.py. This part only puts `request` on a clip item that is ready, when all of that is there.
 Money is pauses.py's: over the limit, or with no known price, it holds the piece back and asks.
-`shape` in the order is the answer to question 11.
+`shape` in the order is the answer to question 11. With "Both" every piece has a tall and a wide clip
+(planner.py), and what is said below of a piece goes for each of the two by itself.
 
 The two takes of a piece are two clip items, `clip-01` and `clip-01-take-2`, each with its own look and its
 own way down the ladder. While a piece waits for its better take, the join and the lip sync repairs of
@@ -25,9 +26,6 @@ come of the other one is over. A take that does not come is waited for, but not 
 
 The end of the piece before is cut out of its file here, and is not the last frame KIE hands back: that
 clip is up to a second longer than the piece, and the film stops at the piece's end.
-
-shortcut: "Both" makes the tall video only; a run has one item for each piece. The wide one needs clip
-items of its own in planner.py.
 """
 from __future__ import annotations
 
@@ -35,10 +33,11 @@ import json
 import re
 import subprocess
 
-from . import clips, cut_plan, decisions, eyes, ladder, reference_planner, sender, song, story, timings
+from . import (clips, cut_plan, decisions, eyes, ladder, planner, reference_planner, sender, song, story,
+               timings)
 
 MODELS = (ladder.VIDEO_BEST, ladder.VIDEO_PRIME)
-NAME = re.compile(r"clip-(\d+)(-take-\d+)?")               # the piece and the take of a clip item
+NAME = re.compile(r"clip-(\d+(?:%s)?)(-take-\d+)?" % planner.WIDE)      # the piece in its shape, and the take
 END_OF = "\nImage%d is the last moment of the part before this one. Go on from there."
 HOLD = "better-take"                                       # as in clips.py: no such item, so it holds
 MOUTHS = "mouth_lines_passed"                              # on a clip item, from the mouth check
@@ -70,7 +69,9 @@ def _size(run, model, row):
     return size
 
 
-def _shape(order):
+def _shape(order, clip):
+    if planner.wide(clip):
+        return "16:9"
     said = str(order.get("shape") or "").lower()
     found = re.search(r"(\d+)\s*[:x]\s*(\d+)", said)
     return "%s:%s" % found.groups() if found else "16:9" if "wide" in said else "9:16"
@@ -119,7 +120,7 @@ def _order_size(run):
 # ── the better take (R-VID-6) ───────────────────────────────────────────────
 
 def _takes(run):
-    """{piece: {take: its clips}} of every piece of the film that has two takes and no better one yet.
+    """{piece: {take: its clips}} of every piece of a film that has two takes and no better one yet.
     A take is more than one clip when the ladder cut it up."""
     found = {}
     for name in run.items.get("join", {}).get("waits_for", ()):
@@ -240,7 +241,7 @@ def _better_takes(run):
             best = min(here, key=lambda take: (-passed[take], max(landed.get(n, 0) for n in here[take])))
             if _put_in_film(run, "clip-" + number, takes[best], [
                     name for take, names in takes.items() if take != best for name in names]):
-                run.log("takes", piece=int(number), kept=takes[best][0], passed={
+                run.log("takes", piece=int(re.match(r"\d+", number)[0]), kept=takes[best][0], passed={
                     takes[take][0]: count for take, count in passed.items()})
             else:
                 waits = True
@@ -249,11 +250,10 @@ def _better_takes(run):
 
 # ── one long scene across a cut (R-VID-4) ───────────────────────────────────
 
-def _before(run, number):
-    """The clips of the piece before this one, as the film shows them: more than one when the ladder
-    cut that piece up. The join knows their order."""
-    names = [n for n in run.items["join"]["waits_for"]
-             if NAME.match(n) and NAME.match(n)[1] == "%02d" % (number - 1)]
+def _before(run, piece):
+    """The clips of this piece (the one before, in the same shape), as the film shows them: more than one
+    when the ladder cut it up. The join knows their order."""
+    names = [n for n in run.items["join"]["waits_for"] if NAME.match(n) and NAME.match(n)[1] == piece]
     return [run.items[reference_planner._now(run, name)] for name in names]
 
 
@@ -282,8 +282,9 @@ def _prepare(run, clip, model, lists):
         return                                             # reference_planner.py is not done with it
     number = int(re.search(r"\d+", prompt["id"])[0])
     piece = reference_planner._piece(run, number)
-    before = _before(run, number) if piece.get("continuous") else []
-    if any(one["status"] != "done" for one in before) or before and "%02d" % (number - 1) in _takes(run):
+    last = "%02d%s" % (number - 1, planner.WIDE if planner.wide(clip) else "")
+    before = _before(run, last) if piece.get("continuous") else []
+    if any(one["status"] != "done" for one in before) or before and last in _takes(run):
         return                                             # looked at too: a remake would end elsewhere
     files = [{"file": p["file"]} for p in given]
     if before:
@@ -299,7 +300,7 @@ def _prepare(run, clip, model, lists):
     voice = clips.facts(run, prompt)["sound"] != clips.MUSIC
     run.note(clip["id"], error=None, request={"model": model, "input": {
         "prompt": words, "duration": piece["ask_s"], "resolution": _size(run, model, row),
-        "aspect_ratio": _shape(run.order), "reference_image_urls": files,
+        "aspect_ratio": _shape(run.order, clip), "reference_image_urls": files,
         "reference_audio_urls": [{"file": sound["voice_file" if voice else "file"]}],
         "reference_task_type": "reference", "audio": True, "output_format": "mp4",
         "return_last_frame": True}})

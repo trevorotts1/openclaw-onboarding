@@ -3,13 +3,17 @@
 R-DEL-1  The folder <run folder>/delivery/ holds exactly what the client ticked in question 16 (the
          order's "deliverables", or the one in its "answers"), and always the video:
              video.mp4  captioned.mp4  clip-1.mp4 ...  trailer.mp4  cover.jpg  post.txt
+         An order for both shapes has two finished videos (planner.py): video.mp4 is the tall one, and
+         video-wide.mp4 and captioned-wide.mp4 come beside it. The rest is made once, of the tall one: it
+         is for phones and social media.
          Short clips and the trailer start and end between two lines, never inside one. A copy with
          captions needs word times; without them it is left out and the delivery card says so.
-R-DEL-2  Every file gets one link, once. That list goes to the mini app's Premiere screen (it shows the
-         video), to the delivery card (the chat, the page and the question box: decisions.py) and to
-         the run's card on the Command Center.
-R-DEL-3  "Change something" makes one video piece again and joins again. A place no picture of the
-         library shows is one new picture, made first, and its price is shown.
+R-DEL-2  Every file gets one link, once. That list goes to the mini app's Premiere screen (it shows one
+         video, the first of the list), to the delivery card (the chat, the page and the question box:
+         decisions.py) and to the run's card on the Command Center.
+R-DEL-3  "Change something" makes one video piece again and joins again, in both shapes when there are
+         two. A place no picture of the library shows is one new picture, made first, and its price is
+         shown.
 
 It puts these in the run's list:
     post-text       the words for the post, when they were asked for
@@ -45,6 +49,7 @@ from . import (clips, cut_plan, decisions, join, ladder, ledger, meter, pauses, 
 
 ID, POST, FOLDER = "delivery", "post-text", "delivery"
 MADE_BY = "polish"
+CALLED = {"": "%s, tall", planner.WIDE: "%s, wide"}         # the two videos of an order for both shapes
 #: The answers of question 16, as questions.json words them.
 VIDEO, CAPTIONS, SHORTS = "The video", "A copy with captions", "3 short clips for social"
 TRAILER, COVER, WORDS = "A trailer", "A cover picture", "Post text"
@@ -149,9 +154,14 @@ def _cover(target, video, length_s, started):
     return target
 
 
+def _films(run):
+    """{what the names of its files end on: its polish} of every finished video, the tall one first."""
+    return {end: MADE_BY + end for end in CALLED if not end or "join" + end in run.items}
+
+
 def make(run, started=lambda pid: None):
     """Make the chosen items and put exactly those in the delivery folder: [(label, file)]."""
-    done, wanted = run.items[MADE_BY], chosen(run.order)
+    done, wanted, films = run.items[MADE_BY], chosen(run.order), _films(run)
     video, captioned = Path(done["file"]), done.get("captioned")
     work, folder = run.folder / "made" / ID, run.folder / FOLDER
     work.mkdir(parents=True, exist_ok=True)
@@ -161,9 +171,9 @@ def make(run, started=lambda pid: None):
     lines = (timings._json(run.folder / song.SOUND / "words.json") or {}).get("lines") or (
         clips._spread(run, length))
     social = captioned if captioned and CAPTIONS in wanted else video
-    files = [(VIDEO, "video.mp4", video)]
-    if CAPTIONS in wanted and captioned:
-        files.append((CAPTIONS, "captioned.mp4", captioned))
+    files = [(CALLED[end] % label if len(films) > 1 else label, stem + end + ".mp4", run.items[film][fact])
+             for label, stem, fact in ((VIDEO, "video", "file"), (CAPTIONS, "captioned", "captioned"))
+             for end, film in films.items() if label in wanted and run.items[film].get(fact)]
     if SHORTS in wanted:
         for n, part in enumerate(stretches(lines, length, int(re.match(r"\d+", SHORTS)[0]), SHORT_S), 1):
             name = "clip-%d.mp4" % n
@@ -334,7 +344,7 @@ def _deliver(run):
     failed = run.items[ID].get("failed", 0)
     try:
         files = make(run, meter.METER.program)
-        rows, done = _links(run, files, failed), run.items[MADE_BY]
+        rows, films = _links(run, files, failed), [run.items[film] for film in _films(run).values()]
         for place in (_premiere, _board):
             try:
                 place(run, rows)
@@ -342,10 +352,11 @@ def _deliver(run):
                 if failed < TRIES:
                     raise
                 run.log("deliver", place=place.__name__.strip("_"), error=repr(why))
-        says = done.get("says")
-        if CAPTIONS in chosen(run.order) and not done.get("captioned") and (done.get("engine") or not says):
+        says = next((film["says"] for film in films if film.get("says")), None)
+        if CAPTIONS in chosen(run.order) and any(not film.get("captioned") and (
+                film.get("engine") or not film.get("says")) for film in films):
             says = _line("delivery-no-captions", run.order)
-        run.note(ID, show=rows, says=says, made_of=done["since"], error=None, failed=0)
+        run.note(ID, show=rows, says=says, made_of=films[0]["since"], error=None, failed=0)
     except Exception as why:                       # noqa: BLE001 - tried again after a rest
         run.note(ID, error=repr(why), failed=failed + 1, again_at=run.clock() + ledger.REST_S)
 
@@ -450,11 +461,15 @@ def _change(run, card):
             item.update(waits_for=item["waits_for"] + [pick, clips.HOLD], change_words=" Then: ".join(
                 filter(None, [had.get("change_words"), words])))
         again.append(item)
-    gone = {i["id"] for i in list(run.items.values())      # what the ladder cut off the old piece
-            if i.get("ladder_root") in [one["id"] for one in again]}
-    whole = run.items["join"]
-    again += [dict(whole, status="todo", waits_for=[w for w in whole["waits_for"] if w not in gone]),
-              dict(run.items[MADE_BY], status="todo"), dict(run.items[ID], status="todo")]
+    # the new clips take the place of all that the old piece had there: its better take, what the ladder
+    # cut off it, and the one that was made again for its mouths
+    waits, films = run.items["join"]["waits_for"], _films(run)
+    old = [w for w in waits if int((cut_plan.PIECE.match(w) or (0, 0))[1]) == number]
+    at = waits.index(old[0])
+    again.append(dict(run.items["join"], status="todo", waits_for=waits[:at] + [
+        item["id"] for item in again if item["kind"] == "clip"] + [w for w in waits[at:] if w not in old]))
+    again += [dict(run.items[name], status="todo") for name in (
+        *("join" + end for end in films if end), *films.values(), ID)]
     # decisions.py brings the card back when all the others in `remade` are done, but this item shows it
     # again itself, with the new links; by then it is there and decisions.py leaves it alone
     run._write([{"event": "add", "items": new + again}, {
@@ -486,7 +501,7 @@ def _told(run, card):
 
 def _list(run):
     """The delivery is on the list before the polish is over, so the run is not finished without it."""
-    new = [{"id": ID, "kind": "cut", "counted": False, "waits_for": [MADE_BY],
+    new = [{"id": ID, "kind": "cut", "counted": False, "waits_for": list(_films(run).values()),
             "note": "Handing the video over"}]
     if WORDS in chosen(run.order):
         asked = polish._asked
@@ -515,6 +530,7 @@ def work(run):
             item.get("says"), decisions.CARDS[ID]["ask"]])))
         if _told(run, card):
             # progress.py puts the join's file on the finished card; what was delivered is there already
-            run.note("join", file=item["show"][0].get("link") or item["show"][0]["file"])
+            for end, row in zip(_films(run), item["show"]):
+                run.note("join" + end, file=row.get("link") or row["file"])
             run.land(ID, file=run.folder / FOLDER / "video.mp4")
     return False
