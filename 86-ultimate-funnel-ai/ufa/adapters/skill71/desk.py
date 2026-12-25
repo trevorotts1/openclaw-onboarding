@@ -986,7 +986,10 @@ class Desk:
                 if done.returncode:
                     said = [line.strip() for line in (done.stdout + "\n" + done.stderr).splitlines() if line.strip()]
                     stopped += [line for line in said if "FAIL" in line.upper()] or said[-3:]
-            stopped += self.told_apart()
+            try:
+                stopped += self.told_apart()
+            except (ValueError, KeyError, TypeError, AttributeError, OSError) as why:  # a slip of the writer's is told to the writer, or the build ends here
+                stopped.append(f"copy/copy-manifest.json cannot be compared with the other files of the words: {why}")
             stopped.append(stage_gate.copy_handoff_failure(copy / "copy-manifest.json", copy / "public-copy.md", copy / "internal-manuscript.md"))
         else:
             stopped.append(stage_gate.run_builtin("gate:brand_fonts", [
