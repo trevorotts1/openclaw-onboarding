@@ -607,6 +607,26 @@ class PassRuleTest(LookCase):
             self.review(2, {k: v for k, v in scores(**given).items() if k != "one_action"})
             self.verify("refused", "missing: one_action")
 
+    def test_a_receipt_without_its_list_of_automatic_failures_says_so(self):
+        self.ready()
+        receipt = json.loads(self.receipt_path(2).read_text())
+        for missing in (None, "none"):
+            with self.subTest(automatic_failures=missing):
+                data = {k: v for k, v in receipt.items() if k != "automatic_failures"}
+                if missing is not None:
+                    data["automatic_failures"] = missing
+                self.receipt_path(2).write_text(json.dumps(data), encoding="utf-8")
+                code, out = self.cli("verify", self.run_dir, session=REVIEWER)
+                result = json.loads((self.folder / "result.json").read_text(encoding="utf-8"))
+                self.assertEqual((result["status"], code), ("refused", 1), out)
+                self.assertIn("visual-check-2: the model left out its list of automatic failures", out)
+                self.assertNotIn("not a complete Review Receipt", out)
+        self.receipt_path(2).write_text(json.dumps(receipt), encoding="utf-8")
+        self.verify("passed")
+        # A line really not scored keeps its old reason.
+        self.review(2, {k: v for k, v in scores().items() if k != "one_action"})
+        self.verify("refused", "visual-check-2: it must score exactly the packet's lines; missing: one_action")
+
     def test_missing_and_broken_receipts_never_leave_an_old_pass(self):
         self.make_packet()
         self.see()

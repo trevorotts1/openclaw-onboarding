@@ -378,9 +378,10 @@ def receipt_problems(receipt, packet, builders):
         bad.append("it is not marked an independent review")
     if (receipt.get("verdict") not in ("pass", "fail")
             or not isinstance(receipt.get("reviewed_at"), str)
-            or not isinstance(receipt.get("automatic_failures"), list)
             or not isinstance(receipt.get("specific_defects"), list)):
         bad.append("it is not a complete Review Receipt v2")
+    if not isinstance(receipt.get("automatic_failures"), list):
+        bad.append("the model left out its list of automatic failures")
     criteria = receipt.get("criteria")
     criteria = criteria if isinstance(criteria, dict) else {}
     wanted = packet["lines_to_score"]
