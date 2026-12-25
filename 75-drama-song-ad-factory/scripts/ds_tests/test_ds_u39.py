@@ -35,6 +35,7 @@ import copy
 import hashlib
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -997,8 +998,11 @@ class WholeClock:
                         (d["id"], d["status"]) for d in book.decisions.values() if d["status"] == "open"])
                 except Exception as why:                       # noqa: BLE001 - say what there is
                     state = repr(why)
-            raise AssertionError("the run never came to rest: still going %s, held %s" % (
-                getattr(self, "true", []), state or getattr(self, "snap", [])))
+            raise AssertionError("the run never came to rest: going %s, env %s, kie %s, door %s, held %s" % (
+                getattr(self, "true", []), os.environ.get("KIE_LIVE_API_BASE"),
+                getattr(self, "kie_url", None),
+                getattr(getattr(getattr(self, "door", None), "door", None), "api", None),
+                state or getattr(self, "snap", [])))
         self.true = []
 
 
@@ -1011,6 +1015,7 @@ class WholeRun:
         self.patch, self.clock = monkeypatch, WholeClock()
         self.kie = WholeKie(self.clock.time)
         self.kie.credits, self.kie.seconds = 10 ** 6, 30
+        self.clock.kie_url = self.kie.url
         self.writer = FakeWriter(self.clock.time)
         self.writer.words = whole_words
         (folder / "data").mkdir()
@@ -1062,10 +1067,12 @@ class WholeRun:
                 return going
             return go
 
+        self.clock.door = door
         parts = [traced(door.work if work.__module__.rsplit(".", 1)[-1] == "sender" else
                         pausing.work if work.__module__.rsplit(".", 1)[-1] == "pauses" else work)
                  for work in ledger._workers()]
         self.clock.calls = lambda: len(door.busy) + pausing.looking
+        self.patch.setattr(ledger, "_workers", lambda: parts)   # ledger.engine() asks _workers() itself
         self.clock.folder, self.clock.start = self.folder, self.clock.time()
         told = ledger.engine(self.clock.time, self.clock.sleep)
         assert "error" not in (told.get(str(self.folder)) or {}), told
