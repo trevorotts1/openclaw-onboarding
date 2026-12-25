@@ -3,7 +3,7 @@
 - Trevor's decision of 2026-12-24. `scripts/visual_check.py`: in rounds 2 and 3 only the repaired lines are scored again, and the average was taken over those lines alone, so a page repaired to a good 8 was refused for "the average is 8, needs 8.5". The average now covers every line of the page, with the newest score of each line from each look. `result.json` and `round-N.json` hold those scores under `scores`.
 - Nothing else in the rule moves: every line still needs 8, the average still needs 8.5, an automatic fail still fails, and a line scored again never keeps its old score. A packet that asks for some lines only, with no earlier round that holds the others, is refused.
 - The packet's steps tell the reviewer to leave the average to `verify`.
-- Because the spread between the two looks is the difference of the same two averages, it is now measured over every line in rounds 2 and 3 as well.
+- The third look is decided as before, on the lines scored in that round: it is asked for when the two looks' averages of those lines are more than 1.5 apart, and those averages choose the middle look. Only the 8.5 is over every line.
 
 ## [1.3.49] - 2026-12-24 - a reader for the run's page brief
 

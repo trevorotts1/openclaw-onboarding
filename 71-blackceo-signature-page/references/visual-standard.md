@@ -168,7 +168,8 @@ than 1.5, a third look is taken and only the middle one of the three counts.
 
 After a repair only the lines that failed are scored again. The average of that round still covers every
 line: each look's newest score of each line, so a new score replaces the old one, higher or lower. A look
-the round before did not count takes the counted look's scores for the lines not scored again.
+the round before did not count takes the counted look's scores for the lines not scored again. The third look
+is still decided on the lines scored in that round alone: their two averages, and the middle one of three.
 
 ## How it stays honest
 

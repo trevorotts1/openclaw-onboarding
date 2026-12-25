@@ -437,6 +437,27 @@ class PassRuleTest(LookCase):
         result = self.verify("passed")
         self.assertEqual((result["counted"], result["averages"]["3"]), ([3], round((16 * 8.5 + 9) / 17, 4)))
 
+    def test_one_harsh_look_at_a_repaired_line_asks_for_a_third_look(self):
+        # Look 2 kept lower scores, so the middle of the new scores and of the whole averages differ.
+        for new, counted, status in (((4, 9, 8), 3, "passed"), ((9, 4, 7), 3, "failed"), ((4, 8, 8.5), 2, "passed")):
+            with self.subTest(new=new):
+                self.ready(scores(10, polish=6), scores(8.6, polish=6))
+                self.verify("failed")
+                self.next_round("polish")
+                self.review(1, scores(new[0], ["polish"]))
+                self.review(2, scores(new[1], ["polish"]))
+                self.verify("third_look_needed", f"scored in this round are {new[0]} and {new[1]}, more than 1.5")
+                self.review(3, scores(new[2], ["polish"]))
+                self.assertEqual(self.verify(status)["counted"], [counted])
+
+    def test_two_looks_one_point_five_apart_on_a_repaired_line_need_no_third(self):
+        self.ready(scores(polish=6), scores(polish=6))
+        self.verify("failed")
+        self.next_round("polish")
+        self.review(1, scores(8, ["polish"]))
+        self.review(2, scores(9.5, ["polish"]))
+        self.assertEqual(self.verify("passed")["counted"], [1, 2])
+
     def test_some_lines_without_an_earlier_round_are_never_a_pass(self):
         self.ready()
         self.verify("passed")

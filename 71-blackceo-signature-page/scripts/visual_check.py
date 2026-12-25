@@ -458,10 +458,13 @@ def look(run_dir, stage, folder):
     except Refusal as exc:
         return done("refused", [str(exc)])
 
+    def given(number):
+        """The scores this look gave in this round."""
+        return {line: entry["score"] for line, entry in looks[number]["criteria"].items()}
+
     def sheet(number):
         """The newest score of every line of the page from this look."""
-        given = {line: entry["score"] for line, entry in looks[number]["criteria"].items()}
-        return {**earlier[number], **given}
+        return {**earlier[number], **given(number)}
 
     looks, refused = {}, []
     for number in (1, 2):
@@ -475,18 +478,21 @@ def look(run_dir, stage, folder):
     counted = [1, 2]
     # The twice-then-middle guard of shared-utils/page_qc.py. Not imported: the 999 repository
     # carries this skill without that file. test_visual_check.py holds the two to one rule.
+    # Only the lines scored in this round: over the whole page, kept scores would hide any disagreement.
+    apart = {n: average(given(n)) for n in looks}
     # round(): 9.3 - 7.8 is 1.5000000000000009, and that is a spread of 1.5.
-    if round(abs(averages[1] - averages[2]), 4) > rule["spread"]:
+    if round(abs(apart[1] - apart[2]), 4) > rule["spread"]:
         looks[3], bad = read(3)
         if looks[3] is None:
             return done("third_look_needed", [
-                f"the two averages are {averages[1]:g} and {averages[2]:g}, more than {rule['spread']:g} "
-                "apart: take a third look and write visual-check-3; the middle one will count"])
+                f"the two averages of the lines scored in this round are {apart[1]:g} and {apart[2]:g}, "
+                f"more than {rule['spread']:g} apart: take a third look and write visual-check-3; the middle one will count"])
         if bad:
             return done("refused", bad)
         scores[3] = sheet(3)
         averages[3] = average(scores[3])
-        counted = [sorted(averages, key=averages.get)[1]]
+        apart[3] = average(given(3))
+        counted = [sorted(apart, key=apart.get)[1]]
     result["counted"] = counted
 
     reasons = []
