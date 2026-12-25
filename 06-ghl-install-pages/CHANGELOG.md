@@ -6,6 +6,7 @@
 - A code block that is on the page already is changed by its name again. The editor shows that name only once the block is selected, so each block is asked for its own.
 - A funnel's pages can be listed again: Convert and Flow takes at most 20 in one read and refused the 100 asked for, so no page's funnel step was ever known and no split test could start.
 - A changed code block holds the new code only. The editor put it in front of the old code, so every new install made the page one copy longer, unseen by any check. The recipe now reads the whole editor before it saves, and stops when it holds anything else.
+- An installed page reaches the edges of the screen, as built. The builder's own padding on the section, row and column stood round it as a white frame, 40 points at the top and 10 at each side. A section that holds anything but code blocks keeps its spacing.
 - A sign-in that takes two seconds or longer no longer ends in "location identity could NOT be confirmed": the asked address is opened once more, signed in, and the same check is made again. A second refusal is final.
 - A stopped step keeps the recipe's own fixed words in `state.json` and in its answer (`reason`). The text of any other error is still never kept.
 

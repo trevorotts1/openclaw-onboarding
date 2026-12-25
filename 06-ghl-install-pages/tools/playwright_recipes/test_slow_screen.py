@@ -292,7 +292,7 @@ def html_step():
 
 class InstallWaitTests(unittest.TestCase):
     def seen_harness(self, clock, frame):
-        seen = {'click': [], 'fill': [], 'full_width': [], 'add_tile': [], 'save': []}
+        seen = {'click': [], 'fill': [], 'full_width': [], 'full_bleed': [], 'add_tile': [], 'save': []}
         stack = contextlib.ExitStack()
         stack.enter_context(clocked(clock))
         stack.enter_context(patch.object(runner, 'builder', return_value=frame))
@@ -300,6 +300,7 @@ class InstallWaitTests(unittest.TestCase):
         stack.enter_context(patch.object(runner, 'fill', side_effect=lambda loc, value: (
             seen['fill'].append((clock.t, value)), loc.fill(value) if isinstance(loc, CodeEditor) else None)))
         stack.enter_context(patch.object(runner, 'full_width', side_effect=lambda *a, **k: seen['full_width'].append(clock.t)))
+        stack.enter_context(patch.object(runner, 'full_bleed', side_effect=lambda frame, code: seen['full_bleed'].append(len(seen['save']))))
         stack.enter_context(patch.object(runner, 'add_tile', side_effect=lambda *a, **k: seen['add_tile'].append(clock.t)))
         stack.enter_context(patch.object(runner, 'save_page', side_effect=lambda *a, **k: seen['save'].append(clock.t)))
         return stack, seen
@@ -320,6 +321,7 @@ class InstallWaitTests(unittest.TestCase):
         self.assertEqual('Welcome', result['rendered_marker'])
         self.assertEqual('ZHC Code main_code', seen['fill'][0][1], 'the code block name is ZHC Code plus its id')
         self.assertEqual([3.0, 3.0], seen['add_tile'])
+        self.assertEqual([0], seen['full_bleed'], 'the frame round the page goes before the save')
 
     def test_late_first_section_also_ends_the_wait_and_then_the_same_checks_run(self):
         clock = Clock()
@@ -343,7 +345,7 @@ class InstallWaitTests(unittest.TestCase):
 
                 def select(frame, element_id, *, section_id=None):
                     selected.append(element_id)
-                    return {'element_id': element_id, 'section_id': section_id, 'element_name': names[int(element_id[-1])]}
+                    return {'locator': None, 'element_id': element_id, 'section_id': section_id, 'element_name': names[int(element_id[-1])]}
                 stack, seen = self.seen_harness(clock, frame)
                 with stack, patch.object(EvalLocator, 'evaluate_all', lambda self, script: blocks if 'element_id' in script else []), \
                      patch.object(pages_checkout, '_select_code_target', select):
@@ -356,6 +358,7 @@ class InstallWaitTests(unittest.TestCase):
                 self.assertEqual(changed, selected[-1], 'the block that is changed is the one selected last')
                 self.assertEqual((changed, 'section-1'), (result['element_id'], result['section_id']))
                 self.assertEqual([html_step()['html']], [value for _, value in seen['fill']])
+                self.assertEqual([0], seen['full_bleed'], 'the frame round the page goes before the save')
 
     def test_a_changed_block_holds_the_new_code_once_and_an_editor_with_more_is_never_saved(self):
         for left in ('', '<p>old</p>'):
@@ -428,6 +431,89 @@ class FullWidthTests(unittest.TestCase):
         clock = Clock()
         with clocked(clock), self.assertRaisesRegex(runner.Stop, 'Entire-width rows did not enable'):
             runner.full_width(WidthFrame(clock, 999.0))
+
+
+class PaddingFrame:
+    """The section, row and column round one code block, and the settings of the one that is chosen."""
+
+    def __init__(self, *, others=0, stuck=False, wrong=False):
+        self.boxes = [{'id': name, 'padding': list(sides), 'others': n and 0 or others} for n, (name, sides) in enumerate(
+            (('section-1', (20, 0, 20, 0)), ('row-1', (10, 5, 10, 5)), ('col-1', (10, 5, 10, 5))))]
+        self.stuck, self.wrong, self.chosen, self.side, self.changed = stuck, wrong, None, None, []
+
+    def css(self, n):
+        sides = self.boxes[n]['padding']
+        return ' '.join(f'{side}px' for side in sides) if any(sides) else '0px'
+
+    def evaluate_all_boxes(self, script):
+        return [{**box, 'padding': self.css(n)} for n, box in enumerate(self.boxes)]
+
+    def locator(self, selector):
+        node = Mock()
+        node.count.side_effect = lambda: 1
+        if 'breadcrumb' in selector:
+            def nth(place):
+                crumb = Mock()
+                crumb.count.return_value = 1
+                crumb.click.side_effect = lambda **kw: setattr(self, 'chosen', place - 1)
+                return crumb
+            node.nth.side_effect = nth
+        elif selector == '#selectorId input':
+            node.input_value.side_effect = lambda: '#' + self.boxes[0 if self.wrong else self.chosen]['id']
+        elif 'padding--' in selector:
+            side = ('top', 'right', 'bottom', 'left').index(selector.split('padding--')[1].split()[0])
+            node.click.side_effect = lambda **kw: setattr(self, 'side', side)
+            node.locator.return_value.inner_text.side_effect = lambda: str(self.boxes[self.chosen]['padding'][side])
+        elif 'ghl-spacing__menu' in selector:
+            node.count.side_effect = lambda: int(self.side is not None)
+            zero = node.get_by_text.return_value
+            zero.count.return_value = 1
+
+            def pick(**kw):
+                self.changed.append((self.chosen, self.side))
+                if not self.stuck:
+                    self.boxes[self.chosen]['padding'][self.side] = 0
+            zero.click.side_effect = pick
+        elif 'ghl-spacing__title' in selector:
+            node.click.side_effect = lambda **kw: setattr(self, 'side', None)
+        else:
+            node.evaluate.side_effect = lambda script: self.css(self.chosen)
+        return node
+
+    def get_by_text(self, *args, **kwargs):
+        node = Mock()
+        node.last.count.return_value = 1
+        return node
+
+
+class FullBleedTests(unittest.TestCase):
+    def run_it(self, frame):
+        code = Mock()
+        code.count.return_value = 1
+        code.evaluate.side_effect = frame.evaluate_all_boxes
+        with clocked(Clock()):
+            runner.full_bleed(frame, code)
+        return code
+
+    def test_the_builders_own_padding_goes_from_all_three_and_a_second_run_touches_nothing(self):
+        frame = PaddingFrame()
+        self.run_it(frame)
+        self.assertEqual(['0px'] * 3, [frame.css(n) for n in range(3)])
+        self.assertEqual(10, len(frame.changed))
+        self.run_it(frame).click.assert_not_called()
+
+    def test_a_section_that_holds_more_than_code_keeps_its_spacing(self):
+        frame = PaddingFrame(others=1)
+        self.run_it(frame).click.assert_not_called()
+        self.assertEqual([], frame.changed)
+
+    def test_padding_that_stays_or_the_settings_of_another_part_stop_before_the_save(self):
+        with self.assertRaisesRegex(runner.Stop, 'did not go; nothing was saved'):
+            self.run_it(PaddingFrame(stuck=True))
+        frame = PaddingFrame(wrong=True)
+        with self.assertRaisesRegex(runner.Stop, 'not those of the part'):
+            self.run_it(frame)
+        self.assertNotIn(1, [part for part, _ in frame.changed])
 
 
 class SaveFrame:

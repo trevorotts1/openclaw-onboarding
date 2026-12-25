@@ -1074,6 +1074,37 @@ def full_width(frame, section_id=None):
         wait_until(lambda: width.inner_text().strip() == 'Full', 'Full width dropdown readback failed')
 
 
+def full_bleed(frame, code):
+    """Take the builder's own padding (20px, 10px 5px, 10px 5px) off the section, row and column round a code block:
+    a visitor sees it as a white frame round the page. A section that holds anything but code keeps its owner's spacing."""
+    around = code.evaluate("""el => ['.c-section', '.c-row', '.c-column'].map(kind => el.closest(kind)).map((box, n) => ({id: box?.id,
+        padding: box && getComputedStyle(box).padding, others: n ? 0 : box?.querySelectorAll('.element:not(.c-custom-code)').length}))""")
+    if around[0]['others']:
+        return
+    for place, box in enumerate(around, 1):
+        if box['padding'] == '0px':
+            continue
+        click(code)
+        click(frame.locator('button:has(.hl-breadcrumb-label)').nth(place))
+        click(frame.get_by_text('Styles', exact=True).last)
+        chosen = frame.locator('#selectorId input')
+        wait_until(lambda: chosen.count() == 1 and chosen.input_value() == '#' + str(box['id']),
+                   'The settings are not those of the part round the page; nothing was saved')
+        for side in ('top', 'right', 'bottom', 'left'):
+            trigger = frame.locator('.ghl-spacing.padding .padding--' + side + ' .ghl-spacing__trigger')
+            value = trigger.locator('.ghl-spacing__trigger-value')
+            if value.inner_text().strip() == '0':
+                continue
+            menu = frame.locator('.ghl-spacing__menu:visible')
+            click(trigger)
+            click(menu.get_by_text('0', exact=True))
+            wait_until(lambda: value.inner_text().strip() == '0', 'The padding round the page did not go; nothing was saved')
+            frame.locator('.ghl-spacing.padding .ghl-spacing__title').click(force=True)
+            wait_until(lambda: not menu.count(), 'The padding menu did not close; nothing was saved')
+        wait_until(lambda: frame.locator('[id=' + json.dumps(box['id']) + ']').evaluate("el => getComputedStyle(el).padding") == '0px',
+                   'The padding round the page did not go; nothing was saved')
+
+
 def add_tile(frame, category, name):
     click(frame.locator("#hl-builder-add-elements-button"))
     click(frame.get_by_role("button", name=category, exact=True))
@@ -1219,6 +1250,7 @@ def install_html(page, step):
     target_info = None
     section_id = step.get('section_id')
     blank = frame.get_by_role("button", name="Blank Section", exact=True)
+    whole_page = not step.get('placement') and not step.get('element_id') and (visible(blank) or not step.get('append'))
     if not visible(blank) and frame.locator('.c-section').count()!=1 and not step.get('element_id') and not step.get('placement'):
         raise Stop('Existing multi-section page needs a recorded target profile before any code or width mutation')
     if visible(blank) and not step.get("placement"):
@@ -1257,6 +1289,8 @@ def install_html(page, step):
         click(close)
     if step.get("width_policy") == "full":
         full_width(frame, section_id or (step.get("placement") or {}).get("section_id"))
+    if whole_page:
+        full_bleed(frame, target_info['locator'] if target_info else frame.locator('.c-custom-code'))
     assert_native_orders_preserved(before_orders, native_order_inventory(frame))
     if target_column:
         after_ids = set(frame.locator('.c-custom-code').evaluate_all('(els)=>els.map(el=>el.id)'))
