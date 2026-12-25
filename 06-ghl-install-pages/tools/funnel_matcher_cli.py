@@ -67,6 +67,11 @@ _CASES = [
     ("build a brand hub to organize all my funnels and look legit to the press", "funnel-hub"),
     ("a quiz that segments my audience and routes them to different offers", "survey-quiz"),
     ("two step tripwire free plus shipping order form with an order bump and OTOs", "2-step-tripwire-free-plus-shipping"),
+    ("make me an ad that lets people text me", "ad-to-text"),
+    ("skill 87", "ad-to-text"),
+    ("ad to text", "ad-to-text"),
+    ("text me now page", "ad-to-text"),
+    ("priority code campaign", "ad-to-text"),
     ("a sourdough bread recipe blog about hydration ratios", None),
     ("my favorite hiking trails in the pacific northwest", None),
 ]

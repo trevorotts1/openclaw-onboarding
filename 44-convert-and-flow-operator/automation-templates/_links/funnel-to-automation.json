@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "generated_at": "2026-10-27T14:33:14Z",
+    "generated_at": "2026-12-25T15:13:04Z",
     "description": "Funnel <-> Automation recommended-followup link map. Maps each Skill-6 funnel template to its recommended Skill-44 follow-up automation(s).",
     "core_principle": "Every link is a RECOMMENDED DEFAULT and a RESOURCE \u2014 never a rule or a requirement. The template/sequence assists; it never dominates the user's stated desire. Always overridable, mixable, customizable, ignorable.",
     "intent_modes": {
@@ -8,11 +8,11 @@
       "UNSURE_WANTS_SUGGESTION": "User is unsure -> suggest the primary follow-up + why, await confirm.",
       "HANDS_OFF_DO_IT_ALL": "User said 'just do it' -> auto-build the linked automations (minus any the user overrode)."
     },
-    "funnel_template_count": 38,
+    "funnel_template_count": 39,
     "automation_template_count": 49,
     "automation_single_message_count": 17,
     "automation_sequence_stack_count": 32,
-    "automation_buildable_count": 16,
+    "automation_buildable_count": 19,
     "automation_template_count_note": "Generated from disk on every run of _build_link_map.py. Counts template-shaped JSON in automation-templates/<group>/ excluding _-prefixed infrastructure dirs and the non-template launch-c/automation-build.schema.json and launch-text/text-sets.json.",
     "consumed_by": [
       "44-convert-and-flow-operator automation_matcher.step0 (intent-mode routing)",
@@ -788,6 +788,30 @@
       ],
       "why": "Live Perfect Webinar -> the canonical reg/indoctrinate/remind/replay/Stack wrap; pre-frame; Soap Opera indoctrination before the event.",
       "group_doctrine": "An event funnel registers an attendee. The proven default follow-up is indoctrination + show-up reminders + replay + the Perfect Webinar Stack close.",
+      "flexibility": {
+        "principle": "RECOMMENDED DEFAULT, never mandatory. The linked automations are a guide and a resource; they must not dominate the user's desire.",
+        "explicit_user_spec": "If the user named their own follow-up, build THAT; this map is an optional reference only \u2014 do not impose it.",
+        "unsure": "If the user is unsure, suggest the primary follow-up and explain why, then let them decide.",
+        "hands_off": "If the user said 'just do it', build the primary (and, if desired, the secondary) automations from these defaults.",
+        "always": "Overridable, mixable, customizable, ignorable. Any automation the user overrides is dropped from the auto-build."
+      }
+    },
+    {
+      "funnel_template_id": "ad-to-text",
+      "funnel_group": "lead",
+      "funnel_ref": "funnel-templates/lead/ad-to-text.json",
+      "recommended": true,
+      "mandatory": false,
+      "primary_followup": {
+        "automation_id": "customer-replied-conversation-ai",
+        "category": "launch-ai",
+        "role": "primary",
+        "name": "Launch Customer Replied \u2192 Conversation AI (SMS + Chat)",
+        "ref": "automation-templates/launch-ai/customer-replied-conversation-ai.json"
+      },
+      "secondary_followups": [],
+      "why": "Ad to Text is a one-page SMS conversation opener -> the Customer Replied -> Conversation AI (SMS + Chat) workflow family owns the guarded native reply; no email nurture.",
+      "group_doctrine": "A lead funnel captures an email. The proven default follow-up is the Soap Opera Sequence (bond to the Attractive Character) that graduates into the daily Seinfeld broadcast (ongoing engagement).",
       "flexibility": {
         "principle": "RECOMMENDED DEFAULT, never mandatory. The linked automations are a guide and a resource; they must not dominate the user's desire.",
         "explicit_user_spec": "If the user named their own follow-up, build THAT; this map is an optional reference only \u2014 do not impose it.",
