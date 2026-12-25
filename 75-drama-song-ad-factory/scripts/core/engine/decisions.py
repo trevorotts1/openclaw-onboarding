@@ -476,14 +476,55 @@ def _page(folder, d, mark):
         return {}
     text, files = _to_read(d)
     kinds = [(s, mimetypes.guess_type(s["file"])[0] or "") for s in files]
-    channel_send.studio_send(
-        str(folder), "script", version,
-        "\n".join([words(d)] + ([text] if text else []) + _links(d))[:20000],
-        files=[{"path": s["file"], "content_type": kind, "name": "%d-%s" % (n, re.sub(
-            r"[^A-Za-z0-9._-]", "-", os.path.basename(s["file"]))[-70:])}
-               for n, (s, kind) in enumerate(kinds, 1) if kind.startswith(("image/", "audio/"))],
-        choices=[{"n": n, "label": label} for n, label in enumerate(labels(d), 1)])
-    return {}
+
+    def carried(s, kind):
+        # A video rides the card only as a video/mp4 within the service's 25 MB
+        # limit; a bigger or other-type video is left off and the card still
+        # comes with its words and buttons (noted once, in the returned mark).
+        if kind.startswith(("image/", "audio/")):
+            return True
+        if kind != "video/mp4":
+            return False
+        try:
+            return Path(s["file"]).stat().st_size <= 25 * 1024 * 1024
+        except OSError:
+            return False
+
+    def spec(n, s, kind):
+        # A video's name carries its `show` label (slug, extension kept), so the
+        # page can name it for a person who cannot see it; other files keep
+        # the name they have always had.
+        if kind == "video/mp4" and s.get("label"):
+            slug = re.sub(r"[^A-Za-z0-9._-]+", "-", str(s["label"])).strip("-")[:60]
+            name = ("%d-%s%s" % (n, slug, os.path.splitext(s["file"])[1])) if slug else ""
+        else:
+            name = ""
+        return {"path": s["file"], "content_type": kind, "name": name or "%d-%s" % (
+            n, re.sub(r"[^A-Za-z0-9._-]", "-", os.path.basename(s["file"]))[-70:])}
+
+    kept = [(n, s, kind) for n, (s, kind) in enumerate(kinds, 1) if carried(s, kind)]
+    left = [os.path.basename(s["file"]) for s, kind in kinds
+            if kind.startswith("video/") and not carried(s, kind)]
+    payload = [spec(n, s, kind) for n, s, kind in kept]
+    text = "\n".join([words(d)] + ([text] if text else []) + _links(d))[:20000]
+    choices = [{"n": n, "label": label} for n, label in enumerate(labels(d), 1)]
+    try:
+        channel_send.studio_send(str(folder), "script", version, text,
+                                 files=payload, choices=choices)
+    except Exception as why:
+        # An older service (deployed on its own day) refuses every video. It
+        # refused before anything was stored, so the same version may go again
+        # at once without the video: same words, same buttons, one card.
+        videos = [f for f in payload if f["content_type"] == "video/mp4"]
+        if (not videos or getattr(why, "code", None) != "APPROVAL_PUBLISH_REFUSED"
+                or "audio or image" not in str(why)):
+            raise
+        left += [f["name"] for f in videos]
+        channel_send.studio_send(
+            str(folder), "script", version, text,
+            files=[f for f in payload if f["content_type"] != "video/mp4"],
+            choices=choices)
+    return {"video_left_off": left} if left else {}
 
 
 def _page_answer(folder, d, mark):
