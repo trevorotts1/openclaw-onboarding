@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# The KIE pace file reaches a box whose Skill 75 is held (or outside --only).
+# The KIE pace file reaches a box whose Skill 75 is held, outside --only, or not there at all.
 #
 # THE DEFECT: update-skills.sh always refreshes shared-utils/, so kie_counter.py lands, but the x11
 # gate holds an existing Skill 75. When that folder predates references/speed-limits.json the counter
 # finds no pace and refuses every paid KIE job. The updater now adds that one file when it is missing.
+# With no Skill 75 the file goes under the counter's second folder name, drama-song-ad-factory.
 #
 # METHOD: the copy loop, the shared-utils refresh, A2.5 and A3 are cut VERBATIM out of
 # update-skills.sh by anchors that also exist without the repair, so an unrepaired updater runs here
@@ -108,13 +109,33 @@ echo "== it cannot be written"
 old_box nowrite; rm -r "$L/references"; echo x > "$L/references"; before="$(tree "$L")"; roll ''
 check "one plain line, the roll goes on, the folder is unchanged" 'finished && [ "$(printf "%s\n" "$OUT" | grep -c "could not write")" = 1 ] && [ "$(tree "$L")" = "$before" ]'
 
-echo "== no Skill 75, or an empty one"
-B="$WORK/none"; L="$B/.openclaw/skills/$S75"; mkdir -p "$B/.openclaw/skills"; roll 01
-check "--only another skill: no half folder is made, and it warns" 'finished && [ ! -e "$L" ] && says "will be refused"'
-mkdir "$L"; roll 01
-check "an empty folder stays empty (one file would make the gate hold it)" 'finished && [ -z "$(ls -A "$L")" ]'
+echo "== no Skill 75, or an empty one, and --only another skill"
+B="$WORK/none"; L="$B/.openclaw/skills/$S75"; N="$B/.openclaw/skills/drama-song-ad-factory"
+mkdir -p "$B/.openclaw/skills"; roll 01
+check "the delivered counter gives a pace" 'finished && [ "$(pace)" = "(20, 10.0)" ] && ! says "will be refused"'
+check "no half Skill 75 folder is made; the second folder holds this one file" '[ ! -e "$L" ] && [ "$(tree "$N")" = "./$REL $(cksum < "$SRC/$S75/$REL")" ]'
+check "no working file stays behind" '[ -z "$(find "$WORK" -name ".kie-pace*")" ]'
+rm -rf "$N"; mkdir "$L"; roll 01
+check "an empty folder stays empty (one file would make the gate hold it)" 'finished && [ -z "$(ls -A "$L")" ] && [ "$(pace)" = "(20, 10.0)" ]'
 roll ''
 check "the next full roll installs Skill 75 whole" 'finished && [ "$(tree "$L")" = "$(tree "$SRC/$S75")" ] && ! says "will be refused"'
+rm -rf "$L" "$N"; mkdir "$N"; echo mine > "$N/SKILL.md"; roll 01
+check "a drama-song-ad-factory folder that is not ours gets nothing; one warning" 'finished && [ "$(ls -A "$N")" = SKILL.md ] && says "will be refused"'
+
+echo "== the ways that need no repair"
+old_box same; rm -r "$L"; cp -R "$SRC/$S75" "$L"; rm "$L/$REL"
+digest() { bash "$REPO/scripts/skill-content-hash.sh" "$1" | grep "^$S75|"; }
+check "same version: the recheck sees this one missing file as drift, so the full pass runs" \
+  '[ -n "$(digest "$SRC")" ] && [ "$(digest "$SRC")" != "$(digest "$B/.openclaw/skills")" ]'
+old_box install
+awk '/^    for ITEM in "\$SKILL_DIR"\/\*; do$/{on=1} on{print} on && /^    done$/{exit}' "$REPO/install.sh" > "$WORK/copy.sh"
+grep -qF 'cp -R "$ITEM" "$SKILLS_DIR/$SKILL_NAME/"' "$WORK/copy.sh" || { echo "FATAL: anchor drifted, install.sh copy not cut"; exit 2; }
+SKILL_DIR="$SRC/$S75" SKILL_NAME="$S75" SKILLS_DIR="$B/.openclaw/skills" bash -euc '_oc_prepare_overlay_links() { :; }; . "$1"' _ "$WORK/copy.sh"
+check "install.sh holds nothing: its copy brings the file to an old Skill 75" 'cmp -s "$SRC/$S75/$REL" "$L/$REL" && [ "$(cat "$L/references/client.md")" = mine ]'
+
+echo "== a release without the file"
+old_box norelease; before="$(tree "$L")"; rm "$SRC/$S75/$REL"; roll ''
+check "nothing is written, one warning, the roll goes on" 'finished && [ "$(tree "$L")" = "$before" ] && says "will be refused"'
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
