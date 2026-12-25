@@ -148,11 +148,11 @@ class Ledger:
     def leave(self):
         """The engine wants to go. From here on no paid job is started, and it may not go while one is
         on its way: with the engine gone nobody notes KIE's yes, and the job would be paid again.
-        A twin does not go through send(): the ladder's own list says which are on their way."""
-        from . import ladder
+        A twin does not go through send(): the ladder's own list, when it is loaded, says which are."""
+        twins = getattr(sys.modules.get(__package__ + ".ladder"), "_busy", ())
         with self._lock:
             self._leaving = True
-            return not self._sending and str(self.folder) not in [run for run, _ in list(ladder._busy)]
+            return not self._sending and str(self.folder) not in [run for run, _ in list(twins)]
 
     def land(self, item_id, file=None, **facts):
         """The item's file is here. Work the engine does itself has no job to send: from `ready`
