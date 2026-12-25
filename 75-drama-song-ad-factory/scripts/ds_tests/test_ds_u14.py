@@ -1310,6 +1310,10 @@ def test_a_refused_picture_line_stops_nothing_and_a_restart_goes_on(tmp_path, mo
             {"id": "bible", "kind": "text", "note": "The story", "waits_for": []},
             {"id": "reference-plan", "kind": "text", "note": "Which pictures",
              "waits_for": ["bible"]}], time.time)
+        # a new engine process starts its sender and pauses clean; in this one process the cached
+        # door would still point at the last test's fake KIE, so each part gets a fresh instance
+        monkeypatch.setattr(sender, "work", sender.Sender().work)
+        monkeypatch.setattr(pauses, "work", pauses.Pauses().work)
         # the real parts, found by the engine itself: pauses.py is one of them. One guard part
         # only says how long the run may take to come to rest, so a stuck run fails instead of hanging.
         real_workers = ledger._workers
