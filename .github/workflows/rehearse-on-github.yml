@@ -1,0 +1,29 @@
+name: Rehearsal with stand-ins
+on: push
+permissions: {contents: read}
+jobs:
+  rehearse:
+    runs-on: macos-15
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: {run: [openclaw, claude-nine]}
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: OWNBOX, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {repository: trevorotts1/openclaw-onboarding, ref: main, path: OWNBOX-ENGINE, fetch-depth: 0, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {repository: trevorotts1/999-setup, ref: main, path: OWNBOX-ENGINE-999, fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - name: The browser and the packages
+        run: |
+          pip install -q playwright pillow numpy pyyaml jsonschema requests
+          echo "PLAYWRIGHT_BROWSERS_PATH=$HOME/browsers" >> "$GITHUB_ENV"
+          PLAYWRIGHT_BROWSERS_PATH="$HOME/browsers" python3 -m playwright install chromium
+          cp OWNBOX/rehearsal-browser.py "$(python3 -c 'import site; print(site.getsitepackages()[0])')/sitecustomize.py"
+      - name: Both side folders, by the same one command
+        run: bash OWNBOX/new-engine.sh "$(cat OWNBOX/engine-commit)"
+      - name: The whole run
+        run: cd OWNBOX && python3 -u rehearse-${{ matrix.run }}.py

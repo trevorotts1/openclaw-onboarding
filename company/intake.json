@@ -1,0 +1,85 @@
+{
+  "page_version": "long-form",
+  "brand_owner": "ownbox-client",
+  "brand_file": "brand/client-brand.json",
+  "creative_direction": null,
+  "image_cap": 0,
+  "image_engine": "kie",
+  "test_run": false,
+  "copy_version": "long-form",
+  "design_system": 2,
+  "traffic_temperature": "cold",
+  "brand_flags": {
+    "layout_thresholds": {
+      "single_cta_design": true
+    }
+  },
+  "page_kind": "opt_in",
+  "design_style": "A",
+  "design_style_source": "client_choice",
+  "design_style_status": "provided",
+  "creative_direction_source": "not_asked",
+  "palette_status": "provided",
+  "funnel_handoff": {
+    "form": {
+      "name": "Own Your Week registration",
+      "form_id": "MadeUpForm0123456789"
+    },
+    "behavior": "form_pop",
+    "step_order": [
+      "signature_page",
+      "product_selection_page",
+      "order_form_page"
+    ]
+  },
+  "answers_file": "intake/answers.json",
+  "to_confirm": [
+    {
+      "id": "interview_mode",
+      "value": "B: Guide me through each decision (explain options, help them choose)",
+      "reason": "Most people want a guide through the decisions; you can change this any time."
+    },
+    {
+      "id": "logo",
+      "value": {
+        "mode": "wordmark",
+        "text": "Steady Week Studio"
+      },
+      "reason": "Your business name is shown as a text logo until you send a file."
+    },
+    {
+      "id": "fonts",
+      "value": {
+        "mode": "derive",
+        "suggested": {
+          "name": "Classic editorial",
+          "display": "Playfair Display",
+          "body": "Source Sans 3",
+          "accent": "Source Sans 3",
+          "reason": "Elegant headlines with very readable text."
+        }
+      },
+      "reason": "Fonts are chosen to suit your brand and shown to you to confirm."
+    },
+    {
+      "id": "photos_founder",
+      "value": "empty_frame",
+      "reason": "An empty photo frame is used; no likeness is generated."
+    },
+    {
+      "id": "image_provider",
+      "value": "kie",
+      "reason": "The standard connected image service."
+    },
+    {
+      "id": "image_cap",
+      "value": 264,
+      "reason": "The largest funnel's ceiling, so no page is skipped; it is a limit, not a purchase, and paid pictures still need your separate OK."
+    },
+    {
+      "id": "copy_profile",
+      "value": "long_form",
+      "reason": "Standard length for a sales page until you choose; an opt-in landing page is long-form only."
+    }
+  ]
+}

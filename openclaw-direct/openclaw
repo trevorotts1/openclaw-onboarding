@@ -1,0 +1,12 @@
+#!/bin/bash
+# This run only: a page worker of the owner's OpenClaw uses DeepSeek straight and no other model. It changes no setting; everything
+# else goes to the real openclaw untouched. Used by putting this folder first in PATH for the one command on the run card.
+here="$(cd "$(dirname "$0")" && pwd)"
+PATH="${PATH//$here:/}"
+real="$(command -v openclaw)" || { echo "openclaw is not on this Mac's PATH" >&2; exit 127; }
+[ "$real" = "$here/openclaw" ] && { echo "the real openclaw was not found" >&2; exit 127; }
+if [ "${1-} ${2-}" = "agent exec" ] && [[ " $* " != *" --help "* ]]; then
+  shift 2
+  exec "$real" agent exec --model deepseek/deepseek-flash "$@"
+fi
+exec "$real" "$@"

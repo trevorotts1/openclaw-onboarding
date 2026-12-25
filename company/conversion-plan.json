@@ -1,0 +1,99 @@
+{
+  "schema": "skill71-conversion-plan/v1",
+  "page_kind": "opt_in",
+  "copy_version": "long-form",
+  "temperature": "cold",
+  "sections": [
+    "1",
+    "2",
+    "2A",
+    "3",
+    "3A",
+    "4",
+    "4A",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "10",
+    "11",
+    "12"
+  ],
+  "section_children": {
+    "5": [
+      "5A",
+      "5B",
+      "5C"
+    ]
+  },
+  "action": {
+    "type": "form",
+    "target": "MadeUpForm0123456789",
+    "name": "Own Your Week registration"
+  },
+  "buttons": [
+    {
+      "section": "1",
+      "label": "Get My Steady Week",
+      "reassurance": "Name, email, phone. Your place is held."
+    },
+    {
+      "section": "2A",
+      "label": "Put This Week First",
+      "reassurance": "Two live hours; the workbook stays yours."
+    },
+    {
+      "section": "4A",
+      "label": "Plan My Week Now",
+      "reassurance": "Miss the class? The recording comes to you."
+    },
+    {
+      "section": "5",
+      "label": "Start My Steady Week",
+      "reassurance": "One live class, not a course to finish."
+    },
+    {
+      "section": "7",
+      "label": "Keep My Own Week Plan",
+      "reassurance": "Everything on the list above is included."
+    },
+    {
+      "section": "9",
+      "label": "Stop Work Without Guilt",
+      "reassurance": "The follow-up call comes one week later."
+    },
+    {
+      "section": "11",
+      "label": "Save My Place Today",
+      "reassurance": "Name, email, phone. Class details follow."
+    }
+  ],
+  "first_phone_screen": [
+    "headline",
+    "button"
+  ],
+  "offer_strip": null,
+  "registration_strip": null,
+  "sticky_button": null,
+  "proof_strip": null,
+  "proof_strip_reason": "no substantiated proof record was supplied",
+  "ad_promise": null,
+  "form": {
+    "fields": [
+      "first_name",
+      "last_name",
+      "email",
+      "phone"
+    ]
+  },
+  "look_pictures": [
+    "open_form"
+  ],
+  "brand_flags": {
+    "layout_thresholds": {
+      "single_cta_design": true
+    }
+  },
+  "needs": []
+}

@@ -1,0 +1,104 @@
+{
+  "images": [
+    {
+      "id": "IMG-001",
+      "alt_text": "The Own Your Week workbook on a wooden table beside a coffee",
+      "ghl_media_url": "",
+      "sha256": "ff0f2000bcb4f151816394a3885cb30b1a1c17957d25247ea3ca18fda6347b1e",
+      "width": 1400,
+      "height": 933,
+      "asset_file": "pictures/cover.jpg"
+    },
+    {
+      "id": "IMG-002",
+      "alt_text": "Sticky notes full of other people's quick requests",
+      "ghl_media_url": "",
+      "sha256": "8bf140172e9e0f4a421c88d93926116f7025d12a8b3e7e30db8ce0f9e7a1d58a",
+      "width": 1400,
+      "height": 933,
+      "asset_file": "pictures/requests.jpg"
+    },
+    {
+      "id": "IMG-003",
+      "alt_text": "A four week plan where the work on the client guide is crossed out and moved every week",
+      "ghl_media_url": "",
+      "sha256": "7665469cdbc39b17ab9b15457a117aa6d4a519841c9d86c66233b634307ffa18",
+      "width": 1400,
+      "height": 933,
+      "asset_file": "pictures/moved.jpg"
+    },
+    {
+      "id": "IMG-004",
+      "alt_text": "A Monday note that asks what this week is for, with one thing written down",
+      "ghl_media_url": "",
+      "sha256": "093135586d3c3f32454f549bd8fecc5ae57ec70821352d457390cf39d947770c",
+      "width": 1400,
+      "height": 933,
+      "asset_file": "pictures/monday.jpg"
+    },
+    {
+      "id": "IMG-005",
+      "alt_text": "The live online class open on a laptop, with a notebook beside it",
+      "ghl_media_url": "",
+      "sha256": "7d5ea5009c817f2fe4cd11a9fd2d9782d32254afbd02c003ffb5606168b509b8",
+      "width": 1400,
+      "height": 933,
+      "asset_file": "pictures/class.jpg"
+    },
+    {
+      "id": "IMG-006",
+      "alt_text": "The open workbook with a steady week written in",
+      "ghl_media_url": "",
+      "sha256": "0a60ec07aa774d22b840b66c366121fa536b4a4afa955e786a8f2cb32473afd6",
+      "width": 1400,
+      "height": 933,
+      "asset_file": "pictures/workbook.jpg"
+    },
+    {
+      "id": "IMG-007",
+      "alt_text": "The one page weekly plan, filled in by hand",
+      "ghl_media_url": "",
+      "sha256": "dbfd747e81fad16dc07990c2a4f38f8e16413da2690222f29527b87b1ceb9716",
+      "width": 1400,
+      "height": 933,
+      "asset_file": "pictures/plan.jpg"
+    },
+    {
+      "id": "IMG-008",
+      "alt_text": "The class recording on a laptop screen, a hand with a coffee",
+      "ghl_media_url": "",
+      "sha256": "174f16ee0f66e7a3c686c682c7a8f492102a64c988fd02bcbb00a6b4c4a5f456",
+      "width": 1400,
+      "height": 933,
+      "asset_file": "pictures/recording.jpg"
+    },
+    {
+      "id": "IMG-009",
+      "alt_text": "A page with ready answers for requests that can wait",
+      "ghl_media_url": "",
+      "sha256": "f3ca23b1c204d71eb5398c828fa363fe640e4f66bfc0c057dc2a59ce5f4873d8",
+      "width": 1400,
+      "height": 933,
+      "asset_file": "pictures/answers.jpg"
+    },
+    {
+      "id": "IMG-010",
+      "alt_text": "The Friday closing checklist, every box ticked, done at four",
+      "ghl_media_url": "",
+      "sha256": "5c33d7fb5b7078272a887e102fb83d148ad74c250d600e947b77665491e0983e",
+      "width": 1400,
+      "height": 933,
+      "asset_file": "pictures/friday.jpg"
+    },
+    {
+      "id": "IMG-011",
+      "alt_text": "Hands writing the plan for the week into a notebook at the desk",
+      "ghl_media_url": "",
+      "sha256": "0d5a7da784347acc128506a09a81aa35cfe028974b6a8441fe17284a9d721722",
+      "width": 1400,
+      "height": 933,
+      "asset_file": "pictures/hands.jpg"
+    }
+  ],
+  "brand_assets": []
+}
