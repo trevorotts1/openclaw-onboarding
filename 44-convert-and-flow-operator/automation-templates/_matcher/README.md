@@ -32,11 +32,11 @@ The DEFAULT mode (no strong cue) is `UNSURE` → `SUGGEST` — the least-dominat
   trigger, the v2_dispatcher handoff call-site).
 
 ## Selftest
-`python3 cli.py --selftest` → **9/9** intent-mode/decision cases + **38/38** funnels expand to a
+`python3 cli.py --selftest` → **9/9** intent-mode/decision cases + **39/39** funnels expand to a
 buildable plan. `python3 flex.py` → **8/8** mode-detection cases.
 
 ## Funnel → Automation link map
-`../_links/funnel-to-automation.json` maps each of the 38 Skill-6 funnel templates to its
+`../_links/funnel-to-automation.json` maps each of the 39 Skill-6 funnel templates to its
 RECOMMENDED follow-up automation(s) (primary + secondary + graduation), Brunson-doctrine:
 - Lead (squeeze/lead-magnet/...) → Soap Opera Sequence → graduate to daily Seinfeld.
 - Buyer (book/tripwire/SLO) → post-purchase OTO + cart-abandon recovery.

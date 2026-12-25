@@ -22,7 +22,7 @@ board task ("build me a signature funnel")
            USE_TEMPLATE / SUGGEST_TEMPLATE / HONOR_USER / CREATE_NEW → generic Skill-6 build
 ```
 
-`funnel_matcher.py` (template-first, 38 templates) is unchanged and untouched — this selector sits
+`funnel_matcher.py` (template-first, 39 templates) is unchanged and untouched — this selector sits
 in front of it and only fires for a **specialist IP funnel** whose engine has registered here.
 
 ## Files

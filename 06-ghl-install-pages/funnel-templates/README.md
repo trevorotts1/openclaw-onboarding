@@ -1,7 +1,7 @@
 # Funnel Template Catalog (Skill 6 — GHL Install Pages)
 
 Structured, reusable funnel templates derived from the Brunson funnel-system
-library. 38 templates across 5 groups. Each template is a self-contained JSON
+library. 39 templates across 5 groups. Each template is a self-contained JSON
 that the template-first matcher (STEP 0) uses to choose a proven structure
 before any net-new funnel is generated.
 
@@ -11,9 +11,11 @@ before any net-new funnel is generated.
 |---|---|---|
 | `buyer/` | 8 | Transaction / product-purchase funnels |
 | `event/` | 11 | Webinar, summit, product-launch, meeting |
-| `lead/` | 9 | List-building and opt-in funnels |
+| `lead/` | 10 | List-building and opt-in funnels (includes the Ad to Text type) |
 | `retention-followup/` | 2 | Cancellation save and follow-up |
 | `traffic-advanced/` | 8 | Cold-traffic pre-frame and funnel hub |
+
+`lead/ad-to-text.json` is the one short-form Ad to Text funnel type. Its ten visual layouts are versioned variants of that type (`layoutVariants`), and `ghlBuild.workflowFamily` links it to the SMS Customer Replied → Conversation AI workflow family.
 
 ## Template schema
 

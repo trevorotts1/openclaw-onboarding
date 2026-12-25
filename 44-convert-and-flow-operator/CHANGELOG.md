@@ -1,3 +1,7 @@
+## [v2.1.58] - 2026-12-25 - the Ad to Text funnel links to its SMS reply workflow
+
+- `automation-templates/_links/funnel-to-automation.json` gains the `ad-to-text` funnel link: primary follow-up `launch-ai/customer-replied-conversation-ai` (the Customer Replied -> Conversation AI SMS workflow family), no secondary. Counts 38->39 and the deprecated v1 map parity entry follow. Existing links are unchanged.
+
 ## [v2.1.57] - 2026-12-24 - Priority Code workflow verification
 
 - Require independent saved workflow evidence for managed SMS triggers.

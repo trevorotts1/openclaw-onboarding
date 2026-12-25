@@ -104,7 +104,7 @@ def test_followup_funnel_expands_to_sales_close_soap_opera(catalog):
     assert "welcome-indoctrination" not in plan["source_ref"]
 
 
-def test_all_38_funnels_expand_to_correct_variant(catalog):
+def test_all_39_funnels_expand_to_correct_variant(catalog):
     data = json.load(open(_LINK_MAP, encoding="utf-8"))
     for link in data["links"]:
         res = am.expand_funnel_to_automations(
@@ -186,7 +186,7 @@ def test_v1_v2_link_maps_cover_same_funnels():
     assert v1_ids == v2_ids, (
         f"deprecated v1 link map drifted from canonical v2: "
         f"only-v1={v1_ids - v2_ids} only-v2={v2_ids - v1_ids}")
-    assert len(v2_ids) == 38
+    assert len(v2_ids) == 39
 
 
 # ── step0 writes the QC match-decision receipt ───────────────────────────────
@@ -198,3 +198,28 @@ def test_step0_writes_match_decision_receipt(tmp_path):
     rec = json.loads(receipt.read_text())
     assert rec["skill"] == "44-convert-and-flow-operator"
     assert "flex_decision" in rec
+
+
+# ── ad-to-text (task-156): the short-form SMS funnel type links to its SMS workflow family ──
+def test_ad_to_text_links_to_the_sms_workflow_family():
+    v2 = json.load(open(_LINK_MAP, encoding="utf-8"))
+    link = next(l for l in v2["links"] if l["funnel_template_id"] == "ad-to-text")
+    assert link["funnel_group"] == "lead"
+    primary = link["primary_followup"]
+    assert primary["automation_id"] == "customer-replied-conversation-ai"
+    assert primary["category"] == "launch-ai"
+    assert "sms" in primary["name"].lower()
+    assert link["secondary_followups"] == []
+
+
+def test_ad_to_text_automation_expands_to_a_plan():
+    # launch-* families live in the committed automation index (Catalog.load skips them).
+    index_catalog = am.Catalog.from_index(_INDEX_PATH)
+    res = am.expand_funnel_to_automations(
+        "ad-to-text", link_map_path=_LINK_MAP, catalog=index_catalog,
+        intent_mode=flex.MODE_HANDSOFF)
+    assert res["found"] is True
+    assert res["automations"] and res["automations"][0]["automation_id"] == "customer-replied-conversation-ai"
+    plan = res["automations"][0].get("workflow_plan")
+    assert plan is not None
+    assert "launch-ai/customer-replied-conversation-ai.json" in plan["source_ref"]

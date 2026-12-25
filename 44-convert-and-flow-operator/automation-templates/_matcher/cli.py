@@ -98,6 +98,10 @@ _CASES = [
 
 def selftest(threshold: float) -> int:
     cat = am.Catalog.load(_ROOT)
+    # Expansion needs the committed index: Catalog.load deliberately excludes the
+    # launch-* families from lexical matching, but the link map (ad-to-text ->
+    # launch-ai/customer-replied-conversation-ai) must still resolve its workflow_plan.
+    exp_cat = am.Catalog.from_index(INDEX_PATH) if os.path.isfile(INDEX_PATH) else cat
     print(f"catalog: {len(cat.templates)} automation templates  threshold={threshold}\n")
     ok = 0
     for req, mode, want_dec, want_tmpl in _CASES:
@@ -125,7 +129,7 @@ def selftest(threshold: float) -> int:
     exp_ok = 0
     for l in data["links"]:
         out = am.expand_funnel_to_automations(l["funnel_template_id"], link_map_path=_LINKS,
-                                              catalog=cat, intent_mode=flex.MODE_HANDSOFF)
+                                              catalog=exp_cat, intent_mode=flex.MODE_HANDSOFF)
         plans = [a for a in out["automations"] if a.get("workflow_plan")]
         correct = bool(plans) and all(
             f"{a['category']}/{a['automation_id']}.json"
