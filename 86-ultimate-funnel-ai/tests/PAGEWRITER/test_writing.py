@@ -24,7 +24,7 @@ class Writing(unittest.TestCase):
     def test_the_questions_are_skill_71s_own(self):
         bank = {one["id"] for one in json.loads((SHARED / "client_intake/question-bank.json").read_text())["questions"]}
         self.assertEqual({name for name, _ in writing.QUESTIONS + writing.SALES_QUESTIONS + writing.OPTIONAL_QUESTIONS} - bank,
-                         {"checkout_url", "checkout_price", "logo_colors", "logo_picture", "audience_profile", "form_fields"})
+                         {"checkout_url", "checkout_price", "logo_colors", "logo_picture", "audience_profile", "form_fields", "promise"})
 
     def test_the_groups_of_people_are_asked_with_the_first_questions_and_hold_no_page_back(self):
         first = {one["name"]: one for one in writing.missing({}, None, "standard")}
@@ -247,9 +247,9 @@ class Writing(unittest.TestCase):
                                                           "11": {"steps": [{"number": "1.", "text": "Choose your place."}, {"number": "2.", "text": "Bring your list."}]}},
                     "parts": {"closing": {"headline": "Begin now."}, "footer": {"name": "Walk Bakery"}}}
 
-        def told(private=manuscript, page=public, held=manifest):
+        def told(private=manuscript, page=public, held=manifest, answers=None):
             with tempfile.TemporaryDirectory() as folder:
-                desk.write(Path(folder) / "writing/facts.json", {})
+                desk.write(Path(folder) / "writing/facts.json", {"answers": answers or {}})
                 for name, value in (("internal-manuscript.md", private), ("public-copy.md", page), ("copy-manifest.json", held)):
                     desk.write(Path(folder) / "copy" / name, value)
                 return desk.Desk(SKILL_71, folder).told_apart()
@@ -262,6 +262,9 @@ class Writing(unittest.TestCase):
         self.assertIn("copy/internal-manuscript.md, section 11, says 'Print the plan.', and copy/public-copy.md does not", line)
         line, = told(held={**manifest, "parts": {"closing": {"headline": "Begin today."}}})
         self.assertIn("the closing headline, says 'Begin today.', and copy/public-copy.md does not", line)
+        line, = told(answers={"promise": "Own your week, without fail."})
+        self.assertIn("does not hold the owner's promise", line)
+        self.assertEqual(told(answers={"promise": "plan it in two hours"}) + told(answers={"promise": "None yet."}), [])
         self.assertIn("section 1, says 'Own your day.', and copy/public-copy.md and copy/internal-manuscript.md do not",
                       told(held={**manifest, "copy": {"1": {"headline": "Own your day."}}})[0])
 
@@ -607,6 +610,17 @@ class Writing(unittest.TestCase):
         self.assertEqual(said.splitlines()[2:], [
             "- section 1, button: Claim my week", "- section 1, line under the button: The workbook is yours to keep.", "- section 1, eyebrow: A live class",
             "- section 1, headline: Own your week.", "- section 11, steps, text: Choose your place.", "- end of the page, footer, name: Walk Bakery"])
+
+    def test_every_check_of_the_copy_guide_is_named_for_the_reviewer(self):
+        """The first try of a real page was judged on 15 criteria, the second on 19 others."""
+        with tempfile.TemporaryDirectory() as folder:
+            desk.write(Path(folder) / "writing/facts.json", {})
+            for form in writing.PICTURES:
+                said = desk.Desk(SKILL_71, folder).criteria(form)
+                line = said.splitlines()[-1]
+                self.assertEqual(line, desk.CRITERIA + "opening_promise, felt_recognition, matching_response, conviction_in_the_why, clarity_in_the_what, "
+                                 "human_significance_in_benefits, founder_vulnerability_and_rise, reason_to_act, voice_and_continuity, section_writing_tests, finished_words")
+                self.assertIn("- human_significance_in_benefits: Three distinct payoffs", said)
 
     def test_the_last_two_words_of_a_text_stay_on_one_line(self):
         with tempfile.TemporaryDirectory() as folder:

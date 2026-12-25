@@ -1,7 +1,7 @@
 """What a page needs from its owner before Skill 71 can write it.
 
 The questions are Skill 71's own intake questions (shared-utils/client_intake/question-bank.json) under its own names, with the
-checkout page's two and the logo's colors and picture, which its page builder and page check use beside them. They are kept here because they
+checkout page's two, the owner's promise and the logo's colors and picture, which its page builder and page check use beside them. They are kept here because they
 are asked where Skill 71 itself is not installed, and worded for an answer that comes in one message. Only a fact the owner
 confirmed answers one of them, and a question with no answer is asked: nothing is made up.
 """
@@ -33,6 +33,7 @@ SALES_QUESTIONS = (
     ("checkout_price", "What price does that checkout page show?"),
 )
 OPTIONAL_QUESTIONS = (
+    ("promise", "What do you promise people, in one sentence? It stands on the page in your own words, so save it word for word."),
     # personas/rules.py plans one page for each of these groups; asked only later, it cost the owner one more card and the agent four commands
     ("audience_profile", "Which groups of people is this for? Name one or more, each in a few words, with commas between them, like "
                          "first-time authors, busy coaches. Each group can get a page of its own."),

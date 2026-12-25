@@ -41,6 +41,7 @@ LIBRARY_LIST = "https://services.leadconnectorhq.com/medias/files"
 MOST_BYTES = 25_000_000
 WRITING = "writing"
 SMALL_TEXTS, SHORT_TEXT = f"{WRITING}/small-texts.md", 60  # what the reviewer reads line by line, and how many letters a short text has at most
+CRITERIA = "Criteria the review must score: "  # the page worker reads the names behind these words (funnel-studio engine/host/pageworker/worker.py)
 NO_WORDS = ("page_pictures", "checkout_price", "brand_colors", "logo_colors", "logo_picture", "fonts", "form_fields")  # answers that no sentence of the page is made from
 PHONE_BODY_PX = 18
 # how wide a paragraph can be on a phone of 390 pixels: inside a caption, and on any card (blocks/story/story.css, blocks/offer/offer.css)
@@ -148,8 +149,9 @@ class Desk:
         self.facts = read(self.run / WRITING / "facts.json")
         self.files = {}  # the owner's pictures by their id, once pictures() has read them
         said = self.facts.get("answers") or {}
-        if " ".join(re.findall(r"[^\W_]+", (said.get("proof") or "").casefold())) in writing.NO_PROOF:
-            said.pop("proof")  # "none yet" is no proof: from here on it is a question the owner left open
+        for name in ("proof", "promise"):
+            if in_words(said.get(name) or "") in writing.NO_PROOF:
+                said.pop(name)  # "none yet" is no proof: from here on it is a question the owner left open
 
     # ---- the owner's stored answers become Skill 71's intake --------------------------------------------------------
     def answers(self):
@@ -545,6 +547,8 @@ class Desk:
             + (f"It repeats the ad's own promise word for word: {self.facts['ad_promise']}" if self.facts.get("ad_promise") else ""),
             "## What the owner said (the only facts there are)",
             json.dumps(said, indent=2, ensure_ascii=False),
+            *([f"The owner's promise stands on the page word for word, whole and in one text, in the first section where it fits: \"{said['promise']}\" It is the "
+               "owner's own sentence, so the reviewer finds no fault with its wording."] if said.get("promise") else []),
             "Claim nothing the owner did not say: no result, number, guarantee, deadline, quote, name or event. "
             + ("" if said.get("proof") else "No proof was given, so the page shows none. ")
             + ("" if said.get("founder_story") else "No founder story was given, so the letter speaks only from the answers above and invents no scene. ")
@@ -562,6 +566,7 @@ class Desk:
             f"{MOST_LETTERS} characters with its spaces: say a smaller thing in it rather than leave words out. Count the words and characters before you answer.",
             self.graded(sales),
             self.finished(sales),
+            self.criteria(form),
             "The manuscript, the public copy and the manifest hold the same sentences, word for word, and as many steps and items: what one has, all have. "
             "Only the closing headline and the footer's name are not in the manuscript.",
             "## copy/public-copy.md",
@@ -698,6 +703,16 @@ class Desk:
             f"The reviewer reads each line of {SMALL_TEXTS} by itself, as a visitor would, beside the rest of the copy, and scores them all in one criterion named "
             "finished_words. One line that breaks a rule makes it 5 at most and the verdict fail, and the defects quote that line and say what is wrong with it. "
             "A line that is only short, or that says in a visitor's words what comes next, breaks no rule."])
+
+    def criteria(self, form):
+        """The copy guide's own checks, each by a name the page worker holds the reviewer to: left to choose, it judged one try on what it left out of the next."""
+        checks = read(self.skill / "references" / "copy-specs" / f"{form}-v6.json")["emotional_quality_criteria"]["criteria"]
+        rows = [(re.sub(r"\W+", "_", one["name"].casefold()), one["must_be_visible"]) for one in checks]
+        rows.append(("section_writing_tests", "Every section passes its own observable writing test; the note names the weakest section and quotes it"))
+        return "\n".join([
+            "## What the review of the words scores", "The reviewer scores every one of these by exactly this name, and may add others. Where the owner gave nothing "
+            "for a point, as with no founder story, it is scored on what the owner did give.",
+            *(f"- {name}: {what}." for name, what in rows), CRITERIA + ", ".join([*(name for name, _ in rows), "finished_words"])])
 
     def small_texts(self):
         """The short texts of the page in a list of their own, for the reviewer: between long ones they are read over."""
@@ -938,7 +953,7 @@ class Desk:
         if not all((self.run / name).is_file() for name in names):
             return []  # the checks beside this one say so
         held, (public, private) = read(self.run / names[0]), ((self.run / name).read_text(encoding="utf-8") for name in names[1:])
-        units, lines = validate_copy_structure.parse_manuscript(private)[0], []
+        units, lines, shown = validate_copy_structure.parse_manuscript(private)[0], [], []
         within = {name: f" {in_words(re.sub(r'<!--.*?-->', ' ', text, flags=re.S))} " for name, text in ((names[1], public), (names[2], private))}
 
         def missing(where, value, files):
@@ -946,6 +961,7 @@ class Desk:
                 for one in value.values() if isinstance(value, dict) else value:
                     missing(where, one, files)
             elif isinstance(value, str) and re.search(r"[^\W\d_]", value):
+                shown.append(value)
                 gone = [name for name in files if f" {in_words(value)} " not in within[name]]
                 if gone:
                     lines.append(f"{where} says '{' '.join(value.split())}', and {' and '.join(gone)} {'do' if len(gone) > 1 else 'does'} not: "
@@ -953,6 +969,9 @@ class Desk:
 
         for section, blocks in (held.get("copy") or {}).items():
             missing(f"{names[0]}, section {section},", blocks, names[1:])
+        promised = (self.facts.get("answers") or {}).get("promise")
+        if promised and not any(f" {in_words(promised)} " in f" {in_words(one)} " for one in shown):
+            lines.append(f"{names[0]} does not hold the owner's promise. It stands on the page word for word, whole and in one text, in all three files: '{promised}'")
         parts = held.get("parts") or {}
         missing(f"{names[0]}, the closing headline,", (parts.get("closing") or {}).get("headline"), names[1:2])
         for unit in units:

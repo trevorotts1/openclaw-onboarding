@@ -10,6 +10,8 @@ All notable changes to this skill are documented here.
 - When Convert & Flow does not show the form, the owner reads what it answered and what to do next. A form that is not there (400 or 404) is told apart from one that could not be shown.
 - The three files of a page's words are compared before the review reads them. A sentence that the manifest has and the manuscript or the public copy has not, or a seventh step where the page shows six, goes back to the writer within its own tries. Before, the review found it, and spent on it the one return that is meant for the words. No review, mark or number of tries changed.
 - An owner whose page the review of its words refused reads that no page was made, the reviewer's own sentences, and that asking again starts from them. Before, the reason was our own log line, cut off in the middle. The full text stays in the record (`details.full_text`).
+- The owner's promise has a question of its own (`promise`) and stands on the page in the owner's words: the desk sends a page without it back to its writer. A card for `page.build` that says the page holds the promise is refused while no promise is saved. Before, both cards said so, and neither page had it.
+- The review of the words scores every check of the copy guide by its name each time: the nine of the guide's table, the sections' own writing tests and `finished_words`. Before, the reviewer chose, and what ended one try was not asked in the next. The marks did not change.
 
 ## [v1.0.6] - December 24, 2026
 
