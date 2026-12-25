@@ -46,6 +46,7 @@ REWRITES = 2  # how often a refused look sends the page back to its writer; each
 MOST_LOOKS = 3  # how often one look may be begun: a look a computer's time limit cuts off every time would begin again without end
 LOOK_COUNT = "writing/look-count.json"  # the rewrites used and the looks begun, for a page job that goes on in another computer
 RETURNED = "The reviewer failed this item. Defects:"  # Skill 71's runner says it so (swarm_runner.py), and the page worker reads it so
+REVIEW_FAILED = "review failed after the item's one return: "  # the same runner's, before the points of the review that stopped the writing
 LOOK_SECONDS = 9000  # three rounds of at most three reviewer sessions, which visual_repair.py gives 900 seconds each, and the pictures
 
 # the run's words, typefaces, pictures and layout, which build_version_b.py reads as Version A's and writes over with Version B's own
@@ -426,6 +427,10 @@ class Skill71Adapter:
         asked = self.page_questions(client_id, run_id, inputs["page_kind"])  # before Skill 71 is reached for: also asked where it is not installed
         if asked:
             return self._refused(command, **asked)
+        if skill71.skill71_kind(inputs["page_kind"])[0] != "sales" and not inputs["form_id"] and self._writes_here(client_id, run_id):
+            return self._refused(command, "This page needs its form first: make the form, then build the page with that form's id.",  # as desk.py says it
+                                 "missing_prerequisite",
+                                 "Ask the owner which form of the account this page uses, or make the form first. Then send this again with its id as form_id.")
         folder, problem_result = self._require_skill71(command)
         if problem_result:
             return problem_result
@@ -599,6 +604,12 @@ class Skill71Adapter:
         nodes = {name: node for name, node in (state.get("nodes") or {}).items() if node.get("status") not in ("running", "blocked")}
         for name, node in (state.get("nodes") or {}).items():
             told = self._sent_back(client_id, run_id, name, node) if node.get("status") == "running" else ""
+            if node.get("status") == "blocked" and ":work:" in name:
+                # New words are reviewed anew, and the writer reads what was wrong with the ones before.
+                nodes.pop(name.replace(":work:", ":review:"), None)
+                defects = str(node.get("blocked_reason") or "").partition(REVIEW_FAILED)[2]
+                if defects:
+                    nodes[name] = {"status": "pending", "attempts": [], "retry_context": f"\n{RETURNED}\n" + re.sub(r"\n\s*\n", "\n", defects.strip()) + "\n"}
             if told:
                 nodes[name] = {**node, "status": "pending", "retry_context": told}
         self.host.keep_file(client_id, run_id, "private/runner-state.json",
