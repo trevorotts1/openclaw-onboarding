@@ -1,3 +1,4 @@
+## [Unreleased]  -  2026-12-24  -  Presentations, new builder only (Skill 23 role library): a finished interview now starts the new builder. Its start makes `RUN.json` from the person's answers when it is missing; before, nothing made it, so the new builder had nothing to work on. Voice work is planned only when the voice recording or the video was picked, and a finished interview whose answers could not be signed is told that reason. The switch is not touched: `PRESENTATION_ENGINE` stays on `old` unless it is set to `new`. Risk: LOW.
 ## [Unreleased]  -  2026-12-24  -  Skill 51 (v2.1.17): the 999 front door part of `51-signature-presentation/SKILL.md` names the new builder commands `--start`, `--status` and `--decide`, and says to read `host/FRONT-DOOR.md` first. Text only. Risk: LOW.
 ## [Unreleased]  -  2026-12-23  -  the Command Center is re-headed even when an earlier step of the update fails (U35)
 
