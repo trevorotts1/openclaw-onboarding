@@ -94,6 +94,7 @@ class TestTheWirings(World):
         rig.seed_page(self, self.host, self.store, page_key="solo", version="B", html=VERSION_B)
         self.store.put("funnel_step", records.new("stored_record", **SCOPE, kind="funnel_step", record_id=f"{RUN}:solo", revision=1,
                                                   body={"step_id": "step-1", "page_name": "Solo owners"}))
+        self.host.skill6.funnel = {"domain": True, "pages": ["page-1", "page-2"]}
         plan_a = blocks.plan_blocks(rig.FIXTURE_HTML, "solo", 0)
         self.store.put("skill06_current", records.new("stored_record", **SCOPE, kind="skill06_current", record_id=f"{RUN}:solo:A", revision=1,
                                                       body={"funnel_id": "funnel-1", "funnel_name": "Evening class", "page_id": "page-1",
@@ -202,6 +203,7 @@ class TestTheWirings(World):
                     step = access_module.CONNECT_DOMAIN_STEP
                     self.assertEqual((step, [step]), (result["recovery_action"], result["details"]["setup_steps"]))
                     self.assertIn("connect a domain", result["recovery_action"].lower())
+                    self.assertIn("A new funnel starts without a domain", result["recovery_action"])
                     self.assertIn("your funnel, Settings, Domain, Save", result["recovery_action"])
                     self.assertEqual(experiment, self.store.get(CLIENT, "experiment", "experiment-1"))
                     for kind in ("split_draft", "split_run"):
