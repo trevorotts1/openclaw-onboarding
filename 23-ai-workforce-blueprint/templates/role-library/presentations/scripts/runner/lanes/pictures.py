@@ -272,7 +272,7 @@ def _intake_answer(run_dir, key):
 def _draw(given, kind, makers_file, text, photos):
     if not given.task_ids and (given.answer or {}).get("state") == "picked_for_you":
         # The timer answered, and that is never a yes to spend more.
-        _fail("I have no picture for this slide yet, and making more costs money. Tell me when you want one.",
+        _fail("I have no picture for this slide yet, and making more costs money. I will make one when you say so.",
               ask="picture_fix")
     lines = read_lines(given.run_dir / LEDGER_FILE)
     sent_back = [line for line in lines if line["event"] == "failed" and line.get("redo") == given.unit.name]
