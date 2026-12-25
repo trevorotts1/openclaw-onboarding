@@ -6,8 +6,9 @@ Captures visitor identity, not launch strategy") and doc 07 section 4
 
 Contract:
 
-- The visitor form captures exactly four fields: first name, last name,
-  email, phone. They map to the native CRM contact fields of the same
+- The visitor form captures four fields: first name, last name, email,
+  phone, or the ones of them that the config's ``fields`` names (the
+  owner's choice; email is always one). They map to the native CRM contact fields of the same
   names (NATIVE_FIELD_MAP). No strategy questions, no survey, and no
   payment/card field of any kind exists in this component.
 - The CTA on the page opens the popup (doc 07 section 3/4). The popup
@@ -43,7 +44,7 @@ COMPONENT_OWNER = "S71"
 
 # The exact visitor field set, in display order. Nothing may be added
 # here without a change order: doc 07 section 4 fixes this component to
-# first name, last name, email and phone.
+# first name, last name, email and phone. An owner may ask for fewer.
 POPUP_FIELDS = ("first_name", "last_name", "email", "phone")
 
 FIELD_SPECS = {
@@ -156,6 +157,8 @@ def render_interest_popup(config, tokens=None):
       id_prefix        DOM id prefix (default "sl-interest")
       heading          popup heading text
       intro            optional short intro paragraph (plain text)
+      fields           the ones of POPUP_FIELDS the form asks for
+                       (default: all four); email is always one
       submit_label     submit button text
       pending_text     text for the received/pending-verification state
       verified_text    text shown only after the consumer verifies
@@ -180,8 +183,11 @@ def render_interest_popup(config, tokens=None):
     error_text = _esc(config.get("error_text") or DEFAULT_ERROR_TEXT)
     statements = config.get("consent_statements") or []
 
+    asked = config.get("fields") or POPUP_FIELDS
+    if set(asked) - set(POPUP_FIELDS) or "email" not in asked:
+        raise ValueError("the popup asks for email and any of %s, not %r" % (", ".join(POPUP_FIELDS), asked))
     field_blocks = []
-    for field in POPUP_FIELDS:
+    for field in (one for one in POPUP_FIELDS if one in asked):
         spec = FIELD_SPECS[field]
         inputmode = ""
         if spec["inputmode"]:

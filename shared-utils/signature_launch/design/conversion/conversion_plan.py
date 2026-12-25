@@ -271,8 +271,8 @@ def build_plan(run_dir, offer_lines=(), reassurance=None, proof=None, proof_aske
                      f"word for word: {promise!r}")
     action = main_action(intake)
     popup = run_dir / "launch" / "popup-config.json"
-    fields = list(form_fields) or (read_json(popup).get("fields") if popup.is_file() else None) \
-        or RULES["form"]["fields"]
+    popup = read_json(popup) if popup.is_file() else {}
+    fields = list(form_fields) or popup.get("fields") or RULES["form"]["fields"]
     fields = [field_name(field) for field in fields]
     return {
         "schema": "skill71-conversion-plan/v1",
@@ -292,7 +292,7 @@ def build_plan(run_dir, offer_lines=(), reassurance=None, proof=None, proof_aske
         "proof_strip": strip,
         "proof_strip_reason": proof_reason,
         "ad_promise": promise,
-        "form": {"fields": fields} if action["type"] == "form" else None,
+        "form": {"fields": fields, **({"consent": popup["consent"]} if popup.get("consent") else {})} if action["type"] == "form" else None,
         "look_pictures": ["open_form"] if action["type"] == "form" else [],
         "brand_flags": {"layout_thresholds": {"single_cta_design": True}},
         "needs": needs,

@@ -186,7 +186,7 @@
 }
 
 .sl-level {
-  padding: var(--sl-space-6) var(--sl-space-5);
+  padding: var(--sl-space-6) var(--sl-space-4);
   border-radius: var(--sl-radius-lg);
   background: var(--sl-color-ground-light);
   color: var(--sl-color-on-ground-light);
@@ -318,7 +318,7 @@
   }
 
   .sl-letter-portrait {
-    grid-template-columns: 5fr 7fr;
+    grid-template-columns: 3fr 5fr;
     column-gap: var(--sl-section-rhythm);
     align-items: start;
   }

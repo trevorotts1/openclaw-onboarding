@@ -923,8 +923,8 @@
     "properties": {
      "operation": {
       "enum": [
-       "forms.create", "forms.configure", "forms.submission", "forms.settings", "surveys.create", "surveys.configure",
-       "quizzes.create", "quizzes.configure"
+       "forms.create", "forms.configure", "forms.submission", "forms.settings", "forms.style", "surveys.create",
+       "surveys.configure", "quizzes.create", "quizzes.configure"
       ]
      },
      "operation_inputs": {"type": "object"}

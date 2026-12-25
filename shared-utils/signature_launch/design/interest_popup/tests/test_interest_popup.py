@@ -49,6 +49,14 @@ class RenderedFieldSet(unittest.TestCase):
         )
         self.assertEqual(set(popup.POPUP_FIELDS), set(visitor))
 
+    def test_a_form_that_asks_for_fewer_shows_only_those(self):
+        shown = popup.render_interest_popup({"fields": ["email", "first_name"], "intro": "We may contact you by email."})
+        self.assertEqual(_input_names(shown), ["first_name", "email"])
+        self.assertIn('<p class="sl-popup-intro">We may contact you by email.</p>', shown)
+        for wrong in (["first_name"], ["email", "budget"]):
+            with self.assertRaises(ValueError):
+                popup.render_interest_popup({"fields": wrong})
+
     def test_no_card_fields_anywhere(self):
         with open(os.path.join(POPUP_DIR, "interest_popup.js"), encoding="utf-8") as fh:
             js = fh.read()
@@ -256,11 +264,18 @@ class JsBehaviorWithNode(unittest.TestCase):
     structural parity tests above still run."""
 
     def test_js_behavior_end_to_end(self):
+        self.play()
+
+    def test_js_behavior_with_fewer_fields(self):
+        self.play("first_name,email")
+
+    def play(self, *fields):
         proc = subprocess.run(
             [
                 shutil.which("node"),
                 os.path.join(POPUP_DIR, "tests", "js_harness.js"),
                 os.path.join(POPUP_DIR, "interest_popup.js"),
+                *fields,
             ],
             capture_output=True,
             text=True,
