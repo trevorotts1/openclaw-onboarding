@@ -1,7 +1,7 @@
 ---
 name: signature-presentation
 description: Builds a Trevor Otts Signature Presentation — the 4-phase, minimum-100-slide signature-talk methodology (Avatar → Signature Story → Transformational Teaching → Purpose Pitch) — as a governed deck TYPE that runs THROUGH the existing Presentations department engine. Gates the sacred method with three fail-closed provers: the 8-Questions intake (asked one at a time, recorded as one atomic block) gate, the sacred-structure ledger (phase ranges, ≥100 floor with client-exact override, ≤2 case studies, 3–7 teaching steps, suggested-image-per-slide, central-hook + section-hooks, N.E.E.I.T./4-Quadrant), and Phase-3 no-pitch hygiene. Ships four client-facing teaching frames — The Rulebook, The Vault, The Quest, The Original. Never forks the render path; the department's canonical entry gate (presentation-canonical-entry.sh) runs the fail-closed gates and dispatches the presentation_job engine, which does all rendering, assembly, delivery, and Kanban.
-version: v2.1.16
+version: v2.1.17
 ---
 
 # Signature Presentation (Skill 51)
@@ -29,6 +29,13 @@ python3 .claude/skills/signature-presentation/bin/presentation-999 \
 --interview --run-dir <RUN_DIR> --answer <ID> "<text>"
 --interview --run-dir <RUN_DIR> --complete
 --build --run-dir <RUN_DIR> --slides <slides.json> --out <out.pptx>
+--start --run-dir <RUN_DIR>       (the new builder, in the background)
+--status --run-dir <RUN_DIR>      (progress, open questions, newest error)
+--decide --run-dir <RUN_DIR> --id <ID> --unit <UNIT> --choice <LETTER>
+- **Read `host/FRONT-DOOR.md` before you start or show a run.** Show progress, every open
+question and every error to the person: use the host's own question box
+(`AskUserQuestion`), or print the choices. Never write slides, prompts or the speech with
+helper agents. When nobody is typing, the builder sends a notice on this computer.
 - **Department root** is this vendored tree. `host/999_paths.py` creates a workspace shim
 under the user's chosen project folder so the vendored `bin/presentation` exit-61
 materialization check is satisfied without `~/.openclaw`.
