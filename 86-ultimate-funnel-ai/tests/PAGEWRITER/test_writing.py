@@ -1228,13 +1228,74 @@ class Writing(unittest.TestCase):
         self.assertEqual(said, "The page is not offered, because the look still marks down: Pictures; Polish; Doubts are answered at the buttons. "
                                "What it saw is kept with the page.")
         said = rig.Skill71Adapter._why_not_offered(SKILL_71, report, {"status": "refused", "round": 1, "automatic_fails": []})
-        self.assertRegex(said, "^The page is written and laid out, but the report of a reader .* could not be used, .* Ask for the page again: it is looked at anew\\.$")
+        self.assertEqual(said, "The page is not offered: a reader's report could not be used. That says nothing against the page. "
+                               "Ask for the page again: it is looked at anew.")
         self.assertEqual(adapter_module.skill71.line_text(said), said, "it is never cut")
         every = {"failing_lines": [{"line": one["id"]} for one in desk.read(SKILL_71 / "references/visual-standard.json")["lines"]]}
         said = rig.Skill71Adapter._why_not_offered(SKILL_71, every, {"status": "blocked", "round": 3, "automatic_fails": []})
         self.assertEqual(adapter_module.skill71.line_text(said), said, "it is never cut")
         self.assertEqual(adapter_module.skill71.line_text("One whole sentence that says most of it, " + "and more, " * 14 + "ends here. " + "word " * 60)[-10:], "ends here.")
         self.assertRegex(adapter_module.skill71.line_text("word " * 90), r"word\.\.\.$")
+
+    def test_a_refused_look_names_the_recorded_reason_and_a_retry_only_when_one_is_recorded(self):
+        reason = ("visual-check-1: first_impression: its reason names no place on the page "
+                  "('section 4', 'part 2' or one of standard.places)")
+        final = {"status": "refused", "round": 1, "automatic_fails": []}
+        said = rig.Skill71Adapter._why_not_offered(SKILL_71, {"reasons": [reason], "failing_lines": []}, final)
+        self.assertIn(reason, said)
+        self.assertNotIn("once more", said)
+        self.assertTrue(said.endswith("Ask for the page again: it is looked at anew."))
+        self.assertLessEqual(len(said), 300)
+        again = rig.Skill71Adapter._why_not_offered(
+            SKILL_71, {"reasons": [reason], "failing_lines": [], "notes_to_write_again": {"visual-check-1": {"first_impression": reason}}}, final)
+        self.assertIn("once more", again)
+        self.assertIn("its reason names no place", again)
+        self.assertLessEqual(len(again), 300)
+        many = {"reasons": [f"visual-check-1: line {n}: its reason names no place on the page ('section 4', 'part 2')" for n in range(30)]}
+        lots = rig.Skill71Adapter._why_not_offered(SKILL_71, many, final)
+        self.assertIn("more", lots)
+        self.assertLessEqual(len(lots), 300)
+        self.assertEqual(adapter_module.skill71.line_text(lots), lots)
+        safe = rig.Skill71Adapter._why_not_offered(SKILL_71, {"reasons": ["visual-check-1: /home/client/runs/private/visual-check-1.json is not there"]}, final)
+        self.assertNotIn("/home/client", safe)
+        self.assertIn("is not there", safe)
+
+    def test_a_reviewer_that_stopped_is_told_as_it_is_and_which_look_is_missing(self):
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as folder:
+            host = rig.ScriptedSkill71Host(folder)
+            run = Path(host.run_folder(rig.CLIENT, rig.RUN))
+            adapter = rig.Skill71Adapter(host, None)
+
+            def look(answer, reasons):
+                for number in (1, 2, 3):
+                    (run / f"private/visual-check/responsive-html/round-{number}.json").unlink(missing_ok=True)
+                desk.write(run / "private/visual-check/responsive-html/round-1.json", {"status": "refused", "reasons": reasons})
+                with mock.patch.object(adapter_module.skill71, "call", lambda *_, **__: answer):
+                    return adapter._look_and_repair({"command_id": "c-1"}, str(Path(folder) / "skill71"), rig.CLIENT, rig.RUN, run, None, True)
+
+            missing = ["visual-check-2 is missing: the page is looked at twice"]
+            after_score = {"exit_code": 1, "output": "REVIEWER round 1: exit 1 (session r1)\nFAIL: refused\n"
+                                                     "- visual-check-2 is missing: the page is looked at twice"}
+            said = look(after_score, missing)
+            self.assertEqual(said, "The page is written and laid out, but its reviewer stopped: it gave no reason. "
+                                   "The look recorded: visual-check-2 is missing: the page is looked at twice.")
+            stopped_once = {"exit_code": 1, "output": "REVIEWER round 1: exit 1 (session r1)\n"
+                                                      "The model answer was cut off after 3 tries.\nFAIL: refused"}
+            said = look(stopped_once, missing)
+            self.assertIn("The model answer was cut off after 3 tries.", said)
+            self.assertIn("visual-check-2 is missing", said)
+            self.assertNotIn("stopped twice", said)
+            self.assertNotIn("gave a score", said)
+            both = ["visual-check-1 is missing: the page is looked at twice", "visual-check-2 is missing: the page is looked at twice"]
+            two = {"exit_code": 1, "output": "REVIEWER round 1: exit 1 (session r1)\nFAIL: refused\n"
+                                             "REVIEWER round 1: exit 1 (session r1-second)\nFAIL: refused"}
+            said = look(two, both)
+            self.assertIn("visual-check-1 is missing", said)
+            self.assertIn("visual-check-2 is missing", said)
+            self.assertNotIn("stopped twice", said)
+            self.assertLessEqual(len(said), 300)
 
     def test_words_quoted_with_a_plain_space_are_found_where_the_last_two_stay_together(self):
         from ufa.releases.history import markup
