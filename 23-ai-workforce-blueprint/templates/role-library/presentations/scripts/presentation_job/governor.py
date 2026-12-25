@@ -20,19 +20,30 @@ Contract (published for W01/W07/W09 concurrent build):
 
 Per provider config lives in ``presentation_job/providers.yaml``::
 
-    kie:
-      rps: 2.0                 # sustained request-START rate (token refill)
-      burst: 20                # start-rate window: max STARTS in a rolling 10 s
-      max_inflight: 100        # concurrent in-flight ceiling -- a SEPARATE axis,
-                               # never lifts burst [PRES-016]
-      daily_cap: 2000          # acquisitions per UTC day (0 = unlimited)
-      poll_counts_toward_rps: false   # poll GETs may bypass the rate bucket
+    openrouter:
+      rps: 10.0                # sustained request-START rate (token refill)
+      burst: 100               # start-rate window: max STARTS in a rolling 10 s
+      max_inflight: 400        # concurrent in-flight ceiling -- a SEPARATE axis,
+                               # never lifts burst [PRES-016]; null = no ceiling
+      daily_cap: 0             # acquisitions per UTC day (0 = unlimited)
+      poll_counts_toward_rps: true    # false: poll GETs bypass the rate bucket
     defaults:                  # fallback for unknown providers
       rps: 1.0
       burst: 10
       max_inflight: 50
       daily_cap: 0
       poll_counts_toward_rps: true
+
+KIE IS DIFFERENT.  KIE's limit is per account, and other skills on this
+computer start KIE jobs too, so this module does not count KIE starts itself:
+``acquire("kie")`` asks the one counter they all share,
+``shared-utils/kie_counter.py`` (20 starts in any 10 seconds).  Inside this
+department's line the order is ``KIE_KINDS``.  A status check (``poll=True``)
+is free.  A 429 from KIE does not slow the pace: the caller asks again with
+``front=True`` and the job goes when there is room; no count of 429s fails
+it.  ``kie_answer`` is told what KIE said to each start and opens the three
+decisions a person must answer (credits_out, key_refused, key_cap) through
+the callback set with ``on_kie_decision``.
 
 The governor reads the resource profile for the plan tier when present
 (``ollama-cloud`` plan tiers: $20/month -> 3, $100/month -> 8 -- 8 and not the
@@ -41,12 +52,12 @@ raw seat maximum of 10 by operator ruling, see PLAN_TIER_RPS below -- read from
 else uses the YAML defaults.  Every acquisition is appended to a
 rolling-window log (``working/governor_log.jsonl`` next to the run dir, or
 ``/tmp/presentation_governor.log`` when there is no run dir) -- the proof
-surface for FIX 14/23: no rolling 10-second window with more than 20
-acquisitions and ``max_inflight <= 100``.
+surface for FIX 14/23: no rolling 10-second window with more than ``burst``
+acquisitions.
 
 [W09-B2] report_429 halving is enforced twice so it is real in both senses:
 the refill rate halves (rate_scale) AND the hard 10 s window ceiling scales
-down with it (burst * rate_scale) -- the halved kie window admits at most 10
+down with it (burst * rate_scale) -- a halved window of 20 admits at most 10
 per 10 s for the next 60 s.  The token backlog decays to the scaled burst on
 report_429 so a stored surplus cannot pay for a pre-penalty burst.  The plan
 tier comes from the resource profile via PLAN_TIER_RPS; the profile also
@@ -99,6 +110,9 @@ __all__ = [
     "circuit_snapshot",
     "window_counts",
     "max_inflight_seen",
+    "KIE_KINDS",
+    "kie_answer",
+    "on_kie_decision",
     "provider_config",
     "reload_config",
     "set_log_path",
@@ -1332,6 +1346,126 @@ def snapshot() -> dict:
 
 
 # --------------------------------------------------------------------------
+# KIE: the counter every skill shares, and what KIE's answers mean
+# --------------------------------------------------------------------------
+
+#: Who goes first inside this department's own line. "slide" is the default.
+KIE_KINDS = ("look_sample", "rerender", "slide", "page_design", "workbook")
+
+#: Nothing but 429 for this long while the counter has room: the key itself has
+#: a limit set on it.
+KIE_CAP_AFTER_S: float = 600.0
+
+_KIE_DECISIONS = {402: "credits_out", 401: "key_refused", 403: "key_refused"}
+
+
+def __getattr__(name):
+    """KIE_MAX and KIE_WINDOW_S come from the one counter (never typed here)."""
+    if name in ("KIE_MAX", "KIE_WINDOW_S"):
+        return getattr(_kie_counter(), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+_kie_counter_mod: Optional[Any] = None
+_kie_hook: Optional[Any] = None
+_kie_said: Dict[str, dict] = {}  # key tag -> {"since": first 429, "open": decision ids}
+
+
+def _is_kie(provider: str) -> bool:
+    return PROVIDER_ALIASES.get(provider, provider) == "kie"
+
+
+def _kie_counter() -> Any:
+    """shared-utils/kie_counter.py, from a repo checkout or the installed skills
+    folder (the search capacity._secret_helper uses)."""
+    global _kie_counter_mod
+    if _kie_counter_mod is not None:
+        return _kie_counter_mod
+    dirs = [Path(os.environ["SHARED_UTILS_DIR"])] if os.environ.get("SHARED_UTILS_DIR") else []
+    dirs += [p / "shared-utils" for p in Path(__file__).resolve().parents]
+    try:
+        from presentation_job.oc_paths import skills
+        dirs.append(Path(skills()) / "shared-utils")
+    except Exception:  # noqa: BLE001 -- a partial deploy keeps the defaults below
+        pass
+    dirs += [Path.home() / ".openclaw" / "skills" / "shared-utils",
+             Path("/data/.openclaw/skills/shared-utils")]
+    for d in dirs:
+        if (d / "kie_counter.py").is_file():
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("kie_counter", d / "kie_counter.py")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _kie_counter_mod = mod
+            return mod
+    raise ImportError("shared-utils/kie_counter.py not found: install or update the onboarding skills")
+
+
+def _kie_turn(kind: str, front: bool, key: Optional[str], sleep: Any,
+              timeout_s: Optional[float]) -> bool:
+    """Wait for a turn at the shared counter. Fails closed when the counter
+    cannot be used at all (its folder is not writable, or it is not installed):
+    pacing this process alone could let two programs pass the limit together,
+    so ImportError goes up instead of a quiet local pace (as Skill 75 does)."""
+    rank = KIE_KINDS.index(kind if kind in KIE_KINDS else "slide") + 1
+    try:
+        _kie_counter().kie_acquire(
+            sleep=sleep or time.sleep, clock=time.time, key=key,
+            line="presentations", rank=rank, front=front, timeout_s=timeout_s)
+        return True
+    except TimeoutError as exc:
+        raise GovernorTimeout(f"governor: acquire('kie') timed out: {exc}") from exc
+    except (OSError, ImportError) as exc:
+        msg = f"the shared KIE counter cannot be used ({exc}); refusing to send KIE jobs uncounted"
+        _append_log("kie", "counter-unavailable", 0, 0, ok=False, note=msg)
+        raise ImportError(msg) from exc
+
+
+def on_kie_decision(callback: Optional[Any]) -> None:
+    """Say who is told when a KIE answer needs the person: ``callback(id)`` with
+    ``credits_out``, ``key_refused`` or ``key_cap``. The decision module sets it."""
+    global _kie_hook
+    _kie_hook = callback
+
+
+def kie_answer(code: int, key: Optional[str] = None) -> None:
+    """Record what KIE said to one start: 200, 401, 402, 403 or 429.
+
+    Each decision opens once, and can open again only after KIE has accepted a
+    start in between."""
+    try:
+        counter = _kie_counter()
+        tag, room = counter.key_tag(key), counter.kie_room(key)
+    except (OSError, ImportError, RuntimeError):   # counter missing or its pace file unreadable (KieCounterError)
+        tag, room = "", 1
+    with _lock:
+        said = _kie_said.setdefault(tag, {"since": None, "open": set()})
+        if code == 200:
+            said["since"] = None
+            said["open"].clear()
+            return
+        decision = _KIE_DECISIONS.get(code)
+        if code == 429:
+            # A 429 while the window has room counts toward the ten minutes; one
+            # while the window is full is only the pace. Only a 200 resets the count.
+            now = time.time()
+            if room and said["since"] is None:
+                said["since"] = now
+            if room and now - said["since"] >= KIE_CAP_AFTER_S:
+                decision = "key_cap"
+        if decision is None or decision in said["open"]:
+            return
+        said["open"].add(decision)
+        hook = _kie_hook
+    _append_log("kie", "decision", 0, 0, ok=False, note=decision)
+    if hook is not None:
+        try:
+            hook(decision)
+        except Exception as exc:  # noqa: BLE001 -- a broken listener must not stop the pictures
+            _append_log("kie", "decision-callback-failed", 0, 0, ok=False,
+                        note=f"{decision}: {type(exc).__name__}: {exc}")
+
+
+# --------------------------------------------------------------------------
 # core: acquire / release
 # --------------------------------------------------------------------------
 
@@ -1341,6 +1475,11 @@ def acquire(
     n: int = 1,
     timeout_s: Optional[float] = None,
     poll: bool = False,
+    *,
+    kind: str = "slide",
+    front: bool = False,
+    key: Optional[str] = None,
+    sleep: Optional[Any] = None,
 ) -> Lease:
     """Block until *n* rate tokens, an in-flight slot and daily capacity exist.
 
@@ -1349,10 +1488,22 @@ def acquire(
     bypasses the rate bucket when ``poll_counts_toward_rps`` is false but
     still respects ``max_inflight`` and ``daily_cap``.
     Raises :class:`GovernorTimeout` when *timeout_s* elapses first.
+
+    The last four are for KIE starts only: ``kind`` is one of ``KIE_KINDS``,
+    ``front`` puts a job KIE answered 429 to back at the front of the line,
+    ``key`` is the KIE key the job will use, and ``sleep`` is called while
+    waiting so the caller can work in the wait.
     """
     if n < 1:
         n = 1
     cfg = provider_config(provider)
+    if poll and cfg["max_inflight"] is None and not cfg["poll_counts_toward_rps"]:
+        # Nothing limits this status check, so there is nothing to count and
+        # nothing to write down: it can never slow a start.
+        return Lease(provider=provider, n=n, poll=True,
+                     acquired_at=time.time(), seq=0, released=True)
+    shared = not poll and _is_kie(provider)  # paced by the shared counter
+    has_turn = not shared
     deadline = None if timeout_s is None else time.monotonic() + timeout_s
     global _seq
     admit_ok = False
@@ -1387,7 +1538,7 @@ def acquire(
             st.tokens = min(capacity, st.tokens + (now - st.last_refill) * rps)
             st.last_refill = now
             poll_ok = poll and not cfg["poll_counts_toward_rps"]
-            rate_ok = poll_ok or st.tokens >= n
+            rate_ok = poll_ok or shared or st.tokens >= n
             # HARD 10 s window ceiling: no rolling 10-second window may hold
             # more than `burst` admissions (the FIX 14/23 proof bound), even
             # when refill would allow a 21st token inside the same window.
@@ -1395,13 +1546,14 @@ def acquire(
             # penalty the effective ceiling is burst * rate_scale, so a
             # halved provider admits at most half per window for the next
             # 60 s ("the next 60 seconds admit at most 10 per window").
-            if not poll_ok:
+            if not (poll_ok or shared):
                 window_cap = max(1.0, round(capacity * st.rate_scale))
                 window_n = _window_acquires(st, now, 10.0)
                 rate_ok = rate_ok and (window_n + n) <= window_cap
-            inflight_ok = st.inflight + n <= int(cfg["max_inflight"])
-            if rate_ok and inflight_ok:
-                if not poll_ok:
+            inflight_ok = (cfg["max_inflight"] is None
+                           or st.inflight + n <= int(cfg["max_inflight"]))
+            if rate_ok and inflight_ok and (has_turn or shared):
+                if not (poll_ok or shared):
                     st.tokens -= n
                 st.inflight += n
                 # FIX 61.6: polls do not consume daily cap.
@@ -1411,9 +1563,12 @@ def acquire(
                 # poll admissions bypassing the rate bucket are logged as
                 # their own event kind so they never consume the 10 s window
                 # budget that poll_counts_toward_rps=False promises to spare.
-                st.events.append((now, "acquire_poll" if poll_ok else "acquire", n))
-                if len(st.events) > 4000:  # bounded memory
-                    st.events = st.events[-2000:]
+                # A shared KIE admission stamps its window event below, when its
+                # counter turn lands, not here at asking time.
+                if has_turn:
+                    st.events.append((now, "acquire_poll" if poll_ok else "acquire", n))
+                    if len(st.events) > 4000:  # bounded memory
+                        st.events = st.events[-2000:]
                 _seq += 1
                 global _BINDING_SEQ
                 _BINDING_SEQ = max(_BINDING_SEQ, _seq)
@@ -1450,8 +1605,32 @@ def acquire(
             _store_write_state_snapshot(provider, _admit_snapshot)
             _store_record_lease(provider, lease, paid_task_id=None)
             _store_record_event(provider, _admit_event_kind, n)
-            _append_log(provider, _admit_event_kind, n, _admit_inflight)
             _persist_circuit({provider: {"day": _admit_snapshot["day"], "day_count": _admit_snapshot["day_count"], "updated_at": now, "base_revision": _circuit_revision_hint(provider)}})
+            if shared and not has_turn:
+                # The shared counter stamps its slot when the turn is taken, so every
+                # store write above happens before that stamp; after it, only the
+                # in-memory event row and the log line remain before the caller sends.
+                # Outside _lock: the wait for a turn can take seconds. A counter that
+                # cannot be used raises ImportError out of _kie_turn (fail closed).
+                try:
+                    all(_kie_turn(kind, front, key, sleep,
+                                  None if deadline is None else max(0.0, deadline - time.monotonic()))
+                        for _ in range(n))
+                except BaseException:
+                    with _lock:
+                        st = lease._state or _state_for(provider)
+                        if st.day == _admit_snapshot["day"] and not poll:
+                            st.day_count = max(0, st.day_count - n)
+                    release(lease)
+                    raise
+                with _lock:
+                    st = lease._state or _state_for(provider)
+                    stamp = time.time()
+                    lease.acquired_at = stamp
+                    st.events.append((stamp, _admit_event_kind, n))
+                    if len(st.events) > 4000:  # bounded memory
+                        st.events = st.events[-2000:]
+            _append_log(provider, _admit_event_kind, n, _admit_inflight)
             return lease
         # not admitted -- sleep a tick proportional to the deficit
         if deadline is not None and time.monotonic() >= deadline:
@@ -1711,6 +1890,7 @@ def report_ok(provider: str) -> None:
 # 10-second window and max_inflight <= max_inflight from config.
 # Phase 2 ("penalty"): forces a report_429 and PASSes iff the following
 # 60 seconds admit at most `burst / 2` per window (the halved ceiling).
+# Not run for kie, whose pace is the shared counter and never halves.
 # The window log lives at the path `--log` (default /tmp) so the proof
 # surface is inspectable after the run.  Exit 0 = PASS, 2 = FAIL, 3 = usage.
 # --------------------------------------------------------------------------
@@ -1826,7 +2006,7 @@ def _selftest_phase1(provider: str, submits: int, timeout_s: float,
         acquired == submits
         and not errors
         and window_max <= int(cfg["burst"])
-        and peak <= int(cfg["max_inflight"])
+        and (cfg["max_inflight"] is None or peak <= int(cfg["max_inflight"]))
     )
     return {
         "phase": "burst",
@@ -1837,7 +2017,7 @@ def _selftest_phase1(provider: str, submits: int, timeout_s: float,
         "window_10s_max": window_max,
         "burst": int(cfg["burst"]),
         "max_inflight_seen": peak,
-        "max_inflight": int(cfg["max_inflight"]),
+        "max_inflight": cfg["max_inflight"],
         "elapsed_s": round(time.time() - start, 2),
     }
 
@@ -1921,6 +2101,9 @@ def _main(argv: list) -> int:
         return 3
     log = args.log or _selftest_default_log()
     set_log_path(log)
+    import tempfile
+    scratch = tempfile.TemporaryDirectory()  # never spend the live counter's turns
+    os.environ["DSAF_GOVERNOR_DIR"] = scratch.name
     if os.path.exists(log):
         try:
             os.remove(log)
@@ -1930,7 +2113,11 @@ def _main(argv: list) -> int:
     p1 = _selftest_phase1(args.provider, args.submits, args.timeout, log)
     report["phase1"] = p1
     p2 = None
-    if p1["ok"]:
+    if p1["ok"] and _is_kie(args.provider):
+        p2 = {"phase": "penalty", "ok": True,
+              "skipped": "a 429 does not slow KIE; the shared counter is the pace"}
+        report["phase2"] = p2
+    elif p1["ok"]:
         p2 = _selftest_phase2(args.provider, args.timeout, log)
         report["phase2"] = p2
     else:

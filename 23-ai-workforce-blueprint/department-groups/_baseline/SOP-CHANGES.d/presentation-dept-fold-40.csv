@@ -1,0 +1,2 @@
+key,path,old_sha256,new_sha256,ledger_row,reason
+onboarding:23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_f5_style_pick_passable.py,23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_f5_style_pick_passable.py,51b697c6283d85b73f710d4798e998401018811801410b04f1429787b441787e,3a60d1f0e8458659c3a20a84deff327a8be1fe4d3f20d15348140e691bf29699,ONB-FOLD-40,onb-f5walker-1: the test's own walker now answers no to pick for me; its two assertions are unchanged

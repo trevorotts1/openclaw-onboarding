@@ -31,15 +31,16 @@ preferred only when it carries a real (non-blank) value; a present-but-blank nes
 still falls through to FLAT. This widens WHERE the value is read from — it changes nothing
 about what counts as an answer (see resolve_vsl_gate()/_resolve_capture_field()).
 Per upsell-questions.json's `waiver_field_mapping.vsl_page` (toggle=
-want_vsl_page, reason=vsl_page_declined_reason): unlike WANT_SALES_CHECKOUT (default
-YES), **this question defaults to NO** — "Default 'no' (video must exist for a VSL
-page)." A "no" is still a CLIENT WAIVER and REQUIRES the client's own verbatim
-declined-reason — "it is never inferred from silence and never written by the
-assistant." Four outcomes, never conflated (identical shape to
-sales_checkout_builder.resolve_sales_checkout_gate — the SAME waiver discipline, an
-inverted default):
-    ABSENT / BLANK           -> DEFER   (never treated as a decline; the question was
-                                          never asked/answered in this run)
+want_vsl_page, reason=vsl_page_declined_reason): **this question defaults to YES
+when the person is selling** (their goal is "Buy my offer") and NO otherwise
+(02 R33 — a video must exist for a VSL page). A "no" is still a CLIENT WAIVER and
+REQUIRES the client's own verbatim declined-reason — "it is never inferred from
+silence and never written by the assistant." Four outcomes, never conflated
+(identical shape to sales_checkout_builder.resolve_sales_checkout_gate — the SAME
+waiver discipline, with the selling default):
+    ABSENT / BLANK           -> BUILD when the person is selling (on by default),
+                                else DEFER (never treated as a decline; the question
+                                was never asked/answered in this run)
     "yes"                    -> BUILD (subject to the hard video dependency below)
     "no" + real quote        -> WAIVED  (legitimately gated OUT; not a failure — the
                                           SAME externally observable behaviour as DEFER:
@@ -178,7 +179,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 # ---------------------------------------------------------------------------
 # Exit codes
@@ -414,9 +415,31 @@ def _resolve_capture_field(intake: dict, pre: dict, field: str) -> Any:
     return flat
 
 
+def is_selling(intake: dict) -> bool:
+    """True when the person's goal is to sell (interview question 4: "Buy my offer").
+
+    The goal may sit at the top of intake.json or in its nested intake section; the
+    call-to-action line carries the same answer on older intake shapes."""
+    parts = [intake]
+    for key in ("intake", "deck_brief", "pre_presentation_capture"):
+        value = intake.get(key) if isinstance(intake, Mapping) else None
+        if isinstance(value, Mapping):
+            parts.append(value)
+    selling = ("buy_offer", "buy_my_offer", "buy my offer", "buy", "sell", "selling")
+    for part in parts:
+        for key in ("goal", "GOAL", "objective", "cta_action", "CTA_ACTION"):
+            value = part.get(key)
+            if not isinstance(value, str):
+                continue
+            word = " ".join(value.strip().lower().replace("-", "_").split())
+            if word in selling or word.startswith("buy "):
+                return True
+    return False
+
+
 def resolve_vsl_gate(intake: dict) -> Dict[str, Any]:
     """Resolve WANT_VSL_PAGE against upsell-questions.json's waiver_field_mapping
-    (U026), inverted-default variant. Returns
+    (U026), with the selling default of 02 R33. Returns
     {"decision": "defer"|"build"|"waived"|"fail_closed", "detail": str, ...}.
 
     Reads BOTH live intake shapes via _resolve_capture_field(): the NESTED
@@ -425,15 +448,26 @@ def resolve_vsl_gate(intake: dict) -> Dict[str, Any]:
     the sanctioned chat intake path -- see module docstring). The SAME resolution
     order applies to VSL_PAGE_DECLINED_REASON.
 
-    Never conflates "absent" with "declined" -- silence is NOT consent (upsell-
-    questions.json's own words, verbatim, for BOTH upsell questions -- only the
-    DEFAULT differs). A "no" ALWAYS requires a real, non-empty verbatim client reason
-    at VSL_PAGE_DECLINED_REASON or the gate fails closed."""
+    When nobody answered the question at all, a selling run gets the page by default
+    (goal is "Buy my offer"); any other run defers. Never conflates "absent" with
+    "declined" -- silence is NOT consent (upsell-questions.json's own words, verbatim,
+    for BOTH upsell questions -- only the DEFAULT differs). A "no" ALWAYS requires a
+    real, non-empty verbatim client reason at VSL_PAGE_DECLINED_REASON or the gate
+    fails closed."""
     pre = intake.get("pre_presentation_capture")
     pre = pre if isinstance(pre, dict) else {}
 
     raw = _resolve_capture_field(intake, pre, WANT_FIELD)
     if raw is None or not str(raw).strip():
+        if is_selling(intake):
+            return {
+                "decision": "build",
+                "detail": (
+                    "the person is selling (their goal is Buy my offer), so the VSL "
+                    "page is on by default (02 R33)."
+                ),
+                "want_raw": raw,
+            }
         return {
             "decision": "defer",
             "detail": (
@@ -488,11 +522,20 @@ def resolve_vsl_gate(intake: dict) -> Dict[str, Any]:
 # THE HARD VIDEO DEPENDENCY — verify_video_dependency() (AF-VSL-NO-VIDEO)
 # ---------------------------------------------------------------------------
 def resolve_video_artifact(run_dir: Path, deck_slug: str) -> Path:
-    """The REAL P9.6 webinar video path -- resolved via build_webinar_video.py's own
-    WEBINAR_FILENAME_TEMPLATE, never a literal string in this file."""
+    """The REAL webinar video path -- resolved via build_webinar_video.py's own
+    WEBINAR_FILENAME_TEMPLATE, never a literal string in this file.
+
+    The new runner's video lane writes delivery/deck-WEBINAR.mp4; the old engine's
+    Phase 9.6 wrote working/delivery/<deck_slug>-WEBINAR.mp4. The new path wins when
+    it is on disk, so the pages lane finds the video lane's finished video; otherwise
+    the old path is returned unchanged."""
     bwv = _import_build_webinar_video()
+    root = Path(run_dir)
+    new_build = root / "delivery" / bwv.WEBINAR_FILENAME_TEMPLATE.format(deck_slug="deck")
+    if new_build.is_file():
+        return new_build
     name = bwv.WEBINAR_FILENAME_TEMPLATE.format(deck_slug=deck_slug)
-    return run_dir / "working" / "delivery" / name
+    return root / "working" / "delivery" / name
 
 
 def verify_video_dependency(run_dir: Path, deck_slug: str) -> Path:
@@ -521,13 +564,27 @@ def verify_video_dependency(run_dir: Path, deck_slug: str) -> Path:
 
 
 def resolve_video_ghl_url(run_dir: Path, deck_slug: str) -> Tuple[Optional[str], Optional[str]]:
-    """Read the P9.6 webinar's hosted GHL url from working/checkpoints/media_library.json
+    """Read the webinar's hosted GHL url from the new runner's delivery record
+    (delivery/video-upload.json) or the old engine's working/checkpoints/media_library.json
     (build_webinar_video._record_webinar_in_ledger's own `webinar_mp4.ghl_url`). Returns
-    (url_or_None, cross_check_warning_or_None) -- the warning fires when the ledger's
-    own recorded deck_slug does not match THIS run's deck_slug (VSL-BUILDER-SOP.md §8:
+    (url_or_None, cross_check_warning_or_None) -- the warning fires when the record's
+    own deck_slug does not match THIS run's deck_slug (VSL-BUILDER-SOP.md §8:
     "cross-referenced ... so a QC pass can confirm the VSL page embeds THIS run's
     video, not a stale one")."""
-    ledger = _read_json(run_dir / "working" / "checkpoints" / "media_library.json")
+    root = Path(run_dir)
+    receipt = _read_json(root / "delivery" / "video-upload.json")
+    url = receipt.get("ghl_url")
+    url = url.strip() if isinstance(url, str) and url.strip() else None
+    if url:
+        warning = None
+        rec_slug = receipt.get("deck_slug")
+        if rec_slug and str(rec_slug) != deck_slug:
+            warning = (
+                f"video-upload.json deck_slug={rec_slug!r} != this run's "
+                f"deck_slug={deck_slug!r} -- verify this is THIS run's video, not a stale one."
+            )
+        return url, warning
+    ledger = _read_json(root / "working" / "checkpoints" / "media_library.json")
     rec = ledger.get("webinar_mp4") if isinstance(ledger.get("webinar_mp4"), dict) else {}
     url = rec.get("ghl_url")
     url = url.strip() if isinstance(url, str) and url.strip() else None
@@ -553,7 +610,10 @@ def resolve_gate_timestamp(run_dir: Path, *, min_sec: float = VSL_GATE_MIN_SEC,
     Gauntlet R+20 rule survives only as a spec note and is never executed). Falls
     back to a clamped/derived value when the track is absent or the talk is shorter
     than the window, and to the window midpoint when nothing at all is known."""
-    timing = _read_json(run_dir / "working" / "checkpoints" / "webinar_timing.json")
+    root = Path(run_dir)
+    timing = _read_json(root / "clips" / "video-timing.json")
+    if not timing:
+        timing = _read_json(root / "working" / "checkpoints" / "webinar_timing.json")
     entries = timing.get("timing") if isinstance(timing.get("timing"), list) else []
     midpoint = (min_sec + max_sec) / 2.0
     candidates = [
@@ -1499,6 +1559,18 @@ def _selftest() -> int:
     if g["decision"] != "build":
         fails.append(f"gate(live-shape fixture: flat yes, no pre_presentation_capture) expected build, got {g}")
 
+    # 1e) 02 R33: when the person is selling (their goal is Buy my offer), an
+    #     unanswered VSL question builds the page by default; other goals defer.
+    g = resolve_vsl_gate({"goal": "buy_offer"})
+    if g["decision"] != "build":
+        fails.append(f"gate(selling goal, flag absent) expected build by default, got {g}")
+    g = resolve_vsl_gate({"intake": {"goal": "book_call"}})
+    if g["decision"] != "defer":
+        fails.append(f"gate(not selling, flag absent) expected defer, got {g}")
+    g = resolve_vsl_gate({"deck_brief": {"CTA_ACTION": "Buy my offer"}})
+    if g["decision"] != "build":
+        fails.append(f"gate(selling call to action, flag absent) expected build by default, got {g}")
+
     # 2) THE HARD VIDEO DEPENDENCY — missing / empty / bad-magic / valid, all offline.
     with tempfile.TemporaryDirectory() as td:
         rd = Path(td)
@@ -1568,6 +1640,23 @@ def _selftest() -> int:
         if warn is None:
             fails.append("resolve_video_ghl_url: mismatched deck_slug did not warn")
 
+        # 2e) the new runner's video lane paths win when present.
+        new_video = rd / "delivery" / "deck-WEBINAR.mp4"
+        new_video.parent.mkdir(parents=True, exist_ok=True)
+        new_video.write_bytes(_valid_mp4)
+        if resolve_video_artifact(rd, deck_slug) != new_video:
+            fails.append("resolve_video_artifact: delivery/deck-WEBINAR.mp4 did not win when present")
+        receipt = rd / "delivery" / "video-upload.json"
+        receipt.write_text(json.dumps({"ghl_url": "https://media.example.test/new.mp4", "deck_slug": "deck"}))
+        url, warn = resolve_video_ghl_url(rd, "deck")
+        if url != "https://media.example.test/new.mp4" or warn is not None:
+            fails.append(f"resolve_video_ghl_url(new receipt): got url={url!r} warn={warn!r}")
+        url, warn = resolve_video_ghl_url(rd, "other-deck")
+        if warn is None:
+            fails.append("resolve_video_ghl_url(new receipt): mismatched deck_slug did not warn")
+        new_video.unlink()
+        receipt.unlink()
+
     # 3) GATE TIMESTAMP — with/without a timing track, inside/outside the window.
     with tempfile.TemporaryDirectory() as td:
         rd = Path(td)
@@ -1601,6 +1690,18 @@ def _selftest() -> int:
         if not (VSL_GATE_MIN_SEC <= r["seconds"] <= VSL_GATE_MAX_SEC + 0.01):
             fails.append(f"resolve_gate_timestamp(short talk): {r['seconds']} landed outside "
                         f"[{VSL_GATE_MIN_SEC}, {VSL_GATE_MAX_SEC}]")
+
+        # 3b) the new runner's timing track (clips/video-timing.json) wins when present.
+        clips_dir = rd / "clips"
+        clips_dir.mkdir(parents=True, exist_ok=True)
+        (clips_dir / "video-timing.json").write_text(json.dumps({
+            "total_audio_sec": 1200.0,
+            "timing": [{"slide": 1, "audio_start": 0.0},
+                       {"slide": 2, "audio_start": 330.0}],
+        }))
+        r = resolve_gate_timestamp(rd)
+        if r["seconds"] != 330.0:
+            fails.append(f"resolve_gate_timestamp(clips/video-timing.json): expected 330.0, got {r}")
 
     # 4) COPY — deterministic, content present.
     brief = {

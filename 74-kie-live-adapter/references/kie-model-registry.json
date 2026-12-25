@@ -5,15 +5,15 @@
  "adapter": "74-kie-live-adapter",
  "price_note": "pricing.raw is KIE's pricingDesc prose; credits are parsed numbers (never USD).",
  "counts": {
-  "models": 221,
-  "schema_readable": 220,
+  "models": 222,
+  "schema_readable": 221,
   "schema_not_readable": 1,
-  "kind_createTask": 181,
+  "kind_createTask": 182,
   "kind_sync": 39,
-  "with_prompt_field": 158,
-  "prompt_max_known": 144,
+  "with_prompt_field": 159,
+  "prompt_max_known": 145,
   "with_verbatim_fields": 14,
-  "price_parsed": 209,
+  "price_parsed": 210,
   "families": {
    "claude": 12,
    "deepseek": 1,
@@ -34,7 +34,7 @@
    "infinitalk": 1,
    "kimi": 1,
    "kling": 19,
-   "nano-banana": 5,
+   "nano-banana": 6,
    "omnihuman": 4,
    "pixverse": 5,
    "qwen": 11,
@@ -11395,13 +11395,15 @@
     "credits_min": 6.0,
     "credits_max": 16.0,
     "unit": "per-job",
-    "credits_estimate": 16.0
+    "credits_estimate": 16.0,
+    "note": "STALE text of 2026-10-06: KIE now bills this model by tokens (https://kie.ai/gpt-image-2-6, 2026-12-23), so these per-picture credits are not a price. Read live."
    },
    "schema": {
     "readable": true,
     "submit_path": "/api/v1/jobs/createTask",
     "method": "post",
-    "kind": "createTask"
+    "kind": "createTask",
+    "source_url": "https://docs.kie.ai/market/gpt/gpt-image-2-6-flare-image-to-image.md"
    },
    "schema_paths": [
     {
@@ -11418,7 +11420,8 @@
    "input_fields": {
     "prompt": {
      "type": "string",
-     "maxLength_described": 20000
+     "minLength": 1,
+     "maxLength": 32000
     },
     "input_urls": {
      "type": "array",
@@ -11427,6 +11430,14 @@
       "type": "string",
       "format": "uri"
      }
+    },
+    "mask_url": {
+     "type": "string",
+     "format": "uri"
+    },
+    "markup": {
+     "type": "string",
+     "format": "uri"
     },
     "aspect_ratio": {
      "type": "string",
@@ -11447,7 +11458,8 @@
       "9:21",
       "3:1",
       "1:3"
-     ]
+     ],
+     "default": "auto"
     },
     "resolution": {
      "type": "string",
@@ -11455,7 +11467,20 @@
       "1K",
       "2K",
       "4K"
-     ]
+     ],
+     "default": "1K"
+    },
+    "quality": {
+     "type": "string",
+     "enum": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+     ],
+     "default": "medium"
     },
     "background": {
      "type": "string",
@@ -11463,15 +11488,75 @@
       "transparent",
       "opaque",
       "auto"
-     ]
+     ],
+     "default": "auto"
+    },
+    "output_format": {
+     "type": "string",
+     "enum": [
+      "png",
+      "jpeg",
+      "webp",
+      "gif",
+      "svg"
+     ],
+     "default": "png"
+    },
+    "complexity": {
+     "type": "string",
+     "enum": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "default": "high"
+    },
+    "moderation": {
+     "type": "string",
+     "enum": [
+      "auto",
+      "low"
+     ],
+     "default": "low"
+    },
+    "output_compression": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 100
+    },
+    "svg": {
+     "type": "object",
+     "properties": {
+      "model": {
+       "type": "string",
+       "enum": [
+        "gpt-6-sol",
+        "gpt-5.6-luna",
+        "gpt-5.6-terra"
+       ],
+       "default": "gpt-5.6-luna"
+      }
+     }
+    },
+    "frame_count": {
+     "type": "integer",
+     "minimum": 2,
+     "maximum": 16,
+     "default": 9
+    },
+    "frame_duration_ms": {
+     "type": "integer",
+     "minimum": 20,
+     "maximum": 2000,
+     "default": 200
     }
    },
    "branches": [],
    "prompt_field": {
     "name": "prompt",
-    "maxLength": 20000,
+    "maxLength": 32000,
     "verbatim": false,
-    "max_source": "description",
+    "max_source": "schema",
     "limits_listed": []
    },
    "verbatim_fields": []
@@ -11496,13 +11581,15 @@
     "credits_min": 6.0,
     "credits_max": 16.0,
     "unit": "per-job",
-    "credits_estimate": 16.0
+    "credits_estimate": 16.0,
+    "note": "STALE text of 2026-10-06: KIE now bills this model by tokens (https://kie.ai/gpt-image-2-6, 2026-12-23), so these per-picture credits are not a price. Read live."
    },
    "schema": {
     "readable": true,
     "submit_path": "/api/v1/jobs/createTask",
     "method": "post",
-    "kind": "createTask"
+    "kind": "createTask",
+    "source_url": "https://docs.kie.ai/market/gpt/gpt-image-2-6-flare-text-to-image.md"
    },
    "schema_paths": [
     {
@@ -11519,7 +11606,7 @@
     "prompt": {
      "type": "string",
      "minLength": 1,
-     "maxLength": 20000
+     "maxLength": 32000
     },
     "aspect_ratio": {
      "type": "string",
@@ -11540,7 +11627,8 @@
       "9:21",
       "3:1",
       "1:3"
-     ]
+     ],
+     "default": "auto"
     },
     "resolution": {
      "type": "string",
@@ -11548,7 +11636,20 @@
       "1K",
       "2K",
       "4K"
-     ]
+     ],
+     "default": "1K"
+    },
+    "quality": {
+     "type": "string",
+     "enum": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+     ],
+     "default": "medium"
     },
     "background": {
      "type": "string",
@@ -11556,13 +11657,77 @@
       "transparent",
       "opaque",
       "auto"
-     ]
+     ],
+     "default": "auto"
+    },
+    "output_format": {
+     "type": "string",
+     "enum": [
+      "png",
+      "jpeg",
+      "webp",
+      "gif",
+      "svg"
+     ],
+     "default": "png"
+    },
+    "complexity": {
+     "type": "string",
+     "enum": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "default": "high"
+    },
+    "moderation": {
+     "type": "string",
+     "enum": [
+      "auto",
+      "low"
+     ],
+     "default": "low"
+    },
+    "output_compression": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 100
+    },
+    "size": {
+     "type": "string",
+     "default": "auto"
+    },
+    "frame_count": {
+     "type": "integer",
+     "minimum": 2,
+     "maximum": 16,
+     "default": 9
+    },
+    "frame_duration_ms": {
+     "type": "integer",
+     "minimum": 20,
+     "maximum": 2000,
+     "default": 200
+    },
+    "svg": {
+     "type": "object",
+     "properties": {
+      "model": {
+       "type": "string",
+       "enum": [
+        "gpt-6-sol",
+        "gpt-5.6-luna",
+        "gpt-5.6-terra"
+       ],
+       "default": "gpt-5.6-luna"
+      }
+     }
     }
    },
    "branches": [],
    "prompt_field": {
     "name": "prompt",
-    "maxLength": 20000,
+    "maxLength": 32000,
     "verbatim": false,
     "max_source": "schema",
     "limits_listed": []
@@ -11589,13 +11754,15 @@
     "credits_min": 6.0,
     "credits_max": 16.0,
     "unit": "per-job",
-    "credits_estimate": 16.0
+    "credits_estimate": 16.0,
+    "note": "STALE text of 2026-10-06: KIE now bills this model by tokens (https://kie.ai/gpt-image-2-6, 2026-12-23), so these per-picture credits are not a price. Read live."
    },
    "schema": {
     "readable": true,
     "submit_path": "/api/v1/jobs/createTask",
     "method": "post",
-    "kind": "createTask"
+    "kind": "createTask",
+    "source_url": "https://docs.kie.ai/market/gpt/gpt-image-2-6-sunburst-image-to-image.md"
    },
    "schema_paths": [
     {
@@ -11612,7 +11779,8 @@
    "input_fields": {
     "prompt": {
      "type": "string",
-     "maxLength_described": 20000
+     "minLength": 1,
+     "maxLength": 32000
     },
     "input_urls": {
      "type": "array",
@@ -11621,6 +11789,14 @@
       "type": "string",
       "format": "uri"
      }
+    },
+    "mask_url": {
+     "type": "string",
+     "format": "uri"
+    },
+    "markup": {
+     "type": "string",
+     "format": "uri"
     },
     "aspect_ratio": {
      "type": "string",
@@ -11641,7 +11817,8 @@
       "9:21",
       "3:1",
       "1:3"
-     ]
+     ],
+     "default": "auto"
     },
     "resolution": {
      "type": "string",
@@ -11649,7 +11826,20 @@
       "1K",
       "2K",
       "4K"
-     ]
+     ],
+     "default": "1K"
+    },
+    "quality": {
+     "type": "string",
+     "enum": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+     ],
+     "default": "medium"
     },
     "background": {
      "type": "string",
@@ -11657,15 +11847,75 @@
       "transparent",
       "opaque",
       "auto"
-     ]
+     ],
+     "default": "auto"
+    },
+    "output_format": {
+     "type": "string",
+     "enum": [
+      "png",
+      "jpeg",
+      "webp",
+      "gif",
+      "svg"
+     ],
+     "default": "png"
+    },
+    "complexity": {
+     "type": "string",
+     "enum": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "default": "high"
+    },
+    "moderation": {
+     "type": "string",
+     "enum": [
+      "auto",
+      "low"
+     ],
+     "default": "low"
+    },
+    "output_compression": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 100
+    },
+    "svg": {
+     "type": "object",
+     "properties": {
+      "model": {
+       "type": "string",
+       "enum": [
+        "gpt-6-sol",
+        "gpt-5.6-luna",
+        "gpt-5.6-terra"
+       ],
+       "default": "gpt-5.6-luna"
+      }
+     }
+    },
+    "frame_count": {
+     "type": "integer",
+     "minimum": 2,
+     "maximum": 16,
+     "default": 9
+    },
+    "frame_duration_ms": {
+     "type": "integer",
+     "minimum": 20,
+     "maximum": 2000,
+     "default": 200
     }
    },
    "branches": [],
    "prompt_field": {
     "name": "prompt",
-    "maxLength": 20000,
+    "maxLength": 32000,
     "verbatim": false,
-    "max_source": "description",
+    "max_source": "schema",
     "limits_listed": []
    },
    "verbatim_fields": []
@@ -11690,13 +11940,15 @@
     "credits_min": 6.0,
     "credits_max": 16.0,
     "unit": "per-job",
-    "credits_estimate": 16.0
+    "credits_estimate": 16.0,
+    "note": "STALE text of 2026-10-06: KIE now bills this model by tokens (https://kie.ai/gpt-image-2-6, 2026-12-23), so these per-picture credits are not a price. Read live."
    },
    "schema": {
     "readable": true,
     "submit_path": "/api/v1/jobs/createTask",
     "method": "post",
-    "kind": "createTask"
+    "kind": "createTask",
+    "source_url": "https://docs.kie.ai/market/gpt/gpt-image-2-6-sunburst-text-to-image.md"
    },
    "schema_paths": [
     {
@@ -11713,7 +11965,7 @@
     "prompt": {
      "type": "string",
      "minLength": 1,
-     "maxLength": 20000
+     "maxLength": 32000
     },
     "aspect_ratio": {
      "type": "string",
@@ -11734,7 +11986,8 @@
       "9:21",
       "3:1",
       "1:3"
-     ]
+     ],
+     "default": "auto"
     },
     "resolution": {
      "type": "string",
@@ -11742,7 +11995,20 @@
       "1K",
       "2K",
       "4K"
-     ]
+     ],
+     "default": "1K"
+    },
+    "quality": {
+     "type": "string",
+     "enum": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "auto"
+     ],
+     "default": "medium"
     },
     "background": {
      "type": "string",
@@ -11750,13 +12016,77 @@
       "transparent",
       "opaque",
       "auto"
-     ]
+     ],
+     "default": "auto"
+    },
+    "output_format": {
+     "type": "string",
+     "enum": [
+      "png",
+      "jpeg",
+      "webp",
+      "gif",
+      "svg"
+     ],
+     "default": "png"
+    },
+    "complexity": {
+     "type": "string",
+     "enum": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "default": "high"
+    },
+    "moderation": {
+     "type": "string",
+     "enum": [
+      "auto",
+      "low"
+     ],
+     "default": "low"
+    },
+    "output_compression": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 100
+    },
+    "size": {
+     "type": "string",
+     "default": "auto"
+    },
+    "frame_count": {
+     "type": "integer",
+     "minimum": 2,
+     "maximum": 16,
+     "default": 9
+    },
+    "frame_duration_ms": {
+     "type": "integer",
+     "minimum": 20,
+     "maximum": 2000,
+     "default": 200
+    },
+    "svg": {
+     "type": "object",
+     "properties": {
+      "model": {
+       "type": "string",
+       "enum": [
+        "gpt-6-sol",
+        "gpt-5.6-luna",
+        "gpt-5.6-terra"
+       ],
+       "default": "gpt-5.6-luna"
+      }
+     }
     }
    },
    "branches": [],
    "prompt_field": {
     "name": "prompt",
-    "maxLength": 20000,
+    "maxLength": 32000,
     "verbatim": false,
     "max_source": "schema",
     "limits_listed": []
@@ -14787,7 +15117,8 @@
     "credits_max": null,
     "unit": null,
     "credits_estimate": null,
-    "source_url": "https://kie.ai/happywan"
+    "source_url": "https://kie.ai/happywan",
+    "note": "read live"
    },
    "schema": {
     "readable": true,
@@ -19155,6 +19486,131 @@
       "16:9",
       "21:9",
       "auto"
+     ],
+     "default": "auto"
+    }
+   },
+   "branches": [],
+   "prompt_field": {
+    "name": "prompt",
+    "maxLength": 20000,
+    "verbatim": false,
+    "max_source": "schema",
+    "limits_listed": []
+   },
+   "verbatim_fields": []
+  },
+  {
+   "id": "nano-banana-3",
+   "provider": "Google",
+   "title": "Google - Nano Banana 3",
+   "taskType": [
+    "Text to Image",
+    "Image to Image"
+   ],
+   "family": "nano-banana",
+   "version": [
+    3
+   ],
+   "variant": null,
+   "pricing": {
+    "raw": "4 credits ($0.02) for 1K, 6 credits ($0.03) for 2K, 9 credits ($0.045) for 4K, and 18 credits ($0.09) for 8K",
+    "status": "ok",
+    "credits_min": 4.0,
+    "credits_max": 18.0,
+    "unit": "per-job",
+    "credits_estimate": 18.0,
+    "note": "model page text, https://kie.ai/nano-banana-3, 2026-12-23"
+   },
+   "owner_prompt_cap_chars": 20000,
+   "schema": {
+    "readable": true,
+    "submit_path": "/api/v1/jobs/createTask",
+    "method": "post",
+    "kind": "createTask",
+    "source_url": "https://docs.kie.ai/market/google/nano-banana-3.md"
+   },
+   "schema_paths": [
+    {
+     "path": "/api/v1/jobs/createTask",
+     "method": "post",
+     "kind": "createTask"
+    }
+   ],
+   "callback_supported": true,
+   "required": [
+    "prompt"
+   ],
+   "input_fields": {
+    "prompt": {
+     "type": "string",
+     "maxLength": 20000
+    },
+    "image_input": {
+     "type": "array",
+     "default": [],
+     "maxItems": 14,
+     "items": {
+      "type": "string",
+      "format": "uri"
+     }
+    },
+    "aspect_ratio": {
+     "type": "string",
+     "enum": [
+      "1:1",
+      "2:3",
+      "3:2",
+      "1:4",
+      "4:1",
+      "3:4",
+      "4:3",
+      "4:5",
+      "5:4",
+      "1:8",
+      "8:1",
+      "9:16",
+      "16:9",
+      "21:9",
+      "auto"
+     ],
+     "default": "auto"
+    },
+    "resolution": {
+     "type": "string",
+     "enum": [
+      "1K",
+      "2K",
+      "4K",
+      "8K"
+     ],
+     "default": "1K"
+    },
+    "background": {
+     "type": "string",
+     "enum": [
+      "auto",
+      "transparent",
+      "opaque"
+     ],
+     "default": "auto"
+    },
+    "video_url": {
+     "type": "string",
+     "format": "uri"
+    },
+    "mask_url": {
+     "type": "string",
+     "format": "uri"
+    },
+    "output_format": {
+     "type": "string",
+     "enum": [
+      "auto",
+      "png",
+      "jpeg",
+      "jpg",
+      "webp"
      ],
      "default": "auto"
     }
@@ -24797,5 +25253,19 @@
    },
    "verbatim_fields": []
   }
- ]
+ ],
+ "partial_refresh": {
+  "at": "2026-12-24T01:42:23Z",
+  "source": "public-docs",
+  "ids": [
+   "gpt-image-2-6/flare-image-to-image",
+   "gpt-image-2-6/flare-text-to-image",
+   "gpt-image-2-6/sunburst-image-to-image",
+   "gpt-image-2-6/sunburst-text-to-image",
+   "happywan/video",
+   "happywan/video-prime",
+   "nano-banana-3"
+  ],
+  "note": "No KIE key was available, so only these rows were refreshed, from KIE's public docs and model pages. Every other row, and the catalog_* figures, are the live-api snapshot of generated_at. Full refresh: scripts/build_model_registry.py --source live"
+ }
 }

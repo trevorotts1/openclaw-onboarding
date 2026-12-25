@@ -1,0 +1,248 @@
+{
+  "about": [
+    "Every error a person may see, in plain words. One entry for each of the 25 known errors.",
+    "Each message has three parts: what happened, what to do and how we get back on track. It ends with a next step.",
+    "Codes and detail are for the log only. They never appear in the words a person reads.",
+    "Call show_error to show one. An unknown error uses the entry marked fallback."
+  ],
+  "messages": [
+    {
+      "code": "E01",
+      "key": "picture_credits_out",
+      "name": "Picture credits ran out",
+      "what_happened": "You are out of picture credits.",
+      "what_to_do": "Add credits to your KIE account. Then tap Continue. [Show me how]",
+      "back_on_track": "62 of 100 slides are done and safe. I am still writing your script and pages. The rest of the pictures start the moment you tap Continue.",
+      "next_step": "Tap Continue."
+    },
+    {
+      "code": "E02",
+      "key": "writing_credits_low",
+      "name": "Writing credits ran low",
+      "what_happened": "Your writing service is low on money, so I had to slow down.",
+      "what_to_do": "Add money to that account. Then tap Continue. [Show me how]",
+      "back_on_track": "Everything written so far is safe. Your pictures keep going.",
+      "next_step": "Tap Continue."
+    },
+    {
+      "code": "E03",
+      "key": "picture_key_refused",
+      "name": "Picture key refused",
+      "what_happened": "Your picture key did not work. It may be old or typed wrong.",
+      "what_to_do": "Get a fresh key from your KIE page and paste it here. Then tap Continue. [Show me how]",
+      "back_on_track": "Everything made so far is safe. The parts that do not need pictures keep going.",
+      "next_step": "Tap Continue."
+    },
+    {
+      "code": "E04",
+      "key": "picture_key_cap",
+      "name": "Picture key has a cap",
+      "what_happened": "Your picture key has a limit set on it.",
+      "what_to_do": "Raise the limit on your KIE page, or do nothing and I will keep trying. [Show me how]",
+      "back_on_track": "The pictures already made are safe. I start the rest the moment the key lets me.",
+      "next_step": "Tap Continue, or wait."
+    },
+    {
+      "code": "E05",
+      "key": "writer_key_refused",
+      "name": "Writer key refused",
+      "what_happened": "The key for your writing service did not work.",
+      "what_to_do": "Paste a fresh key here. Then tap Continue. [Show me how]",
+      "back_on_track": "Your pictures and files so far are safe. I start writing again the moment the key works.",
+      "next_step": "Tap Continue."
+    },
+    {
+      "code": "E06",
+      "key": "voice_key_or_credits",
+      "name": "Voice key refused or voice credits out",
+      "what_happened": "Your voice service would not let me in.",
+      "what_to_do": "Check your voice key or add credits. Then tap Continue. [Show me how]",
+      "back_on_track": "Your slides, pictures and pages keep going. The voice and the video start when you tap Continue.",
+      "next_step": "Tap Continue."
+    },
+    {
+      "code": "E07",
+      "key": "internet_down",
+      "name": "Internet is down",
+      "what_happened": "I cannot reach the internet right now.",
+      "what_to_do": "Check your Wi-Fi. If it is on, there is nothing for you to do. I try again every minute until it is back.",
+      "back_on_track": "Your work is saved. I pick up at the same spot when the internet is back.",
+      "next_step": "Wait. I try again every minute."
+    },
+    {
+      "code": "E08",
+      "key": "disk_full",
+      "name": "Disk is full",
+      "what_happened": "Your computer is out of room to save files.",
+      "what_to_do": "Free up some space. I need about {amount}. Then tap Continue.",
+      "back_on_track": "Nothing is lost. I start again right where I stopped.",
+      "next_step": "Tap Continue.",
+      "defaults": {"amount": "the size of a small photo"}
+    },
+    {
+      "code": "E09",
+      "key": "writing_service_trouble",
+      "name": "Writing service is down or slow",
+      "what_happened": "The writing service is having trouble right now.",
+      "what_to_do": "Nothing. I am trying again, and I will use a backup writer if you have one set up.",
+      "back_on_track": "Your slides are still being written. It may take a little longer.",
+      "next_step": "I keep trying."
+    },
+    {
+      "code": "E10",
+      "key": "voice_service_down",
+      "name": "Voice service is down",
+      "what_happened": "The voice service is not answering right now.",
+      "what_to_do": "Nothing. I try again every minute until it answers.",
+      "back_on_track": "Your slides, pictures and pages keep going. The voice and the video finish when the voice service is back.",
+      "next_step": "I keep trying."
+    },
+    {
+      "code": "E11",
+      "key": "pictures_slow",
+      "name": "Pictures are slow",
+      "what_happened": "A few pictures are taking longer than normal.",
+      "what_to_do": "Nothing. I asked for them again.",
+      "back_on_track": "The other slides are fine. These will catch up.",
+      "next_step": "I keep checking."
+    },
+    {
+      "code": "E12",
+      "key": "slide_words_wrong",
+      "name": "A slide's words came out wrong",
+      "what_happened": "Slide 14 keeps spelling 'Blueprint' wrong.",
+      "what_to_do": "I recommend using this one. Tap Use it, or tap Try again, or change the words.",
+      "back_on_track": "Every other slide is done or still being built. Only this one waits for you.",
+      "next_step": "Tap Use it, Try again, or Change words."
+    },
+    {
+      "code": "E13",
+      "key": "pages_install_failed",
+      "name": "Pages could not be installed",
+      "what_happened": "I could not put your pages into Convert and Flow.",
+      "what_to_do": "Tap Connect to sign in. Or tap Zip and I will give you the page files. I recommend Zip if you are not connected.",
+      "back_on_track": "Your pages are built and saved. Nothing is published.",
+      "next_step": "Tap Connect or Zip."
+    },
+    {
+      "code": "E14",
+      "key": "picture_model_missing",
+      "name": "The picked model is missing",
+      "what_happened": "The picture maker you picked is not there today.",
+      "what_to_do": "Nothing. I am using {name} instead. Tap Change if you want a different one.",
+      "back_on_track": "Your build has already started.",
+      "next_step": "Tap Change.",
+      "defaults": {"name": "another picture maker"}
+    },
+    {
+      "code": "E15",
+      "key": "computer_low_memory",
+      "name": "Computer is low on memory",
+      "what_happened": "Your computer is getting full, so I slowed down a little.",
+      "what_to_do": "Nothing. If you close other apps, I can go faster.",
+      "back_on_track": "Nothing is lost. I speed back up by myself.",
+      "next_step": "I speed back up."
+    },
+    {
+      "code": "E16",
+      "key": "builder_restarted",
+      "name": "The builder crashed and restarted",
+      "what_happened": "I had to restart.",
+      "what_to_do": "Nothing.",
+      "back_on_track": "I picked up right where I left off.",
+      "next_step": "I keep going."
+    },
+    {
+      "code": "E17",
+      "key": "builder_restart_loop",
+      "name": "The builder keeps restarting",
+      "what_happened": "I keep having to restart and I am not getting further.",
+      "what_to_do": "I recommend letting me keep trying. Tap Keep trying, or tap Send report.",
+      "back_on_track": "Everything made so far is safe. I try again every 10 minutes.",
+      "next_step": "Tap Keep trying or Send report."
+    },
+    {
+      "code": "E18",
+      "key": "over_budget",
+      "name": "It is costing more than the guess",
+      "what_happened": "This is costing more than I guessed. It is now about {amount}.",
+      "what_to_do": "Tap Yes to keep going, or No to stop new paid work. I recommend Yes.",
+      "back_on_track": "Everything already paid for is safe and still being finished. I only wait on new paid work.",
+      "next_step": "Tap Yes or No.",
+      "defaults": {"amount": "the amount on your screen"}
+    },
+    {
+      "code": "E19",
+      "key": "chat_unreachable",
+      "name": "Could not reach the person in chat",
+      "what_happened": "I could not send to your chat.",
+      "what_to_do": "Open your Downloads folder. Your files are there.",
+      "back_on_track": "Everything is finished and saved. Nothing else is needed.",
+      "next_step": "Open your Downloads folder.",
+      "variants": {
+        "server": {
+          "what_to_do": "Tap this link to get your files.",
+          "next_step": "Tap the link."
+        }
+      }
+    },
+    {
+      "code": "E20",
+      "key": "media_library_failed",
+      "name": "Could not save to the Convert and Flow media library",
+      "what_happened": "I could not put your files in your media library.",
+      "what_to_do": "Nothing. Your files are in chat. Tap Try again if you want them in the library too.",
+      "back_on_track": "Everything is finished and saved.",
+      "next_step": "Tap Try again."
+    },
+    {
+      "code": "E21",
+      "key": "answer_not_saved",
+      "name": "An answer would not save (mini app)",
+      "what_happened": "I could not save that answer.",
+      "what_to_do": "Tap Save again. Your other answers are safe.",
+      "back_on_track": "You stay on this question until it saves.",
+      "next_step": "Tap Save again."
+    },
+    {
+      "code": "E22",
+      "key": "upload_problem",
+      "name": "An upload is too big or the wrong kind",
+      "what_happened": "That file is too big for me.",
+      "what_to_do": "Send a smaller one, or a PDF, a Word file or a picture. Or tap Skip.",
+      "back_on_track": "Your other answers are safe.",
+      "next_step": "Tap Skip or send a smaller one.",
+      "variants": {
+        "wrong_kind": {"what_happened": "I cannot read that kind of file."}
+      }
+    },
+    {
+      "code": "E23",
+      "key": "microphone_blocked",
+      "name": "The microphone is blocked",
+      "what_happened": "I cannot hear you. Your phone is not letting me use the mic.",
+      "what_to_do": "Tap Allow when your phone asks. Or just type your answer.",
+      "back_on_track": "Nothing is lost.",
+      "next_step": "Tap Allow or type your answer."
+    },
+    {
+      "code": "E24",
+      "key": "computer_offline_at_submit",
+      "name": "The interview page cannot reach its server, or the person's computer is off at Submit",
+      "what_happened": "I saved your answers, but your computer is not answering right now.",
+      "what_to_do": "Make sure your computer is on. There is nothing else to do.",
+      "back_on_track": "The build starts by itself the moment your computer is back. You do not need to send anything again.",
+      "next_step": "Make sure your computer is on."
+    },
+    {
+      "code": "E25",
+      "key": "unexpected",
+      "name": "Anything nobody planned for",
+      "fallback": true,
+      "what_happened": "Something went wrong that I did not expect.",
+      "what_to_do": "Nothing yet. I am trying again a different way.",
+      "back_on_track": "Everything made so far is safe. If I still cannot fix it, I will ask you one simple question with a recommended answer.",
+      "next_step": "I keep trying."
+    }
+  ]
+}

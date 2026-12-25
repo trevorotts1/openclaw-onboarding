@@ -187,8 +187,12 @@ class TestTheAppActuallyAsks(unittest.TestCase):
         self.assertEqual(len(rows), 1, [q["id"] for q in qj["questions"]])
         q = rows[0]
         self.assertEqual(q["allowed_values"], list(iw.RUN_MODES))
-        self.assertEqual(q["default"], "")          # skip declares nothing
-        self.assertFalse(q["required"])             # ... and skipping is allowed
+        # Today's one question file (spec R57, 02-SPEC.md:422) asks run_mode
+        # as a required plan-screen row with no default key; the writer's
+        # undeclared-is-standard rule below is unchanged.
+        self.assertNotIn("default", q)
+        self.assertTrue(q["required"])
+        self.assertEqual(q["storeOn"], "pre_presentation_capture." + iw._RUN_MODE_SUBFIELD[1])
         self.assertNotIn("deck_brief", q["storeOn"])  # execution axis
 
     def test_the_question_stays_inside_the_documented_cap(self):
@@ -207,15 +211,16 @@ class TestTheAppActuallyAsks(unittest.TestCase):
         self.assertIn('{ id: "run_mode", order: 11.5, kind: "enum",', html)
 
     def test_the_curated_payload_carries_it_projected_from_the_bank(self):
-        self.assertIn("run_mode", bqp.DEFAULT_CURATED)
-        specs, _, store_target = bqp.load_specs(bqp._project_root(APP / "payload"))
-        payload = bqp.build_curated_payload("R", specs, bqp.DEFAULT_CURATED,
-                                            store_target)
+        # Today's standard payload is the one question file verbatim (spec
+        # R57, 02-SPEC.md:422); there is no bank projection and no
+        # refuse_values list -- the driver's enum gate refuses "quick".
+        doc = json.loads((APP / "pages" / "questions.json").read_text(encoding="utf-8"))
+        payload = bqp.build_pages_payload("R", doc)
         rows = [q for q in payload["questions"] if q["id"] == "run_mode"]
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["allowed_values"], list(iw.RUN_MODES))
-        self.assertIn("quick", [str(v).lower()
-                                for v in rows[0].get("refuse_values", [])])
+        self.assertNotIn("quick", [str(v).lower() for v in rows[0]["allowed_values"]])
+        self.assertEqual(rows[0]["storeOn"], "pre_presentation_capture." + iw._RUN_MODE_SUBFIELD[1])
 
 
 class TestDeclaredModeLandsInTheLedger(unittest.TestCase):

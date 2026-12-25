@@ -1,0 +1,86 @@
+{
+  "note": "Fixed-parts sizes measured by the U13 prompt assembler on the three proof-run test deck shapes: a 10-slide simple deck, a 40-slide selling deck, and a 100-slide Signature deck (spec Part 1 R44). All sizes are characters. band low/target/max come from the shared prompt enforcer at run time.",
+  "decks": {
+    "simple": {
+      "slides": 10,
+      "people_slides": 5,
+      "band": {
+        "low": 16000,
+        "target": 19000,
+        "max": 20000
+      },
+      "fixed_parts_chars": {
+        "min": 11318,
+        "max": 12619,
+        "avg": 11951.9
+      },
+      "scene_target_chars": {
+        "min": 6381,
+        "max": 7682,
+        "avg": 7048.1
+      },
+      "writer_input_chars": {
+        "min": 8247,
+        "max": 8477,
+        "avg": 8360.2
+      },
+      "style_block_chars": 5877,
+      "shared_text_chars": 7349,
+      "negative_block_chars": 2726
+    },
+    "selling": {
+      "slides": 40,
+      "people_slides": 24,
+      "band": {
+        "low": 16000,
+        "target": 19000,
+        "max": 20000
+      },
+      "fixed_parts_chars": {
+        "min": 11269,
+        "max": 12706,
+        "avg": 11994.8
+      },
+      "scene_target_chars": {
+        "min": 6294,
+        "max": 7731,
+        "avg": 7005.2
+      },
+      "writer_input_chars": {
+        "min": 8250,
+        "max": 8447,
+        "avg": 8354.4
+      },
+      "style_block_chars": 5842,
+      "shared_text_chars": 7314,
+      "negative_block_chars": 2726
+    },
+    "signature": {
+      "slides": 100,
+      "people_slides": 36,
+      "band": {
+        "low": 16000,
+        "target": 19000,
+        "max": 20000
+      },
+      "fixed_parts_chars": {
+        "min": 11306,
+        "max": 12884,
+        "avg": 11871.8
+      },
+      "scene_target_chars": {
+        "min": 6116,
+        "max": 7694,
+        "avg": 7128.2
+      },
+      "writer_input_chars": {
+        "min": 8256,
+        "max": 8511,
+        "avg": 8372.8
+      },
+      "style_block_chars": 5877,
+      "shared_text_chars": 7349,
+      "negative_block_chars": 2726
+    }
+  }
+}

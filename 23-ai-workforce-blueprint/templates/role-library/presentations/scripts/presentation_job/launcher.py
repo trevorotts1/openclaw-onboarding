@@ -1588,6 +1588,20 @@ def auto_repin_gate(run_path: Path, engine_entry: Path,
     return None
 
 
+def _new_engine():
+    """U42. runner/engine_switch.py when it says "new", else None (old engine).
+
+    That file is the one place that reads PRESENTATION_ENGINE. A copy of this
+    package that ships without the runner folder has only the old engine."""
+    try:
+        from runner import engine_switch
+    except ImportError:
+        print("launcher: this copy has no engine switch, so the old engine is "
+              "used", file=sys.stderr, flush=True)
+        return None
+    return engine_switch if engine_switch.engine() == "new" else None
+
+
 def dispatch(
     run_dir: str,
     client: Optional[str] = None,
@@ -1656,7 +1670,24 @@ def dispatch(
         (AF-ENGINE-STALE-DUPLICATE / AF-ENGINE-CONTRACT-DRIFT, nothing
         spawned).
         The function returns immediately when background=True.
+        With PRESENTATION_ENGINE=new the new runner is started instead and
+        none of the gates above run: PID (or its exit code when
+        background=False), -1 not started, -2 already running.
     """
+    # U42 OLD-ENGINE SWITCH -- before every old-engine gate and import below.
+    switch = _new_engine()
+    if switch is not None:
+        new_run = Path(run_dir).expanduser().resolve()
+        if is_engine_running(new_run) or switch.running(new_run):
+            print(f"launcher: engine already running for {new_run}", flush=True)
+            return -2
+        started = switch.start_new_runner(new_run, _spawn_python(),
+                                          background=background, mode=mode)
+        if background and started > 0:
+            print(f"New runner started: PID {started}  run-dir={new_run}",
+                  flush=True)
+        return started
+
     # Single-sourced validation (fix/deck-type-routing-bypass): deck_type is
     # not itself passed to the engine's argv below -- --new reads
     # presentation_type from the --intake JSON, built by
@@ -2134,7 +2165,8 @@ def dispatch_resume(run_dir: str, background: bool = True,
     Returns PID on success, -1 on failure.
     """
     run_path = Path(run_dir).expanduser().resolve()
-    if not (run_path / "state.json").is_file():
+    # U42: state.json is the old engine's file; a new-runner folder has none.
+    if not (run_path / "state.json").is_file() and _new_engine() is None:
         print(f"launcher: no state.json at {run_path} -- cannot resume", file=sys.stderr)
         return -1
     if is_engine_running(run_path):

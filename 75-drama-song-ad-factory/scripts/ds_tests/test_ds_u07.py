@@ -135,11 +135,20 @@ def test_an_index_of_only_listed_models_flags_nothing(install, tmp_path):
 
 def test_a_planted_missing_row_turns_the_check_red(install, tmp_path):
     mod, skills = install
-    # plant: drop nano-banana-3 from Skill 66's list. Its docs page is now a model we do not have.
-    path = skills / "66-kie-image" / "models.json"
-    doc = json.loads(path.read_text(encoding="utf-8"))
-    doc["models"] = [m for m in doc["models"] if m.get("canonical_model_id") != "nano-banana-3"]
-    path.write_text(json.dumps(doc), encoding="utf-8")
+    # plant: drop nano-banana-3 from every list that holds it. Its docs page is now a model we do not have.
+    def _holds_nano(m):
+        schema = m.get("schema") if isinstance(m.get("schema"), dict) else {}
+        ids = (m.get("canonical_model_id"), m.get("id"), m.get("key"), m.get("model"))
+        urls = (m.get("source_url"), schema.get("source_url"))
+        return ("nano-banana-3" in ids or "google/nano-banana-3" in ids
+                or any(isinstance(u, str) and "/google/nano-banana-3" in u for u in urls))
+
+    for skill, rel in LISTS:
+        path = skills / skill / rel
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        key = next(k for k in ("models", "entries") if isinstance(doc.get(k), list))
+        doc[key] = [m for m in doc[key] if not _holds_nano(m)]
+        path.write_text(json.dumps(doc), encoding="utf-8")
     report = tmp_path / "operator-report.txt"
     out = mod.refresh(now=1_000_000.0, transport=FakeTransport(),
                       state_path=str(tmp_path / "state.json"), report_path=str(report))

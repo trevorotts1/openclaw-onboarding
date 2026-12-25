@@ -1,3 +1,9 @@
+## [1.3.49] - 2026-12-24 - a reader for the run's page brief
+
+- New `scripts/read_page_brief.py`: reads the run's page brief for Skill 71 from the run's work folder and prints it as JSON.
+- `references/external-authorities.json`: the recorded blob SHAs follow the files as they now stand.
+- `VERSION`, `skill-version.txt` and the `SKILL.md` version line moved to 1.3.49; this entry brings the changelog in step with them.
+
 ## [1.3.48] - 2026-12-24 - the offer photo keeps its place around a web-copy picture
 
 - `shared-utils/signature_launch/design/blocks/offer/offer.css`: the offer photo keeps its place when it sits inside a picture with web copies. No page check changes.

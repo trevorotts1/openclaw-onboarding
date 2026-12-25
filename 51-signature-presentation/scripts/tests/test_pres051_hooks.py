@@ -383,13 +383,12 @@ def test_doctor_install_preserves_unrelated_and_dedupes(fake_env, tmp_path: Path
         )
         assert p.returncode == 0
     data = json.loads(settings.read_text())
-    stop_groups = data["hooks"]["Stop"]
-    assert any("echo unrelated" in str(g) for g in stop_groups)
-    owned = sum(
-        1 for g in stop_groups for h in (g or {}).get("hooks", [])
-        if "sp-hook.sh" in (h or {}).get("command", "")
-    )
-    assert owned == 1  # deduped across two installs
+    assert any("echo unrelated" in str(g) for g in data["hooks"]["Stop"])
+    owned = [
+        event for event, groups in data["hooks"].items() for g in groups
+        for h in (g or {}).get("hooks", []) if "sp-hook.sh" in (h or {}).get("command", "")
+    ]
+    assert owned == ["SessionStart"]  # the only registration, deduped across two installs
     backups = list(backup.glob("settings-*.bak.json"))
     assert backups  # backup written
 
@@ -436,5 +435,5 @@ def test_doctor_check_registration_reports_owned(fake_env, tmp_path: Path):
     )
     assert p.returncode == 0
     report = json.loads(p.stdout)
-    assert report["ok"] and report["owned_count"] == 4
-    assert set(report["events"]) == {"SessionStart", "PreToolUse", "PostToolUse", "Stop"}
+    assert report["ok"] and report["owned_count"] == 1
+    assert report["events"] == ["SessionStart"]
