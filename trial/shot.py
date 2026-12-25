@@ -1,44 +1,31 @@
-"""How often is a picture that has arrived missing from the shot? base code against two ways of drawing."""
-import http.server, os, sys, threading, time, random, re, contextlib, io
+"""How often is the logo, or a photo, missing from the shot of a page with Skill 71's own motion kit?"""
+import contextlib, io, sys, time
 from pathlib import Path
 from PIL import Image
 sys.path.insert(0, "71-blackceo-signature-page/scripts")
 import render_page as R
-R.VIEWPORT_HEIGHT = 900; KIND = sys.argv[1]; N = 5
 import playwright.sync_api as P
-D = Path("/tmp/site"); D.mkdir(exist_ok=True); os.chdir
-random.seed(1)
-if not (D / "logo.png").exists():
-    for n in range(6):
-        im = Image.effect_noise((2400, 1600), 60).convert("RGB"); im.save(D / f"p{n}.webp", quality=80); 
-    for name, size in (("logo", (1600, 600)), ("small", (400, 150)), ("huge", (8000, 3000))):
-        Image.new("RGBA", size, (255, 0, 0, 255)).save(D / f"{name}.png")
-class H(http.server.SimpleHTTPRequestHandler):
-    def __init__(s, *a): super().__init__(*a, directory=str(D))
-    def log_message(s, *a): pass
-    def do_GET(s): time.sleep(random.random() * SLOW); super().do_GET()
-srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
-base = f"http://127.0.0.1:{srv.server_address[1]}"
-def page(logo):
-    f = D / f"page-{logo}.html"
-    f.write_text("<!doctype html><body style='margin:0'><header style='height:100px'><picture><source type='image/png' srcset='%s/%s.png'><img src='%s/%s.png' width=240 height=90 loading=eager></picture></header>" % (base, logo, base, logo)
-      + "".join(f"<section style='height:900px'><h2>Section {n}</h2><img src='{base}/p{n}.webp' style='width:100%;height:800px;object-fit:cover' width=2400 height=1600></section>" for n in range(6)))
-    return f
+R.VIEWPORT_HEIGHT = 900; N = 8
+D = Path("/tmp/site"); D.mkdir(exist_ok=True); K = Path("shared-utils/signature_launch/design/motion")
+for n in range(6): Image.effect_noise((2400, 1600), 60).convert("RGB").save(D / f"p{n}.webp", quality=80)
+Image.new("RGB", (400, 150), (255, 0, 0)).save(D / "logo.png")
+f = D / "page.html"
+f.write_text("<!doctype html><style>:root{--sl-duration-steady:400ms;--sl-duration-slow:600ms;--sl-ease-enter:ease-out;--sl-space-4:16px;--sl-space-6:24px}" + (K / "motion.css").read_text()
+  + "</style><body style='margin:0'><div data-section=logo style='height:100px'><img src='logo.png' width=240 height=90></div>"
+  + "".join(f"<section data-section={n} style='height:900px'><h2>Section {n}</h2><img src='p{n}.webp' style='width:100%;height:800px;object-fit:cover'></section>" for n in range(6))
+  + "<script data-sl-motion=soft>" + (K / "motion.js").read_text() + "</script>")
 real = P.BrowserType.launch_persistent_context
-eager = R.EAGER_JS
-for slow in (0, 0.4):
-    SLOW = slow
-    for logo in (KIND,):
-        for how in ("base", "sync", "flag"):
-            R.EAGER_JS = eager if how != "sync" else eager.replace("i.loading = 'eager';", "i.loading = 'eager'; i.decoding = 'sync';")
-            P.BrowserType.launch_persistent_context = (lambda s, *a, **k: real(s, *a, args=["--disable-checker-imaging"], **k)) if how == "flag" else real
-            gone, blank, t = 0, 0, time.time()
-            for i in range(N):
-                with contextlib.redirect_stdout(io.StringIO()) as o:
-                    code = R.main([str(page(logo)), "--out", "/tmp/out", "--widths", "1440"])
-                if code: print("code", code, o.getvalue()[:200]); continue
-                im = Image.open("/tmp/out/{6*N}0.png").convert("RGB")
-                gone += im.getpixel((100, 40))[0:3] != (255, 0, 0)
-                for n in range(6):
-                    box = im.crop((200, 100 + 900 * n + 300, 260, 100 + 900 * n + 360)); blank += len(set(box.getdata())) < 5
-            print(f"slow={slow} logo={logo} {how}: logo missing {gone}/{N}, photos missing {blank}/{6*N}, {time.time()-t:.0f}s", flush=True)
+for rate in (1, 4, 10, 20):
+    for how in ("base", "reduced"):
+        def launch(s, *a, **k):
+            c = real(s, *a, **({"reduced_motion": "reduce"} if how == "reduced" else {}), **k)
+            c.new_cdp_session(c.pages[0]).send("Emulation.setCPUThrottlingRate", {"rate": rate}); return c
+        P.BrowserType.launch_persistent_context = launch
+        gone, blank, faint, t = 0, 0, 0, time.time()
+        for i in range(N):
+            with contextlib.redirect_stdout(io.StringIO()) as o, contextlib.redirect_stderr(o):
+                code = R.main([str(f), "--out", "/tmp/out", "--widths", "1440"])
+            if code: print("code", code, o.getvalue()[:300]); continue
+            im = Image.open("/tmp/out/1440.png").convert("RGB"); p = im.getpixel((100, 40)); gone += p == (255, 255, 255); faint += p not in ((255, 255, 255), (255, 0, 0))
+            blank += sum(len(set(im.crop((200, 400 + 900 * n, 260, 460 + 900 * n)).getdata())) < 5 for n in range(6))
+        print(f"cpu 1/{rate} {how}: logo missing {gone}/{N}, faint {faint}, photos missing {blank}/{6*N}, {time.time()-t:.0f}s", flush=True)
