@@ -482,13 +482,13 @@ _ocb_finish() {
 _ocb_act_verb() {
   _ocb_a_verb="$1"
   shift
+  require_ocb_cli
   if [ "$_ocb_a_verb" = "click" ] && [ "$#" -lt 1 ]; then
     _ocb_usage_refuse "click requires a REF argument (from a snapshot)."
   fi
   if [ "$_ocb_a_verb" = "type" ] && [ "$#" -lt 2 ]; then
     _ocb_usage_refuse "type requires REF and TEXT arguments."
   fi
-  require_ocb_cli
   require_capability
   # Refresh FIRST so the refs acted on are this invocation's, never a stale ref
   # from a session the adapter merely assumes is shared.

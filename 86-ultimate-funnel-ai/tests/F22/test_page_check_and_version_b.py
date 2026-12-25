@@ -136,6 +136,19 @@ class TestPageCheck(unittest.TestCase):
         self.assertEqual("blocked", result["details"]["look_receipt"]["status"])
         self.assertIn("type is 7: headline is too small", result["details"]["failing_lines"])
 
+    def test_a_refused_look_fails_the_check_with_its_recorded_reason(self):
+        reason = ("visual-check-1: first_impression: its reason names no place on the page "
+                  "('section 4', 'part 2' or one of standard.places)")
+        r = rig.Rig(self, look_plan=[{**rig.look_doc("refused"), "reasons": [reason]}])
+        result = page_check(r)
+        self.assertEqual("done", result["state"])
+        self.assertFalse(result["details"]["passed"])
+        self.assertEqual("refused", result["details"]["look_receipt"]["status"])
+        failing = " ".join(result["details"]["failing_lines"])
+        self.assertIn("its reason names no place on the page", failing)
+        self.assertNotIn("at round 1 of 3", failing)
+        self.assertNotIn("once more", failing)
+
     def test_every_look_names_the_session_that_built_the_page(self):
         for ask in (page_check, version_b):  # Skill 71's real look refuses a page whose builder session is not known
             with self.subTest(ask.__name__):

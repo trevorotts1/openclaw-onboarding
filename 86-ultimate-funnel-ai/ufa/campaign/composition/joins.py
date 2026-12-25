@@ -352,10 +352,11 @@ class Reports:
 
 
 class Learning:
-    """D15's learning ledger, one file for each client in that client's own folder of the workspace."""
+    """D15's learning ledger, one file for each client in that client's own folder of the workspace. A finished
+    test's decision also lives in the shared store, so a computer with an empty folder still knows it."""
 
-    def __init__(self, host):
-        self.host = host
+    def __init__(self, host, store=None):
+        self.host, self.store = host, store
 
     def _of(self, client_id):
         path = Path(__file__).resolve().parents[4].joinpath(*LEDGER_FILE)
@@ -367,7 +368,13 @@ class Learning:
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             sys.modules["ufa_learning_ledger"] = module
-        return module.LearningLedger(self.host.run_folder(client_id, "learning-ledger"))
+        ledger = module.LearningLedger(self.host.run_folder(client_id, "learning-ledger"))
+        for finish in self.store.find(client_id, "test_finish") if self.store is not None else ():
+            body = finish["body"]
+            decision = self.store.get(client_id, "decision", body["decision_id"]) if body.get("ledger_written") is True else None
+            if decision is not None:
+                ledger.add(decision)
+        return ledger
 
     def next_idea(self, client_id, page_kind, visitor_temperature, *, not_possible=()):
         return self._of(client_id).next_idea(client_id, page_kind, visitor_temperature, not_possible=not_possible)

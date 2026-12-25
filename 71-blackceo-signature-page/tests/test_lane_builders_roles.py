@@ -458,65 +458,10 @@ class RoleStagesRunnerOutputTests(unittest.TestCase):
         (self.run / "intake.json").write_text(json.dumps({"copy_version": "thank-you"}))
         self.original_run = role_runner.subprocess.run
         self.addCleanup(setattr, role_runner.subprocess, "run", self.original_run)
-        role_runner.subprocess.run = lambda argv: types.SimpleNamespace(returncode=0)  # no subprocess
-        # and no provider: only the printed advice is checked
-        self.addCleanup(setattr, role_runner, "resolve_model", role_runner.resolve_model)
-        role_runner.resolve_model = lambda provider: STUB if provider == "stub" else "skill66-fake-i2i"
-        # and no Skill 66 call: RoleStagesRunnerModelTests owns how the model is resolved (IMG-19)
-
-    def output(self, *extra):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            self.assertEqual(role_runner.main([str(self.run), *extra]), 0)
-        return out.getvalue()
-
-    def test_preflight_prints_preview_and_two_separate_runnable_commands(self):
-        text = self.output("--preflight")
-        self.assertIn("PREVIEW", text)
-        self.assertNotIn("DONE", text)
-        self.assertNotIn("design-board, final-mockups", text)
-        lines = {l.split(",", 1)[0]: l for l in text.splitlines() if l.startswith("NEXT ")}
-        self.assertEqual(set(lines), {"NEXT 1", "NEXT 2"})
-        # every command must paste and run as printed: shell-split back to one argv per command
-        board = shlex.split(lines["NEXT 1"].rsplit(": ", 1)[1])
-        self.assertEqual(board, [sys.executable, str(SCRIPTS / "stage_executor.py"),
-                                 str(self.run.resolve()), "--stages", "design-board",
-                                 "--request", "production-request.json"])
-        build, execute = (shlex.split(part) for part in lines["NEXT 2"].rsplit(": ", 1)[1].split(" && "))
-        self.assertEqual(build[:2], [sys.executable, str(SCRIPTS / "build_production_request.py")])
-        self.assertIn(["--stage", "final-mockups"], [build[i:i + 2] for i in range(len(build) - 1)])
-        self.assertIn(["--out", str(self.run.resolve() / "production-request-final-mockups.json")],
-                      [build[i:i + 2] for i in range(len(build) - 1)])
-        self.assertEqual(execute, [sys.executable, str(SCRIPTS / "stage_executor.py"),
-                                   str(self.run.resolve()), "--stages", "final-mockups",
-                                   "--request", "production-request-final-mockups.json"])
-
-    def test_a_stub_run_is_a_preview_and_a_real_run_reports_the_provider(self):
-        # finding 21: DONE was printed for stub output too, which is placeholder PNGs
-        text = self.output()
-        self.assertIn("PREVIEW", text)
-        self.assertIn("placeholder", text)
-        self.assertNotIn("DONE", text)
-        text = self.output("--provider", "kie")
-        self.assertIn("stages done with the kie provider", text)
-        self.assertNotIn("PREVIEW", text)
-
-
-class RoleStagesRunnerOutputTests(unittest.TestCase):
-    """Finding 21 in the page-role runner too: a preflight is a preview, and every printed
-    next command is one copy-pasteable command in the page-type runner's own shape."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.run = Path(self.tmp.name) / "run dir"  # a space in the path: the printed command must survive it
-        (self.run / "copy").mkdir(parents=True)
-        (self.run / "copy" / "internal-manuscript.md").write_text(
-            (FIXTURES / "thank-you-path-b.md").read_text(encoding="utf-8"), encoding="utf-8")
-        (self.run / "intake.json").write_text(json.dumps({"copy_version": "thank-you"}))
-        self.original_run = role_runner.subprocess.run
-        self.addCleanup(setattr, role_runner.subprocess, "run", self.original_run)
-        role_runner.subprocess.run = lambda argv: types.SimpleNamespace(returncode=0)  # no subprocess
+        # the runner's own builds and executor runs are never run; the two local checks it calls
+        # with options, the no-pitch scan of a thank-you page and the stage check, run for real
+        role_runner.subprocess.run = lambda argv, **kw: (
+            self.original_run(argv, **kw) if kw else types.SimpleNamespace(returncode=0))
         # and no provider: only the printed advice is checked
         self.addCleanup(setattr, role_runner, "resolve_model", role_runner.resolve_model)
         role_runner.resolve_model = lambda provider: STUB if provider == "stub" else "skill66-fake-i2i"

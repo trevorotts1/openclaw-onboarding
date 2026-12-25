@@ -584,10 +584,17 @@ class Skill06:
         existing_blocks = len(current["blocks"]) if on_existing_page else 0
         # A copied version B page goes in block by block by name; only a change of this same version may skip unchanged blocks.
         prior_blocks = current["blocks"] if (on_existing_page and same_version) else []
+        earlier = None
+        if on_existing_page:
+            try:
+                earlier = "".join(self.host.fetch_file(ctx.client_id, ctx.run_id, b["file"]).decode("utf-8")
+                                  for b in current["blocks"])
+            except (Refusal, UnicodeDecodeError):
+                earlier = None  # the earlier code cannot be read: the marker choice stays as it was
 
         whole = prefix + code
         try:
-            plan = blocks.plan_blocks(whole, page_key, existing_blocks)
+            plan = blocks.plan_blocks(whole, page_key, existing_blocks, earlier=earlier)
         except blocks.BlockPlanError as exc:
             raise Skill6CallError("refused", clip(str(exc)), failure_code="invalid_input", retry="never",
                                   recovery="Fix the page code so it can be cut into code blocks, then send it again.") from None

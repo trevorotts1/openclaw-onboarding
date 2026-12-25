@@ -32,6 +32,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from ufa.adapters.skill06.bridge import Skill6CallError
 from ufa.core.contracts import records, tables
 from ufa.core.contracts.interfaces import NoClient, NotAuthorized, NotAvailable
 
@@ -51,7 +52,8 @@ RETRIES = ("never", "same_request", "after_fresh_diff", "after_reconcile", "afte
 ID = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 MAX_BLOCK_BYTES = 256 * 1024
-SETUP_STEP = "Connect a domain in Convert & Flow: Settings > Domains > Add domain. Choose it in the funnel's own Settings, then run split.start again."
+SETUP_STEP = ("A new funnel starts without a domain. Connect a domain in Convert & Flow: Settings > Domains > Add domain, "
+              "choose it under the funnel's Settings, Domain, Save, then run split.start again.")
 
 
 def _find_step(place):
@@ -180,6 +182,24 @@ class Split:
         return self._answer(command, "refused", "The split needs a connected domain first.", proven_live=proven_live,
                             failure_code="missing_prerequisite", retry="after_owner", recovery_action=step,
                             details={"setup_steps": [step]})
+
+    def _funnel_domain_refusal(self, command, facts, proven_live):
+        """None when the funnel that holds this page has a domain of its own; else the Result that stops the split.
+        A read that cannot tell is never a yes."""
+        try:
+            funnel = self.skill06.bridge.funnel(command["client_id"], command["run_id"], command["location_id"],
+                                                funnel_id=facts["funnel_id"])
+        except Skill6CallError as exc:
+            state = exc.state if exc.state in ("refused", "failed", "unknown") else "failed"
+            return self._answer(command, state, f"Reading this funnel's domain through Skill 6: {exc.message}", proven_live=proven_live,
+                                failure_code=exc.failure_code or ("unknown_outcome" if state == "unknown" else "unavailable"),
+                                retry=exc.retry if exc.retry in RETRIES else "never", recovery_action=exc.recovery)
+        domain = funnel.get("domain") if isinstance(funnel, dict) else None
+        if not isinstance(domain, bool):
+            return self._answer(command, "failed", "Skill 6 did not say whether the funnel that holds this page has a domain, so the split was not started.",
+                                proven_live=proven_live, failure_code="check_failed", retry="after_reconcile",
+                                recovery_action="Read this funnel in Convert & Flow, then send split.start again.")
+        return self._setup_refusal(command, proven_live, SETUP_STEP) if domain is False else None
 
     def _stale(self, command, proven_live, exp):
         return self._answer(command, "refused", "The test has changed since this request was prepared.", proven_live=proven_live,
@@ -398,6 +418,9 @@ class Split:
         missing += [f"seo {name}" for name in SEO_FIELDS if not seo.get(name)]
         if missing:
             return self._no_step(command, proven_live, missing)
+        refused = self._funnel_domain_refusal(command, facts, proven_live)
+        if refused:
+            return refused
         approval_refs = command["approval_refs"]
         # 1. make version B inactive through skill06's funnels.split_variant; one made earlier is used again
         draft = stored_body(self.store, command, DRAFT_KIND, run_id)
