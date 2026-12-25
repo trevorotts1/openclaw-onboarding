@@ -1,3 +1,4 @@
+## [Unreleased]  -  2026-12-24  -  Skill 51 (v2.1.17): the 999 front door part of `51-signature-presentation/SKILL.md` names the new builder commands `--start`, `--status` and `--decide`, and says to read `host/FRONT-DOOR.md` first. Text only. Risk: LOW.
 ## [Unreleased]  -  2026-12-23  -  the Command Center is re-headed even when an earlier step of the update fails (U35)
 
 - `update-skills.sh`: a failed Command Center refresh or bootstrap, or a checkout that is not current afterwards, ended the run with exit 2 before the converter that repairs the board. The failure is latched now: the converter still runs, the failure is named in the run record and in the update note, and the run still exits 2. An installer that answers "pending" (8) still ends the run at once.
