@@ -126,7 +126,7 @@ def _overview(page, data):
             raise Stop('Native split identity changed: ' + key)
     settle(lambda: shown(MISSING_DOMAIN, panel) or shown(data['step_url'], panel))
     if shown(MISSING_DOMAIN, panel):
-        raise Stop('Split domain prerequisite is missing; no variant mutation attempted')
+        raise Stop('Split domain prerequisite is missing; no variant mutation attempted. Choose a domain in this funnel: Settings, Domain, Save')
     _one(panel.get_by_text(data['step_url'], exact=True), 'Native split step URL differs from inventory')
     cards = panel.locator('#funnel-page-card')
     if cards.count() != 2:
