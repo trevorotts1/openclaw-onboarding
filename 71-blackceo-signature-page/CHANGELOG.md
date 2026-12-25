@@ -10,6 +10,22 @@
 - `shared-utils/signature_launch/design/assemble.py`: the built sign-up popup renders the plan's heading and line as its heading and its intro paragraph (the selected-fields consent line still follows when present).
 - `shared-utils/signature_launch/design/interest_popup/interest_popup.py`: a popup given no heading shows its button's words, never the generic "Get the details".
 - No page check, mark, limit or number of rounds changes.
+## [1.3.59] - 2026-12-25 - a mean just under 8.5 fails, a missing automatic-failures list says so, and a fresh reviewer finishes only the missing second look
+
+- `scripts/visual_check.py`: the pass rule compares the unrounded mean: a page average just under 8.5 (8.49995) fails and is shown as 8.4999, never rounded up to 8.5 (Trevor's page rule 2). 8.5 and above still pass.
+- `scripts/visual_check.py`: a receipt whose `automatic_failures` is missing or not a list is refused with "the model left out its list of automatic failures" instead of the generic "not a complete Review Receipt v2" message; a line really not scored keeps its own reason.
+- `scripts/visual_repair.py`: a reviewer that fails after writing `visual-check-1` is followed once by a fresh reviewer in a session of its own that writes only the missing `visual-check-2` on the same packet; `visual-check-1` stays byte for byte what the first session wrote, and the fresh reviewer is asked only once (Trevor's page rule 1). A failing fresh reviewer ends the look blocked instead of refused after one start; `test_a_score_that_was_given_stands` follows the new rule (its 6 still stands).
+- No other mark, limit or number of rounds changes.
+- Versions 1.3.55 and 1.3.56 belong to other branches (XMAS-PAGE-WORDS and the small-fixes part 2), 1.3.57 is on main (XMAS-APPROVAL-CALLERS) and 1.3.58 belongs to XMAS-PAGE-WORDS after its merge of main; 1.3.59 is this branch's number.
+
+## [1.3.56] - 2026-12-25 - a Linux box makes the text logo too, and three red tests are repaired
+
+- `scripts/brand_colors.py`: the font folders are searched with the folders below them, so a Linux box finds its fonts (`truetype/dejavu`, `truetype/liberation`) and the brand's own font in a subfolder. `DejaVuSerif.ttf` and `LiberationSerif-Regular.ttf` stand at the end of the fallbacks. A Mac picks the font it picked before.
+- `assets/brand/brand.schema.json`: the written rule names the logo fields `scripts/brand_colors.py` writes (`origin`, `sha256`, `size`, `font`, `font_sha256`, `color`, all optional) and the optional `logo_unproduced` text, so a brand file made from the client's answers passes its own schema. Before, every such brand file broke the rule that allows no unknown field.
+- `tests/test_lane_builders_roles.py`: the stand-in for `subprocess.run` takes the runner's calls with options (`scripts/run_page_role_stages.py` line 110, `scripts/no_pitch_scan.py` line 56), and the same class standing twice is one copy.
+- `tests/test_review_pdf_stage.py`: the page count uses the product's `validate_review_pdf.py` `count_pages` and no longer needs `pypdf`.
+- No mark, limit or number of rounds changes.
+- Version 1.3.55 is taken by the open branch XMAS-APPROVAL-CALLERS.
 
 ## [1.3.54] - 2026-12-25 - a slip in a reader's paper ends no page, and no mark moves
 

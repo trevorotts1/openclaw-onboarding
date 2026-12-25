@@ -83,6 +83,16 @@ def line_text(text):
     return flat or "-"
 
 
+def at_sentence(text, limit=300):
+    """One plain line of at most `limit` characters: a note too long ends at its last whole sentence, however early,
+    and with "..." only when it holds no whole sentence at all."""
+    flat = " ".join(str(text).split())
+    if len(flat) > limit:
+        whole = flat.rfind(". ", 0, limit) + 1
+        flat = flat[:whole] if whole else flat[:limit - 3].rpartition(" ")[0].rstrip(",;:") + "..."
+    return flat or "-"
+
+
 _A_PATH = re.compile(r"(?<![\w/:.])/?(?!\d+/\d+/\d+\b)(?:(?:[\w.+:-]+/){2,}[\w.+-]*|[\w.+:-]+/[\w.+-]+\.(?:html|json|md|png|py|txt|log)\b)")
 
 
@@ -360,7 +370,7 @@ def look_failing_lines(doc):
             text = str(name) + (f" is {score:g}" if _number(score) else "") + (f": {reason}" if reason else "")
         else:
             continue
-        out.append(line_text(text))
+        out.append(at_sentence(text))
     return out
 
 

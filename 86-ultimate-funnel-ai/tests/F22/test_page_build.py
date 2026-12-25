@@ -606,6 +606,23 @@ class TestLookReportsBecomeEvents(unittest.TestCase):
         self.assertNotIn("Still failing", look["line"])
         self.assertEqual([], r.card_events())
 
+    def test_a_long_reviewer_note_on_the_page_card_ends_at_a_whole_sentence(self):
+        first = "The headline in section 1 is clear and the pictures beside it show the work people do."
+        note = first + (" Then it keeps going about one detail that is true and very long and never reaches a full stop before the three "
+                        "hundred character mark because it runs on and on with more words one after another so the whole note is well over "
+                        "three hundred characters long in total here")
+        self.assertGreater(len(note), 300)
+        r = rig.Rig(self, look_plan=[rig.look_doc("failed", failing_lines=[("type", note)])] * 3)
+        result = build(r)
+        self.assertEqual("failed", result["state"])
+        self.assertEqual(["type is 7: " + first], result["details"]["failing_lines"])
+        self.assertEqual(["type is 7: " + first], r.card_events()[0]["content"]["lines"], "the page card shows the whole sentence")
+        plain = "word " * 80  # no whole sentence at all: only then does it end with "..."
+        cut = skill71.look_failing_lines({"failing_lines": [{"line": "type", "score": 7, "reason": plain}]})
+        self.assertEqual(1, len(cut))
+        self.assertLessEqual(len(cut[0]), 300)
+        self.assertTrue(cut[0].endswith("..."), cut[0])
+
 
 if __name__ == "__main__":
     unittest.main()

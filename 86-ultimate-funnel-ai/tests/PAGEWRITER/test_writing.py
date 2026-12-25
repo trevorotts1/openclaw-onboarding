@@ -108,6 +108,42 @@ class Writing(unittest.TestCase):
         self.assertEqual(name, "page_pictures")
         self.assertIn("9 different ones at least and 15 at most", asked)
 
+    def test_a_sign_up_page_whose_look_needs_ten_pictures_asks_for_ten_in_the_chat(self):
+        lines = "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Picture {n}" for n in range(12))
+        said = {**{name: "said" for name, _ in writing.QUESTIONS}, "audience": "Consultants, founders and executives",
+                "design_style": "A", "deliverables": "a; b; c; d; e", "page_pictures": "\n".join(lines.splitlines()[:9])}
+        for kind, form in (("opt_in", "long-form"), (None, "long-form")):
+            with self.subTest(kind=kind):
+                asked = writing.missing(said, kind, form)
+                self.assertEqual(["page_pictures"], [one["name"] for one in asked if not one.keys() & {"optional", "only_when"}])
+                self.assertRegex(asked[0]["question"], "^This page needs 10 different pictures at least, because it shows none twice, and you "
+                                                         "sent 9. Send 1 more. Send the addresses")
+        self.assertEqual([], writing.missing({**said, "page_pictures": "\n".join(lines.splitlines()[:10])}, "opt_in", "long-form"))
+        for audience, needs in (("Brides and wedding planners", []), ("Young athletes and music creators", ["page_pictures"])):
+            with self.subTest(audience=audience):
+                self.assertEqual(needs, [one["name"] for one in writing.missing({**said, "audience": audience}, "opt_in", "long-form")
+                                         if not one.get("optional")])
+        sales = {**said, "price": "$97", "checkout_url": "https://pay.example.com", "checkout_price": "$97"}
+        self.assertEqual([], [one["name"] for one in writing.missing(sales, "sales", "standard") if not one.get("optional")],
+                         "a sales page in look A takes 9")
+
+    def test_the_chat_asks_for_the_tenth_picture_before_the_yes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            host = rig.ScriptedSkill71Host(folder)
+            host.writes_pages = True
+            adapter = rig.Skill71Adapter(host, rig.stand_ins.StoreStandIn(host=host, now=rig.stand_ins.Clock(),
+                                                                         stage_reporter=rig.stand_ins.StageReporterStandIn()))
+            said = {name: "said" for name, _ in writing.QUESTIONS}
+            said.update({"audience": "Consultants, founders and executives", "design_style": "A", "deliverables": "a; b; c; d; e",
+                         "page_pictures": "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Picture {n}" for n in range(9))})
+            adapter._latest_body = lambda *_: offer(**said)
+            told = adapter.page_questions(rig.CLIENT, "run-new")
+            self.assertIsNotNone(told)
+            self.assertIn("I need 1 answer before this page can be written", told["message"])
+            first = told["details"]["questions"][0]
+            self.assertEqual("page_pictures", first["name"])
+            self.assertRegex(first["question"], "^This page needs 10 different pictures at least, because it shows none twice, and you sent 9. Send 1 more.")
+
     def test_a_part_of_the_pictures_joins_the_ones_sent_before_and_a_whole_list_takes_their_place(self):
         def lines(*numbers, words="Bread"):
             return "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png {words} {n}" for n in numbers)
@@ -1076,6 +1112,25 @@ class Writing(unittest.TestCase):
                            ("Your name and the phone settings card.", False), ("Open the email on your phone.", False)):
             self.assertEqual(bool(desk.ASKS_PHONE.search(line)), asks, line)
 
+    def test_a_cleared_form_preference_uses_the_accounts_own_fields_and_needs_its_email(self):
+        from unittest import mock
+
+        def page(*shown):
+            return "".join(f'<div id="el_{one}"><div class="form-builder--item"><input name="{one}" data-q="{one}"></div></div>'
+                           for one in shown).encode()
+
+        with tempfile.TemporaryDirectory() as folder:
+            desk.write(Path(folder) / "writing/facts.json",
+                       {"page_kind": "opt_in", "form_id": "form-1", "answers": writing.answers(offer())})
+            with mock.patch.object(desk.urllib.request, "urlopen", side_effect=lambda *_, **__: io.BytesIO(page("first_name", "email"))):
+                desk.Desk(SKILL_71, folder).form_fields()
+            self.assertEqual({"fields": ["first_name", "email"],
+                              "consent": "By sending this form you agree that we may contact you by email."},
+                             desk.read(Path(folder) / "launch/popup-config.json"))
+            with mock.patch.object(desk.urllib.request, "urlopen", side_effect=lambda *_, **__: io.BytesIO(page("first_name"))), \
+                    self.assertRaisesRegex(desk.Stop, "it has to ask for an email address too"):
+                desk.Desk(SKILL_71, folder).form_fields()
+
     def test_the_accounts_form_is_read_under_our_own_name_and_an_empty_or_unread_one_is_called_that(self):
         """A real request to a front door like Convert & Flow's, which refuses the name of Python itself (403, error code 1010)."""
         from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -1374,13 +1429,74 @@ class Writing(unittest.TestCase):
         self.assertEqual(said, "The page is not offered, because the look still marks down: Pictures; Polish; Doubts are answered at the buttons. "
                                "What it saw is kept with the page.")
         said = rig.Skill71Adapter._why_not_offered(SKILL_71, report, {"status": "refused", "round": 1, "automatic_fails": []})
-        self.assertRegex(said, "^The page is written and laid out, but the report of a reader .* could not be used, .* Ask for the page again: it is looked at anew\\.$")
+        self.assertEqual(said, "The page is not offered: a reader's report could not be used. That says nothing against the page. "
+                               "Ask for the page again: it is looked at anew.")
         self.assertEqual(adapter_module.skill71.line_text(said), said, "it is never cut")
         every = {"failing_lines": [{"line": one["id"]} for one in desk.read(SKILL_71 / "references/visual-standard.json")["lines"]]}
         said = rig.Skill71Adapter._why_not_offered(SKILL_71, every, {"status": "blocked", "round": 3, "automatic_fails": []})
         self.assertEqual(adapter_module.skill71.line_text(said), said, "it is never cut")
         self.assertEqual(adapter_module.skill71.line_text("One whole sentence that says most of it, " + "and more, " * 14 + "ends here. " + "word " * 60)[-10:], "ends here.")
         self.assertRegex(adapter_module.skill71.line_text("word " * 90), r"word\.\.\.$")
+
+    def test_a_refused_look_names_the_recorded_reason_and_a_retry_only_when_one_is_recorded(self):
+        reason = ("visual-check-1: first_impression: its reason names no place on the page "
+                  "('section 4', 'part 2' or one of standard.places)")
+        final = {"status": "refused", "round": 1, "automatic_fails": []}
+        said = rig.Skill71Adapter._why_not_offered(SKILL_71, {"reasons": [reason], "failing_lines": []}, final)
+        self.assertIn(reason, said)
+        self.assertNotIn("once more", said)
+        self.assertTrue(said.endswith("Ask for the page again: it is looked at anew."))
+        self.assertLessEqual(len(said), 300)
+        again = rig.Skill71Adapter._why_not_offered(
+            SKILL_71, {"reasons": [reason], "failing_lines": [], "notes_to_write_again": {"visual-check-1": {"first_impression": reason}}}, final)
+        self.assertIn("once more", again)
+        self.assertIn("its reason names no place", again)
+        self.assertLessEqual(len(again), 300)
+        many = {"reasons": [f"visual-check-1: line {n}: its reason names no place on the page ('section 4', 'part 2')" for n in range(30)]}
+        lots = rig.Skill71Adapter._why_not_offered(SKILL_71, many, final)
+        self.assertIn("more", lots)
+        self.assertLessEqual(len(lots), 300)
+        self.assertEqual(adapter_module.skill71.line_text(lots), lots)
+        safe = rig.Skill71Adapter._why_not_offered(SKILL_71, {"reasons": ["visual-check-1: /home/client/runs/private/visual-check-1.json is not there"]}, final)
+        self.assertNotIn("/home/client", safe)
+        self.assertIn("is not there", safe)
+
+    def test_a_reviewer_that_stopped_is_told_as_it_is_and_which_look_is_missing(self):
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as folder:
+            host = rig.ScriptedSkill71Host(folder)
+            run = Path(host.run_folder(rig.CLIENT, rig.RUN))
+            adapter = rig.Skill71Adapter(host, None)
+
+            def look(answer, reasons):
+                for number in (1, 2, 3):
+                    (run / f"private/visual-check/responsive-html/round-{number}.json").unlink(missing_ok=True)
+                desk.write(run / "private/visual-check/responsive-html/round-1.json", {"status": "refused", "reasons": reasons})
+                with mock.patch.object(adapter_module.skill71, "call", lambda *_, **__: answer):
+                    return adapter._look_and_repair({"command_id": "c-1"}, str(Path(folder) / "skill71"), rig.CLIENT, rig.RUN, run, None, True)
+
+            missing = ["visual-check-2 is missing: the page is looked at twice"]
+            after_score = {"exit_code": 1, "output": "REVIEWER round 1: exit 1 (session r1)\nFAIL: refused\n"
+                                                     "- visual-check-2 is missing: the page is looked at twice"}
+            said = look(after_score, missing)
+            self.assertEqual(said, "The page is written and laid out, but its reviewer stopped: it gave no reason. "
+                                   "The look recorded: visual-check-2 is missing: the page is looked at twice.")
+            stopped_once = {"exit_code": 1, "output": "REVIEWER round 1: exit 1 (session r1)\n"
+                                                      "The model answer was cut off after 3 tries.\nFAIL: refused"}
+            said = look(stopped_once, missing)
+            self.assertIn("The model answer was cut off after 3 tries.", said)
+            self.assertIn("visual-check-2 is missing", said)
+            self.assertNotIn("stopped twice", said)
+            self.assertNotIn("gave a score", said)
+            both = ["visual-check-1 is missing: the page is looked at twice", "visual-check-2 is missing: the page is looked at twice"]
+            two = {"exit_code": 1, "output": "REVIEWER round 1: exit 1 (session r1)\nFAIL: refused\n"
+                                             "REVIEWER round 1: exit 1 (session r1-second)\nFAIL: refused"}
+            said = look(two, both)
+            self.assertIn("visual-check-1 is missing", said)
+            self.assertIn("visual-check-2 is missing", said)
+            self.assertNotIn("stopped twice", said)
+            self.assertLessEqual(len(said), 300)
 
     def test_words_quoted_with_a_plain_space_are_found_where_the_last_two_stay_together(self):
         from ufa.releases.history import markup

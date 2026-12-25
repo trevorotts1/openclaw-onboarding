@@ -31,7 +31,7 @@ DEFAULT_PROOF_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
 PROOF_KIND = "operation_proof"  # a stored_record "<binding_id>:<operation>", body {"operation", "proof_at"}
 CONNECT_DOMAIN_STEP = ("Set-up step: connect a domain in Convert & Flow's settings. "
                        "No program here can connect one; add the domain and its DNS record yourself. "
-                       "Then choose it in the funnel itself: Sites, Funnels, your funnel, Settings, Domain, Save.")
+                       "A new funnel starts without a domain: choose it in the funnel itself, Sites, Funnels, your funnel, Settings, Domain, Save.")
 
 
 def _named(client_id):

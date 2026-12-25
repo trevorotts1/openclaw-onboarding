@@ -144,7 +144,7 @@ class Engine:
 
         # pages, tests and undo
         self.history = History(store, host, now, skill71=self.skill71)
-        self.learning_ledger = Learning(host)
+        self.learning_ledger = Learning(host, store)
         self.experiments = Experiments(store, self.history, self.playbooks, self.outcomes, self.learning_ledger, now)
         self.chooser = Chooser()
         self.split = Split(store, host, now, authority=self.authority, access=self.access, skill06=self.skill06, chooser=self.chooser)
