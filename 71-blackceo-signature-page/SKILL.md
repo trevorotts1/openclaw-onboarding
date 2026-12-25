@@ -60,6 +60,12 @@ Direct-response sales pages (VSL, 8-section main, high-ticket, order-bump asset 
 
 Do not duplicate another skill's provider client, browser manager, GHL builder, deployment client, or credential storage.
 
+## First of all: can the connected AI model make a page?
+
+Before the first question to the client, run `python3 scripts/page_model.py` (claude-nine: add `--runtime claude-nine`). If it says the
+model cannot make a page (exit 1), tell the client its words and stop there. If it says the model is not proven, tell the client its
+words and go on. `scripts/swarm_runner.py` starts no writing of a design system 2 page with a model that cannot do it.
+
 ## Read only what the current stage needs
 
 - **Brand (every stage):** `references/BlackCEO-Page-Brand-Law.md` and the run's brand file (`intake.json` -> `brand_file`; `assets/brand/blackceo-brand.json` for BlackCEO pages, `assets/brand/client-brand.template.json` filled by the client for client pages). Brand fonts are the one fail-open key: when they are still MUST_SUPPLY, `font_policy` says derive-document — derive the best display/body/accent for the job, document the rationale in the bible (`fonts_source: "derived"` + `font_rationale` + `font_reviewer`), reviewer approves. Never blocked on fonts; every other MUST_SUPPLY value still blocks. At intake, declare the brand's mandated editorial structures (full-width rows separated by rules, ordinary letter prose) in the brand file at `layout_thresholds.card_grid_allowlist`, so the card-grid metric passes them by declaration instead of discovering them by failure.
