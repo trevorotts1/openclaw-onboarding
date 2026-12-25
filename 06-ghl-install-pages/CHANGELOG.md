@@ -1,3 +1,7 @@
+## [v27.1.131] - 2026-12-25 - keyed calls never follow a redirect
+
+- The keyed HTTP senders (dispatcher read-back, funnels read, GitHub archive, media upload and folder, public adapter, Vercel, board posts, and the browser-page token fetches) use shared-utils/safe_http.py `open_keyed` or `redirect: 'error'`, so a redirect no longer sends the token to the new address. The seed auth exchange uses the same opener.
+
 ## [v27.1.129] - 2026-12-25 - the template matcher knows the Ad to Text funnel type
 
 - `funnel-templates/lead/ad-to-text.json` adds the one short-form Ad to Text funnel type the spec calls for: a single mobile page, ten versioned `layoutVariants` (hero.ts design ids 1-10 + private custom), and `ghlBuild.workflowFamily: customer-replied-conversation-ai`. `funnel-templates/lead/_index.json` count 9->10, `tools/catalog-index.json` rebuilt 38->39, and the funnel-matcher selftests now cover the type (13->18 cases). Existing funnel types are unchanged.

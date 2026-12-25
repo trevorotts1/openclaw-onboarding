@@ -42,6 +42,36 @@ if str(_HERE) not in sys.path:
 from loop_ledger import openclaw_root  # noqa: E402
 from loop_identity import canonical_box, client_label, identity_state  # noqa: E402
 
+import urllib.request
+
+def _safe_http():
+    """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
+    import importlib.util, os, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents,
+             pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+    for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("safe_http", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def open_keyed(request, *args, context=None, **kwargs):
+        https = urllib.request.HTTPSHandler(context=context)
+        return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+
+    def open_download(request, *args, **kwargs):
+        for name in set(request.headers) - {"User-agent", "Accept", "Range"}:
+            request.add_unredirected_header(name, request.headers.pop(name))
+        return urllib.request.urlopen(request, *args, **kwargs)
+    return types.SimpleNamespace(open_keyed=open_keyed, open_download=open_download)
+
+_open_keyed = _safe_http().open_keyed
+
 WEBHOOK_ENV = "RESCUE_RANGERS_WEBHOOK_URL"
 SECRET_ENV = "RESCUE_RANGERS_WEBHOOK_SECRET"
 DEFAULT_WEBHOOK = "https://main.blackceoautomations.com/webhook/rr-v2-intake"
@@ -318,7 +348,7 @@ def _urllib_transport(url, payload_bytes, timeout=None):
                                  headers=headers,
                                  method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+        with _open_keyed(req, timeout=timeout) as resp:  # noqa: S310
             status = int(getattr(resp, "status", 0) or 0)
             body = resp.read(_BODY_READ_LIMIT).decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
@@ -624,11 +654,11 @@ def _self_test_body():
                 return _FakeResp(status, body)
             return _fake_urlopen
 
-        _real_urlopen = _ureq.urlopen
+        _real_urlopen = globals()["_open_keyed"]
         try:
             # (a) admitted 200 -> True, secret header attached, timeout honoured
             os.environ[SECRET_ENV] = "drill-placeholder-not-a-credential"
-            _ureq.urlopen = _stub(200, '{"accepted":true,"ticketId":"T1"}')
+            globals()["_open_keyed"] = _stub(200, '{"accepted":true,"ticketId":"T1"}')
             assert _urllib_transport("https://intake.invalid/x", b'{"a":1}') is True
             assert _calls[-1]["headers"].get("x-rescue-secret") == \
                 "drill-placeholder-not-a-credential"
@@ -636,7 +666,7 @@ def _self_test_body():
             assert _calls[-1]["timeout"] == _rr_timeout() >= 90, _calls[-1]["timeout"]
 
             # (b) a 200 whose BODY refuses is a refusal, on the real path
-            _ureq.urlopen = _stub(200, '{"accepted":false,"rejectReason":"missing message"}')
+            globals()["_open_keyed"] = _stub(200, '{"accepted":false,"rejectReason":"missing message"}')
             try:
                 _urllib_transport("https://intake.invalid/x", b'{"a":1}')
                 raise AssertionError("a refusing 200 must not return success")
@@ -647,7 +677,7 @@ def _self_test_body():
             def _raise_http(req, timeout=None):
                 raise _uerr.HTTPError("https://intake.invalid/x", 403, "Forbidden",
                                       {}, None)
-            _ureq.urlopen = _raise_http
+            globals()["_open_keyed"] = _raise_http
             try:
                 _urllib_transport("https://intake.invalid/x", b'{"a":1}')
                 raise AssertionError("a 403 must not return success")
@@ -656,11 +686,11 @@ def _self_test_body():
 
             # (d) no secret in env -> no header invented
             os.environ.pop(SECRET_ENV, None)
-            _ureq.urlopen = _stub(200, '{"accepted":true}')
+            globals()["_open_keyed"] = _stub(200, '{"accepted":true}')
             assert _urllib_transport("https://intake.invalid/x", b'{"a":1}') is True
             assert "x-rescue-secret" not in _calls[-1]["headers"]
         finally:
-            _ureq.urlopen = _real_urlopen
+            globals()["_open_keyed"] = _real_urlopen
             os.environ.pop(SECRET_ENV, None)
         print("  transport-EXECUTED case: PASS (real _urllib_transport run offline: "
               "secret header, %ss timeout, 200-refusal and 403 both refused)"

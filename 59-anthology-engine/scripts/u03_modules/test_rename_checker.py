@@ -214,13 +214,13 @@ def test_real_request_carries_browser_ua_and_never_the_token(capsys):
         captured["headers"] = {k.lower(): v for k, v in req.header_items()}
         return _FakeResp(b'{"pipelines": [{"id": "pipe_tmpl", "name": "Anthology Engine"}]}')
 
-    saved = urllib.request.urlopen
-    urllib.request.urlopen = _ok_open
+    saved = reg._open_keyed
+    reg._open_keyed = _ok_open
     try:
         client = reg.CafClient("pit-test-token-not-a-real-value")
         report = rc.check_name(client, LOC)
     finally:
-        urllib.request.urlopen = saved
+        reg._open_keyed = saved
 
     assert report["ok"] is True
     assert "user-agent" in captured["headers"]

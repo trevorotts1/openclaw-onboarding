@@ -12,7 +12,11 @@
    "paths": [
     "shared-utils/safe_http.py",
     "shared-utils/README.md",
-    "tests/unit/safe-http.test.py"
+    "shared-utils/safe_http_places.txt",
+    "tests/unit/safe-http.test.py",
+    "tests/unit/safe-http-places.test.py",
+    "**/*.py",
+    "**/*.sh"
    ]
   },
   "pull_request": {
@@ -22,7 +26,11 @@
    "paths": [
     "shared-utils/safe_http.py",
     "shared-utils/README.md",
-    "tests/unit/safe-http.test.py"
+    "shared-utils/safe_http_places.txt",
+    "tests/unit/safe-http.test.py",
+    "tests/unit/safe-http-places.test.py",
+    "**/*.py",
+    "**/*.sh"
    ]
   }
  }

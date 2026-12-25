@@ -17,8 +17,8 @@
       "repo": "trevorotts1/openclaw-onboarding"
     },
     {
-      "blob_sha": "bffdd75a2a3e7604cc9b1710d6d39aa3d03ed6fa",
-      "checked_on": "2026-12-24",
+      "blob_sha": "f26c30a44a49367bbf99c3a92cc0dd9d72227044",
+      "checked_on": "2026-12-25",
       "description": "Skill 74 KIE live adapter: the transport, live model registry source, and prompt-budget authority this skill dispatches image generation through (see references/kie-generation-route.md).",
       "name": "skill-74-kie-live-adapter",
       "path": "74-kie-live-adapter/scripts/kie_live_adapter.py",

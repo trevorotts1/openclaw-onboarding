@@ -270,6 +270,7 @@ def _rest_identity_readback(task: dict) -> dict:
     try:
         import urllib.request
         import ghl_auth
+        from ghl_public_client import _open_keyed
         pit, _ = ghl_auth.resolve_location_pit()
         req = urllib.request.Request(
             "https://services.leadconnectorhq.com/locations/%s" % task["location_id"],
@@ -277,7 +278,7 @@ def _rest_identity_readback(task: dict) -> dict:
                      "Accept": "application/json",
                      # Python's own name is refused there (403, error code 1010)
                      "User-Agent": "openclaw-skill6-dispatcher/1.0 (plain HTTPS request; no browser)"})
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with _open_keyed(req, timeout=20) as resp:
             loc = json.loads(resp.read().decode("utf-8"))["location"]
         return {"locationId": loc["id"], "companyId": loc.get("companyId")}
     except Exception:  # noqa: BLE001

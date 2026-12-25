@@ -666,20 +666,20 @@ def _probe_kie_credit_body_code() -> list:
             return self
         def __exit__(self, *a):
             return False
-    real = urllib.request.urlopen
+    real = abc._open_keyed
     try:
-        urllib.request.urlopen = lambda *a, **k: _Resp(
+        abc._open_keyed = lambda *a, **k: _Resp(
             b'{"code": 401, "msg": "You do not have access", "data": 5000}')
         try:
             abc._fetch_kie_balance("dummy-key-not-real")
             out.append("credit probe accepted an HTTP 200 whose body code is 401")
         except RuntimeError:
             pass
-        urllib.request.urlopen = lambda *a, **k: _Resp(b'{"code": 200, "msg": "success", "data": 1234}')
+        abc._open_keyed = lambda *a, **k: _Resp(b'{"code": 200, "msg": "success", "data": 1234}')
         if abc._fetch_kie_balance("dummy-key-not-real") != 1234.0:
             out.append("credit probe did not read data from a code-200 body")
     finally:
-        urllib.request.urlopen = real
+        abc._open_keyed = real
     if abc.FBAD_KIE_BALANCE_FLOOR_MULTIPLIER != 1.30:
         out.append("balance floor multiplier is not the fleet-wide 1.30")
     if abc.FBAD_CREDIT_PER_USD != 200:

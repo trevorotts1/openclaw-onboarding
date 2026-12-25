@@ -246,7 +246,8 @@ def get_embedder(provider_hint: str = None):
     if want_gemini:
         google_key = _read_secret("GOOGLE_API_KEY") or _read_secret("GEMINI_API_KEY")
         if google_key and GENAI_AVAILABLE:
-            _http_opts = _genai_types.HttpOptions(timeout=30000)
+            # client_args: the key never follows a redirect (shared-utils/README.md, safe_http.py)
+            _http_opts = _genai_types.HttpOptions(timeout=30000, client_args={"follow_redirects": False})
             return ("gemini",
                     genai.Client(api_key=google_key, http_options=_http_opts),
                     GEMINI_MODEL)
@@ -254,7 +255,8 @@ def get_embedder(provider_hint: str = None):
     if want_openai:
         openai_key = _read_secret("OPENAI_API_KEY")
         if openai_key and OPENAI_AVAILABLE:
-            client = openai_pkg.OpenAI(api_key=openai_key)
+            client = openai_pkg.OpenAI(
+                api_key=openai_key, http_client=openai_pkg.DefaultHttpxClient(follow_redirects=False))
             if provider_hint is None:
                 print(
                     f"[embedding-engine] WARN: GOOGLE_API_KEY absent — falling back to "
@@ -654,7 +656,8 @@ def _search_gemini_fallback(query: str, limit: int, db_path: str, mode: str):
         key = fallback_google_key()  # fallback path only: wider key lookup
         if key:
             embedder = ("gemini", genai.Client(
-                api_key=key, http_options=_genai_types.HttpOptions(timeout=30000)),
+                api_key=key, http_options=_genai_types.HttpOptions(
+                    timeout=30000, client_args={"follow_redirects": False})),
                 GEMINI_MODEL)
     if embedder is None:
         return None

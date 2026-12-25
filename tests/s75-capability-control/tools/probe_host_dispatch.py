@@ -21,6 +21,9 @@ ROUTER_DB = os.path.expanduser("~/.9router/db/data.sqlite")
 HOST_BASE = os.environ.get("S75_HOST_BASE", "http://127.0.0.1:20128")
 KEY_NAME = os.environ.get("S75_KEY_NAME", "local-claude-nine")
 
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(UNIT_ROOT)), "shared-utils"))
+from safe_http import open_keyed as _open_keyed  # noqa: E402  the key never follows a redirect
+
 
 def now_iso():
     return _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="microseconds")
@@ -58,7 +61,7 @@ def main():
     sent_at = now_iso()
     status = None
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with _open_keyed(req, timeout=60) as resp:
             status = resp.status
             raw = resp.read().decode("utf-8")
     except urllib.error.HTTPError as exc:

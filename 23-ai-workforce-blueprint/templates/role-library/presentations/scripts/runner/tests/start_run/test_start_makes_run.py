@@ -129,7 +129,7 @@ def finished_interview(tmp_path: Path, script=None) -> Path:
 # --- fakes for the runner subprocess (sitecustomize on PYTHONPATH) -----------------
 
 FAKES = r'''
-import io, json, os, re, struct, time, types, urllib.request
+import io, json, os, re, struct, time, types
 
 def _png(words):
     return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", 2560, 1440) + b"\x08\x02\x00\x00\x00" + words.encode()
@@ -201,7 +201,8 @@ class _FakeWriter:
         return types.SimpleNamespace(text=("This is the talk, written plainly and warmly, slide by slide. " * 40))
 
 def _patch():
-    urllib.request.urlopen = _FakeKie().urlopen
+    import build_deck
+    build_deck._open_keyed = build_deck._open_download = _FakeKie().urlopen
     try:
         from runner import writer_client
         writer_client.WriterClient.detect = classmethod(lambda cls, mode=None, **kw: _FakeWriter())

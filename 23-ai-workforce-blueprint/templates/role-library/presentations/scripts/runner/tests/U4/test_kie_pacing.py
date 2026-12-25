@@ -330,19 +330,19 @@ class _Reply:
 
 
 def test_at68b_body_code_429_inside_http_200_is_a_429(monkeypatch):
-    monkeypatch.setattr(bd.urllib.request, "urlopen",
+    monkeypatch.setattr(bd, "_open_keyed",
                         lambda req, timeout=None: _Reply({"code": 429, "msg": "too many"}))
     with pytest.raises(bd.RateLimited):
         bd._http_json("POST", bd.CREATE_URL, "fake", body={})
-    monkeypatch.setattr(bd.urllib.request, "urlopen",
+    monkeypatch.setattr(bd, "_open_keyed",
                         lambda req, timeout=None: _Reply({"code": 402, "msg": "credits"}))
     with pytest.raises(bd.CreditsOut):
         bd._http_json("POST", bd.CREATE_URL, "fake", body={})
-    monkeypatch.setattr(bd.urllib.request, "urlopen",
+    monkeypatch.setattr(bd, "_open_keyed",
                         lambda req, timeout=None: _Reply({"code": 401, "msg": "who"}))
     with pytest.raises(bd.AuthError):
         bd._http_json("POST", bd.CREATE_URL, "fake", body={})
-    monkeypatch.setattr(bd.urllib.request, "urlopen",
+    monkeypatch.setattr(bd, "_open_keyed",
                         lambda req, timeout=None: _Reply({"code": 200, "data": {"taskId": "t"}}))
     assert bd._http_json("POST", bd.CREATE_URL, "fake", body={})["data"]["taskId"] == "t"
 
@@ -625,13 +625,13 @@ def test_canonical_kie_generate_http_json_reads_the_body_code():
         def read(self): return self.b
         def __enter__(self): return self
         def __exit__(self, *a): return False
-    kg.urllib.request.urlopen = lambda req, timeout=None: _Resp({"code": 429})
+    kg._open_keyed = lambda req, timeout=None: _Resp({"code": 429})
     with pytest.raises(kg.RateLimited):
         kg._http_json("POST", kg.CREATE_URL, "k", body={})
-    kg.urllib.request.urlopen = lambda req, timeout=None: _Resp({"code": 402})
+    kg._open_keyed = lambda req, timeout=None: _Resp({"code": 402})
     with pytest.raises(kg.CreditsOut):
         kg._http_json("POST", kg.CREATE_URL, "k", body={})
-    kg.urllib.request.urlopen = lambda req, timeout=None: _Resp({"code": 200, "data": {"taskId": "x"}})
+    kg._open_keyed = lambda req, timeout=None: _Resp({"code": 200, "data": {"taskId": "x"}})
     assert kg._http_json("POST", kg.CREATE_URL, "k", body={})["data"]["taskId"] == "x"
 
 

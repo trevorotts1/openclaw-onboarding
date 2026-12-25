@@ -7,7 +7,8 @@
 
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -134,6 +135,35 @@ test('deepseek harness: model comes from the live /models list, never the config
   assert.doesNotThrow(() => modelPolicySchema.parse(resolved.model_policy));
   // Limits belong to the configured model, not to a different Flash.
   assert.equal(resolved.snapshot.capabilitySnapshot.contextWindowTokens, null);
+});
+
+test('a redirect on the model list is refused: the key goes to the first address only', async () => {
+  const seen: { url?: string; auth?: string }[] = [];
+  const server = createServer((req, res) => {
+    seen.push({ url: req.url, auth: req.headers.authorization });
+    if (req.url === '/v1/models') {
+      res.writeHead(302, { location: '/v1/models?again' });
+      return res.end();
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ data: [{ id: 'deepseek-v4.1-flash' }] }));
+  });
+  await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready));
+  try {
+    const { port } = server.address() as { port: number };
+    const home = makeHome();
+    const configPath = join(home, '.openclaw', 'openclaw.json');
+    const config = JSON.parse(readFileSync(configPath, 'utf8'));
+    config.models.providers.deepseek.baseUrl = `http://127.0.0.1:${port}/v1`;
+    writeFileSync(configPath, JSON.stringify(config), 'utf8');
+    const error = await refusal(resolveSessionRoute({ harness: 'deepseek' }, {
+      homeDir: home, env: { PATH: '/usr/bin:/bin' }, scope: SCOPE, nowUtc: () => '2026-10-19T12:00:00.000Z',
+    }));
+    assert.equal(error.code, 'ROUTE_MODEL_LIST_UNAVAILABLE');
+    assert.deepEqual(seen, [{ url: '/v1/models', auth: 'Bearer fixture-key-not-real' }]);
+  } finally {
+    await new Promise<void>((done) => server.close(() => done()));
+  }
 });
 
 test('a newer Flash wins as soon as the provider lists it', async () => {

@@ -35,7 +35,6 @@ import hashlib
 import hmac
 import os
 import sys
-import urllib.request
 
 import pytest
 
@@ -207,7 +206,7 @@ class TestByteParityAuthOnTheDoneWireContract:
             captured["body"] = req.data
             return _Resp(b'{"error":"done is not a writable status"}', 200)
 
-        monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
+        monkeypatch.setattr(cc_board, "_open_keyed", _fake_urlopen)
 
         cfg = cc_board.board_config(ENV)
         assert cfg is not None, "ENV must resolve to a configured board for this probe"

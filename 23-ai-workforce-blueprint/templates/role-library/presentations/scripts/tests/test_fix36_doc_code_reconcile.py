@@ -156,7 +156,7 @@ class TestFolderCreateDisabled:
         def _boom(*a, **k):  # noqa: ANN002, ANN003
             raise AssertionError("folder-create POST must never be issued (SOP: endpoint 404s)")
 
-        monkeypatch.setattr("urllib.request.urlopen", _boom, raising=False)
+        monkeypatch.setattr(ghl_media._canon, "_open_keyed", _boom)
         res = ghl_media.create_media_folder("DECK demo", "loc-1", "pit-1")
         assert res.get("folderId") is None
         assert res.get("fallback") == "name-prefix"

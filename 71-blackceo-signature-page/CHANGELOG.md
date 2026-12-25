@@ -1,3 +1,8 @@
+## [1.3.54] - 2026-12-25 - run-event shipping never follows a redirect
+
+- `scripts/stage_gate.py`, `scripts/ship_run_events.py`: the optional run-event bearer POST uses shared-utils/safe_http.py `open_keyed` and does not send the event or token to a redirect target (the gate spools or warns as before).
+- `references/external-authorities.json`: the Skill 74 adapter pin follows the repaired `74-kie-live-adapter/scripts/kie_live_adapter.py` (blob f26c30a4, 2026-12-25).
+
 ## [1.3.51] - 2026-12-25 - a picture beside the words keeps its own shape, and a line under a button says what the visitor gets
 
 - `shared-utils/signature_launch/design/blocks/close/close.css`: the picture beside the founder's letter keeps its own shape. It stood in a frame of 3 to 4, so an owner's wide photo of an open notebook lost its left side. On a wide screen it stays beside the letter's headline and no longer follows the reader down, which left a hole above it.
