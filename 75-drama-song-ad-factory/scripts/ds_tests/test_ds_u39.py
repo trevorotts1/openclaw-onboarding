@@ -475,8 +475,7 @@ def test_the_client_is_told_that_there_is_no_copy_with_captions():
     for code, facts in (("delivery-no-captions", {}), ("change-new-picture", {"price": "$0.05"}),
                         ("change-new-picture-no-price", {})):
         line = deliver._line(code, {}, **facts)
-        assert "{" not in line and (line == deliver.SAYS[code].format(**facts)
-                                    or not factory.client_message(code)["used_safe_message"])
+        assert "{" not in line and line == factory.client_message(code, facts)["what_went_wrong"]
     whole = deliver._line("delivery-no-captions", {}) + " " + decisions.CARDS["delivery"]["ask"]
     assert len(whole.split()) <= 25                # what decisions.py takes
 

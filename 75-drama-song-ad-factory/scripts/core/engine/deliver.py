@@ -56,13 +56,6 @@ TRIES = 3                      # a place or a library in trouble this often does
 POST_CHARS = 600
 UPLOAD_S = 900
 
-#: The lines for the client. shortcut: references/client-messages.json has none of these codes yet;
-#: when it does, the first part of its message is used and these words go.
-SAYS = {"delivery-no-captions": "We could not time the words, so there is no copy with captions.",
-        "change-new-picture": "This change needs one picture of a new place. It costs about {price}.",
-        "change-new-picture-no-price": "This change needs one picture of a new place. We have no known "
-                                       "price for it."}
-
 POST_BRIEF = """Write the post that goes with this finished video on social media.
 What it is about: %s
 What people should do: %s
@@ -91,9 +84,7 @@ SPOKEN = (re.compile(r"\b(?:part|piece|section)\s+(?:number\s+)?(\w+)"),
 
 
 def _line(code, order, **facts):
-    from intake_preflight import factory
-    told = factory.client_message(code, facts, settings=order)
-    return SAYS[code].format(**facts) if told["used_safe_message"] else told["what_went_wrong"]
+    return decisions.client_line(code, **facts)
 
 
 # ── the chosen items (R-DEL-1) ──────────────────────────────────────────────

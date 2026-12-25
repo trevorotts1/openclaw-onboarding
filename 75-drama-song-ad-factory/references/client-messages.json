@@ -372,10 +372,25 @@
       "what_to_do": "Say yes, or tell us what to change.",
       "what_went_wrong": "Here are the voices and the music. Sound right?"
     },
+    "change-new-picture": {
+      "getting_back_on_track": "We make the new picture, then your change goes on.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "This change needs one picture of a new place. It costs about {price}."
+    },
+    "change-new-picture-no-price": {
+      "getting_back_on_track": "We make the new picture, then your change goes on.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "This change needs one picture of a new place. We have no known price for it."
+    },
     "continuation-waiting": {
       "getting_back_on_track": "We pick it up as soon as the step or your answer is here.",
       "what_to_do": "You do not need to do anything.",
       "what_went_wrong": "The run is waiting on a step or your answer."
+    },
+    "delivery-no-captions": {
+      "getting_back_on_track": "Your video is safe. It comes to you as it is.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "We could not time the words, so there is no copy with captions."
     },
     "engine-run-failed": {
       "getting_back_on_track": "We try that run again on the next turn. Your work is saved.",

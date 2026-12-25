@@ -131,12 +131,18 @@ LINES = {
     "polish-plain": ("The words on your video have a simple look this time.", {}),
     "polish-bare": ("Your video has no titles or captions. This computer could not draw them.", {}),
     "ultra-price": ("About $36.00 for the clips: two tries at every scene.", {"price": "$36.00"}),
+    "delivery-no-captions": ("We could not time the words, so there is no copy with captions.", {}),
+    "change-new-picture": ("This change needs one picture of a new place. It costs about $0.05.",
+                           {"price": "$0.05"}),
+    "change-new-picture-no-price": (
+        "This change needs one picture of a new place. We have no known price for it.", {}),
 }
 
 #: The places in the engine where a typed sentence may stay, and why. {why: {file: places}}
 LEFT_OUT = {
     "a writing, picture, song or video model reads it, or the model that looks at the pictures": {
-        "clips.py": "VOICE MUSIC _beat brief", "eyes.py": "SYSTEM LOOK_PROMPT MOUTH_PROMPT _see",
+        "clips.py": "VOICE MUSIC _beat brief", "deliver.py": "POST_BRIEF CHANGE_BRIEF _ask_writer",
+        "eyes.py": "SYSTEM LOOK_PROMPT MOUTH_PROMPT _see",
         "ladder.py": "_END_OF _END_OF_RE _cut_prompt _queue_rewrite", "lipsync.py": "SAYS",
         "pictures.py": "RULES SAME_PROMPT _facts brief",
         "reference_planner.py": "PLAN_BRIEF PICK_BRIEF extras legend",
@@ -428,7 +434,7 @@ def engine_codes(engine):
     for path in engine.glob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call) and getattr(node.func, "attr", getattr(
-                    node.func, "id", "")) in ("client_line", "client_message", "_parts", "_problem"):
+                    node.func, "id", "")) in ("client_line", "client_message", "_parts", "_problem", "_line"):
                 found |= {word for arg in node.args for word in _literal_strings(arg)
                           if re.fullmatch(r"[A-Z]+(_[A-Z]+)+|[a-z]+(-[a-z]+)+", word)}
     return found
