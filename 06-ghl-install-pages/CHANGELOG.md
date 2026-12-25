@@ -1,3 +1,7 @@
+## [v27.1.129] - 2026-12-25 - the template matcher knows the Ad to Text funnel type
+
+- `funnel-templates/lead/ad-to-text.json` adds the one short-form Ad to Text funnel type the spec calls for: a single mobile page, ten versioned `layoutVariants` (hero.ts design ids 1-10 + private custom), and `ghlBuild.workflowFamily: customer-replied-conversation-ai`. `funnel-templates/lead/_index.json` count 9->10, `tools/catalog-index.json` rebuilt 38->39, and the funnel-matcher selftests now cover the type (13->18 cases). Existing funnel types are unchanged.
+
 ## [v27.1.128] - 2026-12-25 - the dispatcher's own look at the account names its sender
 
 - `v2_dispatcher.py` reads back which sub-account its token belongs to under a name of our own. Python's own name is refused there with 403 (error 1010), so the read-back was always empty and every real build ended in "sub-account location gate: token read-back did not confirm the task location". The gate itself is unchanged.
