@@ -1,0 +1,94 @@
+{
+  "images": [
+    {
+      "id": "IMG-001",
+      "alt_text": "Our workbook, Own Your Week, beside a coffee",
+      "ghl_media_url": "https://storage.googleapis.com/msgsndr/location-a/media/img-001.jpg",
+      "sha256": "316d1680b5a7b6bbc3afaa16484575728e2f232222e7fbe32454c6c46b747443",
+      "width": 1400,
+      "height": 933
+    },
+    {
+      "id": "IMG-002",
+      "alt_text": "Ten notes from other people, all wanting something now",
+      "ghl_media_url": "https://storage.googleapis.com/msgsndr/location-a/media/img-002.jpg",
+      "sha256": "92cab17f502eb44e83668a1f0c6a19b474a26387bc32c4487dcd10701f1fcece",
+      "width": 1400,
+      "height": 933
+    },
+    {
+      "id": "IMG-003",
+      "alt_text": "A month where the one important block moves from week to week",
+      "ghl_media_url": "https://storage.googleapis.com/msgsndr/location-a/media/img-003.jpg",
+      "sha256": "8bc7e210acccc717b5fc801f3f37c1c46ec09f4a66d9b9b662cc5334d2a8b8a0",
+      "width": 1400,
+      "height": 933
+    },
+    {
+      "id": "IMG-004",
+      "alt_text": "The Monday page before the week begins",
+      "ghl_media_url": "https://storage.googleapis.com/msgsndr/location-a/media/img-004.jpg",
+      "sha256": "fd03088528e874d009a6fefa88f3b2dd6a06f7a6d07cf4fcd4a10d432d32a2d1",
+      "width": 1400,
+      "height": 933
+    },
+    {
+      "id": "IMG-005",
+      "alt_text": "The live class on a laptop: five days laid out in blocks",
+      "ghl_media_url": "https://storage.googleapis.com/msgsndr/location-a/media/img-005.jpg",
+      "sha256": "54498bd983d4387760a7af3f4712a69a9cfb18af8315467d8975bb689cfa3dea",
+      "width": 1400,
+      "height": 933
+    },
+    {
+      "id": "IMG-006",
+      "alt_text": "The open workbook with a steady week in colored blocks",
+      "ghl_media_url": "https://storage.googleapis.com/msgsndr/location-a/media/img-006.jpg",
+      "sha256": "378f41397e33cbd4a70893f843397efa826793f155b6048e03a373514be197df",
+      "width": 1400,
+      "height": 933
+    },
+    {
+      "id": "IMG-007",
+      "alt_text": "The one page weekly plan, with the main thing across the top",
+      "ghl_media_url": "https://storage.googleapis.com/msgsndr/location-a/media/img-007.jpg",
+      "sha256": "33395f22834e2343ca3996ca940effd2cd5759a08532ca90697346917053c848",
+      "width": 1400,
+      "height": 933
+    },
+    {
+      "id": "IMG-008",
+      "alt_text": "The cards with ready answers for requests that can wait",
+      "ghl_media_url": "https://storage.googleapis.com/msgsndr/location-a/media/img-008.jpg",
+      "sha256": "b0cce9b9049cf6e50ce65c5c37eb3f0c00502fff7786d291ce27eed86d5deb9e",
+      "width": 1400,
+      "height": 933
+    },
+    {
+      "id": "IMG-009",
+      "alt_text": "The class recording on a laptop",
+      "ghl_media_url": "https://storage.googleapis.com/msgsndr/location-a/media/img-009.jpg",
+      "sha256": "3044617774072c5ae5fdce9a10f2872861c90144e9809d753fb3dc6c794350df",
+      "width": 1400,
+      "height": 933
+    },
+    {
+      "id": "IMG-010",
+      "alt_text": "The Friday closing checklist with every box ticked",
+      "ghl_media_url": "https://storage.googleapis.com/msgsndr/location-a/media/img-010.jpg",
+      "sha256": "20a0de5c85f36f27de761d05dfdc02ec99d03553129b7c4a43ee3e47a4496582",
+      "width": 1400,
+      "height": 933
+    }
+  ],
+  "brand_assets": [
+    {
+      "id": "LOGO-1",
+      "alt_text": "Steady Week Studio logo",
+      "ghl_media_url": "https://storage.googleapis.com/msgsndr/location-a/media/logo-1.png",
+      "sha256": "76c6f3670c668931b65d3e4522296a0cedbb8d825c9e725ff4bbf2be0f6e5aeb",
+      "width": 875,
+      "height": 121
+    }
+  ]
+}
