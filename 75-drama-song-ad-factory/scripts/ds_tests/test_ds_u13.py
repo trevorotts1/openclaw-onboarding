@@ -58,6 +58,13 @@ OTHER = "minimax-h3/reference-to-video"
 PRIME = "happywan/video-prime"
 NANO = "nano-banana-3"
 GPT = "gpt-image-2-6/sunburst-text-to-image"
+
+
+def _step5_card_words():
+    """The step-5 card words from their place now: references/client-messages.json."""
+    doc = json.loads((SKILL / "references" / "client-messages.json").read_text(encoding="utf-8"))
+    entry = doc["messages"]["ladder-lower-cost"]
+    return [entry[part] for part in ("what_went_wrong", "what_to_do", "getting_back_on_track")]
 WRITER_ROAD = {"url": "http://127.0.0.1:9/v1", "model": "writer-a",
                "writer_models": ["writer-a", "writer-b"], "checker": "checker-x"}
 
@@ -388,7 +395,7 @@ def test_r_kie_6_a_clip_fails_steps_1_to_4_and_passes_at_step_5_after_a_yes(stud
     # the problem card in the three plain parts, answered Yes before the other maker was used
     rec = end.decisions["ladder5-clip-01"]
     assert rec["kind"] == "problem" and rec["status"] == "answered" and rec["answer"] == "Yes"
-    assert tuple(rec["parts"]) == ladder.STEP5_CARD
+    assert tuple(rec["parts"]) == tuple(_step5_card_words())
     assert [o["label"] for o in rec["options"]] == ["Yes", "No"] and rec["recommended"] == "Yes"
     card = decisions_of(end)["ladder5-clip-01"]
     assert card["status"] == "answered" and card["answer"] == "Yes"
@@ -742,7 +749,9 @@ def test_r_kie_6_step_5_follows_the_road_and_prime_is_used_only_when_priced(tmp_
     target = ladder.step5_target(best, {"request": {"model": BEST, "input": {}}}, cats)
     assert target == {"model": OTHER, "resolution": "768P", "max_s": 15, "card": "lower-cost"}
     assert ladder._pieces_for_length(45, target["max_s"]) == [15.0, 15.0, 15.0]
-    assert ladder._step5_card(target) == list(ladder.STEP5_CARD)
+    assert ladder._step5_card(target) == _step5_card_words()
+    assert ladder._step5_card({"card": "other"})[1] == (
+        "We need your OK to make that one part on another video maker.")
     card = {"options": [{"label": "Yes"}, {"label": "No"}], "recommended": "Yes"}
     assert ladder._yes_answer(dict(card, answer="Yes")) is True
     assert ladder._yes_answer(dict(card, answer="No")) is False
@@ -891,7 +900,8 @@ def _lines(names, form="Image%d = %s.", between=" "):
 
 
 @pytest.mark.parametrize("case", ["no names on the item", "only a wait list", "a line each",
-                                  "other words", "a line in front", "no full stops"])
+                                  "other words", "a line in front", "no full stops",
+                                  "colons", "st john last name"])
 def test_u32_a_cut_picture_list_keeps_the_names_of_the_prompt(studio, case):
     lab, names = studio(seconds=2.0), list(OWN)
     lab.kie.on("[clip-01]", fail=True, times=4)         # steps 1 and 2 fail, step 3 works
@@ -901,9 +911,17 @@ def test_u32_a_cut_picture_list_keeps_the_names_of_the_prompt(studio, case):
             picture_["label"] = name
         if case == "other words":
             names = ["the face of MAYA", "MAYA in a St. John coat", "a small KITCHEN", "the style"]
+        if case == "st john last name":
+            names = ["the face of MAYA", "a small KITCHEN", "the style picture",
+                     "MAYA in a St. John coat"]
         front = "One long take.\n" if case == "a line in front" else ""
-        written = front + (_lines(names, "Image %d = %s", "\n") if case == "no full stops" else _lines(
-            names, between="\n" if case == "a line each" else " ")) + BEATS
+        if case == "no full stops":
+            lines = _lines(names, "Image %d = %s", "\n")
+        elif case == "colons":
+            lines = _lines(names, "Image%d: %s.", " ")
+        else:
+            lines = _lines(names, between="\n" if case in ("a line each", "st john last name") else " ")
+        written = front + lines + BEATS
     piece = clip("clip-01", reference_pictures=pics)
     piece["request"]["input"]["prompt"] = prompt
     there = []
@@ -926,6 +944,8 @@ def test_u32_a_cut_picture_list_keeps_the_names_of_the_prompt(studio, case):
     assert words.startswith(front + _lines([names[0], names[2]]) + "\nAudio1 is the voice")
     assert "Image1 by Image2, not  or , sings \"Image4 is a song, Image 2\"." in words
     assert "Camera and look: warm light." in words and _outside_numbers(words) == [1, 2, 1, 2]
+    if case == "st john last name":
+        assert "St. John" not in words and "John coat" not in words
 
 
 @pytest.mark.parametrize("limit", [5, None])

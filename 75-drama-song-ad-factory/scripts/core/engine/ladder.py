@@ -92,10 +92,13 @@ GPT_MODELS = ("gpt-image-2-6/sunburst-image-to-image", "gpt-image-2-6/sunburst-t
               "gpt-image-2-6/flare-image-to-image", "gpt-image-2-6/flare-text-to-image",
               "gpt-image-2-6/economy-image-to-image", "gpt-image-2-6/economy-text-to-image")
 
-STEP5_CARD = (
-    "One part of your video will not come out on the best video maker.",
-    "We need your OK to make that one part on the lower-cost one.",
-    "On Yes we carry on right away. On No we keep trying the best one.")
+def _parts(code, **facts):
+    """The three plain parts for `code` in references/client-messages.json. factory.py is
+    imported here, inside the function, so loading this file never pulls it in; a message
+    that is missing there reads as the safe words and stops nothing."""
+    from intake_preflight import factory
+    told = factory.client_message(code, facts)
+    return [told[part] for part in factory.CLIENT_MESSAGE_PARTS]
 
 
 def _found(folder):
@@ -288,21 +291,50 @@ _END_OF = "\nImage%d is the last moment of the part before this one. Go on from 
 _END_OF_RE = re.compile(r"\nImage(\d+) is the last moment of the part before this one\. Go on from there\.\s*$")
 
 
-def _own_legend(text):
+_ABBR = {"st", "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "vs", "etc", "approx", "dept",
+         "fig", "no", "capt", "lt", "gen", "sgt", "rev", "hon"}
+
+
+def _own_legend(text, labels=()):
     """(the names in the prompt's own picture lines, where these begin, where they end). A writer
-    may have put them in other words, or each on a line of its own."""
-    first = re.search(r"(?i)\bimage\s*1\s*=", text)
+    may have put them in other words, or each on a line of its own. `labels` are the old list's
+    names, used only to tell a '. ' inside the last name from the end of the legend."""
+    first = re.search(r"(?i)\bimage\s*1\s*[=:]", text)
     names, start = [], first.start() if first else 0
     end = start
     while first:
         n = len(names) + 1
-        found = next(filter(None, (re.compile(r"(?i)\s*image\s*%d\s*=\s*%s" % (n, name)).match(
-            text, end) for name in (r"((?s:.+?))[\s.;,]*(?=\bimage\s*%d\s*=)" % (n + 1),
-                                    r"(.+?)(?:\.(?=\s|$)|(?=\n|$))"))), None)      # the last one
-        if found is None:
+        head = re.compile(r"(?i)\s*image\s*%d\s*[=:]\s*" % n).match(text, end)
+        if not head:
             break
-        names.append(found[1])
-        end = found.end()
+        following = re.compile(r"(?i)\bimage\s*%d\s*[=:]" % (n + 1)).search(text, head.end())
+        if following:
+            names.append(text[head.end():following.start()].strip().rstrip(".;,").strip())
+            end = following.start()
+            continue
+        # the last name: to its line end, to the end of the legend at a '. ' that is not inside
+        # the name (an abbreviation, or one the old list's name shows is inside), or to the end.
+        # shortcut: a '. ' inside a reworded last name that is neither is taken as the end of the
+        # legend; text alone cannot tell that from the prompt following a one-line legend.
+        hint = labels[n - 1] if labels and n <= len(labels) else ""
+        stop, i = len(text), head.end()
+        while i < len(text):
+            if text[i] == "\n":
+                stop = i
+                break
+            if text[i] == "." and (i + 1 == len(text) or text[i + 1] in " \t\r\n"):
+                token = (re.search(r"([A-Za-z]+)$", text[head.end():i]) or [None, ""])[1]
+                candidate = text[head.end():i].strip()
+                if token.lower() in _ABBR or len(token) == 1 or (
+                        hint and ". " in hint and candidate != hint
+                        and hint.startswith(candidate)):
+                    i += 1
+                    continue
+                stop = i + 1
+                break
+            i += 1
+        names.append(text[head.end():stop].strip().rstrip(".;,").strip())
+        end = stop
     return names, start, end
 
 
@@ -318,7 +350,7 @@ def _cut_prompt(prompt, labels, mapping, keep_end):
     body = prompt[:at.start()] if at else prompt
     legend = " ".join("Image%d = %s." % (n, label) for n, label in enumerate(labels, 1))
     names, start, end = ((labels, 0, len(legend)) if labels and body.startswith(legend)
-                         else _own_legend(body))
+                         else _own_legend(body, labels))
     head = " ".join("Image%d = %s." % (new, names[old - 1]) for old, new in sorted(
         mapping.items(), key=lambda pair: pair[1]) if old <= len(names))
 
@@ -777,12 +809,11 @@ def _split_clip(run, item, name, state, request, total, step, error):
 
 
 def _step5_card(target):
-    what, todo, back = STEP5_CARD
     if target.get("card") == "standard":
-        todo = "We need your OK to make that one part on the standard video maker."
-    elif target.get("card") == "other":
-        todo = "We need your OK to make that one part on another video maker."
-    return [what, todo, back]
+        return _parts("ladder-standard")
+    if target.get("card") == "other":
+        return _parts("ladder-other-maker")
+    return _parts("ladder-lower-cost")
 
 
 def _decision_id(item, name):
@@ -1097,10 +1128,9 @@ def _money_verdict(run, item, name):
     if spent is not None and price is not None and spent + price <= limit + 1e-9:
         return "ok", None
     if spent is not None and price is not None:
-        ask = ("One part is taking too long. We need your OK to spend about $%.2f to make a "
-               "second copy." % price)
+        ask = _parts("ladder-twin-money", price="$%.2f" % price)[0]
     else:
-        ask = "One part is taking too long. We need your OK to make a second copy, which may cost extra."
+        ask = _parts("ladder-twin-money-no-price")[0]
     made = _ask_money(run, did, ask)
     return ("wait", made) if made else ("wait", None)
 

@@ -402,6 +402,31 @@
       "what_to_do": "Check your answers and try again.",
       "what_went_wrong": "The notes for your order did not fit."
     },
+    "ladder-lower-cost": {
+      "getting_back_on_track": "On Yes we carry on right away. On No we keep trying the best one.",
+      "what_to_do": "We need your OK to make that one part on the lower-cost one.",
+      "what_went_wrong": "One part of your video will not come out on the best video maker."
+    },
+    "ladder-other-maker": {
+      "getting_back_on_track": "On Yes we carry on right away. On No we keep trying the best one.",
+      "what_to_do": "We need your OK to make that one part on another video maker.",
+      "what_went_wrong": "One part of your video will not come out on the best video maker."
+    },
+    "ladder-standard": {
+      "getting_back_on_track": "On Yes we carry on right away. On No we keep trying the best one.",
+      "what_to_do": "We need your OK to make that one part on the standard video maker.",
+      "what_went_wrong": "One part of your video will not come out on the best video maker."
+    },
+    "ladder-twin-money": {
+      "getting_back_on_track": "On yes we make a second copy right away. On no we keep trying the first one.",
+      "what_to_do": "Say yes or no.",
+      "what_went_wrong": "One part is taking too long. We need your OK to spend about {price} to make a second copy."
+    },
+    "ladder-twin-money-no-price": {
+      "getting_back_on_track": "On yes we make a second copy right away. On no we keep trying the first one.",
+      "what_to_do": "Say yes or no.",
+      "what_went_wrong": "One part is taking too long. We need your OK to make a second copy, which may cost extra."
+    },
     "meter-busy": {
       "getting_back_on_track": "We keep checking, and your video carries on by itself.",
       "what_to_do": "You do not need to do anything.",

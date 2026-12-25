@@ -167,6 +167,13 @@ LINES = {
     "timings-money": ("Your song is 65 seconds long, so the video would cost about $36.00. "
                       "Your limit is $20.00. Is that OK?",
                       {"seconds": 65, "cost": "$36.00", "limit": "$20.00"}),
+    "ladder-lower-cost": ("One part of your video will not come out on the best video maker.", {}),
+    "ladder-standard": ("One part of your video will not come out on the best video maker.", {}),
+    "ladder-other-maker": ("One part of your video will not come out on the best video maker.", {}),
+    "ladder-twin-money": ("One part is taking too long. We need your OK to spend about $0.75 "
+                          "to make a second copy.", {"price": "$0.75"}),
+    "ladder-twin-money-no-price": ("One part is taking too long. We need your OK to make a "
+                                   "second copy, which may cost extra.", {}),
 }
 
 #: The places in the engine where a typed sentence may stay, and why. {why: {file: places}}
@@ -176,6 +183,7 @@ LEFT_OUT = {
         "eyes.py": "SYSTEM LOOK_PROMPT MOUTH_PROMPT _see",
         "ladder.py": "_END_OF _END_OF_RE _cut_prompt _queue_rewrite", "lipsync.py": "SAYS",
         "pictures.py": "RULES SAME_PROMPT _facts brief",
+        "planner.py": "EPISODE_BRIEF",
         "reference_planner.py": "PLAN_BRIEF PICK_BRIEF extras legend",
         "roads.py": "TINY_WRITER_PROMPT TINY_CHECKER_PROMPT", "song.py": "lyrics_brief",
         "story.py": "_story_brief", "tv_drama.py": "script_brief trim_brief",
@@ -184,9 +192,6 @@ LEFT_OUT = {
         "decisions.py": "main", "ladder.py": "_do_last", "progress.py": "main",
         "reference_planner.py": "left_out", "sender.py": "_skill_74"},
     "it is a program, with a question mark in it": {"polish.py": "MAC REMOTION_PAGE"},
-    # shortcut: these are not in the file yet. Take a place off when its owner moves the words.
-    "a client does read it, and the file belongs to another unit": {
-        "ladder.py": "STEP5_CARD _step5_card _money_verdict"},
 }
 
 #: U18's worked interview walk: the answers the scripted fake client gives.
@@ -579,9 +584,19 @@ def test_u24a_a1_r_err_1_every_reachable_code_has_three_plain_parts(install):
 
 
 def test_u24a_a1_r_err_1_the_engine_reads_its_client_lines_word_for_word_from_the_file(install):
-    from engine import decisions
+    from engine import decisions, ladder
     for code, (words, facts) in LINES.items():
         assert decisions.client_line(code, **facts) == words, code
+    # the ladder's step-5 card, all three parts word for word, for each road it names
+    what = LINES["ladder-lower-cost"][0]
+    back = "On Yes we carry on right away. On No we keep trying the best one."
+    assert ladder._step5_card({"card": "lower-cost"}) == [
+        what, "We need your OK to make that one part on the lower-cost one.", back]
+    assert ladder._step5_card({"card": "standard"}) == [
+        what, "We need your OK to make that one part on the standard video maker.", back]
+    assert ladder._step5_card({"card": "other"}) == [
+        what, "We need your OK to make that one part on another video maker.", back]
+    assert not hasattr(ladder, "STEP5_CARD")
     asked = engine_codes(install["skill"] / ENGINE) | {
         decisions.HELP, decisions.HELP_YES_NO, decisions.MONEY, decisions.WHAT}
     assert set(LINES) <= asked, set(LINES) - asked             # and none is there for nothing
