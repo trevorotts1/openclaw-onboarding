@@ -1,0 +1,37 @@
+{
+ "name": "s75-old-box-gets-release",
+ "was": "new (2026-12-25)",
+ "script": "scripts/ci/fast-guards.d/s75-old-box-gets-release.sh",
+ "python311": true,
+ "suite": "updater",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "update-skills.sh",
+    "install.sh",
+    "scripts/s75-shipped-files.py",
+    "scripts/s75-shipped-files.txt",
+    "scripts/skill-content-hash.sh",
+    "75-drama-song-ad-factory/scripts/core/x11_install_gate.sh",
+    "75-drama-song-ad-factory/tests/test_x11_*.py",
+    "tests/unit/s75-old-box-gets-release.test.py",
+    "tests/unit/updater-preserves-skill75-interrupt-state.test.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "update-skills.sh",
+    "install.sh",
+    "scripts/s75-shipped-files.py",
+    "scripts/s75-shipped-files.txt",
+    "scripts/skill-content-hash.sh",
+    "75-drama-song-ad-factory/scripts/core/x11_install_gate.sh",
+    "75-drama-song-ad-factory/tests/test_x11_*.py",
+    "tests/unit/s75-old-box-gets-release.test.py",
+    "tests/unit/updater-preserves-skill75-interrupt-state.test.sh"
+   ]
+  }
+ }
+}
