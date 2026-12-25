@@ -11,9 +11,9 @@ import re
 from urllib.parse import urlsplit
 
 if __package__:
-    from .skill6_playwright import Stop, assert_tenant, click, settle, visible, wait_until
+    from .skill6_playwright import Stop, assert_tenant, click, page_builder_ready, settle, visible, wait_until
 else:
-    from skill6_playwright import Stop, assert_tenant, click, settle, visible, wait_until
+    from skill6_playwright import Stop, assert_tenant, click, page_builder_ready, settle, visible, wait_until
 
 
 def capability_state(capture=None, *, capture_path='', reviewed=False):
@@ -32,6 +32,11 @@ PLAN = {'funnel_id', 'step_id', 'funnel_name', 'page_name', 'step_url',
         'expected_control_traffic', 'control_traffic', 'expected_active', 'active',
         'traffic_change_authorized'}
 ID = re.compile(r'[A-Za-z0-9_-]{1,256}')
+LIVE = re.compile(r'^\s*•?\s*Live\s*$', re.M)  # the mark beside the page's address in the editor
+A_NOT_PUBLIC = ('Version A is not published as it is saved, and Convert & Flow copies only a published page. '
+                'Press Edit on the CONTROL card, press the blue Publish button, then ask for the split again')
+B_NOT_PUBLIC = ('Version B is not published yet: its address still shows the copy of version A, so visitors would see A twice. '
+                'Press Edit on the VARIATION card, press the blue Publish button, then ask for the split again')
 MISSING_DOMAIN = 'Please add a domain in the settings to see your Funnel live!'
 
 
@@ -146,8 +151,12 @@ def _address(page):
     return page.url
 
 
-def _page_id(page, data, card):
-    """Read the platform page ID through the captured same-tab Edit route."""
+def _page_id(page, data, card, unpublished=''):
+    """Read the platform page ID through the captured same-tab Edit route.
+
+    With `unpublished` words it stops with them unless the editor marks the page "Live": a saved page that
+    was not published since keeps showing visitors what was published before (seen December 24, 2026).
+    """
     origin = urlsplit(data['start_url'])
     click(_one(card.get_by_role('button', name='Edit', exact=True), 'Native split Edit is ambiguous'))
     route = re.compile(r'/(?:v2/)?location/' + re.escape(data['location_id'])
@@ -158,6 +167,12 @@ def _page_id(page, data, card):
                 and not current.query and not current.fragment and route.fullmatch(current.path))
     wait_until(reached, 'Native split Edit did not expose a same-origin same-location page ID')
     identity = route.fullmatch(urlsplit(page.url).path).group(1)
+    if unpublished:
+        body = page_builder_ready(page).locator('body')
+        live = lambda: LIVE.search(body.inner_text())
+        settle(live)
+        if not live():
+            raise Stop(unpublished)
     page.go_back(wait_until='domcontentloaded', timeout=45000)
     wait_until(lambda: _address(page) == data['start_url'], 'Native split Edit did not return to its exact overview')
     _overview(page, data)
@@ -246,8 +261,11 @@ def _create(page, data):
         if not choice.is_enabled():
             raise Stop('Native split creation choice is unavailable')
     click(variant.get_by_role('button', name='Duplicate Control Page', exact=True))
-    wait_until(lambda: _overview(page, data)[2].get_by_role('button', name='Edit', exact=True).count() == 1,
-               'Native variant duplication did not finish; do not repeat Create')
+    copied = lambda: _overview(page, data)[2].get_by_role('button', name='Edit', exact=True).count() == 1
+    settle(copied)
+    if not copied():  # the finished copy can stay unseen until the screen is loaded again; Create is not pressed again
+        page.reload(wait_until='domcontentloaded', timeout=45000)
+        wait_until(copied, 'Native variant duplication did not finish; do not repeat Create')
 
 
 _START_CONFIRM = 'Please confirm that you would like to apply these changes and start the split test.'
@@ -387,6 +405,7 @@ def configure(page, step):
         raise Stop('Native split baseline differs from complete expected inventory; no creation attempted')
     created = data['expected_variant_id'] is None
     if created:
+        _page_id(page, data, _overview(page, data)[1], A_NOT_PUBLIC)
         _create(page, data)
     after = read_inventory(page, step)
     if (after['control_page_id'] != before['control_page_id'] or after['variant_page_id'] is None
@@ -395,6 +414,8 @@ def configure(page, step):
         raise Stop('Native variant creation or identity reading changed the original allocation')
     if after['active'] != data['active'] or after['control_traffic'] != data['control_traffic']:
         allocated_variant = after['variant_page_id']
+        if not after['active']:
+            _page_id(page, data, _overview(page, data)[2], B_NOT_PUBLIC)
         _allocate(page, data, after)
         after = read_inventory(page, step)
         if (after['control_page_id'] != before['control_page_id']

@@ -174,6 +174,18 @@ class StatsTests(unittest.TestCase):
                               {'version': 'B', 'visits': None, 'sign_ups': None}], result['numbers'])
             self.assertTrue(all(row[k] is None for row in result['numbers'] for k in ('visits', 'sign_ups')))
 
+    def test_convert_and_flows_own_table_with_the_versions_over_the_columns_is_read(self):
+        # Convert & Flow's table as read on December 24, 2026; it shows '-' until it has counted anything.
+        capture = selectors(stats_rows={'A': 'CONTROL', 'B': 'VARIATION'},
+                            stats_columns={'version': 'none', 'visits': 'PAGE VIEWS', 'sign_ups': 'OPT-INS'})
+        def shown(*views):
+            return [['CONTROL', '', 'VARIATION'], *views, [''], ['3', 'OPT-INS', '-'], [''], ['1%', 'OPT-IN RATE', '-']]
+        numbers = native.read_table(Page(Table([], shown(['1,234', 'PAGE VIEWS', '700']))), capture)
+        self.assertEqual([('A', 1234, 3), ('B', 700, None)], [(n['version'], n['visits'], n['sign_ups']) for n in numbers])
+        for views in ((), (['1', 'PAGE VIEWS', '2'], ['1', 'PAGE VIEWS', '2']), (['PAGE VIEWS', '2'],)):
+            with self.subTest(views=views), self.assertRaises(runner.Stop):
+                native.read_table(Page(Table([], shown(*views))), capture)
+
     def test_a_numbers_table_drawn_late_is_waited_for(self):
         clock, late = Clock(), table()
         late.is_visible = lambda: clock.t >= 1
