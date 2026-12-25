@@ -121,6 +121,8 @@ def timer_may_answer(decision: Mapping[str, Any]) -> bool:
     """May the 15 minute timer record the recommended answer for this decision?"""
     if decision.get("id") in PERSON_ONLY or decision.get("person_only"):
         return False
+    if decision.get("id") == "crash_loop" and decision.get("unit") in (None, "run"):
+        return False  # the watchdog's progress close owns this one; the timer must leave it alone
     if decision.get("auto_pick_after_seconds") is None:
         return False
     chosen = _by_key(decision.get("choices") or (), decision.get("recommended"))

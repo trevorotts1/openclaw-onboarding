@@ -17,6 +17,7 @@ SCRIPTS = HERE.parents[2]
 sys.path[:0] = [str(SCRIPTS), str(HERE), str(HERE.parent / "U7")]
 
 from helpers import FakeClock, FakeRoom, answer, events, lane, open_questions, start, wait_for  # noqa: E402
+from runner.decisions import Decisions, timer_may_answer  # noqa: E402
 from runner.ledger import read_lines  # noqa: E402
 from runner.money import MoneyGuard  # noqa: E402
 from runner.run_folder import RunFolder  # noqa: E402
@@ -89,6 +90,26 @@ def test_gap1_timer_picks_try_again_until_the_ladder_says_stop(tmp_path):
         runner.stop()
         thread.join(timeout=5)
     assert not thread.is_alive()
+
+
+def test_gap1_timer_never_picks_crash_loop_but_still_picks_other_questions(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    base = datetime(2026, 12, 22, 21, 0, tzinfo=timezone(timedelta(hours=-5)))
+    moment = [base]
+    run_dir = tmp_path / "run"
+    RunFolder.create(run_dir, run="run-1", title="Test run", asked=["deck"])
+    with RunFolder(run_dir) as folder:
+        book = Decisions(folder.path, folder.ledger, clock=lambda: moment[0])
+        crash = book.open("crash_loop", "run", "Keep trying?",
+                          [{"key": "A", "label": "Keep trying"}], "A")
+        other = book.open("unit_fix", "copy/slide-001", "Try again?",
+                          [{"key": "A", "label": "Try again"}], "A", blocks=["copy/slide-001"])
+        assert timer_may_answer(crash.decision) is False
+        assert timer_may_answer(other.decision) is True
+        moment[0] = base + timedelta(minutes=16)
+        book.tick()
+        assert book.get("crash_loop", "run")["state"] == "open"
+        assert book.get("unit_fix", "copy/slide-001")["state"] == "picked_for_you"
 
 
 def test_gap1_pick_for_me_off_never_picks(tmp_path):

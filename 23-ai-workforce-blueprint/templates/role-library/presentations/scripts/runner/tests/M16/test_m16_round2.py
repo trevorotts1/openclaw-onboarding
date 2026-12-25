@@ -374,3 +374,152 @@ def test_r2_a_late_answer_line_does_not_rewind_a_started_or_done_piece(tmp_path)
         assert book.is_done("page/sales")
     finally:
         book.close()
+
+
+# ---- point 6 (M19 repair): a question about a done picture must not move it -----
+# The check waits inside its own work for the picture_fix answer (unit = the picture,
+# already done). The runner's tick writing decision_opened/answered for that unit must
+# not put the picture back in line: only the check's own sent-back line may do that.
+
+
+def test_r2_opened_and_answer_lines_do_not_move_a_done_or_started_piece(tmp_path):
+    run_dir = _folder(tmp_path, "qdone")
+    out = run_dir / "pages" / "sales.html"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("<html><body>done page</body></html>\n", encoding="utf-8")
+    (run_dir / "ledger.jsonl").write_text("".join(json.dumps(line) + "\n" for line in [
+        {"event": "ready", "lane": "sales_page", "unit": "page/sales"},
+        {"event": "done", "lane": "sales_page", "unit": "page/sales", "file": "pages/sales.html"},
+        {"event": "decision_opened", "lane": "sales_page", "unit": "page/sales", "id": "picture_fix"},
+        {"event": "decision_answered", "lane": "sales_page", "unit": "page/sales",
+         "id": "picture_fix", "answer": "A"},
+    ]), encoding="utf-8")
+    book = Ledger(run_dir)
+    try:
+        assert book.units["page/sales"]["state"] == "done"
+        assert book.is_done("page/sales")
+    finally:
+        book.close()
+
+
+def _u15harness():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("u15_harness_m16", HERE.parent / "U15" / "harness.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _pic_setup(tmp_path, monkeypatch):
+    h15 = _u15harness()
+    fakes = h15.F
+    from runner.lanes import picture_check, pictures  # noqa: E402
+    run = tmp_path / "run"
+    fakes.make_deck(run, 1, copies=h15.copies_for(1))
+    fakes.isolate(monkeypatch, tmp_path)
+    h15.patch_pictures(monkeypatch)
+    fakes.fast_clock(monkeypatch, 50)
+    kie = fakes.plug_in(monkeypatch, fakes.FakeKie())
+    writers = h15.FakeWriters(failing=[1], problems=["The headline spells Blueprint wrong as Bluprint."])
+    # shortcut: hold the check asleep between looks (50x fast clock: 200s -> 4s real) so the
+    # runner's tick is certain to run before the check can read any answer. Upgrade: a gate
+    # in picture_check._wait_for_decision the test can release.
+    monkeypatch.setattr(picture_check, "POLL_SECONDS", 200)
+    runner = h15.runner_for(run, [fakes.feeder(), pictures, picture_check], writers)
+    return h15, fakes, run, kie, runner
+
+
+def _pic_rows(run):
+    path = Path(run) / "decisions.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip() and json.loads(line).get("id") == "picture_fix"
+            and json.loads(line).get("unit") == "picture/slide-001"]
+
+
+def _pic_wait_question(fakes, run, kie, at_least):
+    fakes.wait_for(lambda: len(_pic_rows(run)) >= at_least and _pic_rows(run)[-1].get("state") == "open"
+                   and len(kie.starts(1)) >= 4, limit=90)
+    return _pic_rows(run)[-1]
+
+
+def _pic_models(kie):
+    return [job.model for job in kie.starts(1)]
+
+
+def _pic_start(runner):
+    thread = threading.Thread(target=runner.run, daemon=True)
+    thread.start()
+    return thread
+
+
+def _pic_stop(runner, thread):
+    runner.stop()
+    thread.join(timeout=20)
+    assert not thread.is_alive()
+
+
+def test_r2_try_again_on_done_picture_gives_first_first_other(tmp_path, monkeypatch):
+    h15, fakes, run, kie, runner = _pic_setup(tmp_path, monkeypatch)
+    thread = _pic_start(runner)
+    try:
+        q1 = _pic_wait_question(fakes, run, kie, 1)
+        h15.answer_decision(run, q1, "Try again")
+        _pic_wait_question(fakes, run, kie, 3)
+        assert _pic_models(kie) == [fakes.SUNBURST[0]] * 3 + [fakes.FLARE[0]] \
+            + [fakes.SUNBURST[0], fakes.SUNBURST[0], fakes.FLARE[0]]
+    finally:
+        _pic_stop(runner, thread)
+
+
+def test_r2_use_this_one_by_person_starts_no_new_paid_picture(tmp_path, monkeypatch):
+    h15, fakes, run, kie, runner = _pic_setup(tmp_path, monkeypatch)
+    thread = _pic_start(runner)
+    try:
+        q1 = _pic_wait_question(fakes, run, kie, 1)
+        h15.answer_decision(run, q1, "A")
+        fakes.wait_for(lambda: h15.units_json(run).get("picture_check/slide-001", {}).get("state") == "done",
+                       limit=90)
+        assert len(kie.starts(1)) == 4
+        assert h15.units_json(run)["picture/slide-001"]["state"] == "done"
+    finally:
+        _pic_stop(runner, thread)
+
+
+def test_r2_use_this_one_by_timer_starts_no_new_paid_picture(tmp_path, monkeypatch):
+    h15, fakes, run, kie, runner = _pic_setup(tmp_path, monkeypatch)
+    thread = _pic_start(runner)
+    try:
+        _pic_wait_question(fakes, run, kie, 1)
+        path = Path(run) / "decisions.jsonl"
+        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        when = (datetime.now().astimezone() - timedelta(minutes=16)).isoformat(timespec="seconds")
+        for row in rows:
+            if row.get("id") == "picture_fix" and row.get("state") == "open":
+                row["opened_at"] = when
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        fakes.wait_for(lambda: h15.units_json(run).get("picture_check/slide-001", {}).get("state") == "done",
+                       limit=90)
+        assert len(kie.starts(1)) == 4
+        assert h15.units_json(run)["picture/slide-001"]["state"] == "done"
+    finally:
+        _pic_stop(runner, thread)
+
+
+def test_r2_try_again_still_first_first_other_after_runner_restart_with_question_open(tmp_path, monkeypatch):
+    h15, fakes, run, kie, runner = _pic_setup(tmp_path, monkeypatch)
+    thread = _pic_start(runner)
+    q1 = _pic_wait_question(fakes, run, kie, 1)
+    _pic_stop(runner, thread)
+    from runner.lanes import picture_check, pictures  # noqa: E402
+    runner2 = h15.runner_for(run, [fakes.feeder(), pictures, picture_check],
+                             h15.FakeWriters(failing=[1], problems=["The headline spells Blueprint wrong as Bluprint."]))
+    thread2 = _pic_start(runner2)
+    try:
+        h15.answer_decision(run, q1, "Try again")
+        _pic_wait_question(fakes, run, kie, 3)
+        assert _pic_models(kie) == [fakes.SUNBURST[0]] * 3 + [fakes.FLARE[0]] \
+            + [fakes.SUNBURST[0], fakes.SUNBURST[0], fakes.FLARE[0]]
+    finally:
+        _pic_stop(runner2, thread2)
