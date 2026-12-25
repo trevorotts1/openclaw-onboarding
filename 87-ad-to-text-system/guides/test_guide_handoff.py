@@ -6,7 +6,7 @@ import unittest
 
 from guide_ghl_release import neon_owner, central_root
 from render_review import media_root
-from guide_pipeline import EXPECTED, bind_staged_review, file_digest, write_json
+from guide_pipeline import EXPECTED, REVIEW_CHECKS, bind_staged_review, file_digest, write_json
 
 
 class Handoff(unittest.TestCase):
@@ -54,6 +54,16 @@ class Handoff(unittest.TestCase):
         staged = {"schema": "ad-to-text.guide-pre-release.v1", "scriptRevision": "r2", "language": "en",
                   "version": "synthetic", "providerModel": "happywan/video", "protectedGhlReceiptSha256": "d"*64,
                   "clips": {}}
+        # stage_pre_release.py writes the untouched pending baseline to
+        # pre-release/review.json (state pending, no authorization, all checks
+        # unset). The reviewer's approved export is a separate record and must
+        # never rewrite that baseline in place.
+        def pending_baseline():
+            return {"language": "en", "version": "synthetic", "presenterRevision": "fixture",
+                    "state": "pending", "authorizationRef": "",
+                    "clips": {ident: {"state": "pending", "taskId": ident, "durationMs": 15000,
+                        "scriptSha256": "a"*64, "mediaSha256": {"mp4": "b"*64, "jpg": "c"*64},
+                        "checks": dict.fromkeys(REVIEW_CHECKS, False)} for ident in EXPECTED}}
         review = {"language": "en", "version": "synthetic", "presenterRevision": "fixture",
                   "state": "approved", "reviewerRef": "test-reviewer", "clips": {}}
         for ident in EXPECTED:
@@ -63,7 +73,7 @@ class Handoff(unittest.TestCase):
                 "decidedAt": "2026-01-01T00:00:00Z", "mediaSha256": {"mp4": "b"*64, "jpg": "c"*64}}
         original = self.base / "pre-release.json"
         write_json(original, staged)
-        write_json(self.base / "review.json", review)
+        write_json(self.base / "review.json", pending_baseline())
         review["preReleaseSha256"] = file_digest(original)
         manifest = {}
         bind_staged_review(self.base, review, manifest)
@@ -75,6 +85,24 @@ class Handoff(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bind_staged_review(self.base, review, {})
             target[key] = prior
+        # Approval supplied in the staged baseline (the stale fixture error)
+        # or a mutated pending baseline must be refused by the baseline guard.
+        approved_baseline = pending_baseline()
+        approved_baseline["state"] = "approved"
+        write_json(self.base / "review.json", approved_baseline)
+        with self.assertRaisesRegex(ValueError, "The staged pending review baseline is not intact"):
+            bind_staged_review(self.base, review, {})
+        authorized_baseline = pending_baseline()
+        authorized_baseline["authorizationRef"] = "owner-approved"
+        write_json(self.base / "review.json", authorized_baseline)
+        with self.assertRaisesRegex(ValueError, "The staged pending review baseline is not intact"):
+            bind_staged_review(self.base, review, {})
+        mutated_baseline = pending_baseline()
+        mutated_baseline["clips"]["offer"]["checks"]["identity"] = True
+        write_json(self.base / "review.json", mutated_baseline)
+        with self.assertRaisesRegex(ValueError, "The staged pending review baseline is not intact"):
+            bind_staged_review(self.base, review, {})
+        write_json(self.base / "review.json", pending_baseline())
         staged["protectedGhlReceiptSha256"] = "e"*64
         write_json(original, staged)
         with self.assertRaises(ValueError):

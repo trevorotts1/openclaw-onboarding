@@ -1,8 +1,10 @@
 {
   "name": "ad-to-text-owner",
-  "private": true,
   "version": "1.2.0",
+  "private": true,
   "type": "module",
+  "description": "Private owner command plugin for Skill 87 Ad to Text",
+  "main": "./index.js",
   "openclaw": {
     "extensions": [
       "./index.js"

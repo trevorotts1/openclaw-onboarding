@@ -61,7 +61,8 @@ def main():
     actions = parser.add_subparsers(dest="action", required=True)
     sign = actions.add_parser("sign")
     register = actions.add_parser("register")
-    for action in (sign, register):
+    verify = actions.add_parser("verify")
+    for action in (sign, register, verify):
         action.add_argument("library", type=Path)
         action.add_argument("signing_receipt", type=Path)
     sign.add_argument("signing_key", type=Path)
@@ -71,6 +72,8 @@ def main():
     register.add_argument("--direct-host")
     register.add_argument("--database")
     register.add_argument("--pins-file", type=Path, help="Write only the four verified pins after registration")
+    verify.add_argument("ghl_receipt", type=Path)
+    verify.add_argument("media_key", type=Path)
     args = parser.parse_args()
     root = Path(os.environ["ROOT"]).resolve(strict=True)
     private = root / "private"
@@ -92,6 +95,20 @@ def main():
     if args.action == "sign":
         owner_file(args.signing_key, 16384)
         command += ["sign", str(args.library.resolve()), str(args.signing_key.resolve()), str(args.signing_receipt.resolve())]
+    elif args.action == "verify":
+        # Non-mutating registration preflight. It verifies the signed index and
+        # the existing protected uploads, then exits without opening a database.
+        location = os.environ.get("ATS_GHL_MEDIA_LOCATION_ID")
+        require(location, "Supply the verified Convert and Flow Go High Level media owner location.")
+        receipt = file_in(args.ghl_receipt.parent, args.ghl_receipt.name, 256 * 1024)
+        expected = read_json(manifest).get("protectedGhlReceiptSha256")
+        require(expected == file_digest(receipt), "Use the exact protected inventory bound to the review.")
+        key = owner_file(args.media_key, 65)
+        require(re.fullmatch(r"[a-f0-9]{64}", key), "The protected media key file has the wrong format.")
+        signed = json.loads(owner_file(args.signing_receipt, 4096))
+        pins.update(ATS_MEDIA_INDEX_SHA256=signed["ATS_MEDIA_INDEX_SHA256"], ATS_MEDIA_SIGNATURE=signed["ATS_MEDIA_SIGNATURE"])
+        env.update(pins, ATS_MEDIA_BACKEND="ghl", ATS_GHL_MEDIA_KEY=key, ATS_GHL_MEDIA_LOCATION_ID=location)
+        command += ["verify", str(args.library.resolve()), str(args.signing_receipt.resolve()), str(receipt.resolve())]
     else:
         location = os.environ.get("ATS_GHL_MEDIA_LOCATION_ID")
         require(location, "Supply the verified Convert and Flow Go High Level media owner location.")

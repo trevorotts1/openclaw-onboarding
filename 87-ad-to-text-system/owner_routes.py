@@ -9,6 +9,9 @@ from isolation import ACTIONS, LANES, private
 from owner_binding import require, unique
 
 
+SERVICE_LANES = tuple(LANES) + ("portal",)
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -71,17 +74,117 @@ def service_destinations(host, lane):
     return [host + "/api/ad-to-text/" + action for action in ACTIONS[role]]
 
 
-def check_service_apps(apps, host, records):
+def service_destinations_map(host):
+    """The exact seven-service / twenty-one-destination plan for one host.
+
+    Destinations are derived from the shared action table, never from operator
+    input. Repeating the arithmetic here catches accidental plan drift.
+    """
+    result = {lane: service_destinations(host, lane) for lane in SERVICE_LANES}
+    uris = [uri for values in result.values() for uri in values]
+    require(len(result) == 7 and len(uris) == 21 and len(set(uris)) == 21)
+    return result
+
+
+def hosted_uris(app):
+    """Return the exact public destination URIs an application secures.
+
+    The destinations field is canonical. The deprecated self_hosted_domains
+    field is accepted only as a legacy fallback; when both are present they
+    must agree.
+    Public-path overrides are never accepted for a service application.
+    """
+    items = app.get("destinations")
+    legacy = app.get("self_hosted_domains")
+    if items:
+        require(isinstance(items, list))
+        uris = []
+        for item in items:
+            require(isinstance(item, dict) and item.get("type") == "public"
+                    and isinstance(item.get("uri"), str) and item["uri"])
+            require(set(item) <= {"type", "uri", "overrides"} and not item.get("overrides"))
+            uris.append(item["uri"])
+        require(len(uris) == len(set(uris)))
+        if legacy:
+            require(isinstance(legacy, list) and sorted(legacy) == sorted(uris))
+        return uris
+    require(isinstance(legacy, list) and legacy
+            and all(isinstance(uri, str) and uri for uri in legacy)
+            and len(legacy) == len(set(legacy)))
+    return list(legacy)
+
+
+def app_targets(app):
+    """Every host/path an application claims, for host-overlap checks."""
+    targets = []
+    if isinstance(app.get("domain"), str):
+        targets.append(app["domain"])
+    targets += [v for v in (app.get("self_hosted_domains") or []) if isinstance(v, str)]
+    targets += [item["uri"] for item in (app.get("destinations") or [])
+                if isinstance(item, dict) and isinstance(item.get("uri"), str)]
+    return targets
+
+
+def candidate_service_apps(apps, destinations):
+    """Applications that claim at least one exact destination URI."""
+    wanted = set(destinations)
+    matched = []
+    for app in apps:
+        if app.get("domain") in wanted:
+            matched.append(app)
+            continue
+        if any(isinstance(item, dict) and item.get("type") == "public"
+               and item.get("uri") in wanted for item in (app.get("destinations") or [])):
+            matched.append(app)
+            continue
+        if wanted & set(app.get("self_hosted_domains") or []):
+            matched.append(app)
+    return matched
+
+
+def check_service_apps(apps, host, records, names=None):
     verified = []
     for lane, credential in records.items():
         destinations = service_destinations(host, lane)
-        app, = [item for item in apps if item.get("domain") in destinations]
-        require(app["type"] == "self_hosted" and sorted(app["self_hosted_domains"]) == sorted(destinations))
-        require(len(app["destinations"]) == len(destinations) and all(
-            {"type":"public","uri":name} in app["destinations"] for name in destinations))
+        app, = candidate_service_apps(apps, destinations)
+        require(app.get("type") == "self_hosted"
+                and app.get("domain") in destinations
+                and sorted(hosted_uris(app)) == sorted(destinations))
+        if names is not None:
+            require(app.get("name") == names[lane])
         policy, = app["policies"]
         require(policy["decision"] == "non_identity" and not policy.get("exclude") and not policy.get("require"))
         require(policy["include"] == [{"service_token":{"token_id":credential["tokenId"]}}])
+        verified.append(app)
+    return verified
+
+
+def verify_service_binding(apps, tokens, host, records, names, enabled=False):
+    """Fail-closed verification of the 7 services, 21 destinations and tokens.
+
+    A missing, extra, renamed, overlapping or wrong-status object is refused.
+    Token status is read from the live inventory response, never assumed.
+    `enabled=False` is the pre-activation staging gate (disabled tokens);
+    `enabled=True` is the post-activation check (all seven enabled).
+    """
+    require(type(enabled) is bool)
+    require(set(records) == set(SERVICE_LANES) and set(names) == set(SERVICE_LANES))
+    expected = service_destinations_map(host)
+    verified = []
+    for lane in SERVICE_LANES:
+        destinations = expected[lane]
+        app, = candidate_service_apps(apps, destinations)
+        require(app.get("name") == names[lane] and app.get("type") == "self_hosted")
+        require(app.get("domain") in destinations)
+        require(sorted(hosted_uris(app)) == sorted(destinations))
+        policy, = app["policies"]
+        require(policy["decision"] == "non_identity" and not policy.get("exclude")
+                and not policy.get("require"))
+        require(policy["include"] == [{"service_token":{"token_id":records[lane]["tokenId"]}}])
+        token, = [item for item in tokens if item.get("name") == names[lane]]
+        require(token.get("enabled") is enabled
+                and token.get("id") == records[lane]["tokenId"]
+                and token.get("client_id") == records[lane]["clientId"])
         verified.append(app)
     return verified
 
@@ -100,15 +203,23 @@ def verify_routes(plan, direct, old, subject, access):
     require(source["aud"] == old["audience"] and source["type"] == "self_hosted")
     require(re.fullmatch(r"https://[a-z0-9-]+\.cloudflareaccess\.com", old["issuer"]))
     owner, = [a for a in apps if a.get("domain") == host]
-    require(owner["type"] == "self_hosted" and owner.get("self_hosted_domains") == [host])
-    require(owner["destinations"] == [{"type":"public","uri":host}])
+    require(owner["type"] == "self_hosted")
+    require(sorted(hosted_uris(owner)) == [host])
     require("portal" in access and access["portal"]["role"] == "PORTAL")
-    service_apps = check_service_apps(apps, host, access)
+    names = {lane: "Skill87-" + plan["installationId"] + "-" + lane for lane in LANES}
+    names["portal"] = "Skill87-" + plan["installationId"] + "-portal"
+    service_apps = check_service_apps(apps, host, access,
+                                      {lane: names[lane] for lane in access if lane in names})
     for app in apps:
-        if app == owner or app in service_apps:
+        if app == owner:
             continue
-        destinations = [app.get("domain"), *(app.get("self_hosted_domains") or [])] + [r.get("uri") for r in (app.get("destinations") or [])]
-        require(not any(str(d).split("/")[0] in (host, "*."+plan["zone"]) for d in destinations))
+        for dest in app_targets(app):
+            base = str(dest).split("/")[0]
+            require(base != "*."+plan["zone"])
+            if app in service_apps:
+                require(base == host)
+            else:
+                require(base != host)
     require(owner["aud"] and owner["aud"] != old["audience"])
     policy, = owner["policies"]
     require(policy["decision"] == "allow" and not policy.get("exclude"))

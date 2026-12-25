@@ -10,23 +10,32 @@ ROUTES = {
 }
 
 
+def operation_keys():
+    """The exact 15 scoped operation record keys, in the connector's order."""
+    return tuple(f"{route}.{name}" for route, names in ROUTES.items() for name in names)
+
+
 def supported_routes(routes, scope, permission):
     if not isinstance(permission, str) or permission.startswith("setup-"):
         raise InstallationBlocked("Private setup cannot authorize CRM operations")
     if (routes.get("scope") != scope or routes.get("permissionRevision") != permission
             or not isinstance(routes.get("installationId"), str) or not routes["installationId"]
-            or not routes.get("connectionRef")):
+            or not isinstance(routes.get("connectionRef"), str) or not routes["connectionRef"].strip()):
         raise InstallationBlocked("The operation inventory requires the authorized client installation and connection")
     if "workflowDriver" in routes and (routes.get("workflowApi") != "managed"
                                        or routes["workflowDriver"] != "skill44-draft"):
         raise InstallationBlocked("Unsupported workflow driver or conflicting API route")
+    operations = routes.get("operations")
+    # All 15 scoped operation records are required, with no unapproved extras.
+    if not isinstance(operations, dict) or set(operations) != set(operation_keys()):
+        raise InstallationBlocked("The operation inventory must contain exactly the 15 scoped operation records")
     for route, names in ROUTES.items():
         version = routes.get(route)
         if version not in ("v3", "managed"):
             raise InstallationBlocked(f"Unsupported or unconfirmed method for {route}")
         for operation in names:
             key = f"{route}.{operation}"
-            record = routes.get("operations", {}).get(key)
+            record = operations[key]
             if (not isinstance(record, dict) or record.get("method") != version
                     or not record.get("evidenceRef") or not record.get("schemaRef")
                     or record.get("permitted") is not True):

@@ -19,6 +19,30 @@ APP_ORIGINS = {"https://app.gohighlevel.com", "https://app.convertandflow.com"}
 CAPTURE_LIFETIME = 24 * 60 * 60
 
 
+def _render_ats(value, values):
+    """Render the frozen $ATS placeholders exactly like routes.verify_saved_graph."""
+    if isinstance(value, str) and value.startswith("$ATS."):
+        if value[5:] not in values:
+            raise InstallationBlocked("Unknown value in the frozen workflow graph")
+        return values[value[5:]]
+    if isinstance(value, dict):
+        return {key: _render_ats(item, values) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_render_ats(item, values) for item in value]
+    return value
+
+
+def _occurrences(value, needle):
+    """Count exact occurrences of one rendered guard binding in native attributes."""
+    if value == needle:
+        return 1
+    if isinstance(value, dict):
+        return sum(_occurrences(item, needle) for item in value.values())
+    if isinstance(value, list):
+        return sum(_occurrences(item, needle) for item in value)
+    return 0
+
+
 def connect(scope, command_revision=None):
     registry_root = os.environ.get("AD_TO_TEXT_CRM_CAPTURE_REGISTRY")
     permission = os.environ.get("AD_TO_TEXT_CRM_PERMISSION_REVISION")
@@ -455,8 +479,30 @@ class ManagedClient:
         # Check the compiled intent and independently read saved graph using
         # the same branch, dependency and termination rules.
         from .routes import verify_saved_graph
-        root_id = verify_saved_graph(plan, bindings, self.workflow_capture(plan, bindings), self._section("guard"),
+        capture = self.workflow_capture(plan, bindings)
+        root_id = verify_saved_graph(plan, bindings, capture, self._section("guard"),
                                      definition, managed=bindings.get("workflowApi") != "v3")
+        if self.routes.get("workflowDriver") == "skill44-draft":
+            from .routes import workflow_values
+            values = workflow_values(plan, bindings, self._section("guard"))
+            if not draft:
+                # Workflow.observed() adds name/folderId/targetActionId to the saved
+                # readback; skill44.definition() (the compiler's graph form) has
+                # actions/edges/triggers/settings only. A present identity field must
+                # match exactly; an absent field falls back to its expected value.
+                if (definition.get("name", plan.get("name")) != plan.get("name")
+                        or definition.get("folderId", proof.get("workflowFolderId"))
+                        != proof.get("workflowFolderId")
+                        or definition.get("targetActionId", root_id) != root_id):
+                    raise InstallationBlocked("Saved workflow identity or folder binding changed")
+            # Each provider message identity and the scoped claim body are embedded
+            # exactly once: a duplicate guard body would duplicate the message ID.
+            rendered_guard = _render_ats(capture["nodes"]["guard"].get("attributes"), values)
+            for field in ("messageId", "contactId", "conversationId"):
+                if _occurrences(rendered_guard, values["GUARD_BODY"][field]) != 1:
+                    raise InstallationBlocked("The guard must carry each provider message identity exactly once")
+            if _occurrences(rendered_guard, values["GUARD_BODY"]) != 1:
+                raise InstallationBlocked("The guard must carry one exact scoped claim body")
         actions = definition["actions"]
         edges = definition["edges"]
         if not actions or any(edge.get("goto") for edge in edges):

@@ -16,6 +16,7 @@ PACK_SCHEMA = "ad-to-text.guide-library.v1"
 EXPECTED = ("offer", "audience", "goal", "line", "draft", "reply", "voice", "objection",
             "destination", "style", "review", "qualify", "sale")
 LIMITS = {"mp4": 120 * 1024 * 1024, "jpg": 8 * 1024 * 1024, "vtt": 64 * 1024, "txt": 64 * 1024}
+REVIEW_CHECKS = ("identity", "spokenMeaning", "timing", "framing", "captions", "rights")
 
 
 def read_json(path):
@@ -81,7 +82,10 @@ def captions(clip, timed_cues, duration):
 
 
 def clip_review(review, clip, authorization):
-    if not isinstance(review, dict) or review.get("state") != "approved":
+    state = review.get("state") if isinstance(review, dict) else None
+    if state != "approved":
+        if state in ("changes-requested", "changes_requested", "rejected"):
+            raise ValueError(f"{clip['id']} review decision is {state}; resolve it before approved assembly")
         raise ValueError(f"{clip['id']} is awaiting media review")
     text(review.get("reviewRef"), "Independent review receipt")
     text(review.get("taskId"), "Recorded provider task ID")
@@ -92,7 +96,7 @@ def clip_review(review, clip, authorization):
     duration = review.get("durationMs")
     if type(duration) is not int or not 0 < duration <= 45_000:
         raise ValueError("Reviewed playback duration must be between 0 and 45 seconds")
-    for key in ("identity", "spokenMeaning", "timing", "framing", "captions", "rights"):
+    for key in REVIEW_CHECKS:
         if review.get("checks", {}).get(key) is not True:
             raise ValueError(f"Missing approved media check: {key}")
     return duration
@@ -132,13 +136,26 @@ def bind_staged_review(media, record, manifest):
             record["language"] != "en" or any(staged[k] != record[k] for k in ("version", "language"))):
         raise ValueError("Review does not cover the exact staged library")
     text(record.get("reviewerRef"), "Independent reviewer")
+    # The pending baseline in the pre-release must stay untouched. A reviewer
+    # decision rewrites only the separate review record; it never edits the
+    # staged pending review in place.
+    if (original.get("state") != "pending" or original.get("authorizationRef") or
+            any(entry.get("state") != "pending" or
+                entry.get("checks") != dict.fromkeys(REVIEW_CHECKS, False)
+                for entry in original["clips"].values())):
+        raise ValueError("The staged pending review baseline is not intact")
     for ident, clip in record["clips"].items():
         cut = staged["clips"][ident]
+        before = original["clips"][ident]
         text(clip.get("decidedAt"), "Independent review date")
         if (clip["taskId"] != cut["production"]["taskId"] or
                 clip["durationMs"] != cut["durationMs"] or clip["scriptSha256"] != cut["scriptSha256"] or
                 any(clip["mediaSha256"][ext] != cut["files"][ext]["sha256"] for ext in ("mp4", "jpg"))):
             raise ValueError(f"Review belongs to a different edit or production job for {ident}")
+        if (clip["taskId"] != before.get("taskId") or clip["durationMs"] != before.get("durationMs") or
+                clip["scriptSha256"] != before.get("scriptSha256") or
+                clip["mediaSha256"] != before.get("mediaSha256")):
+            raise ValueError(f"Review does not cover the exact staged cut for {ident}")
     # Commit the private receipt digest into the signed manifest without
     # disclosing any provider URLs, task IDs, operator names or credentials.
     manifest["preReleaseSha256"] = record["preReleaseSha256"]
