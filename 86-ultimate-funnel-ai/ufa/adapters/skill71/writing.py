@@ -32,6 +32,12 @@ SALES_QUESTIONS = (
     ("checkout_url", "What is the web address of the checkout page where people pay?"),
     ("checkout_price", "What price does that checkout page show?"),
 )
+# A sign-up page's popup says what happens with the email and phone its form asks for, and how what the owner offers
+# arrives. Only the owner can tell that: it is asked before the words are written, and the popup says only what was told.
+FORM_QUESTIONS = (
+    ("form_reassurance", "When someone fills in your sign-up form, what should the form tell them: what you do with the email and phone they "
+                         "give, and how they get what they asked for? Write one plain sentence in your own words."),
+)
 OPTIONAL_QUESTIONS = (
     ("promise", "What do you promise people, in one sentence? It stands on the page in your own words, so save it word for word."),
     # personas/rules.py plans one page for each of these groups; asked only later, it cost the owner one more card and the agent four commands
@@ -95,7 +101,7 @@ def answers(offer_body):
     for fact in (offer_body or {}).get("facts") or []:
         if fact.get("state") == "confirmed" and str(fact.get("value") or "").strip():  # a brand has one fact for each of its colours
             said[fact["name"]] = ", ".join([*filter(None, [said.get(fact["name"])]), fact["value"].strip()])
-    asked = [name for name, _ in QUESTIONS + SALES_QUESTIONS + OPTIONAL_QUESTIONS] + ["page_pictures"]
+    asked = [name for name, _ in QUESTIONS + SALES_QUESTIONS + FORM_QUESTIONS + OPTIONAL_QUESTIONS] + ["page_pictures"]
     found = {name: next((said[one] for one in (name, *OTHER_NAMES.get(name, ())) if one in said), None) for name in asked}
     return {name: value for name, value in found.items() if value}
 
@@ -139,7 +145,8 @@ def consent_line(fields):
 
 def missing(known, page_kind, form):
     """The questions the owner still has to answer. With no kind chosen yet (`page_kind` None) a sales page's own are named as such."""
-    wanted = QUESTIONS + (SALES_QUESTIONS if page_kind == "sales" else ()) + (picture_question(page_kind and form, known),)
+    wanted = QUESTIONS + (SALES_QUESTIONS if page_kind == "sales" else ()) + (FORM_QUESTIONS if page_kind == "opt_in" else ()) + (
+        picture_question(page_kind and form, known),)
     few = _too_few(known, page_kind and form)
     left = [{"name": name, "question": few.get(name, "") + text} for name, text in wanted if name not in known or name in few]
     if not left:

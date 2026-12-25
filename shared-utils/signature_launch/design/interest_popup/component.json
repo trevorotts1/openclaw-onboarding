@@ -32,9 +32,9 @@
   "files": {
     "README.md": "2ad124bfcbaeff13a3d03576163a37e6fe5ec7f2e8a3532371fb263d85bceb30",
     "interest_popup.js": "dfec2e5844a692a6e118bfde558784410a5cc4b90a451518de38af6414dd11a9",
-    "interest_popup.py": "df62149eee92ee41a898a86776db8704ae246d8d8bc861ea45ee15415d537929",
+    "interest_popup.py": "9343265c44a962838a93e54a4f9eba9f4b18583368cf2fd43b6b8dbfb9f9ad0f",
     "js_harness.js": "08b5f4c6080aee5721abf70da8ea8dfd6c6690eb151c4a7e90504aa0e22a39d8",
-    "test_interest_popup.py": "dbeab4eac06e36175c55c9be70bf1134146fddca080cdd3e1874ca9f51ba3174"
+    "test_interest_popup.py": "b81f58708873e54627e666bf265f7b9f7819f8689d35349e615f6d3f447deb22"
   },
   "inputs": "config {id_prefix, fields, heading, intro, submit_label, pending_text, verified_text, error_text, consent_statements[{id, text, required}]} + brand token resolution for CSS variables.",
   "name": "interest-popup",
