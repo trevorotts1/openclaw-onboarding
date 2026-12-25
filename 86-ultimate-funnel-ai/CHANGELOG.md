@@ -2,7 +2,7 @@
 
 All notable changes to this skill are documented here.
 
-## [v1.0.13] - December 25, 2026
+## [v1.0.14] - December 25, 2026
 
 ### Fixed
 - The owner's new words with unusual spaces (two spaces, a non-breaking space, a tab) are taken as the card shows them: the words sent are folded the same way as the card's words, and the folded words go on to the page. Before, one needless refusal named single-spaced words, and an agent keeping the owner's own spacing was refused again.
@@ -12,7 +12,7 @@ All notable changes to this skill are documented here.
 - A sign-up page in look A whose art direction needs ten pictures asks for ten in the chat before the owner's yes, instead of accepting nine and stopping later; no limit moves.
 - "none" clears an optional answer out of the offer (single or batch, one versioned save), and the owner's approval names the exact clear; "none" for a needed answer is refused and stays required; form-field wording is checked the same way for the owner's own command; a cleared form preference leaves the account's own form and reads its fields with the email rule.
 - Tests: `tests/F42` fake Skill 6 answers its funnel's domain; `tests/F60` seed_split sets it true for its connected account.
-- Version 1.0.11 and 1.0.12 are on main (XMAS-APPROVAL-CALLERS); 1.0.13 is this branch's number.
+- Versions 1.0.11 and 1.0.12 are on main (XMAS-APPROVAL-CALLERS) and 1.0.13 belongs to XMAS-PAGE-WORDS; 1.0.14 is this branch's number.
 
 ## [v1.0.10] - December 25, 2026
 
@@ -23,6 +23,8 @@ All notable changes to this skill are documented here.
 
 ## [v1.0.9] - December 25, 2026
 
+### Changed
+- The F53 kinds contract test now expects the two reads after an approved chat answer, in order: the request, then the yes. Tests only: this skill's behaviour is unchanged.
 ### Fixed
 - A form's field that Convert & Flow marks in no way we knew, such as a file a visitor has to send, is counted by its own name. Before, a form that also asks for a file read as "first name and email", and the page promised less than the form asks for.
 - A page whose reader wrote a report that could not be used, also when it was asked once more, is refused in a plain sentence that says so and what to do. Before, the owner read "the look is refused at round 1 of 3".
@@ -30,6 +32,10 @@ All notable changes to this skill are documented here.
 - A Stop that worked is told as one. Work that was sent and has not answered stands under "Stopped", as told to stop and not started again, and only a step that really goes on stands under "Could not stop". The card says each kind of work once and in words. Before, an owner whose page build had stopped read three times "Could not stop work; already sent and the answer is not known", with the command's number. The numbers stay in the result's details.
 - An owner reads the name of the sign-up form and never its number: 'Your sign-up form "Join the class" has no fields yet'. The name is read from the form's own public page; where that shows none, the message says "your sign-up form". Before, it said the form's number, which the owner had never seen.
 - The reason of a page that was not made begins with the reason itself. "The page's preparation refused:" and the names of our other steps stand in `details.full_text` only. A page whose words were not finished says that, or the writer's own reason; before, it showed the runner's note to the next writer.
+## [v1.0.11] - December 25, 2026
+
+### Fixed
+- Skill 44's real gate refuses follow-up answers typed inside the approval text; the test now requires that refusal. The owner approval helper's chat test expects both read-backs, the request and the yes itself. Tests only: this skill's approval rules and behavior are unchanged.
 
 ## [v1.0.8] - December 25, 2026
 

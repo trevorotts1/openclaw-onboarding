@@ -175,6 +175,23 @@ class T(unittest.TestCase):
             self.assertIn(k, b)
         self.assertNotIn("preview_text", b)
 
+    def test_the_two_follow_up_answers_travel_and_the_owner_reads_them(self):
+        """Skill 44 builds a follow-up only on a yes that carries both answers; nothing sent them."""
+        ask = dict(kind="plan_build", action="follow_up.draft")
+        rec = self.req(re_entry="ONCE", **ask)
+        self.assertEqual(STATE["bodies"][0]["plan_answers"], {"publish": "DRAFT", "reentry": "ONCE"})
+        self.assertIn("drafted only, not switched on", oa.owner_message(rec))
+        self.assertIn("go through it once.", oa.owner_message(oa._load(rec["request_id"]), reminder=True))
+        self.assertTrue(self.req(re_entry="ONCE", **ask)["reused"])
+        self.assertFalse(self.req(re_entry="ALLOW-MULTIPLE", **ask)["reused"], "another answer is another question")
+        self.assertEqual(STATE["bodies"][1]["plan_answers"]["reentry"], "ALLOW-MULTIPLE")
+        self.req(**ask)
+        self.assertNotIn("plan_answers", STATE["bodies"][2])
+        for wrong in (dict(kind="publish", re_entry="ONCE"), dict(ask, re_entry="maybe")):
+            with self.assertRaises(oa.ApprovalError):
+                self.req(**wrong)
+        self.assertEqual(STATE["posts"], 3)
+
     def test_shell_export_binds_gate_env(self):
         import io, contextlib
         rec = self.req()

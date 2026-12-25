@@ -137,8 +137,7 @@ LINE_TOKEN_TARGET = {
 }
 TYPE_STEPS = ("small", "body", "lead", "subheading", "heading", "opening", "display", "numeral")
 REPAIR_PRIORITY = {SWAP_DESIGN: 0, CHANGE_GROUND: 1, MOVE_TOKEN: 2, RECROP: 3, REMAKE: 4}
-PAID_APPROVAL_KINDS = ("paid_asset_budget", "paid_picture", "picture")
-PAID_APPROVAL_ACTIONS = ("picture.make", "picture.remake")
+PAID_APPROVAL_KIND = "paid_asset_budget"
 PICTURE_POSITIONS = ("50% 35%", "50% 65%", "40% 50%", "60% 50%", "50% 50%")
 PAGE_FILES = ("responsive-html/index.html", "responsive-html/page.txt",
               "responsive-html/paste-ready.html", "final-mockups/mockup.html")
@@ -687,80 +686,49 @@ def apply_recrop(run_dir, section):
 
 
 # ---- paid picture approval and remake --------------------------------------------------------
-def _approval_records(run_dir):
-    run_dir = Path(run_dir)
-    found = []
-
-    def add_doc(doc):
-        if isinstance(doc, dict):
-            if isinstance(doc.get("approvals"), list):
-                found.extend(x for x in doc["approvals"] if isinstance(x, dict))
-            else:
-                found.append(doc)
-        elif isinstance(doc, list):
-            found.extend(x for x in doc if isinstance(x, dict))
-
-    for directory in (run_dir / "private" / "approvals", run_dir / "private" / "receipts"):
-        if directory.is_dir():
-            for path in sorted(directory.glob("*.json")):
-                if directory.name == "receipts" and "approval" not in path.name.lower():
-                    continue
-                add_doc(load_json(path))
-    add_doc(load_json(run_dir / "private" / "approvals.json"))
-    return found  # never intake.json: the builder writes it, so it cannot be the owner's yes
+def _approval_verifier():
+    """The one shared approval verifier (trusts only a record fetched live from Command Center)."""
+    import importlib.util
+    path = SKILL_ROOT.parent / "shared-utils" / "signature_launch_contract" / "approval_record.py"
+    if not path.is_file():
+        raise RepairBlocked("the shared approval checker (approval_record.py) is not installed here, so a "
+                            "Command Center approval cannot be verified; nothing was remade")
+    spec = importlib.util.spec_from_file_location("visual_repair_approval_record", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
-def _approval_is_current(record, approval_id, slot):
-    if not isinstance(record, dict):
-        return False
-    if record.get("revoked"):
-        return False
-    marks = {str(record.get(key) or "").strip().lower() for key in ("status", "decision", "state")}
-    if marks & {"revoked", "revoke", "withdrawn", "withdraw", "cancelled", "canceled"}:
-        return False
-    decision = None
-    for key in ("status", "decision", "state"):
-        if isinstance(record.get(key), str) and record[key].strip():
-            decision = record[key].strip().lower()
-            break
-    if decision not in ("approved", "approve", "yes"):
-        return False
-    kind = record.get("kind")
-    if str(kind or "").strip().lower() not in PAID_APPROVAL_KINDS:
-        return False
-    action = record.get("action")
-    if action is not None and str(action).strip().lower() not in PAID_APPROVAL_ACTIONS:
-        return False
-    expires = False
-    for key in ("expires_at", "valid_until"):
-        value = record.get(key)
-        if isinstance(value, str) and value.strip():
-            try:
-                when = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-            except ValueError:
-                return False
-            if when.tzinfo is None:
-                when = when.replace(tzinfo=timezone.utc)
-            if when <= datetime.now(timezone.utc):
-                return False
-            expires = True
-    if not expires:
-        return False
-    rid = record.get("approval_id") or record.get("id") or record.get("grant_id")
-    if not rid or (approval_id and str(rid) != str(approval_id)):
-        return False
-    if slot:
-        named = {str(record[key]) for key in ("slot", "slot_id", "object_id") if record.get(key) is not None}
-        if named != {str(slot)}:  # none named, or another picture named
-            return False
-    return True
+def _paid_picture_account(run_dir, ver):
+    """The run's own Convert and Flow account (launch record, else this box's account)."""
+    for name in ("launch.json", "page-request.json", "intake.json"):
+        doc = load_json(Path(run_dir) / name, {})
+        if isinstance(doc, dict) and isinstance(doc.get("location_id"), str) and doc["location_id"].strip():
+            return doc["location_id"].strip()
+    return ver.box_account()
 
 
 def recorded_paid_approval(run_dir, approval_id=None, slot=None):
-    for record in _approval_records(run_dir):
-        if _approval_is_current(record, approval_id, slot):
-            return record
-    return None
+    """The owner's paid-picture approval from Command Center, verified live for this account, page and slot.
+
+    Only a Command Center record counts: the shared verifier checks kind paid_asset_budget, the
+    sha256 of responsive-html/index.html (what a remake changes) and the request's account and slot.
+    A file under the run folder is never the owner's yes; anything unknown, expired, taken back or
+    for another account, page or slot gives None."""
+    if not (isinstance(approval_id, str) and approval_id.strip()) or not slot:
+        return None
+    try:
+        ver = _approval_verifier()
+        page = Path(run_dir) / "responsive-html" / "index.html"
+        plan_hash = sha256_file(page)
+        got = ver.verify(approval_id.strip(), PAID_APPROVAL_KIND, plan_hash, None, test_only=False,
+                         request={"location_id": _paid_picture_account(run_dir, ver), "object_key": str(slot)})
+    except Exception:  # noqa: BLE001 - refusal, unavailable store or missing verifier: no yes
+        return None
+    if not (isinstance(got, dict) and got.get("ok") is True and got.get("authority") == "command-center"
+            and got.get("approval_id") == approval_id.strip()):
+        return None
+    return got
 
 
 def _remake_argv(template, values):

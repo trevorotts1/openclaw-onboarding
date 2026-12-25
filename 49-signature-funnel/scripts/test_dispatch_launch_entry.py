@@ -433,7 +433,8 @@ def live_launch():
     launch["route_graph_ref"] = f"route-graph:{launch['launch_id']}:rev{launch['revision']}"
     launch["route_graph_hash"] = clr.graph_hash(graph)
     launch["status"], launch["plan_approval_ref"] = "approved", "APPR-LIVE-1"
-    approval = dict(approved_launch()[1], approval_id="APPR-LIVE-1", plan_hash=vlp.plan_document_hash(launch))
+    approval = dict(approved_launch()[1], approval_id="APPR-LIVE-1", plan_hash=vlp.plan_document_hash(launch),
+                    scope=json.dumps({"location_id": launch["location_id"], "action": "launch", "object_key": "plan"}))
     return launch, approval
 
 
@@ -468,12 +469,12 @@ class APaidKieRunNeedsItsBudgetApproval(unittest.TestCase):
             adapters = _adapters(tdp, *dl.PAGE_ROLES)
             pair = live_launch()
             budget = dict(pair[1], approval_id="APPR-PAID-1", kind="paid_asset_budget",
-                          scope=["paid_asset_budget"], cap={"cap_minor": 8_000_000, "currency": "USD"})
+                          cap_minor=8_000_000, currency="USD")
             command_center_holds(self, pair[1], budget)
             with self.assertRaises(dl.DispatchError) as ctx:
                 _dispatch(tdp, adapters, pair, image_inputs=self.INPUTS)
             self.assertIn("paid_asset_budget", str(ctx.exception))
-            uncapped = {k: v for k, v in budget.items() if k != "cap"}
+            uncapped = {k: v for k, v in budget.items() if k not in ("cap_minor", "currency")}
             command_center_holds(self, pair[1], uncapped)
             with self.assertRaises(dl.DispatchError) as ctx:  # a budget with no cap is no budget
                 _dispatch(tdp, adapters, pair, image_inputs=self.INPUTS, scoped_approvals=[uncapped])

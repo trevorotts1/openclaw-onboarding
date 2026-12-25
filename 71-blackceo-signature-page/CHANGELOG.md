@@ -1,10 +1,10 @@
-## [1.3.58] - 2026-12-25 - a mean just under 8.5 fails, a missing automatic-failures list says so, and a fresh reviewer finishes only the missing second look
+## [1.3.59] - 2026-12-25 - a mean just under 8.5 fails, a missing automatic-failures list says so, and a fresh reviewer finishes only the missing second look
 
 - `scripts/visual_check.py`: the pass rule compares the unrounded mean: a page average just under 8.5 (8.49995) fails and is shown as 8.4999, never rounded up to 8.5 (Trevor's page rule 2). 8.5 and above still pass.
 - `scripts/visual_check.py`: a receipt whose `automatic_failures` is missing or not a list is refused with "the model left out its list of automatic failures" instead of the generic "not a complete Review Receipt v2" message; a line really not scored keeps its own reason.
 - `scripts/visual_repair.py`: a reviewer that fails after writing `visual-check-1` is followed once by a fresh reviewer in a session of its own that writes only the missing `visual-check-2` on the same packet; `visual-check-1` stays byte for byte what the first session wrote, and the fresh reviewer is asked only once (Trevor's page rule 1). A failing fresh reviewer ends the look blocked instead of refused after one start; `test_a_score_that_was_given_stands` follows the new rule (its 6 still stands).
 - No other mark, limit or number of rounds changes.
-- Versions 1.3.55 and 1.3.57 belong to other branches (XMAS-PAGE-WORDS and XMAS-APPROVAL-CALLERS; 1.3.56 is the small-fixes part 2 commit); 1.3.58 is this branch's number.
+- Versions 1.3.55 and 1.3.56 belong to other branches (XMAS-PAGE-WORDS and the small-fixes part 2), 1.3.57 is on main (XMAS-APPROVAL-CALLERS) and 1.3.58 belongs to XMAS-PAGE-WORDS after its merge of main; 1.3.59 is this branch's number.
 
 ## [1.3.56] - 2026-12-25 - a Linux box makes the text logo too, and three red tests are repaired
 
@@ -23,6 +23,13 @@
 - `scripts/swarm_runner.py`: the writer of a page's words (stage `copy`) has 30 minutes instead of 15. The first draft of a real sign-up page was cut off at 15 with its last file still to write, and the second try then took 11 more. Every other worker keeps its time. The runner tells each worker how many seconds it has (`SKILL71_WORKER_SECONDS`), so it asks for no repair that cannot end in time.
 - No mark, no other limit and no number of rounds changes.
 - This entry also brings the changelog in step with `VERSION`, which stood at 1.3.53.
+## [1.3.56] - 2026-12-25 - a paid picture remake's yes comes from Command Center
+
+- `scripts/visual_repair.py`: a paid-picture remake read a JSON record from the run folder (`private/approvals/`, `private/receipts/`, `private/approvals.json`) and trusted its own `status: approved`, so a file the run could write unlocked a remake for any account or tenant. It now verifies the id live with the shared `approval_record.py`: kind `paid_asset_budget`, the sha256 of `responsive-html/index.html`, and the run's own account (this box's account when the run names none) with the picture slot named in the request. Unknown, expired, taken back, another account, another page or another slot is refused; no local file counts. `references/design-system-2.md` and `references/artifact-contracts.md` state the flow.
+
+## [1.3.55] - 2026-12-25 - the client's yes to the design board is recognized
+
+- `design_board.py approve --approval-id` asked Command Center's record for the bare word `design_board` and for a typed company name, so every honest yes was refused and the page stopped at its board. It now compares the record's account with the run's own (this box's account when the run names none) and the company with the one this box's Command Center serves. A yes for another account, another board or another kind, one that ran out or was taken back, is still refused.
 
 ## [1.3.51] - 2026-12-25 - a picture beside the words keeps its own shape, and a line under a button says what the visitor gets
 

@@ -266,8 +266,9 @@ def _chk_deploy_approval(run_dir: Path) -> tuple[bool, str]:
 
     working/deploy/approval.json names a Command Center approval id; the shared
     approval_record.verify confirms kind email_deploy, the sha256 of the QC'd
-    copy (working/copy/emails.json), this run as scope, identity, expiry and
-    revocation. A file this session wrote cannot satisfy it (test_only=False)."""
+    copy (working/copy/emails.json), this box's own account and this run named
+    in the request, identity, expiry and revocation. A file this session wrote
+    cannot satisfy it (test_only=False)."""
     approval = run_dir / "working" / "deploy" / "approval.json"
     if not approval.is_file():
         return False, "missing working/deploy/approval.json (DRAFT-ONLY; a human must approve before any send)"
@@ -292,8 +293,9 @@ def _chk_deploy_approval(run_dir: Path) -> tuple[bool, str]:
         return False, ("AF-EMAIL-DEPLOY-UNAPPROVED: approval not verified against the platform "
                        "record: the approval verifier (approval_record.py) is not installed")
     try:
-        verifier.verify(approval_id.strip(), EMAIL_DEPLOY_KIND, plan_hash, [run_dir.name],
-                        test_only=False)
+        verifier.verify(approval_id.strip(), EMAIL_DEPLOY_KIND, plan_hash, None,
+                        test_only=False,
+                        request={"location_id": verifier.box_account(), "object_key": run_dir.name})
     except (verifier.ApprovalRefused, verifier.ApprovalUnavailable) as exc:
         return False, "AF-EMAIL-DEPLOY-UNAPPROVED: approval not verified against the platform record: %s" % exc
     # FIX-S36-46: the deploy ARTIFACT's PRESENCE (not a self-set deploy_requested
@@ -911,11 +913,14 @@ def self_test() -> int:
         stub.write_text(
             "class ApprovalRefused(Exception):\n    pass\n"
             "class ApprovalUnavailable(Exception):\n    pass\n"
+            "def box_account():\n    return 'boxAccount0001'\n"
             "def verify(approval_id, kind, plan_hash, scope, *, test_only=False, **kw):\n"
             "    if test_only is not False:\n        raise ApprovalRefused('test_only')\n"
-            "    if (approval_id, kind, plan_hash, scope) != (%r, %r, %r, %r):\n"
+            "    if (approval_id, kind, plan_hash, scope) != (%r, %r, %r, None):\n"
             "        raise ApprovalRefused('not the minted approval for this copy and run')\n"
-            "    return {'ok': True}\n" % ("APPR-SELFTEST-0001", EMAIL_DEPLOY_KIND, copy_hash, [rd.name]),
+            "    if kw.get('request') != {'location_id': 'boxAccount0001', 'object_key': %r}:\n"
+            "        raise ApprovalRefused('the approval is for another account or run')\n"
+            "    return {'ok': True}\n" % ("APPR-SELFTEST-0001", EMAIL_DEPLOY_KIND, copy_hash, rd.name),
             encoding="utf-8")
         globals()["_APPROVAL_RECORD"] = stub
         _appr = rd / "working" / "deploy" / "approval.json"

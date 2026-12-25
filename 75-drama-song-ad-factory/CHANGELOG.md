@@ -4,6 +4,15 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.263 - 2026-12-25 - an update replaces an older Skill 75 and keeps every client file
+
+- `scripts/core/x11_install_gate.sh` `preserve-plan`: with no reviewed manifest the installed folder itself is the proof. It is compared with the release. A file the client added, a shipped file the client changed, a link and an empty folder are kept; an old shipped file nobody changed is not (`scripts/s75-shipped-files.py` says how that is known). A file of unknown origin is kept. This replaces the hold of v2.9.233 for a missing manifest.
+- Still a hold, with the old folder left whole: a manifest that is there but cannot be read, an unreadable file or folder, a link that leads outside, a file name with a tab or a line break, no room, a failed copy, a folder that changes while it is staged, and refuse mode.
+- `update-skills.sh`: a client folder whose name starts with a dash (`-dir/file.txt`) no longer holds the update for ever: `dirname`, `mkdir` and `cp` get `--`.
+- `update-skills.sh`: the shipped-file note hashes the whole release, so it now runs before the last inventory look; a job writing into the folder during it is caught and the folder held, not lost by the swap.
+- `INSTALL.md` step 2d says the same.
+- Tests: `tests/unit/s75-old-box-gets-release.test.py` (real older versions from git history), `tests/test_x11_install_gate.py`, `tests/test_x11_preserve_inventory.py`.
+
 ## v2.9.261 - 2026-12-24 - a redirect never carries a key to another address
 
 - Every request that carries a key, token, pairing code or signature now refuses a redirect with one plain sentence, so the second address receives nothing: the Drama Studio bridge (`shared-bridge/studio_bridge.py`, the same bytes as the 999 copy), the Command Center sender (`scripts/core/cc_sync.py`), the vision look (`scripts/core/engine/eyes.py`), the studio page and its approval cards (`mini-app/ui/`), the operator's admin page, and the Worker's page-reading call (`mini-app/service/src/page-read.js`).

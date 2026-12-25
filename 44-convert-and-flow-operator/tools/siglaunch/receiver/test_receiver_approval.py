@@ -149,7 +149,7 @@ def test_verified_approval_dispatches_and_receipt_names_the_authority(env):
     seen = {}
 
     def verifier(ref, kind, phash, scope, **k):
-        seen.update(ref=ref, kind=kind, phash=phash, scope=scope)
+        seen.update(ref=ref, kind=kind, phash=phash, scope=scope, **k)
         return {"ok": True, "authority": "command-center"}
 
     rx, fake, _ = env(verifier)
@@ -157,7 +157,8 @@ def test_verified_approval_dispatches_and_receipt_names_the_authority(env):
     exit_code, receipt = rx.dispatch(req)
     assert exit_code == EXIT_OK and len(fake.build_calls) == 1
     assert seen == {"ref": "appr_12345678", "kind": rcv.APPROVAL_KIND,
-                    "phash": plan_hash(req["plan"]), "scope": list(rcv.APPROVAL_SCOPE)}
+                    "phash": plan_hash(req["plan"]), "scope": None,
+                    "request": {"location_id": "LOC1", "action": "workflows_draft_build"}}
     assert receipt["approval"]["verified_by"] == "command-center"
 
 
@@ -177,7 +178,8 @@ def test_real_approval_record_accepts_only_a_command_center_record(env, monkeypa
     state = {"status": 200, "record": {
         "schema_version": "1.0", "approval_id": "appr_12345678", "kind": rcv.APPROVAL_KIND,
         "plan_hash": plan_hash(req["plan"]), "client_identity": "client-a",
-        "source_message_ref": "ghl:msg-1", "scope": list(rcv.APPROVAL_SCOPE),
+        "source_message_ref": "approval-request:req-1", "scope": json.dumps(
+            {"location_id": "LOC1", "action": "workflows_draft_build", "object_key": "launch-1"}),
         "expires_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
         "revoked": False, "verification_class": "authenticated_platform_record"}}
 

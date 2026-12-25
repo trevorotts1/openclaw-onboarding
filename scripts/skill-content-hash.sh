@@ -56,6 +56,8 @@ if [[ -z "$SKILLS_ROOT" || ! -d "$SKILLS_ROOT" ]]; then
   exit 1
 fi
 
+_X11_CLIENT_FILES=$'\n'"${OC_X11_PRESERVE_EXCLUDE:-}"$'\n'"$(cat "$SKILLS_ROOT/.75-drama-song-ad-factory.x11-client-files" 2>/dev/null || true)"$'\n'
+
 # ----------------------------------------------------------
 # Detect SHA-256 tool once; fail loud if neither is present.
 # ----------------------------------------------------------
@@ -370,8 +372,11 @@ _should_exclude() {
     # still fails. Scoped to skill 75 only -- no other skill writes this
     # suffix, and a same-named file elsewhere stays in scope.
     */75-drama-song-ad-factory/*.x11-kept) return 0 ;;
+    # The skill's own Python environment, built on the box by its preflight.
+    */75-drama-song-ad-factory/.venv-skill75/*) return 0 ;;
   esac
-  # Z18-D1 residual: caller-named preserved paths. OC_X11_PRESERVE_EXCLUDE is
+  # Z18-D1 residual: named preserved paths. _X11_CLIENT_FILES (the record the
+  # swap leaves beside the skill, plus OC_X11_PRESERVE_EXCLUDE from a caller) is
   # a newline list of skill-75 relative paths the x11 preserve swap restored
   # at their OWN name (client additions / manifest files the release does
   # not ship). They are absent from SRC by construction, so hashing them on
@@ -379,13 +384,10 @@ _should_exclude() {
   # A2.5/A3. Exact rels only, skill 75 only, both hash passes: a shipped
   # file at the same rel is never in this list (collisions land as
   # .x11-kept above), so tamper detection on shipped content is unchanged.
-  if [ -n "${OC_X11_PRESERVE_EXCLUDE:-}" ]; then
-    local _x11_rel
-    while IFS= read -r _x11_rel; do
-      [ -n "$_x11_rel" ] || continue
-      case "$f" in */75-drama-song-ad-factory/"$_x11_rel") return 0 ;; esac
-    done <<< "$OC_X11_PRESERVE_EXCLUDE"
-  fi
+  case "$f" in
+    */75-drama-song-ad-factory/*)
+      case "$_X11_CLIENT_FILES" in *$'\n'"${f#*/75-drama-song-ad-factory/}"$'\n'*) return 0 ;; esac ;;
+  esac
   case "$base" in
     # Python compiled/optimised bytecode files — same rationale as __pycache__
     # above; may appear outside the __pycache__ dir on older toolchains.
