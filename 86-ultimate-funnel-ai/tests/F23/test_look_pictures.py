@@ -113,10 +113,12 @@ letters = json.loads(visual_check.LETTERS.read_text(encoding="utf-8"))
 with Image.open(look_dir / look / "sight-test.png") as im:
     grey = im.convert("L")
 word = ""
-for i in range(6):
+for i in range((grey.width // 18 - 3) // 6):
     rows = ["".join("1" if grey.getpixel(((2 + 6 * i + x) * 18 + 9, (2 + y) * 18 + 9)) < 128 else "0"
                     for x in range(5)) for y in range(7)]
     word += next(letter for letter, shape in letters.items() if shape == rows)
+if os.environ["TEST_MISREAD"] == "yes":
+    word = "QQQQQQQ"
 scores = {line: {"score": 9, "note": "In section 1 the heading and the button line up and every word is easy to read."}
           for line in packet["lines_to_score"]}
 unseen = os.environ["TEST_HAS_A_FORM"] == "yes" and not {"form-390", "form-1440"} <= {p["role"] for p in packet["pictures"]}
@@ -155,6 +157,7 @@ class RealLookHost(rig.ScriptedHost):
         (self.stand_ins / "playwright" / "sync_api.py").write_text(BROWSER, encoding="utf-8")
         (self.stand_ins / "reviewer.py").write_text(REVIEWER, encoding="utf-8")
         self.browser, self.pages_with_a_form, self.said = "works", {"class-main"}, []
+        self.misread = 0  # how many of the next code words are read wrong
 
     def real(self, *argv, **environment):
         answer = stand_ins._real_child([sys.executable, *map(str, argv)], {
@@ -174,7 +177,8 @@ class RealLookHost(rig.ScriptedHost):
     def review(self, look_dir):
         session = f"ufa-reviewer-{len(self.reviewer_calls) + 1}"
         self.reviewer_calls.append((look_dir.name, session))
-        self.real(self.stand_ins / "reviewer.py", look_dir, OPENCLAW_SESSION_ID=session,
+        misread, self.misread = self.misread > 0, max(0, self.misread - 1)
+        self.real(self.stand_ins / "reviewer.py", look_dir, OPENCLAW_SESSION_ID=session, TEST_MISREAD="yes" if misread else "no",
                   TEST_HAS_A_FORM="yes" if look_dir.name in self.pages_with_a_form else "no")
         return session
 
@@ -235,6 +239,16 @@ class TheLookSeesWhatSkill71SeesTest(unittest.TestCase):
         self.assertEqual(1, answer["exit_code"], answer["output"])
         failing = json.loads((look_dir / LOOK / "result.json").read_text(encoding="utf-8"))["failing_lines"]
         self.assertEqual([("form_short_safe", 5)] * 2, [(x["line"], x["score"]) for x in failing])
+
+    def test_one_misread_code_word_brings_a_second_reviewer_with_a_new_packet_and_a_second_ends_the_look(self):
+        self.host.misread = 1
+        self.passes(self.build())
+        self.assertEqual(["class-main", "class-main"], [key for key, _ in self.host.reviewer_calls][:2])
+        self.host.misread, before = 99, len(self.host.reviewer_calls)
+        result = self.build(2)
+        self.assertFalse(result["details"]["finished"])
+        self.assertEqual("no_sight", result["details"]["steps"][0]["look_receipt"]["status"])
+        self.assertEqual(2, [key for key, _ in self.host.reviewer_calls[before:]].count("class-main"))
 
     def test_a2_the_pictures_are_the_ones_skill_71s_own_look_takes_of_the_same_page(self):
         self.build()

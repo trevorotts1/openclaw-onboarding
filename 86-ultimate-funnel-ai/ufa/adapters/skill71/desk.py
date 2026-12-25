@@ -3,7 +3,8 @@
     desk.py answers <Skill 71 folder> <run folder>          writing/facts.json -> intake/answers.json, writing/attestation.json
     desk.py brief   <Skill 71 folder> <run folder>          the owner's pictures -> image map, a light copy of each heavy one into
                                                             the same library; writing/copy.md, writing/font-action-plan.md
-    desk.py version_b <Skill 71 folder> <run folder> <idea> <reason>   what Version B may change -> writing/version-b.md
+    desk.py version_b <Skill 71 folder> <run folder> <idea> <reason> [words]   what Version B may change -> writing/version-b.md
+    desk.py own_words <Skill 71 folder> <run folder> <file> <idea> <words>   the owner's own new words, in Version B's words file
     desk.py hold    <Skill 71 folder> <run folder> <file>   the last two words of version B's accepted words stay on one line
     desk.py primary <Skill 71 folder> <run folder>          the page's first button is named its main one in the copy manifest, the pale
                                                             pattern its place, and the body typeface's width goes into the font map
@@ -65,6 +66,9 @@ FAIL_ASKS = {  # the automatic fails that words or another picture can end
 }
 # a typeface set that only stands in while the words are tried, before the font stage has chosen the page's own
 TRIAL_FONTS = {"display": "Playfair Display", "body": "Source Sans 3", "accent": "Jost"}
+# what the font map says of itself on every page: never the writer's to choose
+FONT_MAP = {"artifact": "font-map", "stage": "font-action-plan", "fonts_source": "derived",
+            "font_reviewer": "the visual-mockup stage's independent bible reviewer"}
 
 
 class Stop(Exception):
@@ -390,19 +394,13 @@ class Desk:
 
     # ---- the brief the writer and the reviewer both read ----------------------------------------------------------------
     def brief(self):
-        import validate_handoff
-
         self.brand()
         assemble, intake, chosen, rows = self.layout()
         pictures, form = self.pictures(self.picture_places(rows)), intake["copy_version"]
         references = self.skill / "references"
         spec = read(references / "copy-specs" / f"{form}-v6.json")
-        sales = validate_handoff.handoff_route(intake)["action"] != validate_handoff.FORM_ROUTE
-        action = assemble.cp.main_action(intake)
-        if not action["target"]:
-            raise Stop("This page needs its form first: make the form, then build the page with that form's id." if not sales
-                       else "This page needs its checkout page's address first.")
-        link = action["target"] if sales else "#" + assemble.POPUP_PREFIX
+        settled, handoff = self.settled(assemble, intake, rows)
+        sales, link = handoff == "external_link", settled["cta_destination"]
         temperature, offer = intake.get("traffic_temperature"), self.facts["answers"]["offer_name"]
         buttons = spec["cta_map"]["required_in_sections"]
         said = {name: value for name, value in self.facts["answers"].items() if name not in NO_WORDS}
@@ -410,9 +408,8 @@ class Desk:
                    "limits": [{k: v for k, v in one.items() if k in ("kind", "min", "max", "unit", "scope")} for one in s.get("limits", [])]}
                   for s in spec["sections"]]
         manifest = {
-            "copy_version": form, "page_version": form, "offer_name": offer, "title": "<the page's title for a browser tab>",
-            "cta_destination": link, "sections": [row["section"] for row in rows],
-            "ctas": [{"section": one, "label": "<the button's words>", "handoff_type": "external_link" if sales else "form_pop"} for one in buttons],
+            **settled, "title": "<the page's title for a browser tab>",
+            "ctas": [{"section": one, "label": "<the button's words>", "handoff_type": handoff} for one in buttons],
             "copy": {"<section>": {"<block>": "<words, as the layout below asks for them>"}},
             "pictures": {row["section"]: {slot: ["<picture id>"] * 3 if rule.get("per_entry") else "<picture id>"
                                           for slot, rule in row["pictures"].items()} for row in rows if row["pictures"]},
@@ -471,16 +468,58 @@ class Desk:
                                            "The lines are set to fit the body family you choose; one with very wide letters is refused") + ".",
             "Never use: " + ", ".join(brand.get("banned_fonts") or []) + ".",
             "## font-action-plan/font-map.json", json.dumps({
-                "artifact": "font-map", "stage": "font-action-plan",
-                "fonts": {role: f"<the {role} family>" for role in TRIAL_FONTS}, "fonts_source": "derived",
+                **FONT_MAP, "fonts": {role: f"<the {role} family>" for role in TRIAL_FONTS},
                 "font_rationale": "<why each of the three fits this page's words and readers>",
-                "font_reviewer": "the visual-mockup stage's independent bible reviewer",
                 "families": {role: {"family": f"<the {role} family>", "role": role, "provider": "Google Fonts",
                                     "css2_request": "https://fonts.googleapis.com/css2?family=<Family+Name>:wght@<weights>&display=swap",
                                     "fallback_stack": [f"<the {role} family>", "Georgia", "serif"]} for role in TRIAL_FONTS}}, indent=1),
             "## font-action-plan/action-plan.md",
             f"One row for each button of the page (sections {', '.join(buttons)}): its words and where it leads, which is {link} for all of them.",
             "## Read", "- copy/public-copy.md\n- references/BlackCEO-Page-Brand-Law.md"]) + "\n")
+
+    def settled(self, assemble, intake, rows):
+        """What the intake and the page's plan decide in the copy manifest, and the kind of its buttons: never the writer's to choose."""
+        import validate_handoff
+
+        route, target = validate_handoff.handoff_route(intake), assemble.cp.main_action(intake)["target"]
+        sales = route["action"] != validate_handoff.FORM_ROUTE
+        if not target:
+            raise Stop("This page needs its form first: make the form, then build the page with that form's id." if not sales
+                       else "This page needs its checkout page's address first.")
+        return {"copy_version": intake["copy_version"], "page_version": intake["copy_version"], "offer_name": self.facts["answers"]["offer_name"],
+                "cta_destination": target if sales else "#" + assemble.POPUP_PREFIX,
+                "sections": [row["section"] for row in rows]}, route["primary_handoff_type"]
+
+    def settle(self, stage):
+        """After every draft: what is not the writer's to choose is set again, so a rewrite of the words can never lose the page over it."""
+        import stage_gate
+
+        copy = self.run / "copy"
+        place = copy / "copy-manifest.json" if stage == "copy" else self.run / "font-action-plan" / "font-map.json"
+        try:
+            held = read(place)
+        except (OSError, ValueError):
+            return  # the checks say what is wrong with the file
+        if not isinstance(held, dict):
+            return
+        if stage != "copy":
+            return write(place, {**held, **FONT_MAP})
+        assemble, intake, _chosen, rows = self.layout()
+        settled, handoff = self.settled(assemble, intake, rows)
+        held.update(settled)
+        buttons = [one for one in held.get("ctas") or [] if isinstance(one, dict)]
+        for one in buttons:
+            one.pop("destination", None)  # an address of its own would stand before the page's one
+            one.pop("primary", None)  # still there from the page before; the copy check then asks for a form's button (see primary)
+            one["handoff_type"] = handoff
+        if isinstance(held.get("parts"), dict) and isinstance(held["parts"].get("footer"), dict):
+            held["parts"]["footer"]["name"] = self.facts["answers"]["business_name"]
+        write(place, held)
+        public, labels = copy / "public-copy.md", {stage_gate._norm_label(one.get("label")) for one in buttons}
+        if public.is_file():
+            write(public, stage_gate.MD_LINK_RE.sub(
+                lambda link: f"[{link[1]}]({settled['cta_destination']})" if stage_gate._norm_label(link[1]) in labels else link[0],
+                public.read_text(encoding="utf-8")))
 
     def graded(self, sales):
         """What the look scores in the finished page and only the writer can give it: every line of the visual standard that words decide."""
@@ -648,7 +687,7 @@ class Desk:
                 held.setdefault("pictures", {}).setdefault(row["section"], {})[slot] = assemble.DRAWN_FIELD
         write(run / "copy" / "copy-manifest.json", held)
 
-    def version_b(self, idea, reason):
+    def version_b(self, idea, reason, own=None):
         """What Version B may change for this idea, beside the words version A has there (version_b.py's own rule)."""
         from version_b import version_b as builder
 
@@ -668,11 +707,23 @@ class Desk:
         write(self.run / WRITING / "version-b.md", "\n\n".join([
             f"# Version B of this page: {builder.IDEAS[idea]['name']}", f"Version B changes {builder.IDEAS[idea]['changes']}, and nothing else. Why: {reason}",
             "## What the owner said (the only facts there are)", json.dumps(said, indent=1, ensure_ascii=False),
-            "Claim nothing the owner did not say.", "## Version A's words in the places that change", json.dumps(now, indent=1, ensure_ascii=False).replace("\u00a0", " "),
+            "Claim nothing the owner did not say.",
+            *([f"The owner chose these words and said yes to them: \"{own}\". They stand {'as the headline of the hero' if idea == 'B0' else 'there'} "
+               "exactly so."] if own else []), "## Version A's words in the places that change", json.dumps(now, indent=1, ensure_ascii=False).replace("\u00a0", " "),
             "Write new words for every place, as one JSON object with exactly these keys and shapes, each about as long as the words it replaces. "
             "A second angle says the same offer another way; it is never the same line with a word changed."
             + (" The new promise stands once, in the hero's headline. The statement and the form_headline each say another thing in other words: the form's "
                "headline asks for the one step to take now. The reviewer refuses two of these that say the same sentence twice." if idea == "B0" else "")]) + "\n")
+
+    def own_words(self, words, idea, own):
+        """The owner's own new words in their one place, whatever was written there."""
+        path = self.run / words
+        if idea == "B0":
+            held = read(path)
+            held["copy"][self.layout()[3][0]["section"]]["headline"] = own
+        else:
+            held = {"claim" if idea == "B3" else "button_label": own}
+        write(path, held)
 
     def hold(self, words):
         """Version B's accepted words, with no word left alone on a line either; a button is found by its label, so that stays as it was written."""
@@ -683,6 +734,7 @@ class Desk:
     def check(self, stage):
         import stage_gate
 
+        self.settle(stage)
         copy, stopped = self.run / "copy", []
         intake = read(self.run / "intake.json")
         if stage == "copy":
@@ -768,7 +820,7 @@ class Desk:
 def main(what, skill, run_dir, *rest):
     try:
         desk = Desk(skill, run_dir)
-        {"answers": desk.answers, "brief": desk.brief, "primary": desk.finish, "version_b": desk.version_b, "hold": desk.hold, "look": desk.look, "check": desk.check}[what](*rest)
+        {"answers": desk.answers, "brief": desk.brief, "primary": desk.finish, "version_b": desk.version_b, "own_words": desk.own_words, "hold": desk.hold, "look": desk.look, "check": desk.check}[what](*rest)
     except Stop as stop:
         for line in stop.lines:
             print(" ".join(str(line).split()))

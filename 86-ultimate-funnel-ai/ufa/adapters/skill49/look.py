@@ -126,6 +126,15 @@ def _start_reviewer(host, client_id, run_id, look_dir, steps, what, builder_sess
     return None
 
 
+def _misread(record):
+    """True when this packet's code word was read wrong and never right."""
+    try:
+        sight = json.loads(record.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return bool(sight.get("failed")) and not sight.get("passed")
+
+
 def _averages_average(doc):
     if not isinstance(doc, dict):
         return None
@@ -172,23 +181,26 @@ def score_page(host, skill71_folder, client_id, run_id, run_dir, set_key, page_k
                    "--builder-session", builder_session]
     for role, rel in made.items():
         packet_argv += ["--picture", f"{role}={rel}"]
-    answer = _call(host, packet_argv, str(look_dir), timeout)
     packet_path = look_dir / "private" / "visual-check" / STAGE / "packet.json"
-    if answer.get("timed_out"):
-        draft, raw = _refused("visual_check.py packet did not answer in time")
-        return draft, raw, pictures
-    if answer.get("exit_code") != 0 or not packet_path.is_file():
-        draft, raw = _refused("visual_check.py packet refused the look: " + "; ".join(_output_lines(answer)))
-        return draft, raw, pictures
-    try:
-        packet = json.loads(packet_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        packet = None
-    steps = [str(s) for s in (packet.get("steps") or [])] if isinstance(packet, dict) else []
-    if not steps:
-        draft, raw = _refused("the look packet carries no reviewer steps")
-        return draft, raw, pictures
-    reason = _start_reviewer(host, client_id, run_id, look_dir, steps, "Score the page and write visual-check-1 and visual-check-2.", builder_session)
+    for _ in range(2):  # a misread code word brings one second reviewer, on a new packet with a new word
+        answer = _call(host, packet_argv, str(look_dir), timeout)
+        if answer.get("timed_out"):
+            draft, raw = _refused("visual_check.py packet did not answer in time")
+            return draft, raw, pictures
+        if answer.get("exit_code") != 0 or not packet_path.is_file():
+            draft, raw = _refused("visual_check.py packet refused the look: " + "; ".join(_output_lines(answer)))
+            return draft, raw, pictures
+        try:
+            packet = json.loads(packet_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            packet = None
+        steps = [str(s) for s in (packet.get("steps") or [])] if isinstance(packet, dict) else []
+        if not steps:
+            draft, raw = _refused("the look packet carries no reviewer steps")
+            return draft, raw, pictures
+        reason = _start_reviewer(host, client_id, run_id, look_dir, steps, "Score the page and write visual-check-1 and visual-check-2.", builder_session)
+        if not _misread(packet_path.with_name("sight-test.json")):
+            break
     if reason:
         draft, raw = _refused(reason)
         return draft, raw, pictures

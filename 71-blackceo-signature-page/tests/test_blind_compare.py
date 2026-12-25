@@ -193,7 +193,7 @@ class BlindCase(unittest.TestCase):
         with Image.open(folder / "sight-test.png") as im:
             grey = im.convert("L")
         shapes = [["".join("1" if grey.getpixel(((2 + 6 * i + x) * 18 + 9, (2 + y) * 18 + 9)) < 128 else "0"
-                           for x in range(5)) for y in range(7)] for i in range(6)]
+                           for x in range(5)) for y in range(7)] for i in range((grey.width // 18 - 3) // 6)]
         return "".join(next(k for k, v in LETTERS.items() if v == shape) for shape in shapes)
 
     def look(self, number, value, session=REVIEWER):

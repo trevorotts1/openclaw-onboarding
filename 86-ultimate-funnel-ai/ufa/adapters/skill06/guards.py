@@ -121,6 +121,12 @@ def take_out(signal):
     return name.replace("_", " ") or "what Skill 6 named"
 
 
+def public_at_once(path):
+    """The one sentence an owner says yes to before a page goes into a funnel that has a domain. Clear of any address: only its id is known."""
+    return (f"This funnel already has a domain, so Convert & Flow can show this page to everyone at once, before anybody presses Publish: "
+            f"at that domain, under {path}, and search engines may list it.")
+
+
 class Ctx:
     def __init__(self, client_id, run_id, run_folder, location_name):
         self.client_id, self.run_id, self.run_folder, self.location_name = client_id, run_id, run_folder, location_name

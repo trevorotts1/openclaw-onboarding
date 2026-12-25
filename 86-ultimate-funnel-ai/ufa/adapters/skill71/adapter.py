@@ -46,7 +46,7 @@ REWRITES = 2  # how often a refused look sends the page back to its writer; each
 MOST_LOOKS = 3  # how often one look may be begun: a look a computer's time limit cuts off every time would begin again without end
 LOOK_COUNT = "writing/look-count.json"  # the rewrites used and the looks begun, for a page job that goes on in another computer
 RETURNED = "The reviewer failed this item. Defects:"  # Skill 71's runner says it so (swarm_runner.py), and the page worker reads it so
-LOOK_SECONDS = 6000  # three rounds of two reviewer sessions, which visual_repair.py gives 900 seconds each, and the pictures
+LOOK_SECONDS = 9000  # three rounds of at most three reviewer sessions, which visual_repair.py gives 900 seconds each, and the pictures
 
 # the run's words, pictures and layout, which build_version_b.py reads as Version A's and writes over with Version B's own
 # (its image map is one of the two; the layout is in the design record), and the intake its plan is compared with
@@ -330,25 +330,23 @@ class Skill71Adapter:
         elif builder:  # a page Skill 71 built: the look still needs the session that built it named (F22FU3-A4)
             argv += ["--builder-session", builder]
         written = run_dir / "private" / "reviews" / ("look-only" if look_only else "responsive-html")
-        for _ in range(2):  # a reviewer that stopped before its first score is asked once more, with new pictures and a new code word
-            for old in written.glob("visual-check-*"):  # an earlier page's review would hide why this one has none
-                old.unlink()
-            answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=max(self.timeout, LOOK_SECONDS))
-            if not self._reviewer_stopped(answer) or any(written.glob("visual-check-*")):
-                break
+        for old in written.glob("visual-check-*"):  # an earlier page's review would hide why this one has none
+            old.unlink()
+        # visual_repair.py itself starts the second reviewer of a round, on a new packet; asking again here would add tries at the code word.
+        answer = skill71.call(self.host, argv, folder=str(run_dir), timeout=max(self.timeout, LOOK_SECONDS))
         if answer.get("exit_code") not in (0, 1):
             raise skill71.SkillRefused("visual_repair.py", skill71.output_lines(answer) or [], answer.get("exit_code"))
         return answer
 
     @staticmethod
     def _reviewer_stopped(answer):
-        """The reviewer's own last words where it ended without finishing, "" where it finished."""
+        """The last reviewer's own last words where it ended without finishing, "" where it finished."""
         lines = [line.strip() for line in str(answer.get("output") or "").splitlines()]
-        for number, line in enumerate(lines):
-            if re.match(r"REVIEWER round \d+: exit (?!0 )", line):
-                said = lines[number + 1] if number + 1 < len(lines) else ""
-                return "it gave no reason" if said.startswith(("FAIL", "REVIEWER")) or not said else said
-        return ""
+        started = [number for number, line in enumerate(lines) if re.match(r"REVIEWER round \d+: exit ", line)]
+        if not started or re.match(r"REVIEWER round \d+: exit 0 ", lines[started[-1]]):
+            return ""
+        said = lines[started[-1] + 1] if started[-1] + 1 < len(lines) else ""
+        return "it gave no reason" if said.startswith("FAIL") or not said else said
 
     def _look_only(self, command, folder, run_dir, html_file, html_raw, brief):
         """Look at one stored revision of a page Skill 71 did not build, and return the look's reports.
@@ -587,6 +585,7 @@ class Skill71Adapter:
         """The owner's stored answers as Skill 71's own answers file; returns what write_intake.py is told of them."""
         inputs, client_id, run_id = command["inputs"], command["client_id"], command["run_id"]
         known = writing.answers(self._latest_body(client_id, run_id, "offer"))
+        known.pop("audience_profile", None)  # it chooses which pages are planned; the writer reads `audience`
         facts = {"run_id": run_id, "location_id": command["location_id"], "page_key": inputs["page_key"], "page_kind": kind71, "form": form,
                  "temperature": inputs["visitor_temperature"], "form_id": inputs["form_id"], "ad_promise": promise.ad_promise(brief),
                  "fewest_pictures": writing.FEWEST_PICTURES, "answers": known}
@@ -668,6 +667,9 @@ class Skill71Adapter:
                                  "Idea B2 makes one paid picture, which needs its own owner approval first (picture_approval_id is null).",
                                  "not_authorized", "Ask the owner to approve the paid picture for idea B2, then ask again.",
                                  retry="after_owner")
+        if inputs.get("words") and idea not in ("B0", "B3", "B4"):
+            return self._refused(command, f"Idea {idea} puts no new words on the page, so nothing was built.", "invalid_input",
+                                 "Leave words out, or ask for idea B0, B3 or B4.")
         folder, problem_result = self._require_skill71(command)
         if problem_result:
             return problem_result
@@ -693,6 +695,10 @@ class Skill71Adapter:
                     command, f"Idea {idea} changes words, and the approved words for this page are not written yet ({words}).",
                     "missing_prerequisite",
                     "Have the words written and reviewed under the page copy rules, save them as that file, then ask again.")
+            held = [line.replace("\u00a0", " ") for line in _strings(self._json_first(client_id, run_id, words)[2])]
+            if inputs.get("words") and inputs["words"] not in held:
+                return self._refused(command, f"The words file of this page does not hold the owner's own new words ({words}).",
+                                     "missing_prerequisite", "Put the owner's words into that file exactly, then ask again.")
             argv += ["--changes", str(run_dir / words)]
         if self._fetch(client_id, run_id, approved) is not None:
             argv += ["--approved-copy", str(run_dir / approved)]
@@ -714,11 +720,12 @@ class Skill71Adapter:
     def _version_b_words(self, folder, command, run_dir, words, approved):
         """Version B's own words, by a writer session and a reviewer session of the page worker; kept until another idea is asked for."""
         inputs, client_id, run_id = command["inputs"], command["client_id"], command["run_id"]
-        asked = json.dumps({name: inputs[name] for name in ("idea", "from_revision", "reason")}, sort_keys=True).encode("utf-8")
+        asked = json.dumps({name: inputs[name] for name in ("idea", "from_revision", "reason", "words") if name in inputs}, sort_keys=True).encode("utf-8")
         marker, scores = words.replace("-changes.json", "-asked.json"), "writing/version-b-review.json"
         if self._fetch(client_id, run_id, marker) == asked:
             return
-        self._desk("version_b", folder, run_dir, inputs["idea"], inputs["reason"])
+        own = [inputs["words"]] if inputs.get("words") else []  # the owner's own, said yes to: they stand on the page as they are
+        self._desk("version_b", folder, run_dir, inputs["idea"], inputs["reason"], *own)
         brief, sent_back = self._fetch(client_id, run_id, "writing/version-b.md").decode("utf-8"), ""
 
         def session(role, instructions):
@@ -726,8 +733,12 @@ class Skill71Adapter:
             if worker.get("state") != "started":
                 raise skill71.SkillRefused("the writing of version B", [str(worker.get("line"))], code="unavailable")
 
-        for _ in range(2):  # the reviewer may send the words back once, as Skill 71's own runner does
-            session("builder", f"{brief}{sent_back}\n\ndraft_file={words}")
+        writes = not own or inputs["idea"] == "B0"  # the one place of B3 and B4 is the owner's; B0 has more places
+        for _ in range(2 if writes else 1):  # the reviewer may send the words back once, as Skill 71's own runner does
+            if writes:
+                session("builder", f"{brief}{sent_back}\n\ndraft_file={words}")
+            if own:
+                self._desk("own_words", folder, run_dir, words, inputs["idea"], *own)
             written = self._json_first(client_id, run_id, words)[2]
             session("reviewer", f"{brief}\n\n## The new words\n\n{json.dumps(written, indent=1, ensure_ascii=False)}\n\nscores_file={scores}")
             said = self._json_first(client_id, run_id, scores)[2] or {}

@@ -10,7 +10,7 @@ named undo point. This module adds the five app commands of F64 (docs/CONTRACT.m
     page.restore_revision  any stored revision, kept as the current draft in a new revision
 
 Every move is a new revision written beside the earlier ones: nothing is deleted, no page check or model
-is called, and nothing live is touched (a page stays as it is until a publish approval is decided).
+is called, and nothing in Convert & Flow is touched (the page there stays as it is until page.install sends the revision).
 A revision's time, maker and description are kept in a stored record of kind page_history beside it; a
 revision made before F69 falls back to its page card event, then to the nearest stored time.
 """

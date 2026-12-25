@@ -335,7 +335,7 @@ class TestBeforeStateOwnershipAndScope(RestoreCase):
             self.assertEqual({"page_key": "solo", "version": "A", "revision": 1, "page_id": "page-1"}, command["inputs"])
             self.assertEqual({"kind": "page", "id": "run-a:solo:A"}, command["target"])
             self.assertEqual(1, command["expected_revision"])
-        self.assertEqual([], put_back["approval_refs"])
+        self.assertEqual(["approval-1"], put_back["approval_refs"], "in a funnel with a domain the code is public once it is back")
         self.assertEqual(["approval-1"], publish["approval_refs"])
 
     def test_a_change_of_words_is_put_back_by_the_release_it_left(self):

@@ -69,7 +69,7 @@ EXECUTION DISCIPLINE - MANDATORY BEFORE YOU START
 
 Skill folder name: `86-ultimate-funnel-ai`.
 Display name: Ultimate Funnel AI.
-Version: `1.0.9` (the same value as `skill-version.txt` and the `version:` line of
+Version: `1.0.6` (the same value as `skill-version.txt` and the `version:` line of
 `SKILL.md`).
 
 ## Where the skill lives
@@ -133,7 +133,7 @@ folder. Settings, secrets and other skills' folders are never written by this sk
    head -6 86-ultimate-funnel-ai/SKILL.md
    ```
 
-   The `version:` line in `SKILL.md` must equal `skill-version.txt` (both `1.0.9`).
+   The `version:` line in `SKILL.md` must equal `skill-version.txt` (both `1.0.6`).
 5. **Apply the core updates.** Follow `CORE_UPDATES.md`: one pointer in `TOOLS.md`,
    an optional pointer in `AGENTS.md`, and nothing in `MEMORY.md` or the other core
    files.
@@ -214,7 +214,8 @@ python3 -m ufa.campaign.commands.run move --client <id> [--campaigns-only]
 `connect` stores the client's one Convert & Flow account as its binding; `prove` stores what each
 operation allows; `count` hands one real sign-up, payment, booking or attendance to the engine's
 counts, and the same record handed in twice is counted once; `move` moves the company's campaigns into
-the app, once, before the company is switched on there.
+the app, once, before the company is switched on there. No client types `move`: the owner presses
+"Move my campaigns from this box" in Command Center (Settings, Connect Funnel Studio), which starts it.
 
 ## The schedule
 

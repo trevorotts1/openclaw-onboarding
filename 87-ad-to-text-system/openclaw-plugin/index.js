@@ -47,9 +47,9 @@ export default {
      if((await ctx.assertOwnerCurrent())===false)return fallback;
      const origin=new URL(dispatchEnvironment(config).CC_PUBLIC_URL);
      if(origin.protocol!=='https:'||origin.origin!==config.origin||origin.username||origin.password)return fallback;
-     const match=/^(new|resume|export)(?:\s+([a-f0-9-]{36}))?$/i.exec(String(ctx.args??'').trim());
+     const match=/^(new|resume|open|export)(?:\s+([a-f0-9-]{36}))?$/i.exec(String(ctx.args??'').trim());
      if(!match)return help;
-     const action=match[1].toLowerCase(),id=match[2]?.toLowerCase();
+     const action=(match[1].toLowerCase()==='open'?'resume':match[1].toLowerCase()),id=match[2]?.toLowerCase();
      if(action==='new'&&id)return help;
      if(action==='export')return {text:id?'Open your campaign and choose Download Other AI Playbook. '+origin.origin+'/ad-to-text?campaignId='+encodeURIComponent(id):'Choose the campaign and select Download instructions. '+origin.origin+'/ad-to-text'};
      // Some command transports lack a stable provider event ID. Fold repeated

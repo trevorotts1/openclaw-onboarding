@@ -1,5 +1,6 @@
-## [v27.1.128] - 2026-12-24 - what a click opens gets its time
+## [v27.1.127] - 2026-12-24 - what a click opens gets its time, and media calls name a browser
 
+- A page is no longer put into a funnel that has a domain without the owner's yes to exactly that. Convert and Flow shows such a page to everyone at once, although nobody pressed Publish, so "a draft, nothing is published" was untrue there. `host.py` reads the funnel's own domain first (new `ghl_funnels_read.funnel_domain`) and stops with `OWNER_YES_REQUIRED`; `--owner-said-yes-public` goes on. A domain nobody can read stops it too. The client messages, the instructions and the notes on "unpublished" say what is true: choosing the domain is part of publishing, and whoever has the preview link can open the page.
 - The page install waits for what Convert & Flow draws late, before its own check decides: the entire-width switch, the page list, the Edit button of a page that exists, the page's address, the canonical address part and the language list. Each was read in the instant after a click. Every refusal stays.
 - A second save is no longer taken as done from the first save's "Last saved" words.
 - A page's search words are saved: the language list opens from its box, because an input lies over the chosen word and takes the click.
@@ -16,9 +17,6 @@
 - Ending a split test follows the real screen (seen December 24, 2026). There is no stop button: "Declare this as Winner" on the picture of the page that stays ends the test AND DELETES THE OTHER PAGE from the step. The recipe answers yes only to that one known question, reads the kept page as the control afterwards, and the by-hand steps say before the press what is deleted. A capture no longer has to name a stop control that does not exist.
 - The split test's numbers are read from Convert & Flow's own table, where the two versions stand over the columns. "-" is not counted, never zero.
 - A stopped step keeps the recipe's own fixed words in `state.json` and in its answer (`reason`). The text of any other error is still never kept.
-
-## [v27.1.127] - 2026-12-24 - media calls name a browser
-
 - The media folder and media upload calls send a `User-Agent` that Convert & Flow accepts; Python's own name was refused with 403 (error 1010).
 
 ## [v27.1.124] - 2026-12-24 - Preview links on an account's own link address

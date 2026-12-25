@@ -46,7 +46,9 @@ def run_recipe(operation, inputs, probes, evidence_root, input_dir=None):
 '''
 LISTS = f'''import importlib.util, json
 from functools import partial
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+DOMAIN = Path(__file__).with_name("domain")  # there once the owner has chosen the funnel's domain
 spec = importlib.util.spec_from_file_location("real_ghl_funnels_read", {str(REPO / SKILL6 / "tools/ghl_funnels_read.py")!r})
 real = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(real)
@@ -56,12 +58,13 @@ def account(request, timeout):
     made = [one["inputs"] for one in asked() if one["operation"] in ("funnels.create", "funnels.add_page")]
     pages = [{{"_id": f"page-{{n}}", "locationId": location, "funnelId": "funnel-1", "name": one["page_name"], "stepId": f"step-{{n}}"}}
              for n, one in enumerate(made, 1)]
-    rows = {{"funnels": [{{"_id": "funnel-1", "locationId": location, "domainId": "domain-1"}}] if made else [], "count": min(len(made), 1)}}
+    rows = {{"funnels": [{{"_id": "funnel-1", "locationId": location, "domainId": "domain-1" if DOMAIN.is_file() else "", "steps": [{{"pages": [one["_id"]]}} for one in pages]}}] if made else [], "count": min(len(made), 1)}}
     class Answer:
         getcode = staticmethod(lambda: 200)
         read = staticmethod(lambda: json.dumps(rows if "/funnel/list" in request.full_url else {{"pages": pages}}).encode())
     return Answer
-list_funnels = partial(real.list_funnels, pit="played", opener=account)
+list_funnels = real.list_funnels = partial(real.list_funnels, pit="played", opener=account)
+funnel_domain = real.funnel_domain
 list_pages = partial(real.list_pages, pit="played", opener=account)
 '''
 # Skill 6's own verifier, and so its own publish gate; only the browser session it opens is played.
@@ -211,10 +214,16 @@ class TestFromTheOwnersYesToAPromotedWinner(Walk):
         yes = self.agreed(inbox, "publish", "page.publish", {"kind": "page", "id": f"{RUN}:solo:A", "revision": 1}, "Publish the page for solo owners.")
         solo = {"page_key": "solo", "version": "A", "revision": 1, "page_id": pages["solo"]}
         self.live.write_text("<html><body>Nothing is here yet.</body></html>", encoding="utf-8")
-        told = self.typed("--client", CLIENT, "--run", RUN, "--action", "page.publish", "--inputs-file", self.file("publish.json", solo), *yes, code=3)
+        publish = ("--client", CLIENT, "--run", RUN, "--action", "page.publish", "--inputs-file")
+        told = self.typed(*publish, self.file("publish.json", solo), *yes, code=3)
+        self.assertIn("These have no publish yes yet: teams version A.", told["message"], "the domain opens both pages of the funnel")
+        teams_yes = self.agreed(inbox, "publish", "page.publish", {"kind": "page", "id": f"{RUN}:teams:A", "revision": 1}, "Publish the page for small teams.")
+        self.typed(*publish, self.file("teams.json", {**solo, "page_key": "teams", "page_id": pages["teams"]}), *teams_yes, code=3)
+        told = self.typed(*publish, self.file("publish.json", solo), *yes, code=3)
         self.assertIn(f"/page-builder/{pages['solo']} and click Publish at the top right", told["recovery_action"])
-        self.assertEqual(4, len(told["details"]["by_hand"]))
-        self.assertEqual([], self.kept("skill06_publish"))
+        self.assertEqual(6, len(told["details"]["by_hand"]))
+        self.assertEqual([False, False], [one["body"]["published"] for one in self.kept("skill06_publish")])
+        (self.asked_of_the_account.parent / "domain").touch()  # the owner chooses the domain and presses Publish
         self.show_visitors(pages["solo"])
         self.assertEqual("https://www.example.com/solo", self.ask("page.publish", solo, *yes)["address"])
         [destination] = self.kept("destination")

@@ -726,6 +726,7 @@ def assert_no_publication(payload: Dict[str, Any]) -> None:
     ``ghl_rest_canvas.autosave_body`` keeps a page UNPUBLISHED via
     ``pageType: "draft"`` (the live pointer never moves). This gate makes that
     a checked invariant instead of a default a caller can quietly override.
+    It says nothing about privacy: ``ghl_funnels_read.funnel_domain`` does.
     """
     if not isinstance(payload, dict):
         raise PublicationRefused("payload must be a dict")

@@ -520,7 +520,7 @@
    "audience": "Solo owners who clicked the ad",
    "amount": null,
    "expires_at": "2027-01-01T00:00:00Z",
-   "undo": "The page goes back to a draft."
+   "undo": "Empty the Domain field of the funnel, and the page has no public address."
   },
   "approval_kind": "publish",
   "approval": {
@@ -536,7 +536,7 @@
     "audience": "Solo owners who clicked the ad",
     "amount": null,
     "expires_at": "2027-01-01T00:00:00Z",
-    "undo": "The page goes back to a draft."
+    "undo": "Empty the Domain field of the funnel, and the page has no public address."
    },
    "status": "approved",
    "decided_by": {"kind": "owner", "id": "owner-1"},
@@ -555,7 +555,7 @@
    "object": {"kind": "page", "id": "run-a:solo:A", "revision": 1},
    "amount": null,
    "expires_at": "2027-01-01T00:00:00Z",
-   "recovery": "The page goes back to a draft."
+   "recovery": "Empty the Domain field of the funnel, and the page has no public address."
   },
   "interruption": {"stopped_jobs": ["job-1"], "to_reconcile": []},
   "playbook_rules": {"path": "author_class", "primary_record": "registration", "quality_event": "attendance", "restricted_category": null, "needs_review": false},

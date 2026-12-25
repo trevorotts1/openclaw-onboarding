@@ -24,7 +24,14 @@ class Writing(unittest.TestCase):
     def test_the_questions_are_skill_71s_own(self):
         bank = {one["id"] for one in json.loads((SHARED / "client_intake/question-bank.json").read_text())["questions"]}
         self.assertEqual({name for name, _ in writing.QUESTIONS + writing.SALES_QUESTIONS + writing.OPTIONAL_QUESTIONS} - bank,
-                         {"checkout_url", "checkout_price", "logo_colors", "logo_picture"})
+                         {"checkout_url", "checkout_price", "logo_colors", "logo_picture", "audience_profile"})
+
+    def test_the_groups_of_people_are_asked_with_the_first_questions_and_hold_no_page_back(self):
+        first = {one["name"]: one for one in writing.missing({}, None, "standard")}
+        self.assertTrue(first["audience_profile"]["optional"])
+        self.assertNotIn("audience_profile", {one["name"] for one in writing.missing(writing.answers(offer(audience_profile="Parents")), None, "standard")})
+        said = {**{name: "said" for name, _ in writing.QUESTIONS}, "deliverables": "a; b; c; d; e", "page_pictures": "said"}
+        self.assertEqual(writing.missing(said, "opt_in", "standard"), [])
 
     def test_the_most_pictures_are_the_layouts_own(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -56,6 +63,18 @@ class Writing(unittest.TestCase):
         said["page_pictures"] += "\nhttps://storage.googleapis.com/msgsndr/here/media/9.png Bread 9"
         self.assertEqual(writing.missing(said, "opt_in", "standard"), [])
 
+    def test_a_part_of_the_pictures_joins_the_ones_sent_before_and_a_whole_list_takes_their_place(self):
+        def lines(*numbers, words="Bread"):
+            return "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png {words} {n}" for n in numbers)
+
+        first, whole = lines(*range(5)), lines(*range(1, 10))
+        self.assertEqual(writing.with_kept_pictures(None, first), (first, ""))
+        self.assertEqual(writing.with_kept_pictures(offer(page_pictures=first), lines(*range(5, 10))), (lines(*range(10)), "added to the 5 sent before"))
+        self.assertEqual(writing.with_kept_pictures(offer(page_pictures=whole), whole), (whole, ""), "the same list again is no news")
+        kept, _ = writing.with_kept_pictures(offer(page_pictures=first), lines(4, words="A better word"))
+        self.assertEqual(kept, lines(*range(4)) + "\n" + lines(4, words="A better word"), "one picture is there once, under its newest words")
+        self.assertEqual(writing.with_kept_pictures(offer(page_pictures=first), whole), (whole, "in place of 1 sent before"))
+
     def test_a_layout_with_more_places_than_pictures_stops_before_the_writing(self):
         """The layout is known only to Skill 71; what it needs is said before a model is asked for a word, and before a picture is opened."""
         from unittest import mock
@@ -74,7 +93,7 @@ class Writing(unittest.TestCase):
         needed = [name for name, _ in writing.QUESTIONS]
         self.assertEqual(names(writing.answers(None), "sales"), [*needed, "price", "checkout_url", "checkout_price", "page_pictures"])
         self.assertEqual(writing.answers(offer("found", offer_name="Class")), {})
-        self.assertEqual(writing.answers(offer(audience_profile="Parents")), {"audience": "Parents"})
+        self.assertEqual(writing.answers(offer(audience_profile="Parents")), {"audience": "Parents", "audience_profile": "Parents"})
         colours = {"facts": [{"name": "brand_colour", "value": one, "state": "confirmed"} for one in ("#112233", "#FFFFFF")]}
         self.assertEqual(writing.answers(colours), {"brand_colors": "#112233, #FFFFFF", "logo_colors": "#112233, #FFFFFF"})
         self.assertEqual(writing.answers(offer(brand_colors="navy", logo_colors="orange")), {"brand_colors": "navy", "logo_colors": "orange"})
@@ -523,6 +542,45 @@ class Writing(unittest.TestCase):
             desk.Desk.primary(Path(folder))
             self.assertEqual(desk.read(held)["ctas"], [{"label": "Join", "primary": True}, {"label": "Join now"}])
 
+    def test_what_the_intake_settles_is_set_again_after_every_draft(self):
+        """A page the look sent back was lost: its first button was still named the main one, so the copy check asked for a
+        button to a form, the writer gave it one, and the page's builder refused that."""
+        from unittest import mock
+
+        checkout = "https://pay.example.test/class"
+        for kind, right, wrong, link in (("sales", "external_link", "form_pop", checkout), ("opt_in", "form_pop", "external_link", None)):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as folder:
+                run = Path(folder)
+                desk.write(run / "writing/facts.json", {"answers": {"offer_name": "The Class", "business_name": "Walk Bakery"}})
+                desk.write(run / "intake.json", {"page_kind": kind, "copy_version": "long-form", "checkout_url": checkout,
+                                                 "funnel_handoff": {"form": {"name": "Join", "form_id": "form-1"}}})
+                at_work = desk.Desk(SKILL_71, folder)
+                import assemble
+                link = link or "#" + assemble.POPUP_PREFIX
+                drafted = {"copy_version": "short", "page_version": "short", "offer_name": "Another Class", "cta_destination": "https://other.example.test",
+                           "sections": ["9"], "title": "Bread", "copy": {"1": {"headline": "Bake"}}, "pictures": {"1": {"photo": "IMG-002"}},
+                           "ctas": [{"section": "1", "label": "Save my place", "handoff_type": wrong, "primary": True,
+                                     "destination": "https://other.example.test"}],
+                           "parts": {"closing": {"headline": "Come"}, "footer": {"name": "Somebody Else", "small_print": "Baked here."}}}
+                desk.write(run / "copy/copy-manifest.json", drafted)
+                desk.write(run / "copy/public-copy.md", "Bake.\n\n[**Save my place**](https://other.example.test)\n\n[Read on](#more)\n")
+                with mock.patch.object(at_work, "layout", lambda: (assemble, desk.read(run / "intake.json"), {}, [{"section": "1"}, {"section": "2"}])), \
+                        mock.patch.object(at_work, "trial", lambda _stage: []), self.assertRaises(desk.Stop):  # the words are no whole page
+                    at_work.check("copy")
+                self.assertEqual(desk.read(run / "copy/copy-manifest.json"), {
+                    **drafted, "copy_version": "long-form", "page_version": "long-form", "offer_name": "The Class", "cta_destination": link,
+                    "sections": ["1", "2"], "ctas": [{"section": "1", "label": "Save my place", "handoff_type": right}],
+                    "parts": {"closing": {"headline": "Come"}, "footer": {"name": "Walk Bakery", "small_print": "Baked here."}}}, "words and pictures stay")
+                self.assertEqual((run / "copy/public-copy.md").read_text(encoding="utf-8"), f"Bake.\n\n[**Save my place**]({link})\n\n[Read on](#more)\n")
+
+                fonts = {"fonts": desk.TRIAL_FONTS, "font_rationale": "They fit.", "fonts_source": "chosen", "stage": "copy"}
+                desk.write(run / "font-action-plan/font-map.json", fonts)
+                at_work.settle("font-action-plan")
+                self.assertEqual(desk.read(run / "font-action-plan/font-map.json"), {**fonts, **desk.FONT_MAP})
+                desk.write(run / "copy/copy-manifest.json", "{no json")
+                at_work.settle("copy")
+                self.assertEqual((run / "copy/copy-manifest.json").read_text(encoding="utf-8"), "{no json", "the checks name a file that cannot be read")
+
     def test_a_blocked_look_sends_the_words_back_and_the_page_is_looked_at_again(self):
         bad = [rig.look_doc("failed", failing_lines=[("doubts_answered", "The same line stands under every button.")])] * 3
         good = [rig.look_doc("passed")]
@@ -624,7 +682,8 @@ class Writing(unittest.TestCase):
                 adapter = rig.Skill71Adapter(host, rig.stand_ins.StoreStandIn(host=host, now=rig.stand_ins.Clock(),
                                                                              stage_reporter=rig.stand_ins.StageReporterStandIn()))
                 said = {**{name: "said" for name, _ in writing.QUESTIONS}, "deliverables": "a; b; c; d; e",
-                        "page_pictures": "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Bread" for n in range(9))}
+                        "page_pictures": "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Bread" for n in range(9)),
+                        "audience_profile": "Parents"}
                 adapter._latest_body = lambda _client, _run, kind: offer(**said) if kind == "offer" else None
                 ended = adapter.handle(rig.page_revision_commands({"page_kind": "opt_in"}))
                 self.assertEqual(host.kept.exists(), bool(cut_at), ended["message"])
@@ -640,6 +699,7 @@ class Writing(unittest.TestCase):
             self.assertTrue(did[0].endswith(adapter_module.RETURNED + second))
             did, ended, run = computer()
             self.assertEqual(did, ["", "look"], "both rewrites are used, so this look is the last")
+            self.assertNotIn("audience_profile", desk.read(run / "writing/facts.json")["answers"], "it plans the pages and is no word of theirs")
             self.assertRegex(ended["message"], "The page is not offered, because the look still marks down")
             self.assertEqual(desk.read(run / adapter_module.LOOK_COUNT), {}, "an ask after the answer starts anew")
 
@@ -653,7 +713,8 @@ class Writing(unittest.TestCase):
             self.assertIn("the look at it was cut off 3 times before it ended", ended["message"])
             self.assertEqual(desk.read(run / adapter_module.LOOK_COUNT), {})
 
-    def test_a_reviewer_that_stopped_is_asked_once_more_and_its_reason_is_told(self):
+    def test_the_look_is_asked_once_and_the_last_reviewers_reason_is_told(self):
+        """Skill 71 starts the second reviewer itself, in every round; one more here would be more tries at the code word."""
         from unittest import mock
 
         stopped = {"exit_code": 1, "output": "REVIEWER round 1: exit 1 (session r1)\nThe model answer was cut off after 3 tries.\nFAIL: the look is refused"}
@@ -675,10 +736,14 @@ class Writing(unittest.TestCase):
                     return adapter._reviewer_stopped(adapter._look(folder, rig.CLIENT, rig.RUN, Path(folder))), len(left)
 
             passed = {"exit_code": 0, "output": "REVIEWER round 1: exit 0 (session r1)\nPASS"}
-            self.assertEqual(look([stopped, passed]), ("", 0))
-            self.assertEqual(look([stopped, stopped, passed]), ("The model answer was cut off after 3 tries.", 1))
+            self.assertEqual(look([stopped, passed]), ("The model answer was cut off after 3 tries.", 1))
             self.assertEqual(look([stopped, passed], writes=True)[1], 1, "a score that was given stands")
-            self.assertEqual(look([passed, passed])[1], 1)
+            self.assertEqual(look([passed, passed]), ("", 1))
+            second = {"exit_code": 0, "output": "REVIEWER round 3: exit 1 (session r3)\nno model here can see pictures\nPACKET: p\n"
+                                                "REVIEWER round 3: exit 0 (session r3-second)\nPASS"}
+            self.assertEqual(look([second, passed]), ("", 1), "the second reviewer finished")
+            silent = {"exit_code": 1, "output": "REVIEWER round 1: exit 0 (session r1)\nPASS\nREVIEWER round 2: exit None (session r2)\nFAIL: the look is no sight"}
+            self.assertEqual(look([silent, passed]), ("it gave no reason", 1))
 
     def test_the_words_set_aside_come_back_once(self):
         with tempfile.TemporaryDirectory() as folder:

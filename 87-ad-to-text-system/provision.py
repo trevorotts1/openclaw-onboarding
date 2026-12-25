@@ -134,7 +134,8 @@ def nonpilot_session_anchor(config, profile, inputs, grant):
             'AD_TO_TEXT_SESSION_APPROVAL_ID':approval_id,'AD_TO_TEXT_SESSION_BOARD_DB':board}
 
 
-def stage(config,root):
+def stage(config,root,*,check_only=False):
+    """Validate and stage. check_only stops after every pre-write gate."""
     central=config["centralOrigin"]
     require(secure(central) and central=="https://"+urlsplit(central).hostname)
     rows = roster(read(config["rosterFile"]))
@@ -178,6 +179,18 @@ def stage(config,root):
     session_anchor = nonpilot_session_anchor(config,p,inputs,grant)
     for lane in ("writer","receiver","backfill"):
         require(inputs[lane].get("AD_TO_TEXT_CRM_STATE_DIR",str(state)) == str(state))
+    if check_only:
+        # Every pre-write gate has passed. Key generation, lane signing and
+        # digest checks run only in a real staging directory.
+        return {"schema":"ats.provision-check.v1","ok":True,
+                "installationId":p["installationId"],
+                "permissionRevision":p["permissionRevision"],
+                "pilotOnly":p["pilotOnly"],
+                "centralOrigin":central,
+                "stateDir":str(state),
+                "stateMarker":"present" if marker.exists() else "absent",
+                "grantBound":grant is not None,
+                "releasableRevision":not p["permissionRevision"].startswith("setup-")}
     if not marker.exists():
         save(marker,bound)
     keys = {role:secrets.token_hex(32) for role in ACTIONS}
@@ -256,12 +269,36 @@ def stage(config,root):
                              "sha256":hashlib.sha256(encode(server).encode()).hexdigest()})
 
 
+def preflight(config):
+    """Run the pre-write provisioning gates and return a non-secret summary.
+
+    Nothing is written: no state marker, keys, pins, lane files or staged.json.
+    Per-lane validation, key generation and the staged digest still run only in
+    a real provision.py invocation into a new destination directory.
+    """
+    return stage(config,None,check_only=True)
+
+
 def main():
     os.umask(0o077)
     ap=argparse.ArgumentParser()
     ap.add_argument("input",type=Path)
-    ap.add_argument("destination",type=Path)
+    ap.add_argument("destination",type=Path,nargs="?")
+    ap.add_argument("--check",action="store_true",
+                    help="validate the pre-write provisioning gates; print JSON; write nothing")
     args=ap.parse_args()
+    if args.check:
+        if args.destination is not None:
+            sys.exit("--check writes nothing and takes no destination directory.")
+        try:
+            print(json.dumps(preflight(read(args.input)),sort_keys=True,separators=(",",":")))
+        except Exception as exc:
+            print(json.dumps({"schema":"ats.provision-check.v1","ok":False,
+                              "error":type(exc).__name__},sort_keys=True,separators=(",",":")))
+            raise SystemExit(2)
+        return
+    if args.destination is None:
+        sys.exit("A new destination directory is required.")
     private(args.destination.parent,True)
     args.destination.mkdir(mode=0o700,exist_ok=False)
     stage(read(args.input),args.destination)

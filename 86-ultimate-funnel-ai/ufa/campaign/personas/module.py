@@ -52,7 +52,7 @@ CONNECT_DOMAIN_SAY = ("Set-up step: connect a domain in Convert & Flow's setting
                       "one; add the domain and its DNS record yourself. "
                       "Then choose it in the funnel itself: Sites, Funnels, your funnel, Settings, Domain, Save.")
 CONNECT_DOMAIN_WHY = "A split test needs your own web address connected in Convert & Flow."
-ADDRESS_NOTE = ("These are the planned addresses of draft pages. Each one is proven only when its page is installed "
+ADDRESS_NOTE = ("These are the planned addresses of pages that are not live. Each one is proven only when its page is installed "
                 "at that path and read back.")
 NO_RESULT_NOTE = "This plan states no result: it claims no visits, sign-ups, winners or lift."
 

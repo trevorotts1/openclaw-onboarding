@@ -12,6 +12,7 @@ from .journal import InstallationBlocked, digest
 RECORD = "AD_TO_TEXT_REGISTERED_LINES"
 DOMAIN = b"ats.registered-lines.v1\n"
 ROLES = ("WRITER", "EVENT", "HISTORY")
+CHANNEL = "SMS"
 
 
 def _encode(record):
@@ -41,7 +42,7 @@ def provision_lines(env, target, lines, role, pilot, contacts):
             or bool(contacts) != pilot or (pilot and len(lines) != 1)):
         raise InstallationBlocked("Invalid registered receiving line input")
     signing = Ed25519PrivateKey.generate()
-    payload = {"scope": target, "role": role, "pilotOnly": pilot,
+    payload = {"scope": target, "role": role, "pilotOnly": pilot, "channel": CHANNEL,
                "lines": lines if role != "HISTORY" else [],
                "contacts": digest(contacts) if role != "WRITER" else None}
     signed = {"payload": payload, "signature": signing.sign(DOMAIN + _encode(payload)).hex()}
@@ -62,7 +63,8 @@ def verify_registration(env, role):
         record = json.loads(env[RECORD])
         data = record["payload"]
         key.verify(bytes.fromhex(record["signature"]), DOMAIN + _encode(data))
-        if (data["scope"] != scope(env) or data["role"] != role or type(data["pilotOnly"]) is not bool
+        if (data.get("channel") != CHANNEL
+                or data["scope"] != scope(env) or data["role"] != role or type(data["pilotOnly"]) is not bool
                 or env["AD_TO_TEXT_PILOT_ONLY"] != ("1" if data["pilotOnly"] else "0")):
             raise ValueError
         if role == "HISTORY":
@@ -95,4 +97,5 @@ def registered_number(location, number, *, pilot=None):
         raise InstallationBlocked("Receiving line is not in this installation's signed registration")
     # This asserts owner designation only. Delivery still requires a signed
     # HighLevel callback and independent native sender and recipient readback.
-    return {"phoneNumber": number, "locationId": location, "registrationDigest": evidence}
+    return {"phoneNumber": number, "locationId": location, "channel": CHANNEL,
+            "registrationDigest": evidence}

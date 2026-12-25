@@ -224,7 +224,7 @@ class TestPlanAnswersField(RecordCase):
     WITHOUT = ('{"action":"page.publish","amount":null,"audience":"Solo owners who clicked the ad",'
                '"expires_at":"2027-01-01T00:00:00Z","kind":"publish",'
                '"object":{"id":"run-a:solo:A","kind":"page","revision":1},'
-               '"plan":"Publish the page for solo owners.","undo":"The page goes back to a draft."}')
+               '"plan":"Publish the page for solo owners.","undo":"Empty the Domain field of the funnel, and the page has no public address."}')
 
     def test_absent_or_both_answers_read(self):
         base = shape("approval_request")

@@ -317,16 +317,18 @@ class TestPublishGate(unittest.TestCase):
             self.assertIn("owner-gated proof run", res["message"])
             builder = "https://app.gohighlevel.com/location/location-a/page-builder/page-1"
             self.assertIn(f"Open {builder} and click Publish", res["recovery_action"])
-            self.assertIn(builder, res["details"]["by_hand"][0])
-            self.assertIn("blue Publish button at the top right", res["details"]["by_hand"][1])
-            self.assertTrue(res["details"]["by_hand"][2].endswith("choose your domain under Domain and press Save."))  # a new funnel has no domain
+            clicks = res["details"]["by_hand"]
+            self.assertIn("choose your domain under Domain and press Save", clicks[1])  # a new funnel has no domain
+            self.assertIn("anyone can open every page of this funnel", clicks[1])
+            self.assertIn(builder, clicks[2])
+            self.assertIn("blue Publish button at the top right", clicks[3])
             w.module.page_read = mock.Mock(side_effect=OSError("no such address yet"))
             res = w.module.handle(w.publish_ask(revision=1, page_id="page-1"))
-            self.assertEqual(("refused", "unavailable", 4), (res["state"], res["failure_code"], len(res["details"].get("by_hand", ()))), res["message"])
+            self.assertEqual(("refused", "unavailable", 6), (res["state"], res["failure_code"], len(res["details"].get("by_hand", ()))), res["message"])
             address, asked = w.store.get("client-a", "skill06_current", "run-a:solo:A")["body"]["seo"]["canonical"], []
             for served, state in (("<p>the old page</p>", "refused"), (code, "done")):
                 w.module.page_read = lambda url: asked.append(url) or {"ok": True, "body": served}
-                self.assertIsNone(w.store.get("client-a", "skill06_publish", "run-a:solo:A:r1"))
+                self.assertFalse(w.store.get("client-a", "skill06_publish", "run-a:solo:A:r1")["body"]["published"])
                 res = w.module.handle(w.publish_ask(revision=1, page_id="page-1"))
                 self.assertEqual(state, res["state"], "only a page read back live is recorded as published")
             self.assertEqual([address] * 2, asked)

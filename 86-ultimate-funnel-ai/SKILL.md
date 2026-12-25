@@ -1,7 +1,7 @@
 ---
 name: ultimate-funnel-ai
 description: "Plan, connect, measure and improve a client's ad-to-outcome campaign as one campaign record: confirm the offer and audiences, match every ad promise to its page, give each audience page two versions, count what visitors saw and did once, keep undo points, run Convert & Flow's own split tests, send named alerts, reconcile the numbers daily, write the weekly report and give one plain next recommendation. Use when the owner asks for ads matched to pages, wants to know which ads brought people who showed up or booked, or wants an ad-to-result campaign improved step by step. A request for ads alone stays with Skill 48, a focused page with Skill 71, a multi-step funnel with Skill 49, and a seasonal sale launch with Skill 83."
-version: 1.0.9
+version: 1.0.6
 ---
 
 # Ultimate Funnel AI (Skill 86)
@@ -181,6 +181,11 @@ result names the client's `next_idea`: build it with `page.build_version_b`, put
 send `test.register` under a new test id. The owner may leave out an idea that needs a paid picture (B2)
 or real proof (B8); the idea after it is accepted too.
 
+What each idea B0 to B8 changes stands in `ufa/core/contracts/schemas/common.json`, under `idea`. The plan of a yes to
+version B says "Version B changes only" and those exact words. For B0, B3 and B4 it goes on with a colon and the owner's own
+new words in double quotes, which `words` then carries, or says "The writer chooses the words." A build of anything else
+than the yes named is refused.
+
 A `page.restore` that did not verify locks the page. Read the live page, settle it, then send
 `page.unlock` (`page_key`).
 
@@ -216,7 +221,15 @@ Result:
 ## Nothing live on its own
 
 Skill 86 asks for the owner's yes before anything is published, spent, sent or
-switched on a live route, and asks again at the moment of action. It never calls a
+switched on a live route, and asks again at the moment of action. A page in Convert &
+Flow is public as soon as its funnel has a domain, without any press of Publish. So
+`page.install` puts a page into a new funnel, which has none, and refuses a funnel
+that has one before any write. The way on is a new funnel, or the owner's yes to the
+sentence the refusal gives as its plan (`approval.ask`, kind `automation_write`,
+action `page.install`, that page and revision). Choosing the domain is part of the
+publish step; it opens every page of that funnel, so each one needs its own yes, and
+the plan the owner reads says so. Whoever has the preview link can open the page
+before that. It never calls a
 hosting service outside Convert & Flow: every page a visitor sees lives inside the
 client's own Convert & Flow account. No key, setting or account of the cloud app's
 web host or database is placed on any box. No file of this skill writes outside the

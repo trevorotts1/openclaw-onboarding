@@ -9,7 +9,7 @@ Entry points:
     .quiz(client_id, run_id)
         -> the offered `quiz` stored record, or None
     .install(client_id, run_id, ...)
-        -> the Result of Skill 6's `page.install` as a draft page inside Convert & Flow
+        -> the Result of Skill 6's `page.install`: the page inside Convert & Flow, not published
     .publish(client_id, run_id, page_id=..., approval_refs=...)
         -> the Result of Skill 6's `page.publish`; the owner's decided publish yes is required
 
@@ -333,8 +333,8 @@ class Quiz:
                 "canonical": canonical}
 
     def install(self, client_id, run_id, *, binding_id=None, principal=None, funnel_id=None, funnel_name=None,
-                page_name=None, path="/quiz", seo=None):
-        """Install the offered quiz page into Convert & Flow as a draft through Skill 6 (F25)."""
+                page_name=None, path="/quiz", seo=None, approval_refs=()):
+        """Install the offered quiz page into Convert & Flow, not published, through Skill 6 (F25)."""
         client = self._named(client_id)
         record = self.quiz(client, run_id)
         if record is None:
@@ -355,7 +355,7 @@ class Quiz:
                   "seo": seo, "chooser_file": None}
         seed = hashlib.sha256(records.canonical([run_id, "page.install", record_id, revision, inputs]).encode("utf-8")).hexdigest()
         return self._run(skill06, scope, principal, binding, "page.install", {"kind": "page", "id": record_id},
-                         revision, inputs, [], seed)
+                         revision, inputs, [str(item) for item in approval_refs], seed)
 
     def publish(self, client_id, run_id, *, page_id, approval_refs=(), binding_id=None, principal=None):
         """Publish the installed quiz page; Skill 6 asks for the owner's decided publish yes."""

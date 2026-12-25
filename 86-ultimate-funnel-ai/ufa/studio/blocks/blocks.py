@@ -290,7 +290,7 @@ class Blocks:
     def _applied(self, command, record_id, body, prior_revision, new_revision, block_id, change, *, failed=False):
         message = f"{change['line']} Revision {prior_revision} is now revision {new_revision} of page {body['page_key']} version {body['version']}."
         if failed:
-            message += " It failed Skill 71's page checks and is kept as a draft; it cannot be offered or published."
+            message += " It failed Skill 71's page checks and is kept here as a draft; it cannot be offered or published."
         elif body["needs_look"]:
             message += " It cannot be offered or published until it passes."
         details = {"page_key": body["page_key"], "version": body["version"], "revision": new_revision,

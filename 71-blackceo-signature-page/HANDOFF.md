@@ -84,8 +84,10 @@ carrying a non-empty `submission_id` or `contact_id` AND a `source` that is
 empty or non-string identifier, or any other `source` value never
 authorizes routing: the handoff records `routing: {authorized: false}` with
 the failure named in its basis, `receipt_binding: "unidentified"`, and the
-page result's `blockers` names it. Presence alone is not enough. (The
-Skill 6 delivery adapter that writes the receipt is still not built here;
+page result's `blockers` names it. Presence alone is not enough. (On the
+page itself `shared-utils/signature_launch/design/native_form_delivery.js`
+now takes the capture to the owner's native form. Writing the run's
+receipt record is still not built here;
 this is the shape the guard demands of whatever does, and
 `tests/test_routing_guard_receipt.py` pins it.)
 
@@ -141,7 +143,10 @@ and the R71H seam (doc 07 section 5: after installation, return
 verified form/page IDs and the automation handoff through the actual
 delegated S06/S44 route; documentation-only handoff is insufficient):
 
-- **S06 delivery adapter:** consume `sl:interest-capture`; perform the
+- **S06 delivery adapter** (the page half is built:
+  `native_form_delivery.js` opens the native form filled in and calls
+  `markVerified` when that form reports a contact; the run half below is
+  not): consume `sl:interest-capture`; perform the
   actual native submission binding the component's
   `native_field_map` (`first_name`, `last_name`, `email`, `phone`) to
   the native form; call `markVerified(prefix, receipt)` ONLY with a

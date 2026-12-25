@@ -40,6 +40,7 @@ class FakeSkill6:
             "funnels.split_finish": {"status": "SPLIT_FINISHED_AND_REOPENED", "kept": "B", "kept_page_id": "page-2"},
             "funnels.split_stats": {"status": "SPLIT_STATS_READ", "numbers": [{"version": "A", "visits": 10, "sign_ups": 1},
                                                                               {"version": "B", "visits": 11, "sign_ups": 2}]}}
+        self.funnel = {"domain": False, "pages": ["page-1", "page-2", "page-3", "page-4"]}  # a new funnel has no domain; None: it cannot be read
         self.page_step = {"step_id": "step-1", "page_name": "Solo owners"}
         # The shape capability_probe.run_probe() returns: raw lane names plus operationCapabilities.
         self.raw_probe = {
@@ -88,6 +89,10 @@ class FakeSkill6:
                 value = {"url": f"https://media.example.com/{args['name']}", "fileId": f"file-{len(self.uploads)}"}
             elif op == "page_step":
                 value = dict(self.page_step)
+            elif op == "funnel":
+                if self.funnel is None:
+                    return _fail("GET /funnels/funnel/list: HTTP 401", "FunnelsReadError")
+                value = dict(self.funnel)
             elif op == "visit":
                 if args["address"] in self.closed_pages:
                     return _fail("the page answered HTTP 404", "RuntimeError")

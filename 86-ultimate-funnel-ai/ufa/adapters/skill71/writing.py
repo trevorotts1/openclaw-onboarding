@@ -32,6 +32,9 @@ SALES_QUESTIONS = (
     ("checkout_price", "What price does that checkout page show?"),
 )
 OPTIONAL_QUESTIONS = (
+    # personas/rules.py plans one page for each of these groups; asked only later, it cost the owner one more card and the agent four commands
+    ("audience_profile", "Which groups of people is this for? Name one or more, each in a few words, with commas between them, like "
+                         "first-time authors, busy coaches. Each group can get a page of its own."),
     ("brand_colors", "What are your brand colors? Send color codes like #1A2B3C, or color names."),
     ("logo_picture", "What is the address of your logo picture (PNG or JPG) in your Convert & Flow media library? It goes at the top of the page."),
     ("fonts", "Which fonts does your brand use? Name one for headlines and one for text, or say none yet and I choose them for you."),
@@ -49,7 +52,23 @@ def picture_question(form):
     return ("page_pictures", f"Send the addresses of your own pictures from your Convert & Flow media library, {FEWEST_PICTURES} at least and "
                              f"{PICTURES[form]} at most, one on each line, each followed by a few words that say what it shows. The page shows "
                              "each picture once and some layouts have more places than others, so send as many different ones as you can: you, your "
-                             "place, what people get and people using it, not stock pictures. The page cuts the edges of a picture, so words in it stand in its middle.")
+                             "place, what people get and people using it, not stock pictures. The page cuts the edges of a picture, so words in it stand in its middle. "
+                             f"Send all of them in one answer: fewer than {FEWEST_PICTURES} sent later are added, {FEWEST_PICTURES} or more take the place of the earlier ones.")
+
+
+def with_kept_pictures(offer_body, sent):
+    """(the picture lines to keep, what becomes of the ones sent before). Fewer than a page needs are a part of the owner's
+    list, so they join it; a whole list takes its place."""
+    def by_address(lines):
+        return {found.group(0): line for line in re.split(r"\n+|(?<=\S)\s+(?=https?://)", lines) for found in [re.search(r"https?://\S+", line)] if found}
+
+    before, now = by_address(answers(offer_body).get("page_pictures") or ""), by_address(sent)
+    left = [address for address in before if address not in now]
+    if not now or not left:
+        return sent, ""
+    if len(now) < FEWEST_PICTURES:
+        return "\n".join({**before, **now}.values()), f"added to the {len(before)} sent before"
+    return sent, f"in place of {len(left)} sent before"
 
 
 def answers(offer_body):

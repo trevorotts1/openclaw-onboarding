@@ -53,7 +53,7 @@ class TestTheThreeDoors(World):
         asked = self.ask("approval.ask", {"request": {
             "kind": "publish", "action": "page.publish", "object": {"kind": "page", "id": f"{RUN}:solo:A", "revision": 2},
             "plan": "Publish the page for solo owners.", "audience": "Solo owners who clicked the ad", "amount": None,
-            "expires_at": "2027-01-10T00:00:00Z", "undo": "The page goes back to a draft."}},
+            "expires_at": "2027-01-10T00:00:00Z", "undo": "Empty the Domain field of the funnel, and the page has no public address."}},
             target=self.page_target("solo", "A"), door="chat")
         approval_id = asked["details"]["approval_id"]
         self.assertEqual("pending", asked["details"]["status"])
