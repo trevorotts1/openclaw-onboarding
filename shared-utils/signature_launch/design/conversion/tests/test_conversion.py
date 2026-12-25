@@ -222,6 +222,28 @@ class Plan(RunCase):
         with self.assertRaisesRegex(cp.PlanError, "reassurance"):
             self.plan(reassurance="Cancel whenever you like.")
 
+    def test_a_line_under_a_button_is_finished_words_for_the_visitor_or_refused(self):
+        """The first seven stood on real pages, the next say the same with another verb; the last ones are good and stay."""
+        for line, why in (("No form; opens the checkout page.", "how the page is built.*two scraps"), ("Opens the checkout page.", "how the page is built"),
+                          ("Opens the checkout page; no form here.", "how the page is built.*two scraps"), ("Opens checkout to pay and enroll.", "how the page is built"),
+                          ("Missed it; recording yours.", "two scraps"), ("Two hours; workbook kept.", "two scraps"), ("One page; Friday checklist.", "two scraps"),
+                          ("Two hours \u2014 workbook kept.", "two scraps"), ("This button opens a short form.", "how the page is built"),
+                          *((line, "how the page is built") for line in (
+                              "Leads to the checkout page.", "Takes you to the checkout page.", "Goes to the checkout page.", "Links straight to checkout.",
+                              "Sends you to our secure checkout.", "Checkout page opens next.", "A short form opens next.", "Button leads to checkout.",
+                              "Leads to checkout, no sign-up.", "No opt-in, just the class."))):
+            with self.subTest(line=line):
+                self.make_run()
+                for name in ("copy/internal-manuscript.md", "copy/public-copy.md"):
+                    self.write(name, (self.run_dir / name).read_text(encoding="utf-8").replace(LINE, line))
+                with self.assertRaisesRegex(cp.PlanError, why):
+                    self.plan()
+        cp.refuse_unfit_small_print(["You get the link by email.", "We email you the link right after you pay.", "The link arrives in your inbox.",
+                                     "No sign-up fee.", "The class takes you to a finished plan.", "Your workbook goes to your inbox.",
+                                     "Recording included.", "Two hours, live.", "Watch the recording if you miss it.", "You pay on the next page.",
+                                     "Live at 3:00 PM on Friday.", "Open your page every Monday.", "A short form asks for name, email, phone.",
+                                     "Your payment is processed securely. You will see a confirmation right away."])
+
     def test_buttons_that_are_not_where_the_copy_spec_puts_them_are_refused(self):
         path = self.run_dir / "copy" / "internal-manuscript.md"
         path.write_text(path.read_text(encoding="utf-8").replace("**[CTA BUTTON: Get step 3]**", ""),

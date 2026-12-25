@@ -10,7 +10,7 @@ description: >
   publish-with-approval, all without the human touching the builder.
 metadata:
   
-  version: "v27.1.126"
+  version: "v27.1.127"
   priority: HIGH
 ---
 
@@ -114,7 +114,9 @@ drives the browser, pastes the code, and handles all the clicks and navigation.
 
 > **SPLIT STATUS (F42 — read with the status above).** The native same-step split
 > test is Convert & Flow's own, driven through Skill 6's `funnels.split_variant`
-> recipe (`PROFILE`, tested offline, never run live, never proven live). The older
+> recipe (`PROFILE`). Its copy step and its 50/50 start ran once on a real account on
+> December 24, 2026; the two Publish presses and the ending were made by hand, so the
+> whole path is not proven live. The older
 > gate `tools/ghl_split_variant.py` and the recipe now report ONE state from ONE
 > capture and review receipt. `funnels.split_finish` (stop and keep one version)
 > and `funnels.split_stats` (read each version's visits and sign-ups, read only)
@@ -318,7 +320,10 @@ the RENDERED DOM via `ghl_verify.render_check`. GoHighLevel objects MUST be real
 9. **Error recovery** - Retry logic, screenshot capture on failure, and a
    recovery protocol for when things go seriously wrong.
 10. **Publishing** - NEVER publish without explicit user approval. Always send
-    a deployment report with screenshots first.
+    a deployment report with screenshots first. A page in a funnel that has a
+    domain is public without any press of Publish: build in a new funnel and
+    choose its domain only after the yes ("Before a page goes in" in
+    `INSTRUCTIONS.md`).
 11. **Role-aware model_router** - `tools/model_router.py` assigns a model to
     every subtask before execution. Model: the client's choice, or the
     client's configured default model, for every role (five roles; aliases in
@@ -746,8 +751,8 @@ installation. Capability-class mapping and legacy lane detail live in
   difference" are each EXPLICITLY REJECTED as pass criteria. Any non-200 is a
   hard FAIL with no escape. A build CANNOT self-declare PASS — the producer runs
   `ghl_verify`, `ghl_verify` writes the scorecard, `ghl_gate` reads it.
-- NEVER publish without explicit approval. Default = draft + report the preview
-  URL (ghl_builder.py may-publish).
+- NEVER publish without explicit approval. Default = draft, in a funnel without a
+  domain, + report the preview URL (ghl_builder.py may-publish).
 - Long runs fire detached; the agent exits and resumes via the per-page ledger.
 - Credentials go in ~/.openclaw/secrets/.env. CLIENT keys only. Never hardcode.
 

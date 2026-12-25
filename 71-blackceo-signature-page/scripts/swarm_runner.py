@@ -71,6 +71,7 @@ DEFAULT_CONTRACT = SKILL_ROOT / "references" / "stage-contract.json"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import browser_sessions  # Item 33 session registry (scripts/browser_sessions.py)
 import openclaw_worker  # how this box's OpenClaw starts a worker
+import page_model  # whether the connected model has a record of making a page
 import governed_runner  # F14 item 2: the one admission caller (entry, resume, delegation)
 
 # Item 33: for browser-using stages (contract flag "uses_browser": true)
@@ -1456,6 +1457,14 @@ def main(argv=None):
         print(f"FAIL: {args.run_dir.resolve()} has no intake.json; the runner will "
               "not start a run the pipeline never admitted", file=sys.stderr)
         return 2
+    if not args.worker_cmd:  # a worker command of the caller's own brings its own model
+        may_start, words = page_model.words_for(*page_model.connected(args.runtime))
+        if words:
+            print(words, flush=True)
+        # The record is of pages of design system 2; an older run is told and goes on.
+        if not may_start and json.loads((args.run_dir / "intake.json").read_text(encoding="utf-8")).get("design_system") == 2:
+            print("FAIL: nothing was started; tell the client these words now", file=sys.stderr)
+            return 2
     governed_runner.admit(args.run_dir.resolve(), kind="entry", authority="local",
                           owner="swarm_runner")
     runner = Runner(args.run_dir, args.contract, profile, evidence,

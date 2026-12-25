@@ -126,7 +126,7 @@ class LookCase(unittest.TestCase):
         word = ""
         with Image.open(self.folder / "sight-test.png") as im:
             grey = im.convert("L")
-        for i in range(6):
+        for i in range((grey.width // 18 - 3) // 6):
             rows = ["".join("1" if grey.getpixel(((2 + 6 * i + x) * 18 + 9, (2 + y) * 18 + 9)) < 128 else "0"
                             for x in range(5)) for y in range(7)]
             word += next(letter for letter, shape in LETTERS.items() if shape == rows)
@@ -265,6 +265,14 @@ class SightTestTest(LookCase):
         self.assertEqual(self.sight_test("--word", " ".join(self.word().lower()))[0], 0)
         self.assertNotIn(self.word(), (self.folder / "sight-test.json").read_text())
 
+    def test_no_letter_stands_twice_in_a_row_and_two_tries_are_harder_to_guess_than_one_was(self):
+        words = [visual_check.new_word() for _ in range(3000)]
+        self.assertEqual([w for w in words if len(w) != 7 or any(a == b for a, b in zip(w, w[1:]))], [])
+        self.assertEqual({x for w in words for x in w}, set(LETTERS))
+        self.assertLess(2 / (13 * 12 ** 6), 1 / 13 ** 6)
+        self.make_packet()
+        self.assertEqual(len(self.word()), 7)
+
     def test_a_session_with_no_name_cannot_take_the_sight_test(self):
         self.make_packet()
         code, out = self.sight_test("--word", self.word(), session=None)
@@ -341,6 +349,135 @@ class PassRuleTest(LookCase):
         self.assertEqual(result["failing_lines"], [])
         self.review(1, scores(8.5))
         self.assertEqual(self.verify("passed")["averages"], {"1": 8.5, "2": 8.5})
+
+    def next_round(self, *lines):
+        """Keep this round's result and make the packet of the next one, as visual_repair.py does."""
+        number = len(list(self.folder.glob("round-*.json"))) + 1
+        kept = {p.name: p.read_text() for p in self.folder.glob("round-*.json")}
+        kept[f"round-{number}.json"] = (self.folder / "result.json").read_text()
+        packet = self.make_packet()
+        for name, text in kept.items():
+            (self.folder / name).write_text(text)
+        (self.folder / "packet.json").write_text(json.dumps({**packet, "lines_to_score": list(lines)}))
+        self.see()
+
+    def test_a_page_repaired_to_eight_passes_on_the_average_of_all_its_lines(self):
+        self.ready(scores(polish=6), scores(8.6, polish=5))
+        self.verify("failed", "polish is 6", "polish is 5")
+        self.next_round("polish")
+        self.review(1, scores(8, ["polish"]))
+        self.review(2, scores(8, ["polish"]))
+        result = self.verify("passed")
+        # Sixteen kept lines and the new 8, each look with its own scores.
+        self.assertEqual(result["averages"], {"1": round((16 * 9 + 8) / 17, 4), "2": round((16 * 8.6 + 8) / 17, 4)})
+        self.assertEqual(set(result["scores"]["1"]), set(SEVENTEEN))
+        # A second verify, after the round was kept too, says the same.
+        shutil.copy(self.folder / "result.json", self.folder / "round-2.json")
+        self.assertEqual(self.verify("passed")["averages"], result["averages"])
+
+    def test_the_whole_average_must_still_reach_eight_point_five(self):
+        self.ready(scores(8.5, polish=6), scores(8.5, polish=6))
+        self.verify("failed")
+        self.next_round("polish")
+        self.review(1, scores(8, ["polish"]))
+        self.review(2, scores(9, ["polish"]))
+        result = self.verify("failed", "look 1: the average is 8.4706, needs 8.5")
+        self.assertEqual((result["failing_lines"], len(result["reasons"])), ([], 1))
+
+    def test_a_line_under_eight_still_fails_however_high_the_whole_average_is(self):
+        self.ready(scores(10, polish=5), scores(10, polish=5))
+        self.verify("failed")
+        self.next_round("polish")
+        self.review(1, scores(7.9, ["polish"]))
+        self.review(2, scores(8, ["polish"]))
+        self.assertGreater(self.verify("failed", "polish is 7.9, needs 8")["averages"]["1"], 9.8)
+
+    def test_a_kept_line_under_eight_fails_too(self):
+        self.ready(scores(10, polish=5, type=5), scores(10))
+        self.verify("failed")
+        self.next_round("polish")
+        self.review(1, scores(9, ["polish"]))
+        self.review(2, scores(9, ["polish"]))
+        self.verify("failed", "type is 5, needs 8: scored in an earlier round")
+
+    def test_a_lower_new_score_replaces_the_higher_old_one_in_every_later_round(self):
+        # An unreadable text sends colour_contrast back although it had a 10.
+        self.ready(scores(8.5, colour_contrast=10), scores(8.5, colour_contrast=10))
+        self.review(1, scores(8.5, colour_contrast=10), auto=["unreadable_text"], verdict="fail")
+        self.verify("failed")
+        self.next_round("colour_contrast")
+        self.review(1, scores(8, ["colour_contrast"]))
+        self.review(2, scores(8, ["colour_contrast"]), auto=["garbled_word"], verdict="fail")
+        result = self.verify("failed", "look 1: the average is 8.4706", "automatic fail: garbled_word")
+        self.assertEqual(result["scores"]["1"]["colour_contrast"], 8)
+        # Round 3 starts from round 2's scores, never from round 1's.
+        self.next_round("polish")
+        self.review(1, scores(8.5, ["polish"]))
+        self.review(2, scores(8.5, ["polish"]))
+        self.assertEqual(self.verify("failed", "the average is 8.4706")["scores"]["1"]["colour_contrast"], 8)
+
+    def test_an_automatic_fail_still_fails_a_repaired_page(self):
+        self.ready(scores(10, polish=5), scores(10))
+        self.verify("failed")
+        self.next_round("polish")
+        self.review(1, scores(10, ["polish"]))
+        self.review(2, scores(10, ["polish"]), auto=["garbled_word"])
+        self.verify("failed", "look 2: automatic fail: garbled_word")
+
+    def test_a_look_that_did_not_count_starts_from_the_one_that_did(self):
+        self.ready(scores(9.8), scores(8))
+        self.review(3, scores(8.6, polish=7))
+        self.assertEqual(self.verify("failed", "look 3: polish is 7")["counted"], [3])
+        self.next_round("polish")
+        self.review(1, scores(8, ["polish"]))
+        self.review(2, scores(8, ["polish"]))
+        whole = round((16 * 8.6 + 8) / 17, 4)
+        self.assertEqual(self.verify("passed")["averages"], {"1": whole, "2": whole})
+
+    def test_a_third_look_in_a_later_round_starts_from_the_lowest_counted_score(self):
+        self.ready(scores(10, polish=5), scores(8.5, polish=5))
+        self.verify("failed")
+        self.next_round("polish")
+        self.review(1, scores(10, ["polish"]))
+        self.review(2, scores(8, ["polish"]))
+        self.verify("third_look_needed", "write visual-check-3")
+        self.review(3, scores(9, ["polish"]))
+        result = self.verify("passed")
+        self.assertEqual((result["counted"], result["averages"]["3"]), ([3], round((16 * 8.5 + 9) / 17, 4)))
+
+    def test_one_harsh_look_at_a_repaired_line_asks_for_a_third_look(self):
+        # Look 2 kept lower scores, so the middle of the new scores and of the whole averages differ.
+        for new, counted, status in (((4, 9, 8), 3, "passed"), ((9, 4, 7), 3, "failed"), ((4, 8, 8.5), 2, "passed")):
+            with self.subTest(new=new):
+                self.ready(scores(10, polish=6), scores(8.6, polish=6))
+                self.verify("failed")
+                self.next_round("polish")
+                self.review(1, scores(new[0], ["polish"]))
+                self.review(2, scores(new[1], ["polish"]))
+                self.verify("third_look_needed", f"scored in this round are {new[0]} and {new[1]}, more than 1.5")
+                self.review(3, scores(new[2], ["polish"]))
+                self.assertEqual(self.verify(status)["counted"], [counted])
+
+    def test_two_looks_one_point_five_apart_on_a_repaired_line_need_no_third(self):
+        self.ready(scores(polish=6), scores(polish=6))
+        self.verify("failed")
+        self.next_round("polish")
+        self.review(1, scores(8, ["polish"]))
+        self.review(2, scores(9.5, ["polish"]))
+        self.assertEqual(self.verify("passed")["counted"], [1, 2])
+
+    def test_some_lines_without_an_earlier_round_are_never_a_pass(self):
+        self.ready()
+        self.verify("passed")
+        for old in (None, {}, {"counted": [1], "scores": {"1": {"polish": 9}}}):
+            self.next_round("polish")
+            for path in self.folder.glob("round-*.json"):
+                path.unlink()
+            if old is not None:
+                (self.folder / "round-1.json").write_text(json.dumps(old))
+            self.review(1, scores(10, ["polish"]))
+            self.review(2, scores(10, ["polish"]))
+            self.verify("refused", "no earlier round holds the scores of the others")
 
     def test_a4_any_one_automatic_fail_fails(self):
         self.ready(scores(10), scores(10))
@@ -433,8 +570,23 @@ class PassRuleTest(LookCase):
             self.verify("refused", "is not a score from 0 to 10")
         self.review(2, {k: v for k, v in scores().items() if k != "one_action"})
         self.verify("refused", "missing: one_action")
-        self.review(2, scores(ad_match=9))
+        self.edit_receipt(2, criteria={**criteria, "ad_match": {"score": 9, "note": REASON}})
         self.verify("refused", "not asked for: ad_match")
+
+    def test_a_line_too_many_is_sent_back_to_the_reviewer_that_scored_it(self):
+        """It ended a whole install as failed: every asked line was scored, and ad_match too."""
+        self.ready()
+        self.receipt_path(2).unlink()
+        said = self.review(2, scores(ad_match=9), ok=False)
+        self.assertIn("it must score exactly the packet's lines; missing: none; not asked for: ad_match", said)
+        self.assertFalse(self.receipt_path(2).exists(), "nothing is written, so no score is kept")
+        self.verify("refused", "visual-check-2 is missing")
+        self.review(2, scores(8.6))
+        self.assertEqual(self.verify("passed")["averages"], {"1": 9, "2": 8.6})
+        # A line that is missing is never asked for again, with a line too many beside it or without.
+        for given in ({}, {"ad_match": 9}):
+            self.review(2, {k: v for k, v in scores(**given).items() if k != "one_action"})
+            self.verify("refused", "missing: one_action")
 
     def test_missing_and_broken_receipts_never_leave_an_old_pass(self):
         self.make_packet()
@@ -627,6 +779,20 @@ class PacketTest(LookCase):
         flat(self.run_dir / "form-desktop.png", 1440, 900)
         self.make_packet("--picture", "form-390=form-phone.png", "--picture", "form-1440=form-desktop.png")
         self.assertEqual(self.shapes()[-2:], [("form-390", 390, 844), ("form-1440", 1440, 900)])
+
+    def test_the_open_form_is_shown_as_its_first_screen_however_tall_the_page_is(self):
+        self.intake(design_system=2, page_kind="opt_in")
+        for name, width, height in (("form-phone.png", 780, 43728), ("form-desktop.png", 1440, 900)):
+            flat(self.run_dir / name, width, height)
+        with Image.open(self.run_dir / "form-phone.png") as im:  # the form's own screen is another colour than the page below it
+            im.paste((200, 30, 30), (0, 0, 780, 1688))
+            im.save(self.run_dir / "form-phone.png")
+        self.make_packet("--picture", "form-390=form-phone.png", "--picture", "form-1440=form-desktop.png")
+        self.assertEqual(self.shapes()[-2:], [("form-390", 780, 1688), ("form-1440", 1440, 900)])
+        with Image.open(self.run_dir / self.packet["pictures"][-2]["path"]) as im:
+            self.assertEqual(im.getcolors(), [(780 * 1688, (200, 30, 30))])
+        self.assertEqual([p["cut_from"] for p in self.packet["pictures"][-2:]],
+                         [write_review.sha256_file(self.run_dir / name) for name in ("form-phone.png", "form-desktop.png")])
 
     def test_no_page_or_no_render_means_no_packet_and_no_pass(self):
         with mock.patch.object(render_page, "main", return_value=2):

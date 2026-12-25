@@ -168,10 +168,6 @@
   font-size: var(--sl-text-subheading);
 }
 
-.sl-offer[data-block="what-icon-rows"] .sl-offer-item {
-  grid-template-columns: auto minmax(0, 1fr);
-}
-
 .sl-offer .sl-offer-icon {
   box-sizing: border-box;
   width: var(--sl-space-8);
@@ -345,6 +341,18 @@
     gap: var(--sl-space-8);
   }
 
+  /* On a phone the icon stands above its words: beside them it leaves a line of a wide typeface too short. */
+  .sl-offer[data-block="what-icon-rows"] .sl-offer-item {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  /* Half a page is too narrow for lines of large words. */
+  .sl-offer[data-block="what-icon-rows"] .sl-offer-text:first-child,
+  .sl-offer[data-block="what-grouped-panels"] .sl-offer-text:first-child {
+    font-size: var(--sl-text-body);
+    line-height: var(--sl-leading-body);
+  }
+
   .sl-offer .sl-offer-beside,
   .sl-offer[data-block="who-pills"] .sl-offer-inner:not(.sl-offer-beside) .sl-offer-item {
     grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
@@ -428,6 +436,10 @@
   .sl-offer[data-block="steps-numbered-rows"] .sl-offer-item {
     grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
     gap: var(--sl-space-8);
+  }
+
+  .sl-offer[data-block="steps-two-groups"] .sl-offer-panel {
+    padding-inline: var(--sl-space-5);
   }
 
   .sl-offer[data-block="steps-two-groups"] .sl-offer-item {

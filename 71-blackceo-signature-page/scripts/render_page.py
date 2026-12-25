@@ -3,6 +3,9 @@
 
 render_page.py <html> --out <dir> [--widths 320,390,768,1440]
 
+The browser asks for less motion, so nothing of the page is hidden until it is scrolled to: on a slow
+computer the scroll below outran such a section, and its logo or photo was missing from the picture.
+
 Before every screenshot the page is forced fully loaded:
   1. every <img> is set to loading="eager";
   2. the page is scrolled to the bottom in 400px steps (triggers lazy content);
@@ -152,6 +155,7 @@ def main(argv=None):
                         headless=True,
                         viewport={"width": widths[0], "height": VIEWPORT_HEIGHT},
                         device_scale_factor=1,
+                        reduced_motion="reduce",
                     )
                 except Exception as exc:
                     print(

@@ -197,6 +197,37 @@ class TestTransportContract:
 
 
 # ---------------------------------------------------------------------------
+# Is a page in this funnel public at once? (its own domain, seen live December 24, 2026)
+# ---------------------------------------------------------------------------
+class TestFunnelDomain:
+    ROWS = [
+        {"_id": "one", "name": "Class", "domainId": "domain-1", "steps": [{"pages": ["page-1", "page-2"]}]},
+        {"_id": "two", "name": "Other", "domainId": "", "steps": [{"pages": ["page-3"]}]},
+        {"_id": "old", "name": "Gone", "domainId": "domain-1", "deleted": True, "steps": []},
+        {"_id": "mute", "name": "No word", "steps": []},
+        {"_id": "no-steps", "name": "No pages named", "domainId": ""},
+    ]
+
+    def ask(self, **named):
+        opener = funnel_opener({0: {"funnels": self.ROWS, "count": len(self.ROWS)}})
+        return fr.funnel_domain("loc1", pit=FIXTURE_PIT, opener=opener, **named)
+
+    def test_the_funnels_own_row_decides(self):
+        assert self.ask(funnel_id="one") == {"domain": True, "pages": ["page-1", "page-2"]}
+        assert self.ask(funnel_id="two") == {"domain": False, "pages": ["page-3"]}
+        assert self.ask(page_id="page-2")["domain"] is True
+        assert self.ask(name=" class ")["domain"] is True  # Skill 6 opens a funnel of that name again
+        assert self.ask(funnel_id="two", name="Other")["domain"] is False
+        assert self.ask(name="Gone") == {"domain": False, "pages": []}  # none of that name is left
+
+    @pytest.mark.parametrize("named", [{"funnel_id": "three"}, {"page_id": "page-9"}, {"funnel_id": "mute"}, {"funnel_id": "no-steps"}, {"funnel_id": "two", "name": "Class"},
+                                       {"name": "No word"}, {}])
+    def test_not_known_is_never_no_domain(self, named):
+        with pytest.raises(fr.FunnelsReadError):
+            self.ask(**named)
+
+
+# ---------------------------------------------------------------------------
 # Funnel pagination (prep step 7 cases i-v on the funnel endpoint)
 # ---------------------------------------------------------------------------
 class TestFunnelPagination:
@@ -310,6 +341,18 @@ class TestPagePagination:
         opener = page_opener({0: {"funnelPages": [{"_id": "p1"}]}})
         got = fr.list_pages("f1", "loc1", pit=FIXTURE_PIT, opener=opener)
         assert [p["id"] for p in got] == ["p1"]
+
+    def test_every_page_is_read_within_the_ceiling_of_twenty(self):
+        rows = [{"_id": f"p{n}"} for n in range(45)]
+
+        def handler(req):
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(req.full_url).query)
+            limit, offset = int(q["limit"][0]), int(q["offset"][0])
+            assert limit <= 20, "limit must not be greater than 20"
+            return FakeResponse(rows[offset:offset + limit])
+
+        got = fr.list_pages("f1", "loc1", pit=FIXTURE_PIT, opener=RecordingOpener(handler))
+        assert [p["id"] for p in got] == [r["_id"] for r in rows]
 
     def test_required_params_are_sent(self):
         opener = page_opener({0: {"pages": []}})

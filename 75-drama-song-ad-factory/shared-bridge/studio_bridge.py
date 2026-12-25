@@ -221,6 +221,13 @@ def handshake(base_url, key, *, timeout=20):
 
 # --- HTTP --------------------------------------------------------------------
 
+REDIRECT_SENTENCE = (
+    "Drama Studio's address tried to send this call on to another address, so I stopped before "
+    "your private key or code could go there; check that the Drama Studio address saved on this "
+    "computer is right, then try again."
+)
+
+
 def _http(method, url, *, key=None, body=None, timeout=20):
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = urllib.request.Request(url, data=data, method=method)
@@ -230,10 +237,13 @@ def _http(method, url, *, key=None, body=None, timeout=20):
         for h, v in key_headers(key).items():
             req.add_header(h, v)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.build_opener(_NoRedirect()).open(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8")
             return resp.status, (json.loads(raw) if raw else {})
     except urllib.error.HTTPError as e:
+        if 300 <= e.code < 400:
+            e.close()
+            return e.code, {"code": "REDIRECT_REFUSED", "message": REDIRECT_SENTENCE}
         raw = e.read().decode("utf-8", "replace")
         try:
             return e.code, json.loads(raw)
@@ -245,7 +255,8 @@ def _http(method, url, *, key=None, body=None, timeout=20):
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """A redirect is never followed: the bytes come from the address asked for."""
+    """A redirect is never followed: the bytes come from the address asked for,
+    and the key goes to no other address."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -349,6 +360,8 @@ def upload_file(path, *, channel=None, upload_kind=None, env=None, post=None, pu
                                     key=key, body=body)
     if status == 0:
         raise LedgerError("TRANSPORT_UNKNOWN", "upload request outcome is unknown")
+    if result.get("code") == "REDIRECT_REFUSED":
+        raise LedgerError(result["code"], result["message"])
     if status != 201 or not result.get("ok"):
         raise LedgerError("UPLOAD_REFUSED", "upload request refused (HTTP %d)" % status)
     upload = result.get("upload") or {}

@@ -14,7 +14,8 @@ never touches the order of the sections: that is the copy spec's own sequence. I
                               handoff scripts/validate_handoff.py reads
   copy/internal-manuscript.md the buttons, their sections and their microcopy
   copy/public-copy.md         the approved words: a strip or a reassurance line holding anything
-                              else is refused
+                              else is refused, and so is a line under a button that speaks about
+                              the page itself or is two scraps joined by a mark
   copy/copy-manifest.json     offer_name
 
 --offer-line     one approved sentence for the offer strip (default: the first approved sentence
@@ -62,6 +63,17 @@ trust_block = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(trust_block)
 
 QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', " ": " "})
+
+
+# How the page is built or works is an order to its builder, never a line for its visitor. Only what no
+# offer's own words say is named here: "opens the checkout page", not "open your page every Monday".
+ABOUT_THE_PAGE = re.compile(
+    r"\b(?:no|zero|without(?: an?| any)?) (?:[\w-]+ ){0,2}forms?\b|\bforms? (?:here|on this page)\b"
+    r"|\b(?:no|without(?: an?| any)?) (?:sign[- ]?ups?(?! (?:fee|cost|charge))|opt[- ]?ins?)\b"
+    r"|\b(?:this|the|each|every) (?:button|pop-?up)\b|\b(?:checkout(?: page)?|forms?|pop-?up) opens\b"
+    r"|\b(?:opens|(?:leads|goes|links|takes you|sends you|brings you) (?:\w+ )?to) (?:up )?(?:in )?"
+    r"(?:(?:the|a|an|our) )?(?:(?:new|next|short|secure|sign-?up|registration|order|booking|payment) ){0,2}(?:checkout|forms?|page|pop-?up|window|tab|link)\b", re.I)
+JOINED_SCRAPS = re.compile(r"[;\u2014]|:(?!\d)|\s[-\u2013]\s")
 
 
 class PlanError(Exception):
@@ -123,6 +135,22 @@ def refuse_unapproved(what, lines, approved):
         if norm(line) not in approved:
             raise PlanError(f"{what}: {line!r} is not a sentence of the approved copy "
                             "(copy/public-copy.md); only approved sentences may be used, whole")
+
+
+def refuse_unfit_small_print(lines):
+    """The small print under a button is true words for the visitor, in finished English, or it is refused."""
+    lines = list(dict.fromkeys(lines))
+    built = [repr(line) for line in lines if ABOUT_THE_PAGE.search(line)]
+    joined = [repr(line) for line in lines if JOINED_SCRAPS.search(line)]
+    wrong = []
+    if built:
+        wrong.append(f"{', '.join(built)} says how the page is built or works. Say what the visitor gets, "
+                     "does or pays next, in words a visitor would use")
+    if joined:
+        wrong.append(f"{', '.join(joined)} is two scraps joined by a mark. Write one finished sentence "
+                     "about one thing, with no semicolon, colon or dash")
+    if wrong:
+        raise PlanError("the line under a button: " + ". And ".join(wrong))
 
 
 def words(text):
@@ -245,6 +273,7 @@ def build_plan(run_dir, offer_lines=(), reassurance=None, proof=None, proof_aske
         (b["reassurance"] for b in buttons if b["reassurance"]), None)
     for button in buttons:
         button["reassurance"] = button["reassurance"] or shared
+    refuse_unfit_small_print(b["reassurance"] for b in buttons if b["reassurance"])
     refuse_unapproved("reassurance line", {b["reassurance"] for b in buttons} - {None}, approved)
     needs = [] if buttons[0]["reassurance"] else [
         "no approved reassurance line for the buttons: name one approved sentence with --reassurance"]
@@ -271,8 +300,8 @@ def build_plan(run_dir, offer_lines=(), reassurance=None, proof=None, proof_aske
                      f"word for word: {promise!r}")
     action = main_action(intake)
     popup = run_dir / "launch" / "popup-config.json"
-    fields = list(form_fields) or (read_json(popup).get("fields") if popup.is_file() else None) \
-        or RULES["form"]["fields"]
+    popup = read_json(popup) if popup.is_file() else {}
+    fields = list(form_fields) or popup.get("fields") or RULES["form"]["fields"]
     fields = [field_name(field) for field in fields]
     return {
         "schema": "skill71-conversion-plan/v1",
@@ -292,7 +321,7 @@ def build_plan(run_dir, offer_lines=(), reassurance=None, proof=None, proof_aske
         "proof_strip": strip,
         "proof_strip_reason": proof_reason,
         "ad_promise": promise,
-        "form": {"fields": fields} if action["type"] == "form" else None,
+        "form": {"fields": fields, **({"consent": popup["consent"]} if popup.get("consent") else {})} if action["type"] == "form" else None,
         "look_pictures": ["open_form"] if action["type"] == "form" else [],
         "brand_flags": {"layout_thresholds": {"single_cta_design": True}},
         "needs": needs,

@@ -66,13 +66,29 @@ export function personalLink() {
 
 const key = linkKey();
 
+/** Every request with the key goes through here: a followed redirect would carry
+ *  the key to another address. A browser hides a refused redirect's status, so
+ *  `opaqueredirect` is the signal there. */
+export async function keyedFetch(path, init) {
+  const res = await fetch(path, { ...init, redirect: "manual" });
+  if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
+    const err = new Error(
+      "The studio tried to send this on to another address, so I stopped before your private "
+      + "key could go there. Please open your personal studio link again.",
+    );
+    err.code = "STUDIO_REDIRECT_REFUSED";
+    throw err;
+  }
+  return res;
+}
+
 async function call(method, path, body) {
   const init = { method, headers: { "x-ds-key": key } };
   if (body !== undefined) {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
   }
-  const res = await fetch(path, init);
+  const res = await keyedFetch(path, init);
   let data = null;
   try {
     data = await res.json();
@@ -106,7 +122,7 @@ export async function fetchApprovalMedia(url) {
     err.code = "APPROVAL_MEDIA_REFUSED";
     throw err;
   }
-  const res = await fetch(url, { headers: { "x-ds-key": key }, cache: "no-store" });
+  const res = await keyedFetch(url, { headers: { "x-ds-key": key }, cache: "no-store" });
   if (!res.ok) {
     let data = null;
     try {
@@ -146,7 +162,7 @@ const service = {
 
   // Static asset served with the page; the key rides along for uniformity.
   getQuestions: async () => {
-    const res = await fetch("/questions.json", { headers: { "x-ds-key": key } });
+    const res = await keyedFetch("/questions.json", { headers: { "x-ds-key": key } });
     const data = await res.json().catch(() => null);
     if (!res.ok || !data) {
       const err = new Error(`The studio could not load its questions (${res.status}).`);

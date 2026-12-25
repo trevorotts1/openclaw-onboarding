@@ -101,6 +101,7 @@ def _ok_opener(record: dict | None = None):
             record["method"] = req.get_method()
             record["auth"] = req.get_header("Authorization")
             record["version"] = req.get_header("Version")
+            record["agent"] = req.get_header("User-agent")
             record["content_type"] = req.get_header("Content-type")
             record["body"] = req.data
         return _FakeResp(200, json.dumps({"fileId": "FILEID123", "url": FAKE_GCS_URL}).encode())
@@ -346,6 +347,8 @@ class TestUploadMedia:
         # Bearer LOCATION PIT (NOT a different scheme) + the proven Version header.
         assert rec["auth"] == f"Bearer {FAKE_PIT}"
         assert rec["version"] == "2021-07-28"
+        # services.* refuses Python's own name (Cloudflare 1010), so another one is said.
+        assert rec["agent"] and "python" not in rec["agent"].lower()
         assert rec["content_type"].startswith("multipart/form-data; boundary=")
 
     def test_multipart_carries_fields_and_real_bytes(self, tmp_path):

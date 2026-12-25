@@ -393,7 +393,7 @@
 
   .sl-solution-light-field .sl-story-card {
     display: grid;
-    padding: var(--sl-space-8);
+    padding: var(--sl-space-8) var(--sl-space-6);
   }
 
   .sl-pain-dark-panel .sl-story-photo,

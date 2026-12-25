@@ -38,6 +38,9 @@ from pathlib import Path
 
 name, args = sys.argv[1], sys.argv[2:]
 if name == "openclaw":  # 2026.8.1 or newer beside a running Gateway, unless the test names older help
+    if args == ["models", "status", "--json"]:
+        print(os.environ.get("OPENCLAW_MODELS", "{}"))
+        sys.exit(0)
     older = os.environ.get("OPENCLAW_OLDER_HELP")
     if args == ["agent", "exec", "--help"]:
         print(older or "Usage: openclaw agent exec [options] [message]")
@@ -215,6 +218,46 @@ class SwarmSessionIdTest(unittest.TestCase):
         code, out = self.swarm(self.new_run("run"), "openclaw", OPENCLAW_OLDER_HELP="Usage: openclaw agent [options]\n  --local")
         self.assertEqual((code, self.noted("openclaw.args")), (2, []), out)
         self.assertIn("update OpenClaw to 2026.8.1 or newer", out)
+
+    def test_a_model_that_cannot_make_a_page_is_named_before_the_first_worker(self):
+        def box(model, **more):
+            return {"OPENCLAW_MODELS": json.dumps({"resolvedDefault": model, **more})}
+        (self.machine / ".claude").mkdir()
+        cases = (  # runtime, environment, what claude-nine's own settings say, the exit, the words
+            ("openclaw", box("deepseek/deepseek-chat"), None, 2, "never passed the page checks. Connect deepseek-flash"),
+            ("openclaw", box("deepseek/deepseek-v4-" + "pro"), None, 2, "cannot see pictures"),
+            ("openclaw", box("deepseek/deepseek-v4-" + "pro", imageModel="deepseek/deepseek-flash"), None, 0, "not proven for pages yet"),
+            ("openclaw", box("some/other-model"), None, 0, "some/other-model, is not proven for pages yet"),
+            ("openclaw", box("deepseek/deepseek-flash"), None, 0, None),
+            ("openclaw", {"OPENCLAW_MODELS": "no answer"}, None, 0, None),
+            ("claude-nine", {}, "ds/deepseek-chat[1m]", 2, "never passed the page checks"),
+            ("claude-nine", {"ANTHROPIC_MODEL": "ds/deepseek-flash"}, "ds/deepseek-chat", 0, None),
+            ("claude-nine", {}, "deepseek-chain[1m]", 0, "deepseek-chain, is not proven for pages yet"))
+        for number, (runtime, env, own, expected, words) in enumerate(cases):
+            with self.subTest(runtime=runtime, env=env, own=own):
+                (self.machine / ".claude" / "settings.json").write_text(json.dumps({"model": own}), encoding="utf-8")
+                run = self.new_run(f"model-{number}")
+                (run / "intake.json").write_text('{"copy_version": "standard", "design_system": 2}', encoding="utf-8")
+                program = "claude" if runtime == "claude-nine" else "openclaw"
+                before = len(self.noted(f"{program}.args"))
+                code, out = self.swarm(run, runtime, **env)
+                self.assertEqual(code, expected, out)
+                self.assertEqual(len(self.noted(f"{program}.args")) - before, 0 if expected else 2, out)
+                if words:
+                    self.assertIn(words, out)
+                else:
+                    self.assertNotIn("The connected AI model", out)
+
+    def test_a_run_of_design_system_1_and_a_worker_command_of_the_callers_own_go_on(self):
+        chat = {"OPENCLAW_MODELS": '{"resolvedDefault": "deepseek/deepseek-chat"}'}
+        code, out = self.swarm(self.new_run("one"), "openclaw", **chat)
+        self.assertEqual(code, 0, out)
+        self.assertIn("never passed the page checks", out)
+        run = self.new_run("own")
+        (run / "intake.json").write_text('{"copy_version": "standard", "design_system": 2}', encoding="utf-8")
+        code, out = self.swarm(run, "openclaw", "--worker-cmd", "custom-worker {brief}", **chat)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("The connected AI model", out)
 
     def test_d16fu4_a3_a_custom_command_is_unchanged(self):
         command = "custom-worker {stage} {item} {kind} {run_dir} {brief} {note}"

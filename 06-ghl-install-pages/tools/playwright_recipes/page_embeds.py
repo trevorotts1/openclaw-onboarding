@@ -231,7 +231,7 @@ def verify_dom_state(plan, state):
 
 def configure(page, step):
     """Insert the generated helper as a separate native Code element and read back preview DOM."""
-    from .skill6_playwright import (builder, click, fill, visible, add_tile,
+    from .skill6_playwright import (builder, click, fill, visible, add_tile, open_preview, preview_link,
                                     save_page, native_order_inventory,
                                     assert_native_orders_preserved,
                                     select_install_column, validate_placement,
@@ -271,10 +271,10 @@ def configure(page, step):
     if code.count() != 1 or code.evaluate("el => el.closest('.c-column')?.id || null") != target_column:
         _fail('Embed helper Code element is outside its requested native column; page was not saved')
     save_page(frame)
-    href = frame.locator('a[href*="/preview/"]').get_attribute('href')
+    href = preview_link(frame, page)
     check = page.context.new_page()
     try:
-        response = check.goto(href, wait_until='domcontentloaded', timeout=45000)
+        response = open_preview(check, href)
         if response is None or response.status != 200:
             _fail('Page preview did not return HTTP 200')
         iframe = check.locator('#' + plan['iframe_id'])
@@ -290,7 +290,7 @@ def configure(page, step):
 
 def verify_completed(page, step, result):
     """Reopen the installed Code element and preview readback without writing."""
-    from .skill6_playwright import builder, placement_column_id, page_builder_ready
+    from .skill6_playwright import builder, open_preview, placement_column_id, page_builder_ready, preview_link
     from .pages_checkout import resolve_code_target
     if not isinstance(step, dict) or not isinstance(step.get('plan'), dict):
         _fail('page_embed replay requires its validated plan')
@@ -319,15 +319,12 @@ def verify_completed(page, step, result):
             'section_id': placement['section_id'], 'row_id': placement['row_id'],
             'column_id': desired_column}:
         _fail('Saved embed helper Code element is no longer in its recorded native placement')
-    preview_link = frame.locator('a[href*="/preview/"]')
-    if preview_link.count() != 1:
-        _fail('Saved page preview link is missing or ambiguous')
-    href = preview_link.get_attribute('href')
+    href = preview_link(frame, page)
     if not isinstance(href, str) or not href:
         _fail('Saved page preview URL is unavailable')
     check = page.context.new_page()
     try:
-        response = check.goto(href, wait_until='domcontentloaded', timeout=45000)
+        response = open_preview(check, href)
         if response is None or response.status != 200:
             _fail('Saved page preview did not return HTTP 200 during replay')
         if check.url != result['preview_url']:

@@ -62,7 +62,8 @@ def check_link(url, timeout=30):
     answer = {"live": False, "http": None, "bytes": 0, "content_type": None, "format": None,
               "decodes": False, "width": None, "height": None, "sha256": None}
     try:
-        response = urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=timeout)
+        response = urllib.request.urlopen(urllib.request.Request(
+            url, method="GET", headers={"User-Agent": "Mozilla/5.0"}), timeout=timeout)
     except urllib.error.HTTPError as exc:
         answer["http"] = int(getattr(exc, "code", 0) or 0)
         return answer

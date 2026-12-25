@@ -23,6 +23,19 @@
     el(statusId).textContent = isError ? '' : text;
     el(errorId).textContent = isError ? text : '';
   }
+  /** The studio's answer. A redirect is refused unread: following it would carry
+   *  the key on. A browser shows a refused redirect only as `opaqueredirect`. */
+  function readAnswer(res) {
+    if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+      return A.readReply(res.status, {
+        code: 'AF-DS-REDIRECT',
+        message: 'The studio tried to send this on to another address, so I stopped before the key could go there.',
+      });
+    }
+    return res.json().catch(function () { return null; }).then(function (json) {
+      return A.readReply(res.status, json);
+    });
+  }
   /** POST a JSON body. The key is inside the body, never the URL. */
   function sendPost(path, body) {
     return fetch(STUDIO + path, {
@@ -31,11 +44,8 @@
       body: JSON.stringify(body),
       credentials: 'omit',
       cache: 'no-store',
-    }).then(function (res) {
-      return res.json().catch(function () { return null; }).then(function (json) {
-        return A.readReply(res.status, json);
-      });
-    });
+      redirect: 'manual',
+    }).then(readAnswer);
   }
 
   /** GET with the key in the x-ds-key header. Never a query string. */
@@ -45,11 +55,8 @@
       headers: { 'x-ds-key': key },
       credentials: 'omit',
       cache: 'no-store',
-    }).then(function (res) {
-      return res.json().catch(function () { return null; }).then(function (json) {
-        return A.readReply(res.status, json);
-      });
-    });
+      redirect: 'manual',
+    }).then(readAnswer);
   }
 
   // ---- 1. pairing -------------------------------------------------------

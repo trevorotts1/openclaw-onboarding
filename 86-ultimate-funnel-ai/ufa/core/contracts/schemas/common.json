@@ -65,8 +65,12 @@
     "opt_in", "sales", "webinar", "booking", "challenge", "checkout", "upsell", "downsell", "thank_you", "quiz"
    ]
   },
+  "promise_id": {
+   "description": "The short name of the promise a page carries: the promise_id this campaign's ads already use, else the page_key (main when the page has none yet), and the same one wherever it is asked again. There is no promise record, so look for none.",
+   "$ref": "#/$defs/id"
+  },
   "idea": {
-   "description": "The one named idea of a version B (D15's list).",
+   "description": "The one named idea of a version B, the only thing it changes. B0: the angle of the offer, in the words of the opening, one statement and the form headline. B1: the arrangement of the opening section. B2: the picture of the opening section. B3: the opening claim, the big headline at the top. B4: the words on the button. B5: whether the offer strip is shown. B6: whether the phone button stays on the screen. B7: the layout of the whole page. B8: the place of the proof strip. Send the code whose words the owner's yes names; the plan of that yes says 'Version B changes only' and these words. For B0, B3 and B4 it goes on with a colon and the owner's own new words in double quotes, or says: The writer chooses the words.",
    "enum": ["B0", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8"]
   },
   "channel": {"enum": ["meta", "google_search", "youtube", "tiktok"]},

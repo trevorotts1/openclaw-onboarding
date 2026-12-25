@@ -3,11 +3,13 @@ import ast
 import base64
 import contextlib
 import hashlib
+import http.server
 import io
 import json
 import os
 import subprocess
 import sys
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -572,6 +574,26 @@ class TestHelperEntryPoints(unittest.TestCase):
         self.assertEqual((1, "invalid_input", "the picture bytes do not match sha256"),
                          (code, answer["error_code"], answer["error"]))
         self.assertEqual([], uploader.mock_calls)
+
+    def test_the_returned_address_is_opened_under_a_name_the_librarys_host_answers(self):
+        """https://files.leadconnectorhq.com refuses Python's own name with 403 (error code 1010)."""
+        class Host(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                refused = "python" in self.headers.get("User-Agent", "").lower()
+                self.send_response(403 if refused else 200)
+                self.send_header("Content-Type", "image/png")
+                self.end_headers()
+                self.wfile.write(b"error code: 1010" if refused else PNG)
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Host)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        answer = media_upload.check_link(f"http://127.0.0.1:{server.server_port}/file/1/picture.png")
+        self.assertEqual((True, 200), (answer["live"], answer["http"]))
 
     def test_review_helper_refuses_without_a_proven_wire_format(self):
         code, answer = self.helper("media_review.py", {"operation": "review", "wire_format": "anthropic_messages"})

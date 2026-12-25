@@ -356,7 +356,7 @@ def read_look(proof, record, number):
         reviewers = set(visual_check.load_json(folder / "sight-test.json")["passed"])
     except Refusal as exc:
         return None, str(exc)
-    seen = {picture["role"]: picture["sha256"] for picture in look["pictures"]}
+    seen = {picture["role"]: picture.get("cut_from") or picture["sha256"] for picture in look["pictures"]}
     own = {Path(name).stem: sha for name, sha in record["pictures"].items()
            if name.startswith(f"look/page-{number}/")}
     if own != {role: sha for role, sha in seen.items() if role in own}:

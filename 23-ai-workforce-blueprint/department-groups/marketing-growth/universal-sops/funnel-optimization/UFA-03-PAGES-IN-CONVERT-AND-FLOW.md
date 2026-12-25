@@ -40,9 +40,9 @@ visitor sees lives in the client's own Convert & Flow account.
 2. Measure it with `page.check`. Fix what it lists.
 3. Hand the page to the reviewer (hand-off 03-A). When lines fail, repair only those lines and hand it back. The approved words do not change in a repair.
 
-**Install as a draft**
+**Install, not published**
 
-4. Put the passed page into Convert & Flow with `page.install`. This makes a draft only. Skill 6 places the code in named blocks and reads each block back.
+4. Put the passed page into Convert & Flow with `page.install`, into a new funnel. A funnel that already has a domain shows the page to everyone at once, before any press of Publish, so the install is refused there: use a new funnel, or ask the owner for a yes to the plan the refusal gives. Skill 6 places the code in named blocks and reads each block back.
 
    ```bash
    python3 -m ufa.campaign.commands.run --client <id> --run <id> --action page.install --inputs-file page-install.json
@@ -53,7 +53,7 @@ visitor sees lives in the client's own Convert & Flow account.
 
 **Publish**
 
-6. Show the owner the draft and ask for a yes to publish this version.
+6. Show the owner the page by its preview link, which opens for whoever holds it, and ask for a yes to publish this version. Say that choosing the funnel's domain is part of it and opens every page of that funnel.
 7. Publish with `page.publish`. The first live publish for a client is a proof run with the owner present.
 
    ```bash
@@ -61,7 +61,7 @@ visitor sees lives in the client's own Convert & Flow account.
    ```
 
    Inputs for `page.publish`: `page_key`, `version`, `revision`, `page_id`. Put the id of the owner's `publish` yes after `--approval`. When the answer lists clicks (`by_hand`), give them to the owner word for word, then run the same line again with the same yes: only a page the engine reads back live is recorded as published.
-8. If the wrong draft went in, put the earlier code back into the draft with `page.put_back`.
+8. If the wrong code went in, put the earlier code back with `page.put_back`. In a funnel with a domain it needs the owner's yes too.
 
 **Audience pages and the main address**
 
@@ -101,7 +101,7 @@ visitor sees lives in the client's own Convert & Flow account.
 | No. | What | To | Evidence | Stop |
 |---|---|---|---|---|
 | 03-A | A built page, to be looked at | UFA-07 page 2, `web-development/conversion-rate-optimization-cro-specialist` | `page_revision` and the look packet | A measured check still fails |
-| 03-B | Published addresses, for the ad links | UFA-02, `paid-advertisement/facebook-instagram-ad-run-producer` | `destination` with the live address | The page is only a draft |
+| 03-B | Published addresses, for the ad links | UFA-02, `paid-advertisement/facebook-instagram-ad-run-producer` | `destination` with the live address | The page is not published yet |
 | 03-C | The installed page, for its follow-up | UFA-04, `crm/automation-workflow-specialist` | `skill06_install` with every block read back | A block is missing |
 | 03-D | The live page and its split, to be counted | UFA-05, `marketing/marketing-analytics-specialist` | `release`, and `split_run` when a test is on | The live address and the release disagree |
 | 03-E | The live page, to be watched | UFA-06, `funnels/funnel-qa-conversion-verification-specialist` | `release` | There is no earlier version to go back to and nobody told the owner |

@@ -243,6 +243,7 @@ class TestMediaAndLook(unittest.TestCase):
         # Skill 6's real upload code in the real child; only the network is played.
         played = ("import io, urllib.request\n"
                   "def served(request, timeout=None):\n"
+                  "    assert request.get_header('User-agent'), 'Convert & Flow refuses a request under the name of Python itself (1010)'\n"
                   "    open('sent', 'ab').write(request.data)\n"
                   "    answer = io.BytesIO(b'{\"fileId\": \"file-1\", \"url\": \"https://media.example.com/file-1\"}')\n"
                   "    answer.getcode = lambda: 200\n"
@@ -292,7 +293,7 @@ class TestMediaAndLook(unittest.TestCase):
             res = w.module.handle(w.install_ask())
             self.assertEqual(("refused", "missing_prerequisite"), (res["state"], res["failure_code"]))
             self.assertIn("image map", res["message"])
-            self.assertEqual([], w.fake.requests)
+            self.assertEqual([], [r for r in w.fake.requests if r["op"] != "funnel"], "the funnel was read, nothing was written")
 
     def test_a_web_copy_that_does_not_match_its_hash_is_refused_before_anything_is_installed(self):
         with World() as w:
@@ -304,7 +305,7 @@ class TestMediaAndLook(unittest.TestCase):
             self.assertIn("does not match its hash", res["message"])
             self.assertEqual([], w.fake.uploads)
             self.assertEqual([], w.recipe_calls())
-            self.assertEqual([], w.fake.requests)
+            self.assertEqual([], [r for r in w.fake.requests if r["op"] != "funnel"], "the funnel was read, nothing was written")
 
     def test_a_design_system_2_revision_with_no_passing_look_receipt_is_not_installed(self):
         for look in ("missing", "failed"):

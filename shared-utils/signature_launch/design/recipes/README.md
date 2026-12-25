@@ -50,8 +50,9 @@ rows = layout["forms"][intake["copy_version"]]
 
 1. Keep the layouts that suit the page kind, the copy form, the client's style and the art direction.
 2. Drop every layout that uses a treatment the brand forbids (`composition_cues.forbidden` in the brand file).
-3. Drop the client's last layout. When it is the only one left it is used again, and the reason says so.
-4. Rank the rest: most sections in a treatment the brand prefers (`composition_cues.preferred`), then most sections in a treatment the art direction favors, then file order.
+3. When the intake's `pictures_short` says how many pictures more a layout shows than the client sent (`{layout id: count}`), keep only those that lack the fewest: none, when any layout has room.
+4. Drop the client's last layout. When it is the only one left it is used again, and the reason says so.
+5. Rank the rest: most sections in a treatment the brand prefers (`composition_cues.preferred`), then most sections in a treatment the art direction favors, then file order.
 
 The same inputs always give the same layout and the same reason.
 

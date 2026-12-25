@@ -201,6 +201,7 @@ class TestTheWirings(World):
                     step = access_module.CONNECT_DOMAIN_STEP
                     self.assertEqual((step, [step]), (result["recovery_action"], result["details"]["setup_steps"]))
                     self.assertIn("connect a domain", result["recovery_action"].lower())
+                    self.assertIn("your funnel, Settings, Domain, Save", result["recovery_action"])
                     self.assertEqual(experiment, self.store.get(CLIENT, "experiment", "experiment-1"))
                     for kind in ("split_draft", "split_run"):
                         self.assertIsNone(self.store.get(CLIENT, kind, f"{RUN}:experiment-1"))

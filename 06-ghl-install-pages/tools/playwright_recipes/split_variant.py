@@ -11,9 +11,9 @@ import re
 from urllib.parse import urlsplit
 
 if __package__:
-    from .skill6_playwright import Stop, assert_tenant, click, wait_until
+    from .skill6_playwright import Stop, assert_tenant, click, page_builder_ready, settle, visible, wait_until
 else:
-    from skill6_playwright import Stop, assert_tenant, click, wait_until
+    from skill6_playwright import Stop, assert_tenant, click, page_builder_ready, settle, visible, wait_until
 
 
 def capability_state(capture=None, *, capture_path='', reviewed=False):
@@ -32,6 +32,11 @@ PLAN = {'funnel_id', 'step_id', 'funnel_name', 'page_name', 'step_url',
         'expected_control_traffic', 'control_traffic', 'expected_active', 'active',
         'traffic_change_authorized'}
 ID = re.compile(r'[A-Za-z0-9_-]{1,256}')
+LIVE = re.compile(r'^\s*•?\s*Live\s*$', re.M)  # the mark beside the page's address in the editor
+A_NOT_PUBLIC = ('Version A is not published as it is saved, and Convert & Flow copies only a published page. '
+                'Press Edit on the CONTROL card, press the blue Publish button, then ask for the split again')
+B_NOT_PUBLIC = ('Version B is not published yet: its address still shows the copy of version A, so visitors would see A twice. '
+                'Press Edit on the VARIATION card, press the blue Publish button, then ask for the split again')
 MISSING_DOMAIN = 'Please add a domain in the settings to see your Funnel live!'
 
 
@@ -103,6 +108,7 @@ def configuration_hash(step):
 
 
 def _one(node, reason):
+    settle(lambda: visible(node))  # the screen draws a card's parts after the card; the check below still decides
     if node.count() != 1 or not node.is_visible():
         raise Stop(reason)
     return node
@@ -116,39 +122,59 @@ def _overview(page, data):
     wait_until(lambda: panel.count() == 1 and panel.is_visible()
                and panel.locator('#funnel-page-card').count() == 2,
                'Split overview card inventory did not load')
+    def shown(text, where):
+        found = where.get_by_text(text, exact=True)
+        return any(found.nth(i).is_visible() for i in range(found.count()))
     for key in ('funnel_name', 'page_name'):
-        matches = page.get_by_text(data[key], exact=True)
-        if not any(matches.nth(i).is_visible() for i in range(matches.count())):
+        settle(lambda: shown(data[key], page))
+        if not shown(data[key], page):
             raise Stop('Native split identity changed: ' + key)
-    notice = panel.get_by_text(MISSING_DOMAIN, exact=True)
-    if any(notice.nth(i).is_visible() for i in range(notice.count())):
-        raise Stop('Split domain prerequisite is missing; no variant mutation attempted')
+    settle(lambda: shown(MISSING_DOMAIN, panel) or shown(data['step_url'], panel))
+    if shown(MISSING_DOMAIN, panel):
+        raise Stop('Split domain prerequisite is missing; no variant mutation attempted. Choose a domain in this funnel: Settings, Domain, Save')
     _one(panel.get_by_text(data['step_url'], exact=True), 'Native split step URL differs from inventory')
     cards = panel.locator('#funnel-page-card')
     if cards.count() != 2:
         raise Stop('Split native card inventory changed')
-    control = _one(cards.filter(has=panel.get_by_text('CONTROL', exact=True)), 'Split control card changed')
-    variant = _one(cards.filter(has=panel.get_by_text('VARIATION', exact=True)), 'Split variation card changed')
+    # A label asked for from the panel would have to hold the whole panel inside the card: it is asked for from the page.
+    control = _one(cards.filter(has=page.get_by_text('CONTROL', exact=True)), 'Split control card changed')
+    variant = _one(cards.filter(has=page.get_by_text('VARIATION', exact=True)), 'Split variation card changed')
     if control.get_by_text('VARIATION', exact=True).count() or variant.get_by_text('CONTROL', exact=True).count():
         raise Stop('Native split cards do not distinguish control and variation')
     _one(control.get_by_role('button', name='Edit', exact=True), 'Native control Edit is missing')
     return panel, control, variant
 
 
-def _page_id(page, data, card):
-    """Read the platform page ID through the captured same-tab Edit route."""
+def _address(page):
+    """page.url moves on only while the browser is being listened to; between bare sleeps it stays the old address."""
+    page.wait_for_timeout(50)
+    return page.url
+
+
+def _page_id(page, data, card, unpublished=''):
+    """Read the platform page ID through the captured same-tab Edit route.
+
+    With `unpublished` words it stops with them unless the editor marks the page "Live": a saved page that
+    was not published since keeps showing visitors what was published before (seen December 24, 2026).
+    """
     origin = urlsplit(data['start_url'])
     click(_one(card.get_by_role('button', name='Edit', exact=True), 'Native split Edit is ambiguous'))
     route = re.compile(r'/(?:v2/)?location/' + re.escape(data['location_id'])
                        + r'/page-builder/([A-Za-z0-9_-]+)')
     def reached():
-        current = urlsplit(page.url)
+        current = urlsplit(_address(page))
         return ((current.scheme, current.netloc) == (origin.scheme, origin.netloc)
                 and not current.query and not current.fragment and route.fullmatch(current.path))
     wait_until(reached, 'Native split Edit did not expose a same-origin same-location page ID')
     identity = route.fullmatch(urlsplit(page.url).path).group(1)
+    if unpublished:
+        body = page_builder_ready(page).locator('body')
+        live = lambda: LIVE.search(body.inner_text())
+        settle(live)
+        if not live():
+            raise Stop(unpublished)
     page.go_back(wait_until='domcontentloaded', timeout=45000)
-    wait_until(lambda: page.url == data['start_url'], 'Native split Edit did not return to its exact overview')
+    wait_until(lambda: _address(page) == data['start_url'], 'Native split Edit did not return to its exact overview')
     _overview(page, data)
     return identity
 
@@ -156,6 +182,7 @@ def _page_id(page, data, card):
 def _variant_present(variant):
     edit = variant.get_by_role('button', name='Edit', exact=True)
     create = variant.get_by_role('button', name='Create variation', exact=True)
+    settle(lambda: visible(edit) or visible(create))
     if edit.count() == 1 and edit.is_visible() and create.count() == 0:
         return True
     if edit.count() == 0 and create.count() == 1 and create.is_visible() and create.is_enabled():
@@ -184,16 +211,18 @@ def _ui_state(page, data):
             raise Stop('A missing split variant unexpectedly has allocation controls')
         return {'variant_present': False, 'control_traffic': 100, 'active': False}
     _, traffic = _slider(panel)
-    # A staged Apply is not saved state and must never be blessed as readback.
-    if panel.get_by_role('button', name='Apply', exact=True).count():
-        raise Stop('Native split allocation is still staged; reconcile before another operation')
+    staged = panel.get_by_role('button', name='Apply', exact=True)
     inactive = panel.get_by_role('button', name='Start split test', exact=True)
+    running = panel.get_by_text('Split test is running from', exact=True)
+    settle(lambda: staged.count() or visible(inactive) or visible(running))
+    # A staged Apply is not saved state and must never be blessed as readback.
+    if staged.count():
+        raise Stop('Native split allocation is still staged; reconcile before another operation')
     if inactive.count() == 1 and inactive.is_visible():
         _one(panel.get_by_text('Almost there!', exact=True), 'Native inactive split marker changed')
         if traffic != 100:
             raise Stop('Native inactive split does not preserve full control traffic')
         return {'variant_present': True, 'control_traffic': traffic, 'active': False}
-    running = panel.get_by_text('Split test is running from', exact=True)
     if running.count() == 1 and running.is_visible() and inactive.count() == 0:
         _one(panel.locator('.split-stats-table'), 'Native running split statistics are unavailable')
         if not 1 <= traffic <= 99:
@@ -232,8 +261,11 @@ def _create(page, data):
         if not choice.is_enabled():
             raise Stop('Native split creation choice is unavailable')
     click(variant.get_by_role('button', name='Duplicate Control Page', exact=True))
-    wait_until(lambda: _overview(page, data)[2].get_by_role('button', name='Edit', exact=True).count() == 1,
-               'Native variant duplication did not finish; do not repeat Create')
+    copied = lambda: _overview(page, data)[2].get_by_role('button', name='Edit', exact=True).count() == 1
+    settle(copied)
+    if not copied():  # the finished copy can stay unseen until the screen is loaded again; Create is not pressed again
+        page.reload(wait_until='domcontentloaded', timeout=45000)
+        wait_until(copied, 'Native variant duplication did not finish; do not repeat Create')
 
 
 _START_CONFIRM = 'Please confirm that you would like to apply these changes and start the split test.'
@@ -373,6 +405,7 @@ def configure(page, step):
         raise Stop('Native split baseline differs from complete expected inventory; no creation attempted')
     created = data['expected_variant_id'] is None
     if created:
+        _page_id(page, data, _overview(page, data)[1], A_NOT_PUBLIC)
         _create(page, data)
     after = read_inventory(page, step)
     if (after['control_page_id'] != before['control_page_id'] or after['variant_page_id'] is None
@@ -381,6 +414,8 @@ def configure(page, step):
         raise Stop('Native variant creation or identity reading changed the original allocation')
     if after['active'] != data['active'] or after['control_traffic'] != data['control_traffic']:
         allocated_variant = after['variant_page_id']
+        if not after['active']:
+            _page_id(page, data, _overview(page, data)[2], B_NOT_PUBLIC)
         _allocate(page, data, after)
         after = read_inventory(page, step)
         if (after['control_page_id'] != before['control_page_id']

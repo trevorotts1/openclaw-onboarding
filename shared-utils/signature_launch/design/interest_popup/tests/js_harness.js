@@ -7,7 +7,7 @@
  * checks as one JSON line on stdout. Exit code 0 only when every
  * check passes.
  *
- * Usage: node js_harness.js <path-to-interest_popup.js>
+ * Usage: node js_harness.js <path-to-interest_popup.js> [field,field]
  *
  * Checks: trailing-"@" email rejected with nothing emitted (D2);
  * validation failure shows "Nothing was sent" copy, not the send
@@ -123,7 +123,9 @@ overlay.hidden = true;
 const closeBtn = new El("button", { "data-sl-popup-close": "" });
 const form = register(new El("form", { id: PREFIX + "-form" }));
 const inputs = {};
-["first_name", "last_name", "email", "phone"].forEach((f) => {
+/* a second argument names the fields of a form that asks for fewer */
+const ASKED = (process.argv[3] || "first_name,last_name,email,phone").split(",");
+ASKED.forEach((f) => {
   inputs[f] = form.append(new El("input", { name: f, type: "text" }));
 });
 const consentBoxes = {};
@@ -197,12 +199,13 @@ try {
 
   trigger.fire("click");
   check("opens on trigger", overlay.hidden === false);
-  check("focus moves to first field", inputs.first_name.focused === true);
+  check("focus moves to first field", inputs[ASKED[0]].focused === true);
 
-  inputs.first_name.value = "Ada";
-  inputs.last_name.value = "Example";
+  const typed = { first_name: "Ada", last_name: "Example", phone: "+15551234567" };
+  ASKED.forEach((f) => {
+    inputs[f].value = typed[f];
+  });
   inputs.email.value = "a@"; /* D2: trailing @ must be rejected */
-  inputs.phone.value = "+15551234567";
   consentBoxes.email.checked = true;
   consentBoxes.sms.checked = true;
   form.fire("submit");
@@ -240,6 +243,7 @@ try {
       )
   );
   check("payload fields carried", payload.fields.email === "ada@example.com");
+  check("payload holds the shown fields only", Object.keys(payload.fields).join() === ASKED.join());
   check("payload valid flag", payload.valid === true);
   check("state pending after submit", overlay.getAttribute("data-state") === "pending");
   check("submit disabled while pending (D7)", submitBtn.disabled === true);

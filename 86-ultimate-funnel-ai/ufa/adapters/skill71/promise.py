@@ -15,6 +15,7 @@ from html import unescape
 from urllib.parse import parse_qs, urlparse
 
 from .asking import visible_text
+from .writing import NO_PROOF
 
 PLAIN_QUOTES = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
 TAG_RE = re.compile(r"<[^>]+>")
@@ -92,9 +93,10 @@ def offer_terms(brief, offer):
 
 
 def confirmed_proof(offer):
-    """The confirmed proof facts a stored offer holds."""
+    """The confirmed proof facts a stored offer holds. "None yet", which the question itself offers, is no proof."""
     return [f for f in ((offer or {}).get("facts") or []) if isinstance(f, dict) and f.get("state") == "confirmed"
-            and re.search(r"proof|testimonial|credential", str(f.get("name", "")), re.I)]
+            and re.search(r"proof|testimonial|credential", str(f.get("name", "")), re.I)
+            and " ".join(words(f.get("value"))) not in NO_PROOF]
 
 
 def check(html, body, brief=None, offer=None, destination=None, plan=None, proof_confirmed=False):
