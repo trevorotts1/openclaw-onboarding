@@ -31,6 +31,9 @@ A reviewer that stopped before its first score, a misread sight-test word includ
 once in that round by a second reviewer in a session of its own, on a new packet with a new word.
 There is one try for each packet, and a second stop ends the look.
 
+A reader whose reasons alone are refused (too short, or naming no place on the page) is asked for
+those reasons once more, with why. Its marks stand: a receipt that moved one is put back.
+
 The reviewer is a different session: an OpenClaw reviewer session, or a claude-nine
 reviewer subagent (its model routed through 9Router). Both get the same packet, take the
 same sight test first, and write the same Review Receipt v2 files through
@@ -358,19 +361,18 @@ def _match_section(raw, rows):
 def section_from_text(text, rows):
     """The layout section a failing line's reason names, or None."""
     rows = rows or []
-    text = str(text or "")
+    text = visual_check.place_words(str(text or ""))
     match = _SECTION_RE.search(text)
     if match and rows:
         found = _match_section(match.group(1), rows)
         if found is not None:
             return found
-    low = text.lower()
     if rows:
         for place in _START_PLACES + _FORM_PLACES:
-            if place in low:
+            if visual_check.place_words(place) in text:
                 return rows[0].get("section")
         for place in _END_PLACES:
-            if place in low:
+            if visual_check.place_words(place) in text:
                 footer = next((r for r in rows if r.get("block") == "footer"), None)
                 return (footer or rows[-1]).get("section")
     return None
@@ -898,9 +900,16 @@ def reviewer_argv(template, values):
     return argv
 
 
-def build_brief(run_dir, stage, round_no, packet, flag, follow_up=False, new_session=False):
+def build_brief(run_dir, stage, round_no, packet, flag, follow_up=False, new_session=False, notes=None):
     folder = packet_folder(run_dir, stage)
     steps = packet.get("steps") or []
+    if notes:
+        steps = [*(steps[:3] if new_session else []),
+                 "These reasons were refused. Your scores, verdict, automatic failures and defects stand: "
+                 + json.dumps(notes, ensure_ascii=False),
+                 f"Write each of these receipts (private/reviews/{stage}/) again with scripts/write_review.py, with the same values and a new "
+                 "reason for each line named here. A reason has 40 characters or more and names a place: 'section 4', 'part 2' or one of: "
+                 + ", ".join(packet["standard"]["places"]) + "."]
     lines = [
         f"# Skill 71 look, round {round_no} of {MAX_ROUNDS} ({stage})",
         "",
@@ -915,16 +924,18 @@ def build_brief(run_dir, stage, round_no, packet, flag, follow_up=False, new_ses
         "Follow the packet steps:",
     ]
     lines += [f"{n}. {step}" for n, step in enumerate(steps, 1)]
-    if new_session:
+    if notes:
+        lines += ["", "Then run the verify command. You are finished."]
+    elif new_session:
         lines += ["", "visual-check-1 and visual-check-2 are another session's: leave them as they are."]
     if follow_up:
         lines += ["", "The verify command asked for a third look: write visual-check-3 with scripts/write_review.py "
                       "against the same packet, then run the verify command once more."]
-    else:
+    elif not notes:
         lines += ["", "After visual-check-2 and the verify command: if it asks for a third look, write visual-check-3 "
                       "with scripts/write_review.py and run verify once more. Otherwise you are finished."]
     text = "\n".join(lines) + "\n"
-    path = folder / f"reviewer-brief-round-{round_no}{'-third' if follow_up else ''}.md"
+    path = folder / f"reviewer-brief-round-{round_no}{'-third' if follow_up else ''}{'-reasons' if notes else ''}.md"
     path.write_text(text, encoding="utf-8")
     return path, text
 
@@ -937,6 +948,7 @@ def spawn_reviewer(template, values, run_dir, timeout):
     env["OPENCLAW_SESSION_ID"] = values["session"]
     env["SKILL71_REVIEWER_SESSION"] = values["session"]
     env["SKILL71_REVIEWER_ROUND"] = str(values["round"])
+    env["SKILL71_REVIEWER_TASK"] = values.get("task", "look")  # "reasons": only the refused reasons of result.json
     try:
         proc = subprocess.run(argv, cwd=str(run_dir), env=env, text=True, capture_output=True, timeout=timeout)
         return {"exit": proc.returncode, "stdout": proc.stdout or "", "stderr": proc.stderr or "", "argv": argv}
@@ -1037,6 +1049,22 @@ def stopped_before_a_score(run_dir, stage, spawn, result):
     packet_sha = sha256_file(packet_folder(run_dir, stage) / "packet.json")
     return all((load_json(path) or {}).get("artifact_sha256") != packet_sha
                for path in (Path(run_dir) / "private" / "reviews" / stage).glob("visual-check-*.review.json"))
+
+
+def marks(receipt):
+    """What a reader decided, without its reasons."""
+    receipt = receipt or {}
+    return (receipt.get("verdict"), receipt.get("automatic_failures"), len(receipt.get("specific_defects") or []),
+            {line: entry.get("score") for line, entry in (receipt.get("criteria") or {}).items()})
+
+
+def reasons_once_more(run_dir, stage, result, ask):
+    """Let the reader write its refused reasons again; every receipt that differs in more than that is put back."""
+    kept = {path: path.read_bytes() for path in (Path(run_dir) / "private" / "reviews" / stage).glob("visual-check-*.review.json")}
+    ask(result["notes_to_write_again"])
+    for path, before in kept.items():
+        if path.name.removesuffix(".review.json") not in result["notes_to_write_again"] or marks(load_json(path)) != marks(json.loads(before)):
+            path.write_bytes(before)
 
 
 def write_report(run_dir, stage, report):
@@ -1142,6 +1170,18 @@ def main(argv=None):
                 if spawn.get("stderr"):
                     print(spawn["stderr"].strip()[:500])
             result, verify_code = run_verify(run_dir, flags)
+
+        def for_reasons(notes):
+            session = reviewer_session_id(stage, round_no, builder, template, second=len(sessions) > 1)
+            path, text = build_brief(run_dir, stage, round_no, packet, " ".join(flags), new_session=session != sessions[-1], notes=notes)
+            sessions.append(session)
+            asked = spawn_reviewer(template, {**values, "brief": str(path), "brief_text": text, "task": "reasons",
+                                              "session": session, "session_uuid": session}, run_dir, args.reviewer_timeout)
+            print(f"REASONS round {round_no}: asked once more for {', '.join(notes)}: exit {asked.get('exit')}")
+
+        if result.get("notes_to_write_again"):
+            reasons_once_more(run_dir, stage, result, for_reasons)
+            result, verify_code = run_verify(run_dir, flags)
         if result.get("status") == "third_look_needed":
             session = reviewer_session_id(stage, round_no, builder, template, second=len(sessions) > 1)
             follow_path, follow_text = build_brief(run_dir, stage, round_no, packet, " ".join(flags), follow_up=True,
@@ -1151,6 +1191,9 @@ def main(argv=None):
                            "session": session, "session_uuid": session})
             spawn_reviewer(template, values, run_dir, args.reviewer_timeout)
             result, verify_code = run_verify(run_dir, flags)
+            if set(result.get("notes_to_write_again") or {}) == {"visual-check-3"}:
+                reasons_once_more(run_dir, stage, result, for_reasons)
+                result, verify_code = run_verify(run_dir, flags)
         packet = load_json(packet_folder(run_dir, stage) / "packet.json", packet) or packet
         lines_scored = list(packet.get("lines_to_score") or [])
         round_doc = dict(result)

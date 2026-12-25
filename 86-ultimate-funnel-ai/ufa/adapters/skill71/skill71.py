@@ -67,10 +67,11 @@ class NoAnswer(Exception):
 class SkillRefused(Exception):
     """Skill 71 refused the step, or one of its checks refused the page."""
 
-    def __init__(self, what, lines, exit_code=1, *, code="provider_refused", remarks=None):
+    def __init__(self, what, lines, exit_code=1, *, code="provider_refused", remarks=None, plain=None):
         super().__init__("; ".join(lines) or what)
         self.what, self.lines, self.exit_code, self.code = what, list(lines), exit_code, code
         self.remarks = remarks  # what the reviewer of the words said, as it wrote it, when that is what stopped the page
+        self.plain = plain  # what the owner reads where the lines are a program's own
 
 
 def line_text(text):
@@ -80,6 +81,14 @@ def line_text(text):
         whole = flat.rfind(". ", 0, 300) + 1  # the last whole sentence that fits, when it says most of it
         flat = flat[:whole] if whole > 150 else flat[:297].rpartition(" ")[0].rstrip(",;:") + "..."
     return flat or "-"
+
+
+_A_PATH = re.compile(r"(?<![\w/:.])/?(?!\d+/\d+/\d+\b)(?:(?:[\w.+:-]+/){2,}[\w.+-]*|[\w.+:-]+/[\w.+-]+\.(?:html|json|md|png|py|txt|log)\b)")
+
+
+def without_paths(text):
+    """A script's words as the owner may read them: no folder path. What the script said stands whole in the result's details."""
+    return _A_PATH.sub("a file of the page", str(text))
 
 
 # what a reviewer's remark is filed under: "2) benefit_distinctness / section_flow: ", "3) voice: ", "promise scored 6: "

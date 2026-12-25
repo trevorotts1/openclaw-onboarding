@@ -128,6 +128,8 @@ for i in range((grey.width // 18 - 3) // 6):
     word += next(letter for letter, shape in letters.items() if shape == rows)
 plan = json.loads(Path(os.environ["SKILL71_TEST_PLAN"]).read_text(encoding="utf-8"))
 entry = plan[min(round_no - 1, len(plan) - 1)] if plan else {}
+if os.environ.get("SKILL71_REVIEWER_TASK") == "reasons":  # asked for its refused reasons once more
+    entry = {**entry, **entry.get("again", {})}
 with Path(os.environ["SKILL71_TEST_PLAN"]).with_name("words.txt").open("a+") as drawn:  # round:word of every start
     drawn.write(f"{round_no}:{word}\n")
     drawn.seek(0)
@@ -153,7 +155,8 @@ defects = entry.get("defects") or (["the planned defect shows on this look"] if 
 packet_rel = (folder / "packet.json").relative_to(run_dir).as_posix()
 for number in map(int, (flag("--looks") or "1 2").split()):
     if str(number) in averages:
-        scores = {line: {"score": averages[str(number)], "note": reason} for line in scores}
+        told = entry.get("reason_3") or reason if number == 3 else reason
+        scores = {line: {"score": averages[str(number)], "note": told} for line in scores}
     argv = ["write_review.py", str(run_dir), stage, f"visual-check-{number}",
             "--artifact", packet_rel, "--author-session", packet.get("builder_session") or "builder-session-1",
             "--scores", json.dumps(scores), "--verdict", verdict,
@@ -203,7 +206,7 @@ known.write_text(" ".join([*used, session]), encoding="utf-8")
 round_no, stage = re.match(r"# Skill 71 look, round (\d) of 3 \(([a-z-]+)\)", brief).groups()
 if json.loads(Path(os.environ["SKILL71_TEST_PLAN"]).read_text(encoding="utf-8"))[0].get("crash"):
     sys.exit(1)
-looks = "3" if "The verify command asked for a third look" in brief else "1 2"
+looks = "3" if "The verify command asked for a third look" in brief or '{"visual-check-3"' in brief else "1 2"
 os.execv(sys.executable, [sys.executable, os.environ["SKILL71_TEST_REVIEWER"],
                           "--stage", stage, "--round", round_no, "--looks", looks])
 '''
@@ -868,6 +871,16 @@ class ReviewerSessionTest(FixtureCase):
                 self.assertEqual("another session's" in (fx.folder() / "reviewer-brief-round-1-third.md").read_text(encoding="utf-8"),
                                  program == "claude")
 
+    def test_a_third_look_whose_reasons_are_refused_is_asked_for_them_once_more_too(self):
+        plan = [{"averages": {"1": 9.8, "2": 8, "3": 8.6}, "reason_3": NO_PLACE, "again": {"reason_3": PLACE}}]
+        for runtime, program in (("claude-nine", "claude"), ("openclaw", "openclaw")):
+            with self.subTest(runtime=runtime):
+                fx = self.make()
+                code, out = self.look(fx, "--runtime", runtime, plan=plan)
+                self.assertEqual((code, fx.round_doc(1)["counted"]), (0, [3]), out)
+                self.assertEqual(fx.round_doc(1)["reviewer_sessions"], self.started(program))
+                self.assertEqual(self.reviewers(fx)[3], self.started(program)[-1])
+
     def test_an_openclaw_that_can_start_no_reviewer_says_so(self):
         code, out = self.look(self.make(), "--runtime", "openclaw", OPENCLAW_OLDER_HELP="Usage: openclaw agent [options]")
         self.assertEqual((code, self.started("openclaw")), (1, []), out)
@@ -934,6 +947,42 @@ class SecondReviewerTest(FixtureCase):
         fx = self.make()
         code, out = fx.repair(plan=[{"default": 6, "ends_after": 1}])
         self.assertEqual((code, len(self.words(fx)), fx.report()["status"]), (1, 1, "refused"), out)
+
+
+NO_PLACE = "The whole thing is clean, readable and clearly made for this very test."
+PLACE = "The top-of-page picture is clean, readable and clearly made for this test."
+
+
+class ReasonsOnceMoreTest(FixtureCase):
+    """A page was thrown out with every line at 8 or more, because one reason said "top-of-page"."""
+
+    def receipts(self, fx):
+        return [json.loads(path.read_text()) for path in sorted((fx.run_dir / "private/reviews/responsive-html").glob("visual-check-*.review.json"))]
+
+    def test_a_reader_whose_reasons_alone_are_refused_writes_them_once_more(self):
+        fx = self.make()
+        code, out = fx.repair(plan=[{"default": 9, "reason": NO_PLACE, "again": {"reason": PLACE}}])
+        self.assertEqual((code, fx.round_doc(1)["status"]), (0, "passed"), out)
+        self.assertEqual({one["note"] for receipt in self.receipts(fx) for one in receipt["criteria"].values()}, {PLACE})
+        self.assertEqual({score for sheet in fx.round_doc(1)["scores"].values() for score in sheet.values()}, {9})
+        brief = (fx.folder() / "reviewer-brief-round-1-reasons.md").read_text(encoding="utf-8")
+        self.assertIn('{"visual-check-1": {"first_impression": "its reason names no place on the page', brief)
+        self.assertNotIn("Score every line", brief)
+
+    def test_a_low_score_with_a_refused_reason_is_still_a_low_score(self):
+        fx = self.make()
+        code, out = fx.repair(plan=[{**TYPE_TOO_SMALL, "reason": NO_PLACE, "again": {"reason": PLACE}}])
+        self.assertEqual((code, fx.round_doc(1)["status"], fx.report()["status"]), (1, "failed", "blocked"), out)
+
+    def test_a_reason_that_is_still_refused_ends_the_look_and_no_mark_moves(self):
+        for again in ({}, {"reason": PLACE, "default": 10}, {"reason": PLACE, "auto": ["garbled_word"]}):
+            with self.subTest(again=again):
+                fx = self.make()
+                code, out = fx.repair(plan=[{"default": 9, "reason": NO_PLACE, "again": again}])
+                self.assertEqual((code, fx.report()["status"]), (1, "refused"), out)
+                self.assertEqual(out.count("REASONS round 1: asked once more for visual-check-1, visual-check-2"), 1, out)
+                self.assertEqual(len(fx.round_doc(1)["reviewer_sessions"]), 2)
+                self.assertEqual({(one["score"], one["note"]) for receipt in self.receipts(fx) for one in receipt["criteria"].values()}, {(9, NO_PLACE)})
 
 
 class EarlierRunTest(FixtureCase):

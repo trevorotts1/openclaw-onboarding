@@ -405,7 +405,8 @@ class TestTheClientsDesignStyleAndBrandFile(unittest.TestCase):
                     result = r.adapter.handle(rig.fresh_command(action))
                     records.check("result", result)
                     self.assertEqual(("failed", "missing_prerequisite"), (result["state"], result["failure_code"]), result["message"])
-                    self.assertIn("the brand file refused: intake.json names no brand_file for this client", result["message"])
+                    self.assertEqual(("intake.json names no brand_file for this client", "the brand file refused: intake.json names no brand_file for this client"),
+                                     (result["message"], result["details"]["full_text"]))
                     self.assertEqual([], [argv for argv in r.argvs() if "--help" not in argv])
                     self.assertEqual(rig.FIXTURE_HTML.encode("utf-8"),
                                      r.host.fetch_file(rig.CLIENT, rig.RUN, "responsive-html/index.html"), "the page is left as it was")
