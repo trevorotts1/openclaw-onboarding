@@ -95,10 +95,14 @@ def _doc(skill):
 
 
 def _walk(mod, overrides=None, profile=None, context=PAGE, quick_test=None):
-    """Walk the whole card reply by reply; return (state, asked ids, replies, messages)."""
+    """Walk the whole card reply by reply; return (state, asked ids, replies, messages).
+
+    Detail replies (story, rows, voices, quick test) are part of their
+    question: they are answered with "skip" unless overridden by their full
+    id, and they never add to the asked count."""
     overrides = dict(overrides or {})
     replies, asked, messages = [], [], []
-    for _ in range(60):
+    for _ in range(80):
         st = mod.conversation(replies, context=context, profile=profile or {},
                               quick_test=quick_test)
         messages.append(st["message"])
@@ -109,9 +113,12 @@ def _walk(mod, overrides=None, profile=None, context=PAGE, quick_test=None):
             continue
         if st["outcome"] in ("needs_words", "unclear"):
             raise AssertionError("refusal at %r: %s" % (replies[-1:], st["message"]))
-        nxt = next((qid for qid in st["path"] if qid not in st["answers_by_id"]), None)
+        nxt = st["next"]
         if nxt is None:
             replies.append("lock it in")
+            continue
+        if ":" in nxt:
+            replies.append(str(overrides.get(nxt, "skip")))
             continue
         if nxt in overrides:
             reply = str(overrides[nxt])
@@ -208,6 +215,19 @@ def plain_word_problems(doc):
             if len(re.findall(r"\S+", note)) > 30:
                 bad.append("%s note: over 30 words: %r" % (qid, note))
             scan(qid, "note", note)
+        for holder_name in ("story_detail", "rows_detail", "voices_detail"):
+            holder = q.get(holder_name) or {}
+            for field in ("question", "name_question", "about_question", "help", "too_long"):
+                text = holder.get(field) or ""
+                if text and len(re.findall(r"\S+", text)) > 30:
+                    bad.append("%s %s: over 30 words: %r" % (qid, holder_name, text))
+                scan(qid, "%s %s" % (holder_name, field), text)
+        quick = q.get("quick_test") or {}
+        for field in ("question", "help", "size_question"):
+            text = quick.get(field) or ""
+            if text and len(re.findall(r"\S+", text)) > 30:
+                bad.append("%s quick_test: over 30 words: %r" % (qid, text))
+            scan(qid, "quick_test %s" % field, text)
         lists = [("option", q.get("options") or [])]
         for vname, v in (q.get("variants") or {}).items():
             lists.append(("variant %s option" % vname, v.get("options") or []))
@@ -236,6 +256,16 @@ def flc_problems(doc):
         for v in (q.get("variants") or {}).values():
             if v.get("question"):
                 texts.append(v["question"])
+        for holder_name in ("story_detail", "rows_detail", "voices_detail"):
+            holder = q.get(holder_name) or {}
+            for field in ("question", "name_question", "about_question", "help", "too_long"):
+                text = holder.get(field)
+                if text:
+                    texts.append(text.replace("%d", "1").replace("%s", "Maya"))
+        quick = q.get("quick_test") or {}
+        for field in ("question", "help", "size_question"):
+            if quick.get(field):
+                texts.append(quick[field])
         for text in texts:
             words = re.findall(r"[A-Za-z0-9']+", text)
             if len(words) < 8:
@@ -581,6 +611,275 @@ def test_u17_a7_r_int_11_quick_test_is_one_switch(install):
     assert "15 seconds or 30 seconds" in under14
 
 
+# ── R-INT-5: the chat takes the four details the page takes ─────────────────
+def _drive_details(mod, script, save_dir=None, answers=None, lock=True):
+    """One chat reply at a time, like card_session_cli: ask, then send one.
+
+    Returns (answers, seen ids in order, messages by id, sent replies, state).
+    With lock=False it stops at the recap instead of locking in."""
+    answers = copy.deepcopy(answers or {})
+    seen, messages, sent = [], {}, []
+    for _ in range(80):
+        st = mod.conversation([], context=PAGE, answers=answers)
+        if st["next"] is not None:
+            seen.append(st["next"])
+            messages.setdefault(st["next"], st["message"])
+        if st["outcome"] == "recap":
+            if not lock:
+                return answers, seen, messages, sent, st
+            fin = mod.conversation(["lock it in"], context=PAGE, answers=answers,
+                                   save_dir=str(save_dir) if save_dir else None)
+            sent.append("lock it in")
+            assert fin["started"] is True, fin
+            return fin["answers_by_id"], seen, messages, sent, fin
+        assert st["exit_code"] == 0, (st["next"], st["message"])
+        nxt = st["next"]
+        reply = script.get(nxt, None)
+        if reply is None:
+            if ":" in nxt:
+                reply = "skip"
+            elif nxt == "offer":
+                reply = OFFER_WITH_LINK
+            elif nxt == "permission":
+                reply = "yes"
+            elif nxt == "deliverables":
+                reply = "$25"
+            else:
+                reply = "recommended"
+        st = mod.conversation([str(reply)], context=PAGE, answers=answers)
+        assert st["exit_code"] == 0, (nxt, reply, st["message"])
+        answers = st["answers_by_id"]
+        sent.append(str(reply))
+    raise AssertionError("the chat did not finish")
+
+
+def _page_line(head, more=None):
+    """A mini app reply line (studio.js cardReply) for the same answers."""
+    return head if not more else head + "\n" + json.dumps(more)
+
+
+def _line_parts(line):
+    head, _, rest = line.partition("\n")
+    return head, (json.loads(rest) if rest.strip() else None)
+
+
+def test_u17_a5_chat_takes_the_details_and_the_order_matches_the_page(install, tmp_path):
+    skill, mod = install
+    doc = _doc(skill)
+
+    def option_text(qid, n, answers=None):
+        q = _choice_data(doc, qid)
+        return _options(q, answers or {})[n - 1]["text"]
+
+    # one song video: story words, one named person, quick test 30 seconds
+    story = 'José said "lock it in" at home\nand baked at night.'
+    rows = [{"name": 'José "J"', "about": "34, tired\nbut hopeful"}, {"name": "", "about": ""}]
+    script = {"story_source": "2", "story_source:story": story, "characters": "2",
+              "characters:name-1": rows[0]["name"], "characters:about-1": rows[0]["about"],
+              "characters:name-2": "skip", "characters:about-2": "skip", "shape": "2",
+              "quality:quick-test": "yes", "quality:quick-test-size": "30"}
+    folder = tmp_path / "music"
+    _, seen, messages, sent, fin = _drive_details(mod, script, folder)
+    assert [s for s in seen if ":" in s] == [
+        "story_source:story", "characters:name-1", "characters:about-1",
+        "characters:name-2", "characters:about-2", "quality:quick-test",
+        "quality:quick-test-size"]
+    # every detail prompt is the file's own words, and shows no new count
+    story_q = _choice_data(doc, "story_source")["story_detail"]
+    assert story_q["question"] in messages["story_source:story"]
+    assert story_q["help"] in messages["story_source:story"]
+    rows_q = _choice_data(doc, "characters")["rows_detail"]
+    assert rows_q["name_question"] % 1 in messages["characters:name-1"]
+    assert rows_q["about_question"] % rows[0]["name"] in messages["characters:about-1"]
+    quick_q = _choice_data(doc, "quality")["quick_test"]
+    assert quick_q["question"] in messages["quality:quick-test"]
+    assert quick_q["size_question"] in messages["quality:quick-test-size"]
+    for qid, shown in messages.items():
+        if ":" in qid:
+            assert not re.search(r"Question \d+ of \d+", shown), (qid, shown)
+    order = json.loads((folder / "order.json").read_text(encoding="utf-8"))
+    by_id = dict(zip(order["reply_ids"], order["replies"]))
+    want = {
+        "story_source": _page_line("2. " + option_text("story_source", 2), {"story": story}),
+        "characters": _page_line("2. 2", {"rows": rows}),
+        "voice": _page_line("1. " + option_text("voice", 1)),
+        "quality": _page_line("1. Best", {"quick_test": {"on": True, "seconds": 30}}),
+    }
+    for qid, line in want.items():
+        assert _line_parts(by_id[qid]) == _line_parts(line), (qid, by_id[qid], line)
+    # the same replies replayed from scratch make the same order, word for word
+    replay_dir = tmp_path / "music-replay"
+    replayed = mod.conversation(sent, context=PAGE, save_dir=str(replay_dir))
+    assert replayed["started"] is True
+    replay_order = json.loads((replay_dir / "order.json").read_text(encoding="utf-8"))
+    assert replay_order["replies"] == order["replies"]
+    assert replay_order["reply_ids"] == order["reply_ids"]
+
+    # one TV drama: no story asked for "write one", a voice for each person
+    tv_rows = [{"name": "Maya", "about": "42"}, {"name": "", "about": "a boy of nine"},
+               {"name": "", "about": ""}]
+    tv = {"video_kind": "2", "characters": "3", "characters:name-1": "Maya",
+          "characters:about-1": "42", "characters:name-2": "skip",
+          "characters:about-2": "a boy of nine", "characters:name-3": "skip",
+          "characters:about-3": "skip", "shape": "2", "voice": "2",
+          "voice:voice-1": "skip", "voice:voice-2": "3", "voice:voice-3": "1",
+          "quality": "2", "quality:quick-test": "skip"}
+    folder = tmp_path / "tv"
+    _, seen, messages, _, _ = _drive_details(mod, tv, folder)
+    assert "story_source:story" not in seen
+    assert [s for s in seen if s.startswith("voice:")] == [
+        "voice:voice-1", "voice:voice-2", "voice:voice-3"]
+    assert _choice_data(doc, "voice")["voices_detail"]["question"] % 2 in messages["voice:voice-2"]
+    order = json.loads((folder / "order.json").read_text(encoding="utf-8"))
+    by_id = dict(zip(order["reply_ids"], order["replies"]))
+    want = {
+        "story_source": _page_line("1. " + option_text("story_source", 1)),
+        "characters": _page_line("3. 3", {"rows": tv_rows}),
+        "voice": _page_line("2. Voice 2", {"voices": [2, 3, 1]}),
+        "quality": _page_line("2. Lower cost"),
+    }
+    for qid, line in want.items():
+        assert _line_parts(by_id[qid]) == _line_parts(line), (qid, by_id[qid], line)
+
+    # skipping every detail leaves the page's defaults: no story, no rows, no test
+    folder = tmp_path / "skipped"
+    _, seen, _, _, _ = _drive_details(mod, {"story_source": "2", "characters": "1",
+                                            "shape": "2"}, folder)
+    assert "quality:quick-test" in seen and "quality:quick-test-size" not in seen
+    order = json.loads((folder / "order.json").read_text(encoding="utf-8"))
+    by_id = dict(zip(order["reply_ids"], order["replies"]))
+    for qid in ("story_source", "characters", "quality"):
+        assert "\n" not in by_id[qid], (qid, by_id[qid])
+
+    # a chat that stops in the middle goes on later and asks nothing twice
+    answers, asked = {}, []
+    for _ in range(30):
+        st = mod.conversation([], context=PAGE, answers=answers)
+        if st["next"] == "characters:name-2":
+            break
+        asked.append(st["next"])
+        reply = {"characters": "2", "characters:name-1": "Maya",
+                 "characters:about-1": "42"}.get(
+                     st["next"], "skip" if ":" in str(st["next"]) else
+                     OFFER_WITH_LINK if st["next"] == "offer" else "recommended")
+        answers = mod.conversation([reply], context=PAGE, answers=answers)["answers_by_id"]
+    answers = json.loads(json.dumps(answers))          # saved and loaded again
+    st = mod.conversation([], context=PAGE, answers=answers)
+    assert st["next"] == "characters:name-2", st["next"]
+    assert asked.count("characters:name-1") == 1 and asked.count("characters:about-1") == 1
+    assert answers["characters"]["rows"][0] == {"name": "Maya", "about": "42"}
+
+    # a story longer than the page saves is refused in the file's words, then kept short
+    answers = {}
+    for _ in range(30):
+        st = mod.conversation([], context=PAGE, answers=answers)
+        if st["next"] == "story_source:story":
+            break
+        reply = {"story_source": "2"}.get(st["next"], OFFER_WITH_LINK
+                                          if st["next"] == "offer" else "recommended")
+        answers = mod.conversation([reply], context=PAGE, answers=answers)["answers_by_id"]
+    bad = mod.conversation(["x" * 21000], context=PAGE, answers=answers)
+    assert bad["exit_code"] == 2 and bad["outcome"] == "unclear"
+    assert bad["message"] == story_q["too_long"], bad["message"]
+    assert "story" not in bad["answers_by_id"]["story_source"]
+    good = mod.conversation(["short story"], context=PAGE, answers=bad["answers_by_id"])
+    assert good["answers_by_id"]["story_source"]["story"] == "short story"
+
+    # Changing an answer keeps the details that still fit, as the page does
+    # (studio.js finished()): rows up to the new number, the story over
+    # choice 1, the quick test when it was on, voices up to the people.
+    base_answers, _, _, _, recap_state = _drive_details(mod, script, lock=False)
+    path = recap_state["path"]
+
+    def changed_order(qid, new, folder, answers=None, extra=None):
+        st = mod.conversation([str(path.index(qid) + 1)], context=PAGE,
+                              answers=copy.deepcopy(answers or base_answers))
+        assert st["next"] == qid, (qid, st["next"])
+        scr = {qid: new}
+        scr.update(extra or {})
+        done, seen_c, _, _, _ = _drive_details(mod, scr, folder, answers=st["answers_by_id"])
+        order = json.loads((folder / "order.json").read_text(encoding="utf-8"))
+        return dict(zip(order["reply_ids"], order["replies"])), seen_c, done
+
+    by_id, seen_c, _ = changed_order("characters", "1", tmp_path / "changed-characters")
+    assert _line_parts(by_id["characters"]) == ("1. 1", {"rows": [rows[0]]})
+    assert "characters:name-1" not in seen_c and "characters:about-1" not in seen_c
+    assert json.loads(by_id["story_source"].split("\n", 1)[1]) == {"story": story}
+    by_id, seen_c, _ = changed_order("story_source", "4", tmp_path / "changed-story-4")
+    assert json.loads(by_id["story_source"].split("\n", 1)[1]) == {"story": story}
+    assert "story_source:story" not in seen_c
+    by_id, seen_c, _ = changed_order("story_source", "1", tmp_path / "changed-story")
+    assert "\n" not in by_id["story_source"]
+    assert json.loads(by_id["characters"].split("\n", 1)[1]) == {"rows": rows}
+    assert json.loads(by_id["quality"].split("\n", 1)[1]) == {"quick_test": {"on": True, "seconds": 30}}
+    by_id, seen_c, _ = changed_order("quality", "2", tmp_path / "changed-quality")
+    assert json.loads(by_id["quality"].split("\n", 1)[1]) == {"quick_test": {"on": True, "seconds": 30}}
+    assert "quality:quick-test" not in seen_c and "quality:quick-test-size" not in seen_c
+    # the same answer given again keeps every detail and asks nothing again
+    by_id, seen_c, _ = changed_order("characters", "2", tmp_path / "same-characters")
+    assert _line_parts(by_id["characters"]) == ("2. 2", {"rows": rows})
+    assert not [s for s in seen_c if ":" in s], seen_c
+    # a chat that stops between the change and the new answer keeps the details
+    st = mod.conversation([str(path.index("characters") + 1)], context=PAGE,
+                          answers=copy.deepcopy(base_answers))
+    stopped = json.loads(json.dumps(st["answers_by_id"]))
+    folder = tmp_path / "stopped-characters"
+    _, seen_c, _, _, _ = _drive_details(mod, {"characters": "1"}, folder, answers=stopped)
+    by_id = dict(zip(json.loads((folder / "order.json").read_text(encoding="utf-8"))["reply_ids"],
+                     json.loads((folder / "order.json").read_text(encoding="utf-8"))["replies"]))
+    assert _line_parts(by_id["characters"]) == ("1. 1", {"rows": [rows[0]]})
+    assert "characters:name-1" not in seen_c
+    # TV drama: 3 people to 1 sends one voice, and 1 back to 3 sends them all
+    tv_base, _, _, _, tv_recap = _drive_details(mod, tv, lock=False)
+    tv_path = tv_recap["path"]
+
+    def tv_reopen(qid, answers, path_list):
+        st = mod.conversation([str(path_list.index(qid) + 1)], context=PAGE,
+                              answers=copy.deepcopy(answers))
+        assert st["next"] == qid, (qid, st["next"])
+        return st["answers_by_id"]
+
+    folder = tmp_path / "tv-one"
+    _, _, _, _, _ = _drive_details(mod, {"characters": "1"}, folder,
+                                   answers=tv_reopen("characters", tv_base, tv_path))
+    order = json.loads((folder / "order.json").read_text(encoding="utf-8"))
+    by_id = dict(zip(order["reply_ids"], order["replies"]))
+    assert _line_parts(by_id["voice"]) == ("2. Voice 2", {"voices": [2]})
+    assert _line_parts(by_id["characters"]) == ("1. 1", {"rows": [tv_rows[0]]})
+    mid, _, _, _, mid_recap = _drive_details(
+        mod, {"characters": "1"},
+        answers=tv_reopen("characters", tv_base, tv_path), lock=False)
+    folder = tmp_path / "tv-back-three"
+    _, seen_c, _, _, _ = _drive_details(
+        mod, {"characters": "3"}, folder,
+        answers=tv_reopen("characters", mid, mid_recap["path"]))
+    order = json.loads((folder / "order.json").read_text(encoding="utf-8"))
+    by_id = dict(zip(order["reply_ids"], order["replies"]))
+    assert _line_parts(by_id["characters"]) == ("3. 3", {"rows": tv_rows})
+    assert _line_parts(by_id["voice"]) == ("2. Voice 2", {"voices": [2, 3, 1]})
+    assert not [s for s in seen_c if s.startswith("characters:") or s.startswith("voice:")], seen_c
+    # TV drama to song video and back: the music answers replace the TV ones,
+    # so the voices are asked fresh on the way back, as on the page.
+    mid, _, _, _, mid_recap = _drive_details(
+        mod, {"video_kind": "1", "sound": "recommended", "voice": "recommended"},
+        answers=mod.conversation([str(tv_path.index("video_kind") + 1)], context=PAGE,
+                                 answers=copy.deepcopy(tv_base))["answers_by_id"],
+        lock=False)
+    st = mod.conversation([str(mid_recap["path"].index("video_kind") + 1)], context=PAGE,
+                          answers=mid)
+    assert st["next"] == "video_kind"
+    folder = tmp_path / "tv-flip-back"
+    _, seen_c, _, _, _ = _drive_details(
+        mod, {"video_kind": "2", "sound": "recommended", "voice": "recommended"}, folder,
+        answers=st["answers_by_id"])
+    order = json.loads((folder / "order.json").read_text(encoding="utf-8"))
+    by_id = dict(zip(order["reply_ids"], order["replies"]))
+    assert _line_parts(by_id["voice"]) == ("1. Voice 1", {"voices": [1, 1, 1]})
+    assert _line_parts(by_id["characters"]) == ("3. 3", {"rows": tv_rows})
+    assert [s for s in seen_c if s.startswith("voice:")] == [
+        "voice:voice-1", "voice:voice-2", "voice:voice-3"]
+
+
 # ── T04-01: one sentence for question 2, then "recommended", then lock in ────
 def test_u17_a8_t04_01_one_sentence_then_recommended_then_lock_in(install, tmp_path):
     skill, mod = install
@@ -781,11 +1080,16 @@ class Chat:
         return json.loads((self.run / "control/order.json").read_text(encoding="utf-8"))
 
     def walk(self, say, stop="recap"):
-        """Answer until `stop`: [(question id, what the client was shown)] and what came then."""
+        """Answer until `stop`: [(question id, what the client was shown)] and what came then.
+
+        Detail steps belong to their question, so they are answered (by
+        their full id in `say`, else the plain skip reply "recommended")
+        but are not screens of their own."""
         shown, screens = self.card(), []
         while self.saved()["pending"]["id"] != stop:
             qid = self.saved()["pending"]["id"]
-            screens.append((qid, shown))
+            if ":" not in qid:
+                screens.append((qid, shown))
             assert len(screens) < 25, [q for q, _ in screens]
             shown = self.answer({**SAY, **say}.get(qid, "recommended"))
         return screens, shown
@@ -892,8 +1196,10 @@ def test_u17_a1_r_int_1_the_live_chat_asks_16_on_the_shortest_path_and_18_on_the
         assert recap.startswith("Here is what you picked:")
         state = chat.saved()
         assert sorted(state["answers"]) == sorted(want)
-        assert [e["source_ref"] for e in state["events"]] == [
-            "u17-message-%d" % n for n in range(1, len(want) + 1)]
+        main_events = [e for e in state["events"] if ":" not in str(e["question_id"])]
+        assert [e["question_id"] for e in main_events] == want, name
+        refs = [int(e["source_ref"].rsplit("-", 1)[1]) for e in main_events]
+        assert refs == sorted(refs) and len(set(refs)) == len(refs), name
 
 
 def test_u17_a4_r_int_4_the_live_count_never_goes_down(live, tmp_path):
@@ -1099,12 +1405,14 @@ def check_shown_when_whole(planned, folder):
     (words, line), n = _own_choice(at14.skill), _next_number(before)
     assert before.splitlines()[-1].startswith("Which tools?") and _count(before) == (14, 16)
     assert chat.card() == "%s\n %s. %s" % (before, n, words)
-    assert _count(chat.answer("1")) == (15, 16)
+    assert _count(chat.answer("1")) is None        # its quick-test detail follows
+    assert _count(chat.answer("recommended")) == (15, 16)
     recap = chat.walk({})[1]
     assert "14. Video quality: Best\n" in recap and "Slower." not in recap
     shown = chat.answer("14")
     assert _count(shown) is None and shown.endswith("\n %s. %s" % (n, words))
-    recap = chat.answer(n)
+    assert chat.answer(n).startswith("Video quality\n")     # the quick-test detail
+    recap = chat.answer("recommended")
     assert "\n14. Video quality: %s\n" % line in recap and recap.count("Slower.") == 1
 
 
@@ -1119,6 +1427,7 @@ def check_asked_again_when_the_plan_is_gone(planned, folder):
     assert said.startswith(CHANGED + "Video quality\n") and "own plan" not in said.lower()
     assert chat.saved()["answers"] == kept and not (chat.run / "control/order.json").exists()
     assert CHANGED + chat.card() == said
+    chat.answer("recommended")                              # quality, then its quick-test detail
     assert "14. Video quality: Best\n" in chat.answer("recommended")
     assert chat.answer("lock it in") == LOCKED
     order = chat.order()
@@ -1196,12 +1505,14 @@ def test_u17_a6_r_int_10_a_plan_that_comes_or_goes_loses_no_answer(planned, tmp_
 
     _own_entry(at14.skill)
     chat = begun_before("same")
-    assert chat.card() == before and _count(chat.answer("recommended")) == (15, 16)
+    assert chat.card() == before and _count(chat.answer("recommended")) is None
+    assert _count(chat.answer("recommended")) == (15, 16)
     _own_entry(at14.skill, **WHOLE)
     chat, n = begun_before("more"), _next_number(before)      # no choice yet on the screen it answers
     assert chat.answer(n, code=2) == "%s%s\n %s. %s" % (CHANGED, before, n, _own_choice(at14.skill)[0])
     assert chat.saved()["answers"] == kept
-    assert _count(chat.answer(n)) == (15, 16) and kept.items() <= chat.saved()["answers"].items()
+    chat.answer(n)                                            # quality, then its quick-test detail
+    assert _count(chat.answer("recommended")) == (15, 16) and kept.items() <= chat.saved()["answers"].items()
 
 
 def test_u17_a6_r_int_10_a_list_that_cannot_be_read_never_stops_the_chat(planned, tmp_path):
@@ -1211,7 +1522,8 @@ def test_u17_a6_r_int_10_a_list_that_cannot_be_read_never_stops_the_chat(planned
         where.unlink() if text is None else where.write_text(text, encoding="utf-8")
         assert _count(Chat(at14.skill, tmp_path / ("new%d" % n), PLAN).card()) == (1, 16), text
         chat = _copy_of(at14, tmp_path / ("old%d" % n), PLAN)
-        assert chat.card() == before and _count(chat.answer("recommended")) == (15, 16), text
+        assert chat.card() == before and _count(chat.answer("recommended")) is None, text
+        assert _count(chat.answer("recommended")) == (15, 16), text
 
 
 SESSION, CARD = "intake_preflight/card_session_cli.py", "choice_card/intake_card/questionnaire.py"

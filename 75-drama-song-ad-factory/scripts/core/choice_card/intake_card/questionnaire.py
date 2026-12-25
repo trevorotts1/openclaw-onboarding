@@ -23,6 +23,11 @@ What this module adds to the data file:
     and the one OpenRouter tip on OpenClaw without OpenRouter;
   * the quick test switch under question 14: one switch, off by default, with
     two sizes (15 or 30 seconds), never a new question;
+  * the page's details in chat, one reply at a time and each skippable with
+    one plain reply: the story words (question 6), a name and a few words
+    for each person (question 8), a voice for each person of a TV drama
+    (question 13) and the quick test yes or no (question 14). They are
+    stored on the answer they belong to and sent in the page's shape;
   * "Not yet" on Permission saves the order and starts nothing until a later
     "yes";
   * the money part of question 16: only the client's own amount is ever stored.
@@ -54,6 +59,8 @@ LOCKED_IN = "Locked in. I am starting now."
 LOCK_WORDS = ("lock it in", "lock in", "yes", "start", "go ahead", "go", "ok")
 PICK_WORDS = ("recommended", "recommend", "rec")
 MAX_TYPED_ANSWER_CHARS = 2000
+#: The page keeps a detailed answer up to this many letters (studio.js LONGEST).
+LONGEST_DETAILED_CHARS = 20000
 
 _SKILL = Path(__file__).resolve().parents[4]
 DEFAULT_QUESTIONS = _SKILL / "mini-app" / "ui" / "questions.json"
@@ -490,6 +497,134 @@ class Questionnaire:
             return ans
         return None
 
+    # ---- the page's details, asked in chat -------------------------------
+    # The mini app takes these on the same screen as their question; a chat
+    # takes one reply at a time. Each one can be passed over with one plain
+    # reply (the words for that are in the file, beside the question), and
+    # then the same default counts as on the page: no story, blank rows,
+    # the voice pick above for Person 1 and Voice 1 for the rest, no test.
+    # What is given so far sits on the answer itself, so a chat that stops
+    # and goes on later asks for nothing twice.
+    def _people_count(self, answers):
+        return self._answer_n(answers, "characters") or 2
+
+    def detail_pending(self, answers):
+        """The first detail still open, or None. Purely from the answers."""
+        answers = answers or {}
+        for item in self.path(answers):
+            qid, ans = item["id"], answers.get(item["id"])
+            if not isinstance(ans, dict):
+                continue
+            if (qid == "story_source" and (ans.get("n") or 0) > 1
+                    and "story" not in ans and item.get("story_detail")):
+                return {"id": "story_source:story", "qid": qid, "kind": "story",
+                        "index": 0, "item": item}
+            if qid == "characters" and item.get("rows_detail"):
+                rows = ans.get("rows") if isinstance(ans.get("rows"), list) else []
+                for k in range(ans.get("n") or 0):
+                    row = rows[k] if k < len(rows) and isinstance(rows[k], dict) else {}
+                    if "name" not in row:
+                        return {"id": "characters:name-%d" % (k + 1), "qid": qid,
+                                "kind": "row_name", "index": k, "item": item}
+                    if "about" not in row:
+                        return {"id": "characters:about-%d" % (k + 1), "qid": qid,
+                                "kind": "row_about", "index": k, "item": item}
+            if (qid == "voice" and self.video_kind(answers) == "tv"
+                    and item.get("voices_detail")):
+                voices = ans.get("voices") if isinstance(ans.get("voices"), list) else []
+                if len(voices) < self._people_count(answers):
+                    return {"id": "voice:voice-%d" % (len(voices) + 1), "qid": qid,
+                            "kind": "voice", "index": len(voices), "item": item}
+            if qid == "quality" and item.get("quick_test"):
+                quick = ans.get("quick_test") or {}
+                if quick.get("on") and quick.get("seconds") is None:
+                    return {"id": "quality:quick-test-size", "qid": qid,
+                            "kind": "quick_size", "index": 0, "item": item}
+                if "quick_test_asked" not in ans:
+                    return {"id": "quality:quick-test", "qid": qid, "kind": "quick_on",
+                            "index": 0, "item": item}
+        return None
+
+    @staticmethod
+    def _skip_words(holder):
+        return [str(w).strip().lower() for w in (holder or {}).get("skip") or []]
+
+    def take_detail(self, pending, reply, answers):
+        """Keep one detail reply on its answer. None when kept, else the line
+        to show instead (from the file). The client's words are kept as they
+        stand, never read as a command for another question."""
+        item, ans = pending["item"], answers[pending["qid"]]
+        raw, low = (reply or "").strip(), (reply or "").strip().lower()
+        kind = pending["kind"]
+        if kind == "story":
+            holder = item["story_detail"]
+            value = "" if not raw or low in self._skip_words(holder) else raw
+            trial = dict(ans, story=value)
+            if len(_reply_line(item, trial)) > LONGEST_DETAILED_CHARS:
+                return holder["too_long"]
+            ans["story"] = value
+            return None
+        if kind in ("row_name", "row_about"):
+            holder = item["rows_detail"]
+            field = "name" if kind == "row_name" else "about"
+            rows = ans.get("rows") if isinstance(ans.get("rows"), list) else []
+            rows = [dict(r) if isinstance(r, dict) else {} for r in rows]
+            rows += [{} for _ in range(max(0, (ans.get("n") or 0) - len(rows)))]
+            value = "" if not raw or low in self._skip_words(holder) else raw
+            trial_rows = [dict(r) for r in rows]
+            trial_rows[pending["index"]][field] = value
+            if len(_reply_line(item, dict(ans, rows=trial_rows))) > LONGEST_DETAILED_CHARS:
+                return holder["too_long"]
+            rows[pending["index"]][field] = value
+            ans["rows"] = rows
+            return None
+        if kind == "voice":
+            holder = item["voices_detail"]
+            opts = self.options_for(item, answers)
+            n = None
+            if not raw or low in self._skip_words(holder):
+                n = (ans.get("n") or 1) if pending["index"] == 0 else 1
+            elif low.isdigit() and 1 <= int(low) <= len(opts):
+                n = int(low)
+            else:
+                for i, o in enumerate(opts, 1):
+                    if low == o["text"].lower():
+                        n = i
+                        break
+            if n is None:
+                return holder["help"]
+            voices = ans.get("voices") if isinstance(ans.get("voices"), list) else []
+            ans["voices"] = voices + [n]
+            return None
+        quick = item["quick_test"]
+        if kind == "quick_on":
+            if low in ("yes", "y", "1"):
+                ans["quick_test"] = {"on": True, "seconds": None}
+                return None
+            if not raw or low in ("no", "n", "2") or low in self._skip_words(quick):
+                ans["quick_test"] = {"on": False, "seconds": None}
+                ans["quick_test_asked"] = True
+                return None
+            return quick["help"]
+        sizes = quick.get("sizes") or []
+        seconds = None
+        if not raw or low in self._skip_words(quick) or low in PICK_WORDS:
+            seconds = sizes[0]["seconds"] if sizes else None
+        elif low.isdigit() and int(low) in [s["seconds"] for s in sizes]:
+            seconds = int(low)
+        elif low.isdigit() and 1 <= int(low) <= len(sizes):
+            seconds = sizes[int(low) - 1]["seconds"]
+        else:
+            for s in sizes:
+                if low == s["text"].lower():
+                    seconds = s["seconds"]
+                    break
+        if seconds is None:
+            return quick["help"]
+        ans["quick_test"] = {"on": True, "seconds": seconds}
+        ans["quick_test_asked"] = True
+        return None
+
     # ---- Which tools? -----------------------------------------------------
     def own_plan_pick(self, q):
         """The "Use my own plan" choice under question 14, or None where it may not be
@@ -549,14 +684,45 @@ class Questionnaire:
         }
 
 
-def _reply_line(item, ans):
-    """One answer as the mini app sends it (studio.js, cardReply)."""
+def _reply_line(item, ans, people=None):
+    """One answer as the mini app sends it (studio.js, cardReply): the pick,
+    then its details as one JSON line, flattened the way the page flattens
+    them, so an order from a chat reads exactly like one from the page."""
     if item.get("kind") == "text":
         return ans["text"]
     if item.get("kind") == "two-part":
         return ans["text"] + "\n" + json.dumps(ans["value"])
-    tools = "\n" + json.dumps({"tools": ans["tools"]}) if ans.get("tools") else ""
-    return "%d. %s%s" % (ans["n"], ans["text"], tools)
+    more = {}
+    story = str(ans.get("story") or "").strip()
+    if item["id"] == "story_source" and story and (ans.get("n") or 0) > 1:
+        more["story"] = story
+    raw_rows = ans.get("rows") if isinstance(ans.get("rows"), list) else []
+    rows = []
+    for row in raw_rows[:(ans.get("n") or len(raw_rows))]:
+        if not isinstance(row, dict):
+            row = {}
+        built = {"name": str(row.get("name") or "").strip(),
+                 "about": str(row.get("about") or "").strip()}
+        if row.get("photo"):
+            built["photo"] = row["photo"]
+        rows.append(built)
+    if any(any(row.values()) for row in rows):
+        more["rows"] = rows
+    if ans.get("voices"):
+        voices = list(ans["voices"])
+        if people is not None:      # the page sends one voice per person, no more
+            voices = voices[:people]
+            while len(voices) < people:
+                voices.append((ans.get("n") or 1) if not voices else 1)
+        if voices:
+            more["voices"] = voices
+    quick = ans.get("quick_test") or {}
+    if item["id"] == "quality" and quick.get("on"):
+        more["quick_test"] = {"on": True, "seconds": quick.get("seconds")}
+    if ans.get("tools"):
+        more["tools"] = ans["tools"]
+    details = "\n" + json.dumps(more) if more else ""
+    return "%d. %s%s" % (ans["n"], ans["text"], details)
 
 
 def _save_order(save_dir, q, status, answers):
@@ -574,7 +740,7 @@ def _save_order(save_dir, q, status, answers):
         "status": status,
         "format": q.data.get("format"),
         "version": q.data.get("version"),
-        "replies": [_reply_line(x, answers[x["id"]]) for x in asked],
+        "replies": [_reply_line(x, answers[x["id"]], q._people_count(answers)) for x in asked],
         "reply_ids": [x["id"] for x in asked],
         "answers": [answers[x["id"]] for x in asked],
         "answers_by_id": answers,
@@ -695,6 +861,35 @@ def conversation(replies, questions=None, profile=None, context=None,
                 lines.append(_tip_line(tip))
         return "\n".join(lines)
 
+    def render_detail(pend, path):
+        item = pend["item"]
+        lines = [item["title"]]
+        if pend["kind"] == "story":
+            holder = item["story_detail"]
+            lines += [holder["question"], holder["help"]]
+        elif pend["kind"] in ("row_name", "row_about"):
+            holder = item["rows_detail"]
+            if pend["kind"] == "row_name":
+                lines.append(holder["name_question"] % (pend["index"] + 1))
+            else:
+                rows = answers[item["id"]].get("rows") or []
+                row = rows[pend["index"]] if pend["index"] < len(rows) else {}
+                who = str(row.get("name") or "").strip() or "Person %d" % (pend["index"] + 1)
+                lines.append(holder["about_question"] % who)
+            lines.append(holder["help"])
+        elif pend["kind"] == "voice":
+            holder = item["voices_detail"]
+            lines.append(holder["question"] % (pend["index"] + 1))
+            for n, o in enumerate(q.options_for(item, answers), 1):
+                detail = (" - " + o["detail"]) if o.get("detail") else ""
+                lines.append(" %d. %s%s" % (n, o["text"], detail))
+            lines.append(holder["help"])
+        elif pend["kind"] == "quick_on":
+            lines += [item["quick_test"]["question"], item["quick_test"]["help"]]
+        else:
+            lines.append(item["quick_test"]["size_question"])
+        return "\n".join(lines)
+
     def render_recap():
         lines = ["Here is what you picked:"]
         for n, item in enumerate([x for x in q.path(answers) if x["id"] in answers], 1):
@@ -708,6 +903,15 @@ def conversation(replies, questions=None, profile=None, context=None,
 
     drop_what_no_longer_fits()
     for reply in replies or []:
+        pend = q.detail_pending(answers)
+        if pend is not None and not done:
+            bad = q.take_detail(pend, reply, answers)
+            if bad:
+                last_message, exit_code, outcome = bad, 2, "unclear"
+            else:
+                last_message, exit_code, outcome = "", 0, "asking"
+                reopened = False
+            continue
         item, path = next_q()
         if item is None:
             low = (reply or "").strip().lower()
@@ -719,7 +923,17 @@ def conversation(replies, questions=None, profile=None, context=None,
                 exit_code = 0
                 last_message = LOCKED_IN
             elif low.isdigit() and 1 <= int(low) <= len(path):
-                del answers[path[int(low) - 1]["id"]]       # ask that one again
+                # Ask that one again. Its details are kept aside (in the saved
+                # answers too, so a chat stopped here loses nothing) and come
+                # back when the question is answered again.
+                qid = path[int(low) - 1]["id"]
+                old = answers.pop(qid, None)
+                if isinstance(old, dict):
+                    kept = {k: copy.deepcopy(old[k]) for k in
+                            ("story", "rows", "voices", "quick_test", "quick_test_asked")
+                            if k in old}
+                    if kept:
+                        answers.setdefault("_kept_details", {})[qid] = kept
                 reopened = True
                 exit_code = 0
                 last_message = ""
@@ -739,6 +953,40 @@ def conversation(replies, questions=None, profile=None, context=None,
             exit_code = 2
             outcome = "unclear"
             continue
+        # An answer opened again keeps its details, as the page keeps them in
+        # finished(): the story (sent only over choice 1), every row (sent up
+        # to the new number), the voices (sent up to the people, person 1
+        # taking the new pick) and a quick test that was on. Kept fields
+        # already carry their answers, so nothing kept is asked again; a row
+        # or voice past them is still open. Details that do not fit now stay
+        # on the answer for the number going back up, and the sending above
+        # leaves them out.
+        stash = answers.get("_kept_details")
+        old = stash.pop(item["id"], None) if isinstance(stash, dict) else None
+        if isinstance(stash, dict) and not stash:
+            del answers["_kept_details"]
+        restored_quick = False
+        if old:
+            for key in ("story", "rows", "voices"):
+                if key in old:
+                    ans[key] = copy.deepcopy(old[key])
+            if item["id"] == "voice":
+                if q.video_kind(answers) == "tv":
+                    if ans.get("voices"):
+                        ans["voices"][0] = ans["n"]
+                else:
+                    ans.pop("voices", None)
+            quick = old.get("quick_test") or {}
+            if quick.get("on"):
+                ans["quick_test"] = copy.deepcopy(quick)
+                restored_quick = True
+                if quick.get("seconds") is not None or "quick_test_asked" in old:
+                    ans["quick_test_asked"] = True
+        if item["id"] == "quality":      # the switch may come from a reply, not only a parameter
+            if quick_test in (15, 30):
+                ans["quick_test_asked"] = True
+            elif not restored_quick:
+                ans.pop("quick_test_asked", None)
         answers[item["id"]] = ans
         asked.append(item["id"])
         reopened = False
@@ -758,8 +1006,16 @@ def conversation(replies, questions=None, profile=None, context=None,
         last_message = ""
 
     item, path = next_q()
+    pend = q.detail_pending(answers) if not done else None
     if not last_message:
-        if item is None and not done:
+        if pend is not None:
+            last_message = render_detail(pend, path)
+            steps.append({"id": pend["id"],
+                          "step": len([x for x in path if x["id"] in answers]) + 1,
+                          "total": len(path),
+                          "message": last_message})
+            outcome = "asking"
+        elif item is None and not done:
             last_message = render_recap()
             outcome = "recap"
         elif item is not None:
@@ -776,7 +1032,7 @@ def conversation(replies, questions=None, profile=None, context=None,
         "answers_by_id": answers,
         "asked": asked,
         "path": [x["id"] for x in q.path(answers)],
-        "next": None if item is None else item["id"],
+        "next": pend["id"] if pend is not None else (None if item is None else item["id"]),
         "total": q.total(answers),
         "done": done,
         "started": started,
