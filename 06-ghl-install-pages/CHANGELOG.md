@@ -1,4 +1,4 @@
-## [v27.1.133] - 2026-12-25 - small fixes: save_page waits for this save, the browser adapter checks OpenClaw first, and eight red tests are repaired
+## [v27.1.133] - 2026-12-25 - small fixes: save_page waits for this save, the browser adapter checks OpenClaw first, and ten red tests are repaired
 
 - `tools/playwright_recipes/skill6_playwright.py`: `save_page` no longer takes an earlier save's "Last saved" words for the new one. It accepts them only when the loading picture, the words going, or the words changing shows this save began; otherwise it stops with the same "Page save never produced a completed-save indication" Stop. A quick save between two looks still passes when the words changed.
 - `tools/openclaw_browser_adapter.sh`: `_ocb_act_verb` calls `require_ocb_cli` before the `click`/`type` argument checks, as its own rule says (the OpenClaw check first on every verb); a `click` with no ref on a box without OpenClaw now says so.
