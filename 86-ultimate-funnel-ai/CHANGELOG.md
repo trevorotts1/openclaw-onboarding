@@ -14,6 +14,7 @@ All notable changes to this skill are documented here.
 - A rewrite that was cut off goes on with what the look had named, instead of looking at the same words again.
 - A look that is cut off three times ends the job and the owner is told so, instead of beginning again without end.
 - A page that exists is opened in Convert & Flow's editor at the editor's own address. At the address with `/v2` the editor never opened, so no change of an installed page went through, and the owner was sent there to press Publish.
+- An owner without a public address is told the second half too: a connected domain must also be chosen in the funnel's own Settings. A new funnel has none, so a published page showed nowhere and a split test never started, however often the domain was connected.
 - An owner who answers "none yet" to the question about proof has given no proof. The finished page was refused because those words were not on it.
 - Version B is built as the idea the owner said yes to. The agent now reads in plain words what each code B0 to B8 changes, the card must say it in the same words ("Version B changes only ..."), and a build of another idea than the card named is refused before anything starts.
 - The owner's own new words reach version B. The card shows them in quotes, `page.build_version_b` carries them in its new optional input `words`, and they stand on the page exactly so; the reviewer still scores them.

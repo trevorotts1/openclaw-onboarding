@@ -54,7 +54,8 @@ def access_report(client_id=CLIENT, binding_id=BINDING, connected="yes"):
                                      "unknown": "The funnel record for this location could not be read."}[connected],
                         "next_step": None if connected == "yes" else
                         ("Set-up step: connect a domain in Convert & Flow's settings. No program here can connect "
-                         "one; add the domain and its DNS record yourself.")}
+                         "one; add the domain and its DNS record yourself. "
+                         "Then choose it in the funnel itself: Sites, Funnels, your funnel, Settings, Domain, Save.")}
     return report
 
 
