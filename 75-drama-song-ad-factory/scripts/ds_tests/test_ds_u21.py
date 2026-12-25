@@ -1480,7 +1480,7 @@ PHOTO_PARTS = ["We could not open the photo you sent.",
                'Send it again as a JPG or PNG. Tap "Send a photo".',
                "As soon as it arrives we carry on. Everything else is still being made."]
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"the sent picture"
-STAR_PHOTO = "intake/uploads/star-photo.jpg"
+LEAD_PHOTO = "intake/uploads/star-photo.jpg"
 
 
 def photo_card(run):
@@ -1490,7 +1490,7 @@ def photo_card(run):
 
 @needs_node
 def test_send_a_photo_on_the_page_puts_the_picture_home_and_the_run_goes_on(studio):
-    s = studio(order=dict(MUSIC, see=[], star_photos=[STAR_PHOTO]))
+    s = studio(order=dict(MUSIC, see=[], star_photos=[LEAD_PHOTO]))
     picture = s.tmp / "sent.png"
     picture.write_bytes(PNG_BYTES)
     photo_card(s.run)
@@ -1500,7 +1500,7 @@ def test_send_a_photo_on_the_page_puts_the_picture_home_and_the_run_goes_on(stud
 
     s.seen = s.on_page(photo=str(picture))                    # tap it, pick the picture
     assert s.until("answered") <= 30, s.places()
-    dest = s.dir / STAR_PHOTO
+    dest = s.dir / LEAD_PHOTO
     assert dest.read_bytes() == PNG_BYTES                     # home, at the place the order names
     assert decisions.read(s.dir, "photo")["answer"] == "Send a photo"
     pauses.work(s.run)                                        # the engine finds a picture there
@@ -1515,7 +1515,7 @@ def test_send_a_photo_on_the_page_puts_the_picture_home_and_the_run_goes_on(stud
 
 def test_the_chat_photo_command_puts_the_picture_where_the_order_names_it(root):
     folder, _sent = root
-    run = planner.plan(folder / "r1", dict(MUSIC, star_photos=[STAR_PHOTO]))
+    run = planner.plan(folder / "r1", dict(MUSIC, star_photos=[LEAD_PHOTO]))
     photo_card(run)
     picture = folder / "sent.webp"
     picture.write_bytes(b"RIFF\x10\x00\x00\x00WEBP" + b"the sent picture")
@@ -1534,12 +1534,12 @@ def test_the_chat_photo_command_puts_the_picture_where_the_order_names_it(root):
     assert json.loads(refused.stdout)["say"] == (
         'We could not open the photo you sent. Send it again as a JPG or PNG. '
         'Tap "Send a photo".')
-    assert not (run.folder / STAR_PHOTO).exists()
+    assert not (run.folder / LEAD_PHOTO).exists()
     assert decisions.read(run.folder, "photo")["status"] == "open"
 
     placed = agent(picture)
     assert placed.returncode == 0 and json.loads(placed.stdout)["saved"] is True
-    assert (run.folder / STAR_PHOTO).read_bytes() == picture.read_bytes()
+    assert (run.folder / LEAD_PHOTO).read_bytes() == picture.read_bytes()
     pauses.work(run)
     assert run.decisions["photo"]["status"] == "closed"
 
@@ -1547,7 +1547,7 @@ def test_the_chat_photo_command_puts_the_picture_where_the_order_names_it(root):
     again = agent(picture)
     assert again.returncode == 2 and json.loads(again.stdout)["saved"] is False
     assert json.loads(again.stdout)["say"] == "Nothing is waiting for an answer there."
-    assert (run.folder / STAR_PHOTO).read_bytes() == picture.read_bytes()
+    assert (run.folder / LEAD_PHOTO).read_bytes() == picture.read_bytes()
 
 
 if __name__ == "__main__":
