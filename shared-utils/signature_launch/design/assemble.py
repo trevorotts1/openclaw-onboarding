@@ -90,6 +90,8 @@ MOCKUP_FILE = "final-mockups/mockup.html"
 DESIGN_RECORD_FILE = "responsive-html/design-record.json"
 POPUP_PREFIX = "sl-interest"
 POPUP_ID_FIELD = "data-form-id"
+POPUP_LAST_STEP = "One last step: check your details below, then press the button once more."
+POPUP_SENT = "Thank you. Your details are in."
 DESKTOP_MEDIA = "(min-width: 768px)"
 
 # The list names the section groups ask the brand's layout_thresholds.card_grid_allowlist to hold.
@@ -957,7 +959,8 @@ def _section_parts(inputs, layout, plan, target, approved, style):
             raise BuildError("the primary CTA's section %r has no button in the conversion plan"
                              % primary.get("section"))
         popup = interest_popup.render_interest_popup({"id_prefix": POPUP_PREFIX,
-                                                      "submit_label": primary_button["label"]})
+                                                      "submit_label": primary_button["label"],
+                                                      "pending_text": POPUP_LAST_STEP, "verified_text": POPUP_SENT})
         popup = popup.replace('<div class="sl-popup-overlay" id="%s-overlay"' % POPUP_PREFIX,
                               '<div class="sl-popup-overlay" id="%s-overlay" %s="%s"'
                               % (POPUP_PREFIX, POPUP_ID_FIELD, html.escape(_form_id(plan), quote=True)), 1)
@@ -965,6 +968,8 @@ def _section_parts(inputs, layout, plan, target, approved, style):
         parts.append(_part_html("script", "interest-popup",
                                 "<script>\n%s</script>" % (HERE / "interest_popup" / "interest_popup.js")
                                 .read_text(encoding="utf-8").rstrip("\n")))
+        parts.append(_part_html("script", "form-delivery", "<script>\n%s\n</script>"
+                                % (HERE / "native_form_delivery.js").read_text(encoding="utf-8").rstrip("\n")))
     motion = inputs["direction"].get("motion") or "none"
     motion_js = (HERE / "motion" / "motion.js").read_text(encoding="utf-8").rstrip("\n")
     parts.append(_part_html("script", "motion", '<script data-sl-motion="%s">\n%s\n</script>'

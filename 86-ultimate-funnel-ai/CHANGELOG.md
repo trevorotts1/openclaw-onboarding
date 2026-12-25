@@ -2,27 +2,17 @@
 
 All notable changes to this skill are documented here.
 
-## [v1.0.9] - December 24, 2026
-
-### Fixed
-- One misread code word no longer ends a page's look. Skill 71 1.3.51 starts the second reviewer of a round itself, on a new packet with a new word, so page.build and page.check ask for the look once. The look of a step page does the same. A second misread word ends it as before.
-
-## [v1.0.8] - December 24, 2026
-
-### Fixed
-- The page stands dimmed behind the open form. A doubled percent sign made that color invalid, and the browser left it out.
-- The page's writer is no longer asked what follows the form or the checkout. The owner is never asked that, and the lines held promises nobody gave.
-
-## [v1.0.7] - December 24, 2026
-
-### Fixed
-- A page the look keeps refusing always ends with an answer in the app. A job that reaches its time limit goes on in a new computer, and the two rewrites are now counted across all of them.
-- A rewrite that was cut off goes on with what the look had named, instead of looking at the same words again.
-- A look that is cut off three times ends the job and the owner is told so, instead of beginning again without end.
-
 ## [v1.0.6] - December 24, 2026
 
 ### Fixed
+- One misread code word no longer ends a page's look. Skill 71 starts the second reviewer of a round itself, on a new packet with a new word, so page.build and page.check ask for the look once. The look of a step page does the same. A second misread word ends it as before.
+- The pop-up form of an opt-in page now delivers. The visitor's entries go into the owner's own Convert and Flow form, which opens inside the pop-up already filled in; the visitor presses its button once more, and that form makes the contact and shows the owner's thank-you. Before, the entries went nowhere while the page said they were received.
+- A page is no longer installed or published while its pop-up form reaches nobody. Convert and Flow must show the page's form, and in this account. A page built before this version must be built again first.
+- The page stands dimmed behind the open form. A doubled percent sign made that color invalid, and the browser left it out.
+- The page's writer is no longer asked what follows the form or the checkout. The owner is never asked that, and the lines held promises nobody gave.
+- A page the look keeps refusing always ends with an answer in the app. A job that reaches its time limit goes on in a new computer, and the two rewrites are now counted across all of them.
+- A rewrite that was cut off goes on with what the look had named, instead of looking at the same words again.
+- A look that is cut off three times ends the job and the owner is told so, instead of beginning again without end.
 - The page's writer is told, before the writing, every line the finished page is graded on that its words decide, such as a different answer to a doubt under each button.
 - The owner is asked for at least nine different pictures, and hears before the writing starts how many more the chosen layout needs. No picture stands on a page twice while another one is free.
 - A refused look sends what it named back to the page's writer. The copy's checks, the layout and a new look follow, at most twice. When only the owner can help, the page stops and says what is needed.
@@ -32,10 +22,6 @@ All notable changes to this skill are documented here.
 - The letter's large paragraphs and the line under a button are kept to the length a phone can show, before the page is laid out.
 - A look whose reviewer stopped without a score is asked for once more, and the reviewer's own reason reaches the owner.
 - The words set aside for version B come back once, never over the words of a newer page.
-
-## [v1.0.5] - December 24, 2026
-
-### Fixed
 - A picture under the media library's new address is looked up in the account's own library.
 - A picture that is too heavy for a page gets a light copy in the same library before the writing starts. If that cannot be done, the owner is told then.
 - The owner is asked for at least five things the buyer gets, and the page leaves out what was not given.

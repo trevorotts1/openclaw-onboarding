@@ -23,6 +23,9 @@ from .guards import (APP_ORIGIN, CURRENT_KIND, INSTALL_KIND, LIFTED_BYTES, PUBLI
 
 # The same words ufa.studio.quizview marks; it imports this package, so the rule is written here too.
 PLACEHOLDER_WORDS = re.compile(r"\bto\s+be\s+written\b", re.I)
+# The owner's own form as anyone on the internet gets it. Its page names the account the form is in.
+FORM_ADDRESS = "https://api.leadconnectorhq.com/widget/form/"
+POPUP_FORM = re.compile(r"<div\b[^>]*\bsl-popup-overlay\b[^>]*>")
 
 
 class Skill06:
@@ -126,6 +129,32 @@ class Skill06:
                                   "installed or published.", failure_code="missing_prerequisite", retry="never",
                                   recovery="Replace the placeholder words in the quiz, then ask again.")
         return code
+
+    def _require_form_delivers(self, command, code):
+        """A page whose pop-up form would reach nobody is never installed or published: the page must hand its entries
+        to a form, and Convert & Flow itself must hold that form in this account."""
+        popup = POPUP_FORM.search(code)
+        if not popup:
+            return
+        found = re.search(r'\bdata-form-id="([A-Za-z0-9_-]+)"', popup.group(0))
+        if not found or "/widget/form/" not in code:
+            raise Skill6CallError("refused", "This page's sign-up form reaches nobody: nothing on the page hands its entries to a form "
+                                  "in Convert & Flow.", failure_code="missing_prerequisite", retry="never",
+                                  recovery="Build the page again with its form's id, then install the new revision.")
+        form_id = found.group(1)
+        try:
+            got = self.page_read(FORM_ADDRESS + form_id) if self.page_read else {}
+        except Exception:  # as in _served_live: an address that cannot be read proves nothing
+            got = {}
+        if got.get("ok") and command["location_id"] in (got.get("body") or ""):
+            return
+        if got.get("ok") or got.get("status") in (400, 404):
+            raise Skill6CallError("refused", clip(f"This page's sign-up form reaches nobody: the form {form_id} is not in this Convert & Flow "
+                                  "account."), failure_code="missing_prerequisite", retry="never",
+                                  recovery="Make the form with form.prerequisites and form.build, then build the page with that form's id.")
+        raise Skill6CallError("failed", clip(f"Convert & Flow did not show the page's sign-up form {form_id}, so nobody knows yet where its "
+                              "entries go."), failure_code="unavailable", retry="same_request",
+                              recovery="Send the same request again in a few minutes.")
 
     def _guard(self, operation, inputs):
         if operation == "pages." + "install" + "_embed":
@@ -496,6 +525,7 @@ class Skill06:
         body = rec["body"]
         self._require_passing_look(body)
         code = self._paste_code(ctx, body)
+        self._require_form_delivers(command, code)
         prefix = ""
         if inputs.get("chooser_file") is not None:
             try:
@@ -640,7 +670,7 @@ class Skill06:
             raise Skill6CallError("refused", "Publishing is refused: the look of the live pictures has not passed.",
                                   failure_code="missing_prerequisite", retry="never",
                                   recovery="Pass the look on the live pictures before asking to publish.")
-        self._paste_code(ctx, self._page_revision(ctx, command)["body"])
+        self._require_form_delivers(command, self._paste_code(ctx, self._page_revision(ctx, command)["body"]))
         object_ref = {"kind": "page", "id": f"{ctx.run_id}:{page_key}:{version}", "revision": revision}
         grant = self.authority.check(command, "publish", object_ref)
         approval_ref = grant["approval_id"]
