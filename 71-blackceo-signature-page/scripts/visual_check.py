@@ -23,7 +23,9 @@ sight-test  checks the word the reviewer read off that picture. One wrong or mis
             the packet: "no model here can see pictures", and no score is accepted for it.
 verify      reads the reviewer's receipts (Review Receipt v2, written by write_review.py as
             visual-check-1, -2 and, when asked for, -3, with packet.json as the artifact),
-            applies the pass rule and writes private/visual-check/<stage>/result.json.
+            applies the pass rule and writes private/visual-check/<stage>/result.json. The average
+            always covers every line of the page: a line this packet does not ask for keeps its
+            score from the last round before it (round-N.json, written by visual_repair.py).
 
 This script calls no model and never invents a score.
 Exit codes: 0 passed or not applicable, 1 did not pass, 2 usage error.
@@ -66,7 +68,9 @@ STEPS = [
     "Write it with: python3 scripts/write_review.py <run_dir> {stage} visual-check-1 --artifact "
     "{packet} --author-session <builder_session> --scores '<json>' --verdict pass|fail "
     "--performed-check '<what you did>' --next-current-artifact '<what this look advances>'. Name "
-    "any of standard.automatic_fails you saw in --automatic-failures.",
+    "any of standard.automatic_fails you saw in --automatic-failures. The verdict is about the lines "
+    "you scored and what you saw; leave the average to verify, which works it out over every line of "
+    "the page, those scored in an earlier round included.",
     "Look a second time from the start, without opening the first receipt, and write visual-check-2.",
     "Run: python3 scripts/visual_check.py verify <run_dir>{flag}. Write visual-check-3 only when it "
     "asks for a third look.",
@@ -202,6 +206,11 @@ def brief(run_dir, given, recorded):
     return load_json(Path(given) if given and Path(given).exists() else run_dir / value)
 
 
+def page_lines(standard, ad_match):
+    """Every line this page is scored on."""
+    return [x["id"] for x in standard["lines"] if ad_match or x.get("only_with") != "ad_match"]
+
+
 def cmd_packet(args, run_dir, stage):
     folder = packet_folder(run_dir, stage)
     roles = [f"form-{w}" for w in SCREENS] + ([f"full-{w}" for w in SCREENS] if args.look_only else [])
@@ -273,8 +282,7 @@ def cmd_packet(args, run_dir, stage):
         "pictures": pictures, "open_form": form,
         "page": page and {"path": "responsive-html/index.html", "sha256": write_review.sha256_file(page)},
         "conversion_plan": plan, "ad_match": ad_match,
-        "lines_to_score": [x["id"] for x in standard["lines"]
-                           if ad_match or x.get("only_with") != "ad_match"],
+        "lines_to_score": page_lines(standard, ad_match),
         "standard": standard})
     print(f"PACKET: {rel} ({len(pictures)} pictures, builder session {builder})")
     print(f"open form: {form}")
@@ -363,8 +371,27 @@ def receipt_problems(receipt, packet, builders):
     return bad
 
 
-def average(receipt):
-    return round(statistics.fmean(e["score"] for e in receipt["criteria"].values()), 4)
+def earlier_scores(folder, packet, packet_sha):
+    """{look: {line: score}} of the page's lines this packet does not ask for, from the last round before it.
+
+    A look keeps its own scores where that round counted it. One that was not counted, or not taken,
+    gets the lowest score a counted look gave, because only counted looks count."""
+    kept = [x for x in page_lines(packet["standard"], packet["ad_match"]) if x not in packet["lines_to_score"]]
+    if not kept:
+        return {1: {}, 2: {}, 3: {}}
+    before = [doc for path in sorted(folder.glob("round-*.json"))
+              if (doc := load_json(path)).get("packet_sha256") != packet_sha]
+    try:
+        counted = {n: before[-1]["scores"][str(n)] for n in before[-1]["counted"]}
+        lowest = {line: min(sheet[line] for sheet in counted.values()) for line in kept}
+        return {n: {line: counted.get(n, lowest)[line] for line in kept} for n in (1, 2, 3)}
+    except (IndexError, KeyError, TypeError, ValueError):
+        raise Refusal("this packet asks for some lines only and no earlier round holds the scores of the others; "
+                      "make a new packet and score every line")
+
+
+def average(sheet):
+    return round(statistics.fmean(sheet.values()), 4)
 
 
 def changed_files(run_dir, packet):
@@ -386,7 +413,7 @@ def look(run_dir, stage, folder):
     packet_rel = (folder / "packet.json").relative_to(run_dir).as_posix()
     result = {"schema": "skill71-look-result/v1", "stage": stage, "checked_at": now(),
               "packet": packet_rel, "packet_sha256": packet_sha, "pictures": packet["pictures"],
-              "averages": {}, "counted": [], "failing_lines": [], "automatic_fails": []}
+              "averages": {}, "scores": {}, "counted": [], "failing_lines": [], "automatic_fails": []}
 
     def done(status, reasons):
         return {**result, "status": status, "reasons": reasons}
@@ -426,14 +453,25 @@ def look(run_dir, stage, folder):
                 bad.append("it was written before its session passed the sight test")
         return receipt, [f"{name}: {b}" for b in bad]
 
+    try:
+        earlier = earlier_scores(folder, packet, packet_sha)
+    except Refusal as exc:
+        return done("refused", [str(exc)])
+
+    def sheet(number):
+        """The newest score of every line of the page from this look."""
+        given = {line: entry["score"] for line, entry in looks[number]["criteria"].items()}
+        return {**earlier[number], **given}
+
     looks, refused = {}, []
     for number in (1, 2):
         looks[number], bad = read(number)
         refused += bad
     if refused:
         return done("refused", refused)
-    averages = result["averages"]
-    averages.update({n: average(r) for n, r in looks.items()})
+    averages, scores = result["averages"], result["scores"]
+    scores.update({n: sheet(n) for n in looks})
+    averages.update({n: average(s) for n, s in scores.items()})
     counted = [1, 2]
     # The twice-then-middle guard of shared-utils/page_qc.py. Not imported: the 999 repository
     # carries this skill without that file. test_visual_check.py holds the two to one rule.
@@ -446,7 +484,8 @@ def look(run_dir, stage, folder):
                 "apart: take a third look and write visual-check-3; the middle one will count"])
         if bad:
             return done("refused", bad)
-        averages[3] = average(looks[3])
+        scores[3] = sheet(3)
+        averages[3] = average(scores[3])
         counted = [sorted(averages, key=averages.get)[1]]
     result["counted"] = counted
 
@@ -457,9 +496,9 @@ def look(run_dir, stage, folder):
             result["automatic_fails"].append({"look": number, "fail": fail})
             reasons.append(f"look {number}: automatic fail: {fail}")
     for number in counted:
-        for line in packet["lines_to_score"]:
-            entry = looks[number]["criteria"][line]
-            if entry["score"] < rule["each"]:
+        for line, score in scores[number].items():
+            entry = looks[number]["criteria"].get(line, {"score": score, "note": "scored in an earlier round"})
+            if score < rule["each"]:
                 result["failing_lines"].append({"look": number, "line": line, "score": entry["score"],
                                                 "reason": entry["note"]})
                 reasons.append(f"look {number}: {line} is {entry['score']:g}, needs {rule['each']:g}: "

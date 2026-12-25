@@ -82,7 +82,8 @@ named defect maps to one allowed repair:
 
 Copy is never changed by a repair: the hashes of every file under `copy/` are taken before
 and after, and a change refuses the round. After each repair only the failed lines (and the
-lines behind any automatic fail) are scored again. After the third failed round the page
+lines behind any automatic fail) are scored again; the average still covers every line, with
+each line's newest score. After the third failed round the page
 stops: `round-3.json` reads `blocked` (its `reported_status` keeps D11's `failed`), the
 repair report names the exact lines still failing, and the look reads blocked. A page never
 passes by running out of rounds.

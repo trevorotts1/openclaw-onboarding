@@ -20,7 +20,8 @@ after a failed round the named lines are mapped to one allowed repair each:
 
 A repair never writes under copy/: the copy hashes are taken before and after and a
 change refuses the round. After a repair only the failed lines (and the lines behind any
-automatic fail) are scored again. A page that has not passed in three rounds stops:
+automatic fail) are scored again; the average still covers every line, the others with their
+scores from the round before. A page that has not passed in three rounds stops:
 round-3.json reads "blocked" (with the visual_check status kept as "reported_status"),
 the repair report names the exact lines still failing, and the run emits one item_blocked
 event for item id visual-check on every failed round (one item_closed on a pass) so

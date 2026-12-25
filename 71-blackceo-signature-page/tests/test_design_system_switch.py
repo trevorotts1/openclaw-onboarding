@@ -569,6 +569,17 @@ class RepairLoopTest(FixtureCase):
         report = fx.report()
         self.assertEqual((report["status"], report["failing_lines"]), ("passed", []))
 
+    def test_a_page_repaired_to_eight_passes_and_one_under_eight_does_not(self):
+        for repaired, status in ((8, "passed"), (7, "blocked")):
+            with self.subTest(repaired=repaired):
+                fx = self.make()
+                code, out = fx.repair(plan=[{"low": {"type": 6}}, {"default": repaired}])
+                self.assertEqual((code, fx.report()["status"]), (0 if status == "passed" else 1, status), out)
+                self.assertEqual(fx.round_doc(2)["lines_scored"], ["type"])
+                self.assertEqual(fx.round_doc(2)["averages"]["1"], round((16 * 9 + repaired) / 17, 4))
+                brief = fx.folder() / f"reviewer-brief-round-{fx.report()['stopped_after_round']}.md"
+                self.assertIn("leave the average to verify", brief.read_text(encoding="utf-8"))
+
     def test_d16_a4_a_look_without_receipts_never_records_a_pass(self):
         fx = self.make()
         code, out = fx.repair(plan=[{"default": 9}], reviewer=False,

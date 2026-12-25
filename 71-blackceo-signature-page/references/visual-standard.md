@@ -160,11 +160,15 @@ score, so it counts from every look, a look that is not the middle one included.
 ## The pass rule
 
 - Every scored line is 8 or higher.
-- The average is 8.5 or higher.
+- The average is 8.5 or higher, over every scored line of the page.
 - There is no automatic fail.
 
 The page is looked at twice, and both looks must meet the rule. When the two averages differ by more
 than 1.5, a third look is taken and only the middle one of the three counts.
+
+After a repair only the lines that failed are scored again. The average of that round still covers every
+line: each look's newest score of each line, so a new score replaces the old one, higher or lower. A look
+the round before did not count takes the counted look's scores for the lines not scored again.
 
 ## How it stays honest
 

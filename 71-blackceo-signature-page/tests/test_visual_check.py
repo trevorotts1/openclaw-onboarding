@@ -342,6 +342,114 @@ class PassRuleTest(LookCase):
         self.review(1, scores(8.5))
         self.assertEqual(self.verify("passed")["averages"], {"1": 8.5, "2": 8.5})
 
+    def next_round(self, *lines):
+        """Keep this round's result and make the packet of the next one, as visual_repair.py does."""
+        number = len(list(self.folder.glob("round-*.json"))) + 1
+        kept = {p.name: p.read_text() for p in self.folder.glob("round-*.json")}
+        kept[f"round-{number}.json"] = (self.folder / "result.json").read_text()
+        packet = self.make_packet()
+        for name, text in kept.items():
+            (self.folder / name).write_text(text)
+        (self.folder / "packet.json").write_text(json.dumps({**packet, "lines_to_score": list(lines)}))
+        self.see()
+
+    def test_a_page_repaired_to_eight_passes_on_the_average_of_all_its_lines(self):
+        self.ready(scores(polish=6), scores(8.6, polish=5))
+        self.verify("failed", "polish is 6", "polish is 5")
+        self.next_round("polish")
+        self.review(1, scores(8, ["polish"]))
+        self.review(2, scores(8, ["polish"]))
+        result = self.verify("passed")
+        # Sixteen kept lines and the new 8, each look with its own scores.
+        self.assertEqual(result["averages"], {"1": round((16 * 9 + 8) / 17, 4), "2": round((16 * 8.6 + 8) / 17, 4)})
+        self.assertEqual(set(result["scores"]["1"]), set(SEVENTEEN))
+        # A second verify, after the round was kept too, says the same.
+        shutil.copy(self.folder / "result.json", self.folder / "round-2.json")
+        self.assertEqual(self.verify("passed")["averages"], result["averages"])
+
+    def test_the_whole_average_must_still_reach_eight_point_five(self):
+        self.ready(scores(8.5, polish=6), scores(8.5, polish=6))
+        self.verify("failed")
+        self.next_round("polish")
+        self.review(1, scores(8, ["polish"]))
+        self.review(2, scores(9, ["polish"]))
+        result = self.verify("failed", "look 1: the average is 8.4706, needs 8.5")
+        self.assertEqual((result["failing_lines"], len(result["reasons"])), ([], 1))
+
+    def test_a_line_under_eight_still_fails_however_high_the_whole_average_is(self):
+        self.ready(scores(10, polish=5), scores(10, polish=5))
+        self.verify("failed")
+        self.next_round("polish")
+        self.review(1, scores(7.9, ["polish"]))
+        self.review(2, scores(8, ["polish"]))
+        self.assertGreater(self.verify("failed", "polish is 7.9, needs 8")["averages"]["1"], 9.8)
+
+    def test_a_kept_line_under_eight_fails_too(self):
+        self.ready(scores(10, polish=5, type=5), scores(10))
+        self.verify("failed")
+        self.next_round("polish")
+        self.review(1, scores(9, ["polish"]))
+        self.review(2, scores(9, ["polish"]))
+        self.verify("failed", "type is 5, needs 8: scored in an earlier round")
+
+    def test_a_lower_new_score_replaces_the_higher_old_one_in_every_later_round(self):
+        # An unreadable text sends colour_contrast back although it had a 10.
+        self.ready(scores(8.5, colour_contrast=10), scores(8.5, colour_contrast=10))
+        self.review(1, scores(8.5, colour_contrast=10), auto=["unreadable_text"], verdict="fail")
+        self.verify("failed")
+        self.next_round("colour_contrast")
+        self.review(1, scores(8, ["colour_contrast"]))
+        self.review(2, scores(8, ["colour_contrast"]), auto=["garbled_word"], verdict="fail")
+        result = self.verify("failed", "look 1: the average is 8.4706", "automatic fail: garbled_word")
+        self.assertEqual(result["scores"]["1"]["colour_contrast"], 8)
+        # Round 3 starts from round 2's scores, never from round 1's.
+        self.next_round("polish")
+        self.review(1, scores(8.5, ["polish"]))
+        self.review(2, scores(8.5, ["polish"]))
+        self.assertEqual(self.verify("failed", "the average is 8.4706")["scores"]["1"]["colour_contrast"], 8)
+
+    def test_an_automatic_fail_still_fails_a_repaired_page(self):
+        self.ready(scores(10, polish=5), scores(10))
+        self.verify("failed")
+        self.next_round("polish")
+        self.review(1, scores(10, ["polish"]))
+        self.review(2, scores(10, ["polish"]), auto=["garbled_word"])
+        self.verify("failed", "look 2: automatic fail: garbled_word")
+
+    def test_a_look_that_did_not_count_starts_from_the_one_that_did(self):
+        self.ready(scores(9.8), scores(8))
+        self.review(3, scores(8.6, polish=7))
+        self.assertEqual(self.verify("failed", "look 3: polish is 7")["counted"], [3])
+        self.next_round("polish")
+        self.review(1, scores(8, ["polish"]))
+        self.review(2, scores(8, ["polish"]))
+        whole = round((16 * 8.6 + 8) / 17, 4)
+        self.assertEqual(self.verify("passed")["averages"], {"1": whole, "2": whole})
+
+    def test_a_third_look_in_a_later_round_starts_from_the_lowest_counted_score(self):
+        self.ready(scores(10, polish=5), scores(8.5, polish=5))
+        self.verify("failed")
+        self.next_round("polish")
+        self.review(1, scores(10, ["polish"]))
+        self.review(2, scores(8, ["polish"]))
+        self.verify("third_look_needed", "write visual-check-3")
+        self.review(3, scores(9, ["polish"]))
+        result = self.verify("passed")
+        self.assertEqual((result["counted"], result["averages"]["3"]), ([3], round((16 * 8.5 + 9) / 17, 4)))
+
+    def test_some_lines_without_an_earlier_round_are_never_a_pass(self):
+        self.ready()
+        self.verify("passed")
+        for old in (None, {}, {"counted": [1], "scores": {"1": {"polish": 9}}}):
+            self.next_round("polish")
+            for path in self.folder.glob("round-*.json"):
+                path.unlink()
+            if old is not None:
+                (self.folder / "round-1.json").write_text(json.dumps(old))
+            self.review(1, scores(10, ["polish"]))
+            self.review(2, scores(10, ["polish"]))
+            self.verify("refused", "no earlier round holds the scores of the others")
+
     def test_a4_any_one_automatic_fail_fails(self):
         self.ready(scores(10), scores(10))
         for fail in STANDARD["automatic_fails"]:
