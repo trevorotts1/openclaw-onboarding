@@ -58,6 +58,7 @@ from .. import errors as errors_module
 from .. import unit_api
 from .. import writer_client
 from ..ledger import now as _ledger_now
+from ..run_folder import ensure_run_from_interview
 from ..run_folder import save as _save_file
 from ..runner import Runner, _recorded_mode
 from ..writer_client import Box, WriterClient
@@ -527,6 +528,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="base address the person uses for the decision page link")
     args = parser.parse_args(list(argv) if argv is not None else None)
     run_dir = Path(args.run_dir)
+    # A finished interview folder is not a run yet: make the run before anything reads
+    # RUN.json (the recorded mode below included). Every spawn of this door passes here.
+    try:
+        ensure_run_from_interview(run_dir)
+    except (FileNotFoundError, ValueError) as exc:
+        words = str(exc).strip()
+        print(f"{words if words.endswith('.') else words + '.'} Nothing was started and nothing was spent.",
+              file=sys.stderr, flush=True)
+        return 2
     settings_path = Path(args.settings) if args.settings else None
     # The person's recorded mode, found exactly as runner.main() finds it
     # (RUN.json first, else PRESENTATION_MODE) and mapped in the one place
