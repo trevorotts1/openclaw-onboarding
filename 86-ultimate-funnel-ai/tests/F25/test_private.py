@@ -115,6 +115,28 @@ class TestNothingIsPublicBeforeTheYes(unittest.TestCase):
             w.fake.funnel = DOMAIN
             self.assertFalse([line for line in w.module.handle(solo)["details"]["by_hand"] if "choose your domain" in line])
 
+    def test_a_page_whose_install_broke_off_holds_the_domain_back_until_it_is_gone(self):
+        code = two_blocks()
+        with World() as w:
+            w.seed_page_revision(code)
+            w.seed_page_revision(code, page_key="teams")
+            w.seed_installed(code)
+            w.fake.page_ids = ["page-2"]
+            w.fake.fail_operations["pages.install_code"] = ("failed", "code saved, then the recipe stopped")
+            broke = w.module.handle(w.install_ask(page_key="teams", funnel_id="funnel-1", page_name="Teams", path="/teams"))
+            left = broke["details"]["page_id"]
+            self.assertEqual(("failed", []), (broke["state"], broke["details"]["installed"]), broke["message"])
+            w.fake.fail_operations.clear()
+            w.fake.publish_proof_run_required = True
+            w.approve_publish("solo-yes")
+            w.fake.funnel = {"domain": False, "pages": ["page-1", left]}
+            solo = w.publish_ask(approval_refs=["solo-yes"])
+            res = w.module.handle(solo)
+            self.assertEqual(("refused", {}), (res["state"], res["details"]), res["message"])
+            self.assertIn(f"teams version A (a page whose install broke off: delete it there, {left})", res["message"])
+            w.fake.funnel = {"domain": False, "pages": ["page-1"]}
+            self.assertIn("choose your domain under Domain", w.module.handle(solo)["details"]["by_hand"][1])
+
     def test_a_publish_yes_already_given_closes_its_funnel_to_every_page_and_change_without_the_exact_yes(self):
         code = two_blocks()
         with World() as w:

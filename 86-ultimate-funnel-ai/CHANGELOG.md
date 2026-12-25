@@ -5,6 +5,7 @@ All notable changes to this skill are documented here.
 ## [v1.0.6] - December 24, 2026
 
 ### Fixed
+- A page whose install broke off is counted too: the domain clicks of another page in its funnel are held back, and name it, until it is deleted. Before, that yes would have made it public.
 - An owner without a public address is told the second half too: a connected domain must also be chosen in the funnel's own Settings. A new funnel has none, so a published page showed nowhere and a split test never started, however often the domain was connected.
 - The look of a page with a pop-up form is accepted with each open form shown to the reviewer as its first screen; the picture it was cut from is still the one the desk made.
 - Nothing we install is public before the owner's yes. Convert & Flow shows a page to everyone as soon as its funnel has a domain, although nobody pressed Publish, so "installed as a draft" was untrue there. `page.install` and `page.put_back` read the funnel's own domain first and refuse before any write; they go on in a new funnel, or with a yes that says exactly that. A version B goes in on the yes to its own test, a restore on the yes to the restore. When the domain cannot be read, nothing is written.

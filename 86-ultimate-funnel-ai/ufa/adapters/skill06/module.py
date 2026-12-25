@@ -611,6 +611,9 @@ class Skill06:
         self._send_web_copies(command, ctx, page_key, required=body.get("design_system") == 2)
         seo = seo_payload(inputs["seo"], blocks.visible_text(whole))
         funnel_id, page_id, start_url, funnel_name = self._create_page(command, ctx, effective_inputs, evidence_base)
+        if not (on_existing_page and same_version):  # kept under its own page id: the domain opens it, also when this install breaks off
+            self._save_state(ctx, command, UNFINISHED_KIND, f"{ctx.run_id}:{page_key}:{version}:{page_id}",
+                             {"page_key": page_key, "version": version, "page_id": page_id})
         live = self._is_live(ctx, page_key, version, page_id)
         out_blocks, preview_address = [], None
         try:
@@ -785,10 +788,14 @@ class Skill06:
                 continue
             there = Ctx(ctx.client_id, rec["run_id"], None, ctx.location_name)
             now, _ = self._current_body(there, its["page_key"], its["version"], its["page_id"])
-            given = now and self.store.get(ctx.client_id, PUBLISH_KIND, f"{rec['record_id']}:r{now['page_revision']}")
+            if not now or now["page_id"] != its["page_id"]:
+                waiting.add(f"{its['page_key']} version {its['version']} (a page whose install broke off: delete it there, {its['page_id']})")
+                continue
+            page = f"{rec['run_id']}:{its['page_key']}:{its['version']}"
+            given = self.store.get(ctx.client_id, PUBLISH_KIND, f"{page}:r{now['page_revision']}")
             try:
                 self.authority.check({**command, "run_id": rec["run_id"], "approval_refs": [given["body"]["approval_id"]] if given else []}, "publish",
-                                     {"kind": "page", "id": rec["record_id"], "revision": now["page_revision"] if now else 1})
+                                     {"kind": "page", "id": page, "revision": now["page_revision"]})
             except NotAuthorized:
                 waiting.add(f"{its['page_key']} version {its['version']}")
         return sorted(waiting)
