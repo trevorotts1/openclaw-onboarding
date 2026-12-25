@@ -17,8 +17,9 @@ from world import BINDING, CLIENT, LOCATION, RUN, SCOPE, SENTENCE, VERSION_B, WO
 from ufa.adapters.access import access as access_module, providers  # noqa: E402
 from ufa.adapters.skill06 import blocks  # noqa: E402
 from ufa.adapters.skill06.guards import seo_payload  # noqa: E402
+from ufa.campaign.composition import Engine  # noqa: E402
 from ufa.campaign.composition.joins import Sources  # noqa: E402
-from ufa.core.contracts import records  # noqa: E402
+from ufa.core.contracts import contract_tests, records  # noqa: E402
 from ufa.experiments.evaluate.decision import DecisionCalculator  # noqa: E402
 from ufa.measurement.reconcile import Reconciler  # noqa: E402
 
@@ -213,6 +214,51 @@ class TestTheWirings(World):
 VISIT_DAY = {"start": "2027-02-04T00:00:00Z", "end": "2027-02-05T00:00:00Z"}
 EVENT_START = "2027-02-04T18:00:00Z"
 
+
+class TestWhatAFinishedTestTaught(World):
+    """The app does each job on a computer of its own: the records are the same there, the ledger's file is not."""
+
+    def decided(self, idea, winner="A"):
+        verdict = {"A": "keep_a", "B": "recommend_b"}[winner]
+        example = contract_tests.example("decision", decision_id=f"decision-{idea}", experiment_id=f"test-{idea}", idea=idea, verdict=verdict)
+        return self.store.put("decision", {**example, "number_verdict": {**example["number_verdict"], "winner": winner}})
+
+    def finished(self, decision, ledger_written=True):
+        test = decision["experiment_id"]
+        self.store.put("test_finish", records.new("stored_record", **SCOPE, kind="test_finish", record_id=f"{RUN}:{test}", revision=1, body={
+            "experiment_id": test, "decision_id": decision["decision_id"], "ledger_written": ledger_written}))
+
+    def another_computer(self):
+        folder = tempfile.TemporaryDirectory(prefix="ufa-f60-other-")
+        self.addCleanup(folder.cleanup)
+        return Engine(self.machine(folder.name, self.now), now=self.now, store=self.store).learning_ledger
+
+    def test_the_next_computer_knows_every_test_that_was_finished_and_no_other(self):
+        here = self.engine.learning_ledger
+        self.assertEqual("B0", here.next_idea(CLIENT, "opt_in", "cold"))
+        first = self.decided("B0")
+        here.add(first)
+        self.finished(first)
+        self.assertEqual("B1", here.next_idea(CLIENT, "opt_in", "cold"))
+        there = self.another_computer()
+        self.assertEqual("B1", there.next_idea(CLIENT, "opt_in", "cold"), "an idea that lost is not offered again")
+        self.assertEqual("B0", there.next_idea(CLIENT, "opt_in", "warm"), "it was tried on cold visitors only")
+        self.assertEqual("B0", there.next_idea("client-b", "opt_in", "cold"), "nothing crosses from one client to another")
+        # a decision whose test is not finished, or whose result the ledger has not taken, teaches nothing yet
+        self.decided("B1")
+        self.finished(self.decided("B2"), ledger_written=False)
+        self.assertEqual("B1", there.next_idea(CLIENT, "opt_in", "cold"))
+
+    def test_the_file_of_a_clients_own_computer_stays_as_it_is(self):
+        here = self.engine.learning_ledger
+        first = self.decided("B0", winner="B")
+        here.add(first)
+        self.finished(first)
+        [file] = Path(self.host.run_folder(CLIENT, "learning-ledger")).rglob("ledger.jsonl")
+        held = file.read_bytes()
+        for _ in range(2):
+            self.assertEqual("B1", here.next_idea(CLIENT, "opt_in", "cold"))
+        self.assertEqual(held, file.read_bytes())
 
 class TestCountingRealRecords(World):
     """INT1FU4: real sign-ups, payments, bookings and attendance reach the engine's counts; the ledger is not reconciled with itself."""

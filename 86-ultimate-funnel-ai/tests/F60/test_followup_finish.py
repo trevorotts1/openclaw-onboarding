@@ -119,6 +119,9 @@ class TestWhatComesAfterATestHasEnded(without_tests(whole.TestFromTheOwnersYesTo
     def test_an_early_done_is_settled_and_the_ledger_leads_to_the_next_test(self):
         whole.TestFromTheOwnersYesToAPromotedWinner.test_two_versions_are_split_and_the_winner_becomes_the_page(self)
         self.assertEqual((True, "B1"), (self.promoted["ledger_written"], self.promoted["next_idea"]))
+        # the next test is made on another computer, as in the app: the records are there and the ledger's file is not
+        [ledger] = (self.box / "workspace").rglob("ledger.jsonl")
+        ledger.unlink()
 
         again = self.registered("B1", 2, "test-2")
         started = self.ask("split.start", {"experiment_id": again}, *self.owners_yes(again, "split.start", "Split the visitors of the solo page evenly."))
