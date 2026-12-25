@@ -605,14 +605,14 @@ def test_a_file_goes_to_the_clients_own_library_and_the_link_is_looked_at(tmp_pa
     for name in ghl_sender.TOKEN_ENV_ALIASES + ghl_sender.LOCATION_ENV_ALIASES:
         monkeypatch.delenv(name, raising=False)
 
-    def web(request, timeout=None):
+    def web(self, request, timeout=None, *args, **kwargs):
         asked.append(request)
         body = b'{"fileId": "1", "url": "https://media.example/1/video.mp4"}' if request.data else b"film"
         told = io.BytesIO(body)
         told.getcode = lambda: 200
         return told
 
-    monkeypatch.setattr(urllib.request, "urlopen", web)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", web)
     monkeypatch.setenv("PODCAST_ENGINE_GHL_PIT", "made-up-" + "a" * 30)        # another skill's account
     monkeypatch.setenv("PODCAST_ENGINE_GHL_LOCATION_ID", "made-up-" + "b" * 30)
     assert deliver.media_library(file) is None and asked == []
@@ -681,11 +681,11 @@ def test_media_library_and_skill72_find_their_neighbour_under_both_folder_names(
 
     asked = []
 
-    def web(request, timeout=None):
+    def web(self, request, timeout=None, *args, **kwargs):
         asked.append(request)
         return Told(json.dumps({"url": request.full_url}).encode())
 
-    monkeypatch.setattr(urllib.request, "urlopen", web)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", web)
     saved = {name: sys.modules.get(name) for name in ("ghl_media", "ghl_sender")}
     path_before = list(sys.path)
 

@@ -203,6 +203,13 @@ def _path_to(folder):
         sys.path.append(str(folder))
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A followed redirect would carry the library token to another address."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 def media_library(path):
     """Put a file in the client's own media library, through Skill 6's way in. Its link, or None when
     this computer has no library: then the files themselves go to the client."""
@@ -230,7 +237,7 @@ def media_library(path):
         ghl_media.GHL_SERVICES_ORIGIN + ghl_media.GHL_MEDIA_UPLOAD_PATH, data=body, method="POST",
         headers={"Authorization": "Bearer " + token, "Version": ghl_media.GHL_MEDIA_VERSION,
                  "Content-Type": kind})
-    with urllib.request.urlopen(ask, timeout=UPLOAD_S) as told:
+    with urllib.request.build_opener(_NoRedirect).open(ask, timeout=UPLOAD_S) as told:
         return json.loads(told.read())["url"]
 
 
