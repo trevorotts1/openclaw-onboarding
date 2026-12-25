@@ -4646,7 +4646,7 @@ def _sound_words(style, singer):
     return ", ".join(words), sheet["negative_tags"]
 
 
-def _song_title(offer):
+def _title(offer):
     """The name in front of the offer, the same way the end card finds it (polish.py); with only a
     link there, the name of the page."""
     from urllib.parse import urlsplit                            # noqa: PLC0415
@@ -4701,7 +4701,8 @@ def engine_order(run_dir, saved=None, studio=None):
 
     question              in the order                            who reads it
     video_kind            video                                   planner.py and every part after it
-    offer, link, action   answers                                 story.py, polish.py, deliver.py
+    offer, link, action   answers; title                          story.py, polish.py, deliver.py,
+                                                                  song.py, tv_drama.py
     audience, look        answers                                 story.py
     story_source          answers with the client's own words;    story.py; planner.py
                           episode_after
@@ -4719,7 +4720,7 @@ def engine_order(run_dir, saved=None, studio=None):
     deliverables          deliverables, spend_limit_usd           deliver.py, ladder.py, pauses.py
     permission            nothing: "Not yet" is no order
     where                 answers: no part places captions by it
-    Not asked: takes_per_request (the model list), song.title, products, profile (roads.py).
+    Not asked: takes_per_request (the model list), products, profile (roads.py).
 
     `saved` is what control/order.json holds and `studio` what control/studio-order.json holds;
     without them both are read from the run. OrderRefused: only the client can put it right."""
@@ -4752,7 +4753,8 @@ def engine_order(run_dir, saved=None, studio=None):
     order = {"video": "tv" if tv else "music", "length_s": seconds, "quality": level["id"],
              "takes_per_clip": level.get("takes_per_piece", 1), "characters": said["characters"]["n"],
              "places": math.ceil(seconds / PLACE_EVERY_S), "products": 1,
-             "shape": SHAPES[said["shape"]["n"] - 1], "profile": _engine_part("roads").profile_for()}
+             "shape": SHAPES[said["shape"]["n"] - 1], "title": _title(said["offer"]["text"]),
+             "profile": _engine_part("roads").profile_for()}
 
     tools = said["quality"].get("tools") or {}
     if tools.get("video_maker") not in (None, level["id"]):
@@ -4789,8 +4791,7 @@ def engine_order(run_dir, saved=None, studio=None):
         singer, gender = SINGERS[said["voice"]["n"]]
         style, keep_out = _sound_words(said["sound"]["text"], singer)
         order.update(takes_per_request=_engine_part("song").takes_per_request(), song={
-            "title": _song_title(said["offer"]["text"]), "style": style, "negative_tags": keep_out,
-            "vocal_gender": gender})
+            "style": style, "negative_tags": keep_out, "vocal_gender": gender})
 
     order["answers"] = told = {qid: said[qid]["text"] for qid in (
         "offer", "link", "audience", "action", "story_source", "who_stars", "characters", "look",
