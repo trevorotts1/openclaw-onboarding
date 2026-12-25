@@ -445,7 +445,9 @@ def _change(run, card):
         had = run.items[item["id"]]                # money that was spent stays spent
         item.update(jobs=had["jobs"], cost=had["cost"])
         if item["id"].startswith(clips.CLIP):
-            item.update(waits_for=item["waits_for"] + [pick], change_words=" Then: ".join(
+            # clips.HOLD: writers.py would otherwise write this prompt in the same beat, before
+            # clips.py has briefed it with the change (clips.py:292-306 takes the hold away again)
+            item.update(waits_for=item["waits_for"] + [pick, clips.HOLD], change_words=" Then: ".join(
                 filter(None, [had.get("change_words"), words])))
         again.append(item)
     gone = {i["id"] for i in list(run.items.values())      # what the ladder cut off the old piece
