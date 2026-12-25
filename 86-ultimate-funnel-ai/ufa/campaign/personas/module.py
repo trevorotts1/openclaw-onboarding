@@ -93,6 +93,22 @@ def _done(result, what):
     raise Refusal(text)
 
 
+def _set_id(run_id):
+    return _bounded_id(run_id, "audiences", prefix="set")
+
+
+def confirmed_set(store, client_id, run_id):
+    """The record of the audiences the owner confirmed, and those audiences; refuses while there are none."""
+    existing = store.get(client_id, AUDIENCE_SET_KIND, _set_id(run_id))
+    if existing is None or existing["body"].get("status") != "confirmed":
+        raise Refusal("no audience set is confirmed yet; nothing is planned or built until the owner keeps, "
+                      "changes or drops each proposed audience")
+    audiences = existing["body"].get("audiences") or []
+    if not audiences:
+        raise Refusal("the confirmed audience set keeps no audience, so there is nothing to plan")
+    return existing, audiences
+
+
 class Personas:
     """F61 - the audience set and the page plan. `store` is F04's Records interface (or its stand-in)."""
 
@@ -116,7 +132,7 @@ class Personas:
         return records.time_text(self.now())
 
     def _set_id(self, run_id):
-        return _bounded_id(run_id, "audiences", prefix="set")
+        return _set_id(run_id)
 
     def _plan_id(self, run_id):
         return _bounded_id(run_id, "page-plan", prefix="plan")
@@ -342,16 +358,6 @@ class Personas:
         return saved
 
     # ---- 3. the page plan --------------------------------------------------------------------------------
-    def _confirmed_set(self, client_id, run_id):
-        existing = self.store.get(client_id, AUDIENCE_SET_KIND, self._set_id(run_id))
-        if existing is None or existing["body"].get("status") != "confirmed":
-            raise Refusal("no audience set is confirmed yet; nothing is planned or built until the owner keeps, "
-                          "changes or drops each proposed audience")
-        audiences = existing["body"].get("audiences") or []
-        if not audiences:
-            raise Refusal("the confirmed audience set keeps no audience, so there is nothing to plan")
-        return existing, audiences
-
     def _request_digest(self, client_id, run_id, campaign, set_record, audiences, *, promise_id, page_kind,
                         binding_id, principal, picture_approval_id, host, ad_match_brief, form_id):
         payload = {
@@ -404,7 +410,7 @@ class Personas:
             raise Refusal("the principal must be an owner, agent or engine with an id")
         if ad_match_brief is not None:
             records.check_shape("ad_match_brief", ad_match_brief)
-        set_record, audiences = self._confirmed_set(client_id, run_id)
+        set_record, audiences = confirmed_set(self.store, client_id, run_id)
         offer_body = self._offer_body(client_id, run_id)["body"]
         rules_record = self._rules(client_id, run_id, required=True)
         category = self._restricted(client_id, run_id, offer_body, rules_record)

@@ -33,35 +33,78 @@ class Writing(unittest.TestCase):
         said = {**{name: "said" for name, _ in writing.QUESTIONS}, "deliverables": "a; b; c; d; e", "page_pictures": "said"}
         self.assertEqual(writing.missing(said, "opt_in", "standard"), [])
 
-    def test_the_most_pictures_are_the_layouts_own(self):
+    def test_the_fewest_and_the_most_pictures_are_the_layouts_own(self):
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / "writing").mkdir()
             (Path(folder) / "writing/facts.json").write_text("{}")
             desk.Desk(SKILL_71, folder)  # puts Skill 71's modules where they can be loaded
             import assemble
-        shown, fewest = {}, []
+        shown = {form: {} for form in writing.PICTURES}
         for form in writing.PICTURES:
-            counts = []
             for layout in assemble.recipes.load()["layouts"]:
                 count = 0
                 for row in layout["forms"][form]:
                     slots = assemble.GROUPS[assemble.GROUP_OF[row["block"]]].BLOCKS[row["block"]]["pictures"]
                     count += sum(3 if rule.get("per_entry") else 1 for rule in slots.values()
                                  if rule["treatment"] != "band-light-field" and (rule["required"] or rule["treatment"] == row.get("treatment")))
-                counts.append(count)
-            shown[form] = max(counts)
-            fewest.append(min(counts))
+                for look in layout["suits_styles"]:
+                    few, most = shown[form].get(look, (count, count))
+                    shown[form][look] = min(count, few), max(count, most)
         self.assertEqual(shown, writing.PICTURES)
-        self.assertEqual(min(fewest), writing.FEWEST_PICTURES, "fewer would put one picture on every page twice")
+        self.assertEqual(min(few for looks in shown.values() for few, _ in looks.values()), writing.FEWEST_PICTURES, "fewer would put one picture on every page twice")
 
     def test_too_few_pictures_are_asked_for_before_the_writing(self):
-        lines = [f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Bread {n}" for n in range(8)]
-        said = {**{name: "said" for name, _ in writing.QUESTIONS}, "deliverables": "a; b; c; d; e", "page_pictures": "\n".join([*lines, lines[0]])}
+        lines = [f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Bread {n}" for n in range(11)]
+        said = {**{name: "said" for name, _ in writing.QUESTIONS}, "deliverables": "a; b; c; d; e", "design_style": "C",
+                "page_pictures": "\n".join([*lines, lines[0]])}
         asked = writing.missing(said, "opt_in", "standard")
         self.assertEqual([one["name"] for one in asked if not one.get("optional")], ["page_pictures"])
-        self.assertRegex(asked[0]["question"], "^You sent 8 so far, and the page needs 9. Send the addresses of your own pictures")
-        said["page_pictures"] += "\nhttps://storage.googleapis.com/msgsndr/here/media/9.png Bread 9"
+        self.assertRegex(asked[0]["question"], "^This page needs 12 different pictures at least, because it shows none twice, and you sent 11. Send 1 more. Send the "
+                                                 "addresses of your own pictures")
+        said["page_pictures"] += "\nhttps://storage.googleapis.com/msgsndr/here/media/11.png Bread 11"
         self.assertEqual(writing.missing(said, "opt_in", "standard"), [])
+        # The yes card is asked with no kind of page yet, and page.build with one: the same pictures are enough, or too few, for both.
+        for look, places in (("A", 9), ("Block", 9), ("B Circle", 12), ("the hybrid one", 12)):
+            for kind, form in (("sales", "standard"), ("opt_in", "long-form"), (None, "long-form")):
+                for sent in range(places - 1, 12):
+                    with self.subTest(look=look, kind=kind, sent=sent):
+                        asked = writing.missing({**said, "design_style": look, "page_pictures": "\n".join(lines[:sent]), "price": "$97",
+                                                 "checkout_url": "https://pay.example.com", "checkout_price": "$97"}, kind, form)
+                        self.assertEqual([one["name"] for one in asked if not one.get("optional")], ["page_pictures"] if sent < places else [])
+
+    def test_a_page_gets_a_layout_with_room_for_the_pictures_that_were_sent(self):
+        """An owner with 12 pictures was refused in a cloud computer for a layout of 14 places, although two of the look's layouts have 12."""
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as folder:
+            run, looks = Path(folder), {"A": "opt_in", "B": "opt_in", "C": "sales"}
+            for look, kind in looks.items():
+                form = "standard" if kind == "sales" else "long-form"
+                for sent in range(writing.PICTURES[form][look][0], writing.PICTURES[form][look][1] + 1):
+                    said = {"logo_colors": "#3B2A1E and #FFFFFF", "design_style": look, "price": "$97", "checkout_price": "$97", "offer_name": "Class",
+                            "checkout_url": "https://pay.example.com/bread",
+                            "page_pictures": "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Bread" for n in range(sent))}
+                    desk.write(run / "writing/facts.json", {"run_id": "run-1", "page_kind": kind, "form": form, "answers": said})
+                    desk.write(run / "intake.json", {"page_kind": kind, "copy_version": form, "design_style": look, "brand_file": "brand.json",
+                                                     "answers_file": "intake/answers.json"})
+                    desk.write(run / "brand.json", {})
+                    at_work = desk.Desk(SKILL_71, folder)
+                    at_work.answers()
+                    import assemble
+                    for direction in assemble.art_direction.load_directions():
+                        if look not in direction["suits_styles"]:
+                            continue
+                        with self.subTest(look=look, sent=sent, direction=direction["id"]), \
+                                mock.patch.object(assemble.art_direction, "choose", lambda *_, one=direction: (one, "")):
+                            places = at_work.picture_places(at_work.layout()[3])
+                            # Two directions have no sign-up layout of 9 places in look A: the one that lacks a single picture is named, not one of 13.
+                            alone = look == "A" and sent == 9 and direction["id"] in ("modern-authority", "street-energy")
+                            self.assertLessEqual(places, 10 if alone else sent)
+
+    def test_the_app_tells_the_agent_the_picture_question_before_anything_is_known(self):
+        name, asked = writing.picture_question("long-form")  # engine/host/compose.py of the app calls it so
+        self.assertEqual(name, "page_pictures")
+        self.assertIn("9 different ones at least and 15 at most", asked)
 
     def test_a_part_of_the_pictures_joins_the_ones_sent_before_and_a_whole_list_takes_their_place(self):
         def lines(*numbers, words="Bread"):
@@ -125,6 +168,43 @@ class Writing(unittest.TestCase):
             host.keep_file(rig.CLIENT, "run-new", "font-action-plan/font-map.json", rig.FONT_MAP)
             self.assertIsNone(adapter.page_questions(rig.CLIENT, "run-new"), "words somebody else wrote are left alone")
 
+    def test_a_page_for_sign_ups_without_its_form_is_refused_in_the_chat(self):
+        """No Skill 71 is on this machine, as in the chat: the refusal comes before a cloud computer is asked for."""
+        with tempfile.TemporaryDirectory() as folder:
+            host = rig.ScriptedSkill71Host(folder)
+            host.writes_pages = True
+            host.skill_folder = lambda _number: self.fail("the page was sent off without its form")
+            adapter = rig.Skill71Adapter(host, rig.stand_ins.StoreStandIn(host=host, now=rig.stand_ins.Clock(),
+                                                                         stage_reporter=rig.stand_ins.StageReporterStandIn()))
+            adapter.page_questions = lambda *_: None
+            for kind in ("opt_in", "webinar"):
+                told = adapter.handle(rig.page_revision_commands({"page_kind": kind, "form_id": None}))
+                self.assertEqual((told["state"], told["message"]), ("refused", "This page needs its form first: make the form, then build the page with "
+                                                                               "that form's id."))
+                self.assertIn("Ask the owner which form", told["recovery_action"])
+
+    def test_words_the_review_refused_are_written_and_reviewed_anew_when_the_page_is_asked_for_again(self):
+        with tempfile.TemporaryDirectory() as folder:
+            host = rig.ScriptedSkill71Host(folder)
+            adapter = rig.Skill71Adapter(host, None)
+            adapter._latest_body = lambda *_: offer(offer_name="The Class")
+            adapter._desk = lambda *_: None
+            command, run = rig.page_revision_commands({"page_kind": "opt_in", "form_id": "form-1"}), Path(host.run_folder(rig.CLIENT, rig.RUN))
+            ask = lambda: adapter._answered("", command, run, "opt_in", "long-form", None)  # noqa: E731
+            ask()
+            state, failed = run / "private/runner-state.json", "review failed after the item's one return: "
+            left = {"copy:work:stage": {"status": "blocked", "attempts": [{}, {}], "review_returns": 1,
+                                        "blocked_reason": failed + "voice scored 7\n\npromise scored 6"},
+                    "copy:review:stage": {"status": "done", "attempts": [{}]}, "copy:stageclose:stage": {"status": "blocked"}}
+            desk.write(state, {"nodes": left})
+            ask()
+            self.assertEqual(desk.read(state)["nodes"], {"copy:work:stage": {
+                "status": "pending", "attempts": [], "retry_context": f"\n{adapter_module.RETURNED}\nvoice scored 7\npromise scored 6\n"}})
+            self.assertIn(failed, (SKILL_71 / "scripts/swarm_runner.py").read_text(encoding="utf-8"), "the runner's own words")
+            desk.write(state, {"nodes": {**left, "copy:work:stage": {"status": "blocked", "blocked_reason": "timeout failure after 1 retry (attempt 2)"}}})
+            ask()
+            self.assertEqual(desk.read(state)["nodes"], {}, "words that were never finished begin anew, with their review")
+
     def test_the_logo_colours_are_the_clients_or_asked_for(self):
         with tempfile.TemporaryDirectory() as folder:
             told = Path(folder) / "writing/facts.json"
@@ -143,7 +223,7 @@ class Writing(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             run = Path(folder)
             facts = {**offer(business_name="Walk Bakery", **said)}
-            desk.write(run / "writing/facts.json", {"run_id": "run-1", "page_kind": "opt_in", "answers": writing.answers(facts)})
+            desk.write(run / "writing/facts.json", {"run_id": "run-1", "page_kind": "opt_in", "form": "long-form", "answers": writing.answers(facts)})
             at_work = desk.Desk(SKILL_71, folder)
             at_work.answers()
             desk.write(run / "intake.json", {"brand_owner": "Walk Bakery"})
@@ -765,10 +845,10 @@ class Writing(unittest.TestCase):
                 adapter = rig.Skill71Adapter(host, rig.stand_ins.StoreStandIn(host=host, now=rig.stand_ins.Clock(),
                                                                              stage_reporter=rig.stand_ins.StageReporterStandIn()))
                 said = {**{name: "said" for name, _ in writing.QUESTIONS}, "deliverables": "a; b; c; d; e",
-                        "page_pictures": "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Bread" for n in range(9)),
+                        "page_pictures": "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Bread" for n in range(13)),
                         "audience_profile": "Parents"}
                 adapter._latest_body = lambda _client, _run, kind: offer(**said) if kind == "offer" else None
-                ended = adapter.handle(rig.page_revision_commands({"page_kind": "opt_in"}))
+                ended = adapter.handle(rig.page_revision_commands({"page_kind": "opt_in", "form_id": "form-1"}))
                 self.assertEqual(host.kept.exists(), bool(cut_at), ended["message"])
                 return host.did, ended, run
 

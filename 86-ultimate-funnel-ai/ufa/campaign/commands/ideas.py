@@ -1,4 +1,5 @@
-"""What the nine ideas of a version B are called in plain words, so the owner's yes and the build name the same one.
+"""What the nine ideas of a version B are called in plain words, so the owner's yes and the build name the same one;
+and how many pages `pages.plan` builds, for the same reason.
 
 The codes are D15's (shared-utils/signature_launch/design/version_b/version_b.py, IDEAS). The words also stand in the
 description of `idea` in common.json, where the agent reads them; a test holds the two together.
@@ -7,9 +8,12 @@ from __future__ import annotations
 
 import re
 
+from ufa.campaign.personas.module import confirmed_set
 from ufa.core.contracts.interfaces import Refusal
 
 ACTION = "page.build_version_b"
+ALL_PAGES = "pages.plan"  # it builds the pages of every group, so its yes names their number
+ONE_PAGE = "One page the owner asked for is page.build."
 SAY = "Version B changes only "
 WRITER = "The writer chooses the words."
 IDEAS = {
@@ -38,8 +42,38 @@ def new_words(plan, idea):
     return found.group(1).strip() if found else None
 
 
-def check(command, approvals):
+def page_count(groups):
+    """How many pages `pages.plan` builds for so many groups, in the fixed words of the owner's card."""
+    each = f"each of the {groups} groups" if groups > 1 else "the one group"
+    return f"This builds {1 + 2 * groups} pages: one main page, and for {each} of people a page in two versions, A and B."
+
+
+def check_all_pages(command, approvals, store):
+    """A yes to the pages of every group is one whose card said how many they are; a yes to one page is none to them."""
+    client_id, run_id, asks = command["client_id"], command["run_id"], command["action"] == "approval.ask"
+    if asks:
+        requests = [command["inputs"]["request"]]
+    else:
+        found = [approvals.read(client_id, approval_id) for approval_id in command["approval_refs"]] if approvals else []
+        requests = [one["request"] for one in found if one and one["request"]["kind"] == "plan_build"]
+    if not requests:
+        return
+    try:
+        words = page_count(len(confirmed_set(store, client_id, run_id)[1]))
+    except Refusal as why:
+        raise Refusal(f"{why}. {ONE_PAGE}") from None
+    for request in requests:
+        if request["action"] == ALL_PAGES and words.lower() in " ".join(request["plan"].split()).lower():
+            continue
+        raise Refusal(("The owner cannot see how many pages this builds." if asks else "Nothing was built. The owner's yes was not to these pages.")
+                      + f" {ONE_PAGE} For all groups, ask with this in the plan: '{words}'")
+
+
+def check(command, approvals, store):
     """Refuses an ask for a yes to a version B that does not say what it changes, and a build of anything else than the yes named."""
+    asked = command["inputs"]["request"]["action"] if command["action"] == "approval.ask" else command["action"]
+    if asked == ALL_PAGES:
+        return check_all_pages(command, approvals, store)
     if command["action"] == "approval.ask":
         request = command["inputs"]["request"]
         if request["action"] != ACTION:

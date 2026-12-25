@@ -185,6 +185,7 @@ class Desk:
         intake.finalize(doc)
         if not sales:
             self.form_fields()
+        doc["pictures_short"] = self.pictures_short()
         (self.run / "intake").mkdir(exist_ok=True)
         intake.save(doc, self.run / "intake" / "answers.json")
 
@@ -291,6 +292,14 @@ class Desk:
         limits["card_grid_allowlist"] = sorted({*(limits.get("card_grid_allowlist") or ()), *assemble.CARD_GRID_ALLOWLIST})
         write(self.run / intake["brand_file"], brand)
 
+    def pictures_short(self):
+        """{layout: how many pictures more it shows than the owner sent}; Skill 71 chooses the page's layout from those that lack the fewest."""
+        import assemble
+
+        sent = len(set(re.findall(r"https?://\S+", self.facts["answers"].get("page_pictures") or "")))
+        places = {one["id"]: self.picture_places(self.rows(assemble, one, self.facts["form"])) for one in assemble.recipes.load()["layouts"]}
+        return {name: count - sent for name, count in places.items() if count > sent}
+
     def layout(self):
         import assemble
 
@@ -298,15 +307,19 @@ class Desk:
         brand, merged = read(self.run / intake["brand_file"]), {**read(self.run / intake["answers_file"]), **intake}
         direction = assemble.art_direction.choose(brand, merged)[0]
         chosen = assemble.recipes.choose(brand, merged, direction, merged.get("last_layout"))[0]
+        return assemble, intake, chosen, self.rows(assemble, chosen, intake["copy_version"])
+
+    @staticmethod
+    def rows(assemble, layout, form):
         rows = []
-        for row in chosen["forms"][intake["copy_version"]]:
+        for row in layout["forms"][form]:
             spec = assemble.GROUPS[assemble.GROUP_OF[row["block"]]].BLOCKS[row["block"]]
             shown = {name: rule for name, rule in spec["pictures"].items() if rule["required"] or rule["treatment"] == row.get("treatment")}
             # The pale pattern of a light field is drawn by the page's builder: nobody is asked for a picture of it.
             drawn = [name for name, rule in shown.items() if rule["treatment"] == "band-light-field"]
             rows.append({"section": row["section"], "block": row["block"], "drawing": spec["drawing"], "copy": spec["copy"],
                          "pictures": {name: rule for name, rule in shown.items() if name not in drawn}, "drawn": drawn})
-        return assemble, intake, chosen, rows
+        return rows
 
     def own_picture(self, given):
         """The picture's address with this account's id in it, or None when the file is not in the account's own library."""

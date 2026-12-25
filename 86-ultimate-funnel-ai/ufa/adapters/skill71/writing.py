@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import re
 
-# most pictures of the owner's one layout shows, by copy form; tests/PAGEWRITER holds these equal to the ten layouts
-PICTURES = {"standard": 13, "long-form": 15}
+# the fewest and the most pictures of the owner's that a layout shows, by copy form and the owner's look; tests/PAGEWRITER holds these equal to the ten
+# layouts. The page gets a layout with room for what was sent (desk.py), so only fewer than the fewest hold it back; the most is advice
+PICTURES = {"standard": {"A": (9, 10), "B": (12, 13), "C": (12, 13)}, "long-form": {"A": (9, 13), "B": (12, 15), "C": (12, 15)}}
 FEWEST_PICTURES = 9  # the look marks a page down that shows one picture twice, and no layout has fewer places; tests/PAGEWRITER holds this equal too
 FEWEST_DELIVERABLES = 5  # Section 7 of both copy specs lists 5 to 10 of them; tests/PAGEWRITER holds this equal to theirs
 
@@ -52,9 +53,18 @@ OTHER_NAMES = {"audience": ("audience_profile",), "brand_colors": ("brand_colour
                "voice": ("tone_of_writing",)}
 
 
-def picture_question(form):
-    return ("page_pictures", f"Send the addresses of your own pictures from your Convert & Flow media library, {FEWEST_PICTURES} at least and "
-                             f"{PICTURES[form]} at most, one on each line, each followed by a few words that say what it shows. The page shows "
+def picture_places(known, form):
+    """(the fewest pictures any layout this page can get shows, the most), of both copy forms while the page's kind is not known (`form` None)."""
+    look = re.match(r"\(?([abc])\b", said := (known.get("design_style") or "").strip().lower()) or re.search(r"\b(block|circle|hybrid)\b", said)
+    look = look and {"block": "A", "circle": "B", "hybrid": "C"}.get(look[1], look[1].upper())
+    counts = [count for one in ([form] if form else PICTURES) for name, count in PICTURES[one].items() if look in (None, name)]
+    return min(fewest for fewest, _ in counts), max(most for _, most in counts)
+
+
+def picture_question(form, known={}):
+    fewest, most = picture_places(known, form)
+    return ("page_pictures", f"Send the addresses of your own pictures from your Convert & Flow media library, {fewest} different ones at least "
+                             f"and {most} at most, one on each line, each followed by a few words that say what it shows. The page shows "
                              "each picture once and some layouts have more places than others, so send as many different ones as you can: you, your "
                              "place, what people get and people using it, not stock pictures. The page cuts the edges of a picture, so words in it stand in its middle. "
                              f"Send all of them in one answer: fewer than {FEWEST_PICTURES} sent later are added, {FEWEST_PICTURES} or more take the place of the earlier ones.")
@@ -86,12 +96,15 @@ def answers(offer_body):
     return {name: value for name, value in found.items() if value}
 
 
-def _too_few(known):
+def _too_few(known, form):
     """{question name: what the owner is told before it} for a list that is too short: the writer may add nothing to it."""
     things = [one for one in re.split(r"\n|;|,(?=\s)", known.get("deliverables") or "") if one.strip(" -*•")]  # as Skill 71 parts them
     shown = set(re.findall(r"https?://\S+", known.get("page_pictures") or ""))
-    return {name: f"You {did} {count} so far, and the page needs {fewest}. " for name, did, count, fewest in (
-        ("deliverables", "named", len(things), FEWEST_DELIVERABLES), ("page_pictures", "sent", len(shown), FEWEST_PICTURES)) if 0 < count < fewest}
+    places = picture_places(known, form)[0]
+    return {name: told for name, told, count, fewest in (
+        ("deliverables", f"You named {len(things)} so far, and the page needs {FEWEST_DELIVERABLES}. ", len(things), FEWEST_DELIVERABLES),
+        ("page_pictures", f"This page needs {places} different pictures at least, because it shows none twice, and you sent {len(shown)}. Send "
+                          f"{places - len(shown)} more. ", len(shown), places)) if 0 < count < fewest}
 
 
 def form_fields(said):
@@ -118,8 +131,8 @@ def consent_line(fields):
 
 def missing(known, page_kind, form):
     """The questions the owner still has to answer. With no kind chosen yet (`page_kind` None) a sales page's own are named as such."""
-    wanted = QUESTIONS + (SALES_QUESTIONS if page_kind == "sales" else ()) + (picture_question(form),)
-    few = _too_few(known)
+    wanted = QUESTIONS + (SALES_QUESTIONS if page_kind == "sales" else ()) + (picture_question(page_kind and form, known),)
+    few = _too_few(known, page_kind and form)
     left = [{"name": name, "question": few.get(name, "") + text} for name, text in wanted if name not in known or name in few]
     if not left:
         return []
