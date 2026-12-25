@@ -959,8 +959,10 @@ def _section_parts(inputs, layout, plan, target, approved, style):
         if primary_button is None:
             raise BuildError("the primary CTA's section %r has no button in the conversion plan"
                              % primary.get("section"))
+        intro = " ".join(one for one in (plan["form"].get("intro"), plan["form"].get("consent")) if one)
         popup = interest_popup.render_interest_popup({"id_prefix": POPUP_PREFIX,
-                                                      "fields": plan["form"]["fields"], "intro": plan["form"].get("consent"),
+                                                      "fields": plan["form"]["fields"], "heading": plan["form"].get("heading"),
+                                                      "intro": intro or None,
                                                       "submit_label": primary_button["label"],
                                                       "pending_text": POPUP_LAST_STEP, "verified_text": POPUP_SENT})
         popup = popup.replace('<div class="sl-popup-overlay" id="%s-overlay"' % POPUP_PREFIX,

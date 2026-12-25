@@ -23,14 +23,16 @@ def offer(state="confirmed", **said):
 class Writing(unittest.TestCase):
     def test_the_questions_are_skill_71s_own(self):
         bank = {one["id"] for one in json.loads((SHARED / "client_intake/question-bank.json").read_text())["questions"]}
-        self.assertEqual({name for name, _ in writing.QUESTIONS + writing.SALES_QUESTIONS + writing.OPTIONAL_QUESTIONS} - bank,
-                         {"checkout_url", "checkout_price", "logo_colors", "logo_picture", "audience_profile", "form_fields", "promise", "founder_name"})
+        self.assertEqual({name for name, _ in writing.QUESTIONS + writing.SALES_QUESTIONS + writing.FORM_QUESTIONS + writing.OPTIONAL_QUESTIONS} - bank,
+                         {"checkout_url", "checkout_price", "logo_colors", "logo_picture", "audience_profile", "form_fields", "promise", "founder_name",
+                          "form_reassurance"})
 
     def test_the_groups_of_people_are_asked_with_the_first_questions_and_hold_no_page_back(self):
         first = {one["name"]: one for one in writing.missing({}, None, "standard")}
         self.assertTrue(first["audience_profile"]["optional"])
         self.assertNotIn("audience_profile", {one["name"] for one in writing.missing(writing.answers(offer(audience_profile="Parents")), None, "standard")})
-        said = {**{name: "said" for name, _ in writing.QUESTIONS}, "deliverables": "a; b; c; d; e", "page_pictures": "said"}
+        said = {**{name: "said" for name, _ in writing.QUESTIONS}, "deliverables": "a; b; c; d; e", "page_pictures": "said",
+                "form_reassurance": "said"}
         self.assertEqual(writing.missing(said, "opt_in", "standard"), [])
 
     def test_the_fewest_and_the_most_pictures_are_the_layouts_own(self):
@@ -56,7 +58,7 @@ class Writing(unittest.TestCase):
     def test_too_few_pictures_are_asked_for_before_the_writing(self):
         lines = [f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Bread {n}" for n in range(11)]
         said = {**{name: "said" for name, _ in writing.QUESTIONS}, "deliverables": "a; b; c; d; e", "design_style": "C",
-                "page_pictures": "\n".join([*lines, lines[0]])}
+                "form_reassurance": "said", "page_pictures": "\n".join([*lines, lines[0]])}
         asked = writing.missing(said, "opt_in", "standard")
         self.assertEqual([one["name"] for one in asked if not one.get("optional")], ["page_pictures"])
         self.assertRegex(asked[0]["question"], "^This page needs 12 different pictures at least, because it shows none twice, and you sent 11. Send 1 more. Send the "
@@ -141,7 +143,8 @@ class Writing(unittest.TestCase):
         self.assertEqual(writing.answers(colours), {"brand_colors": "#112233, #FFFFFF", "logo_colors": "#112233, #FFFFFF"})
         self.assertEqual(writing.answers(offer(brand_colors="navy", logo_colors="orange")), {"brand_colors": "navy", "logo_colors": "orange"})
         self.assertEqual(writing.answers(offer(logo_colors="orange, navy")), {"brand_colors": "orange, navy", "logo_colors": "orange, navy"})
-        said = {**{name: "said" for name in [*needed, "page_pictures"]}, "deliverables": "a class; a workbook; a recipe card, a call\n- a certificate"}
+        said = {**{name: "said" for name in [*needed, "page_pictures"]}, "deliverables": "a class; a workbook; a recipe card, a call\n- a certificate",
+                "form_reassurance": "said"}
         self.assertEqual(writing.missing(said, "opt_in", "long-form"), [])
         self.assertEqual(writing.missing(said, None, "standard"), [], "a page that sells asks its own three once its kind is known")
         self.assertEqual(names(said, "sales"), ["price", "checkout_url", "checkout_price"])
@@ -591,6 +594,8 @@ class Writing(unittest.TestCase):
         self.assertIn(f"## Read\n\n- {desk.SMALL_TEXTS}\n", guide, "the reviewer reads the short texts right after the copy")
         self.assertIn("Every section with items also gets a headline", guide)
         self.assertIn("## What the finished page is graded on", guide)
+        self.assertIn("The sign-up popup has a heading and one line of its own", guide)
+        self.assertIn('"popup": {', guide)
         self.assertIn("no two of these lines are the same", guide)
         self.assertIn("in a visitor's own words what is asked of them there", guide)
         self.assertNotIn("the button opens a short form", guide, "that order puts 'Opens a short form.' under the button")
@@ -659,7 +664,7 @@ class Writing(unittest.TestCase):
                 line = said.splitlines()[-1]
                 self.assertEqual(line, desk.CRITERIA + "opening_promise, felt_recognition, matching_response, conviction_in_the_why, clarity_in_the_what, "
                                  "human_significance_in_benefits, founder_vulnerability_and_rise, reason_to_act, voice_and_continuity, section_writing_tests, steps_in_order, "
-                                 "line_under_button, letter_signature, finished_words")
+                                 "line_under_button, letter_signature, owner_words, promises_agree, time_promises, finished_words")
                 self.assertIn("- human_significance_in_benefits: Three distinct payoffs", said)
 
     def test_the_letter_is_signed_with_the_founders_own_name_when_the_owner_gave_one(self):
@@ -668,11 +673,16 @@ class Writing(unittest.TestCase):
 
         self.assertIn("founder_name", [one["name"] for one in writing.missing({}, "sales", "standard") if one.get("optional")])
         rows = [{"section": "12", "block": "letter-portrait-break", "copy": {"signature": {"kind": "paragraphs"}}, "pictures": {}, "drawn": []}]
+        founder_wrong = "the letter is not signed with the founder's own name. End it with Ann Baker, in every file"
+        business_wrong = "the letter is not signed with the business's name. End it with Walk Bakery, in every file"
         with tempfile.TemporaryDirectory() as folder:
-            for given, signed, stopped in (("Ann Baker", "With care, Walk Bakery", True), ("Ann Baker", "With care,\nAnn Baker, Walk Bakery", False),
-                                           (None, "With care, Walk Bakery", False), ("none", "With care, Walk Bakery", False)):
+            for given, signed, stopped in (("Ann Baker", "With care, Walk Bakery", founder_wrong),
+                                           ("Ann Baker", "With care,\nAnn Baker, Walk Bakery", None), (None, "With care, Walk Bakery", None),
+                                           ("none", "With care, Walk Bakery", None), (None, "With care,\nMarla Quince", business_wrong),
+                                           ("none", "With care,\nMarla Quince", business_wrong)):
                 with self.subTest(given=given, signed=signed):
-                    desk.write(Path(folder) / "writing/facts.json", {"answers": {"founder_name": given} if given else {}})
+                    desk.write(Path(folder) / "writing/facts.json", {"answers": {"business_name": "Walk Bakery",
+                                                                                  **({"founder_name": given} if given else {})}})
                     desk.write(Path(folder) / "image-map-upload/image-map.json", {"images": []})
                     desk.write(Path(folder) / "copy/copy-manifest.json", {"ctas": [], "copy": {"12": {"signature": [signed]}}, "pictures": {}})
                     at_work = desk.Desk(SKILL_71, folder)
@@ -680,9 +690,145 @@ class Writing(unittest.TestCase):
                     with mock.patch.object(at_work, "layout", lambda: (assemble, {}, {}, rows)), mock.patch.object(assemble, "assemble"), \
                             mock.patch.object(assemble.cp, "build_plan", return_value={"needs": [], "buttons": []}):
                         told = at_work.trial("copy")
-                    self.assertEqual(told, ["the letter is not signed with the founder's own name. End it with Ann Baker, in every file"] if stopped else [])
+                    self.assertEqual(told, [stopped] if stopped else [])
                     self.assertIn("with the founder's own name, Ann Baker" if given == "Ann Baker" else "signed with the business's name, which is no fault",
                                   at_work.criteria("standard"))
+            desk.write(Path(folder) / "writing/facts.json", {"answers": {}})
+            desk.write(Path(folder) / "image-map-upload/image-map.json", {"images": []})
+            desk.write(Path(folder) / "copy/copy-manifest.json", {"ctas": [], "copy": {"12": {"signature": ["With care,", "Marla Quince"]}}, "pictures": {}})
+            at_work = desk.Desk(SKILL_71, folder)
+            with mock.patch.object(at_work, "layout", lambda: (assemble, {}, {}, rows)), mock.patch.object(assemble, "assemble"), \
+                    mock.patch.object(assemble.cp, "build_plan", return_value={"needs": [], "buttons": []}):
+                told = at_work.trial("copy")
+            self.assertEqual(told, ["the letter is not signed with the business's name. End it with the business name the owner gave, "
+                                    "in every file"], "no business name told: a name the owner never gave is not let through")
+
+    def test_the_review_marks_first_person_claims_against_the_owner_s_own_words(self):
+        with tempfile.TemporaryDirectory() as folder:
+            desk.write(Path(folder) / "writing/facts.json", {"answers": {"founder_name": "Marla Quince"}})
+            crit = desk.Desk(SKILL_71, folder).criteria("standard")
+        self.assertIn("- owner_words: Every first-person claim, habit, feeling and promise in the copy", crit)
+        self.assertIn("against the owner's own words in 'What the owner said (the only facts there are)'", crit)
+        self.assertIn("Only what the owner told", crit, "the founder criterion no longer asks for an admission the owner never gave")
+
+    def test_code_refuses_founder_claims_it_can_compare_surely_with_what_the_owner_told(self):
+        """An invented owner and offer: a time, a day or a clock time the owner never told, and any first person with no story at all."""
+        from unittest import mock
+        rows = [{"section": "12", "block": "letter-portrait-break", "copy": {"signature": {"kind": "paragraphs"}}, "pictures": {}, "drawn": []}]
+        story = ("I drove a ferry for three years. One stormy morning I stepped off the boat, set my camera on a rail, and waited two minutes. "
+                 "That picture still hangs in my hallway.")
+        negated = ("I never drove a ferry for six years. I drove it for three years and waited two minutes. That picture still hangs in my hallway.")
+        cases = (
+            ("faithful", story, ["I drove a ferry for three years. One stormy morning I stepped off the boat, set my camera on a rail, and waited two minutes.",
+                                 "That picture still hangs in my hallway.", "Copper Kettle Bakery"], []),
+            ("the same in digits", story, ["I drove a ferry for 3 years and waited 2 minutes.", "Copper Kettle Bakery"], []),
+            ("a time never told", story, ["I drove a ferry for six years.", "Copper Kettle Bakery"], ["the letter says 'six years', and the owner never told that"]),
+            ("a negated sentence never tells a time", negated, ["I drove a ferry for six years.", "Copper Kettle Bakery"],
+             ["the letter says 'six years', and the owner never told that"]),
+            ("a word inside an untold span", story, ["I drove a ferry for six long years.", "Copper Kettle Bakery"],
+             ["the letter says 'six long years', and the owner never told that"]),
+            ("a word inside a told span", "I drove a ferry for six years. That picture still hangs in my hallway.",
+             ["I drove a ferry for six long years.", "Copper Kettle Bakery"], []),
+            ("a told span in other units", story, ["I waited 120 seconds on the rail.", "Copper Kettle Bakery"], []),
+            ("a day and a clock time never told", story, ["One Friday I closed the boat at nine.", "Copper Kettle Bakery"],
+             ["the letter says 'Friday'", "the letter says 'at nine'"]),
+            ("no story, a first-person claim", None, ["I loved those mornings.", "Copper Kettle Bakery"],
+             ["the owner gave no founder story, so the letter makes no first-person claim: 'I loved those mornings.'"]),
+        )
+        for name, told, letter, want in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                desk.write(Path(folder) / "writing/facts.json", {"page_kind": "opt_in", "answers": {
+                    "business_name": "Copper Kettle Bakery", **({"founder_story": told} if told else {})}})
+                desk.write(Path(folder) / "image-map-upload/image-map.json", {"images": []})
+                desk.write(Path(folder) / "copy/copy-manifest.json", {
+                    "ctas": [], "copy": {"12": {"signature": letter}}, "pictures": {},
+                    "parts": {"popup": {"heading": "Get the kettle plan", "line": "Your email gets the plan."}}})
+                at_work = desk.Desk(SKILL_71, folder)
+                import assemble
+                with mock.patch.object(at_work, "layout", lambda: (assemble, {}, {}, rows)), mock.patch.object(assemble, "assemble"), \
+                        mock.patch.object(assemble.cp, "build_plan", return_value={"needs": [], "buttons": []}):
+                    refused = at_work.trial("copy")
+                if not want:
+                    self.assertEqual(refused, [], name)
+                else:
+                    for words in want:
+                        self.assertTrue(any(words in one for one in refused), (name, words, refused))
+
+    def test_the_review_compares_the_pages_promises_with_the_offer_and_with_one_another(self):
+        with tempfile.TemporaryDirectory() as folder:
+            desk.write(Path(folder) / "writing/facts.json", {"answers": {}})
+            crit = desk.Desk(SKILL_71, folder).criteria("long-form")
+        for words in ("- promises_agree: Every promise on the page is compared with what the owner said they offer",
+                      "contradicts another sentence of the page", "makes what the owner gives everyone conditional",
+                      "promise bigger than the owner's offer", "- time_promises: Every time or duration the page promises",
+                      "comes from what the owner said and stands with the thing it promises",
+                      "a line under a button answers the doubt of the button above it"):
+            self.assertIn(words, crit)
+
+    def test_a_sign_up_page_asks_its_owner_what_the_form_tells_people(self):
+        said = {**{name: "said" for name, _ in writing.QUESTIONS}, "deliverables": "a; b; c; d; e", "page_pictures": "said"}
+        asked = writing.missing(said, "opt_in", "long-form")
+        self.assertEqual([one["name"] for one in asked if not one.get("optional")], ["form_reassurance"])
+        self.assertIn("what you do with the email and phone", asked[0]["question"])
+        self.assertNotIn("form_reassurance", [one["name"] for one in writing.missing({}, "sales", "standard")])
+
+    def test_the_popup_carries_the_owners_sentence_and_the_look_repair_reaches_it(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            desk.write(run / "writing/facts.json", {"page_kind": "opt_in", "answers": {
+                "offer_name": "The Kettle Plan", "business_name": "Copper Kettle Bakery",
+                "form_reassurance": "I email the plan as soon as you send the form, and I never text you without asking."}})
+            at_work = desk.Desk(SKILL_71, folder)
+            import assemble
+            rows = [{"section": "1", "block": "hero-bright-photo", "copy": {}, "pictures": {}, "drawn": []}]
+            desk.write(run / "image-map-upload/image-map.json", {"images": [{"id": "IMG-001", "alt_text": "Loaf"}]})
+            desk.write(run / "copy/copy-manifest.json", {
+                "ctas": [], "copy": {"1": {"headline": "Bake one loaf now."}}, "pictures": {},
+                "parts": {"popup": {"heading": "Get the kettle plan", "line": "I email the plan as soon as you send the form."}}})
+            with mock.patch.object(at_work, "layout", lambda: (assemble, {}, {}, rows)), mock.patch.object(assemble, "assemble"), \
+                    mock.patch.object(assemble.cp, "build_plan", return_value={"needs": [], "buttons": []}):
+                self.assertEqual(at_work.trial("copy"), [])
+            desk.write(run / "copy/copy-manifest.json", {"ctas": [], "copy": {"1": {"headline": "Bake one loaf now."}}, "pictures": {}})
+            with mock.patch.object(at_work, "layout", lambda: (assemble, {}, {}, rows)), mock.patch.object(assemble, "assemble"), \
+                    mock.patch.object(assemble.cp, "build_plan", return_value={"needs": [], "buttons": []}):
+                told = at_work.trial("copy")
+            self.assertTrue(any("parts.popup needs the popup's heading and its one line" in one for one in told), told)
+            desk.write(run / "image-map-upload/image-map.json", {"images": [{"id": "IMG-001", "alt_text": "Loaf"}]})
+            desk.write(run / "copy/copy-manifest.json", {"copy": {"1": {"headline": "Bake one loaf now."}}, "pictures": {"1": {"photo": "IMG-001"}}})
+            desk.write(run / "private/visual-check/responsive-html/round-1.json", {"failing_lines": [
+                {"look": 1, "line": "form_short_safe", "score": 5, "reason": "Get the details is generic and says nothing about the visitor's details."}]})
+            desk.Desk(SKILL_71, folder).look("0")
+            defects = desk.read(run / "writing/look-repair.json")["defects"]
+        self.assertIn("parts.popup", defects)
+        self.assertIn("popup's heading and its one line", defects)
+        self.assertNotIn("lines under the first and the last button", defects)
+
+    def test_the_popup_words_stand_in_the_public_copy_and_a_headline_or_step_line_is_finished(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            desk.write(run / "writing/facts.json", {"page_kind": "sales", "answers": {}})
+            desk.write(run / "copy/internal-manuscript.md", "## Section 1: Hero\n\nBake one loaf now.\n\nOne loaf: one quiet hour; no fuss.\n\n## Section 11: Steps\n\n1. Choose your flour and start.\n")
+            desk.write(run / "copy/public-copy.md", "Bake one loaf now.\n\nOne loaf: one quiet hour; no fuss.\n\n1. Choose your flour and start.\n")
+            desk.write(run / "copy/copy-manifest.json", {"ctas": [], "copy": {"1": {"headline": "Bake one loaf now."}},
+                                                         "pictures": {"1": {"photo": "IMG-001"}}})
+            rows = [{"section": one, "block": "hero-bright-photo", "copy": {}, "pictures": {}, "drawn": []} for one in ("1", "11")]
+            desk.write(run / "image-map-upload/image-map.json", {"images": [{"id": "IMG-001"}]})
+            at_work = desk.Desk(SKILL_71, folder)
+            import assemble
+
+            def refused():
+                with mock.patch.object(at_work, "layout", lambda: (assemble, {}, {}, rows)), mock.patch.object(assemble, "assemble"), \
+                        mock.patch.object(assemble.cp, "build_plan", return_value={"needs": [], "buttons": []}):
+                    return at_work.trial("copy")
+
+            self.assertEqual(refused(), [], "body text keeps its colon and semicolon")
+            for headline, step, want in (("Two hours; workbook kept.", "Choose your flour and start.", "the headline: 'Two hours; workbook kept.' is two scraps"),
+                                         ("Bake one loaf now.", "Click the button; pay next.", "the step line: 'Click the button; pay next.' is two scraps")):
+                desk.write(run / "copy/copy-manifest.json", {"ctas": [], "copy": {"1": {"headline": headline}}, "pictures": {"1": {"photo": "IMG-001"}}})
+                desk.write(run / "copy/internal-manuscript.md", f"## Section 1: Hero\n\n{headline}\n\n## Section 11: Steps\n\n1. {step}\n")
+                self.assertTrue(any(want in one for one in refused()), (headline, step))
 
     def test_a_picture_that_holds_words_never_stands_behind_the_pages_own(self):
         """The cover of a workbook, with its title, stood behind a headline: neither could be read."""
@@ -1135,7 +1281,7 @@ class Writing(unittest.TestCase):
                                                                              stage_reporter=rig.stand_ins.StageReporterStandIn()))
                 said = {**{name: "said" for name, _ in writing.QUESTIONS}, "deliverables": "a; b; c; d; e",
                         "page_pictures": "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Bread" for n in range(13)),
-                        "audience_profile": "Parents"}
+                        "audience_profile": "Parents", "form_reassurance": "said"}
                 adapter._latest_body = lambda _client, _run, kind: offer(**said) if kind == "offer" else None
                 ended = adapter.handle(rig.page_revision_commands({"page_kind": "opt_in", "form_id": "form-1"}))
                 self.assertEqual(host.kept.exists(), bool(cut_at), ended["message"])

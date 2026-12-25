@@ -57,6 +57,12 @@ class RenderedFieldSet(unittest.TestCase):
             with self.assertRaises(ValueError):
                 popup.render_interest_popup({"fields": wrong})
 
+    def test_a_popup_with_no_heading_shows_its_button_s_words_not_get_the_details(self):
+        shown = popup.render_interest_popup({"submit_label": "Send me the kettle plan", "intro": "Your email gets the plan."})
+        self.assertIn('<h2 id="sl-interest-heading">Send me the kettle plan</h2>', shown)
+        self.assertNotIn("Get the details", shown)
+        self.assertIn('<p class="sl-popup-intro">Your email gets the plan.</p>', shown)
+
     def test_no_card_fields_anywhere(self):
         with open(os.path.join(POPUP_DIR, "interest_popup.js"), encoding="utf-8") as fh:
             js = fh.read()
