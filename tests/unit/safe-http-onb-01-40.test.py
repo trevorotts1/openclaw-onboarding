@@ -18,6 +18,11 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
+try:
+    import requests
+except ModuleNotFoundError:  # pragma: no cover
+    requests = None
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 KEY = "MADE-UP-KEY-abcdef"
 S6 = ROOT / "06-ghl-install-pages/tools"
@@ -314,6 +319,99 @@ class KeyStaysHome(unittest.TestCase):
         text = (ROOT / "30-fish-audio-api-reference/scripts/fish_audio_config.py").read_text()
         self.assertNotIn("with urllib.request.urlopen(request", text)
         self.assertIn("with _open_keyed(request, timeout=60)", text)
+
+class SameOriginHandler(BaseHTTPRequestHandler):
+    """Every path except /final redirects to /final on this same host and port."""
+    def any(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        sent = self.rfile.read(length).decode("utf-8", "replace") if length else ""
+        self.server.calls.append(str(self.headers) + "\n" + sent)
+        self.send_response(200 if self.path == "/final" else self.server.status)
+        body = self.server.body if self.path == "/final" else b""
+        if self.path != "/final":
+            self.send_header("Location", "/final")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = any
+
+    def log_message(self, *args):
+        pass
+
+@unittest.skipUnless(requests, "requests is not installed")
+class RequestsSameHostKeyStaysHome(unittest.TestCase):
+    """requests senders (Skill 25, Skill 06 bulk): a redirect to the same host is refused too.
+
+    requests already drops Authorization on a redirect to another host or port, so the first
+    server names /final on ITSELF: without the repair the key arrives there."""
+    CODES = (302, 307, 308)
+
+    def setUp(self):
+        self.first = self.serve()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = pathlib.Path(folder.name)
+
+    def serve(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), SameOriginHandler)
+        server.status, server.body, server.calls = 302, b"{}", []
+        server.url = "http://127.0.0.1:%d" % server.server_port
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    def refused(self, call, error):
+        for code in self.CODES:
+            with self.subTest(code=code):
+                self.first.status, self.first.calls = code, []
+                with self.assertRaises(error):
+                    call()
+                self.assertEqual(len(self.first.calls), 1, "the same-host redirect target was called")
+                self.assertIn(KEY, self.first.calls[0])
+
+    # ---- Skill 25: Runway and Pika keyed calls, and the job poll (requests) ----
+    def provider(self, name):
+        module = load(ROOT / "25-video-creator/scripts/ai_providers.py")
+        return module, module.AIProvider(name, {name: {"api_key": KEY, "endpoint": self.first.url}})
+
+    def test_ai_providers_runway_refuses_a_redirect(self):
+        module, provider = self.provider("runway")
+        with mock.patch.object(module.time, "sleep"):
+            self.refused(lambda: provider._generate_runway("p", 5, "1080p", "s", self.folder / "r.mp4"),
+                         RuntimeError)
+
+    def test_ai_providers_pika_refuses_a_redirect(self):
+        module, provider = self.provider("pika")
+        with mock.patch.object(module.time, "sleep"):
+            self.refused(lambda: provider._generate_pika("p", 5, "1080p", "s", self.folder / "p.mp4"),
+                         RuntimeError)
+
+    def test_ai_providers_poll_refuses_a_redirect(self):
+        _, provider = self.provider("runway")
+        self.refused(lambda: provider._poll_job("job1", {"Authorization": f"Bearer {KEY}"},
+                                               self.folder / "j.mp4", max_attempts=1, delay=0),
+                     RuntimeError)
+
+    # ---- Skill 06: GHL bulk workflow enrollment REST client (requests) ----
+    def bulk(self, method, *args):
+        module = load(S6 / "ghl_bulk_workflow_enroll.py")
+        client = module.GhlHttpClient(token=KEY, timeout=5)
+        with mock.patch.object(module, "BASE_URL", self.first.url):
+            self.refused(lambda: getattr(client, method)(*args), requests.TooManyRedirects)
+
+    def test_ghl_bulk_workflow_enroll_search_contacts_refuses_a_redirect(self):
+        self.bulk("search_contacts", "loc", "vip")
+
+    def test_ghl_bulk_workflow_enroll_get_contact_refuses_a_redirect(self):
+        self.bulk("get_contact", "c1")
+
+    def test_ghl_bulk_workflow_enroll_enroll_contact_refuses_a_redirect(self):
+        self.bulk("enroll_contact_in_workflow", "c1", "wf1")
+
+    def test_ghl_bulk_workflow_enroll_delete_contact_refuses_a_redirect(self):
+        self.bulk("delete_contact", "c1")
 
 class OtherSenders(unittest.TestCase):
     def say(self, rel, *needles):

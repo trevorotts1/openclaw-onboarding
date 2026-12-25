@@ -1,3 +1,7 @@
+## [v27.1.132] - 2026-12-25 - bulk workflow enrollment never follows a redirect
+
+- `tools/ghl_bulk_workflow_enroll.py`: the GHL REST client's search, get, enroll and delete calls use a `requests.Session` with `max_redirects = 0`, so a redirect no longer sends the location token to the new address.
+
 ## [v27.1.131] - 2026-12-25 - keyed calls never follow a redirect
 
 - The keyed HTTP senders (dispatcher read-back, funnels read, GitHub archive, media upload and folder, public adapter, Vercel, board posts, and the browser-page token fetches) use shared-utils/safe_http.py `open_keyed` or `redirect: 'error'`, so a redirect no longer sends the token to the new address. The seed auth exchange uses the same opener.
