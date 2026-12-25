@@ -11,6 +11,7 @@
 
 The counts come from STATE.json and nowhere else. A part is an item that counts (planner.py).
 When nothing has moved for 5 minutes the last lines say why, in the three plain parts of R-ERR-1.
+When a part of the engine itself broke (`trouble` in STATE.json) they say that instead, from the start.
 """
 from __future__ import annotations
 
@@ -64,13 +65,18 @@ def read(run_dir, now=None):
     finished = bool(items) and all(i["status"] == "done" for i in items)
     quiet = (time.time() if now is None else now) - _moved_at(folder)
     stalled = not finished and quiet >= STALL_S
+    why = _why(items, state["decisions"]) if stalled else None
+    trouble = state.get("trouble")
+    if trouble and not finished:                   # as in ledger.next_line(): finished says finished
+        why = {"what_went_wrong": trouble["what_went_wrong"], "what_to_do": trouble["what_to_do"],
+               "back_on_track": trouble["getting_back_on_track"]}
     return {"run": state["run"], "done": done, "total": total,
             "bar": "[%s]" % ("#" * full + "-" * (BAR - full)),
             "steps": _steps(items, state["decisions"]),
             "decisions": _questions(state["decisions"]),
             # the ledger's own words; the counts in front of them are the block's first line
             "next": state["next"].replace("%d of %d parts done. " % (done, total), "", 1),
-            "why": _why(items, state["decisions"]) if stalled else None}
+            "why": why}
 
 
 def _moved_at(folder):

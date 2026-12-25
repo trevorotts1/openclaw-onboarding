@@ -34,7 +34,7 @@ CORE = Path(__file__).resolve().parents[1] / "core"
 sys.path.insert(0, str(CORE))
 
 from choice_card.intake_card import delivery_outbox                   # noqa: E402
-from engine import ledger, planner, progress                          # noqa: E402
+from engine import ladder, ledger, planner, progress, sender          # noqa: E402
 from engine.testing.fake_kie import FakeClock                         # noqa: E402
 from intake_preflight import factory                                  # noqa: E402
 
@@ -49,6 +49,9 @@ SAFE_PARTS = ("Something went wrong that we have not seen before.", "You do not 
 STUCK_PARTS = ("That part of your video is still stuck.", "You do not need to do anything.",
                "Our team has been told and is looking at it now. Your work is saved.")
 SAFE, STUCK = " ".join(SAFE_PARTS), " ".join(STUCK_PARTS)
+SAFE_LINES, STUCK_LINES = ("\nWhat went wrong: %s\nWhat to do: %s\nGetting back on track: %s" % parts
+                           for parts in (SAFE_PARTS, STUCK_PARTS))
+DONE = "Everything is done. Your video is ready."
 RAW = "PLANTED_BACKEND_CODE at /srv/odd"
 
 
@@ -91,6 +94,11 @@ def state_of(folder):
     return json.loads((folder / "STATE.json").read_text(encoding="utf-8"))
 
 
+def block_of(folder, clock):
+    """What the chat and the terminal show now."""
+    return progress.text(progress.read(folder, clock.time()))
+
+
 def client_reads(folder):
     """STATE.json's own line and what `factory.py status` prints."""
     printed = io.StringIO()
@@ -112,8 +120,7 @@ def test_r_err_3_the_client_and_the_operator_hear_of_a_part_that_breaks(clock, m
     line, status = client_reads(folder)
     assert line == SAFE and status.endswith("What the engine will do next: %s\n" % SAFE)
     assert state_of(folder)["trouble"] == dict(zip(factory.CLIENT_MESSAGE_PARTS, SAFE_PARTS))
-    block = progress.text(progress.read(folder, clock.time()))
-    assert all(part in block for part in SAFE_PARTS)
+    assert block_of(folder, clock).endswith(SAFE_LINES)
     assert "PLANTED" not in (folder / "STATE.json").read_text(encoding="utf-8") + status
     report = rows(folder / "operator-report.jsonl")
     assert [(r["kind"], r["at"]) for r in report] == [("unknown-error", start)]
@@ -163,10 +170,15 @@ def test_r_err_3_mended_before_minute_15_sends_no_follow_up(clock, monkeypatch):
 def test_r_err_3_one_engine_that_stays_awake_for_another_run(clock, monkeypatch):
     """The other run is not stopped, the broken one is tried again every minute, and is told of once."""
     bad, good, start, tries = plan(clock, "bad"), plan(clock, "good"), clock.time(), []
+    ledger.Ledger(bad, clock.time).move("face-01", "ready")
+    posts, runs = [], []
 
     def part(run):
         if run.folder == bad:
             tries.append(clock.time())
+            runs.append(run)
+            if run.items["face-01"]["status"] == "ready":
+                run.send("face-01", lambda: posts.append(1) or "task-1")
             raise ValueError("%s, try %d" % (RAW, len(tries)))     # other words every time: one error
         if clock.time() < start + 1200:
             return True
@@ -187,7 +199,8 @@ def test_r_err_3_one_engine_that_stays_awake_for_another_run(clock, monkeypatch)
     assert [k for k, _ in kinds] == ["unknown-error", "still-stuck"] and len(notices) == 1
     assert kinds[0][1] == start and start + 900 <= notices[0] == kinds[1][1] < start + 962
     assert "try 1" in rows(bad / "operator-report.jsonl")[0]["raw_detail"]
-    assert said(good) == ([], []) and client_reads(good)[0] == "Everything is done. Your video is ready."
+    assert said(good) == ([], []) and client_reads(good)[0] == DONE
+    assert posts == [1] and runs[-1].items == ledger.Ledger(bad).items      # nothing told behind its back
 
 
 def _land_unpaid(run, name, **facts):
@@ -255,20 +268,80 @@ def test_r_err_3_a_kill_before_any_write_loses_nothing_and_says_nothing_twice(cl
 @pytest.mark.parametrize("first", [True, False], ids=["breaks before it", "breaks after it"])
 def test_r_err_3_the_clients_chat_hears_it_wherever_the_broken_part_stands(clock, monkeypatch, first):
     """progress.py keeps the client's one message; a part that breaks before its turn must not keep
-    the news from the client. shortcut: this is the first 5 minutes; then progress.py says in its own
-    words why nothing moves, until it reads `trouble` in STATE.json."""
+    the news from the client: the safe message, the follow-up, and when it is over the usual words."""
     folder, sent = plan(clock), []
     delivery_outbox.save_origin(str(folder), delivery_outbox.origin_record(
         channel="telegram", conversation_id="4242", account_id="bot-1", thread_id="7"))
     monkeypatch.setattr(progress, "_turns", {})
     monkeypatch.setattr(progress, "_openclaw", lambda argv: sent.append(
         (argv[2], argv[argv.index("--message") + 1])) or {"messageId": 88})
-    for _ in range(3):
-        timer(monkeypatch, clock, 1, *((broken, progress.work) if first else (progress.work, broken)))
+
+    def settle():
         for thread in (progress._turns[str(folder)][1], progress._cards[str(folder)]["last"]):
-            thread.join(20)
-    assert [verb for verb, _ in sent] == ["send", "edit"][:2 - first]      # one message, and it says it
-    assert all(part in sent[-1][1] for part in SAFE_PARTS) and "PLANTED" not in sent[-1][1]
+            if thread:
+                thread.join(20)
+
+    def breaks_after(run):
+        settle()                                                   # the chat was told before this breaks
+        broken(run)
+
+    def minutes(count, *parts):
+        """What the chat was sent in these minutes: [(send or edit, its last lines)]."""
+        del sent[:]
+        for _ in range(count):
+            timer(monkeypatch, clock, 1, *parts)
+            settle()
+        assert not [words for _, words in sent if "PLANTED" in words]
+        return [(verb, next((kind for kind in (SAFE_LINES, STUCK_LINES) if words.endswith(kind)), None))
+                for verb, words in sent]
+
+    parts = (broken, progress.work) if first else (progress.work, breaks_after)
+    usual = [] if first else [("send", None)]                      # its turn came before the trouble
+    assert minutes(3, *parts) == usual + [("send" if first else "edit", SAFE_LINES)]
+    assert minutes(14, *parts) == [("edit", STUCK_LINES)]          # to minute 16, one message all along
+    assert minutes(3, progress.work) == [("edit", None)]           # mended: the trouble is gone from it
+
+
+def test_r_err_3_the_progress_block_says_it_for_as_long_as_it_lasts(clock, monkeypatch):
+    """From minute 5 on the block has words of its own for a part that takes long. They must not hide
+    the trouble, and must be back, letter for letter, when it is over."""
+    bad, calm, start = plan(clock, "bad"), plan(clock, "calm"), clock.time()
+
+    def part(run):
+        if run.folder == bad:
+            broken(run)
+
+    for minute, parts in ((0, SAFE_PARTS), (4, SAFE_PARTS), (5, SAFE_PARTS), (14, SAFE_PARTS),
+                          (15, STUCK_PARTS), (40, STUCK_PARTS)):
+        timer(monkeypatch, clock, minute + 1 - int((clock.time() - start) / 60), part)
+        now = start + 60 * minute
+        assert progress.read(bad, now)["why"] == dict(zip(
+            ("what_went_wrong", "what_to_do", "back_on_track"), parts)), minute
+        assert progress.text(progress.read(bad, now)).endswith(
+            SAFE_LINES if parts is SAFE_PARTS else STUCK_LINES), minute
+        assert (progress.read(calm, now)["why"] is None) is (minute < 5)      # no trouble: as ever
+    timer(monkeypatch, clock, 1, lambda run: False)
+    assert "What went wrong: Part of your video is taking longer." in block_of(calm, clock)
+    assert block_of(bad, clock) == block_of(calm, clock)
+
+
+def test_r_err_3_a_run_that_ends_in_the_turn_that_mends_it_says_it_is_done(clock, monkeypatch):
+    """A finished run gets no turn after that one: what the chat reads in it stays there for good."""
+    folder, shown = plan(clock), []
+
+    def ends(run):
+        for name, item in list(run.items.items()):
+            run.move(name, "ready")
+            _land_unpaid(run, name, **({} if item["kind"] not in ledger.KIE_KINDS else {
+                "job": {"task_id": "t-" + name}}))
+            run.move(name, "checked", "done")
+        assert "trouble" in state_of(folder)
+        shown.append(block_of(folder, clock))
+
+    timer(monkeypatch, clock, 1, broken)
+    timer(monkeypatch, clock, 1, ends)
+    assert shown[0].endswith("\n" + DONE) and block_of(folder, clock) == shown[0]
+    assert ledger.open_runs() == []
 
 
 def test_r_err_3_a_run_whose_ledger_can_not_be_read_stops_nobody(clock, monkeypatch, capsys):
@@ -320,11 +393,15 @@ def test_r_lg_2_telling_moves_no_item_and_the_engine_knows_all_the_disk_does(clo
     assert posts == ["face-01", "place-01"]
 
 
-def test_r_lg_2_the_engine_waits_for_a_send_that_is_on_its_way(clock, monkeypatch):
+@pytest.mark.parametrize("twin", [False, True], ids=["a job", "a twin"])
+def test_r_lg_2_the_engine_waits_for_a_send_that_is_on_its_way(clock, monkeypatch, twin):
     """The part breaks while KIE's yes to a paid job is still on its way, on a thread. An engine that
     goes home then takes the thread with it: the yes is noted by nobody and the job is paid again."""
     folder, posts = plan(clock), []
-    ledger.Ledger(folder, clock.time).move("face-01", "ready")
+    run = ledger.Ledger(folder, clock.time)
+    run.move("face-01", "ready")
+    if twin:                                                       # its first job is with KIE already
+        assert run.send("face-01", lambda: "task-0") == "task-0"
     monkeypatch.setattr(threading, "excepthook", lambda what: None)
 
     def engine():
@@ -339,10 +416,20 @@ def test_r_lg_2_the_engine_waits_for_a_send_that_is_on_its_way(clock, monkeypatc
                 raise _Killed
             return "task-%d" % len(posts)
 
-        def sender(run):
-            if run.items["face-01"]["status"] == "ready" and not threads:
-                threads.append(threading.Thread(target=run.send, args=("face-01", post), daemon=True))
-                threads[0].start()
+        def ask(self, run, command, *more, **facts):               # KIE, for the ladder
+            if command == "cmd_submit":
+                return {"state": "queued", "task_id": post()}
+            return {"state": "validated", "data": {}, "saved_paths": [], "error": None}
+
+        def sends(run):
+            if len(run.items["face-01"]["jobs"]) == twin and not threads:
+                if twin:                                           # the ladder's own way to send it
+                    monkeypatch.setattr(sender.Sender, "_ask", ask)
+                    assert ladder._start_twin(run, "face-01", 1)
+                    threads.extend(t for t in threading.enumerate() if t.name == "ladder-twin")
+                else:
+                    threads.append(threading.Thread(target=run.send, args=("face-01", post), daemon=True))
+                    threads[0].start()
                 assert asked.wait(20)
             return False
 
@@ -352,7 +439,7 @@ def test_r_lg_2_the_engine_waits_for_a_send_that_is_on_its_way(clock, monkeypatc
             threads[0].join(20)
             clock.sleep(seconds)
 
-        monkeypatch.setattr(ledger, "_workers", lambda: [sender, broken])
+        monkeypatch.setattr(ledger, "_workers", lambda: [sends, broken])
         ledger.engine(clock.time, rest)
         go_on.set()
         for thread in threads:
@@ -363,7 +450,8 @@ def test_r_lg_2_the_engine_waits_for_a_send_that_is_on_its_way(clock, monkeypatc
         clock.sleep(60)
     item = ledger.Ledger(folder).items["face-01"]
     assert len(posts) == 1, "paid %d times" % len(posts)
-    assert (item["status"], [j["task_id"] for j in item["jobs"]]) == ("sent", ["task-1"])
+    assert item["status"] == "sent"
+    assert [j["task_id"] for j in item["jobs"]] == ["task-0"] * twin + ["task-1"]
     assert "possible_double_send" not in item and "error" not in item
 
 
