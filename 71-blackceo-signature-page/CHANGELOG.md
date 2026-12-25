@@ -1,3 +1,12 @@
+## [1.3.56] - 2026-12-25 - a Linux box makes the text logo too, and three red tests are repaired
+
+- `scripts/brand_colors.py`: the font folders are searched with the folders below them, so a Linux box finds its fonts (`truetype/dejavu`, `truetype/liberation`) and the brand's own font in a subfolder. `DejaVuSerif.ttf` and `LiberationSerif-Regular.ttf` stand at the end of the fallbacks. A Mac picks the font it picked before.
+- `assets/brand/brand.schema.json`: the written rule names the logo fields `scripts/brand_colors.py` writes (`origin`, `sha256`, `size`, `font`, `font_sha256`, `color`, all optional) and the optional `logo_unproduced` text, so a brand file made from the client's answers passes its own schema. Before, every such brand file broke the rule that allows no unknown field.
+- `tests/test_lane_builders_roles.py`: the stand-in for `subprocess.run` takes the runner's calls with options (`scripts/run_page_role_stages.py` line 110, `scripts/no_pitch_scan.py` line 56), and the same class standing twice is one copy.
+- `tests/test_review_pdf_stage.py`: the page count uses the product's `validate_review_pdf.py` `count_pages` and no longer needs `pypdf`.
+- No mark, limit or number of rounds changes.
+- Version 1.3.55 is taken by the open branch XMAS-APPROVAL-CALLERS.
+
 ## [1.3.54] - 2026-12-25 - a slip in a reader's paper ends no page, and no mark moves
 
 - `scripts/visual_check.py`: "top-of-page", "Top of page" and "the top of the page" are one place. Before, a page that both readers had marked 8 or more in every line was thrown out for the hyphens. Where nothing but reasons is refused, `result.json` names them under `notes_to_write_again`.

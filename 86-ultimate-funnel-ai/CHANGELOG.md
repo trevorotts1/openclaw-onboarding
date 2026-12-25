@@ -2,6 +2,13 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.10] - December 25, 2026
+
+### Fixed
+- The owner's new words with a double quote inside are taken whole: a card such as 'Get "fit" now.' is compared with the words the build sends up to the last closing quote, and words with straight or curly inner quotes pass whole. Where a quote leaves open where the owner's words end, the card is refused with a plain sentence and its build too, and no cut-off piece is named as the words to send. Before, the check stopped at the first inner quote, refused the full words and named "Get", and a build with "Get" went on.
+- A finished split test's decision reaches the learning ledger on the app's next computer. The ledger file in a client's own folder can be empty there, so `Learning` also adds each stored decision of a finished test (`ledger_written` true) from the shared store before it picks the next idea; an idea that was tried is not offered again. A client's own ledger file stays as it is.
+- Version 1.0.9 belongs to the open branch PAGE-REPAIRS-4; 1.0.10 is this branch's number.
+
 ## [v1.0.9] - December 25, 2026
 
 ### Fixed
