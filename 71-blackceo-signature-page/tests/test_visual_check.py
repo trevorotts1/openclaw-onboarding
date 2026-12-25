@@ -556,6 +556,10 @@ class PassRuleTest(LookCase):
                 ("Section 2A has the best picture of all, sharp and cropped on the face.", True),
                 ("In part 2 the founder's words sit in one clean and readable block.", True),
                 ("On the first phone screen the button is the strongest shape by far.", True),
+                ("The top-of-page sun picture and the hand-written notes set a scene of their own.", True),
+                ("The MIDDLE\u2010of\u2010page picture and the hand-written notes set a scene of their own.", True),
+                ("At the bottom of page the hand-written notes set a scene of their own again.", True),
+                ("The top-notch look of the paper and the notes is one of a kind for this trade.", False),
                 ("The Footer repeats the address twice and looks a little untidy there.", True)):
             with self.subTest(note=note):
                 self.review(2, scores(offer_clear=(9, note)))

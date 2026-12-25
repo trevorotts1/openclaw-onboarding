@@ -117,7 +117,7 @@ class OwnActions:
             details["running_jobs"] = running_jobs
         if origin:
             jobs = {job["job_id"]: job for job in jobs_before}
-            actions = {item["command_id"]: item["action"] for item in queued}
+            actions = {item["command_id"]: item["action"] for item in (*queued, *self.store.open_commands(client_id, run_id))}
 
             def step_words(job_id):
                 step = (jobs.get(job_id) or {}).get("step")
@@ -127,19 +127,17 @@ class OwnActions:
                 action = actions.get(command_id)
                 return tables.actions().get(action, {}).get("words", action or "work")
 
-            details["stopped"] = [events.line(text) for text in (
-                [f"Stopped {step_words(job_id)} ({job_id})" for job_id in stopped_jobs]
-                + [f"Stopped {action_words(command_id)} ({command_id})" for command_id in cancelled])]
-            details["finished"] = [events.line(text) for text in (
-                [f"Finished {step_words(job_id)} ({job_id})" for job_id in finished_jobs]
-                + [f"Finished {action_words(command_id)} ({command_id})" for command_id in finished_commands])]
-            details["could_not_stop"] = [events.line(text) for text in (
-                [f"Could not stop {action_words(command_id)}; already sent and the answer is not known ({command_id})"
-                 for command_id in waiting]
-                + [f"Could not stop {step_words(job_id)}; already running ({job_id})" for job_id in running_jobs])]
+            def lines(before, words):  # the owner's card: no id, and the same work said once; the ids stand in the lists above
+                return [events.line(f"{before} {one}") for one in dict.fromkeys(words)]
+
+            # Work that was sent and has not answered is told to stop, and nothing sends it again: that is stopped, and not a stop that failed.
+            details["stopped"] = (lines("Stopped:", [*map(step_words, stopped_jobs), *map(action_words, cancelled)])
+                                  + lines("Told to stop while it was at work, and not started again:", map(action_words, waiting)))
+            details["finished"] = lines("Finished:", [*map(step_words, finished_jobs), *map(action_words, finished_commands)])
+            details["could_not_stop"] = lines("Could not stop, it is still running:", map(step_words, running_jobs))
         message = (f"Stopped. {len(stopped_jobs) + len(cancelled)} not started and cancelled, "
-                   f"{len(finished_jobs) + len(finished_commands)} already finished, "
-                   f"{len(waiting) + len(running_jobs)} could not be stopped." if origin else
+                   f"{len(finished_jobs) + len(finished_commands)} already finished, {len(waiting)} told to stop while at work"
+                   + (f", {len(running_jobs)} could not be stopped." if running_jobs else ".") if origin else
                    f"Stopped. {len(stopped_jobs) + len(cancelled)} not started and cancelled, "
                    f"{len(waiting)} already sent and still being checked.")
         return self._done(command, message, details)

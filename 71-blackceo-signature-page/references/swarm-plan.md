@@ -98,6 +98,7 @@ only transport.
 
 | Work | Timeout |
 | --- | --- |
+| The words of a page (stage `copy`) | 30 minutes |
 | Prompt write | 15 minutes |
 | Prompt review | 10 minutes |
 | Image review | 10 minutes |

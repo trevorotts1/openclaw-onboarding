@@ -39,7 +39,7 @@ from ufa.releases.history.history import write_note
 from . import asking, promise, question_block, skill71, writing
 
 VERSION_A, VERSION_B = "A", "B"
-WRITE_SECONDS = 7200  # the swarm runner's own limits (900 seconds a writer, 600 a reviewer, one retry each) end it much sooner
+WRITE_SECONDS = 7200  # a runner that hangs ends here: its own limits (1800 seconds for the words, 900 for the fonts, 600 a review) come first
 WRITTEN = ("copy/internal-manuscript.md", "copy/public-copy.md", "copy/copy-manifest.json",
            "font-action-plan/font-map.json", "font-action-plan/action-plan.md")
 REWRITES = 2  # how often a refused look sends the page back to its writer; each time the copy's own checks and a whole new look follow
@@ -60,6 +60,8 @@ CHECKOUT_FIELDS = ("checkout_url", "checkout", "approved_price", "checkout_attes
 # What write_intake.py records only when it is given an imported launch plan or a publishing target, which page.build never gives.
 LAUNCH_FIELDS = ("launch_profile", "launch", "publish_target", "automation_scope", "automation_scope_dropped",
                  "firebase_backstop_declared", "credentials")
+NOT_BUILT = ("This page is not there yet: the work on it was cut off before its files were kept, so it counts as not built.",
+             "Build the page again; its words are kept.")
 KEPT_WORDS = "private/run-words"  # the run's own, while a page's words stand in their place
 
 # page kinds that are never a run's landing page, in the words the check's Result says (F22FU3-A2)
@@ -120,10 +122,12 @@ class Skill71Adapter:
                     command, "failed", skill71.review_message(sentences), self._at(), failure_code=exc.code,
                     recovery_action="Ask for the page again: the writer starts from the reviewer's remarks, and the new words are reviewed anew.",
                     details={"remarks": sentences, "full_text": "\n".join(exc.lines)})
-            message = " ".join([f"{exc.what} refused:", "; ".join(exc.lines) or f"exit code {exc.exit_code}"])
+            said = "; ".join(exc.lines)
+            full = f"{exc.what} refused: {said or f'exit code {exc.exit_code}'}"  # which of our steps it was says nothing to an owner
+            plain = re.sub(r"^[a-z]+(?= )", lambda word: word[0].capitalize(), skill71.without_paths(exc.plain or said or full))
             return records.result_for(
-                command, "failed", skill71.line_text(message), self._at(), failure_code=exc.code,
-                recovery_action="Read what Skill 71 reported, fix it, then ask again.")
+                command, "failed", skill71.line_text(plain), self._at(), failure_code=exc.code,
+                recovery_action="Read what Skill 71 reported, fix it, then ask again.", details={"full_text": full})
 
     # ---- small helpers ------------------------------------------------------------------------------
 
@@ -653,7 +657,9 @@ class Skill71Adapter:
                 _, by_review, remarks = str(node.get("blocked_reason") or "").partition(REVIEW_FAILED)
                 if by_review:
                     raise skill71.SkillRefused("the writing of the page", [f"{name}: {node['blocked_reason']}"], remarks=remarks)
-            raise skill71.SkillRefused("the writing of the page", self._why_stopped(client_id, run_id) or stopped or skill71.output_lines(answer))
+            stopped = self._stopped(client_id, run_id)
+            raise skill71.SkillRefused("the writing of the page", self._why_stopped(client_id, run_id) or stopped or skill71.output_lines(answer),
+                                       plain=f"No page was made: {self._worker_said(client_id, run_id) or 'its words were not finished.'}" if stopped else None)
         self._desk("primary", folder, run_dir)
         answer = skill71.call(self.host, [sys.executable, Path(folder).parent / "shared-utils/signature_launch/design/conversion/conversion_plan.py",
                                           run_dir], folder=str(run_dir), timeout=self.timeout)
@@ -668,6 +674,11 @@ class Skill71Adapter:
         """What each stopped piece of writing said last: the runner itself keeps only that it stopped."""
         return [skill71.line_text(f"{name}: {str(node.get('retry_context') or node.get('blocked_reason')).split('Stderr tail:')[-1]}")
                 for name, node in self._stopped(client_id, run_id)]
+
+    def _worker_said(self, client_id, run_id):
+        """The writer's own reason, such as a model that cannot be reached. The runner's other words are for the next writer, not for an owner."""
+        said = (str(node.get("retry_context") or "").partition("Stderr tail:")[2].strip() for _, node in self._stopped(client_id, run_id))
+        return next(filter(None, said), "")
 
     def _keep_client_choices(self, client_id, run_id, kept):
         """Put the client's checkout, imported launch plan and publishing target back in the intake Skill 71 wrote anew:
@@ -911,6 +922,7 @@ class Skill71Adapter:
                 command, "failed", skill71.line_text(only_owner or self._why_not_offered(folder, reports[-1]["doc"], final)),
                 self._at(), failure_code="check_failed",
                 recovery_action="Do what the message names, then build the page again." if only_owner else
+                                "Build the page again: its words are kept, and it is looked at anew." if final["status"] == "refused" else
                                 "Fix the lines still failing, then build the page again.",
                 details={"look_receipt": final, "failing_lines": final["failing_lines"]},
                 object_refs=[ref], observed_version=next_rev, evidence=final["file"])
@@ -927,6 +939,9 @@ class Skill71Adapter:
     @staticmethod
     def _why_not_offered(folder, report, final):
         """What the look still marks down, in whole sentences and by the standard's own names; every note stands in the result's details."""
+        if final["status"] == "refused":  # a reader's paper, never a mark: the page itself was not found wrong
+            return ("The page is written and laid out, but the report of a reader who looked at it could not be used, also when it was asked for "
+                    "once more. So the page is not offered yet. That says nothing against the page. Ask for the page again: it is looked at anew.")
         try:
             standard = json.loads(Path(skill71.script(folder, "references", "visual-standard.json")).read_text(encoding="utf-8"))["lines"]
         except (OSError, ValueError, KeyError):
@@ -1067,8 +1082,7 @@ class Skill71Adapter:
         body = record["body"]
         html_raw = self._fetch(client_id, run_id, body["html_file"])
         if html_raw is None:
-            return self._refused(command, f"The stored HTML file {body['html_file']} is missing from the workspace.",
-                                 "missing_prerequisite", "Build the page again.")
+            return self._refused(command, NOT_BUILT[0], "missing_prerequisite", NOT_BUILT[1])
         html_text = html_raw.decode("utf-8", errors="replace")
         rel = asking.draft_file(page_key, version, revision)
         instructions = (f"The words on the page now: {asking.visible_text(html_text)}\n\n"
@@ -1133,8 +1147,7 @@ class Skill71Adapter:
         body = record["body"]
         html_raw = self._fetch(client_id, run_id, body["html_file"])
         if html_raw is None:
-            return self._refused(command, f"The stored HTML file {body['html_file']} is missing from the workspace.",
-                                 "missing_prerequisite", "Build the page again.")
+            return self._refused(command, NOT_BUILT[0], "missing_prerequisite", NOT_BUILT[1])
         html_text = html_raw.decode("utf-8", errors="replace")
         block = question_block.render(inputs["question"], inputs["choices"])
         problems = question_block.block_problems(block)
@@ -1203,8 +1216,7 @@ class Skill71Adapter:
         body = record["body"]
         html_raw = self._fetch(client_id, run_id, body["html_file"])
         if html_raw is None:
-            return records.result_for(command, "failed", skill71.line_text(f"The stored HTML file {body['html_file']} is missing from the workspace."),
-                                      self._at(), failure_code="missing_prerequisite", recovery_action="Build the page again.")
+            return records.result_for(command, "failed", NOT_BUILT[0], self._at(), failure_code="missing_prerequisite", recovery_action=NOT_BUILT[1])
         run_dir = self._run_dir(client_id, run_id)
         self.host.keep_file(client_id, run_id, "responsive-html/index.html", html_raw)
         not_landing = self._not_the_landing_page(client_id, run_id, body)

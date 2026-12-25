@@ -56,8 +56,8 @@ class TestTheFormDelivers(unittest.TestCase):
         for name, code, answer, state, failure, said in (
                 ("nothing hands the entries on", page(script="/* the popup only */"), OURS, "refused", "missing_prerequisite", "reaches nobody"),
                 ("no form is named", page(form_id=""), OURS, "refused", "missing_prerequisite", "reaches nobody"),
-                ("the form is gone", page(), GONE, "refused", "missing_prerequisite", "form-1 is not in this Convert & Flow account"),
-                ("the form is another account's", page(), ELSEWHERE, "refused", "missing_prerequisite", "form-1 is not in this"),
+                ("the form is gone", page(), GONE, "refused", "missing_prerequisite", "the form it names is not in this Convert & Flow account"),
+                ("the form is another account's", page(), ELSEWHERE, "refused", "missing_prerequisite", "the form it names is not in this"),
                 ("the form cannot be read", page(), UNREAD, "failed", "unavailable", "nobody knows yet"),
                 ("the reading breaks", page(), OSError("no line"), "failed", "unavailable", "nobody knows yet")):
             with self.subTest(name), World() as w:
@@ -66,6 +66,7 @@ class TestTheFormDelivers(unittest.TestCase):
                 res = w.module.handle(w.install_ask())
                 self.assertEqual((state, failure), (res["state"], res["failure_code"]), res["message"])
                 self.assertIn(said, res["message"])
+                self.assertNotIn("form-1", res["message"], "an owner knows a form by its name, never by its number")
                 self.assertEqual([], w.recipe_calls(), "nothing is made in the account")
 
     def test_a_page_whose_form_is_in_the_account_is_installed(self):
