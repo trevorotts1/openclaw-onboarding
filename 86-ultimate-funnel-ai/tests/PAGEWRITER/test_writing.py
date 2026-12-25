@@ -524,7 +524,8 @@ class Writing(unittest.TestCase):
             self.assertEqual(desk.read(held)["ctas"], [{"label": "Join", "primary": True}, {"label": "Join now"}])
 
     def test_what_the_intake_settles_is_set_again_after_every_draft(self):
-        """A page the look sent back was lost: asked for other pictures only, the writer made its checkout buttons open a form, twice."""
+        """A page the look sent back was lost: its first button was still named the main one, so the copy check asked for a
+        button to a form, the writer gave it one, and the page's builder refused that."""
         from unittest import mock
 
         checkout = "https://pay.example.test/class"
@@ -539,7 +540,8 @@ class Writing(unittest.TestCase):
                 link = link or "#" + assemble.POPUP_PREFIX
                 drafted = {"copy_version": "short", "page_version": "short", "offer_name": "Another Class", "cta_destination": "https://other.example.test",
                            "sections": ["9"], "title": "Bread", "copy": {"1": {"headline": "Bake"}}, "pictures": {"1": {"photo": "IMG-002"}},
-                           "ctas": [{"section": "1", "label": "Save my place", "handoff_type": wrong, "destination": "https://other.example.test"}],
+                           "ctas": [{"section": "1", "label": "Save my place", "handoff_type": wrong, "primary": True,
+                                     "destination": "https://other.example.test"}],
                            "parts": {"closing": {"headline": "Come"}, "footer": {"name": "Somebody Else", "small_print": "Baked here."}}}
                 desk.write(run / "copy/copy-manifest.json", drafted)
                 desk.write(run / "copy/public-copy.md", "Bake.\n\n[**Save my place**](https://other.example.test)\n\n[Read on](#more)\n")

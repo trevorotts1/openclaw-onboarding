@@ -509,6 +509,7 @@ class Desk:
         buttons = [one for one in held.get("ctas") or [] if isinstance(one, dict)]
         for one in buttons:
             one.pop("destination", None)  # an address of its own would stand before the page's one
+            one.pop("primary", None)  # still there from the page before; the copy check then asks for a form's button (see primary)
             one["handoff_type"] = handoff
         if isinstance(held.get("parts"), dict) and isinstance(held["parts"].get("footer"), dict):
             held["parts"]["footer"]["name"] = self.facts["answers"]["business_name"]
