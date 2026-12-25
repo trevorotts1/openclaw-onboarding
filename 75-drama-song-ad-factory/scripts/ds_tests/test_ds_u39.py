@@ -38,6 +38,8 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -50,8 +52,11 @@ sys.path[:0] = [str(SKILL / "scripts" / "core"), str(Path(__file__).resolve().pa
 import test_ds_u21 as u21                                            # noqa: E402
 import test_ds_u33 as u33                                            # noqa: E402
 from choice_card.intake_card import channel_send, delivery_outbox    # noqa: E402
-from engine import (decisions, deliver, eyes, ladder, ledger, meter, pictures, polish,   # noqa: E402
-                    progress, reference_planner)
+from engine import (clips, decisions, deliver, eyes, ladder, ledger, meter, pauses, pictures,   # noqa: E402
+                    planner, polish, progress, reference_planner, sender, song, timings,
+                    tv_drama, writers)
+from engine.testing.fake_kie import FakeKie                          # noqa: E402
+from engine.testing.fake_writer import FakeWriter                    # noqa: E402
 from test_ds_u38 import film, needs_ffmpeg, song_words, tv_words     # noqa: E402
 
 ALL = list(deliver.ITEMS)
@@ -782,6 +787,270 @@ def test_a_change_that_nobody_can_place_makes_nothing_and_is_read_again(delivere
     assert not run.engine().finished()             # not at once
     run.clock.now += deliver.writers.BACKOFF_S
     assert run.engine().finished() and paid(run)[2:] == ["video"]
+
+
+# ── R-DEL-3 through the whole engine: the client's change reaches the prompt ──
+#
+# The Desk and Run harnesses above run deliver's own turn with stand-ins for the other parts. This
+# one runs ledger.engine() with every real part ledger._workers() finds, in its real order, and
+# fakes only the provider (KIE) and the writing model. On the old code the clip prompt was written
+# in the same beat _change() reset it, before clips.py had briefed it, so the one paid clip ignored
+# the client's change.
+
+WHOLE_CHANGE = "she should be in the sunny garden"
+WHOLE_FILLER = ("The face turns slowly to the window while the hands keep moving over the steel "
+                "counter. " * 40)
+WHOLE_SHEET = """[Spoken Intro]
+The phone rang at midnight and I almost let it go.
+
+[Verse 1]
+I packed my bag and left the town
+The rain was falling on my face
+I did not turn to look behind
+I found a quieter, kinder place
+
+[Chorus]
+We rise above the noise tonight
+We hold the line and burn the light
+No storm can take what we have found
+We rise together, safe and sound
+
+[Verse 2]
+The morning came in silver light
+I heard a new song in the air
+The fear went out with each small step
+I stood up tall and walked away
+
+[Chorus]
+We rise above the noise tonight
+We hold the line and burn the light
+No storm can take what we have found
+We rise together, safe and sound
+
+[Spoken Outro]
+And that is where the story starts for us.
+[End]"""
+
+
+def whole_picture():
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder) / "picture.png"
+        subprocess.run([eyes.FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+                        "color=c=olive:s=64x64", "-frames:v", "1", str(file)], check=True)
+        return file.read_bytes()
+
+
+class WholeKie(FakeKie):
+    """The fake provider: every job hands back a real file of the length it asked for."""
+
+    def rule(self, text, status=False):
+        if not status and timings.TIMING in text:            # word times are answered at once
+            return {"sync": {"alignedWords": self.sung(self.jobs[json.loads(text)["input"]["task_id"]])}}
+        return super().rule(text, status)
+
+    @staticmethod
+    def sung(job):
+        lines = [line for line in song.strip_mark(job["input"]["lyrics"]).splitlines()
+                 if line and not line.startswith("[")]
+        each, words = float(job["input"].get("duration") or 0) / len(lines), []
+        for n, line in enumerate(lines):
+            said = line.split()
+            step = (each - 0.6) / len(said)
+            words += [{"word": word, "success": True, "startS": round(n * each + 0.3 + k * step, 3),
+                       "endS": round(n * each + 0.3 + (k + 1) * step, 3)}
+                      for k, word in enumerate(said)]
+        return words
+
+    @staticmethod
+    def length(job):
+        return float(job["input"].get("duration") or 0)
+
+    def _info(self, task):
+        told = super()._info(task)
+        job, data = self.jobs.get(task), told.get("data") or {}
+        if data.get("state") == "success":
+            link = "%s/files/%s/%%s" % (self.url, task)
+            if job["model"] == timings.SPLIT:
+                rows = {"resultUrls": [link % "a_Instrumental.wav", link % "a_Vocals.wav"]}
+            elif job["model"].startswith("ai-music-api/"):
+                rows = {"data": [{"id": "%s-%d" % (task, n), "audio_url": link % ("%d.wav" % n)}
+                                 for n in (1, 2)]}
+            else:
+                rows = {"resultUrls": [link % ("1" + self.kind(job))]}
+            data["resultJson"] = json.dumps(rows)
+        return told
+
+    @staticmethod
+    def kind(job):
+        return (".wav" if job["model"] == tv_drama.MODEL_VOICE else
+                ".mp4" if "duration" in job["input"] else ".png")
+
+    def answer(self, method, path, body):
+        if not path.startswith("/files/"):
+            return super().answer(method, path, body)
+        _, _, task, name = path.split("/")
+        job, number = self.jobs[task], int(task.split("-")[1])
+        if job["model"] == tv_drama.MODEL_VOICE:
+            said = " ".join(row["text"] for row in job["input"]["dialogue"])
+            return 200, u33.sound(round(len(re.sub(r"\[[^]]*\]", "", said).split()) / 2.5, 2), 3)
+        if name.endswith(".wav"):
+            return 200, u33.sound(self.length(job) or 60.0, 10 * number + int(re.sub(r"\D", "", name) or 0))
+        if name.endswith(".mp4"):
+            length = self.length(job)
+            return 200, u33.video(length, length, "olive")
+        return 200, whole_picture() + task.encode()
+
+
+def whole_spoken(extra=""):
+    out = ["ACT 1", "SCENE: the KITCHEN, night"]
+    out += ["%s (quietly): Line %d is said here in the kitchen now%s" % (
+        "TASHA" if n % 2 else "MAYA", n + 1, extra if n == 1 else "") for n in range(15)]
+    return "\n".join(out)
+
+
+def whole_written(brief):
+    """A clip prompt that follows its brief. With no brief it can only hand back plain words:
+    that is what a writer gets when the prompt was sent before clips.py briefed it."""
+    match = re.search(r"whole prompt is (\d+)", brief)
+    if not match:
+        return "A calm scene in warm light. " + WHOLE_FILLER[:2600]
+    said = [found[1] for found in (
+        re.search(r"in the beats:\n(.*)", brief), re.search(r"word for word:\n(Audio1.*)", brief)) if found]
+    said += re.findall(r"(?m)^[\d.]+-[\d.]+ s: .*$", brief)
+    change = re.search(r"The client asked for this change, do it: (.*)", brief)
+    text = "\n".join(said + ["Camera and look: slow push in, warm amber light."]
+                     + ([change.group(1)] if change else []))
+    least = int(match[1])
+    return text + (" " + WHOLE_FILLER)[:max(0, least + 40 - len(text))] if len(text) < least + 40 else text
+
+
+def whole_words(body):
+    """The fake writer does what its brief says; the fake checker says yes."""
+    said = body["messages"][-1]["content"]
+    head = said.split("\n")[0]
+    if head.startswith("CHECK "):
+        return "PASS"
+    if head.startswith("WRITE bible"):
+        return u33.STORY
+    if head.startswith("WRITE lyrics-"):
+        return WHOLE_SHEET
+    if head.startswith("WRITE script-"):
+        wish = re.search(r"wants this changed: (.*)", said)
+        return whole_spoken(" " + wish[1] if wish else "")
+    if head.startswith("WRITE reference-plan"):
+        return "no extra pictures"
+    if head.startswith("WRITE prompt-pictures-"):
+        given = said.split("The pictures:")[1] if "The pictures:" in said else ""
+        return "\n".join(re.findall(r"(?m)^([a-z]+-\d+\S*): ", given)) or "face-01"
+    if head.startswith("WRITE prompt-clip-"):
+        return whole_written(said.split("Guidance:")[0])
+    if head.startswith("WRITE change-"):
+        return "piece: 2\nface-01\nplace-01\nstyle-01"
+    return "A calm picture in warm light. " + WHOLE_FILLER[:1200].rstrip() + "."
+
+
+class WholeClock:
+    """A planted clock: time stands still while a sender call is open, and the engine's rest moves it."""
+
+    def __init__(self):
+        self.at, self.others = u33.FakeClock(), set(threading.enumerate())
+        self.time, self.nap, self.start = self.at.time, self.at.sleep, None
+        self.calls = lambda: 0
+
+    def sleep(self, seconds):
+        until = time.monotonic() + 90
+        while self.calls():
+            assert time.monotonic() < until, "a call never came back"
+            time.sleep(0.0005)
+        while set(threading.enumerate()) - self.others:
+            assert time.monotonic() < until, "a thread never came back"
+            time.sleep(0.0005)
+        self.at.sleep(seconds)
+        assert self.start is None or self.time() - self.start < 3600, "the run never came to rest"
+
+
+class WholeRun:
+    """A finished run on the real engine: every part ledger._workers() finds, only the provider
+    and the writing model faked. The sender and pauses keep their own work, with the planted
+    clock's sleep in their hands, as the whole-engine harnesses do."""
+
+    def __init__(self, folder, monkeypatch, tv):
+        self.patch, self.clock = monkeypatch, WholeClock()
+        self.kie = WholeKie(self.clock.time)
+        self.kie.credits, self.kie.seconds = 10 ** 6, 30
+        self.writer = FakeWriter(self.clock.time)
+        self.writer.words = whole_words
+        (folder / "data").mkdir()
+        road = {"url": self.writer.url + "/v1", "model": "fake-writer", "checker": "fake-checker",
+                "key_env": "DS_KEY"}
+        for name, value in {
+                "OPENCLAW_HOME": folder / "openclaw", "OPENCLAW_DATA_ROOT": folder / "data",
+                "DSAF_GOVERNOR_DIR": folder / "counter", "KIE_LIVE_CACHE_DIR": folder / "cache",
+                "KIE_API_KEY": "not-a-real-key", "DS_KEY": "not-a-real-key",
+                "KIE_LIVE_ADAPTER_MODE": "active", "KIE_LIVE_API_BASE": self.kie.url,
+                "KIE_LIVE_UPLOAD_BASE": self.kie.url, "KIE_LIVE_MIN_SPACING": "0"}.items():
+            monkeypatch.setenv(name, str(value))
+        monkeypatch.setattr(decisions, "FACES", {})
+        monkeypatch.setattr(decisions, "AWAKE_S", 0)
+        monkeypatch.setattr(decisions, "_calls", {})
+        monkeypatch.setattr(pauses, "SLEEP", self.clock.nap)
+        monkeypatch.setattr(ladder, "SLEEP", self.clock.nap)
+        monkeypatch.setattr(ledger, "BEAT_S", 1.0)
+        monkeypatch.setattr(meter, "METER", meter.Meter(
+            memory=lambda: (64 * 1024 ** 3, 60 * 1024 ** 3), used_by=lambda pid: 0,
+            files=lambda: 4096, disk=lambda folder: 10 ** 12))
+        writers._POOLS.clear()
+        self.clock.others = set(threading.enumerate())
+        self.folder = (folder / "openclaw" / "drama-runs" / "run").resolve()
+        self.book = planner.plan(self.folder, dict(
+            u33.ORDER, video="tv" if tv else "music", length_s=60, writer=road,
+            deliverables=["The video"]), self.clock.time)
+        if not tv:
+            self.book.decision("song-choice", status="answered", answer="Song 1")
+
+    def engine(self):
+        door, pausing = sender.Sender(sleep=self.clock.nap), pauses.Pauses()
+        parts = [door.work if work.__module__.rsplit(".", 1)[-1] == "sender" else
+                 pausing.work if work.__module__.rsplit(".", 1)[-1] == "pauses" else work
+                 for work in ledger._workers()]
+        self.clock.calls = lambda: len(door.busy) + pausing.looking
+        self.clock.start = self.clock.time()
+        told = ledger.engine(self.clock.time, self.clock.sleep)
+        assert "error" not in (told.get(str(self.folder)) or {}), told
+        self.book = ledger.Ledger(self.folder, self.clock.time)
+        return self.book
+
+    def close(self):
+        self.kie.close()
+        self.writer.close()
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("tv", [False, True], ids=["song video", "tv drama"])
+def test_a_change_something_reaches_the_clip_prompt_through_the_whole_engine(tmp_path, monkeypatch, tv):
+    run = WholeRun(tmp_path, monkeypatch, tv)
+    try:
+        end = run.engine()
+        assert end.finished(), [(i["id"], i["status"], i.get("error")) for i in end.items.values()
+                                if i["status"] != "done"]
+        assert (run.folder / "delivery" / "video.mp4").is_file()
+        assert end.decisions["delivery"]["status"] == "open"
+        before, first_prompt = len(run.kie.sends), Path(end.items["prompt-clip-01"]["file"]).read_text()
+        first_clip = dict(end.items["clip-01"])
+        run.clock.at.now += 5
+        assert decisions.answer(run.folder, "delivery", "Change something: " + WHOLE_CHANGE,
+                                "chat", run.clock.time)["saved"]
+        end = run.engine()
+        assert end.finished(), [(i["id"], i["status"], i.get("error")) for i in end.items.values()
+                                if i["status"] != "done"]
+        new = run.kie.sends[before:]
+        assert len(new) == 1 and new[0]["model"] in (u33.STANDARD, u33.PRIME), new   # one video job, nothing else
+        assert WHOLE_CHANGE in new[0]["input"]["prompt"]        # and it carries the client's change
+        assert WHOLE_CHANGE in Path(end.items["prompt-clip-02"]["file"]).read_text()
+        assert Path(end.items["prompt-clip-01"]["file"]).read_text() == first_prompt   # piece 1 untouched
+        assert end.items["clip-01"]["jobs"] == first_clip["jobs"] and end.items["clip-01"]["file"] == first_clip["file"]
+    finally:
+        run.close()
 
 
 def test_the_engine_runs_this_part():
