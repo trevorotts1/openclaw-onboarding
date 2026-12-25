@@ -403,6 +403,18 @@ def _is_png(path):
 
 def write_page(given, role):
     """Assemble pages/<role>.html with the existing builder, then check words and buttons."""
+    # ponytail: a finished Signature page already at this output path (with its brief handed
+    # over) wins over a simple rebuild; upgrade path is a marker the Signature builders stamp.
+    _skill = {page: skill for skill, page in page_brief.SIGNATURE_SKILL_PAGES.items()}.get(role)
+    _out = Path(given.run_dir) / ("pages/%s.html" % role)
+    if _skill and _out.is_file():
+        try:
+            _picked = page_brief.signature_pages_choice(given.run_dir).get("picked")
+        except Exception:  # noqa: BLE001 -- an unreadable choice builds the simple page as today
+            _picked = None
+        _brief = Path(given.run_dir) / "working" / "skills" / _skill / "page-brief.json"
+        if _picked == "signature" and _brief.is_file():
+            return given.save(_out.read_bytes())
     facts = run_facts(given.run_dir)
     copy = _read_json(_input(given, "page_copy/%s" % role,
                              given.run_dir / "copy" / ("page-%s.json" % role)))

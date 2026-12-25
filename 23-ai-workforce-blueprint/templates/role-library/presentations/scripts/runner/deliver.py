@@ -236,6 +236,12 @@ def _notes(root: Path, lane: str) -> List[str]:
                    "Your %s is in the files here. It is not in Convert and Flow yet." % LANE_WORDS[lane])
         if "publish/pages" in names:
             out += _json(root / "pages" / "publish.json").get("notes") or []
+        brief = _json(root / "pages" / "signature-brief.json")
+        if brief.get("status") == "handed_off":
+            where = ", ".join(brief.get("written") or []) or "working/skills"
+            out.append("These are the simple pages. Your Signature page brief is ready in %s." % where)
+        elif brief.get("status") == "failed":
+            out.append("I could not get your Signature page brief ready. These are the simple pages.")
         if lane == "vsl_page" and not _json(root / "delivery" / "video-upload.json").get("ghl_url"):
             out.append("Your video is not on this page yet. Put it on the page before you publish it.")
     return out

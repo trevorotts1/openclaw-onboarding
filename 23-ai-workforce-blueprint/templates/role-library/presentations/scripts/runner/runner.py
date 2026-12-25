@@ -47,7 +47,8 @@ if str(_SCRIPTS) not in sys.path:
 
 from . import money as money_module  # noqa: E402
 from . import unit_api  # noqa: E402
-from .ladder import HOLD_WAIT_SECONDS, Ladder, Step, silence_limit  # noqa: E402
+from .decisions import Decisions  # noqa: E402
+from .ladder import HOLD_WAIT_SECONDS, MAX_TRY_AGAIN, Ladder, Step, silence_limit  # noqa: E402
 from .ledger import read_lines  # noqa: E402
 from .money import MoneyGuard, PlanCostAnswer  # noqa: E402
 from .run_folder import RUN_STATES, RunFolder, save as save_file  # noqa: E402
@@ -58,6 +59,7 @@ TICK_SECONDS = 0.02          # a turn of the loop while work is moving
 IDLE_SECONDS = 0.2           # a turn of the loop while only waiting on a person
 FILE_CHECK_SECONDS = 0.5     # how often a finished file is checked to still be there
 LANE_RETRY_SECONDS = 5.0     # how soon a lane that raised when asked is asked again
+DECISION_TICK_SECONDS = 5.0  # how often the 15 minute picks and reminders are checked while work moves
 HOLD_PRIORITY = 0
 NORMAL_PRIORITY = 1
 
@@ -152,7 +154,9 @@ class Runner:
                  usd_per_credit: float = 0.0, clock: Callable[[], float] = time.monotonic,
                  tick_seconds: float = TICK_SECONDS, idle_seconds: float = IDLE_SECONDS,
                  warn: Optional[Callable[[str], None]] = None,
-                 runner_argv: Optional[Sequence[str]] = None) -> None:
+                 runner_argv: Optional[Sequence[str]] = None,
+                 decision_clock: Optional[Callable[[], Any]] = None,
+                 decision_tick_seconds: float = DECISION_TICK_SECONDS) -> None:
         self.path = Path(path).resolve()
         if modules is None:
             modules = discover_lanes(lanes_dir)
@@ -188,6 +192,12 @@ class Runner:
         self._units: Dict[str, Unit] = {}
         self._order: List[str] = []
         self._last_file_check = 0.0
+        self._decision_clock = decision_clock
+        self._decision_tick_seconds = float(decision_tick_seconds)
+        self._decisions: Optional[Decisions] = None
+        self._last_decision_tick: Optional[float] = None
+        self._last_decision_turn = -10 ** 9
+        self._loop_turns = 0
         self._resumed = False
         self._folder: Optional[RunFolder] = None
         self._ledger = None
@@ -209,6 +219,7 @@ class Runner:
             self.run_dir = folder.path
             self.run_id = str(folder.run.get("run") or "")
             self._attach_writer_sinks()
+            self._decisions = Decisions(self.run_dir, self._ledger, clock=self._decision_clock)
             self._after_lock()
             self._prepare_guards()
             if not self._modules:
@@ -217,8 +228,11 @@ class Runner:
             folder.resume([(u.lane, u.name) for u in self._units.values()])
             self._resumed = True
             self._restore_runtime()
+            self._tick_decisions(self._clock(), force=True)
             if folder.run.get("state") != "stopped_by_you" and self._modules:
                 self._loop()
+            if folder.run.get("state") != "stopped_by_you":
+                self._tick_decisions(self._clock(), force=True)
             self._give_up_active()
             return self._summary()
 
@@ -516,9 +530,27 @@ class Runner:
 
     # --- the loop ---------------------------------------------------------------
 
+    def _tick_decisions(self, now: float, *, force: bool = False) -> None:
+        """The 15 minute picks and reminders, throttled: tick() takes a lock and reads the
+        whole ledger, so a busy run does not pay for it on every turn. While nothing is
+        running the loop is mostly waiting on a person, so tick every few idle turns."""
+        if self._decisions is None:
+            return
+        due = (force or self._last_decision_tick is None
+               or now - self._last_decision_tick >= self._decision_tick_seconds
+               or (not self._active and self._loop_turns - self._last_decision_turn >= 10))
+        if not due:
+            return
+        self._last_decision_tick, self._last_decision_turn = now, self._loop_turns
+        try:
+            self._decisions.tick()
+        except Exception as exc:  # noqa: BLE001 -- checking the timer must never stop the run
+            self._warn(f"The 15 minute picks could not be checked just now. The run goes on. ({exc})")
+
     def _loop(self) -> None:
         while not self._stop.is_set():
             now = self._clock()
+            self._loop_turns += 1
             self._folder.tick(wait_s=0.0)
             if self._folder.run.get("state") == "stopped_by_you":
                 return
@@ -526,6 +558,7 @@ class Runner:
             self._ask_lanes()
             self._collect_results(now)
             self._check_done_files(now)
+            self._tick_decisions(now)
             self._poll_answers()
             self._check_silence(now)
             self._check_money(now)
@@ -918,6 +951,8 @@ class Runner:
         question = decision.get("question") or ""
         if not question.endswith("?"):
             decision["question"] = (question.rstrip(".") + "?") if question else "What should I do?"
+        # Raw line, no page token: the doors mint the token when they first show the question.
+        # Decisions.tick recognizes this runner's own ledger line by order (see decisions.py).
         self._append_decision(decision)
         self._open_decisions[unit.name] = decision
         self._send("decision_opened", unit, rung=step.rung, id=decision.get("id"),
@@ -995,12 +1030,21 @@ class Runner:
     def _apply_unit_answer(self, name: str, question: Mapping[str, Any], line: Mapping[str, Any]) -> None:
         unit = self._units[name]
         self._open_decisions.pop(name, None)
-        event = "picked_for_you" if line.get("state") == "picked_for_you" else "decision_answered"
-        self._send(event, unit, rung=self._ladders[name].rung, id=question.get("id"), answer=line.get("answer"))
+        # No ledger line here: Decisions.tick (called before this poll, and once more at the
+        # end of the run) writes the one picked_for_you / decision_answered line for it.
         self._answers[name] = line
         if name in self._ask_units:
             self._ask_units.discard(name)
-            self._ladders[name].open_question = None
+            ladder = self._ladders[name]
+            ladder.open_question = None
+            try:
+                label = Ladder.label_of(question, line.get("answer"))
+            except (ValueError, KeyError, TypeError):
+                label = ""
+            if label == "try again":
+                # A try-again pick spends one of the ladder's two passes, so the timer
+                # cannot start the same broken piece for ever.
+                ladder.passes = min(MAX_TRY_AGAIN, ladder.passes + 1)
             self._ready_at[name] = self._clock()
             return
         ladder = self._ladders[name]

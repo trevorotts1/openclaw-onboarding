@@ -198,6 +198,12 @@ class Ladder:
     def _decision_for_ask(self, decision_id: str, reason: str) -> Dict[str, Any]:
         """A Failed(ask="...") decision: only the person can fix it (contract: Failed.ask)."""
         why = _plain(reason)
+        third = self.passes >= MAX_TRY_AGAIN
+        if third:
+            choices = [{"key": "A", "label": "Tell me what to change", "recommended": True}]
+        else:
+            choices = [{"key": "A", "label": "Try again", "recommended": True},
+                       {"key": "B", "label": "Tell me what to change"}]
         return {
             "id": decision_id,
             "unit": self.unit_name,
@@ -205,11 +211,10 @@ class Ladder:
             "state": "open",
             "opened_at": None,
             "question": f"{why} What should I do?",
-            "choices": [{"key": "A", "label": "Try again", "recommended": True},
-                        {"key": "B", "label": "Tell me what to change"}],
+            "choices": choices,
             "recommended": "A",
-            "auto_pick_after_seconds": AUTO_PICK_SECONDS,
-            "person_only": False,
+            "auto_pick_after_seconds": None if third else AUTO_PICK_SECONDS,
+            "person_only": bool(third),
             "allow_typed_answer": True,
             "blocks": [self.unit_name],
             "answer": None,

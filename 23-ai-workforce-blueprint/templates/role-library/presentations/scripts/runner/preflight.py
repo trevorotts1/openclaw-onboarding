@@ -167,6 +167,12 @@ def check(run_dir: Any, asked: Optional[Sequence[str]] = None, *, probe: Optiona
             open_decisions.append(made.decision)
         elif existing.get("state") == "open":
             open_decisions.append(existing)
+    try:  # a re-check after 15 minutes picks the recommended answer, even with no runner alive
+        book.tick(now=now)
+    except Exception:  # noqa: BLE001 -- the timer must never stop the start-up check
+        pass
+    open_decisions = [item for item in open_decisions
+                      if (book.get(str(item.get("id")), item.get("unit")) or {}).get("state") == "open"]
     return Report(chosen, tuple(missing), tuple(open_decisions), tuple(opened))
 
 

@@ -394,6 +394,10 @@ class Supervisor:
         """One turn. Returns alive, starting, started, waiting, crash_loop, stopped or done."""
         moment = now if now is not None else self.clock()
         self._observe_progress(moment)
+        try:  # questions nobody ticks while no runner is alive still get their 15 minute pick
+            Decisions(self.run_dir).tick(moment)
+        except Exception:  # noqa: BLE001 -- the timer must never stop the watch itself
+            pass
         if _is_terminal(self.run_dir):
             if self._proc is not None:
                 self._proc.poll()

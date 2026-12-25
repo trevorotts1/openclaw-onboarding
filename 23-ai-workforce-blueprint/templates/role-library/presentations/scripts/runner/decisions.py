@@ -282,18 +282,19 @@ class Decisions:
                          "answer": rec["answer"], "note": PICKED_NOTE, "at": rec["answered_at"]}
                         for rec in new_picks]
             lines = _ledger.read_lines(self.run_dir / _ledger.LEDGER_FILE)
+            ordinals = _state_ordinals(self.run_dir)
             for rec, offset in records.values():
-                if not any(line.get("open_offset") == offset and line["event"] == "decision_opened"
-                           for line in lines):
+                n_open, n_answered, n_picked = ordinals.get((rec["id"], rec["unit"]), (0, 0, 0))
+                if not _already(lines, rec, offset, "decision_opened", n_open):
                     events.append({"event": "decision_opened", "id": rec["id"], "unit": rec["unit"],
                                    "open_offset": offset})
                 if rec["state"] == "picked_for_you":
-                    if not _logged(lines, offset, "picked_for_you"):
+                    if not _already(lines, rec, offset, "picked_for_you", n_picked):
                         events.append({"event": "picked_for_you", "id": rec["id"], "unit": rec["unit"],
                                        "open_offset": offset, "answer": rec["answer"], "note": PICKED_NOTE,
                                        "at": rec.get("answered_at") or stamp})
                 elif rec["state"] == "answered":
-                    if not _logged(lines, offset, "decision_answered"):
+                    if not _already(lines, rec, offset, "decision_answered", n_answered):
                         events.append({"event": "decision_answered", "id": rec["id"], "unit": rec["unit"],
                                        "open_offset": offset, "answer": rec["answer"],
                                        "at": rec.get("answered_at") or stamp})
@@ -529,6 +530,48 @@ def _since_open(lines: Sequence[Mapping[str, Any]], offset: int) -> List[Mapping
 
 def _logged(lines: Sequence[Mapping[str, Any]], offset: int, event: str) -> bool:
     return any(line["event"] == event for line in _since_open(lines, offset))
+
+
+def _state_ordinals(run_dir: Path) -> Dict[Tuple[str, str], Tuple[int, int, int]]:
+    """(opens, answers, picks) per id and unit in decisions.jsonl: the latest line's place in line."""
+    out: Dict[Tuple[str, str], List[int]] = {}
+    try:
+        raw = (run_dir / DECISIONS_FILE).read_bytes()
+    except FileNotFoundError:
+        return {}
+    for line in raw.splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not (isinstance(rec, dict) and isinstance(rec.get("id"), str)
+                and isinstance(rec.get("unit"), str)):
+            continue
+        counts = out.setdefault((rec["id"], rec["unit"]), [0, 0, 0])
+        if rec.get("state") == "open":
+            counts[0] += 1
+        elif rec.get("state") == "answered":
+            counts[1] += 1
+        elif rec.get("state") == "picked_for_you":
+            counts[2] += 1
+    return {key: (counts[0], counts[1], counts[2]) for key, counts in out.items()}
+
+
+def _already(lines: Sequence[Mapping[str, Any]], rec: Mapping[str, Any], offset: int,
+             event: str, ordinal: int) -> bool:
+    """True when this open's ledger line is already written, by this module (open_offset) or
+    by the runner's own hand (no open_offset, matched by order: the k-th ledger line for
+    this id and unit belongs to the k-th open)."""
+    if _logged(lines, offset, event):
+        return True
+    if ordinal <= 0:
+        return False
+    seen = 0
+    for line in lines:
+        if line.get("event") == event and line.get("id") == rec.get("id") \
+                and rec.get("unit") in (line.get("unit"), line.get("decision_unit")):
+            seen += 1
+    return seen >= ordinal
 
 
 def _reminders_sent(lines: Sequence[Mapping[str, Any]], offset: int) -> int:
