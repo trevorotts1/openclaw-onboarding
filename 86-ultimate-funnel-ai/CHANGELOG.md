@@ -1,3 +1,11 @@
+## [v1.0.13] - December 25, 2026
+
+### Fixed
+- The review of a page's words marks every first-person claim, habit, feeling and promise against the owner's own words (`owner_words`, a criterion scored every time). The founder criterion asks only for what the owner told, and the desk refuses a founder letter that claims a length of time, a clock time, a weekday or month, or "every ..." the owner never told, and any first-person claim when no founder story was given.
+- The review compares the page's promises with the owner's offer and with one another (`promises_agree`) and places every time or duration promise with the thing it promises (`time_promises`). A line that contradicts another, makes what the owner gives everyone conditional, promises more than the offer, or a line under a button about another thing makes the review fail.
+- A sign-up page asks its owner what the form tells people about their email and phone and how what they asked for arrives (`form_reassurance`, required for an opt-in page). The sign-up popup's heading and one line live in the copy manifest's `parts.popup` and in the public copy; the desk refuses a sign-up page without them, and the copy manifest check requires the words in the public copy. The look's remark on the form (`form_short_safe`) now goes to the popup's heading and line, never to the lines under the buttons.
+- A headline or a step line that is two scraps joined by a semicolon, a colon or a dash goes back to the writer, as a line under a button already does; body text is never checked.
+
 # Changelog - ultimate-funnel-ai
 
 All notable changes to this skill are documented here.
