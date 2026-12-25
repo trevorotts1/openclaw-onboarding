@@ -104,8 +104,8 @@ class _Again(Exception):
 
 
 REDIRECT_SENTENCE = (
-    "The vision model's address tried to send this call on to another address, so I stopped before "
-    "your private key could go there; check the vision address in this computer's settings."
+    "the vision address tried to send this call on to another address, so it was stopped before "
+    "the key could go there; check the vision address in the settings"
 )
 
 
