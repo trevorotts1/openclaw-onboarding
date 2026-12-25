@@ -60,6 +60,8 @@ CHECKOUT_FIELDS = ("checkout_url", "checkout", "approved_price", "checkout_attes
 # What write_intake.py records only when it is given an imported launch plan or a publishing target, which page.build never gives.
 LAUNCH_FIELDS = ("launch_profile", "launch", "publish_target", "automation_scope", "automation_scope_dropped",
                  "firebase_backstop_declared", "credentials")
+NOT_BUILT = ("This page is not there yet: the work on it was cut off before its files were kept, so it counts as not built.",
+             "Build the page again; its words are kept.")
 KEPT_WORDS = "private/run-words"  # the run's own, while a page's words stand in their place
 
 # page kinds that are never a run's landing page, in the words the check's Result says (F22FU3-A2)
@@ -121,9 +123,11 @@ class Skill71Adapter:
                     recovery_action="Ask for the page again: the writer starts from the reviewer's remarks, and the new words are reviewed anew.",
                     details={"remarks": sentences, "full_text": "\n".join(exc.lines)})
             message = " ".join([f"{exc.what} refused:", "; ".join(exc.lines) or f"exit code {exc.exit_code}"])
+            plain = skill71.without_paths(message)
             return records.result_for(
-                command, "failed", skill71.line_text(message), self._at(), failure_code=exc.code,
-                recovery_action="Read what Skill 71 reported, fix it, then ask again.")
+                command, "failed", skill71.line_text(plain), self._at(), failure_code=exc.code,
+                recovery_action="Read what Skill 71 reported, fix it, then ask again.",
+                **({"details": {"full_text": message}} if plain != message else {}))
 
     # ---- small helpers ------------------------------------------------------------------------------
 
@@ -911,6 +915,7 @@ class Skill71Adapter:
                 command, "failed", skill71.line_text(only_owner or self._why_not_offered(folder, reports[-1]["doc"], final)),
                 self._at(), failure_code="check_failed",
                 recovery_action="Do what the message names, then build the page again." if only_owner else
+                                "Build the page again: its words are kept, and it is looked at anew." if final["status"] == "refused" else
                                 "Fix the lines still failing, then build the page again.",
                 details={"look_receipt": final, "failing_lines": final["failing_lines"]},
                 object_refs=[ref], observed_version=next_rev, evidence=final["file"])
@@ -927,6 +932,9 @@ class Skill71Adapter:
     @staticmethod
     def _why_not_offered(folder, report, final):
         """What the look still marks down, in whole sentences and by the standard's own names; every note stands in the result's details."""
+        if final["status"] == "refused":  # a reader's paper, never a mark: the page itself was not found wrong
+            return ("The page is written and laid out, but the report of a reader who looked at it could not be used, also when it was asked for "
+                    "once more. So the page is not offered yet. That says nothing against the page. Ask for the page again: it is looked at anew.")
         try:
             standard = json.loads(Path(skill71.script(folder, "references", "visual-standard.json")).read_text(encoding="utf-8"))["lines"]
         except (OSError, ValueError, KeyError):
@@ -1067,8 +1075,7 @@ class Skill71Adapter:
         body = record["body"]
         html_raw = self._fetch(client_id, run_id, body["html_file"])
         if html_raw is None:
-            return self._refused(command, f"The stored HTML file {body['html_file']} is missing from the workspace.",
-                                 "missing_prerequisite", "Build the page again.")
+            return self._refused(command, NOT_BUILT[0], "missing_prerequisite", NOT_BUILT[1])
         html_text = html_raw.decode("utf-8", errors="replace")
         rel = asking.draft_file(page_key, version, revision)
         instructions = (f"The words on the page now: {asking.visible_text(html_text)}\n\n"
@@ -1133,8 +1140,7 @@ class Skill71Adapter:
         body = record["body"]
         html_raw = self._fetch(client_id, run_id, body["html_file"])
         if html_raw is None:
-            return self._refused(command, f"The stored HTML file {body['html_file']} is missing from the workspace.",
-                                 "missing_prerequisite", "Build the page again.")
+            return self._refused(command, NOT_BUILT[0], "missing_prerequisite", NOT_BUILT[1])
         html_text = html_raw.decode("utf-8", errors="replace")
         block = question_block.render(inputs["question"], inputs["choices"])
         problems = question_block.block_problems(block)
@@ -1203,8 +1209,7 @@ class Skill71Adapter:
         body = record["body"]
         html_raw = self._fetch(client_id, run_id, body["html_file"])
         if html_raw is None:
-            return records.result_for(command, "failed", skill71.line_text(f"The stored HTML file {body['html_file']} is missing from the workspace."),
-                                      self._at(), failure_code="missing_prerequisite", recovery_action="Build the page again.")
+            return records.result_for(command, "failed", NOT_BUILT[0], self._at(), failure_code="missing_prerequisite", recovery_action=NOT_BUILT[1])
         run_dir = self._run_dir(client_id, run_id)
         self.host.keep_file(client_id, run_id, "responsive-html/index.html", html_raw)
         not_landing = self._not_the_landing_page(client_id, run_id, body)

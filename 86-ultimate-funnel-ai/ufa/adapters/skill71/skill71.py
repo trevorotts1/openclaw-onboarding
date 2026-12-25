@@ -82,6 +82,14 @@ def line_text(text):
     return flat or "-"
 
 
+_A_PATH = re.compile(r"(?<![\w/:.])/?(?!\d+/\d+/\d+\b)(?:(?:[\w.+:-]+/){2,}[\w.+-]*|[\w.+:-]+/[\w.+-]+\.(?:html|json|md|png|py|txt|log)\b)")
+
+
+def without_paths(text):
+    """A script's words as the owner may read them: no folder path. What the script said stands whole in the result's details."""
+    return _A_PATH.sub("a file of the page", str(text))
+
+
 # what a reviewer's remark is filed under: "2) benefit_distinctness / section_flow: ", "3) voice: ", "promise scored 6: "
 _NAMES = r"[a-z0-9]+(?:_[a-z0-9]+)*(?:\s*[/,&]\s*[a-z0-9]+(?:_[a-z0-9]+)*)*"
 _FILED_UNDER = re.compile(rf"(?:^|(?<=[\s;]))(?:\d+[).]\s+{_NAMES}|{_NAMES}\s+scored\s+[\d.]+(?:\s*/\s*10)?|(?=[a-z0-9]+_){_NAMES})(?:\s*\([^()]*\))?\s*:\s+")

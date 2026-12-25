@@ -9,6 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rig  # noqa: E402
+from ufa.adapters.skill71 import skill71  # noqa: E402
 from ufa.core.contracts import records, stand_ins  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[3]
@@ -82,6 +83,26 @@ class TestPageCheck(unittest.TestCase):
         page_check(r)
         self.assertEqual([True, False, True, True], [c["passed"] for c in kept()["body"]["measured_checks"]])
         self.assertIn("contrast is 2.0 to 1", kept()["body"]["measured_checks"][1]["detail"])
+
+    def test_a_page_whose_file_is_gone_is_told_in_plain_words_and_built_again(self):
+        r = rig.Rig(self)
+        fetched = r.adapter._fetch
+        r.adapter._fetch = lambda client, run, path: None if path.endswith(".html") else fetched(client, run, path)
+        result = page_check(r)
+        self.assertEqual(("failed", "missing_prerequisite"), (result["state"], result["failure_code"]))
+        self.assertEqual("This page is not there yet: the work on it was cut off before its files were kept, so it counts as not built.", result["message"])
+        self.assertIn("Build the page again", result["recovery_action"])
+
+    def test_a_scripts_folder_path_stays_in_the_details(self):
+        r = rig.Rig(self)
+        said = "the look refused: runs/client-a/run-1/look/packet.json is not there"
+
+        def refuses(*_given, **_more):
+            raise skill71.SkillRefused("the look", ["runs/client-a/run-1/look/packet.json is not there"], 1)
+        r.adapter._handlers["page.check"] = refuses
+        result = page_check(r)
+        self.assertEqual(("the look refused: a file of the page is not there", said), (result["message"], result["details"]["full_text"]))
+        records.check("result", result)
 
     def test_without_a_look_no_receipt_is_reported(self):
         r = rig.Rig(self)

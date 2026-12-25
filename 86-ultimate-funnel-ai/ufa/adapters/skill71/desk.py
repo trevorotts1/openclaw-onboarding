@@ -15,6 +15,7 @@ The adapter and the page worker run this as a child process, because it loads Sk
 page. Exit 0: done. Exit 1: refused, one plain line for each reason.
 """
 import hashlib
+import html
 import http.client
 import io
 import json
@@ -117,13 +118,25 @@ def write(path, value):
     path.write_text(value if isinstance(value, str) else json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+def own_name(item, field):
+    """What a visitor reads at a field of a form: its own label, else the name it is sent under."""
+    said = [*re.findall(r"<label\b[^>]*>(.*?)</label>", item, re.S),
+            *(value for kind in ("aria-label", "placeholder", "name") for value in re.findall(rf"\s{kind}=\"([^\"]+)\"", field))]
+    plain = (" ".join(html.unescape(re.sub(r"<[^>]+>", " ", one)).split()).strip(" *") for one in said)
+    return next(filter(None, plain), "a field without a name")
+
+
 def form_asks(page):
     """The names of what a form of Convert & Flow asks a visitor for, read from its public page: a hidden item is marked d-none, and a box
     to agree to something is no question."""
     asked = set()
     for item in re.split(r"(?=<div id=\"el_)", page)[1:]:
-        if not re.search(r"\bd-none\b", re.split(r"<(?:input|select|textarea)\b", item)[0]):
-            asked.update(re.findall(r"<(?:input|select|textarea)\b(?![^>]*\btype=\"hidden\")[^>]*\bdata-q=\"([^\"]+)\"", item))
+        if re.search(r"\bd-none\b", re.split(r"<(?:input|select|textarea)\b", item)[0]):
+            continue
+        shown = re.findall(r"<(?:input|select|textarea)\b(?![^>]*\btype=\"hidden\")[^>]*>", item)
+        known = {name for one in shown for name in re.findall(r"\bdata-q=\"([^\"]+)\"", one)}
+        # A file to send, for one, has no data-q: what the visitor reads there is its name.
+        asked.update(known or {own_name(item, one) for one in shown})
     asked -= {"terms_and_conditions"}
     return asked - {"full_name"} | ({"first_name", "last_name"} if "full_name" in asked else set())
 

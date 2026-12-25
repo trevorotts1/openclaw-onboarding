@@ -896,6 +896,15 @@ class Writing(unittest.TestCase):
             own = page("last_name", "phone", "zhc_visit_ref").replace(b'"terms_and_conditions"', b'"your_shop"')
             self.assertEqual(settle(own), (1, {**wanted, "fields": ["first_name", "email"], "asks": ["first_name", "email", "your_shop"]}))
             self.assertIn("asks only for first name, email address and your shop", desk.Desk(SKILL_71, folder).graded(False))
+            # A file the visitor has to send stands on the form without a data-q: it goes by the name the visitor reads there.
+            upload = (b'<div id="el_9"><div class="file-upload"><label class="field-label" for>Your <b>logo</b> &amp; font <span>*</span></label>'
+                      b'<input id class="file-input" type="file" accept name="Your logo" aria-label="Your logo" aria-required="true"></div></div>')
+            settled = settle(page("last_name", "phone", "zhc_visit_ref") + upload)
+            self.assertEqual(settled, (1, {**wanted, "fields": ["first_name", "email"], "asks": ["first_name", "email", "Your logo & font"]}))
+            self.assertIn("asks only for first name, email address and Your logo & font", desk.Desk(SKILL_71, folder).graded(False))
+            with self.assertRaisesRegex(desk.Stop, "your account asks for first name, last name, email address, Your logo & font. Change that form"):
+                settle(page("phone", "zhc_visit_ref") + upload, form_fields="name and email")
+            self.assertEqual(desk.form_asks(upload.replace(b'"file-upload"', b'"file-upload d-none"').decode()), set())
             with self.assertRaisesRegex(desk.Stop, "asks for first name, and it has to ask for an email address too. Add one to it in Convert & Flow"):
                 settle(page("last_name", "phone", "email", "zhc_visit_ref"))
             desk.write(Path(folder) / "writing/facts.json", {"page_kind": "opt_in", "form_id": None, "answers": {}})
@@ -942,7 +951,8 @@ class Writing(unittest.TestCase):
             desk.Desk(SKILL_71, folder).form_fields()
             self.assertEqual(names, [f"{website.AGENT}/1.0 (plain HTTPS request; no browser)"])
             for answer[:], said in (([200, button], "form-1 has no fields yet, so nobody can fill it in. Add email address to it"),
-                                    ([200, item.format('<input name="company">')], "asks for nothing I can read"),
+                                    ([200, item.format('<input name="company">')], "but the form form-1 in your account asks for company. Change that form"),
+                                    ([200, item.format('<input name="company" type="hidden">')], "asks for nothing I can read"),
                                     ([200, "<p>One moment</p>"], r"did not show me your sign-up form form-1 \(it sent another page\).*Open http.*/form-1 in your browser"),
                                     ([403, ""], r"did not show me your sign-up form form-1 \(it answered 403\).*ask for this page again in a few minutes"),
                                     ([404, ""], "form-1 is not in Convert & Flow: its page answers 404. Name a form that is in your account")):
@@ -1200,6 +1210,9 @@ class Writing(unittest.TestCase):
         said = rig.Skill71Adapter._why_not_offered(SKILL_71, report, {"status": "blocked", "round": 3, "automatic_fails": []})
         self.assertEqual(said, "The page is not offered, because the look still marks down: Pictures; Polish; Doubts are answered at the buttons. "
                                "What it saw is kept with the page.")
+        said = rig.Skill71Adapter._why_not_offered(SKILL_71, report, {"status": "refused", "round": 1, "automatic_fails": []})
+        self.assertRegex(said, "^The page is written and laid out, but the report of a reader .* could not be used, .* Ask for the page again: it is looked at anew\\.$")
+        self.assertEqual(adapter_module.skill71.line_text(said), said, "it is never cut")
         every = {"failing_lines": [{"line": one["id"]} for one in desk.read(SKILL_71 / "references/visual-standard.json")["lines"]]}
         said = rig.Skill71Adapter._why_not_offered(SKILL_71, every, {"status": "blocked", "round": 3, "automatic_fails": []})
         self.assertEqual(adapter_module.skill71.line_text(said), said, "it is never cut")
