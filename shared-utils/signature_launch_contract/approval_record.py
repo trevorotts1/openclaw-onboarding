@@ -536,7 +536,8 @@ def _bind_identity(rec: dict, value, identity_kind, served_tenants=None) -> str:
         if not wanted:
             # A Command Center serving several companies: the request's own account binds the yes,
             # and its company must be one the box's registration lists.
-            if served_tenants and tenant and any(_same(tenant, t) for t in served_tenants):
+            if served_tenants and tenant and any(_same(tenant, _clean_ref(t) or "") for t in served_tenants
+                                                 if _clean_ref(t)):
                 return "tenant"
             _refuse("APPROVAL-IDENTITY",
                     "the approval belongs to a different client" if served_tenants

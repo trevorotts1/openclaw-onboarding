@@ -95,15 +95,15 @@ word. Each packet still takes one try, and a second stop ends the look.
 The paid-picture approval is a Command Center `paid_asset_budget` record, verified live
 through `shared-utils/signature_launch_contract/approval_record.py` for the run's own
 account (this box's account when the run names none), the sha256 of this page
-(`responsive-html/index.html`) and the picture slot named in the request. It is asked for
-with `owner_approval.py request --kind paid_asset_budget --location-id <account> --action
-picture.remake --object-key <slot> --plan-sha256 <sha256 of responsive-html/index.html>`
-and its id is given with `--paid-picture-approval`. A file under the run folder, or a yes
-that is unknown, expired, taken back, for another account, another page or another slot,
-never counts. With no approval a remake writes nothing and calls nothing. When one is
-verified, the remake command comes from `--remake-cmd` or `SKILL71_PICTURE_REMAKE_CMD`;
-with no route configured the approved request is recorded and the provider action stays
-switched off.
+(`responsive-html/index.html`) and the picture slot named in the request. It is asked for as
+a `paid_asset_budget` request whose location is that account, whose action is
+`picture.remake`, whose object key is `<slot>` and whose plan sha256 is the sha256 of
+`responsive-html/index.html` (with the spend cap the request needs), and its id is given
+with `--paid-picture-approval`. A file under the run folder, or a yes that is unknown,
+expired, taken back, for another account, another page or another slot, never counts. With
+no approval a remake writes nothing and calls nothing. When one is verified, the remake
+command comes from `--remake-cmd` or `SKILL71_PICTURE_REMAKE_CMD`; with no route
+configured the approved request is recorded and the provider action stays switched off.
 
 ## The same through OpenClaw and claude-nine
 
