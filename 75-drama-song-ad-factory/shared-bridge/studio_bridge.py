@@ -1862,6 +1862,7 @@ def _start_on_engine(engine, run_dir, order, order_record):
         os.replace(part, control / name)
 
     if not (control / "order.json").is_file():
+        (control / "intake-session.json").unlink(missing_ok=True)     # of a start that was cut off
         try:
             engine.engine_order(run_dir, saved, order_record)
         except Exception as exc:  # noqa: BLE001 - one bad order never stops the box

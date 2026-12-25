@@ -987,8 +987,9 @@ def test_todays_flow_never_touches_a_run_of_the_engine(studio):
             before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
             code, told = studio.factory("next", "--run-dir", folder)
             told = json.loads(told)
-            assert (code, told["reason_code"], told["data"]["stage"]) == (0, "engine-run", None)
-            said = shlex.split(told["data"]["command"])
+            assert code == 1 and told["data"]["stage"] is told["data"]["command"] is None
+            assert not told["client_message"]["used_safe_message"]         # words the client can be told
+            said = shlex.split(told["data"]["resume_command"])
             assert said[1:] == [str(Path(studio.at.factory.__file__).resolve()), "resume", "--run-dir", str(folder.resolve())]
             assert studio.factory("card", "--step", "--run-dir", folder) == (0, LOCKED)
             assert studio.factory("answer", "--run-dir", folder, "--reply", "1", "--from", "m1") == (2, LOCKED)

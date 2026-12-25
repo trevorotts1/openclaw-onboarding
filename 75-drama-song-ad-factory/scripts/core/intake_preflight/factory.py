@@ -5324,10 +5324,11 @@ def cmd_next(a):
         return _next_stage(a, boot_snapshot=boot_snapshot)
     run_dir = Path(a.run_dir or ".").expanduser().resolve()
     if on_engine(run_dir):               # today's stages never touch it, whoever still asks for one
-        return envelope("next", run_dir.name, "ok", "engine-run",
-                        "The engine works this run by itself. Run the command to carry it on.",
-                        data={"stage": None, "command": "python3 %s resume --run-dir %s" % (
-                            shlex.quote(str(Path(__file__).resolve())), shlex.quote(str(run_dir)))})
+        carry_on = "python3 %s resume --run-dir %s" % (
+            shlex.quote(str(Path(__file__).resolve())), shlex.quote(str(run_dir)))
+        return envelope("next", run_dir.name, "error", "continuation-waiting",
+                        "The engine works this run and there is no stage to run: %s" % carry_on,
+                        data={"stage": None, "command": None, "resume_command": carry_on})
     # An incomplete intake remains the primary gate; it has not bound its AI
     # answer yet and must not be told to replace it with a default model pair.
     if _intake_session_gate(run_dir, run_dir.name or "run") is not None:
