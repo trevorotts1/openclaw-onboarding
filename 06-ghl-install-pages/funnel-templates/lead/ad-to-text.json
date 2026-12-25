@@ -1,0 +1,213 @@
+{
+  "id": "ad-to-text",
+  "name": "Ad to Text Funnel",
+  "aliases": [
+    "Ad to Text System",
+    "Text Me Now",
+    "Text Me Now Page",
+    "Text Me Now Campaign",
+    "Ad to SMS Funnel",
+    "Priority Code Funnel",
+    "Priority Code Campaign",
+    "Skill 87",
+    "Skill eighty seven",
+    "Ad That Lets People Text Me"
+  ],
+  "category": "Lead Funnels",
+  "skill": "Skill 6",
+  "lengthClass": "short-form",
+  "libraryEntry": 39,
+  "books": [],
+  "whenToUse": {
+    "summary": "A one-page mobile ad-to-text funnel: one promise, one Text Me Now button and an editable SMS draft the visitor personally sends from their own phone. The campaign Priority Code lets the native SMS workflow match the reply and start a scoped conversation. Short-form only: no lead form, no extra steps, no automatic send.",
+    "goals": [
+      "Start a text conversation from an ad",
+      "Turn ad traffic into a text conversation",
+      "Qualify a lead by SMS",
+      "Guide a sale by text",
+      "Book an appointment by text"
+    ],
+    "keywords": [
+      "ad to text",
+      "ad to text system",
+      "ad to text funnel",
+      "ad to text campaign",
+      "text me now",
+      "text me now page",
+      "text me now campaign",
+      "text me now funnel",
+      "text me now button",
+      "ad to sms",
+      "ad that lets people text me",
+      "lets people text me",
+      "ad that opens a text",
+      "ad that opens a text message",
+      "text me from my ad",
+      "tap my ad and text me",
+      "text us from our ad",
+      "priority code",
+      "priority code campaign",
+      "campaign priority code",
+      "skill 87",
+      "skill eighty seven",
+      "skill #87",
+      "skill87",
+      "ad2text",
+      "texting campaign",
+      "sms draft",
+      "text a business from an ad"
+    ],
+    "signals": [
+      "Priority Code",
+      "Text Me Now button",
+      "editable SMS draft",
+      "mobile page installed through Skill 6",
+      "native SMS workflow conversation",
+      "single full-width Code block",
+      "campaign receiving number",
+      "visitor sends from their own phone"
+    ],
+    "antiSignals": [
+      "email opt-in only",
+      "webinar registration only",
+      "checkout only",
+      "signature funnel only",
+      "ten ads only",
+      "explain only",
+      "no sms",
+      "email only"
+    ],
+    "doNotUseWhen": [
+      "The request is for a multi-step funnel, lead form, webinar, checkout or email sequence — use that funnel type instead.",
+      "The owner only wants an explanation of Skill 87 — do not match a page build.",
+      "The owner wants generic ad copy only (ten ads) — use the ads workflow, not a page."
+    ]
+  },
+  "pageStructure": [
+    {
+      "order": 1,
+      "page": "Ad to Text Mobile Page",
+      "purpose": "One short mobile page: one promise, one Text Me Now button and the editable SMS draft the visitor personally sends.",
+      "blocks": [
+        "One-section hero with one promise and one optional approved photo",
+        "One Text Me Now CTA (at least 48 CSS px) with a helper line and a visible copy fallback",
+        "Editable SMS draft with the campaign Priority Code appended; the visitor sends it from their own phone",
+        "Small desktop QR to the same campaign URL; variants A-D/U from ?creative=; one visitScope",
+        "One native full-width Code block installed by Skill 6 from the signed central render() fragment"
+      ],
+      "skill44Widgets": [
+        "Native SMS workflow family: Customer Replied -> Reply channel SMS -> Message body contains the campaign Priority Code prefix"
+      ]
+    }
+  ],
+  "copyFramework": {
+    "primaryPersona": {
+      "id": "copy-closer",
+      "label": "The Copy Closer",
+      "author": "Jim Edwards",
+      "script": "One promise, one Text Me Now CTA, one editable SMS draft: sell the tap, not a long page."
+    },
+    "supportingPersonas": [
+      "traffic-strategist"
+    ],
+    "script": "Short-form single-CTA page: one promise -> one Text Me Now button -> editable SMS the visitor sends. Priority Code appended by the page; no lead form and no auto-send.",
+    "structure": [
+      "One promise / headline",
+      "Optional approved photo",
+      "Text Me Now CTA + helper line",
+      "Editable SMS draft + Priority Code",
+      "Desktop QR"
+    ],
+    "notes": "The copy is one promise and one action. Never add a lead form, multiple steps or long sales copy; the conversation happens in SMS after the visitor sends."
+  },
+  "ghlBuild": {
+    "platform": "GoHighLevel",
+    "pages": [
+      "Step 1: Ad to Text mobile page — one native full-width Code block from the signed central render() fragment"
+    ],
+    "skill44Widgets": [
+      "One native full-width Code block, installed by Skill 6 from the exact signed central render() fragment",
+      "One visitScope visit relay binding (publicBase ending /api/ad-to-text)"
+    ],
+    "automations": [
+      "SMS workflow family: Customer Replied (Reply channel = SMS) -> Message body contains the campaign Priority Code prefix -> guarded assignment -> Conversation AI"
+    ],
+    "workflowFamily": "customer-replied-conversation-ai",
+    "notes": "Skill 6 installs the page. Skill 44 owns the guarded native SMS workflow. The ten visual layouts are variants of this single short-form type; one central renderer serves gallery, preview, export and publication. Never install the older page/ helper files instead of the signed render() fragment."
+  },
+  "layoutVariants": {
+    "type": "ad-to-text",
+    "version": "ad-to-text.layouts.v1",
+    "renderer": "cc/central/src/lib/render.ts (the signed fragment is installed, not a local template)",
+    "variants": [
+      {
+        "id": "1",
+        "name": "Bold question",
+        "specName": "Bold question",
+        "version": "v1"
+      },
+      {
+        "id": "2",
+        "name": "Clean offer",
+        "specName": "Clean offer",
+        "version": "v1"
+      },
+      {
+        "id": "3",
+        "name": "Meet the expert",
+        "specName": "Meet the expert",
+        "version": "v1"
+      },
+      {
+        "id": "4",
+        "name": "Before and after",
+        "specName": "Before and after",
+        "version": "v1"
+      },
+      {
+        "id": "5",
+        "name": "Text preview",
+        "specName": "Text preview",
+        "version": "v1"
+      },
+      {
+        "id": "6",
+        "name": "Full photo",
+        "specName": "Full-photo hero",
+        "version": "v1"
+      },
+      {
+        "id": "7",
+        "name": "Product spotlight",
+        "specName": "Product spotlight",
+        "version": "v1"
+      },
+      {
+        "id": "8",
+        "name": "Client quote",
+        "specName": "Client quote",
+        "version": "v1"
+      },
+      {
+        "id": "9",
+        "name": "Appointment card",
+        "specName": "Appointment card",
+        "version": "v1"
+      },
+      {
+        "id": "10",
+        "name": "Three benefits",
+        "specName": "Three quick benefits",
+        "version": "v1"
+      }
+    ],
+    "privateVariant": {
+      "id": "custom",
+      "name": "Upload my design",
+      "version": "v1",
+      "private": true
+    },
+    "nameSource": "hero.ts designs[] labels (id order 1-10); specName keeps the TAKEOVER-1600 table wording where it differs"
+  },
+  "group": "lead"
+}

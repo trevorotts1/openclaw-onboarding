@@ -10,7 +10,7 @@ description: >
   publish-with-approval, all without the human touching the builder.
 metadata:
   
-  version: "v27.1.128"
+  version: "v27.1.129"
   priority: HIGH
 ---
 
@@ -157,7 +157,7 @@ template-first matcher above:
 - `ROUTE_TO_ENGINE` → the request is routed to that engine's canonical fail-closed entry shell; the
   engine authors copy + images, then **delegates the GHL media + funnel/page build back to this skill**
   (`ghl_media.py` + `ghl_rest_canvas.py` / `ghl_builder.py`). **Skill 6 stays the ONE GHL delivery rail.**
-- `NO_ENGINE_MATCH` → fall through to `funnel_matcher.py` (the 38 templates) + the generic build. Never
+- `NO_ENGINE_MATCH` → fall through to `funnel_matcher.py` (the 39 templates) + the generic build. Never
   blocks a build.
 
 Registered engines: **`signature-funnel`** (Skill 49, the Trevor Otts 12-section Hero + 3/5/7
