@@ -1,7 +1,7 @@
 """Native split finish: stop a running split and keep one named version.
 
 Convert & Flow has no stop control of its own: "Declare this as Winner" on the
-picture of the page that stays ends the test and DELETES THE OTHER PAGE from the
+picture of the page that stays ends the test and TAKES THE OTHER PAGE OFF the
 step (seen December 24, 2026). It asks once; only that question is answered yes.
 
 Every control this operation replays comes from ONE approved live capture: the
@@ -116,8 +116,9 @@ def by_hand_steps(data):
         f"Open Convert & Flow, open Funnels, open the funnel '{data['funnel_name']}', open the step '{data['page_name']}' (step {data['step_id']}).",
         f"Hold the pointer on the picture of version {data['keep']}'s page (page id {kept_page_id(data)}; version A is on the CONTROL card, B on the VARIATION card) "
         "and press 'Declare this as Winner'.",
-        f"Convert & Flow asks before it does it. If you press OK, version {'B' if data['keep'] == 'A' else 'A'}'s page IS DELETED from this step at once "
-        "and the test is over. Convert & Flow then lists it under 'Archived pages' on the step; do not count on that. Press Cancel to keep both.",
+        f"Convert & Flow asks once more and calls it deleting. If you press OK, version {'B' if data['keep'] == 'A' else 'A'}'s page leaves this step at once "
+        "and the test is over. Press Cancel to keep both. "
+        "After OK that page stands under 'Archived pages' on the step with a Restore button; nobody has tried that button, so do not count on it.",
         "Reload the step overview, open the kept page's Edit view and check its page id is the kept page id.",
         "Send the result and today's date to the agent; no capture is approved yet, so nothing was changed by the agent.",
     ]

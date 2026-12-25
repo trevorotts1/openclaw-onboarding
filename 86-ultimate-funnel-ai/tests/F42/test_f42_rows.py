@@ -242,7 +242,7 @@ class A3ByHandAndCapture(unittest.TestCase):
         self.assertEqual({"experiment_id": fx.EXPERIMENT, "kept": "B", "stopped": False},
                          {k: result["details"][k] for k in ("experiment_id", "kept", "stopped")})
         text = " ".join(result["details"]["by_hand"])
-        for part in ("Convert & Flow", "Funnels", "end its split test", "keep version B", "page-2", "Declare this as Winner", "version A's page is DELETED", "Edit", "today's date"):
+        for part in ("Convert & Flow", "Funnels", "end its split test", "keep version B", "page-2", "Declare this as Winner", "version A's page leaves this step at once", "Edit", "today's date"):
             self.assertIn(part, text)
         self.assertIn(PHRASE, result["message"])
         self.assertEqual([], parts.skill06.handled, 'no capture means no Skill 6 call at all')

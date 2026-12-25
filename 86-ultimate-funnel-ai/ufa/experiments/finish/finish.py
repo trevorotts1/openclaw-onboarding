@@ -287,7 +287,8 @@ class Finish:
             f"Open the split step for page {page_key} and open its overview.",
             f"The control that ends the split test is 'Declare this as Winner'. Hold the pointer on version {keep}'s picture "
             f"(the {'CONTROL' if keep == 'A' else 'VARIATION'} card) and press it there.",
-            f"Convert & Flow asks once more. If you press OK, version {'B' if keep == 'A' else 'A'}'s page is DELETED from this step at once. Press Cancel to keep both.",
+            f"Convert & Flow asks once more and calls it deleting. If you press OK, version {'B' if keep == 'A' else 'A'}'s page leaves this step at once. Press Cancel to keep both.",
+            "After OK that page stands under 'Archived pages' on the step with a Restore button; nobody has tried that button, so do not count on it.",
             "Use only the end-split and keep-version controls: never set the share to 99/1 and never reset the percentages during the test.",
             f"Reload the split step and check that its Edit page id is version {keep}'s page id{kept_text}.",
             "Send the result and today's date to the agent so it can read the page back, verify it and promote the winner.",

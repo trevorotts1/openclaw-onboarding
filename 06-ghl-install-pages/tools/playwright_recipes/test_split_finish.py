@@ -1,4 +1,4 @@
-"""Capture-gated native split finish: keep one named version, which ends the split and deletes the other page."""
+"""Capture-gated native split finish: keep one named version, which ends the split and takes the other page off the step."""
 import copy
 import json
 import tempfile
@@ -187,7 +187,7 @@ class FinishTests(unittest.TestCase):
         self.assertEqual(5, len(result['by_hand']))
         text = ' '.join(result['by_hand'])
         for part in ('Convert & Flow', 'Funnels', 'Approved funnel', 'Approved page', 'version B',
-                     'VARIANT', 'Edit', "today's date", 'Declare this as Winner', "version A's page IS DELETED"):
+                     'VARIANT', 'Edit', "today's date", 'Declare this as Winner', "version A's page leaves this step at once"):
             self.assertIn(part, text)
 
     def test_an_approved_capture_stops_keeps_and_reads_back_the_kept_page(self):

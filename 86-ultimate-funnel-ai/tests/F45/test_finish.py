@@ -239,7 +239,7 @@ class TestNoFakeEndingOrUnprovenSelectors(Base):
         self.assertIn("99/1", text)
         self.assertIn("Edit page id is version B's page id (page-2)", text)
         self.assertIn("ends the split test", text)
-        self.assertIn("version A's page is DELETED", text)
+        self.assertIn("version A's page leaves this step at once", text)
         self.assertIn("today's date", text)
         self.assertFalse(details["traffic_changed"])
         self.assertEqual(before, world.raw_state(), "the by-hand path writes nothing")

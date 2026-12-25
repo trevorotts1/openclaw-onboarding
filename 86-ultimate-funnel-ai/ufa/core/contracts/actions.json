@@ -2127,7 +2127,7 @@
   "split.finish": {
    "module": "split",
    "owner": "F42",
-   "words": "Stop the split, keep one version and delete the other version's page",
+   "words": "Stop the split, keep one version and take the other version's page off its step",
    "approval": "traffic_routing",
    "covered_by": [],
    "no_model": false,
