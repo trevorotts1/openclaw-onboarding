@@ -1847,21 +1847,33 @@ def _engine_for(skill_root, run_dir, order):
 
 def _start_on_engine(engine, run_dir, order, order_record):
     """The answers into the run, then the engine's plan. The halt record when the order can not
-    start, else None. `control/order.json` is written first: it is what says that this run is the
-    engine's. A plan that fails after that is made by the next `resume`, which says what is wrong."""
+    start, else None. `control/order.json` says that this run is the engine's, so it comes before
+    `studio-order.json`, and an order that has it is not judged again. A plan that fails after that
+    is made by the next `resume`, which says what is wrong."""
+    from choice_card.intake_card import questionnaire  # noqa: PLC0415
+    from intake_preflight import card_session_cli  # noqa: PLC0415
     saved = {"status": "started", "replies": order.get("replies"),
              "reply_ids": order.get("reply_ids")}
     control = run_dir / "control"
-    try:
-        engine.engine_order(run_dir, saved, order_record)
-    except Exception as exc:  # noqa: BLE001 - one bad order never stops the box
-        sys.stderr.write("studio_bridge: %s: the engine has no order: %r\n" % (run_dir.name, exc))
-        return _write_halted(run_dir, 0, {}, "INVALID_OPTION" if isinstance(exc, engine.OrderRefused)
-                             else "ENGINE_NOT_READY")
-    for name, what in (("order.json", saved), ("studio-order.json", order_record)):
+
+    def keep(name, what):
         part = control / (name + ".part")
         part.write_text(json.dumps(what, sort_keys=True) + "\n", encoding="utf-8")
         os.replace(part, control / name)
+
+    if not (control / "order.json").is_file():
+        try:
+            engine.engine_order(run_dir, saved, order_record)
+        except Exception as exc:  # noqa: BLE001 - one bad order never stops the box
+            sys.stderr.write("studio_bridge: %s: the engine has no order: %r\n" % (run_dir.name, exc))
+            return _write_halted(run_dir, 0, {}, "INVALID_OPTION" if isinstance(exc, engine.OrderRefused)
+                                 else "ENGINE_NOT_READY")
+        # A finished chat, as every run has one: `card` and `answer` never ask this client again.
+        keep("intake-session.json", {
+            "schema": card_session_cli.FILE_CARD, "done": True, "events": [], "answers": {},
+            "profile": {}, "pending": None, "questions": questionnaire.load_questions()})
+    keep("order.json", saved)
+    keep("studio-order.json", order_record)
     (control / REPLAY_HALTED_FILE).unlink(missing_ok=True)
     try:
         engine.start_engine_run(run_dir)
@@ -2141,7 +2153,8 @@ def cmd_poll(args):
                                        or {"reason_code": "REPLAY_HALTED"})
                 if code != EXIT["ok"]:
                     return code
-            _board_epic(args.skill_root, order_id, title)
+            if not engine:               # the engine keeps one card of its own (progress.py)
+                _board_epic(args.skill_root, order_id, title)
             out_line = {"order_id": order_id, "run_dir": str(run_dir),
                         "next": "%s %s %s --run-dir %s"
                                 % (sys.executable, factory, "resume" if engine else "next", run_dir),

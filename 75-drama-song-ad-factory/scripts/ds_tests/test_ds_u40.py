@@ -49,6 +49,7 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
 import socketserver
 import sqlite3
@@ -301,7 +302,7 @@ def spoken(seconds, extra=""):
     for n in range(round(seconds / 4)):
         if n % 15 == 0:
             out += ["ACT %d" % (n // 30 + 1), "SCENE: the KITCHEN, night"]
-        out.append("%s (quietly): Line %d is said here in the kitchen right now%s" % (
+        out.append("%s (quietly): Line %d is said here in the kitchen now%s" % (
             "TASHA" if n % 2 else "MAYA", n + 1, extra if n == 1 else ""))
     return "\n".join(out)
 
@@ -316,8 +317,9 @@ def written(brief):
     return (text + (" " + FILLER)[:max(0, least + 40 - len(text))].rstrip() + ". ...")[:least + 60]
 
 
-def writes(seconds):
-    """The fake writer does what its brief says; the fake checker says yes."""
+def writes(seconds, talk=1):
+    """The fake writer does what its brief says; the fake checker says yes. `talk` makes the first
+    scripts of a TV drama that much too long."""
     def words(body):
         said = body["messages"][-1]["content"]
         head = said.split("\n")[0]
@@ -328,9 +330,10 @@ def writes(seconds):
         if head.startswith("WRITE lyrics-"):
             return sheet(seconds)
         if head.startswith("WRITE script-"):
-            assert "No JSON and no curly brackets" in said, said[:300]
+            asked, told, layout = said.partition("Answer in these plain lines and nothing else. No JSON")
+            assert told and "JSON" not in asked + layout and "{" not in said, said[:300]
             wish = re.search(r"wants this changed: (.*)", said)
-            return spoken(seconds, " " + wish[1] if wish else "")
+            return spoken(seconds * (talk if head.startswith("WRITE script-0") else 1), " " + wish[1] if wish else "")
         if head.startswith("WRITE reference-plan"):
             return "no extra pictures"
         if head.startswith("WRITE prompt-pictures-"):
@@ -491,9 +494,9 @@ class Studio:
         return code, json.loads(out.getvalue()) if out.getvalue().strip() else None
 
     # -- the engine
-    def resume(self, *args, seconds=60, dead=lambda: False):
+    def resume(self, *args, seconds=60, talk=1, dead=lambda: False):
         """`factory.py resume` until nothing moves by itself: (exit code, what it says)."""
-        self.writer.words = writes(seconds)
+        self.writer.words = writes(seconds, talk)
         self.clock.now = max(self.clock.now, time.time())
         self.start, self.dead = self.clock.time(), dead
         try:
@@ -705,6 +708,7 @@ def test_u40_a3_a_mini_app_order_becomes_a_delivered_tv_drama_in_time(studio, se
     assert code == 0, told
     end = delivered(studio, run)
     print("R-TIME-2, TV drama: %d seconds of video in %d seconds" % (seconds, took(run)))
+    assert not [name for name in end.items if name.startswith("script-trim")]         # the words fit at once
     assert took(run) < TIME_2
     once_each(studio, run)
     assert [c for c in studio.client.cards() if not c.startswith("money")] == [
@@ -714,7 +718,7 @@ def test_u40_a3_a_mini_app_order_becomes_a_delivered_tv_drama_in_time(studio, se
     assert len(set(voices["voices"].values())) == 2             # voice 2 for the one, voice 1 for the other
     page = Path(next(show for _, card, _, show in studio.client.seen if card == "script-ok")[0]["file"])
     text = page.read_text(encoding="utf-8")
-    assert "MAYA (quietly): Line 1 is said here in the kitchen right now" in text and "{" not in text
+    assert "MAYA (quietly): Line 1 is said here in the kitchen now" in text and "{" not in text
 
 
 @needs_ffmpeg
@@ -755,6 +759,19 @@ def test_the_script_and_the_voices_of_a_tv_drama_can_be_changed(studio):
     voiced = [job["input"]["dialogue"][0]["text"] for job in studio.kie.jobs.values()
               if job["model"] == studio.at.tv.MODEL_VOICE]
     assert len(voiced) == len(set(voiced)), voiced
+
+
+@needs_ffmpeg
+def test_a_script_that_talks_too_long_is_written_shorter_and_kept_lines_are_paid_once(studio):
+    """tv_drama.py asks for a shorter script in JSON, which no writer can hand in: it gets plain lines."""
+    studio.page("r_0a1b2c3d", answers(studio.at, {"video_kind": 2}, CAST))
+    run = studio.runs / "r_0a1b2c3d"
+    studio.resume("--all", talk=1.4)
+    end = delivered(studio, run)
+    assert end.items["script-trim-01"]["file"].endswith(".json") and "script-trim-02" not in end.items
+    voiced = [job for job in studio.kie.jobs.values() if job["model"] == studio.at.tv.MODEL_VOICE]
+    assert len(voiced) == len(re.findall("Line", spoken(60 * 1.4)))
+    assert abs(end.items["voice-track"]["master_length_s"] - 60) <= 6
 
 
 def first(run, name, what):
@@ -871,7 +888,8 @@ def test_u40_a2_an_order_with_the_new_answers_is_not_the_engines_while_the_switc
 # ── U40-A4: an order stays where it began ───────────────────────────────────
 
 def test_u40_a4_an_order_begun_with_the_switch_off_finishes_on_the_old_flow(studio, monkeypatch):
-    a, run = studio.at, studio.runs / "chat"
+    a, run, boards = studio.at, studio.runs / "chat", []
+    monkeypatch.setattr(a.bridge, "ensure_campaign", lambda root, name, title: boards.append(name))
     switch(a, False)
     replies = old_replies(a.skill, dict(os.environ))
     assert studio.factory("card", "--step", "--run-dir", run)[0] == 0
@@ -901,8 +919,28 @@ def test_u40_a4_an_order_begun_with_the_switch_off_finishes_on_the_old_flow(stud
         assert not a.factory.start_engine_run(folder)
     assert studio.resume("--all")[1]["reason_code"] == "no-open-runs"        # what the timer does
     assert not list(studio.runs.glob("*/ledger.jsonl"))
-    # a chat that begins now is a new order, and that one is the engine's
+    # what begins now is a new order, and that one is the engine's, with a card of its own on the board
     assert studio.factory("card", "--step", "--run-dir", studio.runs / "later")[1].startswith("Question 1 of 16")
+    assert " resume --run-dir" in studio.page("r_0a1b2c3d", answers(a))[1]["next"] and boards == ["os-today"]
+
+
+def test_todays_flow_never_touches_a_run_of_the_engine(studio):
+    """Whoever still asks for the next stage is sent to the engine, and nobody is interviewed again."""
+    run, _ = studio.chat()
+    studio.page("r_0a1b2c3d", answers(studio.at))
+    for switched in (True, False):
+        switch(studio.at, switched)
+        for folder in (run, studio.runs / "r_0a1b2c3d"):
+            before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+            code, told = studio.factory("next", "--run-dir", folder)
+            told = json.loads(told)
+            assert (code, told["reason_code"], told["data"]["stage"]) == (0, "engine-run", None)
+            said = shlex.split(told["data"]["command"])
+            assert said[1:] == [str(Path(studio.at.factory.__file__).resolve()), "resume", "--run-dir", str(folder.resolve())]
+            assert studio.factory("card", "--step", "--run-dir", folder) == (0, LOCKED)
+            assert studio.factory("answer", "--run-dir", folder, "--reply", "1", "--from", "m1") == (2, LOCKED)
+            assert {p: p.read_bytes() for p in folder.rglob("*") if p.is_file() and "intake-session" not in p.name} == {
+                p: was for p, was in before.items() if "intake-session" not in p.name}
 
 
 @needs_ffmpeg
@@ -948,6 +986,33 @@ def test_a_start_that_dies_or_comes_twice_makes_one_run(studio, monkeypatch):
     assert studio.factory("card", "--step", "--run-dir", run)[0] == 0 and studio.page("r_0a1b2c3d", None)[0] == 0
     assert all(a.factory.start_engine_run(folder) for folder in both)
     assert [Path(folder, "ledger.jsonl").read_bytes() for folder in both] == kept and a.ledger.open_runs() == both
+
+
+def test_an_order_the_engine_took_is_not_judged_again(studio, monkeypatch):
+    """The box goes down between the two files of an order; when it is back the answers can not be read as
+    they were (here: another card), and the order goes on all the same."""
+    a, run = studio.at, studio.runs / "r_0a1b2c3d"
+    swap = os.replace
+
+    def dies(source, target):
+        if str(target).endswith("studio-order.json"):
+            raise Killed
+        swap(source, target)
+    with monkeypatch.context() as m:
+        m.setattr(a.bridge.os, "replace", dies)
+        with pytest.raises(Killed):
+            studio.page("r_0a1b2c3d", answers(a))
+    assert (run / "control/order.json").is_file() and not (run / "control/studio-order.json").exists()
+    doc = a.card.load_questions()
+    next(q for q in doc["questions"] if q["id"] == "length")["options"].reverse()
+    (studio.tmp / "questions.json").write_text(json.dumps(doc), encoding="utf-8")
+    monkeypatch.setenv("DS_QUESTIONS_FILE", str(studio.tmp / "questions.json"))
+    switch(a, False)
+    with contextlib.closing(sqlite3.connect(studio.tmp / "r_0a1b2c3d.db")) as claims, claims:
+        claims.execute("UPDATE orders SET lease_expires_at = 0")          # some time later
+    code, line = studio.page("r_0a1b2c3d", None)
+    assert code == 0 and " resume --run-dir" in line["next"] and "needs_you" not in str(studio.service.states)
+    assert studio.read(run).order["length_s"] == 60 and a.ledger.open_runs() == [str(run.resolve())]
 
 
 def test_an_order_that_can_not_start_goes_back_to_the_client_and_the_box_goes_on(studio):

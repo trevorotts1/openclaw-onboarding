@@ -4819,11 +4819,16 @@ def engine_order(run_dir, saved=None, studio=None):
     return order
 
 
+def on_engine(run_dir):
+    """Was this order locked in for the engine? Then it finishes there, whatever the switch says."""
+    return _read_json(Path(run_dir).joinpath(*ORDER_FILE), {}).get("status") == "started"
+
+
 def start_engine_run(run_dir, clock=time.time):
     """Plan the run of an order that was locked in for the engine. True when the run is the engine's.
     It may be called any number of times: a run that is planned stays as it is."""
     ledger, run = _engine_part("ledger"), Path(run_dir).expanduser().resolve()
-    if _read_json(run.joinpath(*ORDER_FILE), {}).get("status") != "started":
+    if not on_engine(run):
         return False
     if not (run / ledger.LEDGER).exists():
         ledger.open_run(run)       # first, so a start that dies here is finished by the next `resume`
@@ -4890,8 +4895,11 @@ def _script_text(item):
 def _write_script(run, item):
     """The brief of one script, or of one that is made to fit or changed, in the plain layout."""
     tv = _engine_part("tv_drama")
-    brief = item.get("brief")                      # tv_drama.py has said what to cut or to add
-    if not brief:
+    brief = item.get("brief")
+    if brief:                                      # tv_drama.py has said what to cut or to add
+        brief = "%s\n\nThe script now:\n%s" % (brief.partition(" Answer with the script JSON")[0], _script_text(
+            {"file": run.items["voice-track"]["tv_script_file"]}))
+    else:
         was = run.items[item["remakes"]] if item.get("remakes") else item.get("change_words") and {
             "file": run.items["voice-track"]["tv_script_file"]}
         brief = "Write the script of a TV-style drama of %g seconds. People talk, nobody sings. %d to %d spoken words." % (
@@ -5308,6 +5316,11 @@ def cmd_next(a):
     if boot_snapshot[0]:
         return _next_stage(a, boot_snapshot=boot_snapshot)
     run_dir = Path(a.run_dir or ".").expanduser().resolve()
+    if on_engine(run_dir):               # today's stages never touch it, whoever still asks for one
+        return envelope("next", run_dir.name, "ok", "engine-run",
+                        "The engine works this run by itself. Run the command to carry it on.",
+                        data={"stage": None, "command": "python3 %s resume --run-dir %s" % (
+                            shlex.quote(str(Path(__file__).resolve())), shlex.quote(str(run_dir)))})
     # An incomplete intake remains the primary gate; it has not bound its AI
     # answer yet and must not be told to replace it with a default model pair.
     if _intake_session_gate(run_dir, run_dir.name or "run") is not None:
