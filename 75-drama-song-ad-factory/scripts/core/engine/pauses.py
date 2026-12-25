@@ -204,7 +204,8 @@ def _try(item):
 
 
 def _refused(item):
-    return (item.get("refused") or {}).get("code")
+    refused = item.get("refused")                    # KIE's answer is a dict; the library's is a list of lines
+    return refused.get("code") if isinstance(refused, dict) else None
 
 
 def _price(run, item, lists):
