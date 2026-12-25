@@ -1,0 +1,2 @@
+key,path,old_sha256,new_sha256,ledger_row,reason
+onboarding:universal-sops/_content-manifest.json,23-ai-workforce-blueprint/department-groups/leadership-planning/universal-sops/_content-manifest.json,586551946b30383e697c05277e9b14d58231279d465c669fc34ced36764c1f7e,ce6dd9f9bcee23155731d45632fb31e961d0651432fb6a05b371247c302eb8f1,UFA-DRAFT-IS-PRIVATE,Refresh generated universal SOP manifest: the funnel procedures say who can open a page before it is published.
