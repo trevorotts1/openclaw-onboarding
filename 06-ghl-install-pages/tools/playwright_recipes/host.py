@@ -501,17 +501,19 @@ def run_recipe(operation, inputs, probes, evidence_root, *, input_dir, page=None
         return handoff
 
 
-# What puts a page or its code into a funnel.
-PUTS_A_PAGE_IN = ('funnels.create', 'funnels.add_page', 'pages.install_code', 'pages.install_embed', 'checkout.wrap_native')
+# What puts a page or its code into a funnel or a website.
+PUTS_A_PAGE_IN = ('funnels.create', 'funnels.add_page', 'websites.create', 'websites.add_page', 'pages.install_code', 'pages.install_embed', 'checkout.wrap_native')
 
 
 def public_at_once(operation, inputs):
     """Why this job would show a page to everyone now, or None when the funnel has no domain."""
+    if operation == 'checkout.purchase_flow':
+        return next(filter(None, (public_at_once(stage['operation'], stage['inputs']) for stage in inputs['stages'])), None)
     if operation not in PUTS_A_PAGE_IN:
         return None
     page = re.search(r'/page-builder/([A-Za-z0-9_-]+)', str(inputs.get('start_url') or ''))
-    named = ({'page_id': inputs.get('page_id') or (page and page.group(1))} if operation.split('.')[0] != 'funnels'
-             else {'name': inputs.get('container_name')})
+    named = ({'name': inputs.get('container_name')} if operation.split('.')[0] in ('funnels', 'websites')
+             else {'page_id': inputs.get('page_id') or (page and page.group(1))})
     try:
         from ghl_funnels_read import funnel_domain
         if not funnel_domain(inputs['location_id'], **named)['domain']:

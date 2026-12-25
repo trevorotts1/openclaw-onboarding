@@ -301,8 +301,9 @@ nobody would guess is not privacy either.
 - Do not choose the funnel's domain while building. That is a step of publishing, after the user's yes.
 - If the funnel has a domain already, STOP before any write. Tell the user in plain words that the page would be
   open to everyone at once at that address, and go on only after a yes to exactly that, or in a new funnel.
-- `host.py` checks this itself for the recipes that put a page or its code in, and stops with `OWNER_YES_REQUIRED`.
-  Only after that yes run it again with `--owner-said-yes-public`. Any other route (REST, a browser by hand) asks
+- `host.py` and `recipe_cli.py --execute` check this themselves for the recipes that put a page or its code in, a
+  purchase flow and its example client included, and stop with `OWNER_YES_REQUIRED`.
+  Only after that yes run it again with `--owner-said-yes-public`. Any other route (`host.run_recipe` in Python, REST, a browser by hand) asks
   first: `ghl_funnels_read.funnel_domain(location_id, funnel_id=...)["domain"]` must be false.
 - The preview link works for whoever has it. Convert and Flow itself tells search engines to keep out there; the
   page carries no such line of its own, so do not promise one.
