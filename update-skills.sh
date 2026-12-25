@@ -11846,7 +11846,10 @@ X11PLANEOF
           _x11_tab="$(printf '\t')"
           while IFS="$_x11_tab" read -r _x11_rel _x11_sha _x11_mode _x11_why; do
             [ -n "$_x11_rel" ] || continue
-            if [ "$_x11_mode" = "dir" ]; then mkdir -p "$_x11_keep/$_x11_rel" || { _x11_skip=1; break; }; continue; fi
+            if [ "$_x11_mode" = "dir" ]; then
+              [ "$_x11_why" = "client-add" ] || continue   # a manifest-named dir was never kept before
+              mkdir -p "$_x11_keep/$_x11_rel" || { _x11_skip=1; break; }; continue
+            fi
             [ -f "$_x11_live/$_x11_rel" ] || [ -L "$_x11_live/$_x11_rel" ] || continue
             mkdir -p "$_x11_keep/$(dirname "$_x11_rel")" 2>/dev/null || true
             # -R/-P: copy the LINK, never what it points at, or a stash follows
