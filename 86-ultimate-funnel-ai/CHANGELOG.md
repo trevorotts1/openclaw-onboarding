@@ -12,6 +12,11 @@ All notable changes to this skill are documented here.
 - An owner reads the name of the sign-up form and never its number: 'Your sign-up form "Join the class" has no fields yet'. The name is read from the form's own public page; where that shows none, the message says "your sign-up form". Before, it said the form's number, which the owner had never seen.
 - The reason of a page that was not made begins with the reason itself. "The page's preparation refused:" and the names of our other steps stand in `details.full_text` only. A page whose words were not finished says that, or the writer's own reason; before, it showed the runner's note to the next writer.
 
+## [v1.0.8] - December 25, 2026
+
+### Changed
+- The kinds contract test knows the new shared approval kind `copy` (Skill 6, the owner's yes to a page's words). Tests only: this skill's own seven approval kinds and its behaviour are unchanged.
+
 ## [v1.0.7] - December 25, 2026
 
 ### Fixed

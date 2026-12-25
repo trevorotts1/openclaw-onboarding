@@ -340,8 +340,8 @@ def test_stub_render_is_its_own_kind_that_implies_nothing(cc):
     assert e.value.code == "APPROVAL-KIND"
 
 
-@pytest.mark.parametrize("kind", ["qc_session", "email_deploy"])
-def test_qc_session_and_email_deploy_are_kinds_that_verify_and_imply_nothing(cc, kind):
+@pytest.mark.parametrize("kind", ["qc_session", "email_deploy", "copy"])
+def test_qc_session_email_deploy_and_copy_are_kinds_that_verify_and_imply_nothing(cc, kind):
     """Rulings WP-07-1 / WP-05b-1: Command Center mints these; a record of each verifies, and no other kind stands in."""
     assert kind in ar.KINDS and ar.canonical_kind(kind) == kind
     assert ar.IMPLIED_KINDS[kind] == frozenset() and kind not in ar.LIVE_EFFECTS

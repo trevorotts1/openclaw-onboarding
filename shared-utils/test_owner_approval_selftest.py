@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K1 selftest tests: all nine kinds through the real helper, dry, against a fake Command Center.
+"""K1 selftest tests: every kind through the real helper, dry, against a fake Command Center.
 
 Fails on origin/main (no owner_approval_selftest.py, and owner_approval.request_approval
 has no dry_run). Passes after WS15 item 3.
@@ -95,6 +95,15 @@ class DryHelper(Base):
         self.assertEqual(cm.exception.code, 400)
         self.assertIn("unknown_field", cm.exception.reason)
 
+    def test_an_older_command_center_is_named_in_plain_words(self):
+        STATE["reply"] = (400, {"error": "invalid_kind", "detail": "plan_build|publish"})
+        for dry in (True, False):
+            with self.assertRaises(oa.ApprovalHTTPError) as cm:
+                oa.request_approval(kind="copy", location_id="L", action="a", object_key="k",
+                                    plan_sha256="a" * 64, summary="s", dry_run=dry)
+            self.assertIn("Command Center is an older version", str(cm.exception))
+            self.assertIn("nothing was approved", str(cm.exception))
+
 
 class K1(Base):
     def run_selftest(self, argv):
@@ -104,13 +113,13 @@ class K1(Base):
             code = mod.main(argv)
         return code, out.getvalue()
 
-    def test_every_one_of_the_nine_kinds_is_accepted(self):
+    def test_every_kind_is_accepted(self):
         code, out = self.run_selftest(["--dry"])
         self.assertEqual(code, 0, out)
-        self.assertEqual(len(STATE["posts"]), 9, "one dry request per kind")
+        self.assertEqual(len(STATE["posts"]), len(oa.KINDS), "one dry request per kind")
         for kind in oa.KINDS:
             self.assertIn(kind, out)
-        self.assertIn("kinds=9 accepted=9 failed=0", out)
+        self.assertIn(f"kinds={len(oa.KINDS)} accepted={len(oa.KINDS)} failed=0", out)
         for _, body, _ in STATE["posts"]:
             self.assertIs(body["dry_run"], True)
 
