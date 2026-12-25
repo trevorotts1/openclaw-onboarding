@@ -2520,6 +2520,14 @@
      "update-skills.sh",
      "59-anthology-engine/preflight.sh",
      "tests/unit/updater-preserves-skill-box-state.test.sh",
+     "tests/unit/kie-pace-file-held-skill75.test.sh",
+     "shared-utils/kie_counter.py",
+     "75-drama-song-ad-factory/references/speed-limits.json",
+     "75-drama-song-ad-factory/scripts/core/x11_install_gate.sh",
+     "75-drama-song-ad-factory/scripts/core/release_gate_cli.py",
+     "75-drama-song-ad-factory/scripts/core/apply_release_gate.py",
+     "scripts/skill-content-hash.sh",
+     "install.sh",
      ".github/workflows/updater-skill-box-state-guard.yml"
     ]
    },
@@ -2531,6 +2539,14 @@
      "update-skills.sh",
      "59-anthology-engine/preflight.sh",
      "tests/unit/updater-preserves-skill-box-state.test.sh",
+     "tests/unit/kie-pace-file-held-skill75.test.sh",
+     "shared-utils/kie_counter.py",
+     "75-drama-song-ad-factory/references/speed-limits.json",
+     "75-drama-song-ad-factory/scripts/core/x11_install_gate.sh",
+     "75-drama-song-ad-factory/scripts/core/release_gate_cli.py",
+     "75-drama-song-ad-factory/scripts/core/apply_release_gate.py",
+     "scripts/skill-content-hash.sh",
+     "install.sh",
      ".github/workflows/updater-skill-box-state-guard.yml"
     ]
    }
