@@ -320,7 +320,8 @@ def test_playwright_proof_default_path_missing_package():
                                             package_available=False)
     assert proof == {"attempted": True, "launched": False,
                      "screenshotTaken": False,
-                     "errorClass": "playwright-missing"}
+                     "errorClass": "playwright-missing",
+                     "closed": False, "tempRemoved": False}
 
 
 def test_playwright_proof_default_path_parses_child_verdict():
