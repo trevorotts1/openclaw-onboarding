@@ -225,7 +225,8 @@ class TheLookSeesWhatSkill71SeesTest(unittest.TestCase):
     def test_a2_a_good_step_page_with_a_popup_form_passes_and_cannot_without_the_picture_of_it(self):
         self.passes(self.build())
         phone, desktop = (390, 844 + 100), (1440, 900 + 100)
-        self.assertEqual({"full-390": phone, "full-1440": desktop, "form-390": phone, "form-1440": desktop}, self.shown())
+        self.assertEqual({"full-390": phone, "full-1440": desktop, "form-390": (390, 844), "form-1440": (1440, 900)}, self.shown(),
+                         "a form is shown as its first screen")
         # The same page and the same reviewer, without the open form: line 16 of the standard is 5 and stops it.
         look_dir = self.case.look_dir("class-main")
         self.host.real(SCRIPTS / "visual_check.py", "packet", look_dir, "--look-only", "--builder-session", "TEST-ONLY",
