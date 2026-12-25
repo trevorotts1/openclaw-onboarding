@@ -1,0 +1,108 @@
+{
+  "page_version": "standard",
+  "brand_owner": "owner-1",
+  "brand_file": "brand/client-brand.json",
+  "creative_direction": null,
+  "image_cap": 0,
+  "image_engine": "kie",
+  "test_run": false,
+  "copy_version": "standard",
+  "design_system": 2,
+  "traffic_temperature": "cold",
+  "brand_flags": {
+    "layout_thresholds": {
+      "single_cta_design": true
+    }
+  },
+  "page_kind": "sales",
+  "design_style": "A",
+  "design_style_source": "client_choice",
+  "design_style_status": "provided",
+  "creative_direction_source": "not_asked",
+  "palette_status": "provided",
+  "funnel_handoff": {
+    "status": "missing_input",
+    "missing": "form_identity",
+    "reason": "the form identity comes from F24 and F27 after the page is built",
+    "behavior": "form_pop",
+    "step_order": [
+      "signature_page",
+      "product_selection_page",
+      "order_form_page"
+    ],
+    "approved_price": {
+      "amount": "97",
+      "currency": "USD"
+    },
+    "checkout_attestation": {
+      "url": "https://www.example.com/",
+      "attested_by": "the owner",
+      "product": "Own Your Week",
+      "price": {
+        "amount": 97,
+        "currency": "USD"
+      }
+    }
+  },
+  "answers_file": "intake/answers.json",
+  "answers_file_sha256": "56a6898f61cc9a67054181e74a1874c49bc323453c16541ff87d24c90b8b476b",
+  "to_confirm": [
+    {
+      "id": "interview_mode",
+      "value": "B: Guide me through each decision (explain options, help them choose)",
+      "reason": "Most people want a guide through the decisions; you can change this any time."
+    },
+    {
+      "id": "billing",
+      "value": "All at once",
+      "reason": "The simplest checkout until you choose."
+    },
+    {
+      "id": "logo",
+      "value": {
+        "mode": "wordmark",
+        "text": "Steady Week Studio"
+      },
+      "reason": "Your business name is shown as a text logo until you send a file."
+    },
+    {
+      "id": "fonts",
+      "value": {
+        "mode": "derive",
+        "suggested": {
+          "name": "Classic editorial",
+          "display": "Playfair Display",
+          "body": "Source Sans 3",
+          "accent": "Source Sans 3",
+          "reason": "Elegant headlines with very readable text."
+        }
+      },
+      "reason": "Fonts are chosen to suit your brand and shown to you to confirm."
+    },
+    {
+      "id": "photos_founder",
+      "value": "empty_frame",
+      "reason": "An empty photo frame is used; no likeness is generated."
+    },
+    {
+      "id": "image_provider",
+      "value": "kie",
+      "reason": "The standard connected image service."
+    },
+    {
+      "id": "image_cap",
+      "value": 264,
+      "reason": "The largest funnel's ceiling, so no page is skipped; it is a limit, not a purchase, and paid pictures still need your separate OK."
+    },
+    {
+      "id": "copy_profile",
+      "value": "standard",
+      "reason": "Standard length for a sales page until you choose; an opt-in landing page is long-form only."
+    },
+    {
+      "id": "payment_plans",
+      "value": false,
+      "reason": "Derived from your billing answer (All at once); this is never asked."
+    }
+  ]
+}

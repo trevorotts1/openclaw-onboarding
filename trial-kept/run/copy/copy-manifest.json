@@ -1,0 +1,266 @@
+{
+  "copy_version": "standard",
+  "page_version": "standard",
+  "offer_name": "Own Your Week",
+  "cta_destination": "https://www.example.com/",
+  "sections": [
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "10",
+    "11",
+    "12"
+  ],
+  "title": "Own Your Week | Steady Week Studio",
+  "ctas": [
+    {
+      "section": "1",
+      "label": "Plan My Steady Week",
+      "handoff_type": "external_link",
+      "primary": true
+    },
+    {
+      "section": "2",
+      "label": "Make My Week Mine",
+      "handoff_type": "external_link"
+    },
+    {
+      "section": "3",
+      "label": "Protect My Priorities",
+      "handoff_type": "external_link"
+    },
+    {
+      "section": "4",
+      "label": "Reclaim My Evenings",
+      "handoff_type": "external_link"
+    },
+    {
+      "section": "5",
+      "label": "Start My Steady Week",
+      "handoff_type": "external_link"
+    },
+    {
+      "section": "10",
+      "label": "Keep My Fridays Free",
+      "handoff_type": "external_link"
+    }
+  ],
+  "copy": {
+    "1": {
+      "headline": "A Steady Week You Can Finish on Friday.",
+      "support": [
+        "Own Your Week is a live two-hour class for solo founders who want one steady week. You leave knowing what the week is for."
+      ]
+    },
+    "2": {
+      "headline": "Your day begins with requests.",
+      "body": [
+        "You answer each one, and the work you planned waits once more. By evening, your own list is still untouched."
+      ]
+    },
+    "3": {
+      "headline": "The work that matters keeps moving to next week.",
+      "body": [
+        "You tell yourself you will start Monday. Then Monday fills with the same urgent requests."
+      ]
+    },
+    "4": {
+      "headline": "Evenings and weekends fill with leftover work.",
+      "body": [
+        "Leftover tasks that can wait still follow you home at night. They take your evenings and weekends."
+      ]
+    },
+    "5": {
+      "headline": "That is why I made Own Your Week.",
+      "body": [
+        "Solo founders should keep their best hours. Your own work deserves a place."
+      ]
+    },
+    "6": {
+      "headline": "Who This Is For",
+      "personas": [
+        {
+          "text": "Solo owners who answer every request first."
+        },
+        {
+          "text": "Founders whose own work waits until night."
+        },
+        {
+          "text": "Solo founders who want the tools for one steady week."
+        }
+      ]
+    },
+    "7": {
+      "headline": "What Own Your Week Includes",
+      "intro": [
+        "Every piece works with the others to steady your week."
+      ],
+      "inclusions": [
+        {
+          "title": "Live Online Class",
+          "text": "Two hours live to plan one steady week."
+        },
+        {
+          "title": "Own Your Week Workbook",
+          "text": "A workbook you keep to plan your week."
+        },
+        {
+          "title": "One Page Weekly Plan",
+          "text": "One page that says what your week is for."
+        },
+        {
+          "title": "Class Recording",
+          "text": "A recording of the class to watch later."
+        },
+        {
+          "title": "Ready Answers List",
+          "text": "Answers for requests that can wait until later."
+        },
+        {
+          "title": "Friday Closing Checklist",
+          "text": "A checklist to close the week without guilt."
+        },
+        {
+          "title": "Short Follow-Up Call",
+          "text": "A short call one week later to answer your questions."
+        }
+      ],
+      "closing": [
+        "These are the tools. Now picture the week they make possible."
+      ]
+    },
+    "8": {
+      "headline": "Know What Your Week Is For",
+      "body": [
+        "Monday morning, your one page says what the week is for. A request arrives, and you know where your best work belongs."
+      ]
+    },
+    "9": {
+      "headline": "Time for Your Best Work",
+      "body": [
+        "Wednesday morning, your best work gets your best hour. The calendar holds that time, and requests wait. The week is taking shape."
+      ]
+    },
+    "10": {
+      "headline": "Stop on Friday Without Guilt",
+      "body": [
+        "Friday afternoon, you mark the last box and shut the laptop. You can rest."
+      ]
+    },
+    "11": {
+      "headline": "How to Begin",
+      "intro": [
+        "Here is what happens next."
+      ],
+      "steps": [
+        {
+          "number": "1.",
+          "text": "Choose the button, pay once, and your place in the class is yours."
+        },
+        {
+          "number": "2.",
+          "text": "Set aside two hours for the live online class, and keep that time clear."
+        },
+        {
+          "number": "3.",
+          "text": "Come to the class and write your one page weekly plan with me."
+        },
+        {
+          "number": "4.",
+          "text": "Watch the class recording if you miss the live online class."
+        },
+        {
+          "number": "5.",
+          "text": "Open your workbook on Monday and set aside time for your best work."
+        },
+        {
+          "number": "6.",
+          "text": "Use the ready answers list during the week for requests that can wait."
+        },
+        {
+          "number": "7.",
+          "text": "Tick the Friday closing checklist, and close the week without guilt."
+        },
+        {
+          "number": "8.",
+          "text": "Bring your questions to the short follow-up call one week later."
+        }
+      ],
+      "closing": [
+        "Now let me tell you why this matters."
+      ]
+    },
+    "12": {
+      "message": [
+        "Before you join me for Own Your Week, I want you to know why this one page matters to me."
+      ],
+      "struggle": [
+        "I ran my small studio alone for six years. I answered every message the minute it came, and my own work waited until night. One Friday I closed the laptop at nine and saw that nothing I had planned was done."
+      ],
+      "decision": [
+        "I started to write one page every Monday that said what the week was for."
+      ],
+      "reason": [
+        "After some weeks my evenings were mine again. Now I teach that one page."
+      ],
+      "invite": [
+        "Join me for Own Your Week. Pay for your place on the next page, and plan one steady week."
+      ],
+      "close": [
+        "You do not have to lose your evenings to run your business. Give this week one clear page, and let Friday come with peace."
+      ],
+      "signature": [
+        "With care, Steady Week Studio"
+      ]
+    }
+  },
+  "pictures": {
+    "1": {
+      "photo": "IMG-005"
+    },
+    "2": {
+      "photo": "IMG-002"
+    },
+    "3": {
+      "photo": "IMG-003"
+    },
+    "4": {
+      "photo": "IMG-008"
+    },
+    "5": {
+      "photo": "IMG-009"
+    },
+    "8": {
+      "photo": "IMG-004"
+    },
+    "9": {
+      "photo": "IMG-007"
+    },
+    "10": {
+      "photo": "IMG-010"
+    },
+    "12": {
+      "portrait": "IMG-006"
+    },
+    "7": {
+      "field": "drawn-light-field"
+    },
+    "11": {
+      "field": "drawn-light-field"
+    }
+  },
+  "parts": {
+    "closing": {
+      "headline": "Make this week steady."
+    },
+    "footer": {
+      "name": "Steady Week Studio"
+    }
+  }
+}

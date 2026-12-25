@@ -1,0 +1,33 @@
+{
+  "ad_promise": null,
+  "answers": {
+    "audience": "Solo founders who do every job in their business themselves and end most weeks tired and behind.",
+    "brand_colors": "#101828, #FFFFFF",
+    "business_name": "Steady Week Studio",
+    "checkout_price": "$97",
+    "checkout_url": "https://www.example.com/",
+    "deliverables": "One live online class of two hours; The Own Your Week workbook; A one page weekly plan; A recording of the class; A list of ready answers for requests that can wait; A Friday closing checklist; A short follow up call for questions one week later",
+    "design_style": "A Block",
+    "fonts": "none yet, please choose them",
+    "founder_story": "I ran my small studio alone for six years. I answered every message the minute it came, and my own work waited until night. One Friday I closed the laptop at nine and saw that nothing I had planned was done. I started to write one page every Monday that said what the week was for. After some weeks my evenings were mine again. Now I teach that one page.",
+    "funnel_shape": "One offer",
+    "logo_colors": "#101828 and #FFFFFF",
+    "logo_picture": "https://storage.googleapis.com/msgsndr/location-a/media/logo-1.png",
+    "offer_description": "A two hour live online class where people who run a business alone learn to plan one steady week, with a workbook they keep.",
+    "offer_name": "Own Your Week",
+    "offer_transformation": "They know what this week is for, they have time set aside for the work that matters, and they can stop on Friday without guilt.",
+    "page_pictures": "https://files.leadconnectorhq.com/file/6b2de6970d9ed86d4b11b7a9/zhc-ufa-joined-cover.jpg Our workbook, Own Your Week, beside a coffee\nhttps://files.leadconnectorhq.com/file/6b2de69739728eea048ad194/zhc-ufa-joined-requests.jpg Ten notes from other people, all wanting something now\nhttps://files.leadconnectorhq.com/file/6b2de69864d9377c0550a900/zhc-ufa-joined-moved.jpg A month where the one important block moves from week to week\nhttps://files.leadconnectorhq.com/file/6b2de6992af8f74da2010b29/zhc-ufa-joined-monday.jpg The Monday page before the week begins\nhttps://files.leadconnectorhq.com/file/6b2de69a2af8f74da2010b49/zhc-ufa-joined-class.jpg The live class on a laptop: five days laid out in blocks\nhttps://files.leadconnectorhq.com/file/6b2de69a2af8f74da2010b79/zhc-ufa-joined-workbook.jpg The open workbook with a steady week in colored blocks\nhttps://files.leadconnectorhq.com/file/6b2de69b39728eea048ad208/zhc-ufa-joined-plan.jpg The one page weekly plan, with the main thing across the top\nhttps://files.leadconnectorhq.com/file/6b2de69c0d9ed86d4b11b811/zhc-ufa-joined-answers.jpg The cards with ready answers for requests that can wait\nhttps://files.leadconnectorhq.com/file/6b2de69c666e534257b4fbdb/zhc-ufa-joined-recording.jpg The class recording on a laptop\nhttps://files.leadconnectorhq.com/file/6b2de69d666e534257b4fbff/zhc-ufa-joined-friday.jpg The Friday closing checklist with every box ticked",
+    "pains": "Every day starts with other people's requests; The important work keeps moving to next week; Evenings and weekends fill up with leftovers",
+    "price": "$97",
+    "proof": "none yet",
+    "voice": "calm, plain, kind"
+  },
+  "fewest_pictures": 9,
+  "form": "standard",
+  "form_id": null,
+  "location_id": "location-a",
+  "page_key": "main",
+  "page_kind": "sales",
+  "run_id": "run-kept",
+  "temperature": "cold"
+}
