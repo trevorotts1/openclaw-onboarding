@@ -215,8 +215,8 @@ def check_batch_only(ready_count, batch_sizes):
     if ready > 1 and any(s < ready for s in sizes):
         return {"ok": False, "code": STAGGERED_SEND,
                 "detail": ("%d ready jobs, but sent in passes %r; send the "
-                           "whole batch in one burst paced at 20 requests "
-                           "per 15 s (N-79)" % (ready, sizes))}
+                           "whole batch in one burst at the one KIE pace in "
+                           "references/speed-limits.json (N-79)" % (ready, sizes))}
     return None
 
 

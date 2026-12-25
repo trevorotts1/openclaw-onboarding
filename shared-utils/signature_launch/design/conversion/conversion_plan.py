@@ -75,6 +75,12 @@ ABOUT_THE_PAGE = re.compile(
     r"(?:(?:the|a|an|our) )?(?:(?:new|next|short|secure|sign-?up|registration|order|booking|payment) ){0,2}(?:checkout|forms?|page|pop-?up|window|tab|link)\b", re.I)
 JOINED_SCRAPS = re.compile(r"[;\u2014]|:(?!\d)|\s[-\u2013]\s")
 
+# A line that only names our checkout page or the next page: with the page and the way there taken out of it, nothing is left.
+NEXT_PAGE = re.compile(r"\b(?:checkout|(?:next|payment|order|booking) (?:page|step|screen))\b", re.I)
+ON_THE_WAY = frozenset("a all an and at be booking by checkout click come comes complete continue do enter finish first for from go goes happens here in is it "
+                       "just made make next now of on one only order our page paid pay paying payment pays press safely screen secure securely see simply step "
+                       "take takes tap that the then there this to up we will with you your".split())
+
 
 class PlanError(Exception):
     """A named refusal; nothing is written."""
@@ -141,11 +147,16 @@ def refuse_unfit_small_print(lines):
     """The small print under a button is true words for the visitor, in finished English, or it is refused."""
     lines = list(dict.fromkeys(lines))
     built = [repr(line) for line in lines if ABOUT_THE_PAGE.search(line)]
+    named = [repr(line) for line in lines if NEXT_PAGE.search(line) and not ABOUT_THE_PAGE.search(line)
+             and set(re.findall(r"[^\W_]+", line.casefold())) <= ON_THE_WAY]
     joined = [repr(line) for line in lines if JOINED_SCRAPS.search(line)]
     wrong = []
     if built:
         wrong.append(f"{', '.join(built)} says how the page is built or works. Say what the visitor gets, "
                      "does or pays next, in words a visitor would use")
+    if named:
+        wrong.append(f"{', '.join(named)} only names our checkout page or the next page. Say what the visitor gets, "
+                     "like 'Pay next, and your place is yours.'")
     if joined:
         wrong.append(f"{', '.join(joined)} is two scraps joined by a mark. Write one finished sentence "
                      "about one thing, with no semicolon, colon or dash")

@@ -13,10 +13,10 @@ Proves, per SPEC.md §4 / BUILD-PLAN W1-box-bridge-U2:
   4  the key never reaches stdout/stderr, with a positive control proving the
      detector can see the sentinel when it is present
   5  the User-Agent is studio_bridge's own constant, and the server saw it
-  6  the box-side publish gate is image/* and audio/* -- the service's own
-     allow-list -- while a video, a pdf, a .json/.log/.py or an unknown
-     extension is refused LOCALLY: zero requests made, and the refusal names
-     the file and its content type
+  6  the box-side publish gate is image/* and audio/* and video/mp4 exactly
+     -- the service's own allow-list -- while a video other than mp4, a pdf,
+     a .json/.log/.py or an unknown extension is refused LOCALLY: zero
+     requests made, and the refusal names the file and its content type
 
 Run: python3 checks/test_approvals_bridge.py
 """
@@ -143,7 +143,8 @@ class Handler(BaseHTTPRequestHandler):
         for f in files:
             if not isinstance(f.get("name"), str) or not re.fullmatch(NAME, f["name"]):
                 return self._send(400, {"ok": False, "code": "BAD_NAME", "message": "name"})
-            if not str(f.get("content_type", "")).split("/")[0] in ("audio", "image"):
+            ctype = str(f.get("content_type", ""))
+            if not (ctype.split("/")[0] in ("audio", "image") or ctype == "video/mp4"):
                 return self._send(400, {"ok": False, "code": "BAD_TYPE", "message": "content type"})
             if not isinstance(f.get("bytes"), int) or f["bytes"] < 0:
                 return self._send(400, {"ok": False, "code": "BAD_BYTES", "message": "bytes"})
@@ -365,10 +366,13 @@ class ApprovalsBridgeTests(unittest.TestCase):
     def test_answer_is_none_then_the_value_and_scoped_to_stage_version(self):
         self.publish()
         self.assertIsNone(AB.answer(self.st.base_url, KEY, ORDER, "song", 1))
-        self.st.items[("song", 1)]["answer"] = {"value": "2", "by": "link", "at": 1700000000000}
+        self.st.items[("song", 1)]["answer"] = {"value": "2", "by": "link", "at": 1700000000000,
+                                                "upload_id": "u_" + "a" * 24}
         self.st.items[("script", 1)] = {"stage": "script", "version": 1, "text": "t",
                                         "choices": [], "files": [], "answer": None}
         self.assertEqual(AB.answer(self.st.base_url, KEY, ORDER, "song", 1), "2")
+        env = AB.answer_item(self.st.base_url, KEY, ORDER, "song", 1)
+        self.assertEqual(env["upload_id"], "u_" + "a" * 24)
         self.assertIsNone(AB.answer(self.st.base_url, KEY, ORDER, "script", 1))
         self.assertIsNone(AB.answer(self.st.base_url, KEY, ORDER, "song", 2))
 
@@ -426,10 +430,11 @@ class ApprovalsBridgeTests(unittest.TestCase):
         self.assertEqual([f["name"] for f in item["files"]], ["pick1.mp3", "shot-1.png"])
         self.assertEqual(set(self.st.puts), {"pick1.mp3", "shot-1.png"})
 
-    def test_video_and_pdf_are_refused_locally_with_zero_requests(self):
-        # the service accepts audio/image only; the video is now refused HERE
-        # instead of after a request and a key use.
-        for name, data in {"clip.mp4": b"\x00\x00\x00\x18ftypmp42vid-bytes",
+    def test_mp4_publishes_and_other_video_and_pdf_are_refused_locally(self):
+        # the service accepts audio/image and video/mp4 exactly; any other
+        # video or a pdf is refused HERE instead of after a request and a
+        # key use.
+        for name, data in {"clip.webm": b"\x1aE\xdf\xa3webm-bytes",
                            "score.pdf": b"%PDF-1.4\npdf-bytes"}.items():
             f = pathlib.Path(self.tmp.name) / name
             f.write_bytes(data)
@@ -437,9 +442,18 @@ class ApprovalsBridgeTests(unittest.TestCase):
                 self.publish(files=[f])
             self.assertEqual(caught.exception.code, "BAD_FILE_TYPE", name)
             self.assertIn(name, str(caught.exception))
+            self.assertIn(mimetypes.guess_type(name)[0], str(caught.exception))
         self.assertEqual(self.st.published, [])      # zero requests made
         self.assertEqual(self.st.puts, {})
         self.assertEqual(self.st.calls, [])
+        # ... and a video/mp4 publishes through the fake service
+        clip = pathlib.Path(self.tmp.name) / "clip.mp4"
+        clip.write_bytes(b"\x00\x00\x00\x18ftypmp42vid-bytes")
+        item = self.publish(files=[clip])
+        self.assertTrue(item["ready"])
+        self.assertEqual([f["name"] for f in item["files"]], ["clip.mp4"])
+        self.assertEqual(self.st.published[0]["files"][0]["content_type"], "video/mp4")
+        self.assertEqual(self.st.puts, {"clip.mp4": ("video/mp4", clip.read_bytes())})
 
     def test_non_media_files_are_refused_locally_with_zero_requests(self):
         for name, data in {"config.json": b"{}", "run.log": b"one\n",

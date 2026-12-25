@@ -38,11 +38,11 @@ from choice_card.intake_card import intake_card as card
 
 #: The exact two paragraphs the page shows, in order.
 EXPECTED = (
-    "Option 1 uses the plan you already pay Agnes for to make the pictures and "
-    "clips. The song and the talking close-ups are still charged to your studio "
-    "balance, and that cost is in your estimate.",
-    "Option 2 uses the studio's own models for everything. You pick the quality "
-    "next and see the cost before anything is made.",
+    "If you use your Agnes plan, the pictures and clips are made with the plan "
+    "you already pay Agnes for. The song and the talking close-ups are still "
+    "charged to your studio balance, and that cost is in your estimate.",
+    "If you do not, the studio's own models make everything. You pick the "
+    "quality next and see the cost before anything is made.",
 )
 
 
@@ -52,12 +52,12 @@ class AgnesExplanation(unittest.TestCase):
         self.assertEqual(len(explanation.lines()), 2)
         self.assertEqual(explanation.PARAGRAPHS, EXPECTED)
         text = "\n".join(explanation.lines())
-        self.assertIn("Option 1 uses the plan you already pay Agnes for", text)
+        self.assertIn("If you use your Agnes plan, the pictures and clips are made with the plan you already pay Agnes for", text)
         self.assertIn("still charged to your studio balance", text)
         self.assertIn("that cost is in your estimate", text)
-        self.assertIn("Option 2 uses the studio's own models for everything", text)
+        self.assertIn("If you do not, the studio's own models make everything", text)
         self.assertIn("see the cost before anything is made", text)
-        self.assertLess(text.index("Option 1"), text.index("Option 2"))
+        self.assertLess(text.index("If you use your Agnes plan"), text.index("If you do not"))
 
     def test_no_vendor_name_or_provider_jargon_reaches_the_client(self):
         text = "\n".join(explanation.lines(env={}))

@@ -367,9 +367,10 @@ def _hold(run):
         if name.startswith(CLIP):
             if not any(w.startswith(PICK) for w in item["waits_for"]):
                 waits[name] = PICK + name[len(CLIP):]
-                new.append({"id": waits[name], "kind": "text", "counted": False,
-                            "waits_for": [LIBRARY] + [CUTS] * (CUTS in run.items),
-                            "note": "The pictures of video piece " + name[len(CLIP):]})
+                if waits[name] not in run.items:   # a kill after the add, before the note below
+                    new.append({"id": waits[name], "kind": "text", "counted": False,
+                                "waits_for": [LIBRARY] + [CUTS] * (CUTS in run.items),
+                                "note": "The pictures of video piece " + name[len(CLIP):]})
         elif not open_gate and (name.startswith("prompt-") or item["kind"] in ("picture", "sound")
                                 or name == "voice-track"):
             waits[name] = LIBRARY
@@ -390,19 +391,19 @@ def _money(run, rows):
     if limit is None or (cost["usd"] is not None and cost["usd"] <= limit):
         return rows, cost
     if cost["usd"] is None:
-        asked = decisions.ask(run, MONEY, kind="money", ask=(
-            "We have no known price for %s. Is spending within your $%.2f limit OK?"
-            % (", ".join(cost["left"]), limit)), options=["Yes", "No"])
+        asked = decisions.ask(run, MONEY, kind="money", ask=decisions.client_line(
+            "reference-no-price", left=", ".join(cost["left"]), limit="$%.2f" % limit),
+            options=["Yes", "No"])
         if asked["status"] != "answered":
             return None
         return (rows, cost) if ladder._yes_answer(asked) else None
     fewer = [r for r in rows if not r.get("scene")]
     small = price(run, fewer)
     fits = small["usd"] <= limit
-    asked = decisions.ask(run, MONEY, kind="money", ask=(
-        "Your story needs %d pictures, so the video would cost about $%.2f. Your limit is $%.2f. "
-        "Is that OK?" % (sum(not r.get("photo") for r in rows), cost["usd"], limit)),
-        options=["Yes", {"label": "No", "note": "We leave out the extra pictures."}
+    asked = decisions.ask(run, MONEY, kind="money", ask=decisions.client_line(
+        "reference-priced", count=sum(not r.get("photo") for r in rows),
+        cost="$%.2f" % cost["usd"], limit="$%.2f" % limit),
+        options=["Yes", {"label": "No", "note": decisions.client_line("reference-no-note")}
                  if fits else "No"])
     if asked["status"] != "answered":
         return None
@@ -563,14 +564,16 @@ def _give(run, clip, rows, takes):
     note, line = left_out(out, needed, takes, carries_on), legend(got)
     whole = {r["id"] for r in rows} | {_now(run, r["id"]) for r in rows} | {
         i["id"] for i in run.items.values() if i.get("unused")}
-    run.note(clip["id"], legend=line, pictures_note=note, reference_pictures=[
-        {"id": r["id"], "kind": r["shot"], "label": r["label"]} for r in got],
-        waits_for=[w for w in clip["waits_for"] if w not in whole] + [
-            _now(run, r["id"]) for r in got])
+    # The prompt's legend lands first, the clip's pictures last: a kill in between leaves the
+    # clip bare, and the next start gives it its pictures again (see _picks).
     if prompt.get("legend") != line:
         run.note(prompt["id"], legend=line)
         run.log("references", piece=number, pictures=len(got), left_out=[r["id"] for r in out],
                 note=note)
+    run.note(clip["id"], legend=line, pictures_note=note, reference_pictures=[
+        {"id": r["id"], "kind": r["shot"], "label": r["label"]} for r in got],
+        waits_for=[w for w in clip["waits_for"] if w not in whole] + [
+            _now(run, r["id"]) for r in got])
 
 
 def work(run):

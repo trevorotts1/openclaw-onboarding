@@ -118,12 +118,51 @@ def _valid_lines(lines):
     return out
 
 
-def caption_style(width_px, height_px, orientation=None, enabled=True):
+# Where-will-it-run safe margins, start values: the documents name the apps
+# but give no numbers, so these are ours, one table, once. Each entry is
+# (left, right, top, bottom on a tall picture, bottom on a wide one), left and
+# right as shares of width, the rest as shares of height. No side is ever
+# smaller than today's rule on a side today already protects (the bottom
+# share, and EDGE_MARGIN_PX on every side).
+#   Facebook or Instagram ad: Reels/ad right rail and bottom profile/CTA row.
+#   TikTok ad: the widest right rail and the tallest bottom info/CTA strip.
+#   LinkedIn ad: feed-player chrome only, no tall right rail (today's bottom).
+#   A free post: Reels/Stories/Shorts overlays (right rail, top and bottom).
+#   My own page: no app buttons at all, so just today's bottom and plain sides.
+WHERE_MARGINS = {
+    "facebook or instagram ad": (0.07, 0.16, 0.12, 0.28, 0.18),
+    "tiktok ad": (0.07, 0.18, 0.14, 0.32, 0.18),
+    "linkedin ad": (0.07, 0.07, 0.08, 0.20, 0.10),
+    "a free post": (0.07, 0.16, 0.14, 0.30, 0.18),
+    "my own page": (0.05, 0.05, 0.05, 0.20, 0.10),
+}
+
+
+def _where_places(where):
+    """The known places in a where answer (one place, or several ticked)."""
+    if isinstance(where, str):
+        rows = _re.split(r"[,;+]|\s+and\s+", where)
+    elif isinstance(where, dict):
+        rows = [where.get("text") or where.get("label") or where.get("value") or ""]
+    elif isinstance(where, (list, tuple, set, frozenset)):
+        rows = [one for item in where for one in _where_places(item)]
+        return [" ".join(str(one).lower().split()).strip(" .") for one in rows
+                if " ".join(str(one).lower().split()).strip(" .") in WHERE_MARGINS]
+    else:
+        return []
+    return [place for place in (" ".join(str(r).lower().split()).strip(" .") for r in rows)
+            if place in WHERE_MARGINS]
+
+
+def caption_style(width_px, height_px, orientation=None, enabled=True, where=None):
     """D16's look and safe area as data. Arguments are (width, height).
 
     Geometry decides the orientation unless the caller pins it, so a 9:16
     master never has to be told twice. 9:16 clears the bottom 20% of the
-    frame (platform buttons); 16:9 sits in the lower third.
+    frame (platform buttons); 16:9 sits in the lower third. ``where`` is the
+    client's where-will-it-run answer (one place, or several ticked): the
+    widest margin of each side wins, and no place or an unknown one leaves
+    every number exactly as it was without it.
     """
     w, h = float(width_px), float(height_px)
     if orientation not in ("9:16", "16:9"):
@@ -135,17 +174,29 @@ def caption_style(width_px, height_px, orientation=None, enabled=True):
     else:
         # Lower third: inside it, but never flush to the frame edge.
         bottom = h * 0.10
-    return {"enabled": bool(enabled),
-            "box": BOX,
-            "box_colour": BOX_COLOUR,
-            "font_colour": FONT_COLOUR,
-            "orientation": orientation,
-            "height_px": h,
-            "width_px": w,
-            "font_size_px": max(18, int(round(h * FONT_RATIO))),
-            "bottom_margin_px": bottom + EDGE_MARGIN_PX,
-            "edge_margin_px": EDGE_MARGIN_PX,
-            "one_line_at_a_time": True}
+    bottom += EDGE_MARGIN_PX
+    style = {"enabled": bool(enabled),
+             "box": BOX,
+             "box_colour": BOX_COLOUR,
+             "font_colour": FONT_COLOUR,
+             "orientation": orientation,
+             "height_px": h,
+             "width_px": w,
+             "font_size_px": max(18, int(round(h * FONT_RATIO))),
+             "bottom_margin_px": bottom,
+             "edge_margin_px": EDGE_MARGIN_PX,
+             "one_line_at_a_time": True}
+    places = [WHERE_MARGINS[place] for place in _where_places(where)]
+    if not places:
+        return style
+    tall = orientation == "9:16"
+    style["bottom_margin_px"] = max(bottom, max(p[3 if tall else 4] for p in places) * h
+                                    + EDGE_MARGIN_PX)
+    style["left_margin_px"] = max(EDGE_MARGIN_PX, max(p[0] for p in places) * w)
+    style["right_margin_px"] = max(EDGE_MARGIN_PX, max(p[1] for p in places) * w)
+    style["top_margin_px"] = max(EDGE_MARGIN_PX, max(p[2] for p in places) * h)
+    style["where"] = _where_places(where)
+    return style
 
 
 def _stamp(seconds):

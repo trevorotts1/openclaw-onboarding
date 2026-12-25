@@ -58,6 +58,18 @@ pictures, a money question, or a problem only they can fix).
    takes the recommended choice. A money card has no recommended choice, so
    "you pick" gets: "This one is about money, so only you can say yes or no."
 
+If the card asks the client to send a photo and the picture arrives in this
+chat instead of on the page, put the picture file where the run expects it,
+then carry on. From the `scripts/core` folder, run one command:
+
+    python3 -m engine.decisions photo --run-dir <run folder> --file <picture file>
+
+It takes only a JPG, PNG or WEBP picture, puts it at the first place the order
+is still waiting for, and prints whether it was placed. When it was placed, the
+run carries on by itself and the card closes there too. Send the client nothing
+more about it. If it prints that the file is not a picture, ask the client to
+send it again as a JPG or PNG, and run the command again with the new file.
+
 A reminder is the same card with one line on top. Send it unchanged. The run
 waits until the client answers; other work keeps going.
 

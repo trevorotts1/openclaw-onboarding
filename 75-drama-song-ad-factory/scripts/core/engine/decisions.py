@@ -21,7 +21,6 @@ so whoever asks "delivery" keeps an item of its own open until told().
 from __future__ import annotations
 
 import argparse
-import datetime
 import hashlib
 import json
 import mimetypes
@@ -40,26 +39,34 @@ KINDS = ("approval", "money", "problem", "quick-test", "delivery")   # the only 
 FIELDS = ("id", "run", "kind", "ask", "options", "recommended", "show", "status", "opened_at",
           "reminders", "answered_by", "answered_at", "answer", "change_words", "parts", "step",
           "card", "round", "number")
+
+
+def client_line(code, **facts):
+    """One line for the client: the first part of this message in references/client-messages.json.
+    When it is not there the client reads the safe words, and nothing stops."""
+    from intake_preflight import factory
+    return factory.client_message(code, facts)["what_went_wrong"]
+
+
 #: The usual cards. `step` is what question 15 calls it. Songs come in as options from the asker.
 CARDS = {
     "script-ok": {"kind": "approval", "step": "script", "options": ["Good to go", "Change it"],
-                  "ask": "Here is the story and the words. Good to go?"},
+                  "ask": client_line("card-script-ok")},
     "song-choice": {"kind": "approval", "step": "sound", "options": ["Change it"],
-                    "ask": "Three songs for your video. Which one?"},
+                    "ask": client_line("card-song-choice")},
     "sound-ok": {"kind": "approval", "step": "sound", "options": ["Sounds right", "Change it"],
-                 "ask": "Here are the voices and the music. Sound right?"},
+                 "ask": client_line("card-sound-ok")},
     "pictures-ok": {"kind": "approval", "step": "pictures", "options": ["Looks right", "Change it"],
-                    "ask": "Here are your characters and places. Look right?"},
+                    "ask": client_line("card-pictures-ok")},
     "quick-test": {"kind": "quick-test", "options": ["Yes", "Change something", "Stop here"],
-                   "ask": "Here is your quick test. Make the full video?"},
+                   "ask": client_line("card-quick-test")},
     "delivery": {"kind": "delivery", "options": ["No, it is great", "Change something"],
-                 "ask": "Your video is ready. Want anything changed?"},
+                 "ask": client_line("card-delivery")},
 }
 
-HELP = "I did not catch that. Tap one, or say recommended."
-HELP_YES_NO = "I did not catch that. Tap one, or say yes or no."
-MONEY = "This one is about money, so only you can say yes or no."
-WHAT = "What should we change? Tell us in your own words."
+#: Which line answers a reply that does not fit.
+HELP, HELP_YES_NO = "answer-help", "answer-help-yes-no"
+MONEY, WHAT = "answer-money", "answer-what"
 
 LOOK_EVERY_S = 10           # places are looked at this often, so an answer is everywhere in 30 s
 AWAY_S = 300                # a place that is not connected is tried again this often
@@ -180,22 +187,23 @@ def answer(run_dir, name, reply, place, clock=time.time):
     {"saved": did it count, "say": what to tell the client}. Every place comes through here."""
     folder, rec = Path(run_dir) / FOLDER, read(run_dir, name)
     if rec is None:
-        return {"saved": False, "say": "Nothing is waiting for an answer there."}
+        return {"saved": False, "say": client_line("answer-nothing-there")}
     if rec["status"] != "open":
-        return {"saved": False, "say": "This was already answered. " + closing(rec)}
+        return {"saved": False, "say": client_line("answer-already") + " " + closing(rec)}
     waiting = folder / (name + ".change")                      # "Change it" came without the words
     option, words, say = understand(rec, reply, waiting.exists())
     if option is None:
         if say == WHAT:
             waiting.touch()
-        return {"saved": False, "say": say}
+        return {"saved": False, "say": client_line(say)}
     line = {"answer": option, "change_words": words, "answered_by": place,
             "answered_at": round(clock(), 3)}
     if not _first(folder / (name + ".answer.json"), line):
         return {"saved": False,
-                "say": "This was already answered. " + closing(read(run_dir, name))}
+                "say": client_line("answer-already") + " " + closing(read(run_dir, name))}
     ledger.open_run(run_dir)                                   # a finished run may have work again
-    return {"saved": True, "say": "Thank you. " + closing(dict(rec, status="answered", **line))}
+    return {"saved": True, "say": client_line("answer-saved") + " " + closing(
+        dict(rec, status="answered", **line))}
 
 
 def _first(path, line):
@@ -230,7 +238,7 @@ def _tokens(text):
 
 
 def understand(rec, reply, changing=False):
-    """(the option, the client's change words, what to say when it does not fit)."""
+    """(the option, the client's change words, which line to say when it does not fit)."""
     import client_yes
     labels, said = [o["label"] for o in rec["options"]], _tokens(reply)
     parts = {label: _tokens(label) for label in labels}
@@ -277,7 +285,7 @@ def words(rec):
     """The card in plain lines, the same in every place."""
     if rec["parts"]:
         return "What went wrong: %s\nWhat to do: %s\nGetting back on track: %s" % tuple(rec["parts"])
-    again = ["Here it is again, with your change."] if rec["round"] > 1 else []
+    again = [client_line("card-again")] if rec["round"] > 1 else []
     return "\n".join(again + [rec["ask"]] + ["%s: %s" % (o["label"], o["note"])
                                              for o in rec["options"] if o.get("note")])
 
@@ -290,15 +298,15 @@ def labels(rec):
 def numbered(rec):
     told = ["%d. %s" % pair for pair in enumerate(labels(rec), 1)]
     count = [str(n) for n in range(1, len(told) + 1)]
-    return "\n".join(told + ["Reply %s or %s." % (", ".join(count[:-1]), count[-1])])
+    return "\n".join(told + [client_line("card-reply", numbers=", ".join(count[:-1]), last=count[-1])])
 
 
 def closing(rec):
     """What every other place says once it is over."""
     if rec["status"] == "closed":
-        return "This is taken care of. Nothing is needed from you."
-    again = " We will show it to you again." if rec["change_words"] and _items(rec) else ""
-    return "Answered: %s.%s" % (rec["answer"], again)
+        return client_line("card-closed")
+    again = " " + client_line("card-comes-back") if rec["change_words"] and _items(rec) else ""
+    return client_line("card-answered", answer=rec["answer"]) + again
 
 
 def _items(rec):
@@ -468,14 +476,125 @@ def _page(folder, d, mark):
         return {}
     text, files = _to_read(d)
     kinds = [(s, mimetypes.guess_type(s["file"])[0] or "") for s in files]
-    channel_send.studio_send(
-        str(folder), "script", version,
-        "\n".join([words(d)] + ([text] if text else []) + _links(d))[:20000],
-        files=[{"path": s["file"], "content_type": kind, "name": "%d-%s" % (n, re.sub(
-            r"[^A-Za-z0-9._-]", "-", os.path.basename(s["file"]))[-70:])}
-               for n, (s, kind) in enumerate(kinds, 1) if kind.startswith(("image/", "audio/"))],
-        choices=[{"n": n, "label": label} for n, label in enumerate(labels(d), 1)])
-    return {}
+
+    def carried(s, kind):
+        # A video rides the card only as a video/mp4 within the service's 25 MB
+        # limit; a bigger or other-type video is left off and the card still
+        # comes with its words and buttons (noted once, in the returned mark).
+        if kind.startswith(("image/", "audio/")):
+            return True
+        if kind != "video/mp4":
+            return False
+        try:
+            return Path(s["file"]).stat().st_size <= 25 * 1024 * 1024
+        except OSError:
+            return False
+
+    def spec(n, s, kind):
+        # A video's name carries its `show` label (slug, extension kept), so the
+        # page can name it for a person who cannot see it; other files keep
+        # the name they have always had.
+        if kind == "video/mp4" and s.get("label"):
+            slug = re.sub(r"[^A-Za-z0-9._-]+", "-", str(s["label"])).strip("-")[:60]
+            name = ("%d-%s%s" % (n, slug, os.path.splitext(s["file"])[1])) if slug else ""
+        else:
+            name = ""
+        return {"path": s["file"], "content_type": kind, "name": name or "%d-%s" % (
+            n, re.sub(r"[^A-Za-z0-9._-]", "-", os.path.basename(s["file"]))[-70:])}
+
+    kept = [(n, s, kind) for n, (s, kind) in enumerate(kinds, 1) if carried(s, kind)]
+    left = [os.path.basename(s["file"]) for s, kind in kinds
+            if kind.startswith("video/") and not carried(s, kind)]
+    payload = [spec(n, s, kind) for n, s, kind in kept]
+    text = "\n".join([words(d)] + ([text] if text else []) + _links(d))[:20000]
+    choices = [{"n": n, "label": label} for n, label in enumerate(labels(d), 1)]
+    try:
+        channel_send.studio_send(str(folder), "script", version, text,
+                                 files=payload, choices=choices)
+    except Exception as why:
+        # An older service (deployed on its own day) refuses every video. It
+        # refused before anything was stored, so the same version may go again
+        # at once without the video: same words, same buttons, one card.
+        videos = [f for f in payload if f["content_type"] == "video/mp4"]
+        if (not videos or getattr(why, "code", None) != "APPROVAL_PUBLISH_REFUSED"
+                or "audio or image" not in str(why)):
+            raise
+        left += [f["name"] for f in videos]
+        channel_send.studio_send(
+            str(folder), "script", version, text,
+            files=[f for f in payload if f["content_type"] != "video/mp4"],
+            choices=choices)
+    return {"video_left_off": left} if left else {}
+
+
+def _is_picture(path):
+    """JPG, PNG or WEBP by first bytes - the only pictures pauses.py accepts."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(12)
+    except OSError:
+        return False
+    return head.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")) or (
+        head[:4] == b"RIFF" and head[8:] == b"WEBP")
+
+
+def _first_bad(folder):
+    """The first place the order names that nobody can open yet, pauses.py's own reading."""
+    from types import SimpleNamespace
+
+    from . import pauses
+    order = ledger.Ledger(Path(folder)).order
+    return [p for p in pauses._bad_photos(SimpleNamespace(folder=Path(folder), order=order))
+            if "://" not in p]
+
+
+def _put_picture(src, folder, place):
+    """The picture into the place the order names, whole or not at all."""
+    import shutil
+    dest = Path(folder) / place
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(dest.parent), prefix=".")
+    try:
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+            shutil.copyfileobj(inp, out)
+        os.replace(tmp, dest)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def _place_upload(folder, base, key, upload_id):
+    """Bring the client's upload home and put it at the first bad place.
+    True: placed (or nothing was bad). False: it was no picture, nothing placed.
+    None: it has not arrived yet - the answer is taken again next look."""
+    bad = _first_bad(folder)
+    if not bad:
+        return True
+    from studio_bridge import _fetch_uploads        # the bridge's own road home
+    records, _warnings = _fetch_uploads(base, key, {"upload_ids": [upload_id]}, Path(folder))
+    if not records:
+        return None
+    src = Path(records[0]["path"])
+    if not _is_picture(src):
+        src.unlink(missing_ok=True)
+        return False
+    _put_picture(src, folder, bad[0])
+    return True
+
+
+def place_photo(run_dir, file):
+    """For an agent holding a picture the client sent in chat: put it at the first
+    bad place the order names. pauses.py closes the card by itself once it opens."""
+    src = Path(file)
+    if not _is_picture(src):
+        from intake_preflight import factory
+        msg = factory.client_message("problem-photo-unusable")
+        return {"saved": False, "say": "%s %s" % (msg["what_went_wrong"], msg["what_to_do"])}
+    bad = _first_bad(run_dir)
+    if not bad:
+        return {"saved": False, "say": client_line("answer-nothing-there")}
+    _put_picture(src, run_dir, bad[0])
+    return {"saved": True, "say": client_line("answer-saved")}
 
 
 def _page_answer(folder, d, mark):
@@ -483,8 +602,16 @@ def _page_answer(folder, d, mark):
     order = channel_send.studio_order(str(folder))
     channel_send._bridge_publish()                             # puts the bridge on the path
     import approvals_bridge
-    return approvals_bridge.answer(order["base_url"], channel_send._bridge_key(),
-                                   order["order_id"], "script", 2 * d["number"] - 1)
+    env = approvals_bridge.answer_item(order["base_url"], channel_send._bridge_key(),
+                                       order["order_id"], "script", 2 * d["number"] - 1)
+    if env is None:
+        return None
+    if env.get("upload_id"):
+        placed = _place_upload(folder, order["base_url"], channel_send._bridge_key(),
+                               env["upload_id"])
+        if placed is None:                                     # not arrived: take the answer again
+            return None
+    return env["value"]
 
 
 #: The chats that draw buttons, and the chats that can change a sent message (OpenClaw's own list).
@@ -511,7 +638,7 @@ def _chat(folder, d, mark):
         text, files = _to_read(d)
         if len(text) > 3000:                                   # too long for one message
             files, text = d["show"], ""
-        lines = (["Still waiting on you. Your video is saved."] if d["reminders"] else []) + [
+        lines = ([client_line("card-reminder")] if d["reminders"] else []) + [
             words(d)] + ([text] if text else []) + _links(d)
         more = []
         if channel in BUTTONS:
@@ -536,61 +663,6 @@ def _chat(folder, d, mark):
     return {"messages": sent}
 
 
-#: Until the board has one card per run, a question sits on the stage card it is about.
-STAGE = {"script-ok": "script-lyrics", "song-choice": "music", "sound-ok": "music",
-         "pictures-ok": "image-keyframes", "quick-test": "final-qc", "delivery": "delivery",
-         "problem": "qc-retakes"}
-
-
-def _stage(d):
-    return STAGE.get(d["card"]) or STAGE.get(d["kind"], "video-generation")
-
-
-def _on_board(d):
-    return ("%s\n%s" % (words(d), numbered(d)))[:500]
-
-
-def _board(folder, d, mark):
-    """The Command Center: the card stands on "blocked, needs you" with the question on it."""
-    import approval_send
-    import media_campaign_adapter as board
-    from batch_mode.batch import STAGES
-    out, job = approval_send._card_outbox(str(folder))
-    if out is None:
-        return None
-    try:
-        if d["status"] == "open":
-            board.ensure(out, job, approval_send._run_title(str(folder)),
-                         [{"slug": s[0]} for s in STAGES], run_dir=str(folder))
-            board.park(out, job, _stage(d), "drama-studio", _on_board(d),
-                       reason="waiting for the client: " + d["id"])
-        else:
-            board.release(out, job, _stage(d), "drama-studio", "%s: %s" % (d["id"], closing(d)))
-        if board.flush(out)["pending"]:
-            raise OSError("the board did not take it yet")
-    finally:
-        out.db.close()
-    return {}
-
-
-def _board_answer(folder, d, mark):
-    import approval_send
-    import media_campaign_adapter as board
-    out, job = approval_send._card_outbox(str(folder))
-    try:
-        for row in board.card_answers(out, job):
-            if (row.get("stage_slug") == _stage(d) and row.get("answer") and row.get("answered_at")
-                    and str(row.get("question")).split() == _on_board(d).split()):
-                at = datetime.datetime.fromisoformat(row["answered_at"].replace("Z", "+00:00"))
-                if at.tzinfo is None:
-                    at = at.replace(tzinfo=datetime.timezone.utc)
-                if at.timestamp() + 0.002 >= d["opened_at"]:   # not an answer to an older question
-                    return row["answer"]
-    finally:
-        out.db.close()
-    return None
-
-
 #: A function (run folder, words) that sends one notice to the client's phone. None: off, as today.
 phone_notice = None
 
@@ -603,9 +675,9 @@ def _notice(folder, d, mark):
 
 
 #: place -> (show it, or its end, there; look for an answer there). The question box is not here:
-#: an agent has to pop it up, so the agent asks for it with question_box().
-FACES = {"mini app": (_page, _page_answer), "chat": (_chat, None),
-         "Command Center": (_board, _board_answer), "phone notice": (_notice, None)}
+#: an agent has to pop it up, so the agent asks for it with question_box(). Nor is the Command
+#: Center: a question is on the run's own card there, and progress.py keeps that card.
+FACES = {"mini app": (_page, _page_answer), "chat": (_chat, None), "phone notice": (_notice, None)}
 
 
 # ── the agent's side ────────────────────────────────────────────────────────
@@ -654,8 +726,8 @@ def hand_in(reply, place, run_dir=None, name=None):
     waiting = [r for r in _all(run_dir or "") if r["status"] == "open"] if not name else []
     if not name and len(waiting) != 1:
         return {"saved": False, "say": "\n".join(
-            ["More than one thing is waiting for you. Which one is this about?"]
-            + [r["ask"] for r in waiting]) if waiting else "Nothing is waiting for an answer."}
+            [client_line("answer-which-one")]
+            + [r["ask"] for r in waiting]) if waiting else client_line("answer-nothing")}
     return answer(run_dir or "", name or waiting[0]["id"], reply, place)
 
 
@@ -672,12 +744,18 @@ def main(argv=None):
     say.add_argument("--place", required=True, help="Telegram, question box, ...")
     say.add_argument("--run-dir")
     say.add_argument("--id", help="The question, when more than one is open.")
+    photo = sub.add_parser("photo", help="Put a picture the client sent in chat where the "
+                                         "order expects it. Exit 0: placed, the run goes on.")
+    photo.add_argument("--run-dir", required=True)
+    photo.add_argument("--file", required=True, help="The picture file, as it arrived.")
     a = ap.parse_args(argv)
     if a.cmd == "box":
         out = question_box(a.run_dir, a.typed)
         while a.wait and not out["ask"]:
             time.sleep(2)
             out = question_box(a.run_dir)
+    elif a.cmd == "photo":
+        out = place_photo(a.run_dir, a.file)
     else:
         out = hand_in(a.reply, a.place, a.run_dir, a.id)
     print(json.dumps(out, ensure_ascii=False))

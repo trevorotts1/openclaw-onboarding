@@ -15,6 +15,7 @@ The adapter and the page worker run this as a child process, because it loads Sk
 page. Exit 0: done. Exit 1: refused, one plain line for each reason.
 """
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -23,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -39,16 +41,24 @@ LIBRARY_LIST = "https://services.leadconnectorhq.com/medias/files"
 MOST_BYTES = 25_000_000
 WRITING = "writing"
 SMALL_TEXTS, SHORT_TEXT = f"{WRITING}/small-texts.md", 60  # what the reviewer reads line by line, and how many letters a short text has at most
+CRITERIA = "Criteria the review must score: "  # the page worker reads the names behind these words (funnel-studio engine/host/pageworker/worker.py)
 NO_WORDS = ("page_pictures", "checkout_price", "brand_colors", "logo_colors", "logo_picture", "fonts", "form_fields")  # answers that no sentence of the page is made from
 PHONE_BODY_PX = 18
 # how wide a paragraph can be on a phone of 390 pixels: inside a caption, and on any card (blocks/story/story.css, blocks/offer/offer.css)
 PHONE_WIDTH, PHONE_WIDTHS = 308, {"pain-photo-caption": 278}
 FEWEST_LETTERS, MOST_LETTERS, LONG_TEXT = 30, 45, 135  # the page check's own on a phone: letters on a line at least and at most, and how long a text is before the least counts
 FORM_PAGE = "https://api.leadconnectorhq.com/widget/form/"  # a form of Convert & Flow as every visitor gets it, no sign-in
+# That address refuses the name of Python itself (403, error code 1010). The name of ufa/campaign/intake/website.py, which a child process cannot load.
+OUR_NAME = "UltimateFunnelBot/1.0 (plain HTTPS request; no browser)"
 # "name, email and phone" and "phone number", but not a page's own words about a phone
 ASKS_PHONE = re.compile(r"\b(?:name|e-?mail)\b(?:[\s,&]|\b(?:and|or|your|an?|the|first|last|name|e-?mail|address)\b)*\bphone\b(?=\W*$|\s*[.,;:!?)]|\s+(?:and|or|so|number)\b)"
                         r"|\bphone numbers?\b", re.I)
 ROUND, ROUND_WIDTHS = ("mask-circle", "mask-pill", "mask-arch"), (144, 240, 480, 640)  # how wide a round picture stands on a page, in pixels
+# where the page's own large words stand on the picture; hero-type-led's caption holds the small line over the headline only, on a plate of its own
+OVER_PICTURE, SMALL_WORDS_ONLY = ("overlay-light", "overlay-dark-scrim", "band-over-texture", "caption-over-photo"), ("hero-type-led",)
+# what an order for a picture says when words stand in it: quoted words, or a thing that is there to be read
+LETTERING = re.compile(r"[\"\u201c\u201d]|\b(?:words?|letter(?:s|ing)|text|titles?|covers?|logos?|posters?|banners?|signs?|signboards?|labels?|slogans?|headlines?|quotes?"
+                       r"|screenshots?|certificates?|flyers?|brochures?|says|written|handwritten|printed)\b", re.I)
 APART = 64  # of 255 in red, green or blue: how far a button's color must be from the page behind it
 INK = 7  # to 1: the button's own color is the color of the words too only when it is as dark as ink, or a red logo gives red paragraphs
 # how many letters the last two words of a line may have together to stay on one line at every place of the phone page: a large headline, the letter's first words, any other text
@@ -64,7 +74,7 @@ LOOK_ASKS = {
     "path_down": "The last sentence of each section makes the reader want the next one, most of all in the long sections that have no button.",
     "offer_clear": "Section 7 says all of the offer in one place: each thing by its plain name first, then what it does for the reader.",
     "doubts_answered": "Write the line under every button new. Each is one finished sentence that answers another doubt the reader has at that place, with one of the owner's facts.",
-    "form_short_safe": "The lines under the first and the last button tell the reader what comes next and what is asked there, in a visitor's words, never how the page is built.",
+    "form_short_safe": "The lines under the first and the last button tell the reader what they get next and what is asked for it, in a visitor's words, never how the page is built.",
     "phone_design": "Shorter headlines and paragraphs of at most two or three short sentences.",
     "ad_match": "The first section holds the ad's promise word for word.",
     "one_action": "Nothing on the page asks for another step, names another offer or gives another address.",
@@ -118,6 +128,11 @@ def form_asks(page):
     return asked - {"full_name"} | ({"first_name", "last_name"} if "full_name" in asked else set())
 
 
+def in_words(text):
+    """The words of a text without its marks and markers: how a sentence is compared between files that write it differently."""
+    return " ".join(re.findall(r"[^\W_]+", re.sub(r"\]\([^)\s]*\)", "] ", text).casefold()))
+
+
 def held_together(value, most=TEXT_PAIR):
     """The last two words of every text in `value` with a space that does not break, where the two are short enough for the narrowest place."""
     if isinstance(value, dict):
@@ -139,8 +154,9 @@ class Desk:
         self.facts = read(self.run / WRITING / "facts.json")
         self.files = {}  # the owner's pictures by their id, once pictures() has read them
         said = self.facts.get("answers") or {}
-        if " ".join(re.findall(r"[^\W_]+", (said.get("proof") or "").casefold())) in writing.NO_PROOF:
-            said.pop("proof")  # "none yet" is no proof: from here on it is a question the owner left open
+        for name in ("proof", "promise", "founder_name"):
+            if in_words(said.get(name) or "") in writing.NO_PROOF:
+                said.pop(name)  # "none yet" is no proof and no name: from here on it is a question the owner left open
 
     # ---- the owner's stored answers become Skill 71's intake --------------------------------------------------------
     def answers(self):
@@ -193,29 +209,59 @@ class Desk:
         (self.run / "intake").mkdir(exist_ok=True)
         intake.save(doc, self.run / "intake" / "answers.json")
 
-    def asked(self):
-        """The fields the page's form asks for."""
+    def chosen(self):
+        """The fields the owner wants the form to ask for, or all four when nothing was said."""
         try:
             return writing.form_fields(self.facts["answers"].get("form_fields"))
         except ValueError as why:
             raise Stop(str(why)) from None
 
+    def asked(self):
+        """The fields the page's form asks for: the ones read from the account's own form, or what the owner chose while there is none."""
+        kept = self.run / "launch" / "popup-config.json"
+        held = read(kept) if self.facts.get("form_id") and kept.is_file() else {}
+        return held.get("asks") or held.get("fields") or self.chosen()
+
     def form_fields(self):
-        """The page's plan shows these fields. When the owner chose them, the account's own form, which opens over the page's, must ask for the same."""
-        fields, chosen = self.asked(), self.facts["answers"].get("form_fields")
-        write(self.run / "launch" / "popup-config.json", {"fields": fields, **({"consent": writing.consent_line(fields)} if chosen else {})})
-        if not chosen or not self.facts.get("form_id"):
-            return
+        """What the page says of its form. The account's own form opens over the page's, so it is always read before a word is written, and what it
+        asks for is what the words name. When the owner chose the fields, that form must ask for the same."""
+        fields, chosen, asks = self.chosen(), bool(self.facts["answers"].get("form_fields")), None
+        if self.facts.get("form_id"):
+            asks = self.form_read(fields, chosen)
+            fields = [one for one in asks if one in writing.FORM_FIELDS]  # the page's own form has these four and no other
+        write(self.run / "launch" / "popup-config.json", {
+            "fields": fields, **({"asks": asks} if asks and asks != fields else {}),
+            **({"consent": writing.consent_line(fields)} if chosen or set(fields) != {*writing.FORM_FIELDS} else {})})
+
+    def form_read(self, fields, chosen):
+        """The names of what the account's own form asks for, in the order the page's words use; stops when that cannot be known or used."""
+        form, page, told = self.facts["form_id"], "", "it sent another page"
+        address = FORM_PAGE + urllib.parse.quote(form, safe="")
         try:
-            with urllib.request.urlopen(FORM_PAGE + urllib.parse.quote(self.facts["form_id"], safe=""), timeout=60) as answer:
-                shown = form_asks(answer.read(MOST_BYTES).decode("utf-8", errors="replace"))
-        except OSError as why:
-            raise Stop(f"Your sign-up form {self.facts['form_id']} could not be read in Convert & Flow ({type(why).__name__}), so I cannot tell "
-                       "what it asks for. Ask for this page again.") from None
-        if shown != set(fields):
-            named = [writing.FORM_FIELDS.get(one, one.replace("_", " ")) for one in (*writing.FORM_FIELDS, *sorted(shown - {*writing.FORM_FIELDS})) if one in shown]
-            raise Stop(f"You said the sign-up form asks for {writing.in_words(fields)}, but the form {self.facts['form_id']} in your account asks for "
-                       f"{', '.join(named) or 'nothing I can read'}. Change that form, name another one, or say which of these the form may ask for.")
+            with urllib.request.urlopen(urllib.request.Request(address, headers={"User-Agent": OUR_NAME}), timeout=60) as answer:
+                page = answer.read(MOST_BYTES).decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as why:
+            if why.code in (400, 404):
+                raise Stop(f"Your sign-up form {form} is not in Convert & Flow: its page answers {why.code}. Name a form that is in your account, "
+                           "then ask for this page again.") from None
+            told = f"it answered {why.code}"
+        except (OSError, http.client.HTTPException):
+            told = "no full answer came"
+        if "form-builder--" not in page:  # stands in the page of every form, an empty one too
+            raise Stop(f"Convert & Flow did not show me your sign-up form {form} ({told}), so I cannot tell what it asks for. Open {address} in your "
+                       "browser. If you see the form there, ask for this page again in a few minutes. If you do not, name another form.")
+        shown = form_asks(page)
+        if not shown and not re.search(r"<(?:input|select|textarea)\b", page):
+            raise Stop(f"Your sign-up form {form} has no fields yet, so nobody can fill it in. Add {writing.in_words(fields)} to it in Convert & Flow "
+                       "and save it, or name another form. Then ask for this page again.")
+        asks = [one for one in (*writing.FORM_FIELDS, *sorted(shown - {*writing.FORM_FIELDS})) if one in shown]
+        if chosen and shown != set(fields):
+            raise Stop(f"You said the sign-up form asks for {writing.in_words(fields)}, but the form {form} in your account asks for "
+                       f"{writing.named(asks) or 'nothing I can read'}. Change that form, name another one, or say which of these the form may ask for.")
+        if "email" not in shown:  # the page's own form cannot be made without it
+            raise Stop(f"Your sign-up form {form} asks for {writing.named(asks) or 'nothing I can read'}, and it has to ask for an email address too. Add one "
+                       "to it in Convert & Flow and save it, or name another form. Then ask for this page again.")
+        return asks
 
     # ---- the layout this page gets, and the owner's pictures ------------------------------------------------------------
     def logo_colours(self):
@@ -492,6 +538,18 @@ class Desk:
         round_ones = sum(3 if rule.get("per_entry") else 1 for _row, _slot, rule in places)
         return {place: names for place, names in empty.items() if len(self.files) - len(names) >= round_ones}
 
+    def behind_words(self, rows, images):
+        """{"<section> <slot>": the ids of the pictures that hold words of their own}, for each place where the page's large words stand on the
+        picture: two texts in one place, and neither is read. The picture's own order says it. As for a round place, none are named when too
+        few others are left."""
+        offer = in_words((self.facts.get("answers") or {}).get("offer_name") or "")
+        held = [one["id"] for one in images if LETTERING.search(one.get("alt_text") or "")
+                or (offer and f" {offer} " in f" {in_words(one.get('alt_text') or '')} ")]
+        slots = [(row, slot, rule) for row in rows for slot, rule in row["pictures"].items()]
+        places = [f"{row['section']} {slot}" for row, slot, rule in slots if rule.get("treatment") in OVER_PICTURE and row["block"] not in SMALL_WORDS_ONLY]
+        round_ones = sum(3 if rule.get("per_entry") else 1 for _row, _slot, rule in slots if rule.get("treatment") in ROUND)
+        return dict.fromkeys(places, held) if held and len(images) - len(held) >= len(places) + round_ones else {}
+
     # ---- the brief the writer and the reviewer both read ----------------------------------------------------------------
     def brief(self):
         self.brand()
@@ -523,8 +581,13 @@ class Desk:
             + (f"It repeats the ad's own promise word for word: {self.facts['ad_promise']}" if self.facts.get("ad_promise") else ""),
             "## What the owner said (the only facts there are)",
             json.dumps(said, indent=2, ensure_ascii=False),
+            *([f"The owner's promise stands on the page word for word, whole and in one text, in the first section where it fits: \"{said['promise']}\" It is the "
+               "owner's own sentence, so the reviewer finds no fault with its wording."] if said.get("promise") else []),
             "Claim nothing the owner did not say: no result, number, guarantee, deadline, quote, name or event. "
             + ("" if said.get("proof") else "No proof was given, so the page shows none. ")
+            + (f"The letter in section 12 speaks in the first person and is signed with the founder's own name, {said['founder_name']}, and no other. "
+               if said.get("founder_name") else "The owner gave no name of the founder: the letter is signed with the business's name, and no name, title or "
+               "story is made up for anybody. ")
             + ("" if said.get("founder_story") else "No founder story was given, so the letter speaks only from the answers above and invents no scene. ")
             + "What the owner did not give is left out, and no line says so: never write `[MISSING INPUT ...]`, 'not supplied' or any other "
             "stand-in in a file, whatever a guide below says.",
@@ -540,6 +603,9 @@ class Desk:
             f"{MOST_LETTERS} characters with its spaces: say a smaller thing in it rather than leave words out. Count the words and characters before you answer.",
             self.graded(sales),
             self.finished(sales),
+            self.criteria(form),
+            "The manuscript, the public copy and the manifest hold the same sentences, word for word, and as many steps and items: what one has, all have. "
+            "Only the closing headline and the footer's name are not in the manuscript.",
             "## copy/public-copy.md",
             "The same public words without a section heading, a part heading, a CTA marker or any note. One text on each paragraph, in page order: "
             "an item's title and its text are two paragraphs, never `<title>: <text>` on one line. "
@@ -562,7 +628,10 @@ class Desk:
             "is: when none of these pictures shows the founder, a slot named portrait takes another one that fits the words beside it, and that is no fault.",
             "\n".join(f"- {one['id']}: {one['alt_text']} ({one['width']} x {one['height']})" for one in pictures)
             + "".join(f"\n- Section {place.replace(' ', ', slot ')} is round and never takes {', '.join(names)}: the middle of the picture has the color of the "
-                      "page, so the place would look empty." for place, names in empty.items()),
+                      "page, so the place would look empty." for place, names in empty.items())
+            + "".join(f"\n- Section {place.replace(' ', ', slot ')} has the page's own words on the picture and never takes {', '.join(names)}: words stand in that "
+                      "picture already." for place, names in self.behind_words(rows, pictures).items())
+            + "\n- Where words stand on the picture, choose the one with the least to read in it: a person, a place or a thing, before a page, a list or a screen.",
             "## Read", f"- {SMALL_TEXTS}\n" + "\n".join(f"- references/{name}" for name in (
                 "BlackCEO-Page-Brand-Law.md", f"copy-specs/{form}-v6.json", f"copy-specs/{form}-emotional-quality.md",
                 f"BlackCEO-Signature-Landing-Page-{'Standard' if form == 'standard' else 'Long-Form'}-v6.md"))]) + "\n")
@@ -613,7 +682,7 @@ class Desk:
         assemble, intake, _chosen, rows = self.layout()
         settled, handoff = self.settled(assemble, intake, rows)
         held.update(settled)
-        buttons = [one for one in held.get("ctas") or [] if isinstance(one, dict)]
+        buttons = [one for one in (held["ctas"] if isinstance(held.get("ctas"), list) else []) if isinstance(one, dict)]
         for one in buttons:
             one.pop("destination", None)  # an address of its own would stand before the page's one
             one.pop("primary", None)  # still there from the page before; the copy check then asks for a form's button (see primary)
@@ -643,10 +712,15 @@ class Desk:
             + " A line that only repeats the button, like 'Join the live class.', answers nothing. No promise the owner did not give: no refund, no "
             "'secure', no 'no spam'.",
             "- The next step looks short and safe: " + ("the visitor pays on the checkout page, so the lines under the first and the last button each say in a "
-                                                         "visitor's own words what comes next there, like 'You pay on the next page.'" if sales else
+                                                         "visitor's own words what they get when they do, like 'Pay next, and your place is yours.'" if sales else
                                                          f"the visitor only leaves {writing.in_words(self.asked())} next, so the lines under the first and "
                                                          "the last button each say in a visitor's own words what is asked of them there, and no line of the page names another. "
-                                                         "Nothing about what comes after that: the owner was not asked."),
+                                                         "Nothing about what comes after that: the owner was not asked.")
+            + (" Never is our checkout page or the next page all that a line under a button says, like 'You pay on the next page.' or 'Your next step is the "
+               "checkout page.': the reader wants to know what they get." if sales else " Never is the next page all that a line under a button says."),
+            "- The steps of section 11 stand in the order in which they happen, from the button to the last day: nothing that comes later in time stands before "
+            "what comes earlier, and what a visitor does only if they missed something stands right after it. Each step names one thing the visitor does "
+            "there; a step that only says what is included is not a step.",
             "- The offer is unmistakable in section 7: each thing by its plain name first, then what it does for the reader, short enough to take in at a glance.",
             "- Every section makes the next one wanted. The sections with no button (6 to 9, the steps and the letter) are where the pull goes slack: keep their "
             "texts short and end each with a sentence that leads on.",
@@ -673,7 +747,26 @@ class Desk:
             "'You get the recording if you miss it.', 'The workbook is yours to keep.', 'Recording included.'",
             f"The reviewer reads each line of {SMALL_TEXTS} by itself, as a visitor would, beside the rest of the copy, and scores them all in one criterion named "
             "finished_words. One line that breaks a rule makes it 5 at most and the verdict fail, and the defects quote that line and say what is wrong with it. "
-            "A line that is only short, or that says in a visitor's words what comes next, breaks no rule."])
+            "A line that is only short, or that says in a visitor's words what they get next, breaks no rule."])
+
+    def criteria(self, form):
+        """The copy guide's own checks, each by a name the page worker holds the reviewer to: left to choose, it judged one try on what it left out of the next."""
+        checks = read(self.skill / "references" / "copy-specs" / f"{form}-v6.json")["emotional_quality_criteria"]["criteria"]
+        rows = [(re.sub(r"\W+", "_", one["name"].casefold()), one["must_be_visible"]) for one in checks]
+        rows.append(("section_writing_tests", "Every section passes its own observable writing test; the note names the weakest section and quotes it"))
+        founder = (self.facts.get("answers") or {}).get("founder_name")
+        rows += [
+            ("steps_in_order", "The steps of section 11 stand in the order in which they happen, and each names something the visitor does; one step that stands "
+             "before what comes earlier in time, or that only says what is included, makes it 5 at most, and the note quotes it"),
+            ("line_under_button", "Each line under a button says what the visitor gets or settles a doubt about it; one line whose whole message is "
+             + ("our checkout page or " if self.facts.get("page_kind") == "sales" else "") + "the next page makes it 5 at most, and the note quotes it"),
+            ("letter_signature", (f"The letter speaks in the first person and is signed with the founder's own name, {founder}" if founder else
+                                  "The owner gave no name of the founder, so the letter is signed with the business's name, which is no fault")
+             + "; a name, title or story that the owner did not give makes it 5 at most")]
+        return "\n".join([
+            "## What the review of the words scores", "The reviewer scores every one of these by exactly this name, and may add others. Where the owner gave nothing "
+            "for a point, as with no founder story, it is scored on what the owner did give.",
+            *(f"- {name}: {what}." for name, what in rows), CRITERIA + ", ".join([*(name for name, _ in rows), "finished_words"])])
 
     def small_texts(self):
         """The short texts of the page in a list of their own, for the reviewer: between long ones they are read over."""
@@ -893,6 +986,10 @@ class Desk:
                 if done.returncode:
                     said = [line.strip() for line in (done.stdout + "\n" + done.stderr).splitlines() if line.strip()]
                     stopped += [line for line in said if "FAIL" in line.upper()] or said[-3:]
+            try:
+                stopped += self.told_apart()
+            except (ValueError, KeyError, TypeError, AttributeError, OSError) as why:  # a slip of the writer's is told to the writer, or the build ends here
+                stopped.append(f"copy/copy-manifest.json cannot be compared with the other files of the words: {why}")
             stopped.append(stage_gate.copy_handoff_failure(copy / "copy-manifest.json", copy / "public-copy.md", copy / "internal-manuscript.md"))
         else:
             stopped.append(stage_gate.run_builtin("gate:brand_fonts", [
@@ -904,6 +1001,41 @@ class Desk:
             raise Stop(*stopped)
         if stage == "copy":
             self.small_texts()
+
+    def told_apart(self):
+        """Every sentence that one of the three files of the words has and another does not: a page is built from one, reviewed from another."""
+        import validate_copy_structure
+
+        names = [f"copy/{one}" for one in ("copy-manifest.json", "public-copy.md", "internal-manuscript.md")]
+        if not all((self.run / name).is_file() for name in names):
+            return []  # the checks beside this one say so
+        held, (public, private) = read(self.run / names[0]), ((self.run / name).read_text(encoding="utf-8") for name in names[1:])
+        units, lines, shown = validate_copy_structure.parse_manuscript(private)[0], [], []
+        within = {name: f" {in_words(re.sub(r'<!--.*?-->', ' ', text, flags=re.S))} " for name, text in ((names[1], public), (names[2], private))}
+
+        def missing(where, value, files):
+            if isinstance(value, (dict, list)):
+                for one in value.values() if isinstance(value, dict) else value:
+                    missing(where, one, files)
+            elif isinstance(value, str) and re.search(r"[^\W\d_]", value):
+                shown.append(value)
+                gone = [name for name in files if f" {in_words(value)} " not in within[name]]
+                if gone:
+                    lines.append(f"{where} says '{' '.join(value.split())}', and {' and '.join(gone)} {'do' if len(gone) > 1 else 'does'} not: "
+                                 "the same sentence stands word for word in every file")
+
+        for section, blocks in (held.get("copy") or {}).items():
+            missing(f"{names[0]}, section {section},", blocks, names[1:])
+        promised = (self.facts.get("answers") or {}).get("promise")
+        if promised and not any(f" {in_words(promised)} " in f" {in_words(one)} " for one in shown):
+            lines.append(f"{names[0]} does not hold the owner's promise. It stands on the page word for word, whole and in one text, in all three files: '{promised}'")
+        parts = held.get("parts") or {}
+        missing(f"{names[0]}, the closing headline,", (parts.get("closing") or {}).get("headline"), names[1:2])
+        for unit in units:
+            if unit.kind != "row" and f" {in_words(unit.text)} " not in within[names[1]]:  # a table's cells stand apart in the public words
+                for one in re.split(r"(?<=[.!?])\s+", unit.text):
+                    missing(f"{names[2]}, section {unit.section},", one, names[1:2])
+        return lines
 
     def trial(self, stage):
         """What stops the page from being put together from these words, tried in a folder of its own."""
@@ -933,6 +1065,9 @@ class Desk:
                     large = [text for part in ("message", "close") for text in words.get(part) or []] if "signature" in row["copy"] else []
                     long += [f"copy/copy-manifest.json: the letter shows this paragraph large, and on a phone it is too long for that, so make it shorter "
                              f"or two paragraphs, each under {LONG_TEXT} characters: '{text[:60]}...'" for text in large if len(text) >= LONG_TEXT]
+                    founder = (self.facts.get("answers") or {}).get("founder_name") if "signature" in row["copy"] else None
+                    if founder and f" {in_words(founder)} " not in f" {in_words(' '.join(words.get('signature') or []))} ":
+                        long.append(f"the letter is not signed with the founder's own name. End it with {founder}, in every file")
                 manuscript = copy / "copy" / "internal-manuscript.md"
                 if manuscript.is_file():  # told together with the rest, for the writer has only a few tries
                     try:
@@ -952,13 +1087,15 @@ class Desk:
                     return [f"copy/copy-manifest.json shows {', '.join(twice)} in more than one place: a picture stands on the page once. "
                             f"Not used yet: {', '.join(spare)}"]
                 kept = self.run / WRITING / "empty-when-round.json"
-                for place, names in (read(kept) if kept.is_file() else {}).items():
-                    section, slot = place.split(" ", 1)
-                    there = self.shown({"pictures": {section: {slot: (pictures.get(section) or {}).get(slot)}}})
-                    if set(there) & set(names):
-                        return [f"copy/copy-manifest.json: section {section}, slot {slot} is round, and {', '.join(sorted(set(there) & set(names)))} would look empty "
-                                f"there, for its middle has the color of the page. Let it change places with one of these: "
-                                f"{', '.join(one for one in given if one not in names)}"]
+                images = read(copy / "image-map-upload" / "image-map.json")["images"]
+                for why, places in ((("is round", "would look empty there, for its middle has the color of the page"), read(kept) if kept.is_file() else {}),
+                                    (("has the page's own words on the picture", "holds words already, so neither could be read"), self.behind_words(rows, images))):
+                    for place, names in places.items():
+                        section, slot = place.split(" ", 1)
+                        there = self.shown({"pictures": {section: {slot: (pictures.get(section) or {}).get(slot)}}})
+                        if set(there) & set(names):
+                            return [f"copy/copy-manifest.json: section {section}, slot {slot} {why[0]}, and {', '.join(sorted(set(there) & set(names)))} "
+                                    f"{why[1]}. Let it change places with one of these: {', '.join(one for one in given if one not in names)}"]
                 public = copy / "copy" / "public-copy.md"
                 if stage == "copy" and public.is_file() and self.facts["page_kind"] != "sales" and "phone" not in self.asked():
                     line = next((one for one in public.read_text(encoding="utf-8").splitlines() if ASKS_PHONE.search(one)), None)

@@ -103,23 +103,41 @@ const tags = () => walk(registry.main)
   .filter((n) => /(^|\s)tag(\s|$)/.test(String(n.attrs.class || "")))
   .map((n) => String(n.textContent).trim());
 
-// A committed screen is only drawn when its own `shows_when` is satisfied — AGNES
-// asks for a short length, WHERE only runs on one purpose, for two. So each screen
-// is drawn the way a client reaches it: PURPOSE answered, LENGTH answered when the
-// screen needs one, and the screen itself last.
-const COMMITTED_PICKS = [["1"], ["2"], ["3"], ["4"], ["2", "1"], ["3", "1"], ["4", "1"], ["1", "1"]];
+// A committed screen is only drawn when its own `shows_when` is satisfied, by
+// question id (the U17 card's gate answers): PERMISSION only after STORY SOURCE
+// or WHO STARS is picked 3, WHERE only after SHAPE is picked 1 or 3. So each
+// screen is drawn the way a client reaches it, with the gate answers seeded.
+const COMMITTED_PICKS = [{}, { story_source: 3 }, { who_stars: 3 }, { shape: 1 }, { shape: 3 }];
 
-/** The answers that make a committed screen on, and its place in that list. */
-function onScreen(screen) {
-  const purpose = committed.questions.find((q) => q.id === "purpose");
-  const length = committed.questions.find((q) => q.id === "length");
-  const list = [purpose, length, screen].filter(Boolean);
-  for (const replies of COMMITTED_PICKS) {
-    const shown = visibleScreens(list, replies, "yes");
-    const at = shown.findIndex((q) => q.id === screen.id);
-    if (at >= 0) return { list, replies, at, on: true };
+/** The card a client with these gate answers is asked, in file order, with each
+ *  extra screen right after its gate (WHO STARS, SHAPE), as the page lays it. */
+function cardPathFor(picks) {
+  const met = (c) => (c.in || []).includes(picks[c.question]);
+  const needs = (q) => {
+    const rule = q.shows_when || {};
+    if (rule.any) return rule.any.some(met);
+    if (rule.all) return rule.all.every(met);
+    return true;
+  };
+  const out = [];
+  for (const q of committed.questions) {
+    if (q.extra) continue;
+    out.push(q);
+    const extraId = { who_stars: "permission", shape: "where" }[q.id];
+    const extra = extraId && committed.questions.find((x) => x.id === extraId);
+    if (extra && needs(extra)) out.push(extra);
   }
-  return { list, replies: [], at: -1, on: false };
+  return out;
+}
+
+/** The gate answers that make a committed screen on, and its place in that path. */
+function onScreen(screen) {
+  for (const picks of COMMITTED_PICKS) {
+    const path = cardPathFor(picks);
+    const at = path.findIndex((q) => q.id === screen.id);
+    if (at >= 0) return { list: committed.questions, path, picks, at, on: true };
+  }
+  return { list: committed.questions, path: [], picks: {}, at: -1, on: false };
 }
 
 /** Render ONE screen on the real question page and return the page text. */
@@ -133,6 +151,20 @@ function draw(screen, opts = {}) {
   state.picks = opts.picks || [];
   state.texts = opts.texts || [];
   state.replies = opts.replies || [];
+  if (opts.picksById) {
+    // Seed the gate answers by id, and hand the page this exact path, so its
+    // own card walk (visibleScreens knows no any/all rule) cannot hide the
+    // extra screen under test.
+    state.given = {};
+    state.edits = {};
+    for (const [id, n] of Object.entries(opts.picksById)) {
+      const q = questions.find((x) => x.id === id);
+      const option = q && (q.options || [])[n - 1];
+      if (option) state.given[id] = { n, text: option.text };
+    }
+    state.visibleFrom = state.questions;
+    state.visible = opts.path || questions.slice();
+  }
   // The card remembers whether this client has an Agnes plan; "yes" keeps the
   // AGNES screen eligible so its tag can be judged.
   state.agnesRemembered = "yes";
@@ -149,7 +181,7 @@ for (const screen of committed.questions) {
   rule(`(1) ${screen.id}: the screen is on with these answers`, where.on,
     where.on ? `at ${where.at}` : "shows_when hid it");
   if (!where.on) continue;
-  draw(screen, { questions: where.list, replies: where.replies, qIndex: where.at });
+  draw(screen, { questions: where.list, picksById: where.picks, path: where.path, qIndex: where.at });
   const drawn = headings().map((n) => String(n.textContent || "").trim());
   const heading = drawn[0] || "";
   const upper = heading.length > 0 && heading === heading.toUpperCase();
@@ -168,16 +200,22 @@ rule("(1) the exported title wins over both",
 // ── (2) the sample sentence, and the real link ───────────────────────────────
 const look = committed.questions.find((q) => q.id === "look");
 if (look) {
-  rule("(2) the source card really carries the sample sentence",
-    /Tap a link to watch a sample/i.test(String(look.question)), String(look.question));
+  // The U17 card carries no sample sentence to tap: each option carries its
+  // own sample link (`sample`), and the page draws it beside the option.
+  rule("(2) the source card really carries sample links on its options",
+    (look.options || []).some((o) => o.sample || o.sample_url),
+    `${(look.options || []).filter((o) => o.sample || o.sample_url).length} sample link(s)`);
   draw(look);
   rule("(2) the page never draws \"Tap a link to watch a sample.\"",
     !/Tap a link to watch a sample/i.test(pageText()), pageText().slice(0, 200));
-  // the rule is about a card with NO sample_url, not about the export's own
+  rule("(2) the source card's sample links are drawn as real links",
+    walk(registry.main).some((n) => n.tagName === "A" && String(n.textContent).startsWith("Watch a sample")),
+    pageText().slice(0, 200));
+  // the rule is about a card with NO sample link, not about the export's own
   // look screen: lane E's export now carries the real links, so strip them.
-  draw({ ...look, options: look.options.map(({ sample_url, ...rest }) => rest) });
-  rule("(2) no sample link is drawn when no option carries a sample_url",
-    !walk(registry.main).some((n) => n.tagName === "A" && String(n.textContent) === "Watch a sample"));
+  draw({ ...look, options: look.options.map(({ sample, sample_url, ...rest }) => rest) });
+  rule("(2) no sample link is drawn when no option carries a sample link",
+    !walk(registry.main).some((n) => n.tagName === "A" && String(n.textContent).startsWith("Watch a sample")));
 }
 {
   draw({
@@ -233,8 +271,8 @@ const plainCard = {
     { n: 2, text: "No - use the studio's own models.", detail: "", recommended: false },
   ],
   supplementary_explanation: [
-    "Option 1 uses the plan you already pay Agnes for to make the pictures and clips. The song and the talking close-ups are still charged to your studio balance, and that cost is in your estimate.",
-    "Option 2 uses the studio's own models for everything. You pick the quality next and see the cost before anything is made.",
+    "If you use your Agnes plan, the pictures and clips are made with the plan you already pay Agnes for. The song and the talking close-ups are still charged to your studio balance, and that cost is in your estimate.",
+    "If you do not, the studio's own models make everything. You pick the quality next and see the cost before anything is made.",
   ],
 };
 draw(plainCard);
@@ -314,14 +352,18 @@ for (const screen of committed.questions) {
     rule(`(5) ${screen.id}: the screen is on with these answers`, false, "shows_when hid it");
     continue;
   }
-  draw(screen, { questions: where.list, replies: where.replies, qIndex: where.at });
+  draw(screen, { questions: where.list, picksById: where.picks, path: where.path, qIndex: where.at });
   const drawn = tags().length;
-  const ok = recommended === 0 ? drawn === 0 : drawn === 1;
+  // A two-part screen (DELIVERABLES) ticks many items at once, so every item
+  // the export recommends carries its tag; a choice screen carries at most one.
+  const ok = screen.kind === "two-part" ? drawn === recommended
+    : recommended === 0 ? drawn === 0 : drawn === 1;
   rule(`(5) ${screen.id}: ${recommended} recommended option(s) — ${drawn} tag(s) drawn`,
     ok, `export ${recommended}, page ${drawn}`);
 }
-rule("(5) the committed export never marks more than one option per screen",
-  committed.questions.every((q) => (q.options || []).filter((o) => o.recommended).length <= 1));
+rule("(5) the committed export never marks more than one option per choice screen",
+  committed.questions.every((q) => q.kind === "two-part"
+    || (q.options || []).filter((o) => o.recommended).length <= 1));
 
 // ── (6) a typed screen is the question, the example and the box ─────────────
 {

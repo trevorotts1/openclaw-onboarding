@@ -144,7 +144,7 @@ def test_four_options_in_order_h3_first_and_recommended():
     for line, name in zip(opts, NAMES):
         assert line[3:].startswith(name + " - "), line
     assert "(RECOMMENDED)" in opts[0] and sum("(RECOMMENDED)" in l for l in opts) == 1
-    assert "I recommend option 1 (MiniMax H3)" in msg
+    assert "I recommend MiniMax H3 because" in msg
     assert "Prices are for your 60-second ad" in msg
 
 

@@ -168,7 +168,8 @@ class CardSessionCLI(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out):
             self.assertEqual(factory.main(["card", "--format", "studio-json"]), 0)
-        self.assertEqual(json.loads(out.getvalue()), card.studio_json(conditional=True))
+        self.assertEqual(json.loads(out.getvalue()), json.loads(
+            (CORE.parents[1] / "mini-app" / "ui" / "questions.json").read_text(encoding="utf-8")))
         self.assertFalse(self.run.exists())
 
     def test_next_waits_on_pending_durable_intake_without_handing_out_a_stage(self):

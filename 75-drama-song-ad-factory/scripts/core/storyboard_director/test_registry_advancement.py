@@ -36,6 +36,7 @@ del _s75u, _s75o
 # --- end s75 test isolation ---
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -289,7 +290,12 @@ def make_run(up_to=None, storyboard_files=True):
                      legacy_explicit_provider=VIDEO_MODEL)
     with open(answers_path, "w", encoding="utf-8") as fh:
         json.dump(answers, fh)
-    ML.lock_run_model(os.path.join(control, "state.sqlite3"), "run1", VIDEO_MODEL)
+    # Written directly, not via lock_run_model: a new Kling lock is refused
+    # now; this row is a run from before that.
+    with sqlite3.connect(os.path.join(control, "state.sqlite3")) as con:
+        con.execute(ML._LOCK_DDL)
+        con.execute("INSERT OR REPLACE INTO video_model_lock"
+                    " VALUES('run1', ?, 'then', 1)", (VIDEO_MODEL,))
     os.makedirs(os.path.join(run, "continuity"))
     json.dump({"schema_version": "1.0.0", "characters": {"mia": {"wardrobe_ids": ["w1"]}},
                "product": {"visible_in_storyboard": True}, "style": "Lifelike 3D", "fixture": True},

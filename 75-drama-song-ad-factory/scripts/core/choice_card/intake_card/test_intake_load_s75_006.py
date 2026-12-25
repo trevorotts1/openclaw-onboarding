@@ -107,7 +107,8 @@ def test_b_no_question_carries_vendor_or_method_jargon():
                 out.append(opt[1])
         texts[q["id"]] = [t for t in out if isinstance(t, str)]
 
-    for q in (list(IC.QUESTIONS) + IC._conditional_questions()
+    for q in (list(IC.QUESTIONS) + [IC._purpose_q(), IC._episode_length_q(), IC._permission_q(),
+                                    IC._where_q(), IC._agnes_q("unknown")]
               + IC._gate_questions() + [IC._music_full_q()]):
         collect(q)
     bad = []
@@ -162,20 +163,13 @@ def test_e_the_studio_export_reads_no_per_machine_state():
     two = subprocess.run([sys.executable, SCRIPT, "--format", "studio-json"],
                          capture_output=True, env=env_saved, check=True).stdout
     assert one == two                       # byte for byte, no machine state read
-    assert json.loads(one)["format"] == "studio-json"
+    assert json.loads(one)["format"] == "studio-questions"
 
 
 def test_f_every_purpose_stays_inside_the_twenty_answer_limit():
-    screens = IC.studio_json(conditional=True)["questions"]
-    by_id = {s["id"]: s for s in screens}
-    purposes = {1: "campaign", 2: "testimonial", 3: "lesson", 4: "social"}
-    for purpose in purposes:
-        on = [s for s in screens if purpose in (s.get("shows_when") or {})
-              .get("purpose", [])]
-        # no Agnes, no saved characters: the screens this purpose can show
-        assert 0 < len(on) <= 20, (purpose, [s["id"] for s in on])
-    # and the card itself, shaped for each purpose, keeps its screens inside it
-    for purpose in purposes:
+    # the mini app's own card, with both extras, and today's card for each purpose
+    assert 0 < IC.studio_json()["question_count"] <= 20
+    for purpose in (1, 2, 3, 4):
         answers = [{"id": "purpose", "n": purpose, "text": "", "value": None}]
         if purpose == 2:
             answers.append({"id": "permission", "n": 1, "text": "Yes", "value": None})
@@ -183,7 +177,6 @@ def test_f_every_purpose_stays_inside_the_twenty_answer_limit():
             answers.append({"id": "where", "n": 1, "text": "Meta", "value": None})
         qs = IC._shaped(IC.QUESTIONS, answers)
         assert len(qs) <= 20, (purpose, [q["id"] for q in qs])
-    assert by_id["checkpoints"]["shows_when"] == {"purpose": [1, 2, 3, 4]}
 
 
 if __name__ == "__main__":

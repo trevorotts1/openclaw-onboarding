@@ -105,7 +105,7 @@ class InitHandoffContract(unittest.TestCase):
         # The explicit all-screen export is still a read-only export.
         before = session_path.read_bytes()
         _, export = self.invoke("card", "--run-dir", str(self.run), "--format", "studio-json")
-        self.assertEqual(export["format"], "studio-json")
+        self.assertEqual(export["format"], "studio-questions")
         self.assertEqual(session_path.read_bytes(), before)
 
     def test_confirm_initializes_real_stages_and_exposes_exact_admitted_aliases(self):

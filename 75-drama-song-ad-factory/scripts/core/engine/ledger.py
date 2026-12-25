@@ -9,7 +9,8 @@
 send the last engine died on, and gives every other file in this folder that has a `work(run)`
 function one turn. `run` is a Ledger. work() must come back soon (a slow call goes on its own
 thread) and says True while it still has something going for this run; when nobody has, and
-nothing moved, the engine rests and the next `resume` looks again.
+nothing moved, the engine rests and the next `resume` looks again. When a work() breaks, its run
+rests a minute and the client and the operator are told: _tell().
 
 Only the program that holds engine.lock writes to a ledger that is open. Anything else hands its
 news over in a file of its own, and a work() picks it up.
@@ -24,6 +25,8 @@ import os
 import sys
 import threading
 import time
+import traceback
+import uuid
 from pathlib import Path
 
 LEDGER, STATE, INDEX = "ledger.jsonl", "STATE.json", "open-runs.json"
@@ -48,6 +51,7 @@ KIE_KINDS = ("picture", "sound", "timing", "split", "clip", "repair")
 LOST_SEND_WAIT_S = 120     # a send with no answer is sent again after this long
 BEAT_S = 0.2
 REST_S = 60                # a run whose work broke is left alone this long, then tried again
+ITSELF = "engine"          # stands for the item in what is told of an error of the engine itself
 
 
 class Ledger:
@@ -59,7 +63,9 @@ class Ledger:
         self.path = self.folder / LEDGER
         self.order, self.items, self.decisions = {}, {}, {}
         self.changes = 0
+        self.trouble = None                        # what _tell() has said and is not over yet
         self._lost, self._hello, self._lock = set(), [], threading.RLock()
+        self._sending, self._leaving = 0, False    # paid jobs on their way to KIE; leave()
         told = self.path.read_bytes() if self.path.exists() else b""
         self._torn = bool(told) and not told.endswith(b"\n")
         for raw in told.split(b"\n"):
@@ -114,9 +120,14 @@ class Ledger:
 
         post() gives back the task id, or None when KIE said no (nothing was started; the item
         goes to `retry`). If post() raises, nobody knows what KIE did: the item stays `sending`
-        and is looked after like a send an engine died on.
+        and is looked after like a send an engine died on. Once the engine is leaving nothing is
+        asked and the item stays `ready`.
         """
-        self.move(item_id, "sending")
+        with self._lock:
+            if self._leaving:
+                return None
+            self.move(item_id, "sending")
+            self._sending += 1
         told = self.items[item_id]["since"]
         try:
             task_id = post()
@@ -130,6 +141,18 @@ class Ledger:
             self._lost.add(item_id)
             self.note(item_id, error=repr(why))
             return None
+        finally:
+            with self._lock:
+                self._sending -= 1
+
+    def leave(self):
+        """The engine wants to go. From here on no paid job is started, and it may not go while one is
+        on its way: with the engine gone nobody notes KIE's yes, and the job would be paid again.
+        A twin does not go through send(): the ladder's own list, when it is loaded, says which are."""
+        twins = getattr(sys.modules.get(__package__ + ".ladder"), "_busy", ())
+        with self._lock:
+            self._leaving = True
+            return not self._sending and str(self.folder) not in [run for run, _ in list(twins)]
 
     def land(self, item_id, file=None, **facts):
         """The item's file is here. Work the engine does itself has no job to send: from `ready`
@@ -185,6 +208,8 @@ class Ledger:
                 item.update(status=line["to"], since=line["at"])
                 item["tries"] += line["to"] == "retry"
         else:
+            if event == "trouble":                 # about no item, so nothing has moved
+                self.trouble = dict(facts, at=line["at"]) if facts.get("parts") else None
             return
         self.changes += 1
 
@@ -192,10 +217,12 @@ class Ledger:
     def state(self):
         """What STATE.json holds. A part is an item that counts (planner.py says which)."""
         with self._lock:
-            items = list(self.items.values())
+            items, trouble = list(self.items.values()), self.trouble
         parts = [i["status"] == "done" for i in items if i.get("counted", True)]
         doc = {"run": self.folder.name, "next": "", "done": sum(parts), "total": len(parts),
                "decisions": list(self.decisions.values()), "items": items}
+        if trouble:
+            doc["trouble"] = trouble["parts"]
         doc["next"] = next_line(doc)
         return doc
 
@@ -236,6 +263,7 @@ class Ledger:
 
     def beat(self, parts):
         """One turn. True while something is still going."""
+        self._leaving = False
         looks = {}
         for item in list(self.items.values()):
             if "checks" in item:
@@ -264,19 +292,21 @@ class Ledger:
 
 def next_line(state):
     """What is next, in one plain sentence or two. STATE.json and every screen say these words."""
+    from intake_preflight import factory
     if state["items"] and all(i["status"] == "done" for i in state["items"]):
-        return "Everything is done. Your video is ready."
+        return factory.client_message("next-done")["what_went_wrong"]
+    if state.get("trouble"):
+        return " ".join(state["trouble"][part] for part in factory.CLIENT_MESSAGE_PARTS)
     asks = [d for d in state["decisions"] if d.get("status") == "open"]
     for ask in asks:
         if ask.get("kind") == "problem":
-            return "%s When that is fixed, your video picks up right where it stopped." % ask["ask"]
+            return factory.client_message("next-problem", {"ask": ask["ask"]})["what_went_wrong"]
     for ask in sorted(asks, key=lambda d: d.get("kind") != "money"):
-        return "We are waiting for your answer: %s" % ask["ask"]
+        return factory.client_message("waiting-for-answer", {"ask": ask["ask"]})["what_went_wrong"]
     if any(i["status"] in ("check_failed", "retry") for i in state["items"]):
-        return ("One part of your video did not come out right. We are making that part again a "
-                "different way. The rest of your video is safe.")
-    return ("%d of %d parts done. Nothing is needed from you right now."
-            % (state["done"], state["total"]))
+        return factory.client_message("next-check-failed")["what_went_wrong"]
+    return factory.client_message("next-parts-done", {"done": state["done"],
+                                                      "total": state["total"]})["what_went_wrong"]
 
 
 # ── the run root: the open runs and the one engine ──────────────────────────
@@ -305,10 +335,14 @@ def _locked(name, wait=True):
 
 
 def _replace(path, text):
-    """Swap a file in one step, so a reader never sees half of it."""
-    new = path.with_name(path.name + ".tmp")
-    new.write_text(text, encoding="utf-8")
-    os.replace(new, path)
+    """Swap a file in one step, so a reader never sees half of it. Each write has a scratch file of
+    its own: with one name for all, two writers of one run take it from each other."""
+    new = path.with_name("%s.%s.tmp" % (path.name, uuid.uuid4().hex))
+    try:
+        new.write_text(text, encoding="utf-8")
+        os.replace(new, path)
+    finally:
+        new.unlink(missing_ok=True)                # still there only when the disk said no
 
 
 def open_runs():
@@ -351,6 +385,59 @@ def start(run_dir, order, items, clock=time.time):
     return Ledger(folder, clock)
 
 
+# ── an error of the engine itself (R-ERR-3) ─────────────────────────────────
+
+def _tell(run, detail):
+    """A part of the engine broke, and no item is to blame. The client reads the safe message at once
+    and the follow-up after 15 minutes, in `next`; the operator gets one line for each, with `detail`.
+
+    The run's own ledger says it first, with the moment; then the line of that moment is written,
+    unless it is there. So a kill, or a new engine every minute, loses nothing and says nothing twice.
+    The helpers of factory.py open a Ledger of their own, so they get no item to move and nobody else
+    writes meanwhile: what was sent stays sent, and `run` knows all that the disk does."""
+    from intake_preflight import factory
+    now, report = round(run.clock(), 3), run.folder / factory.OPERATOR_REPORT
+
+    def say(code, first):
+        told = factory.client_message(code, settings=run.order)
+        run.log("trouble", at=now, first=first,
+                parts={part: told[part] for part in factory.CLIENT_MESSAGE_PARTS})
+
+    if not run.trouble:
+        say("problem-unknown", now)
+    first = run.trouble["first"]
+    stuck = next((i["id"] for i in list(run.items.values())
+                  if i["status"] in factory.STUCK_STATUSES), None)
+    if run.trouble["at"] == first:
+        if not _told(report, first, "unknown-error"):
+            factory.unknown_error(run.folder, ITSELF, detail, clock=lambda: first)
+        if stuck is None or now - first < factory.TROUBLE_WAIT_S:
+            return
+        say("problem-still-stuck", first)
+    at = run.trouble["at"]
+    _row(run, item=stuck, detail=detail, first_seen=first, status="stuck",
+         follow_up_sent=_told(run.folder.joinpath(*factory.CLIENT_NOTICES), at, "client"),
+         operator_notified=_told(report, at, "still-stuck"))
+    with run._lock:
+        factory.trouble_tick(run.folder, lambda: at)
+
+
+def _told(path, at, what):
+    """Is the line of this moment in the file? Each line there starts with its moment."""
+    return path.exists() and any(
+        line.startswith('{"at": %r,' % float(at)) and '"%s"' % what in line
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines())
+
+
+def _row(run, **row):
+    """Put the engine's row in the list trouble_tick() goes by, or take it out."""
+    from intake_preflight import factory
+    mine = "trouble-" + ITSELF
+    factory._trouble_save(run.folder, [
+        r for r in factory._trouble_load(run.folder) if r.get("id") != mine] + (
+            [dict(row, id=mine)] if row else []))
+
+
 def _workers():
     """The work() of every file in this folder that has one."""
     found = []
@@ -390,6 +477,9 @@ def _work_open_runs(told, clock, sleep):
                 run = runs[folder]
                 changes = run.changes
                 going = run.beat(parts) or going
+                if run.trouble:                    # every part had its turn: it is fixed
+                    _row(run)
+                    run.log("trouble", parts=None)
                 moved = moved or run.changes != changes
                 told[folder] = run.state()
                 if run.finished():
@@ -398,7 +488,15 @@ def _work_open_runs(told, clock, sleep):
                 resting[folder] = clock() + REST_S
                 told[folder] = {"run": Path(folder).name, "error": repr(why)}
                 print("engine: %s: %r" % (folder, why), file=sys.stderr)
+                try:
+                    run = runs.get(folder) or Ledger(folder, clock)
+                    _tell(run, "%r\n%s" % (why, traceback.format_exc(limit=-3)))
+                    for work in parts:             # the client reads it there, if its turn never came
+                        if work.__module__ == __package__ + ".progress":
+                            work(run)
+                except Exception as worse:         # noqa: BLE001 - no ledger, no place to say it in
+                    print("engine: %s: telling it: %r" % (folder, worse), file=sys.stderr)
         if not moved:
-            if not going:
+            if not going and all(run.leave() for run in runs.values()):
                 return listed
             sleep(BEAT_S)

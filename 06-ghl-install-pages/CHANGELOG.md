@@ -1,3 +1,7 @@
+## [v27.1.128] - 2026-12-25 - the dispatcher's own look at the account names its sender
+
+- `v2_dispatcher.py` reads back which sub-account its token belongs to under a name of our own. Python's own name is refused there with 403 (error 1010), so the read-back was always empty and every real build ended in "sub-account location gate: token read-back did not confirm the task location". The gate itself is unchanged.
+
 ## [v27.1.127] - 2026-12-24 - what a click opens gets its time, and media calls name a browser
 
 - The check for a funnel's domain holds on every command line that puts a page in: `recipe_cli.py --execute` asks it like `host.py`, and both ask it for a website and for each step of a purchase flow.

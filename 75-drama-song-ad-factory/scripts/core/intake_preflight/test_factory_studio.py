@@ -2,8 +2,8 @@
 """W1-box-bridge-U3: factory.py + the studio (SPEC §5, §6). stdlib only.
 
 Proves, behaviourally:
-  * `card --format studio-json` prints the studio export (the same envelope
-    intake_card.studio_json builds: format, version, question_count, questions);
+  * `card --format studio-json` prints the mini app's one questions file
+    (mini-app/ui/questions.json: format, version, question_count, questions);
   * `storyboard` on a run with NO target and NO studio order hands the cards
     and still paths back in data — no error, nothing sent;
   * `storyboard` on a run WITH control/studio-order.json calls the (stubbed)
@@ -241,15 +241,15 @@ def test_card_studio_json_prints_the_export():
                        capture_output=True, text=True, cwd=str(SKILL), timeout=60)
     assert p.returncode == 0, p.stderr
     env = json.loads(p.stdout)
-    assert env["format"] == "studio-json" and env["version"] == 0
+    questions = json.loads((SKILL / "mini-app" / "ui" / "questions.json").read_text("utf-8"))
+    assert env == questions
     assert env["question_count"] == len(env["questions"]) > 0
-    #: S75-074 step 2 / U-E02: a typed screen carries NO option row -- the page
-    #: asks for the words itself -- so the schema is typed => question+example,
-    #: choice => question+options, never all three on every screen.
+    #: U17: the export is the mini app's one questions file. A text question
+    #: carries no option row; every other kind carries its options.
     for q in env["questions"]:
         assert q["question"], q["id"]
-        if q["typed"]:
-            assert q["example"] and q["options"] == [], q["id"]
+        if q["kind"] == "text":
+            assert q["options"] == [], q["id"]
         else:
             assert q["options"], q["id"]
 
