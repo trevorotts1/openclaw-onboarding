@@ -44,7 +44,7 @@ def flex_dec(mode: str, confident: bool) -> str:
 
 # ── catalog integrity ────────────────────────────────────────────────────────
 def test_catalog_loads_all_38(catalog):
-    assert len(catalog.templates) == 38
+    assert len(catalog.templates) == 39
     assert set(catalog.by_key.keys()) == {f"{t['group']}/{t['id']}" for t in catalog.templates}
 
 
@@ -145,7 +145,7 @@ def test_committed_index_is_portable():
 
 def test_index_round_trips_and_reabsolutises():
     cat = fm.Catalog.from_index(_INDEX_PATH)
-    assert len(cat.templates) == 38
+    assert len(cat.templates) == 39
     # After load, sourcePath must point at a real file on THIS box.
     sp = cat.templates[0]["sourcePath"]
     assert os.path.isabs(sp) and os.path.isfile(sp)
@@ -274,3 +274,68 @@ def test_match_funnel_threads_persona_bundle_to_pages(catalog):
     if d.get("pages"):
         for p in d["pages"]:
             assert p.get("voice_persona_id") == "hormozi-100m-offers"
+
+# ── ad-to-text funnel type (task-156): missing short-form template ──────────
+_AD_TO_TEXT_PHRASES = (
+    "Make me an ad that lets people text me",
+    "Skill 87",
+    "Ad to Text",
+    "Text Me Now page",
+    "ad to text system",
+    "Priority Code campaign",
+    "ad that opens a text message",
+    "text me from my ad",
+)
+
+
+def test_ad_to_text_template_is_the_short_form_sms_type(catalog):
+    tmpl = catalog.get("ad-to-text")
+    assert tmpl is not None
+    assert tmpl["group"] == "lead"
+    assert tmpl["lengthClass"] == "short-form"
+    assert tmpl["name"] == "Ad to Text Funnel"
+    assert len(tmpl["pageStructure"]) == 1
+    assert "Text Me Now" in " ".join(tmpl["pageStructure"][0]["blocks"])
+    assert tmpl["goals"] and tmpl["keywords"]
+
+
+def test_ad_to_text_template_has_ten_versioned_layout_variants(catalog):
+    tmpl = catalog.get("ad-to-text")
+    src = json.load(open(tmpl["sourcePath"], encoding="utf-8"))
+    variants = src["layoutVariants"]["variants"]
+    assert len(variants) == 10
+    assert [v["id"] for v in variants] == [str(i) for i in range(1, 11)]
+    assert [v["name"] for v in variants] == [
+        "Bold question", "Clean offer", "Meet the expert", "Before and after",
+        "Text preview", "Full photo", "Product spotlight", "Client quote",
+        "Appointment card", "Three benefits",
+    ]
+    assert variants[5]["specName"] == "Full-photo hero"
+    assert variants[9]["specName"] == "Three quick benefits"
+    assert all(v["version"] == "v1" for v in variants)
+    assert src["layoutVariants"]["privateVariant"]["id"] == "custom"
+    assert src["ghlBuild"]["workflowFamily"] == "customer-replied-conversation-ai"
+    assert "Customer Replied" in " ".join(src["ghlBuild"]["automations"])
+
+
+@pytest.mark.parametrize("text", _AD_TO_TEXT_PHRASES)
+def test_ad_to_text_phrases_match_the_ad_to_text_template(catalog, text):
+    d = fm.match_funnel(text, catalog)
+    assert d["matched_template"] == "ad-to-text"
+    assert d["confidence"] >= d["threshold"]
+    assert d["decision"] in (fm.DEC_USE, fm.DEC_SUGGEST, fm.DEC_HONOR_USER)
+
+
+def test_ad_to_text_instantiates_one_mobile_page(catalog):
+    pages = fm.instantiate_pages(catalog.get("ad-to-text"))
+    assert len(pages) == 1
+    assert pages[0]["path"] == "ad-to-text-mobile-page"
+    assert pages[0]["blocks"]
+
+
+def test_ad_to_text_is_not_matched_by_unrelated_requests(catalog):
+    for text in ("a sourdough bread recipe blog about hydration ratios",
+                 "my favorite hiking trails in the pacific northwest"):
+        d = fm.match_funnel(text, catalog)
+        assert d["decision"] == fm.DEC_CREATE_NEW
+        assert d["matched_template"] != "ad-to-text"

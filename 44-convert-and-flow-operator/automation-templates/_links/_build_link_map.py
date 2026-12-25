@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """_build_link_map.py — generate funnel-to-automation.json.
 
-Maps each of the 38 shipped Skill-6 funnel templates to its RECOMMENDED follow-up
+Maps each of the 39 shipped Skill-6 funnel templates to its RECOMMENDED follow-up
 automation sequence(s) from the Skill-44 automation library. Every link is a
 RECOMMENDED DEFAULT — a guide and a resource, NEVER a rule or a requirement. The
 user can override, mix, customize, or ignore any of it.
@@ -185,6 +185,12 @@ LINKS = {
                   "welcome-indoctrination/soap-opera-sequence"],
     "why": "High-ticket application -> homework + booking nurture to drive show-up to the "
            "call; deadline urgency; pre-call bonding."},
+  "ad-to-text": {
+    "primary": "launch-ai/customer-replied-conversation-ai",
+    "secondary": [],
+    "why": "Ad to Text is a one-page SMS conversation opener -> the Customer Replied -> "
+           "Conversation AI (SMS + Chat) workflow family owns the guarded native reply; "
+           "no email nurture."},
   "ask-campaign": {
     "primary": "welcome-indoctrination/soap-opera-sequence",
     "secondary": ["welcome-indoctrination/new-subscriber-indoctrination",
@@ -468,13 +474,13 @@ def main():
         json.dump(out, f, indent=2)
 
     # coverage assertions
-    assert len(links) == 38, f"expected 38 funnel links, got {len(links)}"
+    assert len(links) == 39, f"expected 39 funnel links, got {len(links)}"
     prim = {
         l["primary_followup"]["category"] + "/" + l["primary_followup"]["automation_id"]
         for l in links
     }
     print(f"wrote {out_path}")
-    print(f"funnel links: {len(links)} (expected 38)")
+    print(f"funnel links: {len(links)} (expected 39)")
     print(f"distinct automations referenced as primary: {len(prim)}")
     print(f"automations on disk: {len(aidx)}")
     print(
