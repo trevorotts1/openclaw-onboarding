@@ -114,6 +114,12 @@ class Skill71Adapter:
                 recovery_action="Read what Skill 71 says before anything is asked again; nothing was finished.")
         except skill71.SkillRefused as exc:
             self._pass_on_reports(command)
+            if exc.remarks is not None:  # the owner reads what the reviewer meant; the full text of it stays in the record
+                sentences = skill71.remarks_in_words(exc.remarks)
+                return records.result_for(
+                    command, "failed", skill71.review_message(sentences), self._at(), failure_code=exc.code,
+                    recovery_action="Ask for the page again: the writer starts from the reviewer's remarks, and the new words are reviewed anew.",
+                    details={"remarks": sentences, "full_text": "\n".join(exc.lines)})
             message = " ".join([f"{exc.what} refused:", "; ".join(exc.lines) or f"exit code {exc.exit_code}"])
             return records.result_for(
                 command, "failed", skill71.line_text(message), self._at(), failure_code=exc.code,
@@ -643,6 +649,10 @@ class Skill71Adapter:
                               folder=str(run_dir), timeout=WRITE_SECONDS)
         if answer.get("exit_code"):
             stopped = [line for line in (answer.get("output") or "").splitlines() if line.strip().startswith("- ")]
+            for name, node in self._stopped(client_id, run_id):
+                _, by_review, remarks = str(node.get("blocked_reason") or "").partition(REVIEW_FAILED)
+                if by_review:
+                    raise skill71.SkillRefused("the writing of the page", [f"{name}: {node['blocked_reason']}"], remarks=remarks)
             raise skill71.SkillRefused("the writing of the page", self._why_stopped(client_id, run_id) or stopped or skill71.output_lines(answer))
         self._desk("primary", folder, run_dir)
         answer = skill71.call(self.host, [sys.executable, Path(folder).parent / "shared-utils/signature_launch/design/conversion/conversion_plan.py",
@@ -650,11 +660,14 @@ class Skill71Adapter:
         if answer.get("exit_code"):
             raise skill71.SkillRefused("conversion_plan.py", skill71.output_lines(answer), answer.get("exit_code"))
 
+    def _stopped(self, client_id, run_id):
+        nodes = (self._json_first(client_id, run_id, "private/runner-state.json")[2] or {}).get("nodes") or {}
+        return [(name, node) for name, node in nodes.items() if node.get("status") == "blocked"]
+
     def _why_stopped(self, client_id, run_id):
         """What each stopped piece of writing said last: the runner itself keeps only that it stopped."""
-        nodes = (self._json_first(client_id, run_id, "private/runner-state.json")[2] or {}).get("nodes") or {}
         return [skill71.line_text(f"{name}: {str(node.get('retry_context') or node.get('blocked_reason')).split('Stderr tail:')[-1]}")
-                for name, node in nodes.items() if node.get("status") == "blocked"]
+                for name, node in self._stopped(client_id, run_id)]
 
     def _keep_client_choices(self, client_id, run_id, kept):
         """Put the client's checkout, imported launch plan and publishing target back in the intake Skill 71 wrote anew:

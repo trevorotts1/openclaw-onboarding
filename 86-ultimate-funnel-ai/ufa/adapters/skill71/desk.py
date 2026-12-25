@@ -122,6 +122,11 @@ def form_asks(page):
     return asked - {"full_name"} | ({"first_name", "last_name"} if "full_name" in asked else set())
 
 
+def in_words(text):
+    """The words of a text without its marks and markers: how a sentence is compared between files that write it differently."""
+    return " ".join(re.findall(r"[^\W_]+", re.sub(r"\]\([^)\s]*\)", "] ", text).casefold()))
+
+
 def held_together(value, most=TEXT_PAIR):
     """The last two words of every text in `value` with a space that does not break, where the two are short enough for the narrowest place."""
     if isinstance(value, dict):
@@ -557,6 +562,8 @@ class Desk:
             f"{MOST_LETTERS} characters with its spaces: say a smaller thing in it rather than leave words out. Count the words and characters before you answer.",
             self.graded(sales),
             self.finished(sales),
+            "The manuscript, the public copy and the manifest hold the same sentences, word for word, and as many steps and items: what one has, all have. "
+            "Only the closing headline and the footer's name are not in the manuscript.",
             "## copy/public-copy.md",
             "The same public words without a section heading, a part heading, a CTA marker or any note. One text on each paragraph, in page order: "
             "an item's title and its text are two paragraphs, never `<title>: <text>` on one line. "
@@ -910,6 +917,7 @@ class Desk:
                 if done.returncode:
                     said = [line.strip() for line in (done.stdout + "\n" + done.stderr).splitlines() if line.strip()]
                     stopped += [line for line in said if "FAIL" in line.upper()] or said[-3:]
+            stopped += self.told_apart()
             stopped.append(stage_gate.copy_handoff_failure(copy / "copy-manifest.json", copy / "public-copy.md", copy / "internal-manuscript.md"))
         else:
             stopped.append(stage_gate.run_builtin("gate:brand_fonts", [
@@ -921,6 +929,37 @@ class Desk:
             raise Stop(*stopped)
         if stage == "copy":
             self.small_texts()
+
+    def told_apart(self):
+        """Every sentence that one of the three files of the words has and another does not: a page is built from one, reviewed from another."""
+        import validate_copy_structure
+
+        names = [f"copy/{one}" for one in ("copy-manifest.json", "public-copy.md", "internal-manuscript.md")]
+        if not all((self.run / name).is_file() for name in names):
+            return []  # the checks beside this one say so
+        held, (public, private) = read(self.run / names[0]), ((self.run / name).read_text(encoding="utf-8") for name in names[1:])
+        units, lines = validate_copy_structure.parse_manuscript(private)[0], []
+        within = {name: f" {in_words(re.sub(r'<!--.*?-->', ' ', text, flags=re.S))} " for name, text in ((names[1], public), (names[2], private))}
+
+        def missing(where, value, files):
+            if isinstance(value, (dict, list)):
+                for one in value.values() if isinstance(value, dict) else value:
+                    missing(where, one, files)
+            elif isinstance(value, str) and re.search(r"[^\W\d_]", value):
+                gone = [name for name in files if f" {in_words(value)} " not in within[name]]
+                if gone:
+                    lines.append(f"{where} says '{' '.join(value.split())}', and {' and '.join(gone)} {'do' if len(gone) > 1 else 'does'} not: "
+                                 "the same sentence stands word for word in every file")
+
+        for section, blocks in (held.get("copy") or {}).items():
+            missing(f"{names[0]}, section {section},", blocks, names[1:])
+        parts = held.get("parts") or {}
+        missing(f"{names[0]}, the closing headline,", (parts.get("closing") or {}).get("headline"), names[1:2])
+        for unit in units:
+            if unit.kind != "row" and f" {in_words(unit.text)} " not in within[names[1]]:  # a table's cells stand apart in the public words
+                for one in re.split(r"(?<=[.!?])\s+", unit.text):
+                    missing(f"{names[2]}, section {unit.section},", one, names[1:2])
+        return lines
 
     def trial(self, stage):
         """What stops the page from being put together from these words, tried in a folder of its own."""

@@ -205,6 +205,66 @@ class Writing(unittest.TestCase):
             ask()
             self.assertEqual(desk.read(state)["nodes"], {}, "words that were never finished begin anew, with their review")
 
+    def test_an_owner_reads_why_the_words_did_not_pass_and_the_next_ask_starts_from_it(self):
+        """The first real page of a client ended with our own log line, cut off in the middle."""
+        from unittest import mock
+
+        said = json.dumps(["1) human_significance_in_benefits / benefit_distinctness: Benefits 2 and 3 collapse into the same Friday payoff. "
+                           "2) how_to_final_step: copy/internal-manuscript.md has seven steps. promise scored 7: The promise is not the one the owner gave, i.e. it is weaker"])
+        with tempfile.TemporaryDirectory() as folder:
+            host = rig.ScriptedSkill71Host(folder)
+            adapter = rig.Skill71Adapter(host, None)
+            command, run = rig.page_revision_commands({"page_kind": "opt_in", "form_id": "form-1"}), Path(host.run_folder(rig.CLIENT, rig.RUN))
+            adapter._latest_body = lambda *_: offer(offer_name="The Class")
+            adapter._desk = adapter._pass_on_reports = lambda *_: None
+            adapter._answered("", command, run, "opt_in", "long-form", None)
+            reason = adapter_module.REVIEW_FAILED + said
+            desk.write(run / "private/runner-state.json", {"nodes": {"copy:work:stage": {"status": "blocked", "blocked_reason": reason},
+                                                                     "copy:stageclose:stage": {"status": "blocked", "blocked_reason": "FAIL - stage copy"}}})
+            adapter._handlers = {**adapter._handlers, command["action"]: lambda _: adapter._write_words(SKILL_71, rig.CLIENT, rig.RUN, run)}
+            with mock.patch.object(adapter_module.skill71, "call", return_value={"exit_code": 1, "output": "- blocked: copy:work:stage"}):
+                answer = adapter.handle(command)
+            self.assertEqual(answer["state"], "failed")
+            self.assertEqual(answer["message"], "No page was made: its words did not pass our own review. Benefits 2 and 3 collapse into the same Friday payoff. "
+                             "The promise is not the one the owner gave, i.e. it is weaker. Ask for the page again and the writer starts from these remarks.")
+            self.assertEqual(answer["details"]["full_text"], "copy:work:stage: " + reason, "the record keeps all of it")
+            adapter._answered("", command, run, "opt_in", "long-form", None)
+            again = desk.read(run / "private/runner-state.json")["nodes"]
+            self.assertEqual(again, {"copy:work:stage": {"status": "pending", "attempts": [], "retry_context": f"\n{adapter_module.RETURNED}\n{said}\n"}})
+        words = adapter_module.skill71
+        for remarks in ("", "word " * 90, '"one"', "A sentence of the reviewer's. " * 40, " ".join(f"Sentence {n} of the reviewer's." for n in range(40))):
+            told = words.review_message(words.remarks_in_words(remarks))
+            self.assertEqual(words.line_text(told), told, "it is never cut")
+            self.assertTrue(told.endswith("Ask for the page again and the writer starts from these remarks."))
+
+    def test_a_sentence_that_one_file_of_the_words_has_and_another_has_not_goes_back_to_the_writer(self):
+        """The review of a real page found seven steps against six, and spent on that the one return meant for the words."""
+        manuscript = ("# Private\n\n<!-- An old line. -->\n\n## Section 1: Hero\n\n**Own your week.**\n\nPlan it in *two* hours.\n\n"
+                      "**[CTA BUTTON: Claim my week]**\n[CTA MICROCOPY: The workbook is yours.]\n\n## Section 11: Steps\n\n1. Choose your place.\n2. Bring your list.\n")
+        public = ("Own your week.\n\nPlan it in two hours.\n\n[Claim my week](#sign-up)\n\nThe workbook is yours.\n\n1. Choose your place.\n\n2. Bring your list.\n\n"
+                  "Begin now.\n\nWalk Bakery\n")
+        manifest = {"title": "A tab's own title", "copy": {"1": {"headline": "Own your\u00a0week.", "support": ["Plan it in two hours."]},
+                                                          "11": {"steps": [{"number": "1.", "text": "Choose your place."}, {"number": "2.", "text": "Bring your list."}]}},
+                    "parts": {"closing": {"headline": "Begin now."}, "footer": {"name": "Walk Bakery"}}}
+
+        def told(private=manuscript, page=public, held=manifest):
+            with tempfile.TemporaryDirectory() as folder:
+                desk.write(Path(folder) / "writing/facts.json", {})
+                for name, value in (("internal-manuscript.md", private), ("public-copy.md", page), ("copy-manifest.json", held)):
+                    desk.write(Path(folder) / "copy" / name, value)
+                return desk.Desk(SKILL_71, folder).told_apart()
+
+        self.assertEqual(told(), [])
+        line, = told(private=manuscript.replace("Plan it in *two* hours.", "Plan it in one evening. <!-- Plan it in two hours. -->"),
+                     page=public.replace("two hours.", "two hours. Plan it in one evening."))
+        self.assertIn("section 1, says 'Plan it in two hours.', and copy/internal-manuscript.md does not", line)
+        line, = told(private=manuscript + "3. Print the plan.\n")
+        self.assertIn("copy/internal-manuscript.md, section 11, says 'Print the plan.', and copy/public-copy.md does not", line)
+        line, = told(held={**manifest, "parts": {"closing": {"headline": "Begin today."}}})
+        self.assertIn("the closing headline, says 'Begin today.', and copy/public-copy.md does not", line)
+        self.assertIn("section 1, says 'Own your day.', and copy/public-copy.md and copy/internal-manuscript.md do not",
+                      told(held={**manifest, "copy": {"1": {"headline": "Own your day."}}})[0])
+
     def test_the_logo_colours_are_the_clients_or_asked_for(self):
         with tempfile.TemporaryDirectory() as folder:
             told = Path(folder) / "writing/facts.json"

@@ -8,6 +8,8 @@ All notable changes to this skill are documented here.
 - An owner who chose what the sign-up form asks for can build that page with a form of the account again. The form's public page was asked for under the name of Python itself, which Convert & Flow refuses (403, error code 1010), so the owner read "could not be read (HTTPError)" whatever the form asked. The request now carries our own name, as every other read of a public page does.
 - A form with no field at all is called that: "has no fields yet, so nobody can fill it in", with the fields to add. Before, it read like a form that asks for something else.
 - When Convert & Flow does not show the form, the owner reads what it answered and what to do next. A form that is not there (400 or 404) is told apart from one that could not be shown.
+- The three files of a page's words are compared before the review reads them. A sentence that the manifest has and the manuscript or the public copy has not, or a seventh step where the page shows six, goes back to the writer within its own tries. Before, the review found it, and spent on it the one return that is meant for the words. No review, mark or number of tries changed.
+- An owner whose page the review of its words refused reads that no page was made, the reviewer's own sentences, and that asking again starts from them. Before, the reason was our own log line, cut off in the middle. The full text stays in the record (`details.full_text`).
 
 ## [v1.0.6] - December 24, 2026
 
