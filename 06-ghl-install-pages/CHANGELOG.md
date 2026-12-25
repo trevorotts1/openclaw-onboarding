@@ -1,3 +1,12 @@
+## [v27.1.130] - 2026-12-25 - a page whose words we write can go on after the owner's yes
+
+- The dispatcher asked for an owner approval of kind `copy`, and no part of the system could give one, so a "write it for me" page waited for good. The kind exists now in the owner approval helper, the approval check and Command Center (migration 197). It is a yes to the words only: it implies no other kind and permits no live write.
+- `v2_dispatcher.py` now asks for the account and the client the way Command Center records them. Before, both comparisons failed for every real record, so the yes would have been refused even with the kind known.
+- A waiting job says why: no yes yet, the words changed after the yes, another account, run out, taken back, or Command Center not reachable.
+- The steps stand where they are read: `v2-autonomous-build-sop.md` P2.5, `SKILL.md`, the copywriter's card and `routing/copy-dependency.json` (`next_steps`). Set `status: APPROVED` first, then ask, because the yes is bound to the whole file.
+- The helper takes exactly one file for this kind, refuses a hash that is not that file's, and says in plain words when Command Center is too old to know the kind.
+- When a yes has run out or was taken back, asking again really asks the owner again. Before, the helper handed the same dead yes back, so the job could never go on.
+
 ## [v27.1.129] - 2026-12-25 - the template matcher knows the Ad to Text funnel type
 
 - `funnel-templates/lead/ad-to-text.json` adds the one short-form Ad to Text funnel type the spec calls for: a single mobile page, ten versioned `layoutVariants` (hero.ts design ids 1-10 + private custom), and `ghlBuild.workflowFamily: customer-replied-conversation-ai`. `funnel-templates/lead/_index.json` count 9->10, `tools/catalog-index.json` rebuilt 38->39, and the funnel-matcher selftests now cover the type (13->18 cases). Existing funnel types are unchanged.
