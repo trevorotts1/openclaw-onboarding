@@ -113,9 +113,11 @@ the same key on to the new address. `safe_http.py` is the one opener for Python'
 | `open_keyed(request, timeout=30)` | refused: `urllib.error.HTTPError` with the 3xx code and a plain sentence. The second address gets nothing. |
 | `open_download(request, timeout=30)` | only for a file that lies behind a redirect. Followed for GET, without the key (only User-Agent, Accept and Range go on), only to https and only to a public address. |
 
-In `shared-utils/` itself: `from safe_http import open_keyed`. In a skill, put this function in the file that sends and
-take the opener once at the top of the file. It finds `shared-utils` the way the other helpers are found. On a box whose
-`shared-utils` is older it does the same in short, so the skill keeps working and the key still goes nowhere else:
+Put this function in the file that sends and take the opener once at the top of the file. It finds `shared-utils` the way
+the other helpers are found. On a box whose `shared-utils` is older it does the same in short: the skill keeps working and
+the key still goes nowhere else, only the look at the new address (https and public) is missing there. A file in
+`shared-utils/` that already imports its neighbours by name may write `from safe_http import open_keyed` instead, but not
+`fleet_preflight.py` and `embedding_health.py`: `update-skills.sh` also fetches those two without the rest.
 
 ```python
 def _safe_http():
@@ -159,4 +161,5 @@ Everything else has the switch built in, so it needs no file of ours:
 | `google-genai` | `types.HttpOptions(client_args={"follow_redirects": False})` |
 | `openai` | `http_client=openai.DefaultHttpxClient(follow_redirects=False)` |
 
-`tests/unit/safe-http.test.py` proves it on two local servers.
+`tests/unit/safe-http.test.py` proves the Python calls, this function, `requests`, `curl` and `fetch` (in Node) on two
+local servers. A test that replaces `urllib.request.urlopen` has to replace `_open_keyed` in the sending file instead.

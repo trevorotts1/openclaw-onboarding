@@ -24,7 +24,7 @@ SHARED = pathlib.Path(__file__).resolve().parents[2] / "shared-utils"
 sys.path.insert(0, str(SHARED))
 import safe_http  # noqa: E402
 
-KEY = "MADE-UP-KEY-0123456789"
+KEY = "MADE-UP-KEY-abcdef"
 CODES = (301, 302, 303, 307, 308)
 FILE = b"the picture"
 LOADER = re.search(r"```python\n(def _safe_http\(\):\n.*?\n)\n_open_keyed = ",
