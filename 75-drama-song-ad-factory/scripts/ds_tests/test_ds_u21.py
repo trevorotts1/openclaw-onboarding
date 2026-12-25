@@ -1531,6 +1531,9 @@ def test_the_chat_photo_command_puts_the_picture_where_the_order_names_it(root):
     bad.write_bytes(b"not a picture at all")
     refused = agent(bad)
     assert refused.returncode == 2 and "JPG or PNG" in refused.stdout
+    assert json.loads(refused.stdout)["say"] == (
+        'We could not open the photo you sent. Send it again as a JPG or PNG. '
+        'Tap "Send a photo".')
     assert not (run.folder / STAR_PHOTO).exists()
     assert decisions.read(run.folder, "photo")["status"] == "open"
 
@@ -1543,6 +1546,7 @@ def test_the_chat_photo_command_puts_the_picture_where_the_order_names_it(root):
     # and once it is closed, the same command changes nothing
     again = agent(picture)
     assert again.returncode == 2 and json.loads(again.stdout)["saved"] is False
+    assert json.loads(again.stdout)["say"] == "Nothing is waiting for an answer there."
     assert (run.folder / STAR_PHOTO).read_bytes() == picture.read_bytes()
 
 

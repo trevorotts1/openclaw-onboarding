@@ -587,11 +587,12 @@ def place_photo(run_dir, file):
     bad place the order names. pauses.py closes the card by itself once it opens."""
     src = Path(file)
     if not _is_picture(src):
-        return {"saved": False, "say": "That file is not a picture the studio can open. "
-                                       "Ask the client to send it again as a JPG or PNG."}
+        from intake_preflight import factory
+        msg = factory.client_message("problem-photo-unusable")
+        return {"saved": False, "say": "%s %s" % (msg["what_went_wrong"], msg["what_to_do"])}
     bad = _first_bad(run_dir)
     if not bad:
-        return {"saved": False, "say": "Nothing is waiting for a photo there. Nothing was changed."}
+        return {"saved": False, "say": client_line("answer-nothing-there")}
     _put_picture(src, run_dir, bad[0])
     return {"saved": True, "say": client_line("answer-saved")}
 
