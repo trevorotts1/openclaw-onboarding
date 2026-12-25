@@ -59,7 +59,8 @@ class Writing(unittest.TestCase):
                 "page_pictures": "\n".join([*lines, lines[0]])}
         asked = writing.missing(said, "opt_in", "standard")
         self.assertEqual([one["name"] for one in asked if not one.get("optional")], ["page_pictures"])
-        self.assertRegex(asked[0]["question"], "^This page has up to 13 places for a picture and shows none twice, and you sent 12 different ones. Send 1 more. Send the "\n                                                 "addresses of your own pictures")
+        self.assertRegex(asked[0]["question"], "^This page has up to 13 places for a picture and shows none twice, and you sent 12 different ones. Send 1 more. Send the "
+                                                 "addresses of your own pictures")
         said["page_pictures"] += "\nhttps://storage.googleapis.com/msgsndr/here/media/12.png Bread 12"
         self.assertEqual(writing.missing(said, "opt_in", "standard"), [])
         for look, places in (("A", 13), ("Block", 13), ("B Circle", 15), ("the hybrid one", 15)):  # 14 places were found only in a cloud computer
