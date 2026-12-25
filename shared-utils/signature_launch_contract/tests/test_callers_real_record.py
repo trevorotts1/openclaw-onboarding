@@ -49,12 +49,21 @@ shape = load("shape50", "50-email-engine/tools/s49_launch_shape.py")
 board = load("board71", "71-blackceo-signature-page/scripts/design_board.py")
 receiver = load("receiver44", "44-convert-and-flow-operator/tools/siglaunch/receiver/receiver.py")
 products = load("products", "shared-utils/ghl/products_prices.py")
+engine50 = load("engine50", "50-email-engine/run_email_engine.py")
+visual = load("visual71", "71-blackceo-signature-page/scripts/visual_repair.py")
 vlp = dispatch.vlp
 
 LAUNCH = {"launch_id": "launch-1", "tenant_id": "A typed company name", "location_id": ACCOUNT, "status": "approved",
           "test_only": False}
 LAUNCH_HASH = vlp.plan_document_hash(LAUNCH)
 PEOPLE = {"client_identity_ref": OWNER, "worker_identity_ref": "worker:agent"}
+DEPLOY_RUN = "run-seam-81"
+DEPLOY_EMAILS = b'{"emails": []}'
+DEPLOY_HASH = hashlib.sha256(DEPLOY_EMAILS).hexdigest()
+PICTURE_PAGE = '<!doctype html><html><body><section data-section="1"><h1>TEST-ONLY</h1>' \
+               '<img src="https://media.example.test/one.png" alt="TEST-ONLY" data-image-slot="IMG-001">' \
+               '</section></body></html>'
+PICTURE_HASH = hashlib.sha256(PICTURE_PAGE.encode("utf-8")).hexdigest()
 
 
 def cli44(*names):
@@ -96,6 +105,25 @@ def ask_paid49(box, approval_id):
     claim = {"approval_id": approval_id, "kind": "paid_asset_budget", "cap_minor": 2500, "currency": "USD"}
     dispatch._check_scoped_approvals(LAUNCH, [claim], "local_only", paid_images=True, **PEOPLE)
     return True
+
+
+def ask_deploy50(box, approval_id):
+    run = box.tmp / DEPLOY_RUN
+    (run / "working" / "copy").mkdir(parents=True, exist_ok=True)
+    (run / "working" / "deploy").mkdir(parents=True, exist_ok=True)
+    (run / "working" / "copy" / "emails.json").write_bytes(DEPLOY_EMAILS)
+    (run / "working" / "deploy" / "approval.json").write_text(json.dumps({"approval_id": approval_id}),
+                                                             encoding="utf-8")
+    return engine50._chk_deploy_approval(run)[0]
+
+
+def ask_paid_picture71(box, approval_id):
+    run = box.tmp / "picture-run"
+    page = run / "responsive-html" / "index.html"
+    if not page.is_file():
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text(PICTURE_PAGE, encoding="utf-8")
+    return visual.recorded_paid_approval(run, approval_id, "IMG-001") is not None
 
 
 def ask_plan50(box, approval_id):
@@ -172,7 +200,10 @@ CALLERS = {
     "49 going live": (ask_publish49, "publish", LAUNCH_HASH, {}),
     "49 paid pictures": (ask_paid49, "paid_asset_budget", LAUNCH_HASH, {"cap_minor": 2500, "currency": "USD"}),
     "50 launch plan": (ask_plan50, "plan_build", LAUNCH_HASH, {}),
+    "50 email deploy": (ask_deploy50, "email_deploy", DEPLOY_HASH, {"action": "email_deploy", "object_key": DEPLOY_RUN}),
     "71 design board": (ask_board71, "design_board", HEX, {}),
+    "71 paid picture": (ask_paid_picture71, "paid_asset_budget", PICTURE_HASH,
+                        {"action": "picture.remake", "object_key": "IMG-001"}),
     "44 follow-up build": (ask_plan_mode44, "plan_build", HEX, {"answers": ONCE}),
     "44 product": (ask_product44, "automation_write", HEX, PRODUCT),
     "44 receiver": (ask_receiver44, "plan_build", HEX, {"action": "workflows_draft_build"}),
@@ -181,7 +212,8 @@ CALLERS = {
 }
 # these four bind the person who said yes; every other caller binds the company
 PERSON = ("49 launch plan", "49 going live", "49 paid pictures", "50 launch plan")
-BOX_ACCOUNT = ("49 placeholder pictures", "71 design board", "44 quality check, plan", "44 quality check, session")
+BOX_ACCOUNT = ("49 placeholder pictures", "50 email deploy", "71 design board", "71 paid picture",
+               "44 quality check, plan", "44 quality check, session")
 every_caller = pytest.mark.parametrize("name", CALLERS)
 
 
@@ -318,9 +350,106 @@ def test_the_run_s_own_account_wins_over_the_box_s(box):
     ("44 quality check, plan", {"answers": {"publish": "DRAFT", "reentry": "ALLOW-MULTIPLE"}}),
     ("49 paid pictures", {"cap_minor": 2499}),
     ("49 paid pictures", {"currency": "EUR"}),
+    ("50 email deploy", {"object_key": "another-run"}),
+    ("71 paid picture", {"object_key": "IMG-002"}),
 ])
 def test_a_yes_to_something_else_is_refused(box, name, change):
     assert not accepts(box, name, yes(box, name, **change))
+
+
+def test_a_yes_for_another_account_with_the_run_name_between_commas_is_refused(box):
+    """The old scope check split the record's JSON text at commas, so a word between commas matched."""
+    assert not accepts(box, "50 email deploy",
+                       yes(box, "50 email deploy", location=OTHER, object_key="x,%s,y" % DEPLOY_RUN))
+    assert not accepts(box, "50 email deploy",
+                       yes(box, "50 email deploy", location=ACCOUNT[:6], object_key="x,%s,y" % DEPLOY_RUN))
+    assert not accepts(box, "50 email deploy",
+                       yes(box, "50 email deploy", object_key="x,%s,y" % DEPLOY_RUN))
+    assert not accepts(box, "71 paid picture",
+                       yes(box, "71 paid picture", location=OTHER, object_key="x,IMG-001,y"))
+    assert not accepts(box, "71 paid picture",
+                       yes(box, "71 paid picture", location=ACCOUNT[:6], object_key="x,IMG-001,y"))
+    assert not accepts(box, "71 paid picture", yes(box, "71 paid picture", object_key="x,IMG-001,y"))
+
+
+def test_a_free_text_scope_naming_the_run_or_picture_is_no_yes(box):
+    for name, words in (("50 email deploy", DEPLOY_RUN), ("71 paid picture", "IMG-001")):
+        for location in (OTHER, ACCOUNT):
+            row = yes(box, name, location=location)
+            box.cc.rows[row]["scope"] = words
+            for key in ("location_id", "action", "object_key"):
+                box.cc.rows[row].pop(key, None)
+            assert not accepts(box, name, row), (name, location)
+
+
+def test_a_hand_made_local_approval_file_is_never_the_owners_yes(box):
+    run = box.tmp / "picture-run"
+    page = run / "responsive-html" / "index.html"
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text(PICTURE_PAGE, encoding="utf-8")
+    (run / "private").mkdir(parents=True, exist_ok=True)
+    (run / "private" / "approvals.json").write_text(json.dumps([{
+        "status": "approved", "kind": "paid_asset_budget", "approval_id": "hand-made-1", "slot": "IMG-001",
+        "expires_at": "2999-01-01T00:00:00Z", "tenant_id": "other-tenant", "location_id": OTHER,
+        "scope": "whatever"}]), encoding="utf-8")
+    assert visual.recorded_paid_approval(run, "hand-made-1", "IMG-001") is None
+
+
+def test_the_runs_own_account_is_the_paid_pictures_account(box):
+    run = box.tmp / "picture-run"
+    page = run / "responsive-html" / "index.html"
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text(PICTURE_PAGE, encoding="utf-8")
+    (run / "intake.json").write_text(json.dumps({"design_system": 2, "location_id": OTHER}), encoding="utf-8")
+    assert visual.recorded_paid_approval(run, yes(box, "71 paid picture", location=OTHER), "IMG-001") is not None
+    assert visual.recorded_paid_approval(run, yes(box, "71 paid picture"), "IMG-001") is None
+
+
+def test_the_boxes_own_account_is_the_email_deploys_account(box):
+    run = box.tmp / DEPLOY_RUN
+    (run / "working" / "copy").mkdir(parents=True, exist_ok=True)
+    (run / "working" / "deploy").mkdir(parents=True, exist_ok=True)
+    (run / "working" / "copy" / "emails.json").write_bytes(DEPLOY_EMAILS)
+    approval = run / "working" / "deploy" / "approval.json"
+    good = yes(box, "50 email deploy")
+    approval.write_text(json.dumps({"approval_id": good}), encoding="utf-8")
+    assert engine50._chk_deploy_approval(run)[0] is True  # control, with this box's account
+    wrong = box.cc.mint("email_deploy", DEPLOY_HASH, location=OTHER, action="email_deploy", object_key=DEPLOY_RUN)
+    approval.write_text(json.dumps({"approval_id": wrong}), encoding="utf-8")
+    assert engine50._chk_deploy_approval(run)[0] is False  # another account's yes is not this box's
+
+
+@pytest.mark.parametrize("name", list(CALLERS))
+def test_a_yes_on_a_shared_command_center_belongs_to_the_boxes_account(box, name, monkeypatch):
+    assert accepts(box, name, yes(box, name)), "control: the honest yes passes on one company"
+    monkeypatch.setenv("MC_TENANT_REGISTRY_JSON", json.dumps({
+        "a.example.test": {"tenantId": fake.TENANT, "kind": "self"},
+        "b.example.test": {"tenantId": "other-tenant", "kind": "self"}}))
+    monkeypatch.delenv("MC_TENANT_PUBLIC_URL", raising=False)
+    monkeypatch.delenv("MC_TENANT_ID", raising=False)
+    assert accepts(box, name, yes(box, name))
+
+
+@pytest.mark.parametrize("name", BOX_ACCOUNT)
+def test_a_served_record_of_a_company_the_box_does_not_serve_is_refused(box, name, monkeypatch):
+    monkeypatch.setenv("MC_TENANT_REGISTRY_JSON", json.dumps({
+        "a.example.test": {"tenantId": fake.TENANT, "kind": "self"},
+        "b.example.test": {"tenantId": "other-tenant", "kind": "self"}}))
+    approval_id = yes(box, name, tenant="third-tenant")
+    box.cc.rows[approval_id]["_served_anyway"] = True
+    assert not accepts(box, name, approval_id)
+
+
+@pytest.mark.parametrize("name", BOX_ACCOUNT)
+def test_a_registered_public_host_names_the_boxes_tenant_on_a_shared_command_center(box, name, monkeypatch):
+    monkeypatch.setenv("MC_TENANT_REGISTRY_JSON", json.dumps({
+        "a.example.test": {"tenantId": fake.TENANT, "kind": "self"},
+        "b.example.test": {"tenantId": "other-tenant", "kind": "self"}}))
+    monkeypatch.setenv("MC_TENANT_PUBLIC_URL", "https://a.example.test")
+    assert accepts(box, name, yes(box, name))
+    other = yes(box, name, tenant="other-tenant")
+    box.cc.rows[other]["_served_anyway"] = True
+    assert not accepts(box, name, other)
 
 
 def test_a_picture_budget_is_never_a_yes_to_go_live(box):

@@ -1,5 +1,10 @@
 # Changelog — Skill 50 (email-engine)
 
+## [2.0.16] - 2026-12-25 - the deploy's yes is verified for this box's account and this run
+
+- `run_email_engine.py` P4 asked Command Center's record for the bare run name only, and the shared scope match split JSON scope text at commas, so a yes for another account whose object name held the run name between commas (or a free-text yes that named it) was accepted, and an honest yes with the plain run name was refused. The check now asks the shared verifier for this box's account and this run as the request's account and object; the copy sha256, kind, expiry and taking back are checked as before.
+- `ENGINE-PIN.sha256` recomputed with the engine-pin-guard formula over the changed enforcement set. Tests: `tests/test_deploy_approval.py`, `shared-utils/signature_launch_contract/tests/test_callers_real_record.py` and the engine self-test.
+
 ## [2.0.15] - 2026-12-25 - the launch plan's yes is recognized in the email intake
 
 - `tools/s49_launch_shape.py` asked Command Center's record for a bare word it never holds, so the owner's yes to the plan was refused and no email brief could be made. It now compares the record's account with the launch's own `location_id`; plan hash, kind, person, end date and taking back are checked as before.

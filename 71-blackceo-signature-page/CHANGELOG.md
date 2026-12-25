@@ -1,3 +1,7 @@
+## [1.3.56] - 2026-12-25 - a paid picture remake's yes comes from Command Center
+
+- `scripts/visual_repair.py`: a paid-picture remake read a JSON record from the run folder (`private/approvals/`, `private/receipts/`, `private/approvals.json`) and trusted its own `status: approved`, so a file the run could write unlocked a remake for any account or tenant. It now verifies the id live with the shared `approval_record.py`: kind `paid_asset_budget`, the sha256 of `responsive-html/index.html`, and the run's own account (this box's account when the run names none) with the picture slot named in the request. Unknown, expired, taken back, another account, another page or another slot is refused; no local file counts. `references/design-system-2.md` and `references/artifact-contracts.md` state the flow.
+
 ## [1.3.55] - 2026-12-25 - the client's yes to the design board is recognized
 
 - `design_board.py approve --approval-id` asked Command Center's record for the bare word `design_board` and for a typed company name, so every honest yes was refused and the page stopped at its board. It now compares the record's account with the run's own (this box's account when the run names none) and the company with the one this box's Command Center serves. A yes for another account, another board or another kind, one that ran out or was taken back, is still refused.

@@ -84,6 +84,9 @@ beside it count only when Command Center itself wrote them as a list (the two PL
 answers), never when they stand in text. The company is the one this box serves
 (``box_tenant``), because COMPANY_SLUG need not be Command Center's tenant id.
 A caller whose run names no account asks for ``box_account()``.
+Where one Command Center serves several companies (no single tenant for the box), the
+record's tenant must be one the box's registration lists, and the request's account still
+binds the yes.
 
 Environment (same names cc_board.py uses): MISSION_CONTROL_URL (base URL),
 MC_API_TOKEN (bearer), CC_BOARD_TIMEOUT (seconds, default 8). When
@@ -257,6 +260,13 @@ def box_account() -> str:
         return _sibling("ghl_creds").resolve_tenant_id()[0] or ""
     except Exception:  # noqa: BLE001 - unknown, never a guess
         return ""
+
+def box_tenants():
+    """Every tenant the box's Command Center registration lists, or None when no registry is on record."""
+    try:
+        return _sibling("cc_loopback_host").tenant_ids()
+    except Exception:  # noqa: BLE001 - unknown, never a guess
+        return None
 
 def _refuse(code: str, message: str = ""):
     raise ApprovalRefused(code, message)
@@ -513,18 +523,24 @@ def _when(value):
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def _bind_identity(rec: dict, value, identity_kind) -> str:
+def _bind_identity(rec: dict, value, identity_kind, served_tenants=None) -> str:
     """Bind the caller's identity to the record; return the binding that held."""
     if identity_kind not in (None,) + IDENTITY_BINDINGS:
         _refuse("APPROVAL-NOT-FROM-AUTHORITY",
                 "identity_kind must be one of %s" % ", ".join(IDENTITY_BINDINGS))
     wanted = _clean_ref(value)
-    if not wanted:
-        _refuse("APPROVAL-IDENTITY", "no client identity was supplied for the check")
     actor = rec.get("consenting_actor_ref")
     tenant = rec.get("tenant_ref")
 
     if identity_kind == "tenant":
+        if not wanted:
+            # A Command Center serving several companies: the request's own account binds the yes,
+            # and its company must be one the box's registration lists.
+            if served_tenants and tenant and any(_same(tenant, t) for t in served_tenants):
+                return "tenant"
+            _refuse("APPROVAL-IDENTITY",
+                    "the approval belongs to a different client" if served_tenants
+                    else "no client identity was supplied for the check")
         if tenant and _same(tenant, wanted):
             return "tenant"
         # A 1.0 record carries one field that cannot say which it is. Binding it
@@ -535,10 +551,14 @@ def _bind_identity(rec: dict, value, identity_kind) -> str:
         _refuse("APPROVAL-IDENTITY", "the approval belongs to a different client")
 
     if identity_kind == "actor":
+        if not wanted:
+            _refuse("APPROVAL-IDENTITY", "no client identity was supplied for the check")
         if actor and _same(actor, wanted):
             return "actor"
         _refuse("APPROVAL-IDENTITY", "the approval was given by a different person")
 
+    if not wanted:
+        _refuse("APPROVAL-IDENTITY", "no client identity was supplied for the check")
     # Undeclared: the person wins. Matching only the company is REFUSED, because
     # a tenant slug is not a consenting person and silently accepting it is the
     # wrong mapping this contract exists to stop.
@@ -552,7 +572,7 @@ def _bind_identity(rec: dict, value, identity_kind) -> str:
 
 
 def _check(rec: dict, approval_id, kind, plan_hash, scope, client_identity, cap, now,
-           identity_kind, request=None):
+           identity_kind, request=None, served_tenants=None):
     missing = [key for key in REQUIRED if key not in rec]
     if missing or not isinstance(rec.get("scope"), list) or not isinstance(rec.get("revoked"), bool):
         _refuse("APPROVAL-NOT-FROM-AUTHORITY",
@@ -584,7 +604,7 @@ def _check(rec: dict, approval_id, kind, plan_hash, scope, client_identity, cap,
     if not same_hash:
         _refuse("APPROVAL-HASH", "the approval is bound to a different plan hash")
 
-    binding = _bind_identity(rec, client_identity, identity_kind)
+    binding = _bind_identity(rec, client_identity, identity_kind, served_tenants)
 
     if rec["revoked"] is not False:
         _refuse("APPROVAL-REVOKED", "the approval was revoked")
@@ -621,11 +641,18 @@ def verify(approval_id, kind, plan_hash, scope, *, client_identity=None, cap=Non
     if not isinstance(test_only, bool):  # None/0/""/[] must never flip a mode (ENF-05)
         _refuse("APPROVAL-NOT-FROM-AUTHORITY", "test_only must be exactly True or False")
     env = os.environ if env is None else env
+    served_tenants = None
     if request is not None and (not client_identity or identity_kind == "tenant"):
         tenant = box_tenant()
         if tenant:
             client_identity, identity_kind = tenant, "tenant"
-    if not client_identity:
+        else:
+            listed = box_tenants()
+            if listed:
+                # A shared Command Center (several companies): the request's account binds the yes,
+                # and the record's company must be one this box's registration lists.
+                served_tenants, client_identity, identity_kind = listed, None, "tenant"
+    if not client_identity and served_tenants is None:
         client_identity = (env.get("COMPANY_SLUG") or "").strip()
         # COMPANY_SLUG is the routing tenant, never the consenting person.
         if client_identity and identity_kind is None:
@@ -641,7 +668,8 @@ def verify(approval_id, kind, plan_hash, scope, *, client_identity=None, cap=Non
         rec = normalize_record(_fetch(approval_id, env), authority="command-center")
         authority = "command-center"
     binding = _check(rec, approval_id if (not test_only or record is not None) else None,
-                     kind, plan_hash, scope, client_identity, cap, now, identity_kind, request)
+                     kind, plan_hash, scope, client_identity, cap, now, identity_kind, request,
+                     served_tenants)
     return {
         "ok": True,
         "contract_version": APPROVAL_CONTRACT_VERSION,

@@ -18,8 +18,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import uuid
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -224,6 +227,74 @@ def write_json(path, data):
 
 def sha_file(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+class ApprovalCenter:
+    """TEST-ONLY loopback Command Center answering one owner approval row in the real wire shape."""
+
+    TENANT = "fixture-tenant"
+
+    def __init__(self, row=None):
+        self.row = row
+        self.serve_anyway = False
+        self.requests = []
+        self._server = None
+
+    def __enter__(self):
+        center = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                approval_id = self.path.rsplit("/", 1)[-1]
+                center.requests.append(approval_id)
+                row = center.row
+                hit = bool(row) and self.path == "/api/launch-approvals/" + row["approval_id"] \
+                    and (row.get("tenant_id") == center.TENANT or center.serve_anyway)
+                body = json.dumps(row if hit else {"error": "approval_not_found"}).encode()
+                self.send_response(200 if hit else 404)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self._server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *exc):
+        self._server.shutdown()
+        self._server.server_close()
+        return False
+
+    def env(self):
+        return {"MISSION_CONTROL_URL": "http://127.0.0.1:%d" % self._server.server_port,
+                "MC_API_TOKEN": "fixture-token", "COMPANY_SLUG": "fixture-company",
+                "MC_TENANT_REGISTRY_JSON": json.dumps({"cc.example.test": {"tenantId": self.TENANT, "kind": "self"}})}
+
+def approval_env(tmp, center, **extra):
+    """os.environ for one paid-picture test: one loopback Command Center, this box's account, no real box config."""
+    keep = {k: v for k, v in os.environ.items()
+            if k not in ("MISSION_CONTROL_URL", "MC_API_TOKEN", "COMPANY_SLUG", "MC_TENANT_REGISTRY_JSON",
+                         "MC_TENANT_PUBLIC_URL", "MC_TENANT_ID", "GHL_LOCATION_ID", "GHL_LOCATION_ID_FILE")}
+    keep.update({"HOME": str(tmp), "GHL_LOCATION_ID": "boxAccount0001", **center.env(), **extra})
+    return keep
+
+def paid_row(page_sha, approval_id="approval-1", *, location="boxAccount0001", slot="IMG-001",
+             action="picture.remake", kind="paid_asset_budget", tenant=ApprovalCenter.TENANT,
+             revoked=False, expires_in=3600, scope=None, plan_hash=None):
+    """One paid-picture approval row as Command Center stores and serves it."""
+    if scope is None:
+        scope = json.dumps({"location_id": location, "action": action, "object_key": slot}, separators=(",", ":"))
+    return {"approval_id": approval_id, "tenant_id": tenant, "client_identity_ref": "fixture-owner",
+            "kind": kind, "plan_hash": "sha256:" + (plan_hash or page_sha), "scope": scope,
+            "cap_minor": 2500, "currency": "USD",
+            "expires_at": (datetime.now(timezone.utc) + timedelta(seconds=expires_in)).isoformat(),
+            "revoked": revoked, "source_message_ref": "approval-request:req-1",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "location_id": location, "action": action, "object_key": slot,
+            "approver": "fixture-owner", "verification_class": "authenticated_platform_record"}
 
 
 class Fixture:
@@ -604,7 +675,7 @@ class RepairLoopTest(FixtureCase):
         self.assertEqual(set(visual_repair.ALLOWED_REPAIRS), {
             "swap_section_design", "move_token_step", "recrop_picture", "change_ground", "remake_picture"})
 
-    def test_d16_a5_repairs_keep_copy_equal_and_paid_picture_needs_recorded_approval(self):
+    def test_d16_a5_repairs_keep_copy_equal_and_paid_picture_needs_a_command_center_yes(self):
         fx = self.make()
         copy_before = sha_file(fx.run_dir / "copy" / "public-copy.md")
         marker = self.tmp / "remake-ran.txt"
@@ -630,71 +701,79 @@ class RepairLoopTest(FixtureCase):
         self.assertIn("--sl-space-4: 1.5rem;", page)
         self.assertIn("object-position: 50% 35%;", page)
         self.assertEqual(sha_file(fx.run_dir / "copy" / "public-copy.md"), copy_before)
-        # a paid picture remake is refused without a recorded approval and calls nothing
+        # a paid picture remake is refused without a Command Center yes and calls nothing
         remake_intent = [{"repair": visual_repair.REMAKE, "section": "1", "defects": ["garbled_word"]}]
-        with self.assertRaises(visual_repair.RepairBlocked):
-            visual_repair.apply_remake(fx.run_dir, "1", "approval-1", remake_cmd)
-        repairs, _, _ = visual_repair.apply_repairs(fx.run_dir, remake_intent, approval_id="approval-1",
-                                                    remake_cmd=remake_cmd)
-        self.assertFalse(repairs[0]["applied"])
-        self.assertIn("approval", repairs[0]["error"])
-        self.assertFalse(marker.exists())
-        self.assertFalse((fx.run_dir / "private" / "repairs" / "remake-picture-IMG-001.json").exists())
-        # with the recorded approval, the approved route runs once and copy is still unchanged
         write_json(fx.run_dir / "private" / "approvals" / "paid-picture.json", {
             "approval_id": "approval-1", "kind": "paid_asset_budget", "status": "approved",
-            "slot": "IMG-001", "expires_at": "2999-01-01T00:00:00Z", "approved_by": "fixture-owner"})
-        repairs, _, after = visual_repair.apply_repairs(fx.run_dir, remake_intent, approval_id="approval-1",
+            "slot": "IMG-001", "expires_at": "2999-01-01T00:00:00Z", "approved_by": "fixture-owner",
+            "location_id": "anotherAccount02", "tenant_id": "other-tenant"})
+        with ApprovalCenter() as cc, mock.patch.dict(os.environ, approval_env(self.tmp, cc), clear=True):
+            with self.assertRaises(visual_repair.RepairBlocked):
+                visual_repair.apply_remake(fx.run_dir, "1", "approval-1", remake_cmd)
+            repairs, _, _ = visual_repair.apply_repairs(fx.run_dir, remake_intent, approval_id="approval-1",
                                                         remake_cmd=remake_cmd)
-        self.assertTrue(repairs[0]["applied"], repairs)
+            self.assertFalse(repairs[0]["applied"])
+            self.assertIn("approval", repairs[0]["error"])
+            self.assertFalse(marker.exists())
+            self.assertFalse((fx.run_dir / "private" / "repairs" / "remake-picture-IMG-001.json").exists())
+        # with the owner's yes in Command Center for this account, page and slot, the route runs once
+        with ApprovalCenter(paid_row(sha_file(fx.page))) as cc, \
+                mock.patch.dict(os.environ, approval_env(self.tmp, cc), clear=True):
+            repairs, _, after = visual_repair.apply_repairs(fx.run_dir, remake_intent, approval_id="approval-1",
+                                                            remake_cmd=remake_cmd)
+            self.assertTrue(repairs[0]["applied"], repairs)
         self.assertEqual(marker.read_text(encoding="utf-8").split(), ["IMG-001", "approval-1"])
         self.assertEqual(after, before)
         self.assertEqual(sha_file(fx.run_dir / "copy" / "public-copy.md"), copy_before)
 
     def test_d16_a5_paid_approval_must_be_approved_current_and_for_the_slot(self):
         fx = self.make()
-        good = {"approval_id": "a1", "kind": "paid_asset_budget", "status": "approved", "slot": "IMG-001",
-                "expires_at": "2999-01-01T00:00:00Z"}
+        page_sha = sha_file(fx.page)
 
-        def but(*gone, **changed):
-            return {**{key: value for key, value in good.items() if key not in gone}, **changed}
+        def found(approval_id, slot="IMG-001"):
+            """What recorded_paid_approval unlocks for this approval id and picture."""
+            return visual_repair.recorded_paid_approval(fx.run_dir, approval_id, slot)
 
-        def found():
-            """What the run's records unlock, asked for by the approval's id and with no id."""
-            return [visual_repair.recorded_paid_approval(fx.run_dir, approval_id, "IMG-001")
-                    for approval_id in ("a1", None)]
-
-        for record in (good, but("slot", slot_id="IMG-001"), but("slot", object_id="IMG-001"),
-                       but("expires_at", valid_until="2999-01-01"), but("approval_id", id="a1"),
-                       but("approval_id", grant_id="a1")):
-            with self.subTest(good=record):
-                write_json(fx.run_dir / "private" / "approvals" / "one.json", record)
-                self.assertEqual(found(), [record, record])
-        for record in (
-                {"status": "approved"},
-                {"approval_id": "a1", "status": "approved", "slot": "IMG-001"},
-                {"approval_id": "a1", "kind": "paid_asset_budget", "status": "approved"},
-                but("status"), but(status="pending"),
-                but("kind"), but(kind=""), but(kind="publish"),
-                but("slot"), but(slot="IMG-999"), but(object_id="IMG-999"),
-                but("expires_at"), but(expires_at="soon"), but(expires_at="2000-01-01T00:00:00Z"),
-                but("approval_id"), but(approval_id="")):
-            with self.subTest(bad=record):
-                write_json(fx.run_dir / "private" / "approvals" / "one.json", record)
-                self.assertEqual(found(), [None, None])
-        # the builder writes intake.json, so a yes in it is never the owner's
-        fx = self.make()
-        for key in ("picture_approval", "paid_picture_approval", "paid_picture_approvals"):
-            for value in (good, [good], {"decision": "yes"}):
-                with self.subTest(intake=key, value=value):
-                    write_json(fx.run_dir / "intake.json", {"design_system": 2, key: value})
-                    self.assertEqual(found(), [None, None])
+        with ApprovalCenter(paid_row(page_sha)) as cc, \
+                mock.patch.dict(os.environ, approval_env(self.tmp, cc), clear=True):
+            got = found("approval-1")
+            self.assertIsNotNone(got)
+            self.assertEqual(got["approval_id"], "approval-1")
+            self.assertIsNone(found("approval-1", "IMG-002"))  # another picture
+            self.assertIsNone(found("approval-2"))            # no such record
+            self.assertIsNone(found(None))                    # no id, no yes
+            self.assertIsNone(found("approval-1", None))
+            for bad in (
+                    paid_row(page_sha, location="anotherAccount02"),       # another account
+                    paid_row(page_sha, plan_hash="cd" * 32),               # the page changed
+                    paid_row(page_sha, kind="publish"),                    # another kind
+                    paid_row(page_sha, expires_in=-60),                    # run out
+                    paid_row(page_sha, revoked=True),                      # taken back
+                    paid_row(page_sha, scope="approved, yes, IMG-001"),    # chat words are nobody's account
+                    paid_row(page_sha, scope='{"location_id":123,"action":"picture.remake","object_key":"IMG-001"}'),
+                    paid_row(page_sha, scope=""),                          # nothing granted
+                    paid_row(page_sha, tenant="other-tenant")):            # another company, served anyway
+                if bad["tenant_id"] != ApprovalCenter.TENANT:
+                    cc.serve_anyway = True
+                else:
+                    cc.serve_anyway = False
+                cc.row = bad
+                with self.subTest(bad=bad):
+                    self.assertIsNone(found("approval-1"))
+        # a hand-made record in the run folder never helps: only Command Center counts
+        write_json(fx.run_dir / "private" / "approvals.json", [paid_row(page_sha, approval_id="local-1")])
+        write_json(fx.run_dir / "intake.json", {"design_system": 2, "paid_picture_approval": paid_row(page_sha)})
+        with ApprovalCenter() as cc, mock.patch.dict(os.environ, approval_env(self.tmp, cc), clear=True):
+            self.assertIsNone(found("local-1"))
+            self.assertIsNone(found("approval-1"))
+        # an unreachable Command Center is never a yes
+        with ApprovalCenter(paid_row(page_sha)) as cc, \
+                mock.patch.dict(os.environ, approval_env(self.tmp, cc, MISSION_CONTROL_URL="http://127.0.0.1:1"), clear=True):
+            self.assertIsNone(found("approval-1"))
 
     def test_d16_a5_a_remake_with_no_approval_id_is_blocked(self):
         fx = self.make()
-        write_json(fx.run_dir / "private" / "approvals" / "one.json", {
-            "approval_id": "a1", "kind": "paid_asset_budget", "status": "approved", "slot": "IMG-001",
-            "expires_at": "2999-01-01T00:00:00Z"})
+        write_json(fx.run_dir / "private" / "approvals" / "one.json", paid_row(sha_file(fx.page), approval_id="approval-a1"))
         marker = self.tmp / "remake-ran.txt"
         command = shlex.join([EXEC, "-c", "import pathlib, sys; pathlib.Path(sys.argv[1]).touch()", str(marker)])
         for approval_id in (None, ""):
@@ -708,51 +787,33 @@ class RepairLoopTest(FixtureCase):
             remake_cmd=command)
         self.assertEqual((repairs[0]["applied"], repairs[0].get("blocked")), (False, True), repairs)
         self.assertFalse(marker.exists())
-        self.assertTrue(visual_repair.apply_remake(fx.run_dir, "1", "a1", command)["applied"])
+        with ApprovalCenter(paid_row(sha_file(fx.page), approval_id="approval-a1")) as cc, \
+                mock.patch.dict(os.environ, approval_env(self.tmp, cc), clear=True):
+            self.assertTrue(visual_repair.apply_remake(fx.run_dir, "1", "approval-a1", command)["applied"])
         self.assertTrue(marker.exists())
 
     def test_d16fu7_a2_a_revoked_approval_never_unlocks_a_remake(self):
         fx = self.make()
-        good = {"approval_id": "a1", "kind": "paid_asset_budget", "status": "approved", "slot": "IMG-001",
-                "expires_at": "2999-01-01T00:00:00Z"}
+        page_sha = sha_file(fx.page)
         marker = self.tmp / "remake-ran.txt"
         command = shlex.join([EXEC, "-c", "import pathlib, sys; pathlib.Path(sys.argv[1]).touch()", str(marker)])
-
-        def found():
-            return [visual_repair.recorded_paid_approval(fx.run_dir, approval_id, "IMG-001")
-                    for approval_id in ("a1", None)]
-
-        for record in (good, {**good, "revoked": False}):
-            with self.subTest(valid=record):
-                write_json(fx.run_dir / "private" / "approvals" / "one.json", record)
-                self.assertEqual(found(), [record, record])
-        for label, record in (
-                ("revoked true", {**good, "revoked": True}),
-                ("revoked 1", {**good, "revoked": 1}),
-                ("status revoked", {**good, "status": "revoked"}),
-                ("status withdrawn", {**good, "status": "withdrawn"}),
-                ("status cancelled", {**good, "status": "cancelled"}),
-                ("state revoked behind approved", {**good, "state": "revoked"}),
-                ("decision withdrawn behind approved", {**good, "decision": "withdrawn"})):
-            with self.subTest(mark=label):
-                write_json(fx.run_dir / "private" / "approvals" / "one.json", record)
-                self.assertEqual(found(), [None, None])
-                with self.assertRaises(visual_repair.RepairBlocked):
-                    visual_repair.apply_remake(fx.run_dir, "1", "a1", command)
-                self.assertFalse(marker.exists())
-                repairs, _, _ = visual_repair.apply_repairs(
-                    fx.run_dir, [{"repair": visual_repair.REMAKE, "section": "1", "defects": ["garbled_word"]}],
-                    approval_id="a1", remake_cmd=command)
-                self.assertEqual((repairs[0]["applied"], repairs[0].get("blocked")), (False, True), repairs)
-                self.assertFalse(marker.exists())
-                self.assertFalse((fx.run_dir / "private" / "repairs").exists())
-        # a revoked yes beside a current unrevoked one refuses its own id and never blocks the good one
-        write_json(fx.run_dir / "private" / "approvals" / "a-revoked.json", {**good, "approval_id": "a2", "revoked": True})
-        write_json(fx.run_dir / "private" / "approvals" / "b-good.json", {**good, "approval_id": "a3"})
-        self.assertIsNone(visual_repair.recorded_paid_approval(fx.run_dir, "a2", "IMG-001"))
-        self.assertEqual(visual_repair.recorded_paid_approval(fx.run_dir, "a3", "IMG-001")["approval_id"], "a3")
-        self.assertTrue(visual_repair.apply_remake(fx.run_dir, "1", "a3", command)["applied"])
-        self.assertTrue(marker.exists())
+        with ApprovalCenter(paid_row(page_sha, approval_id="approval-a1", revoked=True)) as cc, \
+                mock.patch.dict(os.environ, approval_env(self.tmp, cc), clear=True):
+            self.assertIsNone(visual_repair.recorded_paid_approval(fx.run_dir, "approval-a1", "IMG-001"))
+            with self.assertRaises(visual_repair.RepairBlocked):
+                visual_repair.apply_remake(fx.run_dir, "1", "approval-a1", command)
+            self.assertFalse(marker.exists())
+            repairs, _, _ = visual_repair.apply_repairs(
+                fx.run_dir, [{"repair": visual_repair.REMAKE, "section": "1", "defects": ["garbled_word"]}],
+                approval_id="approval-a1", remake_cmd=command)
+            self.assertEqual((repairs[0]["applied"], repairs[0].get("blocked")), (False, True), repairs)
+            self.assertFalse(marker.exists())
+            self.assertFalse((fx.run_dir / "private" / "repairs").exists())
+            # a current unrevoked yes for the same picture still works
+            cc.row = paid_row(page_sha, approval_id="approval-a2")
+            self.assertEqual(visual_repair.recorded_paid_approval(fx.run_dir, "approval-a2", "IMG-001")["approval_id"], "approval-a2")
+            self.assertTrue(visual_repair.apply_remake(fx.run_dir, "1", "approval-a2", command)["applied"])
+            self.assertTrue(marker.exists())
 
 
 class ReviewerSessionTest(FixtureCase):
