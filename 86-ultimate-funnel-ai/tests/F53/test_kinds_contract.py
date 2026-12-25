@@ -20,12 +20,12 @@ from _world import REPOSITORY  # noqa: E402
 
 CONTRACT = REPOSITORY / "shared-utils" / "owner_approval" / "contract.json"
 HELPER = REPOSITORY / "shared-utils" / "owner_approval" / "owner_approval.py"
-# The Command Center fixture (tests/fixtures/owner-approval-contract.json, F53a b67c9ac5), byte for byte.
-FIXTURE_SHA256 = "3b21d123fbfcb9af19991ad2ee8540125137d84aaadce7694bc3809b5dc45c45"
+# The Command Center fixture (tests/fixtures/owner-approval-contract.json), byte for byte.
+FIXTURE_SHA256 = "b45b0885fec015799a3142e5ad237eb129f7211935e09be8b2b4da9d2b9b98c8"
 KINDS = [
     "plan_build", "paid_asset_budget", "publish", "automation_write", "design_board",
     "pin_rotation", "stub_render", "email_deploy", "qc_session",
-    "traffic_routing", "paid_launch", "report_delivery",
+    "traffic_routing", "paid_launch", "report_delivery", "copy",
 ]
 OLD_NINE = KINDS[:9]
 
@@ -45,7 +45,7 @@ class TestKindsContract(unittest.TestCase):
         self.assertTrue(raw.endswith(b"}\n"))
         data = json.loads(raw.decode("utf-8"))
         self.assertEqual(KINDS, data["kinds"])
-        self.assertEqual(12, len(data["kinds"]))
+        self.assertEqual(13, len(data["kinds"]))
         self.assertEqual(len(KINDS), len(set(KINDS)))
         self.assertEqual(["approve", "changes"], data["decisions"])
         self.assertEqual(["decision", "channel", "source_message_ref", "verification_class", "received_at"],

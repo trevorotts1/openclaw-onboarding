@@ -834,28 +834,110 @@ class TestCopyDependency:
         assert dep["owning_department"] == "marketing"
         assert dep["mini_epic"] == ["p1-spec", "p2-copy", "p4-build"]
 
-    def test_write_it_for_me_page_proceeds_when_copy_approved(self, tmp_path, monkeypatch):
+    WORDS = "# Copy\nstatus: APPROVED\n\nHero headline — “today”...\n"
+    ACCOUNT = "LOCATIONfake0000"
+
+    @pytest.fixture
+    def command_center(self, tmp_path, monkeypatch):
+        """A loopback Command Center holding one record in the shape the real one answers
+        (GET /api/launch-approvals/<id>). Nothing of the check itself is replaced."""
+        import hashlib
+        import threading
+        from datetime import datetime, timedelta, timezone
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        sha = hashlib.sha256(self.WORDS.encode()).hexdigest()
+        expires = (datetime.now(timezone.utc) + timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        record = {
+            "approval_id": "apr-copy-0001", "tenant_id": "tenant-made-up", "client_identity_ref": "owner@example.test",
+            "kind": "copy", "plan_hash": "sha256:" + sha,
+            "scope": '{"location_id":"%s","action":"page.copy","object_key":"pageAPPROVED"}' % self.ACCOUNT,
+            "cap_minor": None, "currency": None, "expires_at": expires, "revoked": False,
+            "source_message_ref": "approval-request:made-up", "created_at": "2026-12-25T00:00:00.000Z",
+            "location_id": self.ACCOUNT, "action": "page.copy", "object_key": "pageAPPROVED", "plan_sha256": sha,
+            "approver": "owner@example.test", "verification_class": "authenticated_platform_record",
+            "request_id": "made-up", "active": True,
+        }
+
+        class CC(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                hit = self.path == "/api/launch-approvals/apr-copy-0001"
+                body = json.dumps(record if hit else {"error": "not_found"}).encode()
+                self.send_response(200 if hit else 404)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        srv = HTTPServer(("127.0.0.1", 0), CC)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        home = tmp_path / "home"
+        env = home / "projects" / "command-center" / ".env.local"
+        env.parent.mkdir(parents=True)
+        env.write_text('MC_TENANT_REGISTRY_JSON={"cc.example.test":{"tenantId":"tenant-made-up","kind":"self"}}\n')
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("MISSION_CONTROL_URL", f"http://127.0.0.1:{srv.server_port}")
+        monkeypatch.setenv("MC_API_TOKEN", "made-up")
+        monkeypatch.setattr(disp, "_cc_board", None)
+        monkeypatch.setattr(disp, "_board_push", lambda task, state: None)
+        yield record
+        srv.shutdown()
+
+    def _dispatch_copy_page(self, tmp_path, words=None, **task):
+        root = tmp_path / "run"
+        (root / "working" / "copy").mkdir(parents=True)
+        (root / "working" / "copy" / "copy.md").write_bytes((words or self.WORDS).encode())
         calls = []
-        # S06-15: approval is a record from the approval store, not a header. The seam
-        # is consulted once the dispatcher reads the store; until then it is unused.
-        monkeypatch.setattr(disp, "_verify_copy_approval",
-                            lambda task, path: True, raising=False)
-        # An APPROVED copy.md present under the run dir clears the dependency.
-        os.makedirs(os.path.join(str(tmp_path), "working", "copy"), exist_ok=True)
-        with open(os.path.join(str(tmp_path), "working", "copy", "copy.md"), "w") as f:
-            f.write("# Copy\nstatus: APPROVED\n\nHero headline...\n")
-        task = {"id": "pageAPPROVED", "brand": "Fictional Soap Co",
-                "location_id": "LOCATIONfake0000",
-                "brief": "build me a landing page for a webinar",
-                "has_copy": "write it for me",
-                "copy_approval_id": "appr-test"}
         res = disp.dispatch_one(
-            task, str(tmp_path), builder=self._tracking_builder(calls),
-            verifier=_fake_verifier(True), live=False,
-        )
-        assert res.state == disp.STATE_VERIFIED, \
-            "with an APPROVED copy.md the page build proceeds normally"
-        assert calls == ["built"], "the builder must run once copy.md is APPROVED"
+            {"id": "pageAPPROVED", "brand": "Fictional Soap Co", "location_id": self.ACCOUNT,
+             "brief": "build me a landing page for a webinar", "has_copy": "write it for me",
+             "copy_approval_id": "apr-copy-0001", **task},
+            str(root), builder=self._tracking_builder(calls), verifier=_fake_verifier(True), live=False)
+        return res, calls, root
+
+    def test_write_it_for_me_page_proceeds_when_copy_approved(self, tmp_path, command_center):
+        res, calls, _ = self._dispatch_copy_page(tmp_path)
+        assert res.state == disp.STATE_VERIFIED, res.reason
+        assert calls == ["built"], "the builder must run once the owner said yes to copy.md"
+
+    @pytest.mark.parametrize("task,record,why", [
+        ({"words": WORDS + "One more line.\n"}, {}, "changed after the owner's yes"),
+        ({"location_id": "LOCATIONfake0001"}, {}, "another account"),
+        # the other account's id only stands in the owner's own chat words
+        ({"location_id": "LOC2"}, {"scope": '{"location_id":"LOCATIONfake0000","verbatim_text":"yes, LOC2, ok"}'},
+         "another account"),
+        ({"copy_approval_id": ""}, {}, "the owner has not said yes"),
+        ({"copy_approval_id": "apr-self-made"}, {}, "no such approval record"),
+        ({}, {"kind": "publish"}, "for something else"),
+        ({}, {"revoked": True}, "took that yes back"),
+        ({}, {"expires_at": "2026-01-01T00:00:00.000Z"}, "run out"),
+        ({}, {"tenant_id": "tenant-other"}, "another client"),
+    ])
+    def test_a_yes_that_does_not_fit_holds_the_page_and_says_why(self, tmp_path, command_center, task, record, why):
+        command_center.update(record)
+        res, calls, root = self._dispatch_copy_page(tmp_path, **task)
+        assert res.state == disp.STATE_WAITING and calls == []
+        assert why in res.reason
+        steps = json.loads((root / "routing" / "copy-dependency.json").read_text())["next_steps"]
+        assert "--kind copy" in steps and "`copy_approval_id`" in steps
+
+    @pytest.mark.parametrize("env,tenant", [
+        ('MC_TENANT_REGISTRY_JSON={"a":{"tenantId":"t-1"},"b":{"tenantId":"t-1"}}', "t-1"),
+        ("MC_TENANT_REGISTRY_JSON=", "self"),  # a Command Center without a registry records "self"
+        ('MC_TENANT_REGISTRY_JSON={"a":{"tenantId":"t-1"},"b":{"tenantId":"t-2"}}', None),
+        ('MC_TENANT_REGISTRY_JSON={"a":{"kind":"self"}}', None),
+        ("MC_TENANT_REGISTRY_JSON=not json", None),
+        (None, None),
+    ])
+    def test_box_tenant_is_never_guessed(self, tmp_path, monkeypatch, env, tenant):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.delenv("MC_TENANT_REGISTRY_JSON", raising=False)
+        if env is not None:
+            f = tmp_path / "projects" / "command-center" / ".env.local"
+            f.parent.mkdir(parents=True)
+            f.write_text(env + "\n")
+        assert disp._box_tenant() == tenant
 
     def test_have_copy_page_proceeds(self, tmp_path):
         calls = []
