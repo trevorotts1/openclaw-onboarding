@@ -11073,9 +11073,11 @@ PYEOF
   # deliberately spared. Space-padded list, same shape as _RC_UNCHANGED_SKILLS.
   _X11_CONTENT_GATE_SKIP=" "
   # Z18-D1 residual: own-name paths the preserve swap restored into DEST.
-  # Newline list of skill-75 rels the release does not ship; passed to
-  # skill-content-hash.sh at A2.5/A3 (DEST side) so a correctly preserved
-  # client addition is not hashed as drift against SRC.
+  # Newline list of skill-75 rels the release does not ship; the swap writes it
+  # to <skills>/.75-drama-song-ad-factory.x11-client-files, which
+  # skill-content-hash.sh reads, so a correctly preserved client addition is not
+  # hashed as drift against SRC, in this run or in a later check. Passed at
+  # A2.5/A3 (DEST side) only when that file could not be written.
   _X11_PRESERVE_EXCLUDE=""
   _RC_SENTINEL_ONLY=0
   # ONB-FASTUPDATE: true only when <dest> carries exactly the shipped files the content hash
@@ -11100,8 +11102,8 @@ PYEOF
   # v2 mismatch did before.
   _oc_links_same() {
     local _s="$1" _d="$2" _l _rel _lt
-    _l="$(cd "$_s" 2>/dev/null && find . -type l -print 2>/dev/null | LC_ALL=C sort)"
-    _lt="$(cd "$_d" 2>/dev/null && find . -type l -print 2>/dev/null | LC_ALL=C sort)"
+    _l="$(cd "$_s" 2>/dev/null && find . -name .venv-skill75 -prune -o -type l -print 2>/dev/null | LC_ALL=C sort)"
+    _lt="$(cd "$_d" 2>/dev/null && find . -name .venv-skill75 -prune -o -type l -print 2>/dev/null | LC_ALL=C sort)"
     [ "$_l" = "$_lt" ] || return 1
     [ -n "$_l" ] || return 0
     while IFS= read -r _rel; do
@@ -11678,6 +11680,21 @@ PYEOF
       fi
     fi
 
+    # >>> X11-SWAP-RECOVER-BEGIN (extracted verbatim by tests/unit/s75-old-box-gets-release.test.py)
+    # The X11 swap below is two renames. A box cut off between them has no Skill
+    # 75, and its whole old folder, client files included, under the .x11-old-
+    # name. Put that back first, so this roll updates it instead of installing fresh.
+    if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ]; then
+      rm -rf "$(dirname "$SKILLS_DIR")"/oc-x11-stage.??????  # a cut-off run's staged copy; the update lock is ours
+      if [ ! -e "$SKILLS_DIR/$SKILL_NAME" ]; then
+        _x11_old="$(find "$SKILLS_DIR" -mindepth 1 -maxdepth 1 -name ".$SKILL_NAME.x11-old-[0-9]*" 2>/dev/null | LC_ALL=C sort | tail -1)"
+        if [ -n "$_x11_old" ] && mv "$_x11_old" "$SKILLS_DIR/$SKILL_NAME"; then
+          echo "  [x11-gate] the last update was cut off in the middle of the swap; the old $SKILL_NAME is back and is updated now"
+        fi
+      fi
+    fi
+    # <<< X11-SWAP-RECOVER-END
+
     # Check if this is a NEW skill (doesn't exist in current install)
     if [ ! -d "$SKILLS_DIR/$SKILL_NAME" ]; then
       # Track for flag + Telegram
@@ -11746,8 +11763,8 @@ PYEOF
     # is left untouched. Anything else (10 = no s75.x11.backup-authorization/v1
     # record = DEFAULT) = warn-and-preserve: log it, never fail the roll, and
     # keep the files the reviewed manifest targets (stashed here, put back below
-    # only where the release does not ship them). No manifest = empty list =
-    # the update behaves exactly as before, so existing installs are not broken.
+    # only where the release does not ship them). No manifest = the box itself is
+    # the proof (Trevor, 2026-12-25; see the inventory below).
     # This block only sets _x11_skip; the `continue` that skips this skill's
     # remaining steps sits on the first line after the end marker below, so the
     # marked text stays runnable on its own and the test can prove the skip.
@@ -11759,7 +11776,10 @@ PYEOF
     # only manifest-named files were protected, so client additions and edited
     # shipped files went with the tree. Now:
     #   fresh (no live folder, or an empty one) -> replace, exactly as before
-    #   populated + no readable manifest         -> HOLD, folder untouched
+    #   populated + no reviewed manifest         -> the box is the proof: live
+    #     folder against release; client additions and edits are the inventory, an
+    #     unedited file of an older release (scripts/s75-shipped-files.txt) is not
+    #   populated + a manifest that cannot be read -> HOLD, folder untouched
     #   populated + unreadable/escaping/hash-drift -> HOLD
     #   populated + proven inventory             -> stash, stage beside the
     #     destination, swap the trees; the old one stays recoverable
@@ -11785,9 +11805,9 @@ PYEOF
       _x11_skip=1
     elif [ "$_x11_rc" != "0" ] && [ "$_x11_populated" = "1" ]; then
       # B1/B2. There IS a tree to lose, so the release must prove what survives.
-      # preserve-list rc 3 = the manifest could not be read = no proof = HOLD.
+      # preserve-plan is that proof, and its rc 3 = HOLD.
       _x11_keep_list="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-list 2>/dev/null)" \
-        || _x11_skip=1
+        || echo "  [x11-gate] no reviewed manifest was read; the inventory comes from the installed folder itself"
       _x11_plan="$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-plan \
                      "$_x11_live" "$SKILL_DIR" 2>/dev/null)" || _x11_skip=1
       # Z18-D1 residual: rows the release does not ship are restored at
@@ -11800,14 +11820,14 @@ PYEOF
           [ -n "$_x11_prel" ] || continue
           [ "$_x11_pmode" = "dir" ] && continue
           { [ -e "$SKILL_DIR/$_x11_prel" ] || [ -L "$SKILL_DIR/$_x11_prel" ]; } && continue
-          _X11_PRESERVE_EXCLUDE="${_X11_PRESERVE_EXCLUDE}${_x11_prel}
+          _X11_PRESERVE_EXCLUDE="${_X11_PRESERVE_EXCLUDE:-}${_x11_prel}
 "
         done <<X11PLANEOF
 $_x11_plan
 X11PLANEOF
       fi
       if [ "$_x11_skip" = "1" ]; then
-        echo "  ✗ [x11-gate] HOLD: $SKILL_NAME is an existing install and this release cannot prove which of its files must survive (no readable reviewed manifest, or an unreadable path, link escape or hash drift). Folder left exactly as it is; roll continues."
+        echo "  ✗ [x11-gate] HOLD: $SKILL_NAME is an existing install and this release cannot take the inventory of what must survive (an unreadable path or manifest, or a link that leads outside). Folder left exactly as it is; roll continues."
         echo "  ✗ [x11-gate] the reason, verbatim: $(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-plan "$_x11_live" "$SKILL_DIR" 2>&1 >/dev/null | tail -1)"
       else
         _x11_keep="$(mktemp -d "${TMPDIR:-/tmp}/oc-x11-keep.XXXXXX" 2>/dev/null || true)"
@@ -11857,7 +11877,11 @@ X11EOF
                      # Custom/shipped collision: the release file stays the one
                      # that is used, and the client's own bytes are PRESERVED
                      # beside it rather than lost. Both survive.
-                     cp -RPp "$_x11_keep/$_x11_rel" "$_x11_rel.x11-kept" 2>/dev/null \
+                     # Never over an earlier kept copy with other bytes.
+                     _x11_dst="$_x11_rel.x11-kept"
+                     while { [ -e "$_x11_dst" ] || [ -L "$_x11_dst" ]; } \
+                           && ! cmp -s "$_x11_keep/$_x11_rel" "$_x11_dst"; do _x11_dst="$_x11_dst.x11-kept"; done
+                     cp -RPp "$_x11_keep/$_x11_rel" "$_x11_dst" 2>/dev/null \
                        || exit 1
                      continue
                    fi
@@ -11866,10 +11890,18 @@ X11EOF
                  done ); then
         echo "  ✗ [x11-gate] could not overlay the protected files onto the staged tree - skill 75 left untouched this roll"
         rm -rf "$_x11_stage"; _x11_stage=""; _x11_skip=1
+      elif [ "$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-plan "$_x11_live" "$SKILL_DIR" 2>/dev/null)" != "$_x11_plan" ]; then
+        # Something (a Drama Studio job, the client) wrote into the folder since
+        # the inventory: the staged tree would miss it.
+        echo "  ✗ [x11-gate] $SKILL_NAME changed while it was being staged - skill 75 left untouched this roll"
+        rm -rf "$_x11_stage"; _x11_stage=""; _x11_skip=1
       fi
     fi
+    [ "$_x11_skip" = "0" ] || [ -z "$_x11_keep" ] || rm -rf "$_x11_keep"  # held: the live folder is whole, drop the copy
     if [ "$_x11_skip" = "0" ]; then
-    oc_skill_box_state_save "$SKILL_NAME" "$SKILLS_DIR/$SKILL_NAME" || true
+    # The staged tree already carries the box state (it is in the inventory). A
+    # save here would let the exit trap rebuild a stub folder after a cut-off swap.
+    [ -n "$_x11_stage" ] || oc_skill_box_state_save "$SKILL_NAME" "$SKILLS_DIR/$SKILL_NAME" || true
     if [ -n "$_x11_stage" ]; then
       # B4: the old tree is MOVED (one rename, same volume), never copied and
       # never deleted, so it is recoverable until the handoff is proven. A
@@ -11879,6 +11911,15 @@ X11EOF
          && mv "$_x11_stage/$SKILL_NAME" "$_x11_live" 2>/dev/null; then
         rm -rf "$_x11_stage"
         echo "    [x11-gate] swapped in the staged tree; previous version kept at $_x11_old"
+        if [ -d "$_x11_old/.venv-skill75" ] && [ ! -e "$_x11_live/.venv-skill75" ]; then
+          mv "$_x11_old/.venv-skill75" "$_x11_live/.venv-skill75" \
+            || echo "  ⚠ [x11-gate] the skill's Python environment stayed at $_x11_old/.venv-skill75; its preflight builds a new one"
+        fi
+        # The client's own files, by name, for every later content check
+        # (scripts/skill-content-hash.sh reads this). In the environment only if
+        # it cannot be written: a long list there stops every later command.
+        printf '%s' "${_X11_PRESERVE_EXCLUDE:-}" > "$SKILLS_DIR/.$SKILL_NAME.x11-client-files" 2>/dev/null \
+          && _X11_PRESERVE_EXCLUDE=""
         command -v oc_backup_prune >/dev/null 2>&1 \
           && oc_backup_prune "$SKILLS_DIR" ".$SKILL_NAME.x11-old-" "$_x11_old"
       else
@@ -11889,6 +11930,7 @@ X11EOF
       fi
     else
     oc_remove_tree_guarded "$SKILLS_DIR/$SKILL_NAME" "skill"
+    rm -f "$SKILLS_DIR/.$SKILL_NAME.x11-client-files"
 
     # Copy new version.
     # IMPORTANT: strip the trailing slash from SKILL_DIR before passing to cp.
