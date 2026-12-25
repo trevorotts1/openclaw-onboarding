@@ -563,6 +563,9 @@ class PassesThePageCheck(CleanBuild):
         # the dim layer behind the open form: a browser drops a color whose percent sign is doubled
         self.assertIn("--sl-color-scrim: color-mix(in srgb, var(--sl-color-ground-dark) 55%, transparent);", page)
         self.assertNotIn("%%", page)
+        # the popup's entries go to the owner's own form, and nothing says they arrived before that form was sent
+        self.assertIn((ASSEMBLE_FILE.parent / "native_form_delivery.js").read_text(encoding="utf-8").strip(), page)
+        self.assertNotIn("Your details were received", page)
         self.assertEqual(ghl_method.classify_page_from_html(full).method, ghl_method.PageMethod.DIRECT)
 
     def test_a2_a_warm_opt_in_page_gets_its_registration_strip_and_passes_the_checks(self):
