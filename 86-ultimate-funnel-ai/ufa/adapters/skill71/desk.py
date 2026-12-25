@@ -494,13 +494,13 @@ class Desk:
             "to know before, what the thing includes" + (", the price, where the button leads. The layout by itself shows the last button and its line "
                                                           "again at the end of the page, where no price stands: leave the price out of that one, and write "
                                                           "it in the files once, under its button, never a second time." if sales else
-                                                          ", that only a name, an email address and a phone number are asked for, what comes after it.")
+                                                          ", that only a name, an email address and a phone number are asked for.")
             + " A line that only repeats the button, like 'Join the live class.', answers nothing. No promise the owner did not give: no refund, no "
             "'secure', no 'no spam'.",
             "- The next step looks short and safe: " + ("this page has no form, so the lines under the first and the last button say in plain words that the "
-                                                         "button opens the checkout page and what happens there." if sales else
-                                                         "the button opens a short form, so the lines under the first and the last button say what it asks for "
-                                                         "and what happens after it is sent."),
+                                                         "button opens the checkout page." if sales else
+                                                         "the button opens a short form, so the lines under the first and the last button say what it asks for. "
+                                                         "Nothing about what comes after it is sent: the owner was not asked."),
             "- The offer is unmistakable in section 7: each thing by its plain name first, then what it does for the reader, short enough to take in at a glance.",
             "- Every section makes the next one wanted. The sections with no button (6 to 9, the steps and the letter) are where the pull goes slack: keep their "
             "texts short and end each with a sentence that leads on.",

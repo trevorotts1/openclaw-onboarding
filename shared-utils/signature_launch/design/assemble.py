@@ -108,7 +108,7 @@ _DESIGN_CSS_FALLBACKS = (
 _ROOT_OVERRIDES = (
     ":root {\n"
     "  --sl-color-error: var(--sl-color-ground-dark);\n"
-    "  --sl-color-scrim: color-mix(in srgb, var(--sl-color-ground-dark) 55%%, transparent);\n"
+    "  --sl-color-scrim: color-mix(in srgb, var(--sl-color-ground-dark) 55%, transparent);\n"
     "}\n"
 )
 

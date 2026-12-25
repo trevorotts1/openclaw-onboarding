@@ -2,6 +2,12 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.8] - December 24, 2026
+
+### Fixed
+- The page stands dimmed behind the open form. A doubled percent sign made that color invalid, and the browser left it out.
+- The page's writer is no longer asked what follows the form or the checkout. The owner is never asked that, and the lines held promises nobody gave.
+
 ## [v1.0.7] - December 24, 2026
 
 ### Fixed

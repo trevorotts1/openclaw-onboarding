@@ -560,6 +560,9 @@ class PassesThePageCheck(CleanBuild):
         self.assertIn('data-form-id="%s"' % FORM_ID, page)
         self.assertIn('data-sl-motion="%s"' % fixture.direction["motion"], page)
         self.assertIn('<form class="sl-popup-form"', page)
+        # the dim layer behind the open form: a browser drops a color whose percent sign is doubled
+        self.assertIn("--sl-color-scrim: color-mix(in srgb, var(--sl-color-ground-dark) 55%, transparent);", page)
+        self.assertNotIn("%%", page)
         self.assertEqual(ghl_method.classify_page_from_html(full).method, ghl_method.PageMethod.DIRECT)
 
     def test_a2_a_warm_opt_in_page_gets_its_registration_strip_and_passes_the_checks(self):

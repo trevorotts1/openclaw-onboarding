@@ -391,6 +391,9 @@ class Writing(unittest.TestCase):
         self.assertIn("no two of these lines are the same", guide)
         self.assertIn("the button opens a short form", guide)
         self.assertNotIn("checkout page", guide)
+        for sales in (False, True):  # the owner is never asked what follows the form or the checkout, so the writer is not either
+            for asked in ("what comes after it.", "what happens after", "what happens there"):
+                self.assertNotIn(asked, at_work.graded(sales))
         self.assertIn("No picture stands on the page twice", guide)
 
     def test_the_writer_is_told_every_line_of_the_look_that_words_decide(self):
