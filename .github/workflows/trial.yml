@@ -1,0 +1,18 @@
+name: Trial, never merged
+on:
+  push:
+    branches: [OPUS-THREE-FAULTS-RUN]
+permissions:
+  contents: read
+jobs:
+  shot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: |
+          python3 -m pip install -q pillow==11.3.0 playwright==1.64.0
+          python3 -m playwright install --with-deps chromium > /dev/null
+      - run: python3 trial/shot.py
