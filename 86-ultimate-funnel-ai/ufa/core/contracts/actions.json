@@ -825,7 +825,8 @@
      "revision": {"type": "integer", "minimum": 1},
      "page_id": {"$ref": "common.json#/$defs/id"},
      "address": {"$ref": "common.json#/$defs/https_url"},
-     "read_back_at": {"$ref": "common.json#/$defs/time"}
+     "seen_by_owner_at": {"description": "Only when a bot check keeps the engine from reading the page: when the owner said it is there. read_back_at is then null.", "$ref": "common.json#/$defs/time"},
+     "read_back_at": {"anyOf": [{"$ref": "common.json#/$defs/time"}, {"type": "null"}]}
     }
    },
    "example": {
@@ -2190,7 +2191,8 @@
      "revision": {"type": "integer", "minimum": 1},
      "release_id": {"$ref": "common.json#/$defs/id"},
      "verified": {"enum": [true]},
-     "read_back_at": {"$ref": "common.json#/$defs/time"}
+     "seen_by_owner_at": {"description": "Only when a bot check keeps the engine from reading the page: when the owner said it is there. read_back_at is then null.", "$ref": "common.json#/$defs/time"},
+     "read_back_at": {"anyOf": [{"$ref": "common.json#/$defs/time"}, {"type": "null"}]}
     }
    },
    "example": {

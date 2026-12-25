@@ -14,7 +14,7 @@ for entry in (str(ENGINE), str(HERE)):
     if entry not in sys.path:
         sys.path.insert(0, entry)
 
-from ufa.core.contracts import contract_tests, records, stand_ins  # noqa: E402
+from ufa.core.contracts import contract_tests, records, stand_ins, tables, validate  # noqa: E402
 from ufa.adapters.skill06 import blocks  # noqa: E402
 from _world import World  # noqa: E402
 
@@ -333,6 +333,52 @@ class TestPublishGate(unittest.TestCase):
                 self.assertEqual(state, res["state"], "only a page read back live is recorded as published")
             self.assertEqual([address] * 2, asked)
             self.assertEqual(address, w.store.get("client-a", "skill06_publish", "run-a:solo:A:r1")["body"]["address"])
+
+    def test_a_bot_check_is_never_live_by_itself_and_only_the_owners_own_word_settles_it(self):
+        code, address = two_blocks(), "https://www.example.com/solo"
+        with World() as w:
+            w.seed_page_revision(code)
+            w.seed_installed(code, page_id="page-1")
+            w.fake.publish_proof_run_required = True
+            w.fake.funnel = {"domain": True, "pages": ["page-1"]}
+            answer = {"ok": False, "status": 403, "body": "", "bot_check": True}
+            w.module.page_read = lambda url: answer
+            w.approve_publish()
+
+            def ask(*refs):
+                return w.module.handle(w.publish_ask(revision=1, page_id="page-1", approval_refs=list(refs)))
+            first = ask("approval-1")
+            says = first["details"].get("plan", "")
+            self.assertEqual("refused", first["state"], "a bot check is not a page")
+            self.assertEqual(f"I opened {address} in a private browser window and saw version A of solo there, the same as its preview.", says)
+            self.assertIn("details.plan as the plan", first["recovery_action"])
+            clicks = " ".join(first["details"]["by_hand"])
+            self.assertIn("shows a bot check to every program", clicks)
+            self.assertIn("https://www.example.com/preview/page-1", clicks)
+            self.assertNotIn("reads the address itself", clicks)
+
+            w.approve_publish("approval-2", plan="Seen it. " + says.replace("version A", "version B"))
+            w.approve_publish("approval-3", plan="Seen it. " + says, status="pending")
+            self.assertEqual("refused", ask("approval-1", "approval-2", "approval-3")["state"], "another sentence, and one nobody answered")
+            w.approve_publish("approval-3", plan="Seen it. " + says)
+            for funnel in ({"domain": False, "pages": ["page-1"]}, {"domain": True, "pages": ["page-9"]}):
+                w.fake.funnel = funnel
+                self.assertEqual("refused", ask("approval-1", "approval-3")["state"], "the account itself says the page cannot be there")
+            w.fake.funnel = {"domain": True, "pages": ["page-1"]}
+            for other in ({"ok": False, "status": 403, "body": ""}, {"ok": False, "status": 404, "body": ""}, {"ok": True, "status": 200, "body": "<p>another page</p>"}, {}):
+                answer = other
+                res = ask("approval-1", "approval-3")
+                self.assertEqual("refused", res["state"], f"the owner's word stands in for a bot check only, not for {other}")
+                self.assertNotIn("plan", res["details"])
+            answer = {"ok": False, "status": 403, "body": "", "bot_check": True}
+            done = ask("approval-1", "approval-3")
+            self.assertEqual("done", done["state"], done)
+            self.assertEqual((None, "2026-12-22T14:30:00Z"), (done["details"]["read_back_at"], done["details"]["seen_by_owner_at"]))
+            self.assertIn("The owner saw it", done["message"])
+            self.assertNotIn("read it back", done["message"])
+            self.assertEqual([], [str(p) for p in validate.problems(done["details"], tables.actions()["page.publish"]["outputs"], "actions.json", "outputs")])
+            kept = w.store.get("client-a", "skill06_publish", "run-a:solo:A:r1")["body"]
+            self.assertEqual((True, None, "2026-12-22T14:30:00Z"), (kept["published"], kept["read_back_at"], kept["seen_by_owner_at"]))
 
 
 class TestPutBack(unittest.TestCase):

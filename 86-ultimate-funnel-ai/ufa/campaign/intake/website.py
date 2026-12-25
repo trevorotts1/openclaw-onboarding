@@ -94,6 +94,12 @@ def default_fetch(url, timeout=REQUEST_TIMEOUT):
         raise FetchFailed(str(exc)) from None
 
 
+def bot_check(headers):
+    """Whether Cloudflare answered with its own "are you a person" page in place of the site's: it marks that answer itself.
+    Nobody goes round such a check: the page behind it stays unread, be it there or not."""
+    return bool(headers) and headers.get("cf-mitigated") == "challenge"
+
+
 # ---- robots.txt ------------------------------------------------------------------------------------
 def robots_allows(text, path, agent=AGENT):
     """Whether the site's robots file allows `path` for `agent`. Longest matching rule wins; a tie allows.

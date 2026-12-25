@@ -928,6 +928,43 @@ class TestClientsAndNoNewTest(Base):
         self.assertTrue(evidence["operator_confirmed"])
         self.assertTrue(evidence["verification"]["verified"])
 
+    def test_a_kept_page_behind_a_bot_check_waits_for_the_owners_own_word(self):
+        """Skill 6 ended the split, or the owner did by hand; either way nothing is promoted, and nothing given up, before the owner has looked."""
+        says = ("The split test on solo is ended. I opened https://www.example.com/solo in a private browser window and saw version B of solo there, "
+                "the same as its preview.")
+        for behavior, more in (("done", {}), ("by_hand", {"operator_confirmed": True})):
+            with self.subTest(behavior):
+                world = World(self, skill06_behavior=behavior)
+                world.ready()
+                world.page.ok, world.page.status, world.page.bot_check = False, 403, True
+                if more:
+                    self.assertEqual("waiting_on_owner", world.promote()["state"])
+                asked = self.result(world.promote(command_id="command-3", request_key="request-3", **more))
+                self.assertEqual(("refused", "unavailable", "after_owner"), (asked["state"], asked["failure_code"], asked["retry"]), asked)
+                self.assertEqual(says, asked["details"]["plan"])
+                self.assertIn("action split.finish", asked["recovery_action"])
+                self.assertIn("Then send finish.promote with that yes.", asked["recovery_action"])
+                self.assertNotEqual("unresolved", world.latest("experiment", "experiment-1")["state"])
+                self.assertEqual(([], []), (world.ledger.added, list(world.host.messages)))
+
+                world.approve(plan=says)
+                world.skill06.held = False
+                self.assertEqual("conflict", world.promote(command_id="command-4", request_key="request-4", **more)["failure_code"], "the account does not hold it")
+                world.skill06.held, world.page.bot_check = True, False
+                self.assertNotEqual("done", world.promote(command_id="command-5", request_key="request-5", **more)["state"], "a plain 403 is no bot check")
+                if more:  # that plain 403 left the test unresolved, as it always did: the owner's yes is asked for its new revision
+                    world.approve(plan=says)
+                world.page.bot_check = True
+                done = self.result(world.promote(command_id="command-6", request_key="request-6", **more))
+                self.assertEqual("done", done["state"], done)
+                self.assertIsNone(done["details"]["read_back_at"])
+                self.assertTrue(done["details"]["seen_by_owner_at"])
+                self.assertIn("the owner saw the page", done["message"])
+                self.assertNotIn("read back correctly", done["message"])
+                self.assertEqual(1, len(world.skill_split_calls()), "the split is ended once")
+                kept = world.latest("test_finish", "run-a:experiment-1")["body"]
+                self.assertEqual((None, done["details"]["seen_by_owner_at"]), (kept["read_back_at"], kept["seen_by_owner_at"]))
+
     def test_operator_confirmed_without_the_live_result_promotes_nothing(self):
         world = World(self)
         world.ready()
