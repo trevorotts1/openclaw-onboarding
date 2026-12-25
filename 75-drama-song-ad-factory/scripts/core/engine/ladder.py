@@ -810,10 +810,10 @@ def _split_clip(run, item, name, state, request, total, step, error):
 
 def _step5_card(target):
     if target.get("card") == "standard":
-        return _parts("ladder-step5-standard")
+        return _parts("ladder-standard")
     if target.get("card") == "other":
-        return _parts("ladder-step5-other")
-    return _parts("ladder-step5-lower-cost")
+        return _parts("ladder-other-maker")
+    return _parts("ladder-lower-cost")
 
 
 def _decision_id(item, name):

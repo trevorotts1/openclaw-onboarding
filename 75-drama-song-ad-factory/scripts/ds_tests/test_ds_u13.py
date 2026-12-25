@@ -63,7 +63,7 @@ GPT = "gpt-image-2-6/sunburst-text-to-image"
 def _step5_card_words():
     """The step-5 card words from their place now: references/client-messages.json."""
     doc = json.loads((SKILL / "references" / "client-messages.json").read_text(encoding="utf-8"))
-    entry = doc["messages"]["ladder-step5-lower-cost"]
+    entry = doc["messages"]["ladder-lower-cost"]
     return [entry[part] for part in ("what_went_wrong", "what_to_do", "getting_back_on_track")]
 WRITER_ROAD = {"url": "http://127.0.0.1:9/v1", "model": "writer-a",
                "writer_models": ["writer-a", "writer-b"], "checker": "checker-x"}

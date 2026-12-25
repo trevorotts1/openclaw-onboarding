@@ -402,17 +402,17 @@
       "what_to_do": "Check your answers and try again.",
       "what_went_wrong": "The notes for your order did not fit."
     },
-    "ladder-step5-lower-cost": {
+    "ladder-lower-cost": {
       "getting_back_on_track": "On Yes we carry on right away. On No we keep trying the best one.",
       "what_to_do": "We need your OK to make that one part on the lower-cost one.",
       "what_went_wrong": "One part of your video will not come out on the best video maker."
     },
-    "ladder-step5-other": {
+    "ladder-other-maker": {
       "getting_back_on_track": "On Yes we carry on right away. On No we keep trying the best one.",
       "what_to_do": "We need your OK to make that one part on another video maker.",
       "what_went_wrong": "One part of your video will not come out on the best video maker."
     },
-    "ladder-step5-standard": {
+    "ladder-standard": {
       "getting_back_on_track": "On Yes we carry on right away. On No we keep trying the best one.",
       "what_to_do": "We need your OK to make that one part on the standard video maker.",
       "what_went_wrong": "One part of your video will not come out on the best video maker."
