@@ -225,7 +225,7 @@ switched on a live route, and asks again at the moment of action. A page in Conv
 Flow is public as soon as its funnel has a domain, without any press of Publish. So
 `page.install` puts a page into a new funnel, which has none, and refuses a funnel
 that has one before any write. The way on is a new funnel, or the owner's yes to the
-sentence in the refusal's `details.plan` (`approval.ask`, kind `automation_write`,
+sentence the refusal gives as its plan (`approval.ask`, kind `automation_write`,
 action `page.install`, that page and revision). Choosing the domain is part of the
 publish step; it opens every page of that funnel, so each one needs its own yes, and
 the plan the owner reads says so. Whoever has the preview link can open the page

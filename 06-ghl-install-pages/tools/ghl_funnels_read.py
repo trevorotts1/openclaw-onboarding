@@ -576,8 +576,8 @@ def funnel_domain(location_id: str, *, funnel_id: Optional[str] = None, page_id:
                  else plain(row.get("name")) == plain(name))]
     if (funnel_id or page_id or not plain(name)) and not rows:
         raise FunnelsReadError("the account's funnel list does not name this funnel, so nobody knows whether it has a domain")
-    if any(not isinstance(row.get("domainId"), str) for row in rows):
-        raise FunnelsReadError("the account's funnel list does not say whether this funnel has a domain")
+    if any(not isinstance(row.get("domainId"), str) or not isinstance(row.get("steps"), list) for row in rows):
+        raise FunnelsReadError("the account's funnel list does not say whether this funnel has a domain, or which pages it holds")
     return {"domain": any(row["domainId"].strip() for row in rows), "pages": [page for row in rows for page in page_ids(row)]}
 
 
