@@ -34,7 +34,7 @@ import math
 import re
 from pathlib import Path
 
-from . import (cut_plan, decisions, eyes, join, ladder, ledger, meter, pictures, reference_planner,
+from . import (cut_plan, decisions, eyes, join, ladder, ledger, pictures, reference_planner,
                song, timings, video_generic, video_h3, video_happywan)
 
 CARD = "quick-test"                 # the decision id; decisions.CARDS has its words and choices
@@ -256,33 +256,37 @@ def _items(run, info, quick_plan):
     return made
 
 
-def _start(run, info):
+def _start(run, info, old=None):
     """Set the quick test going: the plan, the price first, and its items. False while the sound
-    is not there yet."""
+    is not there yet. A kill between the items and the record adds nothing a second time."""
     if not _ready(run):
         return False
     quick_plan = plan(run, info)
     if quick_plan is None:
         return False
     cost = price(run, info, quick_plan)
-    # the price first: written down before any clip item exists or can be sent
-    run.log("quick-test", action="price", price_usd=cost, model=info["model"], size=info["size"],
-            seconds=info["seconds"], road=info["road"], pieces=len(quick_plan["pieces"]),
-            end_s=quick_plan["length_s"])
-    path = run.folder / cut_plan.PLAN_FILE
-    song._write_json(path, quick_plan)
-    item = run.items.get(cut_plan.CUTS)
-    if item is not None:
-        run.note(item["id"], file=str(path), pieces=len(quick_plan["pieces"]),
-                 tight=sum(p["tight"] for p in quick_plan["pieces"]), error=None)
-    run.add(_items(run, info, quick_plan))
-    state = {"seconds": info["seconds"], "road": info["road"], "model": info["model"],
-             "size": info["size"], "price_usd": cost, "end_s": quick_plan["length_s"],
-             "plan": quick_plan, "asked": False, "answer": None, "joined": None, "done": False}
+    fresh = (CLIP % 1) not in run.items
+    if fresh:
+        # the price first: written down before any clip item exists or can be sent
+        run.log("quick-test", action="price", price_usd=cost, model=info["model"],
+                size=info["size"], seconds=info["seconds"], road=info["road"],
+                pieces=len(quick_plan["pieces"]), end_s=quick_plan["length_s"])
+        path = run.folder / cut_plan.PLAN_FILE
+        song._write_json(path, quick_plan)
+        item = run.items.get(cut_plan.CUTS)
+        if item is not None:
+            run.note(item["id"], file=str(path), pieces=len(quick_plan["pieces"]),
+                     tight=sum(p["tight"] for p in quick_plan["pieces"]), error=None)
+        run.add(_items(run, info, quick_plan))
+    state = dict(old or {}, seconds=info["seconds"], road=info["road"], model=info["model"],
+                 size=info["size"], price_usd=cost, end_s=quick_plan["length_s"],
+                 plan=quick_plan, asked=(old or {}).get("asked", False),
+                 answer=(old or {}).get("answer"), joined=(old or {}).get("joined"), done=False)
     _save(run, state)
-    run.log("quick-test", action="plan", pieces=len(quick_plan["pieces"]),
-            lengths=[piece["ask_s"] for piece in quick_plan["pieces"]],
-            end_s=quick_plan["length_s"], tight_end=any(p["tight"] for p in quick_plan["pieces"]))
+    if fresh:
+        run.log("quick-test", action="plan", pieces=len(quick_plan["pieces"]),
+                lengths=[piece["ask_s"] for piece in quick_plan["pieces"]],
+                end_s=quick_plan["length_s"], tight_end=any(p["tight"] for p in quick_plan["pieces"]))
     return True
 
 
@@ -339,7 +343,7 @@ def _requests(run, info, state):
 def _quick_clips_done(run):
     mine = [i for i in run.items.values()
             if i["kind"] == "clip" and (i["id"].startswith("quick-clip-")
-                                        or i.get("ladder_root", "").startswith("quick-clip-"))]
+                                        or str(i.get("ladder_root") or "").startswith("quick-clip-"))]
     return bool(mine) and all(i["status"] == "done" for i in mine)
 
 
@@ -373,8 +377,7 @@ def _show(run, info, state):
             sound / "master.wav") else None)
         # shortcut: the small join runs in the engine's turn; a long clip on a busy disk could hold
         # the beat for a few seconds - move it to meter.METER.start if a run ever shows that.
-        made = join.make(_timeline(run, quick_plan), master, run.folder / "made" / "quick-join",
-                         meter.METER.program)
+        made = join.make(_timeline(run, quick_plan), master, run.folder / "made" / "quick-join")
     except Exception as why:                       # noqa: BLE001 - tried again after a rest
         state = dict(state, join_error=repr(why), join_again_at=run.clock() + ledger.REST_S)
         _save(run, state)
@@ -402,7 +405,7 @@ def _release(run, state):
     """Yes: the full video goes on. Let cut-plan run the full plan (or finish the one already made)
     and release the hold."""
     item = run.items.get(cut_plan.CUTS)
-    if item is not None and item["status"] != "todo":
+    if item is not None and item["status"] in ("landed", "checked"):
         # a broken start let the full plan be made before the question: make it again for the full
         # size, and settle the pieces the sound really gives (as cut_plan._make does)
         doc = cut_plan.plan(run.folder, cut_plan.longest_piece(run))
@@ -411,6 +414,8 @@ def _release(run, state):
         run.note(item["id"], file=str(run.folder / cut_plan.PLAN_FILE), pieces=len(doc["pieces"]),
                  tight=sum(p["tight"] for p in doc["pieces"]), error=None)
         run.log("quick-test", action="full-plan", pieces=len(doc["pieces"]))
+    elif item is not None and item["status"] == "done":
+        run.log("quick-test", action="full-plan", by="already released")
     else:
         run.log("quick-test", action="full-plan", by="cut_plan.py")
     hold = run.items.get(HOLD)
@@ -463,8 +468,8 @@ def work(run):
             run.log("quick-test", action="refused", error=info["error"])
         return False
     _hold(run)
-    if state is None:
-        _start(run, info)
+    if state is None or not state.get("plan"):
+        _start(run, info, state)
         state = _load(run)
         if state is None:
             return False

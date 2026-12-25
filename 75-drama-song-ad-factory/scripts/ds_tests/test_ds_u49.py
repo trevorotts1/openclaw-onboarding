@@ -175,8 +175,7 @@ class Clock:
     calls, killed = (lambda self: 0), (lambda self: False)
 
     def __init__(self, install):
-        self.at, self.now = install.FakeClock(), install.FakeClock.now
-        self.others = set()
+        self.at = install.FakeClock()
 
     def time(self):
         return self.at.now
@@ -194,7 +193,7 @@ class Clock:
         self.all_calls_over()
         if self.killed():
             raise Killed
-        self.now += 1
+        self.at.now += 1
 
 
 class Killed(BaseException):
@@ -246,11 +245,13 @@ class Run:
                      file=str(sound_dir / "voice-track.wav"))]}])
         return self
 
-    def engine(self, *front):
+    def engine(self, *front, dead=None):
         a, end = self.studio, time.monotonic() + 180
         send, pausing = a.sender.Sender(), a.pauses.Pauses()
 
         def in_time(run):
+            if dead is not None and dead(run):
+                raise Killed
             assert time.monotonic() < end, "the run never came to rest: %s" % [
                 (i["id"], i["status"], i.get("error")) for i in run.items.values() if i["status"] != "done"]
             self.before_beat(run)
@@ -376,6 +377,7 @@ def test_u49_a1_r_vid_8_best_one_request_of_30s_at_480P_then_full_at_720P(studio
     assert quick_problems(quick, "happywan/video", "480P", 30, 1) == []
     assert [s["input"]["duration"] for s in quick] == [30]
     assert not run.sends("720P")                       # nothing at full size yet
+    assert "quick-test" in end.decisions, [(l.get("action"), l.get("error")) for l in run.logs()]
     rec = end.decisions["quick-test"]
     assert rec["status"] == "open" and rec["kind"] == "quick-test"
     assert rec["ask"] == "Here is your quick test. Make the full video?"
@@ -426,8 +428,9 @@ def test_u49_a1_r_vid_8_lower_cost_two_requests_of_15s_at_768P(studio):
     assert quick_problems(other.sends(), "minimax-h3/reference-to-video", "768P", 15, 1) == []
 
 
-def test_u49_a1_r_vid_8_own_plan_three_of_10s_at_the_smallest_size(studio, tmp_path, monkeypatch):
-    facts = with_entry(studio.studio, tmp_path, monkeypatch)
+def test_u49_a1_r_vid_8_own_plan_three_of_10s_at_the_smallest_size(studio, install, tmp_path,
+                                                                  monkeypatch):
+    facts = with_entry(install, tmp_path, monkeypatch)
     run = studio(60, quick_test={"on": True, "seconds": 30}, **facts).song(60, 10, 20, 30, 40, 50)
     end = run.engine()
     quick = run.sends()
@@ -558,7 +561,7 @@ def test_u49_a1_r_vid_8_a_late_sound_still_keeps_the_switch_first(studio):
 
 # ── the money rules ─────────────────────────────────────────────────────────
 
-def test_u49_a1_r_vid_8_the_test_cost_counts_against_the_clients_limit(studio):
+def test_u49_a1_r_vid_8_the_test_cost_counts_against_the_clients_limit(studio, install):
     run = studio(60, quick_test={"on": True, "seconds": 30}).song(60, 15, 30, 45)
     run.kie.price = 300                       # what a 480P 30 s clip really costs: 300 credits
 
@@ -569,11 +572,14 @@ def test_u49_a1_r_vid_8_the_test_cost_counts_against_the_clients_limit(studio):
                           "order": dict(book.order, spend_limit_usd=4.6)}])
         return False
 
+    def money_open(run):
+        return any(d.get("kind") == "money" and d["status"] == "open" for d in run.decisions.values())
+
     run.before_beat = limit_late
     end = run.engine()
     assert run.logs("joined")
     assert run.answer("Yes")["saved"]
-    end = run.engine()
+    end = run.engine(dead=money_open)         # a money card holds the engine awake; stop on it
     # $1.50 quick test + $4.50 full piece 1 is over $4.60, so the money question opens and the full
     # piece is not sent; without the test's cost counted, the first full piece would fit and go out
     money = [d for d in end.decisions.values() if d.get("kind") == "money"]
@@ -583,7 +589,7 @@ def test_u49_a1_r_vid_8_the_test_cost_counts_against_the_clients_limit(studio):
     end = run.engine()
     assert end.finished()
     assert sorted(s["input"]["duration"] for s in run.sends("720P")) == [15, 45]
-    assert studio.ladder.spent_usd(end) >= 2.9
+    assert install.ladder.spent_usd(end) >= 2.9
 
 
 def test_u49_a1_r_vid_8_with_a_limit_and_no_known_price_nothing_is_sent_before_yes(studio):
