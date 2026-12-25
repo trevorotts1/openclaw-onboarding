@@ -7,6 +7,8 @@ R-JOIN-1  FFmpeg makes every clip the same (24 frames a second, one size, one pi
 R-JOIN-2  Each clip starts on the frame of its planned time, counted from zero. A clip that is too
           short is held on its last frame, so nothing after it moves.
 
+With an order for both shapes there are two joins, and each one takes the clips of its own shape.
+
 A `join` item makes two files in <run folder>/made/<item id>/ and lands with them:
     working         working.mov: the pictures, and master.wav as plain PCM, sample for sample.
                     Titles and captions (polish.py) start from this one.
@@ -30,7 +32,7 @@ from pathlib import Path
 
 from delivery_audio import AUDIO_OUT_ARGS, FASTSTART_ARGS
 
-from . import cut_plan, eyes, ledger, meter, sender, song, timings
+from . import cut_plan, eyes, ledger, meter, planner, sender, song, timings
 
 sys.path.append(str(Path(__file__).resolve().parents[2]))
 from video_still_fill import cover_crop_filter                         # noqa: E402
@@ -44,17 +46,22 @@ SOUND = AUDIO_OUT_ARGS + ["-ac", "2"]          # AAC, 48,000 samples a second, 2
 # ── what goes where ─────────────────────────────────────────────────────────
 
 def clips(run, item):
-    """[(the second it starts, its file)] of every clip this join waits for, in order."""
+    """[(the second it starts, its file)] of every clip of this join, in order. The first join waits for the
+    clips of both shapes (planner.py)."""
     plan, found = timings._json(run.folder / cut_plan.PLAN_FILE), []
+    shape = planner.WIDE if planner.wide(item) else ""
+    waits = [run.items[i] for i in (run.items["join"] if shape else item)["waits_for"] if i in run.items]
     if plan["length_s"] != timings.seconds(run.folder / song.SOUND / "master.wav"):
         raise ValueError("the cut plan was made for another sound")
     for piece in plan["pieces"]:
-        name = "clip-%02d" % piece["piece"]
-        found.append((piece["start"], run.items[name]))
+        name = "clip-%02d%s" % (piece["piece"], shape)
+        # lipsync.py may have had it made again for its mouths: then the new one is in the list in its place
+        first = next((i for i in waits if i.get("remade_for") == name), run.items[name])
+        found.append((piece["start"], first))
         # ladder.py cut this piece in shorter clips: the later ones know how long they are
         later, at = [], piece["start"] + piece["ask_s"]
-        for clip in reversed([run.items[i] for i in item["waits_for"] if i in run.items]):
-            if clip.get("ladder_root") == name:
+        for clip in reversed(waits):
+            if clip.get("ladder_root") in (name, first["id"]):
                 at -= clip["duration_s"]
                 later.insert(0, (at, clip))
         found += later

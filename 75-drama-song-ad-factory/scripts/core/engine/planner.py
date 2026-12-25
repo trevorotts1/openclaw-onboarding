@@ -8,6 +8,7 @@ list by the caller; none is written here:
     length_s           how long the video is
     longest_clip_s     the longest clip the video model makes
     takes_per_clip     tries at every piece (Ultra makes 2)
+    shape              the answer to question 11. "both" is two finished videos, a tall and a wide one
     takes_per_request  songs one song request brings back (music only)
     characters, places, products    how many of each the story starts with
     see                what the client asked to see first: any of "script", "sound", "pictures"
@@ -18,6 +19,13 @@ Anything else in it is kept in the ledger as it is.
 
 The list is the floor. The parts that learn more later add to it with Ledger.add() and
 Ledger.note(waits_for=...): extra pictures, a TV drama's voice lines, an extra piece, a repair.
+
+Both shapes share the words, the pictures, the sound and the cut plan; only the clips are made twice. The
+wide clip of a piece is `clip-01-wide`, and everything that is made of it keeps that name in front
+(clip-01-wide-2, -take-2, -remake-1), so wide() knows it. `join` waits for the clips of both shapes, since
+that one list is what the cut plan, the ladder and the mouths keep right, and `join-wide` waits for `join`.
+In the ledger takes_per_clip counts the clips of both shapes, as the price of the clips is worked out from it
+(timings.py, reference_planner.py), and SETS says how many shapes that is.
 
 `waits_for` names items, or a question to the client that must be answered first: "script-ok",
 "song-choice", "sound-ok", "pictures-ok". A look also names the item it `checks`. Items that are
@@ -36,6 +44,7 @@ of the kept bible, and lists pictures only for people, places and things the lib
 """
 from __future__ import annotations
 
+import itertools
 import math
 import os
 import re
@@ -48,6 +57,7 @@ from . import ledger
 SONG_TAKES = 3        # the client picks from three songs
 WORD_VERSIONS = 3     # three lyric sheets, or three scripts, at once
 KEPT = "kept"         # in the order, and the folder of the copied pictures
+WIDE, SETS = "-wide", "clip_sets"                  # in the name of a wide item; in the order of the ledger
 HOLD = "episode-page"                              # no item: the look at the bible waits for _bible()
 JOINTS, LEAST = 100, 1000                          # characters: what _page() adds; room for a story
 # shortcut: a kept page within LEAST of story.BIBLE_CHARS makes the whole page too long for the later
@@ -76,7 +86,20 @@ def plan(run_dir, order, clock=time.time):
     """Write the run down, or find it already written. Gives back its Ledger."""
     if order.get("episode_after"):
         order = _next_episode(Path(run_dir).resolve(), order)
-    return ledger.start(run_dir, order, items(order), clock)
+    rows = items(order)
+    if both(order) and SETS not in order:
+        order = dict(order, takes_per_clip=2 * order["takes_per_clip"], **{SETS: 2})
+    return ledger.start(run_dir, order, rows, clock)
+
+
+def both(order):
+    """Does the client want a tall and a wide video?"""
+    return str(order.get("shape") or "").strip().lower() == "both"
+
+
+def wide(item):
+    """Is this clip or join of the wide video of an order for both shapes?"""
+    return WIDE in item.get("id", "")
 
 
 # ── what goes over from the episode before (R-SER-1) ────────────────────────
@@ -147,6 +170,7 @@ def items(order):
         if not order.get(name, 0) > 0:
             raise ValueError("the order needs a %s above zero" % name)
     see, rows = order.get("see", ()), []
+    shapes, takes = ("", WIDE) if both(order) else ("",), order["takes_per_clip"] // order.get(SETS, 1)
 
     def add(name, kind, note, waits_for=(), **more):
         rows.append(dict({"counted": True}, **more, id=name, kind=kind, note=note,
@@ -226,12 +250,15 @@ def items(order):
                     [cuts] + voice, counted=False)
         prompt = words("prompt-clip-%02d" % n, "The words for video piece %d" % n,
                        [library, cuts])
-        for take in range(1, order["takes_per_clip"] + 1):
-            name = "clip-%02d" % n + ("-take-%d" % take if take > 1 else "")
-            clips.append(add(name, "clip", note, [prompt] + pictures + [sound] + (
+        for shape, take in itertools.product(shapes, range(1, takes + 1)):
+            name = "clip-%02d" % n + shape + ("-take-%d" % take if take > 1 else "")
+            said = note + (", wide" if shape else "")
+            clips.append(add(name, "clip", said, [prompt] + pictures + [sound] + (
                 ["pictures-ok"] if "pictures" in see else [])))
-            look(name, note)
+            look(name, said)
     add("join", "join", "The finished video", clips, counted=False)
+    if both(order):
+        add("join" + WIDE, "join", "The finished video, wide", ["join"], counted=False)
     return rows
 
 

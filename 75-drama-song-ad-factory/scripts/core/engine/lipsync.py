@@ -42,7 +42,8 @@ import re
 import textwrap
 from pathlib import Path
 
-from . import clips, cut_plan, eyes, join, ladder, ledger, meter, reference_planner, song, story, timings
+from . import (clips, cut_plan, eyes, join, ladder, ledger, meter, planner, reference_planner, song, story,
+               timings)
 
 HOLD = "mouths"                # in the join's waits_for while a mouth is not settled
 CLOSE = re.compile(r"(?i)\bclose[ -]?ups?\b")
@@ -202,11 +203,12 @@ def _again(run, clip, bad):
     work. One write, so a kill leaves no half of it."""
     why = "look failed: the mouths do not follow the voice: " + ", ".join(
         "%s at %g-%g s" % (one["name"], one["start_s"], one["end_s"]) for one in bad)
-    number = 2 if clip.get("remade_for") else 1
-    name = "clip-%02d-remake-%d" % (_number(run, clip), number)
+    number, piece = 2 if clip.get("remade_for") else 1, "clip-%02d%s" % (
+        _number(run, clip), planner.WIDE if planner.wide(clip) else "")
+    name = "%s-remake-%d" % (piece, number)
     while name in run.items:
         number += 1
-        name = "clip-%02d-remake-%d" % (_number(run, clip), number)
+        name = "%s-remake-%d" % (piece, number)
     look = "check-" + name
     fresh = {"id": name, "kind": "clip", "counted": True, "note": clip.get("note") or name,
              "waits_for": list(clip["waits_for"]), "request": copy.deepcopy(clip["request"]),
@@ -511,11 +513,11 @@ def work(run):
     plan = timings._json(run.folder / cut_plan.PLAN_FILE) if open_ones else None
     if plan:
         pieces = {}
-        for clip in everything:                    # every take of every piece that is not settled
+        for clip in everything:                    # every take of every piece, in its shape, that is not settled
             if clip["kind"] == "clip" and not clip.get("retired") and (
                     reference_planner._prompt(run, clip).get("id")) and (
                     not _settled(clip) or clip.get("lines")):
-                pieces.setdefault(reference_planner._prompt(run, clip)["id"], []).append(clip)
+                pieces.setdefault((reference_planner._prompt(run, clip)["id"], planner.wide(clip)), []).append(clip)
         for takes in pieces.values():
             if any(not _settled(clip) for clip in takes):
                 _turn(run, [run.items[clip["id"]] for clip in takes], plan)

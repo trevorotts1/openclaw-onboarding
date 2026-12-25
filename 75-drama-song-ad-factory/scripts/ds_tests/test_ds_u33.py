@@ -363,15 +363,17 @@ def test_u33_a1_r_vid_2_every_field_of_the_request(studio, tmp_path):
     ({"resolution": "480P", "shape": "16:9"}, STANDARD, "480P", "16:9"),
     ({"quality": "lower-cost", "video_model": STANDARD, "shape": "Tall, for phones"}, STANDARD, "720P", "9:16"),
     ({"quality": "ultra", "takes_per_clip": 2}, PRIME, "4K", "9:16"),
-    ({"quality": "ultra", "resolution": "1080P", "shape": "Both"}, PRIME, "1080P", "9:16")])
+    ({"quality": "ultra", "resolution": "1080P", "shape": "Both"}, PRIME, "1080P", "9:16 and 16:9")])
 def test_u33_a1_r_vid_2_the_answers_of_the_client(studio, tmp_path, order, model, size, shape):
     run = studio(20, **order).song(20, sung(20))
     run.engine()
     sends = [s for s in run.kie.sends if s["code"] == 200]
-    assert len(sends) == order.get("takes_per_clip", 1) and max(s["at"] for s in sends) - sends[0]["at"] <= 10
+    shapes = shape.split(" and ") * order.get("takes_per_clip", 1)       # Both: a tall one and a wide one
+    assert sorted(s["input"]["aspect_ratio"] for s in sends) == sorted(shapes)
+    assert max(s["at"] for s in sends) - sends[0]["at"] <= 10
     for send in sends:
         asks = send["input"]
-        assert (send["model"], asks["resolution"], asks["aspect_ratio"]) == (model, size, shape)
+        assert (send["model"], asks["resolution"]) == (model, size)
         assert list_problems(model, asks, tmp_path) == []
 
 
