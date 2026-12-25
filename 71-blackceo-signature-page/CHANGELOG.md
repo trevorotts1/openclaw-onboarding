@@ -1,3 +1,9 @@
+## [1.3.50] - 2026-12-24 - the client is told first when the connected AI model cannot make a page
+
+- New `scripts/page_model.py`: names the model OpenClaw or claude-nine starts a worker with, and says what was measured of it. `deepseek-flash` is proven. `deepseek-chat` never passed the page checks in 12 tries, and `deepseek-v4-pro` cannot see pictures. Any other model is used and called not proven.
+- `scripts/swarm_runner.py`: a design system 2 run starts no worker with a model that is known to fail, and says what to connect instead. A worker command of the caller's own is not asked.
+- `SKILL.md`: this is said before the first question. No page check changes.
+
 ## [1.3.49] - 2026-12-24 - a reader for the run's page brief
 
 - New `scripts/read_page_brief.py`: reads the run's page brief for Skill 71 from the run's work folder and prints it as JSON.
