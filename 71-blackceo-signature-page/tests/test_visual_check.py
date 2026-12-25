@@ -350,6 +350,21 @@ class PassRuleTest(LookCase):
         self.review(1, scores(8.5))
         self.assertEqual(self.verify("passed")["averages"], {"1": 8.5, "2": 8.5})
 
+    def test_a4_an_average_just_under_eight_point_five_fails_and_never_reads_eight_point_five(self):
+        mark = STANDARD["pass_rule"]["average"]
+        for value in (8.49995, 8.4999999):
+            with self.subTest(value=value):
+                self.ready(scores(value), scores(value))
+                result = self.verify("failed", "look 1: the average is 8.4999, needs 8.5",
+                                     "look 2: the average is 8.4999, needs 8.5")
+                self.assertEqual((result["averages"]["1"], result["averages"]["2"]), (8.4999, 8.4999))
+                self.assertLess(result["averages"]["1"], mark)
+        for value in (8.5, 8.50001):
+            with self.subTest(value=value):
+                self.ready(scores(value), scores(value))
+                result = self.verify("passed")
+                self.assertGreaterEqual(result["averages"]["1"], mark)
+
     def next_round(self, *lines):
         """Keep this round's result and make the packet of the next one, as visual_repair.py does."""
         number = len(list(self.folder.glob("round-*.json"))) + 1
