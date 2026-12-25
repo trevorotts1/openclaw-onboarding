@@ -295,7 +295,7 @@
    "no_model": false,
    "jobs": ["landing_page"],
    "inputs": {
-    "description": "After the owner's yes to the plan, send this command again at once with these inputs; nothing has to be looked up first. Until it answers running, no build was started.",
+    "description": "One page the owner asked for is this command, never pages.plan, which builds the pages of every group in two versions. After the owner's yes to the plan, send this command again at once with these inputs; nothing has to be looked up first. Until it answers running, no build was started.",
     "type": "object",
     "additionalProperties": false,
     "required": [

@@ -153,7 +153,7 @@ class Dispatcher(OwnActions):
         outer = self.store.origin
         self.store.origin = command.get("origin") or outer
         try:
-            ideas.check(command, self.modules.get("approvals"))
+            ideas.check(command, self.modules.get("approvals"), self.store)
             return records.check("result", self._handlers[command["action"]](command))
         except Refusal as why:
             return self.refuse(command, why.code, why, "Put right what is named here, then ask again.")
