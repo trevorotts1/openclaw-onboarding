@@ -86,11 +86,14 @@ class RunFolder:
     @classmethod
     def create(cls, path: Path, *, run: str, title: str = "", asked: Iterable[str] = (), mode: Optional[str] = None,
                models: Optional[Mapping[str, Any]] = None, pin: Optional[Mapping[str, Path]] = None,
-               pick_for_me: Optional[bool] = None) -> "RunFolder":
+               pick_for_me: Optional[bool] = None, deliverables: Optional[Iterable[str]] = None) -> "RunFolder":
         """Make a new run. `asked` names the lanes the person chose.
 
         `pin` copies the rule files into plan/. The run reads only that copy, so a repo update never changes it.
         `pick_for_me` is the plan screen's timer choice; left out when nobody recorded one.
+        `deliverables` is the person's own ticks, recorded when the start made the run from
+        the interview; left out when nobody recorded any (an empty list means: asked for
+        no pieces, as a Signature record does).
         """
         path = Path(path).resolve()
         if (path / "RUN.json").exists():
@@ -105,6 +108,8 @@ class RunFolder:
             "asked": list(asked), "mode": mode, "models": dict(models or {})}
         if pick_for_me is not None:
             run_data["pick_for_me"] = bool(pick_for_me)
+        if deliverables is not None:
+            run_data["deliverables"] = list(deliverables)
         save(path, "RUN.json", json.dumps(run_data, indent=1))
         folder = cls(path)
         with folder:
@@ -229,6 +234,12 @@ def _plain(name: str) -> str:
 # it starts a runner, so a finished folder is made into a run exactly once, in this one place.
 
 NOT_A_RUN = "that folder is not a run yet. Finish the questions first"
+# The ledger says the questions are finished, so these are the true reasons, not NOT_A_RUN.
+_UNSIGNED_TRANSCRIPT = ("you finished the questions, but the record of your answers could not be "
+                        "signed on this computer, so the build cannot start yet. Set up signing "
+                        "on this computer, or update the Presentations department, then start again")
+_INCOMPLETE_RECORD = ("you finished the questions, but the record of your answers is not whole, "
+                      "so the build cannot start yet. Restart the questions, then start again")
 
 # One deliverable tick -> the lanes that make it. The deck and its plan are always asked for.
 _TICK_LANES = {
@@ -263,24 +274,24 @@ def _finished_interview(root: Path) -> Tuple[Dict[str, Any], Optional[Dict[str, 
     transcript = _json_obj(root / "working" / "interview" / "intake_transcript.json")
     if (transcript is None or transcript.get("format") != "sp-intake-transcript-v1"
             or not str(transcript.get("driver_signature") or "").strip()):
-        raise FileNotFoundError(NOT_A_RUN)
+        raise FileNotFoundError(_UNSIGNED_TRANSCRIPT)
     intake = _json_obj(root / "working" / "copy" / "intake.json")
     if intake is None:
-        raise FileNotFoundError(NOT_A_RUN)
+        raise FileNotFoundError(_INCOMPLETE_RECORD)
     sp_path = root / "working" / "copy" / "sp_intake.json"
     sp = _json_obj(sp_path) if sp_path.is_file() else None
     if sp_path.is_file() and sp is None:
-        raise FileNotFoundError(NOT_A_RUN)
+        raise FileNotFoundError(_INCOMPLETE_RECORD)
     if sp is not None:
         answers = sp.get("answers") if isinstance(sp.get("answers"), Mapping) else {}
         if (sp.get("record_committed_atomically") is not True
                 or str(sp.get("signature_frame") or "") not in _SIGNATURE_FRAMES
                 or any(not str(answers.get("q%d" % i) or "").strip() for i in range(1, 9))):
-            raise FileNotFoundError(NOT_A_RUN)
+            raise FileNotFoundError(_INCOMPLETE_RECORD)
     else:
         answers = intake.get("answers") if isinstance(intake.get("answers"), Mapping) else {}
         if intake.get("interview_confirmed") is not True or not answers or not str(intake.get("deck_type") or "").strip():
-            raise FileNotFoundError(NOT_A_RUN)
+            raise FileNotFoundError(_INCOMPLETE_RECORD)
     return intake, sp
 
 
@@ -403,7 +414,7 @@ def ensure_run_from_interview(run_dir: Union[str, Path]) -> Path:
             return root
         try:
             RunFolder.create(root, run=run_id, title=title, asked=asked, mode=mode,
-                             models=models, pin=pin, pick_for_me=pick_for_me)
+                             models=models, pin=pin, pick_for_me=pick_for_me, deliverables=ticks)
         except FileExistsError:
             pass  # made by a starter that does not take this lock; RUN.json is written whole or not at all
         return root

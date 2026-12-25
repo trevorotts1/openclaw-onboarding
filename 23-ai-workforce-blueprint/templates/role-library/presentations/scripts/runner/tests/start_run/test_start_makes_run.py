@@ -408,3 +408,114 @@ def test_signature_interview_start_makes_run(tmp_path):
         json.loads((run_dir / "working" / "copy" / "sp_intake.json").read_text())
     assert (run_dir / "plan" / "sp_structure.json").is_file()
     assert (run_dir / "plan" / "intake.json").is_file()
+
+
+# --- second round: a tick buys only what it names -------------------------------------
+
+def _seed_outline(run_dir: Path) -> None:
+    slides = [{"slide": n, "title": "Slide %d" % n, "body": "Points for slide %d." % n,
+               "purpose": "Make point %d land." % n, "suggested_image": "A clear visual.",
+               "phase": "body", "tags": []} for n in (1, 2)]
+    (run_dir / "plan" / "outline.json").write_text(
+        json.dumps({"title": "Seeded Talk", "minutes": 10, "slides": slides}) + "\n")
+
+
+def _speech_unit_names(run_dir: Path, asked):
+    from runner.lanes import speech
+
+    return [unit.name for unit in speech.units(run_dir, asked)]
+
+
+def _no_fish_needed(run_dir: Path) -> None:
+    from runner import preflight
+
+    report = preflight.check(run_dir, probe=lambda tool: tool != "fish_audio_key")
+    assert not [m for m in report.missing if m.tool == "fish_audio_key"], report.missing
+
+
+def test_second_round_script_only_buys_no_voice(tmp_path):
+    sys.path.insert(0, str(SCRIPTS))
+    run_dir = finished_interview(tmp_path)  # driver answers: deliverables "script"
+    from runner.lanes import speech
+    from runner.run_folder import ensure_run_from_interview
+
+    ensure_run_from_interview(run_dir)
+    run = json.loads((run_dir / "RUN.json").read_text())
+    assert run["asked"] == ["plan", "deck", "speech"], run["asked"]
+    _seed_outline(run_dir)
+    names = _speech_unit_names(run_dir, run["asked"])
+    assert not [n for n in names if n.startswith("voice/")], names
+    assert "tag/speech" not in names, names
+    for want in ("script/slide-001", "stitch/speech", "teleprompter/speech",
+                 "pdf/speech", "guide/speech"):
+        assert want in names, names
+    assert speech.voice_line(run_dir, run["asked"]) is None
+    _no_fish_needed(run_dir)
+
+
+def test_second_round_signature_without_ticks_buys_no_voice(tmp_path):
+    sys.path.insert(0, str(SCRIPTS))
+    run_dir = finished_signature_interview(tmp_path)
+    from runner.lanes import speech
+    from runner.run_folder import ensure_run_from_interview
+
+    ensure_run_from_interview(run_dir)
+    run = json.loads((run_dir / "RUN.json").read_text())
+    assert run["asked"] == ["plan", "deck", "speech"], run["asked"]
+    _seed_outline(run_dir)
+    names = _speech_unit_names(run_dir, run["asked"])
+    assert not [n for n in names if n.startswith("voice/")], names
+    assert "tag/speech" not in names, names
+    assert "script/slide-001" in names and "stitch/speech" in names, names
+    assert speech.voice_line(run_dir, run["asked"]) is None
+    _no_fish_needed(run_dir)
+
+
+def test_second_round_unsigned_signature_tells_the_true_reason(tmp_path):
+    sys.path.insert(0, str(SCRIPTS))
+    run_dir = finished_signature_interview(tmp_path)
+    # Ledger complete and record whole, but the transcript carries no signature:
+    # what --sig-complete leaves when this computer cannot sign (it only warns).
+    transcript_path = run_dir / "working" / "interview" / "intake_transcript.json"
+    transcript = json.loads(transcript_path.read_text())
+    assert transcript.get("driver_signature")
+    transcript["driver_signature"] = ""
+    transcript_path.write_text(json.dumps(transcript))
+    from runner.run_folder import ensure_run_from_interview
+
+    with pytest.raises(FileNotFoundError) as raised:
+        ensure_run_from_interview(run_dir)
+    words = str(raised.value)
+    assert "sign" in words.lower(), words
+    assert "Finish the questions first" not in words, words
+    assert not (run_dir / "RUN.json").exists()
+
+
+def _manual_run(tmp_path: Path, intake: dict, asked=("speech",)) -> Path:
+    from runner.run_folder import RunFolder
+
+    run_dir = tmp_path / "manual-run"
+    RunFolder.create(run_dir, run="run-1", title="Manual Talk", asked=list(asked))
+    (run_dir / "plan" / "intake.json").write_text(json.dumps(intake) + "\n")
+    _seed_outline(run_dir)
+    return run_dir
+
+
+def test_second_round_voice_and_video_ticks_still_buy_voice(tmp_path):
+    sys.path.insert(0, str(SCRIPTS))
+    from runner.lanes import speech
+
+    voiced = _manual_run(tmp_path / "v", {"deliverables": ["script", "voice"]})
+    assert [n for n in _speech_unit_names(voiced, ["speech"]) if n.startswith("voice/")]
+    assert speech.voice_line(voiced, ["speech"]) is not None
+    video = _manual_run(tmp_path / "vd", {"deliverables": ["video"]}, asked=("video",))
+    assert [n for n in _speech_unit_names(video, ["video"]) if n.startswith("voice/")]
+    assert speech.voice_line(video, ["video"]) is not None
+
+
+def test_second_round_other_caller_without_deliverables_answer_behaves_as_today(tmp_path):
+    sys.path.insert(0, str(SCRIPTS))
+    # No deliverables answer at all: the lane name alone carries the voice, as today.
+    plain = _manual_run(tmp_path, {"title": "No Ticks Recorded"})
+    assert [n for n in _speech_unit_names(plain, ["speech"]) if n.startswith("voice/")]
+
