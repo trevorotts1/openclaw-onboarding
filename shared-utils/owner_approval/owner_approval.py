@@ -57,6 +57,7 @@ from pathlib import Path
 # ── The wire contract (change here, nowhere else) ────────────────────────────
 REQUEST_PATH = "/api/approval-requests"                    # POST: create a pending request
 STATUS_PATH = "/api/approval-requests/{request_id}"        # GET: status, short_code, approve_by, minted approval id
+APPROVAL_PATH = "/api/launch-approvals/{approval_id}"        # GET: the minted yes itself: active, expires_at
 CHAT_DECISION_PATH = "/api/approval-requests/{request_id}/chat-decision"  # POST: owner answered in chat
 _LOOPBACK = ("localhost", "127.0.0.1", "::1")
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,128}$")
@@ -231,6 +232,29 @@ def _idem_key(a: dict) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()[:24]
 
 
+def _ahead(iso, unknown: bool) -> bool:
+    """True while that time is still to come; `unknown` when no readable time was saved."""
+    try:
+        return datetime.fromisoformat(str(iso).replace("Z", "+00:00")) > datetime.now(timezone.utc)
+    except (TypeError, ValueError):
+        return unknown
+
+
+def _usable(rec: dict) -> dict:
+    """The saved request as Command Center knows it now, or {} when it can no longer give a yes.
+
+    Without an answer the saved times decide: a yes with no known end is not a yes, while a question
+    with no known end is still a question.
+    """
+    try:
+        rec = check_status(rec["request_id"])
+    except ApprovalError:
+        pass
+    if rec["status"] == "approved":
+        return rec if _ahead(rec.get("approval_expires_at"), unknown=False) else {}
+    return rec if rec["status"] == "pending" and _ahead(rec.get("expires_at"), unknown=True) else {}
+
+
 def _find_open(idem: str) -> dict:
     for p in sorted(_state_dir().glob("*.json")):
         try:
@@ -238,7 +262,9 @@ def _find_open(idem: str) -> dict:
         except (OSError, ValueError):
             continue
         if rec.get("idem") == idem and rec.get("status") in ("pending", "approved"):
-            return rec
+            rec = _usable(rec)
+            if rec:
+                return rec
     return {}
 
 
@@ -371,7 +397,7 @@ def request_approval(*, kind: str, location_id: str, action: str, object_key: st
                 "server": resp}
     idem = _idem_key(body)
     existing = _find_open(idem)
-    if existing:                       # same plan already asked: never create a second request
+    if existing:                       # same plan, still waiting or a yes that still counts: never ask twice
         existing["reused"] = True
         return existing
     resp = ask()
@@ -379,9 +405,12 @@ def request_approval(*, kind: str, location_id: str, action: str, object_key: st
     url = _first(resp, _F_URL) or _first(resp.get("request", {}) if isinstance(resp.get("request"), dict) else {}, _F_URL)
     if not rid or not url:
         raise ApprovalError("Command Center did not return a request id and an approval link.")
+    if _load(str(rid)).get("status") == "expired":
+        raise ApprovalError("This box's Command Center is an older version: it handed back a request that has run out "
+                            "or was taken back. Nothing was asked. Update Command Center, then ask again.")
     rec = {"request_id": str(rid), "approval_url": _abs_url(str(url)), "status": "pending",
            "approval_id": None, "idem": idem, "location_id": location_id, "object_key": object_key,
-           "plan_sha256": plan_sha256, "created_at": _now(), "last_reminded_at": None,
+           "plan_sha256": plan_sha256, "created_at": _now(), "expires_at": resp.get("expires_at"), "last_reminded_at": None,
            "summary": summary, "preview_text": _chat_preview(kind, preview_text), "preview_url": preview_url,
            "attachments": list(attachments or []), "view_urls": views, "short_code": short_code(str(rid)),
            "kind": kind, "action": action, "skill": skill}
@@ -394,7 +423,19 @@ def check_status(request_id: str) -> dict:
     """Ask Command Center for the current answer; record it; return the state record."""
     rec = _load(request_id) or {"request_id": request_id}
     resp = _call("GET", STATUS_PATH.format(request_id=urllib.parse.quote(request_id, safe="")))
-    return _absorb(rec, request_id, resp)
+    rec = _absorb(rec, request_id, resp)
+    if rec["status"] == "approved":
+        # The request stays "approved" for good; only the approval record knows a yes that ran out or was taken back.
+        try:
+            yes = _call("GET", APPROVAL_PATH.format(approval_id=rec["approval_id"]))
+        except ApprovalError:
+            return rec
+        if yes.get("expires_at"):
+            rec["approval_expires_at"] = str(yes["expires_at"])
+        if yes.get("active") is False:
+            rec.update(status="expired", approval_id=None)
+        _save(rec)
+    return rec
 
 
 def _absorb(rec: dict, request_id: str, resp: dict) -> dict:
@@ -411,6 +452,8 @@ def _absorb(rec: dict, request_id: str, resp: dict) -> dict:
         rec["short_code"] = str(resp["short_code"])
     if resp.get("approve_by"):
         rec["approve_by"] = str(resp["approve_by"])
+    if resp.get("expires_at"):
+        rec["expires_at"] = str(resp["expires_at"])
     note = resp.get("decision_note") or resp.get("note") or ""
     if note:
         rec["note"] = str(note)
@@ -445,7 +488,7 @@ def chat_decision(request_id: str, *, decision: str, channel: str, source_messag
         raise ApprovalError("source message reference must look like <channel>:<chat_or_session_id>:<message_id> "
                             "and match --channel; it is the owner's real inbound message, never made up.")
     rec = _load(request_id) or {"request_id": request_id}
-    if rec.get("status") == "approved" and rec.get("approval_id"):
+    if rec.get("status") == "approved" and rec.get("approval_id") and _usable(rec):
         rec["already_approved"] = True            # never ask, or record, something already approved
         return rec
     body = {"decision": decision, "channel": channel, "source_message_ref": source_message_ref,

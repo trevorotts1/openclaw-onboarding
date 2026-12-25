@@ -78,7 +78,9 @@ plain words and exits 6.
 5. **Reminders re-send everything.** `owner_approval.py deliver --request-id RID --channel telegram --reminder` (or
    `message --reminder`) prints the same summary, preview, three ways to answer and code.
 6. **Never re-ask what is already approved.** `deliver` refuses an approved request and `chat-decision` returns the
-   existing approval without a second call.
+   existing approval without a second decision. `request` for the same words or plan returns the saved request while
+   it still waits for an answer or its yes still counts. Once the yes has run out (7 days) or was taken back, the same
+   `request` command makes a NEW request with a new code; send that one to the owner.
 
 Kinds: `caf` write commands (including `caf social create-post`) are checked as `automation_write`;
 use `--kind publish` only for the Skill 44 draft-off (go live) approval.
