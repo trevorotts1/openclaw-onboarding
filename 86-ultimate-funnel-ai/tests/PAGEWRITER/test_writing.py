@@ -268,6 +268,27 @@ class Writing(unittest.TestCase):
         self.assertIn("section 1, says 'Own your day.', and copy/public-copy.md and copy/internal-manuscript.md do not",
                       told(held={**manifest, "copy": {"1": {"headline": "Own your day."}}})[0])
 
+    def test_a_manifest_with_a_slip_goes_back_to_the_writer_with_words(self):
+        """A check that breaks says nothing on stdout, and then the page worker ends the build and the writer gets no other try."""
+        import contextlib
+        from unittest import mock
+
+        slips = {"a comma too many": '{"copy": {"1": {"headline": "Bake."}},}', "copy as a list": {"copy": ["Bake."]}, "a list": ["Bake."],
+                 "parts as a text": {"copy": {}, "parts": "Bake."}, "the closing part as a text": {"copy": {}, "parts": {"closing": "Bake."}}}
+        for slip, manifest in slips.items():
+            with self.subTest(slip), tempfile.TemporaryDirectory() as folder:
+                run = Path(folder)
+                desk.write(run / "writing/facts.json", {"page_kind": "opt_in", "answers": {"offer_name": "The Class", "business_name": "Walk Bakery"}})
+                desk.write(run / "intake.json", {"page_kind": "opt_in", "copy_version": "long-form", "funnel_handoff": {"form": {"name": "Join", "form_id": "form-1"}}})
+                for name, value in (("copy-manifest.json", manifest), ("public-copy.md", "Bake.\n"), ("internal-manuscript.md", "## Section 1: Hero\n\nBake.\n")):
+                    desk.write(run / "copy" / name, value)
+                desk.Desk(SKILL_71, folder)  # it puts Skill 71's own scripts in reach
+                import assemble
+                with mock.patch.object(desk.Desk, "layout", lambda _: (assemble, desk.read(run / "intake.json"), {}, [{"section": "1"}])), \
+                        contextlib.redirect_stdout(io.StringIO()) as said:
+                    self.assertEqual(desk.main("check", SKILL_71, folder, "copy"), 1)
+                self.assertIn("copy/copy-manifest.json cannot be compared with the other files of the words: ", said.getvalue())
+
     def test_the_logo_colours_are_the_clients_or_asked_for(self):
         with tempfile.TemporaryDirectory() as folder:
             told = Path(folder) / "writing/facts.json"
