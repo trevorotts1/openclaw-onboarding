@@ -167,7 +167,8 @@ def own_plan_problems(entry):
 
 
 def ultra_priced(profile):
-    """R-VID-6: True when the Prime price (4K or 1080P) and its link are listed."""
+    """R-VID-6: may Ultra be picked? The engine's video_happywan is the one judge: a price above
+    zero, with the link it came from, at a size that Ultra is made at."""
     profile = profile or {}
     if "ultra_priced" in profile:
         return bool(profile["ultra_priced"])
@@ -178,13 +179,11 @@ def ultra_priced(profile):
                 if m.get("canonical_model_id") == "happywan/video-prime"), None)
     if row is None:
         return False
-    pricing = row.get("pricing") if isinstance(row.get("pricing"), dict) else {}
-    if not _is_link(pricing.get("source_url")):
+    try:
+        from engine import video_happywan                      # it reads this file too
+    except ImportError:                                        # no engine here, so no Ultra either
         return False
-    usd = pricing.get("usd_per_second") or {}
-    credits = pricing.get("credits_per_second") or {}
-    return any(isinstance(usd.get(size), (int, float)) and isinstance(credits.get(size), (int, float))
-               for size in ("4K", "1080P"))
+    return video_happywan._ultra_size(row) is not None
 
 
 def own_plan_available(profile):
