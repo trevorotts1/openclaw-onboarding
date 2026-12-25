@@ -2524,7 +2524,10 @@
      "shared-utils/kie_counter.py",
      "75-drama-song-ad-factory/references/speed-limits.json",
      "75-drama-song-ad-factory/scripts/core/x11_install_gate.sh",
+     "75-drama-song-ad-factory/scripts/core/release_gate_cli.py",
+     "75-drama-song-ad-factory/scripts/core/apply_release_gate.py",
      "scripts/skill-content-hash.sh",
+     "install.sh",
      ".github/workflows/updater-skill-box-state-guard.yml"
     ]
    },
@@ -2540,7 +2543,10 @@
      "shared-utils/kie_counter.py",
      "75-drama-song-ad-factory/references/speed-limits.json",
      "75-drama-song-ad-factory/scripts/core/x11_install_gate.sh",
+     "75-drama-song-ad-factory/scripts/core/release_gate_cli.py",
+     "75-drama-song-ad-factory/scripts/core/apply_release_gate.py",
      "scripts/skill-content-hash.sh",
+     "install.sh",
      ".github/workflows/updater-skill-box-state-guard.yml"
     ]
    }
