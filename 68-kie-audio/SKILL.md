@@ -7,7 +7,7 @@ description: >
   legacy /api/v1/generate music-generation route is RETIRED), supported audio
   processing operations, and speech-to-text CAPABILITY DETECTION (ADVERTISED_NOT_YET_VERIFIED — no
   endpoint, dispatch_enabled false).
-version: v2.3.10
+version: v2.3.11
 metadata:
   version: "2.3.4"
   priority: HIGH
@@ -129,7 +129,10 @@ limits, enums, owner rulings, the closed STT gate). It is not the exhaustive KIE
 not the live source of limits or prices: Skill 74 `validate` (live schema, registry
 fallback), `price` and `preflight` (balance must cover price x 1.30) are. TTS dispatch runs
 `validate`, `preflight`, then `submit --mode active` (production batches add `--callback-url`
-of the Skill 46 relay), then this skill's audio QC; see INSTRUCTIONS.md. A model missing from
+of the Skill 46 relay), then this skill's audio QC; see INSTRUCTIONS.md. Music dispatch is the same sequence with model
+`ai-music-api/generate`: this skill's validator, Skill 74 `validate`, `preflight`, `submit --mode active`
+plus `wait --timeout 600` and `save`. The adapter default mode is shadow, which sends nothing and
+returns `skipped` — a music request is not dispatched until submit runs with `--mode active`. A model missing from
 `models.json` is DISCOVERED, never an automatic default (no auto-latest for audio). Suno keeps
 its curated layered route (current createTask envelope + legacy dedicated family). The STT gate
 stays fail-closed: the validator may report, from a free catalog GET, that a speech-to-text
@@ -149,6 +152,9 @@ model exists, and still refuses dispatch.
   `/api/v1/generate` family's record path stays UNVERIFIED (the official
   get-task-detail/query-task-detail doc URLs return HTTP 404).
 - A 200 on create = accepted, not complete.
+- Timing: Suno generation normally completes in minutes. Poll with Skill 74 `wait --timeout 600`;
+  if wait reports a timeout on a still-running task, call `wait` again with the same taskId — never
+  resubmit (a resubmit can double-charge). Never quote retention windows or cache TTLs as an ETA.
 - Retention: KIE documents 14 days for generated media but its task-detail page says result URLs typically expire after 24 hours; download/persist immediately.
 
 ## Audio QC (MANDATORY after completion)
