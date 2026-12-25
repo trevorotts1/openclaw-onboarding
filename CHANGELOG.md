@@ -4,6 +4,7 @@
 - A box cut off between the two renames of the swap gets its old folder back at the next update and is updated then. The updater removes a left-over stage folder only when its own mark is inside.
 - `scripts/s75-shipped-files.py` and `.txt` (new): the hashes of every file Skill 75 shipped up to today. `install.sh` and `update-skills.sh` note each later release on the box itself, beside the skill.
 - `scripts/skill-content-hash.sh`: reads the names of the client's own files from the record the swap leaves beside the skill, so a later content check does not call them drift. The skill's own Python environment (`.venv-skill75`) is left out and moves across whole.
+- `update-skills.sh`: a client folder whose name starts with a dash (`-dir/file.txt`) no longer holds the update for ever (`dirname`, `mkdir` and `cp` get `--`), and the shipped-file note runs before the last inventory look so a write into the folder during it is caught and held, not lost by the swap.
 - Test: `tests/unit/s75-old-box-gets-release.test.py` (`s75-old-box-gets-release`), with real versions from November and December. Risk: MEDIUM.
 
 ## [Unreleased]  -  2026-12-25  -  a held Skill 75 gets the missing KIE pace file

@@ -8,6 +8,8 @@ frontmatter `version:` field).
 
 - `scripts/core/x11_install_gate.sh` `preserve-plan`: with no reviewed manifest the installed folder itself is the proof. It is compared with the release. A file the client added, a shipped file the client changed, a link and an empty folder are kept; an old shipped file nobody changed is not (`scripts/s75-shipped-files.py` says how that is known). A file of unknown origin is kept. This replaces the hold of v2.9.233 for a missing manifest.
 - Still a hold, with the old folder left whole: a manifest that is there but cannot be read, an unreadable file or folder, a link that leads outside, a file name with a tab or a line break, no room, a failed copy, a folder that changes while it is staged, and refuse mode.
+- `update-skills.sh`: a client folder whose name starts with a dash (`-dir/file.txt`) no longer holds the update for ever: `dirname`, `mkdir` and `cp` get `--`.
+- `update-skills.sh`: the shipped-file note hashes the whole release, so it now runs before the last inventory look; a job writing into the folder during it is caught and the folder held, not lost by the swap.
 - `INSTALL.md` step 2d says the same.
 - Tests: `tests/unit/s75-old-box-gets-release.test.py` (real older versions from git history), `tests/test_x11_install_gate.py`, `tests/test_x11_preserve_inventory.py`.
 

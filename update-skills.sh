@@ -11851,7 +11851,7 @@ X11PLANEOF
               mkdir -p "$_x11_keep/$_x11_rel" || { _x11_skip=1; break; }; continue
             fi
             [ -f "$_x11_live/$_x11_rel" ] || [ -L "$_x11_live/$_x11_rel" ] || continue
-            mkdir -p "$_x11_keep/$(dirname "$_x11_rel")" 2>/dev/null || true
+            mkdir -p "$_x11_keep/$(dirname -- "$_x11_rel")" 2>/dev/null || true
             # -R/-P: copy the LINK, never what it points at, or a stash follows
             # an escape the inventory already bounded.
             cp -RPp "$_x11_live/$_x11_rel" "$_x11_keep/$_x11_rel" 2>/dev/null \
@@ -11893,26 +11893,35 @@ X11EOF
                      # Never over an earlier kept copy with other bytes.
                      _x11_dst="$_x11_rel.x11-kept"
                      while { [ -e "$_x11_dst" ] || [ -L "$_x11_dst" ]; } \
-                           && ! cmp -s "$_x11_keep/$_x11_rel" "$_x11_dst"; do _x11_dst="$_x11_dst.x11-kept"; done
-                     cp -RPp "$_x11_keep/$_x11_rel" "$_x11_dst" 2>/dev/null \
+                           && ! cmp -s -- "$_x11_keep/$_x11_rel" "$_x11_dst"; do _x11_dst="$_x11_dst.x11-kept"; done
+                     cp -RPp -- "$_x11_keep/$_x11_rel" "$_x11_dst" 2>/dev/null \
                        || exit 1
                      continue
                    fi
-                   mkdir -p "$(dirname "$_x11_rel")" 2>/dev/null
-                   cp -RPp "$_x11_keep/$_x11_rel" "$_x11_rel" 2>/dev/null || exit 1
+                   mkdir -p -- "$(dirname -- "$_x11_rel")" 2>/dev/null
+                   cp -RPp -- "$_x11_keep/$_x11_rel" "$_x11_rel" 2>/dev/null || exit 1
                  done ); then
         echo "  ✗ [x11-gate] could not overlay the protected files onto the staged tree - skill 75 left untouched this roll"
         rm -rf "$_x11_stage"; _x11_stage=""; _x11_skip=1
-      elif [ "$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-plan "$_x11_live" "$SKILL_DIR" 2>/dev/null)" != "$_x11_plan" ]; then
-        # Something (a Drama Studio job, the client) wrote into the folder since
-        # the inventory: the staged tree would miss it.
-        echo "  ✗ [x11-gate] $SKILL_NAME changed while it was being staged - skill 75 left untouched this roll"
-        rm -rf "$_x11_stage"; _x11_stage=""; _x11_skip=1
+      else
+        # The note hashes the whole release: do it before the last look, or a
+        # write into the live folder during it would fall after the look and
+        # be lost by the swap.
+        if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ]; then
+          python3 -I "${SKILL_DIR%/}/../scripts/s75-shipped-files.py" --note "$SKILL_DIR" "$SKILLS_DIR/.$SKILL_NAME.x11-shipped" \
+            || echo "  ⚠ [x11-gate] could not note what this release ships; the next update may keep a few old files as the client's"
+        fi
+        if [ "$(bash "$SKILL_DIR/scripts/core/x11_install_gate.sh" preserve-plan "$_x11_live" "$SKILL_DIR" 2>/dev/null)" != "$_x11_plan" ]; then
+          # Something (a Drama Studio job, the client) wrote into the folder since
+          # the inventory: the staged tree would miss it.
+          echo "  ✗ [x11-gate] $SKILL_NAME changed while it was being staged - skill 75 left untouched this roll"
+          rm -rf "$_x11_stage"; _x11_stage=""; _x11_skip=1
+        fi
       fi
     fi
     [ "$_x11_skip" = "0" ] || [ -z "$_x11_keep" ] || rm -rf "$_x11_keep"  # held: the live folder is whole, drop the copy
     if [ "$_x11_skip" = "0" ]; then
-    if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ]; then
+    if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ] && [ -z "$_x11_stage" ]; then
       # The next update then knows these files as shipped, not the client's (install.sh does the same).
       python3 -I "${SKILL_DIR%/}/../scripts/s75-shipped-files.py" --note "$SKILL_DIR" "$SKILLS_DIR/.$SKILL_NAME.x11-shipped" \
         || echo "  ⚠ [x11-gate] could not note what this release ships; the next update may keep a few old files as the client's"
@@ -11970,7 +11979,7 @@ X11EOF
         (cd "$_x11_keep" && find . \( -type f -o -type l \) | sed 's|^\./||') | while IFS= read -r _x11_rel; do
           [ -n "$_x11_rel" ] || continue
           if [ -e "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ] || [ -L "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" ]; then continue; fi
-          mkdir -p "$SKILLS_DIR/$SKILL_NAME/$(dirname "$_x11_rel")" \
+          mkdir -p "$SKILLS_DIR/$SKILL_NAME/$(dirname -- "$_x11_rel")" \
             && cp -RPp "$_x11_keep/$_x11_rel" "$SKILLS_DIR/$SKILL_NAME/$_x11_rel" 2>/dev/null \
             && echo "  [x11-gate] kept protected file the release does not ship: $_x11_rel" \
             || echo "  ⚠ [x11-gate] could not put back $_x11_rel -- saved copy kept at $_x11_keep/$_x11_rel"

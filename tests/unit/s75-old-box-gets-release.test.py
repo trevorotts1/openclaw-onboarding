@@ -390,6 +390,39 @@ def test_held_when_a_job_writes_during_the_staging():
     assert rc == 0 and (live / "late.txt").read_bytes() == b"late\n", out[-800:]
 
 
+def test_held_when_a_job_writes_during_the_note():
+    """The note step hashes the release; a write into the live folder then must not slip past the swap."""
+    box, live = dec_box()
+    before = tree(live)
+    job = ('python3() { command python3 "$@"; _py=$?; '
+           'case "$*" in *s75-shipped-files.py*--note*) echo late > "$_x11_live/late-during-note.txt" ;; esac; '
+           'return $_py; }')
+    assert_held(box, live, dict(before, **{"late-during-note.txt": b"late\n"}),
+                "changed while it was being staged", job)
+    rc, out = update(box)
+    assert rc == 0 and (live / "late-during-note.txt").read_bytes() == b"late\n", out[-800:]
+
+
+def test_a_dash_leading_client_folder_lands():
+    """A client folder whose first name starts with a dash must not hold Skill 75 for ever."""
+    box = new_box()
+    live = old_skill(OLD_DEC, box)
+    dash = {"-dir/file.txt": b"a dash folder\n", "-dir/sub/deep.txt": b"deep\n", "-n.txt": b"top file\n"}
+    for rel, body in dash.items():
+        (live / rel).parent.mkdir(parents=True, exist_ok=True)
+        (live / rel).write_bytes(body)
+    before = tree(live)
+    rc, out = update(box)
+    assert rc == 0 and "swapped in the staged tree" in out, out[-1500:]
+    now = tree(live)
+    for rel, body in dash.items():
+        assert now.get(rel) == body, "a dash-leading client path is lost: " + rel
+    assert (live / "skill-version.txt").read_bytes() == (RELEASE / NAME / "skill-version.txt").read_bytes()
+    assert tree(next((box / "skills").glob(".%s.x11-old-*" % NAME))) == before
+    assert digest(box / "skills") == digest(RELEASE)
+    assert not leftovers(box), leftovers(box)
+
+
 def test_a_broken_manifest_and_refuse_mode_still_hold():
     box, live = dec_box()
     rec = box / "records"
