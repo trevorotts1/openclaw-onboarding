@@ -41,6 +41,9 @@ All notable changes to this skill are documented here.
 - The owner is asked for at least five things the buyer gets, and the page leaves out what was not given.
 - Version B goes onto its own page, and an install after a failed look uses the same draft page.
 - A Command Center token never follows a redirect.
+- The sign-up form asks for what the owner said, and nothing else. It always asked for first name, last name, email and phone, whatever the owner had said yes to. The answer `form_fields` now holds the owner's choice, the card before the yes names the fields and the sentence of consent, and the page's form, the page's own words and the form made in Convert & Flow follow it. A form the owner names that asks for something else is said before any word is written. With no answer it asks for all four, as before. A lead without a phone number is stored like any other: every later step finds it by its contact id.
+- A page is no longer refused for lines a hair too short on a phone. The browser's own margin took 16 pixels of every line, which the desk had not counted, and an icon beside its words took 64 more. The page has no margin now, and on a phone the icon stands above its words. On a wide screen the parts of the offer, the steps, the light story and the letter beside a portrait are set to fit too. The limits of 30 to 45 and 45 to 75 letters stay.
+- A picture whose middle is as light as the page is kept out of the round places before the page is built, and the writer is told which others fit there. The page check, which refuses such a picture, stays as it is.
 
 ## [v1.0.4] - December 24, 2026
 

@@ -102,6 +102,12 @@ class TestOwnerDoor(World):
         [kept] = self.fact("page_pictures")
         self.assertEqual([f"Picture {n}" for n in range(13)], [line.split(" ", 1)[1] for line in kept.splitlines()])
 
+    def test_the_owner_reads_what_the_sign_up_form_will_ask_before_the_yes(self):
+        asked = self.waits("offer.answer", {"answers": [{"name": "form_fields", "value": "name and email only"}]})
+        self.assertIn("the form asks for first name, last name and email address, nothing else, and says: By sending this form you agree that we may "
+                      "contact you by email.", asked["plan"])
+        self.assertIn("Name only what it should ask for", self.refused("offer.answer", {"name": "form_fields", "value": "name and email, no phone"}))
+
     def test_what_was_found_is_confirmed_as_it_stands(self):
         self.ask("offer.answer", NAME)
         facts = [{**f, "state": "unconfirmed"} if f["name"] == "business_name" else f for f in self.offer()["body"]["facts"]]

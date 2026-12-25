@@ -41,7 +41,11 @@ OPTIONAL_QUESTIONS = (
     ("founder_story", "Share any founder context you want the page to use. This one is optional."),
     ("voice", "How do you talk? Give me 2 or 3 words, or paste a paragraph you wrote that sounds like you."),
     ("proof", "Do you have real results, stories or kind words from buyers that we may use? Paste them, or say none yet."),
+    ("form_fields", "Which of these should your sign-up form ask for: first name, last name, email, phone? With no answer it asks for all four."),
 )
+FORM_FIELDS = {"first_name": "first name", "last_name": "last name", "email": "email address", "phone": "phone number"}
+FIELD_WORDS = ((r"first(?: names?)?", ("first_name",)), (r"(?:last|family)(?: names?)?|surnames?", ("last_name",)), (r"(?:full )?names?", ("first_name", "last_name")),
+               (r"e-?mails?(?: address(?:es)?)?", ("email",)), (r"(?:(?:tele|cell |mobile )?phone|mobile|cell)(?: numbers?)?", ("phone",)))
 # the same fact under the name the workforce interview gives it (campaign/intake/intake.py INTERVIEW_FACTS); a client who gave the
 # colors of the brand is not asked for the logo's, and the logo's colors are the page's when no other brand colors were given
 OTHER_NAMES = {"audience": ("audience_profile",), "brand_colors": ("brand_colour", "logo_colors"), "logo_colors": ("brand_colors", "brand_colour"),
@@ -90,6 +94,28 @@ def _too_few(known):
         ("deliverables", "named", len(things), FEWEST_DELIVERABLES), ("page_pictures", "sent", len(shown), FEWEST_PICTURES)) if 0 < count < fewest}
 
 
+def form_fields(said):
+    """The fields the sign-up form asks for, in its own order: the ones the owner named, or all four when nothing was said."""
+    left, asked = (said or "").casefold().replace("_", " "), set()
+    for words, names in FIELD_WORDS:
+        left, found = re.subn(rf"\b(?:{words})\b", " ", left)
+        asked.update(names if found else ())
+    if said and (set(re.findall(r"\w+", left)) - {"and", "only", "just", "a", "an", "the", "their", "your"} or "email" not in asked):
+        raise ValueError("The sign-up form can ask for a first name, a last name, an email address and a phone number, and always needs the email "
+                         "address. Name only what it should ask for, like: first name, email.")
+    return [name for name in FORM_FIELDS if name in asked or not said]
+
+
+def in_words(fields):
+    named = [FORM_FIELDS[one] for one in fields]
+    return " and ".join(filter(None, (", ".join(named[:-1]), named[-1])))
+
+
+def consent_line(fields):
+    """What the form says under its heading when the owner chose its fields: only the ways to reach the visitor that it asks for."""
+    return f"By sending this form you agree that we may contact you by email{' and phone' if 'phone' in fields else ''}."
+
+
 def missing(known, page_kind, form):
     """The questions the owner still has to answer. With no kind chosen yet (`page_kind` None) a sales page's own are named as such."""
     wanted = QUESTIONS + (SALES_QUESTIONS if page_kind == "sales" else ()) + (picture_question(form),)
@@ -99,4 +125,5 @@ def missing(known, page_kind, form):
         return []
     if page_kind is None:
         left += [{"name": name, "question": text, "only_when": "this page sells something"} for name, text in SALES_QUESTIONS if name not in known]
-    return left + [{"name": name, "question": text, "optional": True} for name, text in OPTIONAL_QUESTIONS if name not in known]
+    return left + [{"name": name, "question": text, "optional": True} for name, text in OPTIONAL_QUESTIONS
+                   if name not in known and (name, page_kind) != ("form_fields", "sales")]

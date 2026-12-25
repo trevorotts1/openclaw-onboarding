@@ -112,6 +112,7 @@ _ROOT_OVERRIDES = (
     "  --sl-color-error: var(--sl-color-ground-dark);\n"
     "  --sl-color-scrim: color-mix(in srgb, var(--sl-color-ground-dark) 55%, transparent);\n"
     "}\n"
+    "body {\n  margin: 0;\n}\n"  # the browser's own margin would take 16 pixels of every line on a phone; the page in the funnel has none
 )
 
 # The picture id that stands for the light field this builder draws itself, in the brand's own colors, where nobody made a picture
@@ -959,6 +960,7 @@ def _section_parts(inputs, layout, plan, target, approved, style):
             raise BuildError("the primary CTA's section %r has no button in the conversion plan"
                              % primary.get("section"))
         popup = interest_popup.render_interest_popup({"id_prefix": POPUP_PREFIX,
+                                                      "fields": plan["form"]["fields"], "intro": plan["form"].get("consent"),
                                                       "submit_label": primary_button["label"],
                                                       "pending_text": POPUP_LAST_STEP, "verified_text": POPUP_SENT})
         popup = popup.replace('<div class="sl-popup-overlay" id="%s-overlay"' % POPUP_PREFIX,

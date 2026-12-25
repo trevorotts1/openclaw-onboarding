@@ -15,7 +15,7 @@ from .bridge import Skill6CallError, clip
 APP_ORIGIN = "https://app.gohighlevel.com"
 LIFTED_BYTES = 10 ** 12  # the whole page is classified with Skill 6's size limit lifted
 SUCCESS = ("EDITOR_STEPS_COMPLETE", "ALREADY_EXECUTED")
-FORM_OPS = ("forms.create", "forms.configure", "forms.submission", "forms.settings")
+FORM_OPS = ("forms.create", "forms.configure", "forms.submission", "forms.settings", "forms.style")
 SURVEY_QUIZ_OPS = ("surveys.create", "surveys.configure", "quizzes.create", "quizzes.configure")
 SPLIT_OPS = ("funnels.split_variant", "funnels.split_finish")
 SPLIT_READ_OPS = ("funnels.split_stats",)

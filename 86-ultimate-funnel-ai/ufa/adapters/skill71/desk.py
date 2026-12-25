@@ -27,17 +27,27 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+try:
+    from . import writing
+except ImportError:  # run as a child process, this file's own folder is where Python looks
+    import writing
+
 HOSTED = re.compile(r"(?:storage\.googleapis\.com/msgsndr|assets\.cdn\.filesafe\.space)/([A-Za-z0-9_-]+)/media/([A-Za-z0-9_.-]+)")
 # The form the library gives an owner now. It names no account, so the account's own library is asked whose file it is.
 LIBRARY = re.compile(r"files\.leadconnectorhq\.com/file/([A-Za-z0-9]+)/([^\s/?#]+)")
 LIBRARY_LIST = "https://services.leadconnectorhq.com/medias/files"
 MOST_BYTES = 25_000_000
 WRITING = "writing"
-NO_WORDS = ("page_pictures", "checkout_price", "brand_colors", "logo_colors", "logo_picture", "fonts")  # answers that no sentence of the page is made from
+NO_WORDS = ("page_pictures", "checkout_price", "brand_colors", "logo_colors", "logo_picture", "fonts", "form_fields")  # answers that no sentence of the page is made from
 PHONE_BODY_PX = 18
-# how wide a paragraph can be on a phone of 390 pixels: beside an icon or inside a caption, and on any card (blocks/story/story.css, blocks/offer/offer.css)
-PHONE_WIDTH, PHONE_WIDTHS = 308, {"what-icon-rows": 278, "pain-photo-caption": 278}
+# how wide a paragraph can be on a phone of 390 pixels: inside a caption, and on any card (blocks/story/story.css, blocks/offer/offer.css)
+PHONE_WIDTH, PHONE_WIDTHS = 308, {"pain-photo-caption": 278}
 FEWEST_LETTERS, MOST_LETTERS, LONG_TEXT = 30, 45, 135  # the page check's own on a phone: letters on a line at least and at most, and how long a text is before the least counts
+FORM_PAGE = "https://api.leadconnectorhq.com/widget/form/"  # a form of Convert & Flow as every visitor gets it, no sign-in
+# "name, email and phone" and "phone number", but not a page's own words about a phone
+ASKS_PHONE = re.compile(r"\b(?:name|e-?mail)\b(?:[\s,&]|\b(?:and|or|your|an?|the|first|last|name|e-?mail|address)\b)*\bphone\b(?=\W*$|\s*[.,;:!?)]|\s+(?:and|or|so|number)\b)"
+                        r"|\bphone numbers?\b", re.I)
+ROUND, ROUND_WIDTHS = ("mask-circle", "mask-pill", "mask-arch"), (144, 240, 480, 640)  # how wide a round picture stands on a page, in pixels
 APART = 64  # of 255 in red, green or blue: how far a button's color must be from the page behind it
 INK = 7  # to 1: the button's own color is the color of the words too only when it is as dark as ink, or a red logo gives red paragraphs
 # how many letters the last two words of a line may have together to stay on one line at every place of the phone page: a large headline, the letter's first words, any other text
@@ -96,6 +106,17 @@ def write(path, value):
     path.write_text(value if isinstance(value, str) else json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+def form_asks(page):
+    """The names of what a form of Convert & Flow asks a visitor for, read from its public page: a hidden item is marked d-none, and a box
+    to agree to something is no question."""
+    asked = set()
+    for item in re.split(r"(?=<div id=\"el_)", page)[1:]:
+        if not re.search(r"\bd-none\b", re.split(r"<(?:input|select|textarea)\b", item)[0]):
+            asked.update(re.findall(r"<(?:input|select|textarea)\b(?![^>]*\btype=\"hidden\")[^>]*\bdata-q=\"([^\"]+)\"", item))
+    asked -= {"terms_and_conditions"}
+    return asked - {"full_name"} | ({"first_name", "last_name"} if "full_name" in asked else set())
+
+
 def held_together(value, most=TEXT_PAIR):
     """The last two words of every text in `value` with a space that does not break, where the two are short enough for the narrowest place."""
     if isinstance(value, dict):
@@ -115,6 +136,7 @@ class Desk:
         for folder in (self.shared, self.shared / "signature_launch", self.shared / "signature_launch" / "design", self.skill / "scripts"):
             sys.path.insert(0, str(folder))
         self.facts = read(self.run / WRITING / "facts.json")
+        self.files = {}  # the owner's pictures by their id, once pictures() has read them
 
     # ---- the owner's stored answers become Skill 71's intake --------------------------------------------------------
     def answers(self):
@@ -161,8 +183,34 @@ class Desk:
         if stopped:
             raise Stop(*stopped)
         intake.finalize(doc)
+        if not sales:
+            self.form_fields()
         (self.run / "intake").mkdir(exist_ok=True)
         intake.save(doc, self.run / "intake" / "answers.json")
+
+    def asked(self):
+        """The fields the page's form asks for."""
+        try:
+            return writing.form_fields(self.facts["answers"].get("form_fields"))
+        except ValueError as why:
+            raise Stop(str(why)) from None
+
+    def form_fields(self):
+        """The page's plan shows these fields. When the owner chose them, the account's own form, which opens over the page's, must ask for the same."""
+        fields, chosen = self.asked(), self.facts["answers"].get("form_fields")
+        write(self.run / "launch" / "popup-config.json", {"fields": fields, **({"consent": writing.consent_line(fields)} if chosen else {})})
+        if not chosen or not self.facts.get("form_id"):
+            return
+        try:
+            with urllib.request.urlopen(FORM_PAGE + urllib.parse.quote(self.facts["form_id"], safe=""), timeout=60) as answer:
+                shown = form_asks(answer.read(MOST_BYTES).decode("utf-8", errors="replace"))
+        except OSError as why:
+            raise Stop(f"Your sign-up form {self.facts['form_id']} could not be read in Convert & Flow ({type(why).__name__}), so I cannot tell "
+                       "what it asks for. Ask for this page again.") from None
+        if shown != set(fields):
+            named = [writing.FORM_FIELDS.get(one, one.replace("_", " ")) for one in (*writing.FORM_FIELDS, *sorted(shown - {*writing.FORM_FIELDS})) if one in shown]
+            raise Stop(f"You said the sign-up form asks for {writing.in_words(fields)}, but the form {self.facts['form_id']} in your account asks for "
+                       f"{', '.join(named) or 'nothing I can read'}. Change that form, name another one, or say which of these the form may ask for.")
 
     # ---- the layout this page gets, and the owner's pictures ------------------------------------------------------------
     def logo_colours(self):
@@ -386,17 +434,54 @@ class Desk:
                     raise Stop(f"{called} is {len(data) // 1000:,} KB, too heavy for a page, and I could not put a lighter copy in your media library "
                                f"({why}). Ask for this page again, or use a picture under {web_images.LIMITS['other'] // 1000} KB.")
                 data, (width, height) = self.opened(address, called)
+            self.files[f"IMG-{number:03d}"] = data
             entries.append({"id": f"IMG-{number:03d}", "alt_text": words, "ghl_media_url": address,
                             "sha256": hashlib.sha256(data).hexdigest(), "width": width, "height": height})
         logos = [{**entries.pop(), "id": "LOGO-1"}] if logo else []
+        if logo:
+            self.files.popitem()
         write(self.run / "image-map-upload" / "image-map.json", {"images": entries, "brand_assets": logos})
         return entries
+
+    def empty_when_round(self, assemble, intake, chosen, rows):
+        """{"<section> <slot>": the ids of the pictures that a round place would show as nothing}, by the page check's own test: the middle of
+        such a picture is as light, or as dark, as the page behind it. A place that most pictures would fail names none: the page check decides."""
+        from PIL import Image, ImageDraw, ImageOps
+
+        places = [(row, slot, rule) for row in rows for slot, rule in row["pictures"].items() if rule.get("treatment") in ROUND]
+        if not places:
+            return {}
+        colours = assemble.tokens.resolve_tokens(read(self.run / intake["brand_file"]))["colors"]
+        grounds = {row["section"]: row.get("ground") for row in chosen["forms"][intake["copy_version"]]}
+        behind = {row["section"]: assemble.composition._hex_rgb(colours.get(grounds[row["section"]])) for row, _slot, _rule in places}
+
+        def shows(picture, ground, shape, width):
+            size = (width, width if shape == "circle" else max(24, round(width * picture.height / picture.width)))
+            page, cut = Image.new("RGBA", size, ground), Image.new("L", size, 0)
+            round_corners = (True, True, shape != "arch", shape != "arch")
+            ImageDraw.Draw(cut).rounded_rectangle((0, 0, size[0] - 1, size[1] - 1), min(size) // 2, fill=255, corners=round_corners)
+            page.paste(Image.alpha_composite(page, ImageOps.fit(picture, size)), mask=cut)
+            return assemble.composition.corner_test(page.convert("RGB"), ground, shape)[0]
+
+        empty = {}
+        for name, data in self.files.items():
+            with Image.open(io.BytesIO(data)) as opened:
+                picture = ImageOps.exif_transpose(opened).convert("RGBA")
+            picture.thumbnail((1600, 1600))
+            for row, slot, rule in places:
+                ground = behind[row["section"]]
+                if ground and not all(shows(picture, ground, rule["treatment"].partition("-")[2], width) for width in ROUND_WIDTHS):
+                    empty.setdefault(f"{row['section']} {slot}", []).append(name)
+        round_ones = sum(3 if rule.get("per_entry") else 1 for _row, _slot, rule in places)
+        return {place: names for place, names in empty.items() if len(self.files) - len(names) >= round_ones}
 
     # ---- the brief the writer and the reviewer both read ----------------------------------------------------------------
     def brief(self):
         self.brand()
         assemble, intake, chosen, rows = self.layout()
         pictures, form = self.pictures(self.picture_places(rows)), intake["copy_version"]
+        empty = self.empty_when_round(assemble, intake, chosen, rows)
+        write(self.run / WRITING / "empty-when-round.json", empty)
         references = self.skill / "references"
         spec = read(references / "copy-specs" / f"{form}-v6.json")
         settled, handoff = self.settled(assemble, intake, rows)
@@ -456,7 +541,9 @@ class Desk:
             "Choose for each slot the picture whose words fit it, and write the words beside it so that the picture shows what they say. No picture "
             "stands on the page twice. Never use one of a person who is not the founder as the founder's portrait when another is given. A slot's name says only where it "
             "is: when none of these pictures shows the founder, a slot named portrait takes another one that fits the words beside it, and that is no fault.",
-            "\n".join(f"- {one['id']}: {one['alt_text']} ({one['width']} x {one['height']})" for one in pictures),
+            "\n".join(f"- {one['id']}: {one['alt_text']} ({one['width']} x {one['height']})" for one in pictures)
+            + "".join(f"\n- Section {place.replace(' ', ', slot ')} is round and never takes {', '.join(names)}: the middle of the picture has the color of the "
+                      "page, so the place would look empty." for place, names in empty.items()),
             "## Read", "\n".join(f"- references/{name}" for name in (
                 "BlackCEO-Page-Brand-Law.md", f"copy-specs/{form}-v6.json", f"copy-specs/{form}-emotional-quality.md",
                 f"BlackCEO-Signature-Landing-Page-{'Standard' if form == 'standard' else 'Long-Form'}-v6.md"))]) + "\n")
@@ -533,12 +620,13 @@ class Desk:
             "to know before, what the thing includes" + (", the price, where the button leads. The layout by itself shows the last button and its line "
                                                           "again at the end of the page, where no price stands: leave the price out of that one, and write "
                                                           "it in the files once, under its button, never a second time." if sales else
-                                                          ", that only a name, an email address and a phone number are asked for.")
+                                                          f", that the form asks only for {writing.in_words(self.asked())}.")
             + " A line that only repeats the button, like 'Join the live class.', answers nothing. No promise the owner did not give: no refund, no "
             "'secure', no 'no spam'.",
             "- The next step looks short and safe: " + ("this page has no form, so the lines under the first and the last button say in plain words that the "
                                                          "button opens the checkout page." if sales else
-                                                         "the button opens a short form, so the lines under the first and the last button say what it asks for. "
+                                                         "the button opens a short form, so the lines under the first and the last button say what it asks for"
+                                                         f": {writing.in_words(self.asked())}, and no line of the page names another. "
                                                          "Nothing about what comes after it is sent: the owner was not asked."),
             "- The offer is unmistakable in section 7: each thing by its plain name first, then what it does for the reader, short enough to take in at a glance.",
             "- Every section makes the next one wanted. The sections with no button (6 to 9, the steps and the letter) are where the pull goes slack: keep their "
@@ -792,6 +880,20 @@ class Desk:
                 if twice and spare:
                     return [f"copy/copy-manifest.json shows {', '.join(twice)} in more than one place: a picture stands on the page once. "
                             f"Not used yet: {', '.join(spare)}"]
+                kept = self.run / WRITING / "empty-when-round.json"
+                for place, names in (read(kept) if kept.is_file() else {}).items():
+                    section, slot = place.split(" ", 1)
+                    there = self.shown({"pictures": {section: {slot: (pictures.get(section) or {}).get(slot)}}})
+                    if set(there) & set(names):
+                        return [f"copy/copy-manifest.json: section {section}, slot {slot} is round, and {', '.join(sorted(set(there) & set(names)))} would look empty "
+                                f"there, for its middle has the color of the page. Let it change places with one of these: "
+                                f"{', '.join(one for one in given if one not in names)}"]
+                public = copy / "copy" / "public-copy.md"
+                if stage == "copy" and public.is_file() and self.facts["page_kind"] != "sales" and "phone" not in self.asked():
+                    line = next((one for one in public.read_text(encoding="utf-8").splitlines() if ASKS_PHONE.search(one)), None)
+                    if line and not ASKS_PHONE.search(" ".join(self.facts["answers"].values())):
+                        return [f"the form asks only for {writing.in_words(self.asked())}, so no sentence may say that it asks for a phone number. "
+                                f"Change this one in every file that holds it: '{line.strip()[:120]}'"]
                 plan = assemble.cp.build_plan(copy)
                 if plan["needs"]:
                     return [f"the page's plan still needs: {need}" for need in plan["needs"]]

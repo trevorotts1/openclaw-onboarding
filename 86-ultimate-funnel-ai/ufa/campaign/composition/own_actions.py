@@ -34,8 +34,10 @@ ID, LINE, TAG, FILE = _ref("id"), _ref("line"), _ref("tag"), _ref("workspace_pat
 OBJECTS, OBJECT = {"type": "array", "items": {"type": "object"}, "minItems": 1}, {"type": "object"}
 INPUTS = {
     "campaign.start": _object(["goal"], goal=LINE, offer_name=LINE, visitor_temperature=_ref("visitor_temperature"), working_mode=_ref("working_mode")),
-    "offer.answer": _object(name=ID, value={"type": "string", "minLength": 1}, answers={"type": "array", "minItems": 1, "items": _object(
-        ["name", "value"], name=ID, value={"type": "string", "minLength": 1})}),
+    "offer.answer": {"description": "When the owner says what the sign-up form asks for, send that too, under the name form_fields: any of first name, last "
+                                    "name, email, phone, like 'name, email'. Without it the form asks for all four.",
+                     **_object(name=ID, value={"type": "string", "minLength": 1}, answers={"type": "array", "minItems": 1, "items": _object(
+                         ["name", "value"], name=ID, value={"type": "string", "minLength": 1})})},
     "audiences.propose": _object(request=LINE),
     "audiences.decide": _object(["decisions"], decisions={"type": "array", "minItems": 1, "items": _object(
         ["tag", "decision"], tag=TAG, decision={"enum": ["keep", "change", "drop"]}, new_tag=TAG, name=LINE, angle=LINE, button=LINE)}),
@@ -172,6 +174,12 @@ class OwnActions:
 
         def said(one):
             what = writing.with_kept_pictures(offer and offer["body"], one["value"])[1] if one["name"] == "page_pictures" else ""
+            if one["name"] == "form_fields":
+                try:
+                    fields = writing.form_fields(one["value"])
+                except ValueError as why:
+                    raise Refusal(str(why)) from None
+                what = f"the form asks for {writing.in_words(fields)}, nothing else, and says: {writing.consent_line(fields)}"
             return quoted(one["value"]) + (f" ({what})" if what else "")
         if "answers" in asked:
             return thing, "What the offer's page may say: " + "; ".join(f"{one['name'].replace('_', ' ')}: {said(one)}" for one in asked["answers"])

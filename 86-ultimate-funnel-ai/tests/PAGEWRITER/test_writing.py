@@ -24,7 +24,7 @@ class Writing(unittest.TestCase):
     def test_the_questions_are_skill_71s_own(self):
         bank = {one["id"] for one in json.loads((SHARED / "client_intake/question-bank.json").read_text())["questions"]}
         self.assertEqual({name for name, _ in writing.QUESTIONS + writing.SALES_QUESTIONS + writing.OPTIONAL_QUESTIONS} - bank,
-                         {"checkout_url", "checkout_price", "logo_colors", "logo_picture", "audience_profile"})
+                         {"checkout_url", "checkout_price", "logo_colors", "logo_picture", "audience_profile", "form_fields"})
 
     def test_the_groups_of_people_are_asked_with_the_first_questions_and_hold_no_page_back(self):
         first = {one["name"]: one for one in writing.missing({}, None, "standard")}
@@ -480,6 +480,48 @@ class Writing(unittest.TestCase):
                 self.assertEqual(len(refused("IMG-001", "IMG-002", "Two hours.", "A workbook.", letter="a" * size)), stopped, "a phone shows it in large letters")
             self.assertRegex(refused("IMG-001", "IMG-001", "Two hours.", "A workbook.")[0], "IMG-001 in more than one place.*Not used yet: IMG-002")
 
+    def test_a_picture_with_a_middle_as_light_as_the_page_is_kept_out_of_a_round_place(self):
+        """A person before a white sun: the page check calls that round picture empty, and a whole good page was lost over it."""
+        from unittest import mock
+
+        from PIL import Image, ImageDraw
+
+        def photo(sun):
+            picture, out = Image.new("RGB", (900, 600), "#C96A2B"), io.BytesIO()
+            if sun:
+                ImageDraw.Draw(picture).ellipse((410, 260, 490, 340), fill="white")
+            picture.save(out, "PNG")
+            return out.getvalue()
+
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            desk.write(run / "writing/facts.json", {})
+            desk.write(run / "private/brand.json", {"palette": {"gold": "#C96A2B", "navy": "#12343B", "cream": "#FFFFFF"},
+                                                    "palette_roles": {"primary": "#C96A2B", "background": ["#FFFFFF"], "text": "#12343B"}})
+            desk.write(run / "image-map-upload/image-map.json", {"images": [{"id": f"IMG-00{n}"} for n in (1, 2)]})
+            at_work = desk.Desk(SKILL_71, folder)
+            import assemble
+            intake = {"copy_version": "standard", "brand_file": "private/brand.json"}
+            rows = [{"section": one, "block": "hero-circle", "copy": {}, "pictures": {"photo": {"treatment": treatment}}, "drawn": []}
+                    for one, treatment in (("1", "mask-circle"), ("2", "split"))]
+            asked = lambda ground: at_work.empty_when_round(assemble, intake, {"forms": {"standard": [{"section": "1", "ground": ground}]}}, rows)  # noqa: E731
+            at_work.files = {"IMG-001": photo(True), "IMG-002": photo(False)}
+            self.assertEqual(asked("ground_dark"), {}, "on a dark page the white sun is seen")
+            empty = asked("ground_light")
+            self.assertEqual(empty, {"1 photo": ["IMG-001"]})
+            desk.write(run / "writing/empty-when-round.json", empty)
+
+            def refused(first, second):
+                desk.write(run / "copy/copy-manifest.json", {"ctas": [], "copy": {}, "pictures": {"1": {"photo": first}, "2": {"photo": second}}})
+                with mock.patch.object(at_work, "layout", lambda: (assemble, {}, {}, rows)), mock.patch.object(assemble, "assemble"), \
+                        mock.patch.object(assemble.cp, "build_plan", return_value={"needs": [], "buttons": []}):
+                    return at_work.trial("copy")
+
+            self.assertRegex(refused("IMG-001", "IMG-002")[0], "section 1, slot photo is round, and IMG-001 would look empty.*one of these: IMG-002")
+            self.assertEqual(refused("IMG-002", "IMG-001"), [], "in a place that is not round it may stand")
+            at_work.files.pop("IMG-002")
+            self.assertEqual(asked("ground_light"), {}, "with no other picture the page check decides")
+
     def refused_look(self, turn, failing, shown=("IMG-001", "IMG-002"), given=2, first=(), fails=(), seen=()):
         with tempfile.TemporaryDirectory() as folder:
             run, notes = Path(folder), lambda names, said: [{"look": 1, "line": name, "score": 5, "reason": f"{said} {name}"} for name in names]  # noqa: E731
@@ -534,6 +576,47 @@ class Writing(unittest.TestCase):
                     at_work.version_b(idea, "Fresh bread every Friday")
                 guide = (Path(folder) / "writing/version-b.md").read_text(encoding="utf-8")
                 self.assertEqual("The new promise stands once, in the hero's headline." in guide, told, idea)
+
+    def test_the_form_asks_for_what_the_owner_said_and_for_all_four_when_nothing_was_said(self):
+        four = ["first_name", "last_name", "email", "phone"]
+        for said, fields in ((None, four), ("First name, last name, email, phone", four), ("name and email only", four[:3]),
+                             ("just an e-mail address", ["email"]), ("Mobile number, first name, email", ["first_name", "email", "phone"])):
+            self.assertEqual(writing.form_fields(said), fields, said)
+        for said in ("only their name", "name and email, no phone", "email and company"):  # never guessed at
+            with self.assertRaisesRegex(ValueError, "Name only what it should ask for"):
+                writing.form_fields(said)
+        self.assertNotIn("phone", writing.consent_line(four[:3]))
+        self.assertEqual([one["name"] for kind in ("opt_in", "sales") for one in writing.missing({}, kind, "standard") if one["name"] == "form_fields"], ["form_fields"])
+
+    def test_the_page_and_the_accounts_own_form_ask_for_the_same(self):
+        from unittest import mock
+
+        def page(*hidden):
+            item = '<div id="el_{0}" class="col-12 form-field-wrapper"><div class="form-builder--item field-container{1}"><input name="{0}" data-q="{0}"></div></div>'
+            return "".join(item.format(one, " d-none" if one in hidden else "")
+                           for one in ("first_name", "last_name", "phone", "email", "zhc_visit_ref", "terms_and_conditions")).encode()
+
+        with tempfile.TemporaryDirectory() as folder:
+            def settle(answer, **said):
+                desk.write(Path(folder) / "writing/facts.json", {"page_kind": "opt_in", "form_id": "form-1", "answers": said})
+                with mock.patch.object(desk.urllib.request, "urlopen", side_effect=lambda *_, **__: io.BytesIO(answer)) as asked:
+                    desk.Desk(SKILL_71, folder).form_fields()
+                return asked.call_count, desk.read(Path(folder) / "launch/popup-config.json")
+
+            wanted = {"fields": ["first_name", "last_name", "email"], "consent": "By sending this form you agree that we may contact you by email."}
+            self.assertEqual(settle(page("phone", "zhc_visit_ref"), form_fields="name and email"), (1, wanted))
+            with self.assertRaisesRegex(desk.Stop, "asks for first name, last name and email address, but the form form-1 in your account asks for "
+                                                   "first name, last name, email address, phone number. Change that form"):
+                settle(page("zhc_visit_ref"), form_fields="name and email")
+            self.assertEqual(settle(b""), (0, {"fields": ["first_name", "last_name", "email", "phone"]}), "as before where the owner says nothing")
+
+            at_work = desk.Desk(SKILL_71, folder)
+            self.assertIn("the form asks only for first name, last name, email address and phone number", at_work.graded(False))
+            at_work.facts["answers"]["form_fields"] = "name and email"
+            self.assertIn("say what it asks for: first name, last name and email address, and no line of the page names another", at_work.graded(False))
+        for line, asks in (("A short form asks for name, email, phone.", True), ("Enter your name, email address and phone number.", True),
+                           ("Your name and the phone settings card.", False), ("Open the email on your phone.", False)):
+            self.assertEqual(bool(desk.ASKS_PHONE.search(line)), asks, line)
 
     def test_the_first_button_is_the_main_one(self):
         with tempfile.TemporaryDirectory() as folder:

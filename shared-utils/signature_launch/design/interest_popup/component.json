@@ -21,7 +21,7 @@
   ],
   "events": [
     {
-      "detail": "interest-capture payload {event, component, component_version, fields{first_name,last_name,email,phone}, native_field_map, consent, valid, validation_errors}",
+      "detail": "interest-capture payload {event, component, component_version, fields{first_name,last_name,email,phone; the shown ones}, native_field_map, consent, valid, validation_errors}",
       "name": "sl:interest-capture"
     },
     {
@@ -30,13 +30,13 @@
     }
   ],
   "files": {
-    "README.md": "579e886539c0fb11383298f841e9559ede1a23879762c1fbd0a99cf58cadcce7",
-    "interest_popup.js": "3dd182dbef56edbf330bcc90be7d2b0ff2a5a843e440721b66971ac99b5cb11d",
-    "interest_popup.py": "ec9e4928e1a05c50e18c62f68069f1a75241283ab5a9842c0ea62fdf2f3ddc75",
-    "js_harness.js": "b5c9dfeba6712ba3c50d4bcd9e40918ff66b58b25a3b1f237cd4a8af1417b480",
-    "test_interest_popup.py": "cd99e6cfd32bfe0c433e5ebe983edfeea30ef48dd44d93cf43ca442c3f4218b9"
+    "README.md": "2ad124bfcbaeff13a3d03576163a37e6fe5ec7f2e8a3532371fb263d85bceb30",
+    "interest_popup.js": "dfec2e5844a692a6e118bfde558784410a5cc4b90a451518de38af6414dd11a9",
+    "interest_popup.py": "df62149eee92ee41a898a86776db8704ae246d8d8bc861ea45ee15415d537929",
+    "js_harness.js": "08b5f4c6080aee5721abf70da8ea8dfd6c6690eb151c4a7e90504aa0e22a39d8",
+    "test_interest_popup.py": "dbeab4eac06e36175c55c9be70bf1134146fddca080cdd3e1874ca9f51ba3174"
   },
-  "inputs": "config {id_prefix, heading, intro, submit_label, pending_text, verified_text, error_text, consent_statements[{id, text, required}]} + brand token resolution for CSS variables.",
+  "inputs": "config {id_prefix, fields, heading, intro, submit_label, pending_text, verified_text, error_text, consent_statements[{id, text, required}]} + brand token resolution for CSS variables.",
   "name": "interest-popup",
   "outputs": "Popup dialog markup (sl- namespaced) + interest-capture payload via build_interest_capture().",
   "owner": "S71",
