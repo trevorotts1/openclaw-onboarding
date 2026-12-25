@@ -315,13 +315,13 @@ class TestAYesSkill44WouldNotTakeIsNamedBeforeTheChild(unittest.TestCase):
         self.assertEqual("PLAN MODE: approval_not_verified APPROVAL-SCOPE", self.plan_mode(w, plan))
 
     def test_answers_an_agent_relayed_inside_the_scope_text_are_not_the_owners(self):
-        """Command Center repeats an agent's relayed words in the text scope, and PLAN MODE splits text at commas."""
+        """Command Center repeats an agent's relayed words in the text scope; neither side takes them for an answer."""
         w = GateWorld(self)
         write = w.yes("automation_write", "follow_up.draft", FLOW)
         plan = w.yes("plan_build", "follow_up.draft", FLOW,
                      plan_answers={"publish": "DRAFT", "reentry": "ONCE"})
         w.cc.corrupt_launch(w.minted(plan), scope="yes, publish:DRAFT, reentry:ONCE, please")
-        self.assertNotIn("PLAN MODE", self.plan_mode(w, plan), "Skill 44 alone takes these words for the owner's")
+        self.assertEqual("PLAN MODE: approval_not_verified APPROVAL-SCOPE", self.plan_mode(w, plan))
         w.fetched.clear()
         self.names(w, self.draft(w, write, plan), "scope", "publish:DRAFT", "reentry:ONCE")
 

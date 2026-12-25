@@ -2,6 +2,11 @@
 
 All notable changes to this skill are documented here.
 
+## [v1.0.11] - December 25, 2026
+
+### Fixed
+- Skill 44's real gate refuses follow-up answers typed inside the approval text; the test now requires that refusal. The owner approval helper's chat test expects both read-backs, the request and the yes itself. Tests only: this skill's approval rules and behavior are unchanged.
+
 ## [v1.0.8] - December 25, 2026
 
 ### Changed
