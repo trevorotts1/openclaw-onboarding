@@ -26,6 +26,8 @@ DEPT = SCRIPTS.parent
 ROOT = DEPT.parents[3]
 DRIVER = SCRIPTS / "deck-intake-driver.py"
 SPEC = ROOT / "51-signature-presentation" / "intake" / "sp-8-questions.json"
+PROVE = ROOT / "51-signature-presentation" / "scripts" / "prove_sp_intake.py"
+TRACE_CHECK = ROOT / "51-signature-presentation" / "scripts" / "intake_trace_check.py"
 
 QIDS = ("q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8")
 LEDGER = Path("working") / "interview" / "intake_ledger.json"
@@ -138,14 +140,25 @@ def test_a3_unconfirmed_answers_are_needs_attention(sig):
 # ---------------------------------------------------------------------------
 # A4 -- a hidden prover is reported as not_run (exit 4), never as a pass
 # ---------------------------------------------------------------------------
-def test_a4_missing_prover_is_not_run(tmp_path):
+def _minimal_dept(tmp_path, *, with_trace_check: bool) -> Path:
+    """Driver + spec in a bare department; the transcript checker is copied
+    only when asked, so the envelope cannot be signed without it."""
     dept = tmp_path / "dept"
     (dept / "scripts").mkdir(parents=True)
     (dept / "51-signature-presentation" / "intake").mkdir(parents=True)
+    (dept / "51-signature-presentation" / "scripts").mkdir(parents=True)
     driver = dept / "scripts" / "deck-intake-driver.py"
     shutil.copyfile(DRIVER, driver)
     shutil.copyfile(SPEC, dept / "51-signature-presentation" / "intake"
                     / "sp-8-questions.json")
+    if with_trace_check:
+        shutil.copyfile(TRACE_CHECK, dept / "51-signature-presentation"
+                        / "scripts" / "intake_trace_check.py")
+    return driver
+
+
+def test_a4_missing_prover_is_not_run(tmp_path):
+    driver = _minimal_dept(tmp_path, with_trace_check=True)
 
     run = tmp_path / "run"
     run.mkdir()
@@ -165,6 +178,75 @@ def test_a4_missing_prover_is_not_run(tmp_path):
     payload = json.loads(out.stdout)
     assert payload["prover"] == "not_run", out.stdout
     assert payload["status"] == "needs_attention", out.stdout
+
+
+# ---------------------------------------------------------------------------
+# G1 (Presentation fault 4) -- no signing key: stop with a plain sentence,
+# never a raw error, and write nothing.
+# ---------------------------------------------------------------------------
+def test_g1_no_signing_key_stops_with_a_plain_sentence(sig, tmp_path):
+    run, call = sig
+    env = _env(tmp_path)
+    for name in list(env):
+        if name.startswith("PRESENTATION_SP_TURN_LEDGER"):
+            env.pop(name, None)
+    env["PRESENTATION_SP_TURN_LEDGER_KEYS_FILE"] = ""
+    env["HOME"] = str(tmp_path / "empty-home")
+    env["OPENCLAW_ROOT"] = str(tmp_path / "empty-home" / ".openclaw")
+
+    def no_key_call(*args):
+        return subprocess.run(
+            [sys.executable, str(DRIVER), "--run-dir", str(run), *args],
+            capture_output=True, text=True, timeout=180, env=env)
+
+    out = no_key_call("--signature", "--sig-answer", "sp_mode", "QUICK")
+    assert out.returncode == 0, out.stdout + out.stderr
+    for n, qid in enumerate(QIDS, 1):
+        out = no_key_call("--signature", "--sig-answer", qid, f"Client answer {n}")
+        assert out.returncode == 0, out.stdout + out.stderr
+    out = no_key_call("--signature", "--sig-answer", "signature_frame", "vault")
+    assert out.returncode == 5, out.stdout + out.stderr
+    assert "Traceback" not in out.stderr, out.stderr
+    payload = json.loads(out.stdout)
+    assert payload["status"] == "blocked", out.stdout
+    assert payload["error"] == (
+        "The Signature answers are safe but could not be signed: this computer "
+        "has no signing key yet. Add it, and this picks up by itself."), out.stdout
+    assert not (run / SP_INTAKE).exists(), "no record may be written without a signature"
+    assert not (run / "working" / "copy" / "intake.json").exists()
+    assert _ledger(run).get("status") != "complete"
+
+
+# ---------------------------------------------------------------------------
+# G2 (Presentation fault 5) -- the transcript envelope cannot be signed:
+# stop the finish (exit 5), do not only warn and mark the record complete.
+# ---------------------------------------------------------------------------
+def test_g2_unsigned_transcript_stops_the_finish(tmp_path):
+    driver = _minimal_dept(tmp_path, with_trace_check=False)
+    run = tmp_path / "run"
+    run.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    env = _env(tmp_path)
+    env["HOME"] = str(home)
+    env["OPENCLAW_ROOT"] = str(home / ".openclaw")
+
+    def call(*args):
+        return subprocess.run(
+            [sys.executable, str(driver), "--run-dir", str(run), *args],
+            capture_output=True, text=True, timeout=180, env=env)
+
+    _answer_the_eight(call, confirm=True)
+    out = call("--signature", "--sig-answer", "signature_frame", "vault")
+    assert out.returncode == 5, out.stdout + out.stderr
+    payload = json.loads(out.stdout)
+    assert payload["status"] == "blocked", out.stdout
+    assert "intake_trace_check.py" in payload["error"], out.stdout
+    assert payload["searched"], out.stdout
+    assert not (run / SP_INTAKE).exists(), "a blocked finish wrote sp_intake.json"
+    assert not (run / "working" / "interview" / "intake_transcript.json").exists()
+    assert _ledger(run).get("status") != "complete"
+    assert _ledger(run).get("complete") is not True
 
 
 # ---------------------------------------------------------------------------

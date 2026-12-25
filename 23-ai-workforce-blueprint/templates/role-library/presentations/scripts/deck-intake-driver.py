@@ -4696,21 +4696,24 @@ def _sig_finalize(run_dir: Path, ledger: Dict[str, Any],
         # CURRENT rotation key from the secrets store. The store-backed 3-arg
         # shim remains the fallback for a pre-FIX-29 sibling checkout.
         signer = getattr(prove_sp_intake_mod, "sign_turn_ledger", None)
-        if signer is not None:
-            record["turn_ledger_provenance"] = signer(
-                ledger_turns, record["deck_type"], commit_id)
-        else:
-            sig = prove_sp_intake_mod._sign_turn_ledger(ledger_turns, record["deck_type"], commit_id)
-            record["turn_ledger_provenance"] = {"turns": ledger_turns, "signature": sig}
-
-    # Write sp_intake.json atomically
-    sp_dest = run_dir / "working" / "copy"
-    sp_dest.mkdir(parents=True, exist_ok=True)
-    sp_path = sp_dest / "sp_intake.json"
-    sp_tmp = sp_path.with_suffix(".json.tmp")
-    with open(sp_tmp, "w", encoding="utf-8") as fh:
-        json.dump(record, fh, indent=2, default=str)
-    os.replace(sp_tmp, sp_path)
+        try:
+            if signer is not None:
+                record["turn_ledger_provenance"] = signer(
+                    ledger_turns, record["deck_type"], commit_id)
+            else:
+                sig = prove_sp_intake_mod._sign_turn_ledger(ledger_turns, record["deck_type"], commit_id)
+                record["turn_ledger_provenance"] = {"turns": ledger_turns, "signature": sig}
+        except getattr(prove_sp_intake_mod, "KeyConfigError", ()) as exc:
+            # G1: no usable signing key on this computer. Stop with the same
+            # plain sentence the new-set writer gives, writing nothing.
+            print(json.dumps({
+                "status": "blocked",
+                "error": ("The Signature answers are safe but could not be signed: "
+                          "this computer has no signing key yet. Add it, and this "
+                          "picks up by itself."),
+                "detail": str(exc),
+            }, indent=2))
+            return 5
 
     # FIX-3-COMPLETION / FAULT-22 shared-signer refactor (2026-08-20): wrap the
     # raw turn log (appended turn-by-turn by _sig_answer into the SEPARATE
@@ -4721,9 +4724,33 @@ def _sig_finalize(run_dir: Path, ledger: Dict[str, Any],
     # signer cmd_complete() calls (_finalize_transcript_envelope --
     # intake_trace_check.py's OWN build_driver_envelope(), never a local
     # reimplementation) so the two completion paths can never drift.
+    # G2: an envelope that cannot be signed STOPS the finish here, as the
+    # standard --complete door does: exit 5, ledger left incomplete, nothing written.
     _envelope, _envelope_warning = _finalize_transcript_envelope(run_dir)
-    if _envelope_warning:
-        print(f"  WARN  {_envelope_warning}", file=sys.stderr)
+    if _envelope is None:
+        _signer, searched = _import_skill51_module("intake_trace_check")
+        if _signer is None:
+            error = ("The interview transcript could not be signed because "
+                     "Skill 51 (51-signature-presentation/scripts/"
+                     "intake_trace_check.py) was not found. The build door "
+                     "will refuse this run. Install or update Skill 51, then "
+                     "run --sig-next again.")
+        else:
+            error = ("The interview transcript could not be signed because no "
+                     "interview turns were recorded for this run. Answer the "
+                     "questions with --sig-answer first, then run --sig-next again.")
+        print(json.dumps({"status": "blocked", "error": error,
+                          "searched": searched}, indent=2))
+        return 5
+
+    # Write sp_intake.json atomically
+    sp_dest = run_dir / "working" / "copy"
+    sp_dest.mkdir(parents=True, exist_ok=True)
+    sp_path = sp_dest / "sp_intake.json"
+    sp_tmp = sp_path.with_suffix(".json.tmp")
+    with open(sp_tmp, "w", encoding="utf-8") as fh:
+        json.dump(record, fh, indent=2, default=str)
+    os.replace(sp_tmp, sp_path)
 
     # Ensure deck_type is signature_presentation
     intake = read_intake_json(run_dir)
