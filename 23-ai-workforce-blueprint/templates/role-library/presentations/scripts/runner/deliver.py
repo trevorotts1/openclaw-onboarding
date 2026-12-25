@@ -166,10 +166,16 @@ def _files(root: Path, lane: str) -> List[Tuple[str, str]]:
     if lane == "deck":
         return [("PowerPoint", bundle.POWERPOINT), ("PDF of your slides", bundle.PDF)]
     if lane == "speech":
-        voices = ["audio/slide-%03d.mp3" % n for n in bundle.slide_numbers(root)]
-        return [("Speech", "delivery/speech.pdf"), ("Presenter guide", "delivery/presenter-guide.pdf"),
-                ("Teleprompter", "delivery/teleprompter.html"),
-                ("Voice recording", _zip(root, "delivery/voice-recording.zip", voices))]
+        from runner.lanes import speech as _speech_lane
+
+        files = [("Speech", "delivery/speech.pdf"), ("Presenter guide", "delivery/presenter-guide.pdf"),
+                 ("Teleprompter", "delivery/teleprompter.html")]
+        # No recording was ticked: there are no voice files to hand over.
+        asked = _json(root / "RUN.json").get("asked") or ()
+        if _speech_lane._wants_voice(root, asked):
+            voices = ["audio/slide-%03d.mp3" % n for n in bundle.slide_numbers(root)]
+            files.append(("Voice recording", _zip(root, "delivery/voice-recording.zip", voices)))
+        return files
     if lane == "video":
         from runner.lanes import video
         return [("Video", video.JOIN_FILE)]

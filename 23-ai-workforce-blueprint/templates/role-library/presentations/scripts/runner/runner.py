@@ -1132,6 +1132,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="folder holding lane files (default: the lanes beside this file)")
     args = parser.parse_args(argv)
     run_dir = Path(args.run_dir)
+    # A finished interview folder is not a run yet: make the run before anything reads
+    # RUN.json. Doors already did this before spawning us; this covers a direct start
+    # and the watchdog twin's respawn (a no-op once the run exists).
+    try:
+        from .run_folder import ensure_run_from_interview
+
+        ensure_run_from_interview(run_dir)
+    except (FileNotFoundError, ValueError) as exc:
+        words = str(exc).strip()
+        print(f"{words if words.endswith('.') else words + '.'} Nothing was started and nothing was spent.",
+              file=sys.stderr, flush=True)
+        return 2
     # The real way in (engine_switch and the watchdog spawn exactly this program): build the
     # writer client the way writer_client.py itself offers -- its own box detection and
     # settings, no model id, limit or price typed here -- and hand it and its limit to Runner.

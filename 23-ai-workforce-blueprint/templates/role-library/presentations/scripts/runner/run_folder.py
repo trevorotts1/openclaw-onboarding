@@ -85,10 +85,15 @@ class RunFolder:
 
     @classmethod
     def create(cls, path: Path, *, run: str, title: str = "", asked: Iterable[str] = (), mode: Optional[str] = None,
-               models: Optional[Mapping[str, Any]] = None, pin: Optional[Mapping[str, Path]] = None) -> "RunFolder":
+               models: Optional[Mapping[str, Any]] = None, pin: Optional[Mapping[str, Path]] = None,
+               pick_for_me: Optional[bool] = None, deliverables: Optional[Iterable[str]] = None) -> "RunFolder":
         """Make a new run. `asked` names the lanes the person chose.
 
         `pin` copies the rule files into plan/. The run reads only that copy, so a repo update never changes it.
+        `pick_for_me` is the plan screen's timer choice; left out when nobody recorded one.
+        `deliverables` is the person's own ticks, recorded when the start made the run from
+        the interview; left out when nobody recorded any (an empty list means: asked for
+        no pieces, as a Signature record does).
         """
         path = Path(path).resolve()
         if (path / "RUN.json").exists():
@@ -98,9 +103,14 @@ class RunFolder:
         for name, source in (pin or {}).items():
             save(path, f"plan/{name}", Path(source).read_bytes())
         # RUN.json goes last: a half-made folder is not a run, and create() can be called on it again.
-        save(path, "RUN.json", json.dumps({
+        run_data: Dict[str, Any] = {
             "run": run, "title": title, "created": _ledger.now().isoformat(timespec="seconds"), "state": "asking",
-            "asked": list(asked), "mode": mode, "models": dict(models or {})}, indent=1))
+            "asked": list(asked), "mode": mode, "models": dict(models or {})}
+        if pick_for_me is not None:
+            run_data["pick_for_me"] = bool(pick_for_me)
+        if deliverables is not None:
+            run_data["deliverables"] = list(deliverables)
+        save(path, "RUN.json", json.dumps(run_data, indent=1))
         folder = cls(path)
         with folder:
             pass  # closing it writes units.json and RESUME.md
@@ -216,3 +226,200 @@ def _plain(name: str) -> str:
     """picture/slide-014 becomes "picture for slide 14"."""
     words = name.replace("/", " for ").replace("-", " ").replace("_", " ")
     return re.sub(r"\b0+(?=\d)", "", words)
+
+
+# --- a finished interview becomes a run --------------------------------------------------------------------------
+# The interview driver finishes into working/copy/intake.json plus a complete ledger and a signed
+# transcript; it never writes RUN.json. Every door passes through ensure_run_from_interview before
+# it starts a runner, so a finished folder is made into a run exactly once, in this one place.
+
+NOT_A_RUN = "that folder is not a run yet. Finish the questions first"
+# The ledger says the questions are finished, so these are the true reasons, not NOT_A_RUN.
+_UNSIGNED_TRANSCRIPT = ("you finished the questions, but the record of your answers could not be "
+                        "signed on this computer, so the build cannot start yet. Set up signing "
+                        "on this computer, or update the Presentations department, then start again")
+_INCOMPLETE_RECORD = ("you finished the questions, but the record of your answers is not whole, "
+                      "so the build cannot start yet. Restart the questions, then start again")
+
+# One deliverable tick -> the lanes that make it. The deck and its plan are always asked for.
+_TICK_LANES = {
+    "script": ("speech",),
+    "voice": ("speech",),
+    "video": ("video", "speech"),
+    "sales_checkout": ("sales_page", "checkout_page"),
+    "vsl_page": ("vsl_page",),
+    "workbook": ("workbook",),
+    "infographic": ("infographic",),
+    "emails": ("emails",),
+    "motion": ("motion",),
+}
+_SIGNATURE_FRAMES = ("rulebook", "vault", "quest", "original")
+_MODES = ("ultra", "standard", "saver", "economy")
+
+
+def _json_obj(path: Path) -> Optional[Dict[str, Any]]:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _finished_interview(root: Path) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+    """What --complete leaves behind, or NOT_A_RUN. A file existing is never enough: the ledger
+    must say complete, the transcript must carry its signature, and the record must be whole."""
+    ledger = _json_obj(root / "working" / "interview" / "intake_ledger.json")
+    if ledger is None or ledger.get("status") != "complete" or ledger.get("complete") is not True:
+        raise FileNotFoundError(NOT_A_RUN)
+    transcript = _json_obj(root / "working" / "interview" / "intake_transcript.json")
+    if (transcript is None or transcript.get("format") != "sp-intake-transcript-v1"
+            or not str(transcript.get("driver_signature") or "").strip()):
+        raise FileNotFoundError(_UNSIGNED_TRANSCRIPT)
+    intake = _json_obj(root / "working" / "copy" / "intake.json")
+    if intake is None:
+        raise FileNotFoundError(_INCOMPLETE_RECORD)
+    sp_path = root / "working" / "copy" / "sp_intake.json"
+    sp = _json_obj(sp_path) if sp_path.is_file() else None
+    if sp_path.is_file() and sp is None:
+        raise FileNotFoundError(_INCOMPLETE_RECORD)
+    if sp is not None:
+        answers = sp.get("answers") if isinstance(sp.get("answers"), Mapping) else {}
+        if (sp.get("record_committed_atomically") is not True
+                or str(sp.get("signature_frame") or "") not in _SIGNATURE_FRAMES
+                or any(not str(answers.get("q%d" % i) or "").strip() for i in range(1, 9))):
+            raise FileNotFoundError(_INCOMPLETE_RECORD)
+    else:
+        answers = intake.get("answers") if isinstance(intake.get("answers"), Mapping) else {}
+        if intake.get("interview_confirmed") is not True or not answers or not str(intake.get("deck_type") or "").strip():
+            raise FileNotFoundError(_INCOMPLETE_RECORD)
+    return intake, sp
+
+
+def _answer_of(intake: Mapping[str, Any], sp: Optional[Mapping[str, Any]], qid: str) -> Any:
+    """One answer by its question id, wherever the record keeps it."""
+    sources = []
+    for doc in (sp, intake):
+        if isinstance(doc, Mapping):
+            if isinstance(doc.get("answers"), Mapping):
+                sources.append(doc["answers"])
+            sources.append(doc)
+            if isinstance(doc.get("intake"), Mapping):
+                sources.append(doc["intake"])
+            for section in ("deck_brief", "pre_presentation_capture"):
+                if isinstance(doc.get(section), Mapping):
+                    sources.append(doc[section])
+    for src in sources:
+        for key in (qid, qid.upper()):
+            value = src.get(key) if isinstance(src, Mapping) else None
+            if value not in (None, ""):
+                return value
+    return None
+
+
+def _structure_source() -> Optional[Path]:
+    for parent in Path(__file__).resolve().parents:
+        skill = parent / "51-signature-presentation"
+        if (skill / "scripts" / "sacred-structure-hashes.json").is_file():
+            path = skill / "structure" / "sp_structure.json"
+            return path if path.is_file() else None
+    return None
+
+
+def ensure_run_from_interview(run_dir: Union[str, Path]) -> Path:
+    """Make the run from a finished interview when RUN.json is missing; leave an existing run alone.
+
+    Raises FileNotFoundError (NOT_A_RUN words) when the interview is not finished, and ValueError
+    in plain words when a ticked deliverable, mode or setting cannot be made into lanes. Two doors
+    starting the same folder at once are serialized on one lock file; a crash before RUN.json is
+    written leaves the folder exactly as it was, ready to be tried again.
+    """
+    root = Path(run_dir).resolve()
+    if (root / "RUN.json").is_file():
+        return root
+    if not root.is_dir():
+        raise FileNotFoundError(NOT_A_RUN)
+    intake, sp = _finished_interview(root)
+    signature = sp is not None or str(_answer_of(intake, sp, "presentation_type") or "") == "signature"
+
+    raw_ticks = _answer_of(intake, sp, "deliverables")
+    if raw_ticks is None:
+        ticks: List[str] = []
+        if sp is None:
+            raise FileNotFoundError(NOT_A_RUN)
+    elif isinstance(raw_ticks, (list, tuple)):
+        ticks = [str(t).strip() for t in raw_ticks if str(t).strip()]
+    else:
+        ticks = [t.strip() for t in str(raw_ticks).split(",") if t.strip()]
+    wanted = {"plan", "deck"}
+    for tick in ticks:
+        lanes = _TICK_LANES.get(tick)
+        if lanes is None:
+            raise ValueError("I do not know a build choice called %r. "
+                             "Finish the questions again, or untick it, then start again." % tick)
+        wanted.update(lanes)
+    if signature and raw_ticks is None:
+        wanted.add("speech")  # the Signature interview asks for no pieces; its package is deck + speech
+    from .unit_api import LANES
+    asked = [lane for lane in LANES if lane in wanted]
+
+    mode = _answer_of(intake, sp, "run_mode")
+    mode = str(mode).strip() if mode not in (None, "") else None
+    if mode is not None and mode.lower() not in _MODES:
+        raise ValueError("I do not know a mode called %r. "
+                         "The choices are Ultra, Standard and Saver." % mode)
+    pick_raw = _answer_of(intake, sp, "pick_for_me")
+    pick_for_me: Optional[bool] = None
+    if isinstance(pick_raw, bool):
+        pick_for_me = pick_raw
+    elif pick_raw is not None and str(pick_raw).strip() != "":
+        word = str(pick_raw).strip().lower()
+        if word in ("yes", "true"):
+            pick_for_me = True
+        elif word in ("no", "false"):
+            pick_for_me = False
+        else:
+            raise ValueError("I could not read your answer about picking for you. "
+                             "Finish the questions again, then start again.")
+    title = _answer_of(intake, sp, "title")
+    if title in (None, "") and sp is not None:
+        title = (sp.get("answers") or {}).get("q1")
+    title = str(title).strip() if title not in (None, "") else ""
+    picture_word = _answer_of(intake, sp, "picture_model")
+    models = {"picture_model": str(picture_word).strip()} if picture_word not in (None, "") else {}
+    session = _json_obj(root / "session.json") or {}
+    run_id = ""
+    for value in (intake.get("run_id"), session.get("run_id"), intake.get("intake_session_id"),
+                  session.get("intake_session_id")):
+        if value not in (None, ""):
+            run_id = str(value)
+            break
+    if not run_id:
+        run_id = root.name
+
+    pin: Dict[str, Path] = {"intake.json": root / "working" / "copy" / "intake.json"}
+    if sp is not None:
+        pin["sp_intake.json"] = root / "working" / "copy" / "sp_intake.json"
+    if signature:
+        structure = _structure_source()
+        # shortcut: only the Signature rules are pinned today; add a rule file here when a lane reads one from plan/.
+        if structure is None:
+            raise ValueError("I could not find the Signature rules for this talk on this computer. "
+                             "Update the Presentations department, then start again.")
+        pin["sp_structure.json"] = structure
+
+    lock_fd = os.open(root / ".start-run.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        if (root / "RUN.json").is_file():
+            return root
+        try:
+            RunFolder.create(root, run=run_id, title=title, asked=asked, mode=mode,
+                             models=models, pin=pin, pick_for_me=pick_for_me, deliverables=ticks)
+        except FileExistsError:
+            pass  # made by a starter that does not take this lock; RUN.json is written whole or not at all
+        return root
+    finally:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        finally:
+            os.close(lock_fd)

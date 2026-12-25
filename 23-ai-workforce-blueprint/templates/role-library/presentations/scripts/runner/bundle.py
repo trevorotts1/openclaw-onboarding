@@ -159,7 +159,12 @@ def verify(run_dir, lane: str) -> List[Dict[str, Any]]:
     asked = tuple(_json(root / "RUN.json").get("asked") or ())
     problems: List[Dict[str, str]] = []
     if lane in ("speech", "video"):
-        problems += _voice(root)
+        from runner.lanes import speech as _speech_lane
+
+        # A written-speech-only run has no voice files to check; check them only when
+        # a voice recording was ticked (or no ticks were recorded, as before).
+        if _speech_lane._wants_voice(root, asked):
+            problems += _voice(root)
     problems += _older_than_its_parts(root, lane, asked)
     if lane == "deck":
         problems += _deck(root)
