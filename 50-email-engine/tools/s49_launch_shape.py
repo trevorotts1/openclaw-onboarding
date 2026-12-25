@@ -121,8 +121,10 @@ def check_plan_build_approval(launch: Dict[str, Any], approval: Any, *,
                               now: Optional[datetime] = None) -> Dict[str, Any]:
     """Verify the launch_plan_build approval for THIS launch record through
     approval_record.verify (same gate as S49 assert_plan_build_approved). A
-    live launch needs the Command Center record (only approval_id is used);
-    a test_only launch may use the local record. Raises ShapeError."""
+    live launch needs the Command Center record (only approval_id is used),
+    given for the launch's own account; a test_only launch may use the local
+    record. "record" in the answer is the approval the brief keeps: what the
+    check confirmed, never the caller's own copy. Raises ShapeError."""
     if not isinstance(approval, dict):
         raise ShapeError("approval record is not an object")
     if not isinstance(client_identity_ref, str) or not client_identity_ref.strip():
@@ -136,14 +138,22 @@ def check_plan_build_approval(launch: Dict[str, Any], approval: Any, *,
     ver = _approval_verifier()
     try:
         out = ver.verify(approval.get("approval_id"), PLAN_BUILD_APPROVAL_TYPE,
-                         expected_hash, [PLAN_BUILD_APPROVAL_TYPE],
+                         expected_hash,
+                         [PLAN_BUILD_APPROVAL_TYPE] if test_only else None,
                          client_identity=client_identity_ref, test_only=test_only,
-                         record=approval if test_only else None, now=now)
+                         record=approval if test_only else None, now=now,
+                         request=None if test_only
+                         else {"location_id": launch.get("location_id")})
     except (ver.ApprovalRefused, ver.ApprovalUnavailable) as exc:
         raise ShapeError(
             f"approval not verified against platform record: {exc}") from exc
+    record = approval if test_only else {
+        **{k: out[k] for k in ("approval_id", "kind", "plan_hash",
+                               "client_identity", "source_message_ref",
+                               "expires_at", "verification_class")},
+        "scope": [PLAN_BUILD_APPROVAL_TYPE], "revoked": False}
     return {"ok": True, "approval_id": out["approval_id"],
-            "subject_hash": expected_hash,
+            "subject_hash": expected_hash, "record": record,
             "verification_class": "authenticated_platform_record"
             if out["authority"] == "command-center" else "local_test_record"}
 

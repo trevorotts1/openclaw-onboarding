@@ -4588,6 +4588,12 @@ for SKILL_DIR in "$ONBOARDING_DIR"/[0-9]*/; do
         esac
     done
 
+    if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ]; then
+        # Note what this release ships, so a later update can tell an old shipped
+        # file from one the client added or changed (update-skills.sh does the same).
+        python3 -I "${SKILL_DIR%/}/../scripts/s75-shipped-files.py" --note "$SKILL_DIR" "$SKILLS_DIR/.$SKILL_NAME.x11-shipped" \
+          || echo "  could not note what Skill 75 ships (non-fatal: the next update may keep a few old files as the client's)"
+    fi
 
     # >>> X11-GATE-RESTORE-BEGIN (S75-X11 preserve contract; tests/test_x11_install_gate.py)
     # Put back any manifest-targeted file this release does not ship. Mirrors

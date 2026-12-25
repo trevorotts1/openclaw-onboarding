@@ -54,9 +54,11 @@ echo new > "$SRC/$S75/SKILL.md"
 echo other > "$SRC/01-other/SKILL.md"
 cp "$REPO/shared-utils/kie_counter.py" "$SRC/shared-utils/"
 
-old_box() {   # an installed Skill 75 from before the pace file, with a client edit in it
+old_box() {   # an installed Skill 75 from before the pace file, with a client edit in it. The gate holds
+              # it for the link that leads outside; without one an older Skill 75 is replaced.
   B="$WORK/$1"; L="$B/.openclaw/skills/$S75"
   mkdir -p "$L/references"; echo old > "$L/SKILL.md"; echo mine > "$L/references/client.md"
+  ln -s /nowhere/outside "$L/outside"
 }
 roll() {      # $1 = --only list ('' = full roll)
   OUT="$(env -u S75_X11_GATE_MODE -u S75_X11_RECORDS_DIR -u OPENCLAW_HOME -u OPENCLAW_SKILLS_DIR \

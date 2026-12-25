@@ -252,7 +252,10 @@ checklist with the client's answer.
 **RECORD THE ANSWERS IN A SIGNED RUN FILE (S44-24 — BINDING).** The two answers are not prose.
 They are recorded through the approval flow (the recorded approval of
 the client's own reply on any channel, verified by `shared-utils/signature_launch_contract/approval_record.py`),
-whose record scope carries `publish:<DRAFT|LIVE>` and `reentry:<ONCE|ALLOW-MULTIPLE>`. Write the
+whose record scope carries `publish:<DRAFT|LIVE>` and `reentry:<ONCE|ALLOW-MULTIPLE>`. Ask for it with
+`owner_approval.py request --kind plan_build --re-entry <ONCE|ALLOW-MULTIPLE> --plan-sha256 <plan hash> ...` for the
+account the build runs in: `--re-entry` is what puts both answers (publish is always DRAFT) into the owner's yes, and
+the build and the quality check refuse a yes without them or for another account. Write the
 PLAN MODE run file `plan-mode.json` next to the evidence root:
 
 ```json
@@ -581,9 +584,9 @@ default model where it differs from the build model.
    has an API key available"; per MEMORY ollama-cloud-baseurl-trap). If no independent model is
    available, ask the client which model should run QC; never silently QC on the build model
    itself. RECORD which model QC'd through the approval flow: the QC session is a Command Center-signed
-   record `{approval_id, plan_hash, qc_model, session_id}` (kind `qc_session`, scope `qc_model:<model>` +
-   `qc_session:<session_id>`, bound to the PLAN MODE file's `plan_hash`), passed as `--qc-session <record.json>`
-   at Step 9.3 and written to the build-events ledger. The model name is whatever the signed scope says; a
+   record `{approval_id, plan_hash, qc_model, session_id}` (kind `qc_session`, `--action qc_model:<model>`,
+   `--object-key qc_session:<session_id>`, bound to the PLAN MODE file's `plan_hash`), passed as `--qc-session <record.json>`
+   at Step 9.3 and written to the build-events ledger. The model name is whatever the signed record says; a
    typed `--qc-model` string is refused. The script refuses exit 0 when the record is absent, unverified, or
    names the `build_model` in the signed PLAN MODE run file (which must itself name a build model).
    Recommendation: a high-reasoning model from a different family than the build model, because

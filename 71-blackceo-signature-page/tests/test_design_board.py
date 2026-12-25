@@ -290,6 +290,10 @@ class QcAndApprovalTests(Base):
             calls = []
 
             @staticmethod
+            def box_account():
+                return "boxAccount0001"
+
+            @staticmethod
             def verify(approval_id, kind, plan_hash, scope, **kw):
                 Ver.calls.append((approval_id, kind, plan_hash, scope, kw))
                 if refuse:
@@ -305,7 +309,8 @@ class QcAndApprovalTests(Base):
         with mock.patch.object(db, "_approval_verifier", return_value=ver):
             ap = db.approve_with_command_center(self.run_dir, "apr_chat_0001")
         board_hash = db.load_record(self.run_dir)["board"]["sha256"]
-        self.assertEqual(ver.calls[0][1:4], ("design_board", board_hash, ["design_board"]))
+        self.assertEqual(ver.calls[0][1:4], ("design_board", board_hash, None))
+        self.assertEqual(ver.calls[0][4].get("request"), {"location_id": "boxAccount0001"})
         self.assertFalse(ver.calls[0][4].get("test_only"))
         self.assertEqual(ap["evidence_ref"], "command-center:apr_chat_0001")
         for key in ("approved_by", "evidence_ref", "evidence_sha256", "evidence_message_id", "approved_at"):
