@@ -397,7 +397,7 @@ def _pick(record, fields, label):
 
 
 def signed_inbound_payload(handoff, observed, *, now_ms=None, original=None):
-    """Build the exact CC /api/ad-to-text/signed-inbound body.
+    """Build the inner SignedInboundPayload for the CC events/inbound envelope.
 
     The route is never supplied: CC resolves it from the current ats_routes
     report.  The body contains only the item-7 contract fields (plus the
@@ -464,3 +464,25 @@ def signed_inbound_payload(handoff, observed, *, now_ms=None, original=None):
         body["delivery"] = delivery
     body["nowMs"] = int(time.time() * 1000) if now_ms is None else int(now_ms)
     return body
+
+
+SIGNED_INBOUND_ENVELOPE_SCHEMA = "ats.ghl.signed-inbound-envelope.v1"
+SIGNED_INBOUND_PAYLOAD_REQUIRED = ("rawBody", "signature", "kid", "message", "conversation",
+                                   "permission", "ownership")
+SIGNED_INBOUND_PAYLOAD_FIELDS = frozenset(SIGNED_INBOUND_PAYLOAD_REQUIRED) | {"delivery", "nowMs"}
+
+
+def signed_inbound_envelope(payload):
+    """Wrap the inner payload in the strict events/inbound marker envelope.
+
+    CC's EVENT /api/ad-to-text/events/inbound handler recognises only this exact
+    schema and routes the nested signedInbound object to acceptSignedInbound.
+    connection.post() adds serviceScope/requestNonce and signs the actual
+    'events/inbound' action; no signed-inbound URL or isolation.ACTIONS change.
+    """
+    _require(isinstance(payload, dict), "signed-inbound-payload-invalid")
+    _require(set(payload) <= SIGNED_INBOUND_PAYLOAD_FIELDS,
+             "signed-inbound-payload-unexpected-field")
+    _require(set(SIGNED_INBOUND_PAYLOAD_REQUIRED) <= set(payload),
+             "signed-inbound-payload-missing-field")
+    return {"schema": SIGNED_INBOUND_ENVELOPE_SCHEMA, "signedInbound": payload}
