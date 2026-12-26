@@ -669,6 +669,103 @@ def _resolve_governed_run_dir(artifact_path, run_dir):
         cur = cur.parent
     return None
 
+# ---------------------------------------------------------------------------
+# New-builder deck provenance (the runner in scripts/runner/): the same boundary
+# question as the old engine's papers, answered from the new builder's own records:
+# RUN.json + ledger.jsonl, the real KIE task id for every slide picture, and the
+# new builder's own R53 deck rule (`runner.bundle._deck`). Old-engine checks above
+# are untouched; this branch runs only for a folder that has RUN.json + ledger.
+# ---------------------------------------------------------------------------
+_NEW_RUNNER_ARTIFACTS = ("delivery/deck.pptx", "delivery/deck.pdf")
+
+def _is_new_runner_run(d):
+    try:
+        root = Path(d)
+        run = _load_json(root / "RUN.json")
+    except Exception:  # noqa: BLE001
+        return False
+    return (root.is_dir() and isinstance(run, dict) and isinstance(run.get("run"), str)
+            and (root / "ledger.jsonl").is_file())
+
+def _resolve_runner_run_dir(artifact_path, run_dir):
+    """The new builder's run folder for this artifact, or None. Only a folder with
+    RUN.json (a run name) and ledger.jsonl counts."""
+    if _is_new_runner_run(run_dir):
+        return Path(run_dir).resolve()
+    try:
+        cur = Path(artifact_path).resolve().parent
+    except Exception:  # noqa: BLE001
+        return None
+    for _ in range(8):
+        if _is_new_runner_run(cur):
+            return cur.resolve()
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    return None
+
+def _runner_kie_reasons(root: Path) -> list:
+    """AF-NOT-KIE-RENDERED: every slide in the new builder's outline has a real KIE
+    task id and a landed picture in the run's own ledger."""
+    try:
+        from runner import bundle as runner_bundle
+        from runner.ledger import read_lines
+        numbers = runner_bundle.slide_numbers(root)
+    except Exception as exc:  # noqa: BLE001 — fail-closed
+        return [f"{AF_NOT_KIE_RENDERED}: the new builder's outline could not be read "
+                f"({type(exc).__name__}) — kie provenance cannot be proven (fail-closed)."]
+    if not numbers:
+        return [f"{AF_NOT_KIE_RENDERED}: the new builder's outline names no slides — "
+                "kie provenance cannot be proven (fail-closed)."]
+    try:
+        lines = read_lines(root / "ledger.jsonl")
+    except Exception as exc:  # noqa: BLE001
+        return [f"{AF_NOT_KIE_RENDERED}: the new builder's ledger is unreadable "
+                f"({type(exc).__name__}) — fail-closed."]
+    real, landed = {}, {}
+    for line in lines:
+        m = re.fullmatch(r"picture/slide-(\d+)", str(line.get("unit") or ""))
+        if not m:
+            continue
+        n = int(m.group(1))
+        if line.get("event") in ("submitted", "resent", "found_by_tag"):
+            tid = line.get("task_id")
+            norm = tid.strip().lower() if isinstance(tid, str) else tid
+            if norm not in _BAD_TASK_IDS:
+                real[n] = str(tid)
+        if line.get("event") == "done" and line.get("file") == "renders/slide-%03d.png" % n:
+            landed[n] = True
+    missing = [n for n in numbers if n not in real or n not in landed]
+    if missing:
+        return [f"{AF_NOT_KIE_RENDERED}: the new builder's ledger has no real kie.ai task id "
+                f"and landed picture for slide {missing[0]} — the images were not kie-rendered "
+                "(fail-closed)."]
+    return []
+
+def _runner_deck_reasons(artifact_path, root: Path) -> list:
+    """AF-NOT-KIE-RENDERED / AF-BUNDLE-COMPLETE for a new-builder deck artifact."""
+    try:
+        rel = Path(artifact_path).resolve().relative_to(root).as_posix()
+    except (OSError, ValueError):
+        rel = ""
+    if rel not in _NEW_RUNNER_ARTIFACTS:
+        return [f"{AF_NOT_KIE_RENDERED}: the new-builder gate accepts only the deck's own "
+                f"delivery/deck.pptx or delivery/deck.pdf, not {Path(artifact_path).name} "
+                "(fail-closed)."]
+    try:
+        from runner import bundle as runner_bundle
+        problems = runner_bundle._deck(root)
+    except Exception as exc:  # noqa: BLE001
+        return [f"{AF_NOT_KIE_RENDERED}: the new builder's deck rule could not be evaluated "
+                f"({type(exc).__name__}) — fail-closed."]
+    reasons = []
+    for problem in problems:
+        unit = problem.get("unit")
+        code = AF_BUNDLE_COMPLETE if unit == "pdf/deck" else AF_NOT_KIE_RENDERED
+        reasons.append(f"{code}: the new builder's deck rule failed for {unit}: {problem.get('reason')}")
+    reasons.extend(_runner_kie_reasons(root))
+    return reasons
+
 
 def _coerce_owner_skip(raw):
     out = {}
@@ -854,6 +951,7 @@ def gate_delivered_artifact(artifact_path, run_dir=None, *, verify_destinations:
                        f"{artifact_path.name} (fail-closed)."]
 
     resolved = _resolve_governed_run_dir(artifact_path, run_dir)
+    runner_dir = None if resolved is not None else _resolve_runner_run_dir(artifact_path, run_dir)
     owner_skips = _load_owner_skips(resolved)
 
     def waived(code):
@@ -864,8 +962,9 @@ def gate_delivered_artifact(artifact_path, run_dir=None, *, verify_destinations:
     # (3) NO-RUN-DIR FAIL-CLOSED — a deck with no governed run dir was hand-built
     # OUTSIDE run_signature_deck.py. This is the flip of the legacy pre-delivery defer.
     # PD-203 (3) + D-28: this is NOT waivable, even by a fully-shaped owner token — a
-    # deck with no run folder is never delivered on a typed token.
-    if resolved is None:
+    # deck with no run folder is never delivered on a typed token. The new builder's own
+    # run folder (RUN.json + ledger.jsonl) is checked by its own rules in _runner_deck_reasons.
+    if resolved is None and runner_dir is None:
         return False, [
             f"{AF_NO_RUN_DIR}: no governed run dir "
             "(working/checkpoints/process_manifest.json) could be resolved for "
@@ -894,6 +993,10 @@ def gate_delivered_artifact(artifact_path, run_dir=None, *, verify_destinations:
                 reasons.append(f"NOTE: {code} waived by owner_skip_approval.")
             else:
                 reasons.append(r)
+    elif runner_dir is not None:
+        # (2) + (4) for the new builder: its own deck R53 rule and the KIE task ids in
+        # its ledger (never waived; the new builder has no owner_skip_approval papers).
+        reasons.extend(_runner_deck_reasons(artifact_path, runner_dir))
 
     hard = [r for r in reasons if not r.startswith("NOTE")]
     return (len(hard) == 0), reasons

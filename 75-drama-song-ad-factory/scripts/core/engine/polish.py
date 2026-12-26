@@ -335,7 +335,9 @@ SamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
                 box: text.boundingRectWithSizeOptionsAttributes(room, 3, look).size};
       });
       const tall = lines.reduce((sum, line) => sum + line.box.height, 0);
-      let y = words ? job.bottom + tall : job.height + (job.height + tall) / 2;
+      // the top margin: a block centred in the top half still starts no higher than its top
+      let y = words ? job.bottom + tall
+                    : Math.min(job.height + (job.height + tall) / 2, 2 * job.height - (job.top || 0));
       if (!words) {
         $.NSColor.colorWithCalibratedWhiteAlpha(0, 0.6).setFill;
         $.NSRectFill($.NSMakeRect(0, job.height, job.width, job.height));
@@ -372,7 +374,8 @@ def _drawn(texts, frames, width, height, folder, started, where=None):
     edges = sorted({0, frames} | {min(edge, frames) for t in on for edge in t[:2]})
     pictures, shown = {}, []
     look = _look(width, height, where)
-    margins = [look["left_margin_px"], look["right_margin_px"], look["bottom_margin_px"]] \
+    top = max(height * 0.16, look.get("top_margin_px", 0))     # as page(): the title's top
+    margins = [look["left_margin_px"], look["right_margin_px"], look["bottom_margin_px"], top] \
         if "left_margin_px" in look else []
     for first, after in zip(edges, edges[1:]):
         now = [t for start, end, t in on if start <= first < end]
@@ -388,7 +391,7 @@ def _drawn(texts, frames, width, height, folder, started, where=None):
             if "left_margin_px" in look else {}
         song._write_json(job, {
             "width": width, "height": height, "bottom": look["bottom_margin_px"],
-            "centred": CENTRED, "pictures": [pictures[name] for name in some], **extra})
+            "top": top, "centred": CENTRED, "pictures": [pictures[name] for name in some], **extra})
         ran = subprocess.run(["osascript", "-l", "JavaScript", "-e", MAC, str(job)], text=True,
                              capture_output=True, timeout=eyes.TOOL_TIMEOUT_S)
         if ran.returncode:

@@ -1,3 +1,11 @@
+## [1.3.62] - 2026-12-25 - Skill 71's own copy review reads the short texts rule on a box without Skill 86's desk
+
+- `references/short-texts-rule.md` (new): the short texts rule in one file. Every short text, like the line under a button, an eyebrow or a title in a list, is finished English that the client would sign: one whole sentence, or a short phrase people really say, about one thing, with no word left out and no two scraps joined by a semicolon, a colon or a dash; a headline or a numbered step line is one finished sentence too. The reviewer reads each short text by itself and scores them all in one criterion named `finished_words`; one line that breaks a rule makes it 5 at most and the verdict fail, and the defects quote that line.
+- `references/stage-contract.json`: the copy stage's `reads` name `references/short-texts-rule.md` and `copy/copy-manifest.json`, so Skill 71's own copy writer and reviewer get the rule and the manifest.
+- `scripts/swarm_runner.py`: the copy review brief lists the short texts of the page from `copy/copy-manifest.json` (every string of 60 characters or fewer with a letter, and every button's words), the same list the writing desk writes to `writing/small-texts.md`.
+- `tests/test_short_texts_rule.py` (new): the rule file is in the copy stage reads, the Skill 86 desk reads the same one file, and the copy review brief carries the short texts from the manifest.
+- The Skill 86 writing desk (`86-ultimate-funnel-ai/ufa/adapters/skill71/desk.py`) reads the same `references/short-texts-rule.md`, so the rule has one copy. No mark, threshold or check changes.
+
 ## [1.3.61] - 2026-12-25 - run-event shipping never follows a redirect
 
 - `scripts/stage_gate.py`, `scripts/ship_run_events.py`: the optional run-event bearer POST uses shared-utils/safe_http.py `open_keyed` and does not send the event or token to a redirect target (the gate spools or warns as before).
