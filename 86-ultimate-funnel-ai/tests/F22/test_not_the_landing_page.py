@@ -151,7 +151,7 @@ class TestTheComparisonWithTheLandingPagesPlan(unittest.TestCase):
 
     def build_the_real_quiz(self):
         """F63's own build: it stores the quiz page and offers it only when page.check passes it."""
-        site = "https://www.example.com/"
+        site = "https://www.steadystudio.com/"
         self.r.store.put("page_plan", records.new(
             "stored_record", client_id=rig.CLIENT, workspace_id=rig.WORKSPACE, location_id=rig.LOCATION, run_id=rig.RUN,
             kind="page_plan", record_id=f"{rig.RUN}:page-plan", revision=1, body={
