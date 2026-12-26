@@ -47,6 +47,14 @@ on 2026-10-09, while the control `https://docs.kie.ai/ai-agent/overview`
 returned HTTP 200 from the same machine. Community MCP packages for KIE exist
 on npm; KIE did not make them.
 
+Update 2026-12-25: KIE now documents a first-party CLI and a six-tool stdio MCP
+at `https://kie.ai/cli` (tools: list models, model spec, pricing, credit
+balance, submit task, task status). Its script offers no upload, no schema
+validation, no signed callbacks and no receipts, and its MCP exposes raw paid
+submit with only an optional credit cap. The 2026-10-09 404 probes above stay
+true for those three URLs. Policy is unchanged: neither is installed anywhere,
+Skill 74 stays the one governed paid path, and rule 14 stands.
+
 Both vendor skills install with `npx skills add https://kie.ai`. This repo
 never installs them on a client box, an OpenClaw box or a 999 machine. Skill 74's
 `scripts/vendor_skill_probe.sh` is the only thing that ever unpacks them, into a

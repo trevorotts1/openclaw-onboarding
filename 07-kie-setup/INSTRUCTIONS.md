@@ -161,6 +161,10 @@ CORRECT endpoints:
 | Upload a file (URL)     | POST   | https://kieai.redpandaai.co/api/file-url-upload  |
 | Get download URL        | POST   | https://api.kie.ai/api/v1/common/download-url    |
 
+Endpoint paths are vendor facts: read the current list, the per-model path and
+the request shape from Skill 74 `catalog` (`kie_live_adapter.py catalog --json`)
+and `schema`. The table above is the worked example, not a second source of truth.
+
 WRONG - NEVER USE: /v1/images/generations (that is OpenAI format, not KIE.ai)
 
 All requests require this header:
