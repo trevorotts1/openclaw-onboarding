@@ -42,6 +42,33 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import operator_google  # noqa: E402
+def _safe_http():
+    """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
+    import importlib.util, os, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents,
+             pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+    for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("safe_http", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def open_keyed(request, *args, context=None, **kwargs):
+        https = urllib.request.HTTPSHandler(context=context)
+        return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+
+    def open_download(request, *args, **kwargs):
+        for name in set(request.headers) - {"User-agent", "Accept", "Range"}:
+            request.add_unredirected_header(name, request.headers.pop(name))
+        return urllib.request.urlopen(request, *args, **kwargs)
+    return types.SimpleNamespace(open_keyed=open_keyed, open_download=open_download)
+
+_open_keyed = _safe_http().open_keyed
 
 NOTIFY_OUTCOMES = ("ROLLED_BACK", "FAILED")
 PLATFORM_NAMES = {"mac": "Mac", "hostinger": "Hostinger", "contabo": "Contabo"}
@@ -116,7 +143,7 @@ def send_telegram(text: str) -> tuple[bool, str, int | None]:
     req = urllib.request.Request(url, data=json.dumps({"text": tg_escape(text[:3900])[:4090]}).encode(), method="POST",
                                  headers={"Content-Type": "application/json", header: secret})
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
+        with _open_keyed(req, timeout=20) as r:
             message_id = None
             try:
                 message_id = (json.loads(r.read()).get("result") or {}).get("message_id")

@@ -404,6 +404,9 @@ EXPECTED_TOP_KEYS = {
     # S06-02 (spec 05 section 3): the environment-capabilities record is an
     # additive top-level key; every plan 2.1 key above is unchanged.
     "environmentCapabilities",
+    # Additive keys returned since ff0b51d23 (capability_probe.py's return
+    # dict: selectedLaneScope and operationCapabilities).
+    "selectedLaneScope", "operationCapabilities",
 }
 
 

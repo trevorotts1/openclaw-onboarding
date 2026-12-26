@@ -362,6 +362,30 @@ class ApprovalInvalidation(unittest.TestCase):
         self.assertEqual(li.full_plan_digest(s["launch_plan"]),
                          s["approved_launch_plan_digest"])
 
+class MachineFolderFree(unittest.TestCase):
+    def test_a_saved_session_makes_the_same_plan_in_two_run_folders(self):
+        import tempfile
+        built = []
+        for _ in range(2):
+            with tempfile.TemporaryDirectory() as td:
+                s = session_from()
+                path = Path(td) / "session.json"
+                li.save_session(s, path)
+                s = li.load_session(path)
+                li.assemble_plan(s)
+                text = json.dumps(s["launch_plan"])
+                self.assertNotIn(str(Path(td).resolve()), text)
+                self.assertNotIn(str(REPO), text)
+                self.assertNotIn("persona_root", text)
+                built.append((digest(s["launch_plan"]), s["launch_plan"]))
+        self.assertEqual(built[0], built[1])
+
+    def test_both_persona_records_leave_the_machine_folder_out(self):
+        import launch_persona_adapter as adapter
+        import persona_brief
+        for record in (adapter.apply_launch_personas(), persona_brief.apply_launch_personas()):
+            self.assertNotIn("persona_root", record)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

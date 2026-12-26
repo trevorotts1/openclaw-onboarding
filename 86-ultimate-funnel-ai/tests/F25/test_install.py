@@ -249,13 +249,15 @@ class TestMediaAndLook(unittest.TestCase):
                   "    answer.getcode = lambda: 200\n"
                   "    return answer\n"
                   "urllib.request.urlopen = served\n")
+        child_text = bridge._CHILD.replace("_open_keyed = _safe_http().open_keyed", "_open_keyed = served")
+        child_text = child_text.replace("    import ghl_media\n", "    import ghl_media; ghl_media._open_keyed = served\n")
         for name, picture in (("a.png", b"\x89PNG\r\n\x1a\npicture"), ("a.jpg", b"\xff\xd8\xffpicture" + b"0" * 12)):
             for setting in ("GOHIGHLEVEL_LOCATION_ID", "GHL_LOCATION_ID"):
                 with self.subTest(name=name, setting=setting), tempfile.TemporaryDirectory() as folder:
                     (Path(folder) / name).write_bytes(picture)
 
                     def upload(location_id):
-                        child = subprocess.run([sys.executable, "-c", played + bridge._CHILD], cwd=folder, capture_output=True, text=True, timeout=120,
+                        child = subprocess.run([sys.executable, "-c", played + child_text], cwd=folder, capture_output=True, text=True, timeout=120,
                                                env={"PATH": os.environ["PATH"], "HOME": folder, "GOHIGHLEVEL_API_KEY": "played " * 6, setting: "location-a"},
                                                input=json.dumps({"skill_folder": str(SKILL6_FOLDER), "op": "upload_media",
                                                                  "args": {"path": name, "location_id": location_id, "name": name}}))

@@ -3398,13 +3398,13 @@ def build_fetch_js(
         # added to the SPA headers for the write verbs.
         body_literal = json.dumps(body)
         init = (
-            f'{{method:"{method}", '
+            f'{{method:"{method}", redirect:"error", '
             f"headers: Object.assign({headers_js}, "
             f'{{"Content-Type":"application/json"}}), '
             f"body: JSON.stringify({body_literal})}}"
         )
     else:
-        init = f'{{method:"{method}", headers: {headers_js}}}'
+        init = f'{{method:"{method}", redirect:"error", headers: {headers_js}}}'
 
     return (
         "(async () => {"

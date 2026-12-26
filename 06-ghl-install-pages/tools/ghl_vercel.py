@@ -902,7 +902,7 @@ def _http_request(method: str, url: str, body: dict | None,
 
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:
+        with ghl_github_archive._open_keyed(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             try:
                 return json.loads(raw)

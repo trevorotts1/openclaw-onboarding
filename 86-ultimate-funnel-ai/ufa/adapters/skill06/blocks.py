@@ -265,25 +265,34 @@ def visible_text(code):
     return re.sub(r"\s+", " ", " ".join(pieces)).strip()
 
 
-def _marker_for(block_code, page_text):
-    """Words that stand literally in `block_code` and are seen only once on the whole page, or None."""
+def _marker_for(block_code, page_text, earlier=None):
+    """Words that stand literally in `block_code` and are seen only once on the whole page, or None.
+    When the page's earlier code is given, words a visitor already saw in it are picked only after new ones."""
     own_text = visible_text(block_code)
+    earlier_text = visible_text(earlier) if earlier else ""
 
     def only_here(words):
         return words in own_text and page_text.find(words) == page_text.rfind(words)
 
-    for chunk in _raw_text_chunks(block_code):
-        raw = chunk.strip()
-        if not raw or not re.search(r"[A-Za-z0-9]{2,}", raw):
-            continue
-        collapsed = re.sub(r"\s+", " ", raw)
-        marker = collapsed[:120].rstrip()
-        if unescape(collapsed) == collapsed and collapsed in block_code and only_here(marker):
-            return marker
-        for word in re.findall(r"[A-Za-z0-9][A-Za-z0-9'’_-]{2,}", raw):
-            if word in block_code and unescape(word) == word and only_here(word):
-                return word
-    return None
+    def choice(fresh):
+        for chunk in _raw_text_chunks(block_code):
+            raw = chunk.strip()
+            if not raw or not re.search(r"[A-Za-z0-9]{2,}", raw):
+                continue
+            collapsed = re.sub(r"\s+", " ", raw)
+            marker = collapsed[:120].rstrip()
+            if (not (fresh and marker in earlier_text) and unescape(collapsed) == collapsed
+                    and collapsed in block_code and only_here(marker)):
+                return marker
+            for word in re.findall(r"[A-Za-z0-9][A-Za-z0-9'’_-]{2,}", raw):
+                if (not (fresh and word in earlier_text) and word in block_code
+                        and unescape(word) == word and only_here(word)):
+                    return word
+        return None
+
+    if earlier_text:
+        return choice(True) or choice(False)
+    return choice(False)
 
 
 def _part_label(part, number):
@@ -292,12 +301,13 @@ def _part_label(part, number):
     return f"{part['tag'] or 'text'} part {number}"
 
 
-def plan_blocks(code, page_key, existing_blocks=0):
+def plan_blocks(code, page_key, existing_blocks=0, *, earlier=None):
     """Return the code block plan for one stored revision's paste-ready code.
 
     `existing_blocks` is how many code blocks the page already holds. A plan with fewer blocks is
-    refused: no Skill 6 operation removes a code block. Each block dict carries name, place, bytes,
-    sha256, marker and code.
+    refused: no Skill 6 operation removes a code block. `earlier` is the code the page holds now:
+    each block's marker prefers words that were not in it, so a stale draft cannot show the marker.
+    Each block dict carries name, place, bytes, sha256, marker and code.
     """
     if not isinstance(code, str) or not code.strip():
         raise BlockPlanError("the paste-ready code is empty")
@@ -363,7 +373,7 @@ def plan_blocks(code, page_key, existing_blocks=0):
         if size > MAX_BLOCK_BYTES:
             where = ", ".join(_part_label(p, i + 1) for i, p in enumerate(items) if len(p["text"].encode("utf-8")) > TARGET_BYTES) or "the block together"
             raise BlockPlanError(f"block {place} would be {size} bytes, over 256 KB ({where}); a section cannot be split")
-        marker = _marker_for(text, page_text)
+        marker = _marker_for(text, page_text, earlier)
         if marker is None:
             raise BlockPlanError(f"block {place} has no words that appear only once on the page")
         blocks.append({"name": f"{page_key}-b{place:02d}", "place": place, "bytes": size,

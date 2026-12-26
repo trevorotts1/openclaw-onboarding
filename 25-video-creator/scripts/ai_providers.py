@@ -594,7 +594,9 @@ class AIProvider:
         }
         
         try:
-            response = requests.post(
+            session = requests.Session()
+            session.max_redirects = 0  # a key never follows a redirect
+            response = session.post(
                 f"{self.endpoint}/video",
                 headers=headers,
                 json=payload,
@@ -627,7 +629,9 @@ class AIProvider:
         }
         
         try:
-            response = requests.post(
+            session = requests.Session()
+            session.max_redirects = 0  # a key never follows a redirect
+            response = session.post(
                 f"{self.endpoint}/videos",
                 headers=headers,
                 json=payload,
@@ -699,11 +703,13 @@ class AIProvider:
         Returns:
             Path to downloaded video
         """
+        session = requests.Session()
+        session.max_redirects = 0  # a key never follows a redirect
         for attempt in range(max_attempts):
             time.sleep(delay)
             
             try:
-                status_resp = requests.get(
+                status_resp = session.get(
                     f"{self.endpoint}/jobs/{job_id}",
                     headers=headers,
                     timeout=30

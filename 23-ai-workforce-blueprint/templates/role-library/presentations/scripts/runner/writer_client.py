@@ -57,6 +57,36 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 
 from .unit_api import Answer, Failed, UnitFailed
 
+
+def _safe_http():
+    """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
+    import importlib.util, os, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents,
+             pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+    for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("safe_http", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def open_keyed(request, *args, context=None, **kwargs):
+        https = urllib.request.HTTPSHandler(context=context)
+        return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+
+    def open_download(request, *args, **kwargs):
+        for name in set(request.headers) - {"User-agent", "Accept", "Range"}:
+            request.add_unredirected_header(name, request.headers.pop(name))
+        return urllib.request.urlopen(request, *args, **kwargs)
+    return types.SimpleNamespace(open_keyed=open_keyed, open_download=open_download)
+
+
+_open_keyed = _safe_http().open_keyed
+
 HERE = Path(__file__).resolve().parent
 DEFAULT_PROVIDERS = HERE.parent / "presentation_job" / "providers.yaml"
 
@@ -1006,7 +1036,7 @@ class HttpTransport:
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")
         wait = self.connect_timeout if self.connect_timeout is not None else timeout
         try:
-            response = urllib.request.urlopen(req, timeout=wait)
+            response = _open_keyed(req, timeout=wait)
         except urllib.error.HTTPError as exc:
             detail = ""
             try:
@@ -1392,7 +1422,7 @@ class WriterClient:
             raise _LiveModelsUnavailable(provider, f"no address for {provider}")
         req = urllib.request.Request(url, headers=headers, method="GET")
         try:
-            with urllib.request.urlopen(req, timeout=self.settings.unreachable_wait_seconds) as resp:
+            with _open_keyed(req, timeout=self.settings.unreachable_wait_seconds) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except Exception as exc:  # noqa: BLE001
             raise _LiveModelsUnavailable(provider, f"could not read the live list: {exc}") from exc

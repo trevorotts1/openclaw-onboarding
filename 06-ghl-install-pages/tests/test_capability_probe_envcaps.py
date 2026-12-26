@@ -298,7 +298,8 @@ def test_playwright_proof_recorded_from_injected_launcher_success():
                        pw_launcher=_proof_ok)
     assert res["environmentCapabilities"]["playwrightProof"] == {
         "attempted": True, "launched": True, "screenshotTaken": True,
-        "errorClass": None, "evidenceAt": NOW,
+        "errorClass": None, "closed": False, "tempRemoved": False,
+        "evidenceAt": NOW,
     }
 
 
@@ -307,7 +308,8 @@ def test_playwright_proof_recorded_from_injected_launcher_failure():
                        pw_launcher=_proof_failed)
     assert res["environmentCapabilities"]["playwrightProof"] == {
         "attempted": True, "launched": False, "screenshotTaken": False,
-        "errorClass": "browser-binary-missing", "evidenceAt": NOW,
+        "errorClass": "browser-binary-missing", "closed": False,
+        "tempRemoved": False, "evidenceAt": NOW,
     }
 
 
@@ -318,7 +320,8 @@ def test_playwright_proof_default_path_missing_package():
                                             package_available=False)
     assert proof == {"attempted": True, "launched": False,
                      "screenshotTaken": False,
-                     "errorClass": "playwright-missing"}
+                     "errorClass": "playwright-missing",
+                     "closed": False, "tempRemoved": False}
 
 
 def test_playwright_proof_default_path_parses_child_verdict():

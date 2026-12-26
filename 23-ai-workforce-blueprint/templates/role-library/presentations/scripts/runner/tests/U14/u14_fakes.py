@@ -12,7 +12,6 @@ import threading
 import time
 import types
 import urllib.error
-import urllib.request
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -136,7 +135,8 @@ def _reply(data):
 
 
 def plug_in(monkeypatch, kie):
-    monkeypatch.setattr(urllib.request, "urlopen", kie.urlopen)
+    monkeypatch.setattr(bd, "_open_keyed", kie.urlopen)
+    monkeypatch.setattr(bd, "_open_download", kie.urlopen)
     return kie
 
 
