@@ -19,6 +19,7 @@ from source_reader import snapshot
 
 IDENTITY = ("locationId", "messageId", "conversationId", "contactId", "to")
 DEPLOYMENT = ("campaignId", "revision", "number", "prefix", "locationId", "pilot")
+SIGNED_INBOUND_ACTION = "events/inbound"
 
 
 def verified_event(raw, signature, kid):
@@ -126,15 +127,17 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
         payload.update(sentAt=int(time.time()), verified=True, provider="ghl", kind="inbound",
                        evidenceRef=evidence, event=event, readback=readback, observationOnly=True)
         return receive(signed(payload), allow_inbound=True)
-    # Normal claim path: call the CC signed-inbound route with the exact raw
-    # callback and the exact independent observations. The route itself is NOT
-    # sent: CC resolves it from its current ats_routes report.
-    from webhook_bridge import capture_callback, capture_directory, join_handoff, signed_inbound_payload
+    # Normal claim path: post the strict marked envelope to the already-authorized
+    # EVENT /api/ad-to-text/events/inbound action (never a signed-inbound URL).
+    # The route is NOT sent: CC resolves it from its current ats_routes report.
+    from webhook_bridge import (capture_callback, capture_directory, join_handoff,
+                                signed_inbound_envelope, signed_inbound_payload)
     capture = capture_callback(capture_directory(), raw, signature, kid)
     handoff = join_handoff(capture, os.environ["AD_TO_TEXT_GHL_KEYRING"],
                            api_key=os.environ.get("GOHIGHLEVEL_API_KEY"))
-    body = signed_inbound_payload(handoff, observed, now_ms=int(time.time() * 1000), original=original)
-    return submit_signed_inbound(body)
+    # Do NOT send nowMs: CC must use server time so queued/retried delivery cannot freeze freshness.
+    body = signed_inbound_payload(handoff, observed, original=original)
+    return submit_signed_inbound(signed_inbound_envelope(body))
 
 
 def _signed_inbound_error_detail(error):
@@ -155,23 +158,23 @@ def _signed_inbound_error_detail(error):
     return ""
 
 
-def submit_signed_inbound(payload, *, timeout=30, sleep=time.sleep, post=None):
-    """POST the EVENT-signed signed-inbound envelope, with bounded retry.
+def submit_signed_inbound(envelope, *, timeout=30, sleep=time.sleep, post=None):
+    """POST the marked envelope via EVENT action events/inbound, with bounded retry.
 
     Mirrors crm.guard.claim_inbound's behavior: retry registration-pending
-    (each request gets a fresh nonce from connection.post_signed_inbound) and
-    wait briefly for the fresh ats_routes report after first key discovery.
-    A 403/other refusal is fail-closed. No caller-supplied route is sent.
+    (each connection.post gets a fresh nonce) and wait briefly for the fresh
+    ats_routes report after first key discovery. A 403/other refusal is
+    fail-closed. No caller-supplied route is sent.
     """
     if post is None:
-        from connection import post_signed_inbound as post
+        from connection import post
     deadline = time.monotonic() + timeout
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise InstallationBlocked("Signed inbound eligibility window expired. Reconcile the claim before assignment.")
         try:
-            result = post(payload, timeout=min(12, remaining))
+            result = post(SIGNED_INBOUND_ACTION, envelope, timeout=min(12, remaining))
         except HTTPError as error:
             detail = _signed_inbound_error_detail(error)
             if error.code == 409 and "Waiting for a current private receiver" in detail:

@@ -1,8 +1,8 @@
-"""Offline wiring tests for the signed-callback -> CC signed-inbound route.
+"""Offline wiring tests for the signed-callback -> CC events/inbound marked envelope.
 
 Covers the actual onboarding runtime seam (SWARM-1415 item 12 finish-1431):
 receiver /v1/webhook -> capture_callback -> bridge_capture -> receiver.enqueue,
-and ghl_ingress.process -> join_handoff -> connection.post_signed_inbound.
+and ghl_ingress.process -> join_handoff -> connection.post(events/inbound, envelope).
 All state is synthetic and under TMPDIR; no network is used.
 """
 import base64
@@ -92,30 +92,34 @@ class SignedInboundConnectionTests(unittest.TestCase):
         p = patch.dict(os.environ, self.env, clear=True)
         p.start(); self.addCleanup(p.stop)
 
-    def test_post_signed_inbound_uses_event_secret_and_ats_v2_canonical_bytes(self):
+    def test_events_inbound_marked_envelope_signed_for_actual_action(self):
         opener = Opener(b'{"decision":"claimed"}')
+        envelope = {"schema": bridge.SIGNED_INBOUND_ENVELOPE_SCHEMA,
+                    "signedInbound": {"rawBody": "{}", "kid": KID}}
         with patch.object(connection.urllib.request, "build_opener", return_value=opener):
-            answer = connection.post_signed_inbound({"rawBody": "{}", "kid": KID})
+            answer = connection.post("events/inbound", envelope)
         self.assertEqual(answer, {"decision": "claimed"})
         req = opener.request
-        self.assertEqual(req.full_url, "https://cc.example/api/ad-to-text/signed-inbound")
+        self.assertEqual(req.full_url, "https://cc.example/api/ad-to-text/events/inbound")
         hdrs = {k.lower(): v for k, v in req.header_items()}
         stamp = hdrs["x-ats-time"]
         self.assertRegex(stamp, r"^[0-9]{10}$")
         self.assertEqual(hdrs["x-ats-signature"],
                          hmac.new(b"a" * 64,
-                                  b"\n".join((b"ats.v2", b"signed-inbound", stamp.encode(), req.data)),
+                                  b"\n".join((b"ats.v2", b"events/inbound", stamp.encode(), req.data)),
                                   hashlib.sha256).hexdigest())
         body = json.loads(req.data)
-        self.assertEqual(body["rawBody"], "{}")
-        self.assertEqual(body["kid"], KID)
+        self.assertEqual(set(body), {"schema", "signedInbound", "serviceScope", "requestNonce"})
+        self.assertEqual(body["schema"], "ats.ghl.signed-inbound-envelope.v1")
+        self.assertEqual(body["signedInbound"], envelope["signedInbound"])
         self.assertRegex(body["requestNonce"], r"^[0-9a-f]{32}$")
         self.assertEqual(body["serviceScope"]["locationId"], LOCATION)
         self.assertEqual(hdrs["content-type"], "application/json")
-        # signed-inbound is NOT a new isolation action (7-lane plan unchanged).
+        # no new lane/action and no legacy signed-inbound URL helper remains.
         self.assertNotIn("signed-inbound", [a for acts in ACTIONS.values() for a in acts])
+        self.assertFalse(hasattr(connection, "post_signed_inbound"))
 
-    def test_old_generic_post_still_rejects_signed_inbound(self):
+    def test_signed_inbound_action_is_not_in_actions(self):
         with self.assertRaises(ValueError):
             connection.post("signed-inbound", {})
 
@@ -165,6 +169,12 @@ class SignedInboundPayloadTests(unittest.TestCase):
         self.assertEqual(body["nowMs"], 5000)
         self.assertNotIn("delivery", body)
 
+    def test_payload_omits_nowMs_by_default_so_cc_uses_server_time(self):
+        body = bridge.signed_inbound_payload(self.handoff, self.observed)
+        self.assertNotIn("nowMs", body)
+        injected = bridge.signed_inbound_payload(self.handoff, self.observed, now_ms=5000)
+        self.assertEqual(injected["nowMs"], 5000)
+
     def test_payload_keeps_null_that_original_also_has(self):
         original = {**self.original, "conversationProviderId": None}
         body = bridge.signed_inbound_payload(self.handoff, self.observed, original=original)
@@ -195,6 +205,26 @@ class SignedInboundPayloadTests(unittest.TestCase):
                                   if k != "smsDnd"}
         with self.assertRaises(bridge.BridgeRefused):
             bridge.signed_inbound_payload(self.handoff, observed)
+
+
+class SignedInboundEnvelopeTests(unittest.TestCase):
+    def setUp(self):
+        self.inner = {"rawBody": "{}", "signature": "sig", "kid": KID,
+                      "message": {}, "conversation": {}, "permission": {}, "ownership": {}}
+
+    def test_envelope_has_exact_schema_and_nested_payload(self):
+        out = bridge.signed_inbound_envelope(self.inner)
+        self.assertEqual(set(out), {"schema", "signedInbound"})
+        self.assertEqual(out["schema"], bridge.SIGNED_INBOUND_ENVELOPE_SCHEMA)
+        self.assertEqual(out["schema"], "ats.ghl.signed-inbound-envelope.v1")
+        self.assertIs(out["signedInbound"], self.inner)
+
+    def test_envelope_rejects_unknown_or_missing_payload_fields(self):
+        with self.assertRaises(bridge.BridgeRefused):
+            bridge.signed_inbound_envelope({**self.inner, "route": {}})
+        with self.assertRaises(bridge.BridgeRefused):
+            bridge.signed_inbound_envelope({k: v for k, v in self.inner.items() if k != "conversation"})
+        self.assertNotIn("schema", self.inner)
 
 
 class ConversationReadTests(unittest.TestCase):
@@ -368,7 +398,7 @@ class ReceiverWiringTests(unittest.TestCase):
 class SubmitSignedInboundTests(unittest.TestCase):
     @staticmethod
     def http_error(code, message):
-        return HTTPError("https://cc.example/api/ad-to-text/signed-inbound", code,
+        return HTTPError("https://cc.example/api/ad-to-text/events/inbound", code,
                          "error", None, io.BytesIO(json.dumps({"error": message}).encode()))
 
     def test_retries_registration_pending_with_fresh_post_then_claimed(self):
@@ -376,41 +406,44 @@ class SubmitSignedInboundTests(unittest.TestCase):
         answers = iter([{"decision": "review", "reason": "registration-pending", "retryAfter": 1},
                         {"decision": "claimed", "campaignId": "camp", "revision": 1,
                          "code": "ABCD-A-123", "variant": "A"}])
-        def post(payload, timeout=None):
-            calls.append(payload)
+        envelope = {"schema": bridge.SIGNED_INBOUND_ENVELOPE_SCHEMA, "signedInbound": {}}
+        def post(action, payload, timeout=None):
+            calls.append((action, payload))
             return next(answers)
-        out = ghl_ingress.submit_signed_inbound({"rawBody": "{}"}, timeout=5,
+        out = ghl_ingress.submit_signed_inbound(envelope, timeout=5,
                                                  sleep=sleeps.append, post=post)
         self.assertEqual(out["decision"], "claimed")
         self.assertEqual(len(calls), 2)
+        self.assertEqual([x[0] for x in calls], ["events/inbound", "events/inbound"])
+        self.assertIs(calls[0][1], envelope)
         self.assertEqual(sleeps, [1])
 
     def test_retries_route_not_current_409_then_claimed(self):
         calls, sleeps = [], []
-        def post(payload, timeout=None):
-            calls.append(payload)
+        def post(action, payload, timeout=None):
+            calls.append(action)
             if len(calls) == 1:
                 raise self.http_error(409, "Waiting for a current private receiver and matching SMS route.")
             return {"decision": "claimed", "campaignId": "camp", "revision": 1}
         out = ghl_ingress.submit_signed_inbound({}, timeout=5, sleep=sleeps.append, post=post)
         self.assertEqual(out["decision"], "claimed")
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls, ["events/inbound", "events/inbound"])
         self.assertEqual(sleeps, [1.0])
 
     def test_403_join_refused_is_fail_closed_without_retry(self):
         calls, sleeps = [], []
-        def post(payload, timeout=None):
-            calls.append(payload)
+        def post(action, payload, timeout=None):
+            calls.append(action)
             raise self.http_error(403, "Signed inbound join refused: message-content-mismatch")
         with self.assertRaises(Exception):
             ghl_ingress.submit_signed_inbound({}, timeout=5, sleep=sleeps.append, post=post)
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls, ["events/inbound"])
         self.assertEqual(sleeps, [])
 
     def test_unknown_decision_is_refused(self):
         with self.assertRaises(Exception):
             ghl_ingress.submit_signed_inbound({}, timeout=2, sleep=lambda x: None,
-                                               post=lambda payload, timeout=None: {"nope": True})
+                                               post=lambda action, payload, timeout=None: {"nope": True})
 
 
 class ProcessSignedInboundWiringTests(unittest.TestCase):
@@ -467,12 +500,16 @@ class ProcessSignedInboundWiringTests(unittest.TestCase):
                                       read_snapshot=lambda unused_identity: observed)
         self.assertEqual(out["decision"], "claimed")
         self.assertEqual(len(got), 1)
-        body = got[0]
+        envelope = got[0]
+        self.assertEqual(set(envelope), {"schema", "signedInbound"})
+        self.assertEqual(envelope["schema"], bridge.SIGNED_INBOUND_ENVELOPE_SCHEMA)
+        body = envelope["signedInbound"]
         self.assertEqual(body["rawBody"], raw.decode())
         self.assertEqual(body["kid"], KID)
         self.assertEqual(body["message"]["record"]["messageTypeId"], 2)
         self.assertNotIn("type", body["message"]["record"])
         self.assertEqual(body["conversation"]["record"]["id"], THREAD)
+        self.assertNotIn("nowMs", body)
         self.assertIn("permission", body)
         self.assertNotIn("campaignId", body)
         self.assertNotIn("route", body)
