@@ -18,6 +18,11 @@ WRITING_KINDS = ("bulk", "strong", "check")  # only these see rung 2 (repair) an
 RETRIES_ON_RUNG_1 = 2               # R3: do it again, up to 2 times
 MAX_TRY_AGAIN = 2                   # R3: "Try again" at most 2 times per unit
 AUTO_PICK_SECONDS = 900             # 15 minutes, R30
+# The ids only the person can answer (decisions.PERSON_ONLY, kept in step here): a
+# Failed(ask=...) question with one of these ids keeps its Try again button on the
+# third ask too, because the person must fix the thing (a key, credits) and then retry.
+PERSON_ONLY_IDS = frozenset({"build_it", "credits_out", "key_refused", "key_cap", "over_budget",
+                             "stop", "test_decks_go"})
 RUNG_ORDER = {"writing": (1, 2, 3, 4), "other": (1, 3)}
 # Starting values (R16). Kinds R16 does not name: check is a writing unit (3 min), voice is a
 # service job (10 min, no auto re-send), and local long work calls given.alive() (15 min here).
@@ -129,7 +134,7 @@ class Ladder:
         chosen = self._chosen(question, choice)
         label = chosen["label"].strip().lower()
         if label == "try again":
-            if self.passes >= MAX_TRY_AGAIN:
+            if self.passes >= MAX_TRY_AGAIN and question.get("id") not in PERSON_ONLY_IDS:
                 raise ValueError("this question has no Try again choice")
             self.passes += 1
             self.rung, self.calls_at_rung = 1, 0
@@ -198,6 +203,14 @@ class Ladder:
     def _decision_for_ask(self, decision_id: str, reason: str) -> Dict[str, Any]:
         """A Failed(ask="...") decision: only the person can fix it (contract: Failed.ask)."""
         why = _plain(reason)
+        # A question only the person can answer keeps Try again even on the third ask:
+        # the lane's own words say to fix the thing, then pick Try again.
+        third = self.passes >= MAX_TRY_AGAIN and decision_id not in PERSON_ONLY_IDS
+        if third:
+            choices = [{"key": "A", "label": "Tell me what to change", "recommended": True}]
+        else:
+            choices = [{"key": "A", "label": "Try again", "recommended": True},
+                       {"key": "B", "label": "Tell me what to change"}]
         return {
             "id": decision_id,
             "unit": self.unit_name,
@@ -205,11 +218,10 @@ class Ladder:
             "state": "open",
             "opened_at": None,
             "question": f"{why} What should I do?",
-            "choices": [{"key": "A", "label": "Try again", "recommended": True},
-                        {"key": "B", "label": "Tell me what to change"}],
+            "choices": choices,
             "recommended": "A",
-            "auto_pick_after_seconds": AUTO_PICK_SECONDS,
-            "person_only": False,
+            "auto_pick_after_seconds": None if third else AUTO_PICK_SECONDS,
+            "person_only": bool(third),
             "allow_typed_answer": True,
             "blocks": [self.unit_name],
             "answer": None,

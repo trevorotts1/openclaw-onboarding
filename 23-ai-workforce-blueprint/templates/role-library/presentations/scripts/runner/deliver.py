@@ -215,6 +215,43 @@ def _zip(root: Path, target: str, files: List[str], keep_folders: bool = False) 
     return target
 
 
+_PAGE_WORDS = {"sales": "sales page", "checkout": "checkout page", "vsl": "video sales letter page"}
+
+
+def _brief_words(root: Path, brief: Mapping[str, Any], page_lanes: List[str]) -> str:
+    """One truthful sentence block about simple and kept Signature pages, said once per run."""
+    from runner.lanes.pages import run_made_page  # the one definition, shared with write_page
+
+    simple: List[str] = []
+    kept: List[str] = []
+    for name in page_lanes:
+        role = bundle.PAGE_LANES[name]
+        out = root / "pages" / ("%s.html" % role)
+        if not out.is_file():
+            continue
+        (simple if run_made_page(out) else kept).append(_PAGE_WORDS[role])
+    if brief.get("status") == "failed":
+        words = "I could not get your Signature page brief ready."
+        if kept and simple:
+            words += " Your finished Signature page (%s) is kept as it is, and the other pages are the simple pages." \
+                % ", ".join(kept)
+        elif kept:
+            words += " Your finished Signature pages (%s) are kept as they are." % ", ".join(kept)
+        elif simple:
+            words += " These are the simple pages."
+        return words
+    where = ", ".join(brief.get("written") or []) or "working/skills"
+    if kept and simple:
+        first = "These are the simple pages, apart from your finished Signature page (%s), which I kept as it is." \
+            % ", ".join(kept)
+    elif kept:
+        first = "These are your finished Signature pages (%s), kept as they are. They are not the simple pages." \
+            % ", ".join(kept)
+    else:
+        first = "These are the simple pages."
+    return "%s Your Signature page brief is ready in %s." % (first, where)
+
+
 def _notes(root: Path, lane: str) -> List[str]:
     """What the person should know: what the timer picked, what a check left out, and where the pages are."""
     everything, _silent = bundle.all_units(root, _json(root / "RUN.json").get("asked") or ())
@@ -238,6 +275,12 @@ def _notes(root: Path, lane: str) -> List[str]:
                    "Your %s is in the files here. It is not in Convert and Flow yet." % LANE_WORDS[lane])
         if "publish/pages" in names:
             out += _json(root / "pages" / "publish.json").get("notes") or []
+        brief = _json(root / "pages" / "signature-brief.json")
+        if brief.get("status") in ("handed_off", "failed"):
+            asked_pages = [name for name in bundle.PAGE_LANES
+                           if name in (_json(root / "RUN.json").get("asked") or ())]
+            if lane == (asked_pages or [lane])[0]:
+                out.append(_brief_words(root, brief, asked_pages or [lane]))
         if lane == "vsl_page" and not _json(root / "delivery" / "video-upload.json").get("ghl_url"):
             out.append("Your video is not on this page yet. Put it on the page before you publish it.")
     return out

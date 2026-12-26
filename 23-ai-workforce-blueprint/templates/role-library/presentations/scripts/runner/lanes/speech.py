@@ -827,7 +827,7 @@ def _voice_work(number: int, gate: _FishGate):
         key = os.environ.get(KEY_ENV, "").strip()
         if not key:
             _fail("Your voice service would not let me in. Check your voice key or add credits. "
-                  "Then tap Continue.", detail="the voice key is not set", ask="key_refused")
+                  "Then pick Try again.", detail="the voice key is not set", ask="key_refused")
         if given.open_tag:
             # Fish answers audio in the same call: there is no task id to look up, so a start left
             # open by a crash is counted once here and the slide is sent once more (R5, R6).
@@ -846,11 +846,11 @@ def _voice_work(number: int, gate: _FishGate):
             gate.not_clean()
             if refused.status in (401, 403):
                 _fail("Your voice service would not let me in. Check your voice key or add "
-                      "credits. Then tap Continue.", detail=refused.detail, tag=tag,
+                      "credits. Then pick Try again.", detail=refused.detail, tag=tag,
                       ask="key_refused")
             if refused.status == 402:
                 _fail("Your voice service would not let me in. Check your voice key or add "
-                      "credits. Then tap Continue.", detail=refused.detail, tag=tag,
+                      "credits. Then pick Try again.", detail=refused.detail, tag=tag,
                       ask="credits_out")
             _fail("The voice service gave an answer it could not use. I will try it again.",
                   detail=refused.detail, tag=tag)

@@ -45,12 +45,14 @@ _SCRIPTS = Path(__file__).resolve().parents[1]
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 
+from . import decisions as decisions_module  # noqa: E402
 from . import money as money_module  # noqa: E402
 from . import unit_api  # noqa: E402
-from .ladder import HOLD_WAIT_SECONDS, Ladder, Step, silence_limit  # noqa: E402
+from .decisions import Decisions  # noqa: E402
+from .ladder import HOLD_WAIT_SECONDS, MAX_TRY_AGAIN, Ladder, Step, silence_limit  # noqa: E402
 from .ledger import read_lines  # noqa: E402
 from .money import MoneyGuard, PlanCostAnswer  # noqa: E402
-from .run_folder import RUN_STATES, RunFolder, save as save_file  # noqa: E402
+from .run_folder import RUN_STATES, RunFolder, _answer_of, _cost_answers, _look_samples_paid, save as save_file  # noqa: E402
 from .unit_api import PAID_KINDS, Done, Failed, Given, Unit  # noqa: E402
 
 WRITING_KINDS = ("bulk", "strong", "check")
@@ -58,8 +60,16 @@ TICK_SECONDS = 0.02          # a turn of the loop while work is moving
 IDLE_SECONDS = 0.2           # a turn of the loop while only waiting on a person
 FILE_CHECK_SECONDS = 0.5     # how often a finished file is checked to still be there
 LANE_RETRY_SECONDS = 5.0     # how soon a lane that raised when asked is asked again
+DECISION_TICK_SECONDS = 5.0  # how often the 15 minute picks and reminders are checked while work moves
 HOLD_PRIORITY = 0
 NORMAL_PRIORITY = 1
+
+
+def _decision_unit(dec: Mapping[str, Any]) -> str:
+    """The unit a decision belongs to; a whole-run question written before the
+    update carries unit null, and that is the run's."""
+    unit = dec.get("unit")
+    return unit if isinstance(unit, str) and unit else "run"
 
 
 def _json_lines(path: Path) -> List[Dict[str, Any]]:
@@ -152,7 +162,9 @@ class Runner:
                  usd_per_credit: float = 0.0, clock: Callable[[], float] = time.monotonic,
                  tick_seconds: float = TICK_SECONDS, idle_seconds: float = IDLE_SECONDS,
                  warn: Optional[Callable[[str], None]] = None,
-                 runner_argv: Optional[Sequence[str]] = None) -> None:
+                 runner_argv: Optional[Sequence[str]] = None,
+                 decision_clock: Optional[Callable[[], Any]] = None,
+                 decision_tick_seconds: float = DECISION_TICK_SECONDS) -> None:
         self.path = Path(path).resolve()
         if modules is None:
             modules = discover_lanes(lanes_dir)
@@ -188,6 +200,12 @@ class Runner:
         self._units: Dict[str, Unit] = {}
         self._order: List[str] = []
         self._last_file_check = 0.0
+        self._decision_clock = decision_clock
+        self._decision_tick_seconds = float(decision_tick_seconds)
+        self._decisions: Optional[Decisions] = None
+        self._last_decision_tick: Optional[float] = None
+        self._last_decision_turn = -10 ** 9
+        self._loop_turns = 0
         self._resumed = False
         self._folder: Optional[RunFolder] = None
         self._ledger = None
@@ -209,6 +227,7 @@ class Runner:
             self.run_dir = folder.path
             self.run_id = str(folder.run.get("run") or "")
             self._attach_writer_sinks()
+            self._decisions = Decisions(self.run_dir, self._ledger, clock=self._decision_clock)
             self._after_lock()
             self._prepare_guards()
             if not self._modules:
@@ -217,8 +236,11 @@ class Runner:
             folder.resume([(u.lane, u.name) for u in self._units.values()])
             self._resumed = True
             self._restore_runtime()
+            self._tick_decisions(self._clock(), force=True)
             if folder.run.get("state") != "stopped_by_you" and self._modules:
                 self._loop()
+            if folder.run.get("state") != "stopped_by_you":
+                self._tick_decisions(self._clock(), force=True)
             self._give_up_active()
             return self._summary()
 
@@ -244,21 +266,91 @@ class Runner:
         else:
             self._money = self._load_money()
 
+    _NO_GUESS_WORDS = ("No cost guess was found in this run folder, so the run goes on, the run "
+                      "cannot watch its cost, and the money guard will not ask about cost.")
+
+    def _healed_money(self, guess: float, rate: float) -> Optional[Tuple[float, float]]:
+        """A usable (guess, credit rate) from the last written-down Skill 74 price, or None.
+
+        The live price is never read here: the guess is recomputed from the pinned
+        intake with a reader that always fails, so only saved prices are used.
+        """
+        try:
+            from . import interview_helpers as helpers_module
+        except Exception:  # noqa: BLE001 -- no helper, no heal; the warning below still stands
+            return None
+        evidence_rate = 0.0
+        try:
+            evidence_rate = float(helpers_module._kie().load_price_evidence().get("usd_per_credit") or 0.0)
+        except Exception:  # noqa: BLE001 -- the written-down price is unreadable on this box
+            pass
+        if guess > 0 and evidence_rate > 0:
+            return (guess, evidence_rate)
+        try:
+            intake = json.loads((self.run_dir / "plan" / "intake.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(intake, Mapping):
+            return None
+        sp = None
+        sp_path = self.run_dir / "plan" / "sp_intake.json"
+        if sp_path.is_file():
+            try:
+                sp = json.loads(sp_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                sp = None
+        signature = sp is not None or str(_answer_of(intake, sp, "presentation_type") or "") == "signature"
+        ticks: List[str] = []
+        recorded = self._folder.run.get("deliverables") if self._folder else None
+        if isinstance(recorded, (list, tuple)):
+            ticks = [str(t).strip() for t in recorded if str(t).strip()]
+        if not ticks:
+            raw_ticks = _answer_of(intake, sp, "deliverables")
+            if isinstance(raw_ticks, (list, tuple)):
+                ticks = [str(t).strip() for t in raw_ticks if str(t).strip()]
+            elif raw_ticks:
+                ticks = [t.strip() for t in str(raw_ticks).split(",") if t.strip()]
+
+        def no_live_price() -> Any:
+            raise RuntimeError("no live price read")
+
+        try:
+            answers = _cost_answers(intake, sp, signature, ticks)
+            answer = helpers_module.cost_guess(answers, look_samples=_look_samples_paid(self.run_dir),
+                                               reader=no_live_price)
+        except Exception:  # noqa: BLE001 -- an unreadable intake heals nothing
+            return None
+        usable_rate = evidence_rate or rate
+        if answer.guess > 0 and usable_rate > 0:
+            return (round(float(answer.guess), 4), usable_rate)
+        return None
+
     def _load_money(self) -> MoneyGuard:
         for candidate in (self.run_dir / "plan" / "cost.json",):
             try:
                 data = json.loads(candidate.read_text(encoding="utf-8"))
                 guess = float(data["guess"])
                 rate = float(data.get("usd_per_credit", self._usd_per_credit) or 0.0)
-                return MoneyGuard(guess, usd_per_credit=rate)
             except (OSError, ValueError, KeyError, TypeError):
-                pass
+                continue
+            if guess > 0 and rate > 0:
+                return MoneyGuard(guess, usd_per_credit=rate)
+            healed = self._healed_money(guess, rate)
+            if healed is not None:
+                return MoneyGuard(healed[0], usd_per_credit=healed[1])
+            self._warn(self._NO_GUESS_WORDS)
+            return MoneyGuard(max(0.0, guess), usd_per_credit=max(0.0, rate))
         guess = self._folder.run.get("cost_guess") if self._folder else None
         if isinstance(guess, (int, float)) and not isinstance(guess, bool):
-            rate = self._folder.run.get("usd_per_credit", self._usd_per_credit) or 0.0
-            return MoneyGuard(float(guess), usd_per_credit=float(rate))
-        self._warn("No cost guess was found in this run folder, so the run goes on and the money guard "
-                   "will not ask about cost.")
+            rate = float(self._folder.run.get("usd_per_credit", self._usd_per_credit) or 0.0)
+            if float(guess) > 0 and rate > 0:
+                return MoneyGuard(float(guess), usd_per_credit=rate)
+            healed = self._healed_money(float(guess), rate)
+            if healed is not None:
+                return MoneyGuard(healed[0], usd_per_credit=healed[1])
+            self._warn(self._NO_GUESS_WORDS)
+            return MoneyGuard(max(0.0, float(guess)), usd_per_credit=rate)
+        self._warn(self._NO_GUESS_WORDS)
         return MoneyGuard(0.0, usd_per_credit=self._usd_per_credit)
 
     # --- the writer's ledger lines and the twin -----------------------------------
@@ -437,16 +529,17 @@ class Runner:
         last_dec: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
         last_open: Dict[str, Dict[str, Any]] = {}
         for dec in decisions:
-            key = (str(dec.get("id") or ""), dec.get("unit"))
+            unit = _decision_unit(dec)
+            key = (str(dec.get("id") or ""), unit)
             last_dec[key] = dec
             if dec.get("id") == "over_budget" and dec.get("state") == "answered":
                 if self._answer_is_yes(dec):
                     yes_over += 1
                 else:
                     paused_over = True
-            if dec.get("unit") and dec.get("state") == "open":
-                opened_count[dec["unit"]] = opened_count.get(dec["unit"], 0) + 1
-                last_open[dec["unit"]] = dec
+            if unit != "run" and dec.get("state") == "open":
+                opened_count[unit] = opened_count.get(unit, 0) + 1
+                last_open[unit] = dec
         for name, unit in self._units.items():
             rec = self._ledger.units.get(name, {})
             state = rec.get("state", "waiting")
@@ -469,7 +562,7 @@ class Runner:
             if failed_lines:
                 self._last_reason[name] = str(failed_lines[-1].get("reason") or "")
         for dec in last_dec.values():
-            unit = dec.get("unit")
+            unit = _decision_unit(dec)
             if unit in self._units:
                 rec = self._ledger.units.get(unit, {})
                 if dec.get("state") == "open":
@@ -516,9 +609,41 @@ class Runner:
 
     # --- the loop ---------------------------------------------------------------
 
+    def _tick_decisions(self, now: float, *, force: bool = False) -> None:
+        """The 15 minute picks and reminders, throttled: tick() takes a lock and reads the
+        whole ledger, so a busy run does not pay for it on every turn. While nothing is
+        running the loop is mostly waiting on a person, so tick every few idle turns."""
+        if self._decisions is None:
+            return
+        due = (force or self._last_decision_tick is None
+               or now - self._last_decision_tick >= self._decision_tick_seconds
+               or (not self._active and self._loop_turns - self._last_decision_turn >= 10))
+        if not due:
+            return
+        self._last_decision_tick, self._last_decision_turn = now, self._loop_turns
+        try:
+            self._decisions.tick(leave_alone=self._not_runners_question)
+        except Exception as exc:  # noqa: BLE001 -- checking the timer must never stop the run
+            self._warn(f"The 15 minute picks could not be checked just now. The run goes on. ({exc})")
+
+    def _not_runners_question(self, rec: Mapping[str, Any]) -> bool:
+        """Questions another program owns and times, which the runner's tick must leave
+        alone, ledger lines included: the watchdog's crash_loop, the page install lane's
+        two questions (it waits and ticks itself), and a picture_fix while that slide's
+        picture check is the active unit waiting on it (it ticks itself too). The runner's
+        own picture_fix, opened for a picture unit that is not being checked, it still ticks."""
+        if decisions_module.watchdog_owned(rec) or rec.get("id") in ("connect_pages", "publish_pages"):
+            return True
+        if rec.get("id") == "picture_fix":
+            unit = str(rec.get("unit") or "")
+            slide = unit.split("/", 1)[-1] if "/" in unit else ""
+            return bool(slide) and ("picture_check/%s" % slide) in self._active
+        return False
+
     def _loop(self) -> None:
         while not self._stop.is_set():
             now = self._clock()
+            self._loop_turns += 1
             self._folder.tick(wait_s=0.0)
             if self._folder.run.get("state") == "stopped_by_you":
                 return
@@ -526,6 +651,7 @@ class Runner:
             self._ask_lanes()
             self._collect_results(now)
             self._check_done_files(now)
+            self._tick_decisions(now)
             self._poll_answers()
             self._check_silence(now)
             self._check_money(now)
@@ -920,11 +1046,17 @@ class Runner:
         question = decision.get("question") or ""
         if not question.endswith("?"):
             decision["question"] = (question.rstrip(".") + "?") if question else "What should I do?"
+        # Raw line, no page token: the doors mint the token when they first show the question.
+        # Decisions.tick recognizes this runner's own ledger line by order (see decisions.py).
         self._append_decision(decision)
         self._open_decisions[unit.name] = decision
-        self._send("decision_opened", unit, rung=step.rung, id=decision.get("id"),
-                   person_only=bool(decision.get("person_only")),
-                   question=decision.get("question"))
+        _already, offset = self._decision_line_state(decision, "decision_opened")
+        opened_fields: Dict[str, Any] = {"id": decision.get("id"),
+                                         "person_only": bool(decision.get("person_only")),
+                                         "question": decision.get("question")}
+        if offset is not None:
+            opened_fields["open_offset"] = offset
+        self._send("decision_opened", unit, rung=step.rung, **opened_fields)
 
     def _ledger_now(self) -> str:
         from .ledger import now as ledger_now
@@ -980,7 +1112,7 @@ class Runner:
             return
         last: Dict[Tuple[str, Any], Dict[str, Any]] = {}
         for dec in _json_lines(self.run_dir / "decisions.jsonl"):
-            last[(str(dec.get("id") or ""), dec.get("unit"))] = dec
+            last[(str(dec.get("id") or ""), _decision_unit(dec))] = dec
         for name, question in list(self._open_decisions.items()):
             line = last.get((str(question.get("id") or ""), name))
             if not line or line.get("state") not in ("answered", "picked_for_you"):
@@ -990,19 +1122,131 @@ class Runner:
             self._apply_unit_answer(name, question, line)
         if self._over_budget_decision is not None:
             question = self._over_budget_decision
-            line = last.get((str(question.get("id") or ""), question.get("unit")))
+            line = last.get((str(question.get("id") or ""), _decision_unit(question)))
             if line and line.get("state") == "answered" and line.get("answer") is not None:
                 self._apply_over_budget(line)
+
+    def _decision_line_state(self, question: Mapping[str, Any], event: str) -> Tuple[bool, Optional[int]]:
+        """(this answer's ledger line is already written, the open line's byte offset).
+
+        Decisions.tick may have written the line on this same turn, or a door that
+        held the ledger wrote it as the person answered. Counting is by order for
+        lines this runner wrote itself (see decisions._already).
+        """
+        did, unit = str(question.get("id") or ""), _decision_unit(question)
+        try:
+            found = decisions_module._load(self.run_dir).get((did, unit))
+            if not found:
+                return (False, None)
+            rec, offset = found
+            opens, answers, picks = decisions_module._state_ordinals(self.run_dir).get((did, unit), (0, 0, 0))
+            ordinal = opens if event == "decision_opened" else picks if event == "picked_for_you" else answers
+            lines = read_lines(self.run_dir / "ledger.jsonl")
+            return (decisions_module._already(lines, rec, offset, event, ordinal), offset)
+        except Exception:  # noqa: BLE001 -- an unreadable book must not lose the answer line
+            return (False, None)
+
+    def _answer_label(self, question: Mapping[str, Any], line: Mapping[str, Any]) -> str:
+        try:
+            return Ladder.label_of(question, line.get("answer"))
+        except (ValueError, KeyError, TypeError):
+            return str(line.get("answer") or "").strip().lower()
+
+    def _best_bytes(self, name: str, question: Mapping[str, Any]) -> Optional[bytes]:
+        best = self._best.get(name) or question.get("best")
+        if not best:
+            return None
+        source = (self.run_dir / str(best)).resolve()
+        try:
+            if self.run_dir in source.parents and source.is_file() and source.stat().st_size > 0:
+                return source.read_bytes()
+        except OSError:
+            return None
+        return None
+
+    def _ask_person_only(self, name: str, question: Mapping[str, Any]) -> None:
+        """The timer (or a Use with nothing saved) asked for paid work nobody can use:
+        keep the piece asking, as a question only the person can answer. Written once;
+        the person's answer then works exactly as before."""
+        unit = self._units[name]
+        ladder = self._ladders[name]
+        offer_try = ladder.passes < MAX_TRY_AGAIN
+        choices: List[Dict[str, Any]] = []
+        if offer_try:
+            choices.append({"key": "A", "label": "Try again", "recommended": True})
+        tell: Dict[str, Any] = {"key": "B" if offer_try else "A", "label": "Tell me what to change"}
+        if not offer_try:
+            tell["recommended"] = True
+        choices.append(tell)
+        words = question.get("question") or "What should I do?"
+        if not words.endswith("?"):
+            words = words.rstrip(".") + "?"
+        decision: Dict[str, Any] = {
+            "id": question.get("id"), "unit": name, "run": self.run_id, "state": "open",
+            "opened_at": self._ledger_now(), "question": words, "choices": choices,
+            "recommended": "A", "auto_pick_after_seconds": None, "person_only": True,
+            "allow_typed_answer": True, "blocks": list(question.get("blocks") or [name]),
+            "answer": None, "answered_at": None, "answered_by": None, "answered_from": None,
+        }
+        self._append_decision(decision)
+        self._open_decisions[name] = decision
+        ladder.open_question = decision
+        self._answers.pop(name, None)
+        _already, offset = self._decision_line_state(decision, "decision_opened")
+        fields: Dict[str, Any] = {"id": decision["id"], "person_only": True, "question": words}
+        if offset is not None:
+            fields["open_offset"] = offset
+        self._send("decision_opened", unit, rung=ladder.rung, **fields)
 
     def _apply_unit_answer(self, name: str, question: Mapping[str, Any], line: Mapping[str, Any]) -> None:
         unit = self._units[name]
         self._open_decisions.pop(name, None)
+        # The one answer line goes to the ledger now, before the piece can start
+        # again: a crash after this line loses nothing, and Decisions.tick will
+        # not write a second one. A crash before it is replayed from
+        # decisions.jsonl on the next start, still before the piece starts.
         event = "picked_for_you" if line.get("state") == "picked_for_you" else "decision_answered"
-        self._send(event, unit, rung=self._ladders[name].rung, id=question.get("id"), answer=line.get("answer"))
+        already, offset = self._decision_line_state(question, event)
+        if not already:
+            fields: Dict[str, Any] = {"id": question.get("id"), "answer": line.get("answer")}
+            if offset is not None:
+                fields["open_offset"] = offset
+            self._send(event, unit, rung=self._ladders[name].rung, **fields)
         self._answers[name] = line
+        # Root rule: a timer pick never starts a try that costs money. With something
+        # saved to use it is used; with nothing saved the piece stays asking (above).
+        # Check pieces are the exception: their lanes read the answer and accept the
+        # saved work the piece checked, with no paid call, so Use restarts them as before.
+        # A piece that is already done is not paid work waiting to start again: its
+        # question belongs to finished work (a picture_check waiting on the saved
+        # picture, a restored question after a restart), so the answer is applied as
+        # before and nothing reopens it.
+        if unit.kind in PAID_KINDS and unit.kind != "check" and not self._ledger.is_done(name):
+            label = self._answer_label(question, line)
+            is_use = label in ("use this one", "use this version")
+            if line.get("state") == "picked_for_you":
+                if is_use and self._best_bytes(name, question) is not None:
+                    self._ask_units.discard(name)
+                    self._ladders[name].open_question = None
+                    self._accept_best(name, question)
+                else:
+                    self._ask_person_only(name, question)
+                return
+            if is_use and self._best_bytes(name, question) is None:
+                self._ask_person_only(name, question)
+                return
         if name in self._ask_units:
             self._ask_units.discard(name)
-            self._ladders[name].open_question = None
+            ladder = self._ladders[name]
+            ladder.open_question = None
+            try:
+                label = Ladder.label_of(question, line.get("answer"))
+            except (ValueError, KeyError, TypeError):
+                label = ""
+            if label == "try again":
+                # A try-again pick spends one of the ladder's two passes, so the timer
+                # cannot start the same broken piece for ever.
+                ladder.passes = min(MAX_TRY_AGAIN, ladder.passes + 1)
             self._ready_at[name] = self._clock()
             return
         ladder = self._ladders[name]
@@ -1022,15 +1266,7 @@ class Runner:
 
     def _accept_best(self, name: str, question: Mapping[str, Any]) -> None:
         unit = self._units[name]
-        best = self._best.get(name) or question.get("best")
-        data = None
-        if best:
-            source = (self.run_dir / str(best)).resolve()
-            try:
-                if self.run_dir in source.parents and source.is_file() and source.stat().st_size > 0:
-                    data = source.read_bytes()
-            except OSError:
-                data = None
+        data = self._best_bytes(name, question)
         if data is not None:
             save_file(self.run_dir, unit.makes, data)
             self._send("done", unit, rung=5, file=unit.makes, credits=0.0, dollars=0.0)
@@ -1050,8 +1286,15 @@ class Runner:
             self._money.asking = False
             self._warn("The answer to the money question could not be read, so new paid work waits.")
             return
-        self._line("decision_answered", None, id=(question or {}).get("id", "over_budget"),
-                   answer=line.get("answer"), state=line.get("state"))
+        already, offset = self._decision_line_state(
+            question or {"id": "over_budget", "unit": "run"}, "decision_answered")
+        if not already:
+            fields: Dict[str, Any] = {"id": (question or {}).get("id", "over_budget"),
+                                      "answer": line.get("answer"), "state": line.get("state"),
+                                      "decision_unit": "run"}
+            if offset is not None:
+                fields["open_offset"] = offset
+            self._line("decision_answered", None, **fields)
 
     def _check_money(self, now: float) -> None:
         if self._over_budget_decision is not None or not self._money.should_ask():
@@ -1063,8 +1306,12 @@ class Runner:
                                                      opened_at=self._ledger_now(), blocks=waiting)
         self._append_decision(decision)
         self._over_budget_decision = decision
-        self._line("decision_opened", None, id=decision["id"], question=decision["question"],
-                   person_only=True)
+        _already, offset = self._decision_line_state(decision, "decision_opened")
+        fields: Dict[str, Any] = {"id": decision["id"], "question": decision["question"],
+                                  "person_only": True, "decision_unit": "run"}
+        if offset is not None:
+            fields["open_offset"] = offset
+        self._line("decision_opened", None, **fields)
 
     # --- the run's state --------------------------------------------------------
 
