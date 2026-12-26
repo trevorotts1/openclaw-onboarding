@@ -303,6 +303,39 @@ def test_golden_json_surface_reports_sid_set_only():
     assert payload["location"] == reg._mask_location(LOCATION_ID)
 
 # ---------------------------------------------------------------------------
+# Word choices: a raw {a|b|c} group must never reach a person's phone (GSM-7
+# shows its braces 0x7B/0x7C/0x7D as ä/ö/ñ) — the choices are resolved to
+# their first option BEFORE the outbound POST, and a merge field like
+# {first_name} stays untouched.
+# ---------------------------------------------------------------------------
+def test_word_choices_are_resolved_before_the_send_post():
+    """{a|b|c} word choices are resolved to their first option before the
+    outbound POST rides — the message sent is the resolved text, no raw
+    word-choice group remains, and a {first_name} merge field stays untouched."""
+    dev = io.StringIO()
+    client = _FakeCaf(sid=SID_VALUE)
+    rc = smsv.verify_send(client, LOCATION_ID, DESTINATION,
+                          "{Hey|Hi} {first_name}, {it's|this is} ready.",
+                          execute=True, out=dev)
+    assert rc == EX_OK, "a confirmed send must exit 0, got %s" % rc
+    assert len(client.writes) == 1
+    message = client.writes[0]["body"]["message"]
+    assert message == "Hey {first_name}, it's ready.", (
+        "word choices must be resolved before the POST, got %r" % message)
+
+def test_plain_text_and_merge_fields_reach_the_post_untouched():
+    """A message with no word-choice group is sent exactly as given, and a
+    {first_name} merge field is never altered."""
+    dev = io.StringIO()
+    client = _FakeCaf(sid=SID_VALUE)
+    rc = smsv.verify_send(client, LOCATION_ID, DESTINATION,
+                          "Hi {first_name}, your order is ready.",
+                          execute=True, out=dev)
+    assert rc == EX_OK
+    assert client.writes[0]["body"]["message"] == (
+        "Hi {first_name}, your order is ready.")
+
+# ---------------------------------------------------------------------------
 # The read-back law: HTTP 200 whose body carries NO message identifier is
 # EXIT 5 — an unconfirmed send is NEVER called delivered.
 # ---------------------------------------------------------------------------

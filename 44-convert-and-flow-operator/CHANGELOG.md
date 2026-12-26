@@ -1,3 +1,8 @@
+## [v2.1.61] - 2026-12-25 - word choices {a|b|c} are resolved before an SMS or email is sent
+
+- Raw spintax such as `{Hey|Hi}` was sent as braces; some phones show those ASCII braces as `ä`/`ö`/`ñ`. `shared-utils/ghl/spintax.py` resolves one option from each group and leaves other text (including `{first_name}` and `{{contact.first_name}}`) untouched. It runs at the Skill 44 send boundaries (`utils/ghl_client.py` POST `/conversations/messages`, `public/outbound_sender.py`) and where workflow text is written (`utils/workflow_builder.py` `sms_step`/`email_step`/`resolve_step_text`, `utils/launch_step_compiler.py`, `gohighlevel_cli.py workflows patch-email`).
+- Tests: `tools/engine/tests/test_outbound_sender.py` (word-choice send test) and `tools/engine/tests/test_spintax_send_boundary.py`; `shared-utils/ghl/test_spintax_units.py`.
+
 ## [v2.1.59] - 2026-12-25 - the owner's yes to a follow-up, a product or a quality check is recognized
 
 - The checks asked for bare words and for `COMPANY_SLUG`; Command Center records the request itself (account, action, object) and its own company id. So `caf workflows build`, `caf payments create-product` / `create-price`, `qc-built-workflow.sh` and the draft receiver refused every honest yes. They now compare the account, the action and the object with the record, through the shared check in `shared-utils/signature_launch_contract/approval_record.py`.

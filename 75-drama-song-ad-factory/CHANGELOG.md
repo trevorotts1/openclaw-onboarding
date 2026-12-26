@@ -4,6 +4,10 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.267 - 2026-12-25 - word choices {a|b|c} are resolved before a text or email is built
+
+- `scripts/core/ghl_sender/ghl_sender.py` resolves `{a|b|c}` word choices in `build_body` through `shared-utils/ghl/spintax.py` for the text, email subject and email html. Plain text and merge fields stay untouched; no raw choice braces reach the request bytes.
+
 ## v2.9.266 - 2026-12-25 - an older page service is sent the delivery once after a crash
 
 - `scripts/core/engine/deliver.py` `_premiere`: when the page already shows this tall link and no wide link, the engine asks the page's `/api/studio/health`. A service older than 0.2.0 (which kept no `delivery.wide_url`) is taken as having landed the tall link and nothing is sent again; a 0.2.0 service still gets the wide link. Before, an engine killed after the send posted the same body once more to an older service (U39-R5-ADV-1); no second message ever went to the client.

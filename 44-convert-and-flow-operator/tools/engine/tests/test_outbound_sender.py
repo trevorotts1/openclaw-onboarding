@@ -122,14 +122,27 @@ def test_duplicate_key_makes_no_second_post():
     assert posts == 1 and posts_after == 1, transport.requests
 
 
+def test_word_choice_braces_are_resolved_before_the_post():
+    sender, transport = _build([fakes.resp(200, SEND_BODY),
+                               fakes.resp(200, LIST_BODY)])
+    ctx = _ctx()
+    ctx["text"] = ("{Hey|Hi} {it's|this is} Alex from our team. "
+                   "{Want a voucher?|Can I send you a voucher?}")
+    receipt = sender(ctx)
+    assert receipt is not None, "a verified send must return a receipt"
+    sent = transport.requests[0]["body"]["message"]
+    assert sent == "Hey it's Alex from our team. Want a voucher?"
+    assert "{" not in sent and "|" not in sent and "}" not in sent
+
 def _main():
     checks = [test_http_200_returns_receipt_and_posts_once,
               test_5xx_is_unknown_not_sent,
-              test_duplicate_key_makes_no_second_post]
+              test_duplicate_key_makes_no_second_post,
+              test_word_choice_braces_are_resolved_before_the_post]
     for check in checks:
         check()
         print("PASS", check.__name__)
-    print("RESULT: PASS 3/3")
+    print("RESULT: PASS 4/4")
     return 0
 
 

@@ -247,6 +247,63 @@ def test_upload_sends_to_the_media_library_when_connected(tmp_path, monkeypatch)
     assert receipt["deck_slug"] == "run-1"
 
 
+def test_upload_reuses_a_video_already_in_the_library_after_a_lost_answer(tmp_path, monkeypatch):
+    """The upload landed but its answer was lost: the next try finds it in the library and sends nothing again."""
+    run_dir, video = prepared_video(tmp_path)
+    calls = []
+
+    def lost(path, root, slug):
+        calls.append(Path(path))
+        raise RuntimeError("the upload answer was lost on its way back")
+
+    import ghl_media
+    listing = {"http": 200, "data": [{"name": "run-1-WEBINAR.mp4", "fileId": "media-7",
+                                       "url": "https://media.example.test/v.mp4", "size": len(H.MP4)}]}
+    monkeypatch.setattr(H.video, "_media_connected", lambda: True)
+    monkeypatch.setattr(H.video.bwv, "upload_webinar", lost)
+    monkeypatch.setattr(ghl_media, "resolve_location_id", lambda: "place-1")
+    monkeypatch.setattr(ghl_media, "resolve_location_pit", lambda: "a pretend token")
+    monkeypatch.setattr(ghl_media, "list_media", lambda *args, **kwargs: listing)
+    unit = H.unit_named(run_dir, "upload/video")
+    first, _lines = H.run_unit(unit, run_dir, inputs={"join/deck": video})
+    assert isinstance(first, unit_api.Failed) and len(calls) == 1
+    assert not (run_dir / "delivery" / "video-upload.json").exists()
+    again, _lines = H.run_unit(unit, run_dir, inputs={"join/deck": video})
+    assert isinstance(again, unit_api.Done), getattr(again, "reason", again)
+    assert len(calls) == 1, "the same video was not uploaded a second time"
+    receipt = json.loads((run_dir / "delivery" / "video-upload.json").read_text(encoding="utf-8"))
+    assert receipt["ghl_url"] == "https://media.example.test/v.mp4"
+    assert receipt["ghl_media_id"] == "media-7"
+    assert receipt["sent"][0]["to"] == "media_library" and receipt["sent"][0]["id"] == "media-7"
+
+
+def test_upload_does_not_reuse_a_library_copy_of_another_size(tmp_path, monkeypatch):
+    """A different video with the same library name is uploaded, not taken for this one."""
+    run_dir, video = prepared_video(tmp_path)
+    calls = []
+
+    def fake_upload(path, root, slug):
+        calls.append(Path(path))
+        return {"ghl_media_id": "media-8", "ghl_url": "https://media.example.test/v8.mp4"}
+
+    import ghl_media
+    listing = {"http": 200, "data": [{"name": "run-1-WEBINAR.mp4", "fileId": "media-7",
+                                       "url": "https://media.example.test/v.mp4", "size": len(H.MP4) + 99}]}
+    monkeypatch.setattr(H.video, "_media_connected", lambda: True)
+    monkeypatch.setattr(H.video.bwv, "upload_webinar", fake_upload)
+    monkeypatch.setattr(ghl_media, "resolve_location_id", lambda: "place-1")
+    monkeypatch.setattr(ghl_media, "resolve_location_pit", lambda: "a pretend token")
+    monkeypatch.setattr(ghl_media, "list_media", lambda *args, **kwargs: listing)
+    (run_dir / "delivery" / ".video-upload-intent.json").write_text(
+        json.dumps({"name": "run-1-WEBINAR.mp4", "sha": H.video._sha256_of(video)}), encoding="utf-8")
+    unit = H.unit_named(run_dir, "upload/video")
+    result, _lines = H.run_unit(unit, run_dir, inputs={"join/deck": video})
+    assert isinstance(result, unit_api.Done), getattr(result, "reason", result)
+    assert len(calls) == 1
+    receipt = json.loads((run_dir / "delivery" / "video-upload.json").read_text(encoding="utf-8"))
+    assert receipt["ghl_media_id"] == "media-8"
+
+
 def test_upload_failure_is_plain_and_retryable(tmp_path, monkeypatch):
     run_dir, video = prepared_video(tmp_path)
 

@@ -45,6 +45,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
+from ..shared_spintax import resolve_text
 from .adapter import ApprovalRef, PublicGhlAdapter
 from .auth import TenantBinding
 from .errors import ContractViolation
@@ -247,6 +248,7 @@ class GhlSender:
         text = ctx.get("text")
         if not contact_id or text is None:
             raise ContractViolation("sender_context_incomplete")
+        text = resolve_text(text)
         kind = channel_type(ctx.get("channel"))
         digest = message_sha256(text)
 
