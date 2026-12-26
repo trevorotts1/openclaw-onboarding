@@ -1,3 +1,8 @@
+## [v1.0.21] - December 26, 2026
+
+### Changed
+- `tests/PAGEWRITER/test_writing.py` adds a plan-trial test that refuses the four "Opens checkout" lines under a button and passes the eight repaired lines; the line-under-a-button rule it holds was already in `shared-utils/signature_launch/design/conversion/conversion_plan.py`. Tests only: this skill's behaviour is unchanged.
+
 ## [v1.0.20] - December 26, 2026
 
 ### Fixed

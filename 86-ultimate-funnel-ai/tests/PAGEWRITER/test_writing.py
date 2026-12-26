@@ -955,6 +955,38 @@ class Writing(unittest.TestCase):
             self.assertRegex(told[0], "section 2 shows a list and nothing above it says what it is")
             self.assertRegex(told[1], "'No form; opens the checkout page.' says how the page is built.*'Missed it; recording yours.' is two scraps")
 
+    def test_a_line_under_a_button_that_names_the_checkout_page_is_refused_by_the_plan_trial(self):
+        """The plan trial refuses the four lines that described the button on three real pages, and passes the eight repaired lines."""
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            desk.write(run / "writing/facts.json", {})
+            desk.write(run / "image-map-upload/image-map.json", {"images": [{"id": f"IMG-00{n}"} for n in (1, 2)]})
+            at_work = desk.Desk(SKILL_71, folder)
+            import assemble
+            rows = [{"section": one, "block": "hero-bright-photo", "copy": {}, "pictures": {"photo": {}}, "drawn": []} for one in "12"]
+
+            def refused(line):
+                desk.write(run / "copy/copy-manifest.json", {"ctas": [], "copy": {}, "pictures": {"1": {"photo": "IMG-001"}, "2": {"photo": "IMG-002"}}})
+                desk.write(run / "copy/internal-manuscript.md", f"[CTA MICROCOPY: {line}]\n")
+                with mock.patch.object(at_work, "layout", lambda: (assemble, {}, {}, rows)), \
+                        mock.patch.object(assemble.cp, "build_plan", return_value={"needs": [], "buttons": []}), mock.patch.object(assemble, "assemble"):
+                    return at_work.trial("copy")
+
+            for line in ("Opens the checkout page to join and pay.", "Opens the checkout page to save your place.",
+                         "Opens checkout; enter your details.", "Opens checkout to pay and enroll."):
+                with self.subTest(line=line):
+                    told = refused(line)
+                    self.assertEqual(len(told), 1)
+                    self.assertIn(f"'{line}' says how the page is built", told[0])
+            for line in ("Live class, workbook and recording included.", "Seven pieces, one payment of $97.",
+                         "Bring your week. We plan it together.", "Four weeks, on the phone you already have.",
+                         "Seven pieces, one payment of $149.", "Your first morning walk starts here.",
+                         "Founders ready for one steady week.", "save your four weekly lessons"):
+                with self.subTest(line=line):
+                    self.assertEqual(refused(line), [])
+
     def test_a_picture_with_a_middle_as_light_as_the_page_is_kept_out_of_a_round_place(self):
         """A person before a white sun: the page check calls that round picture empty, and a whole good page was lost over it."""
         from unittest import mock

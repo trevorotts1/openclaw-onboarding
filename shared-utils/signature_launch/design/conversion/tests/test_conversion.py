@@ -226,6 +226,8 @@ class Plan(RunCase):
         """The first seven stood on real pages, the next say the same with another verb; the last ones are good and stay."""
         for line, why in (("No form; opens the checkout page.", "how the page is built.*two scraps"), ("Opens the checkout page.", "how the page is built"),
                           ("Opens the checkout page; no form here.", "how the page is built.*two scraps"), ("Opens checkout to pay and enroll.", "how the page is built"),
+                          ("Opens the checkout page to join and pay.", "how the page is built"), ("Opens the checkout page to save your place.", "how the page is built"),
+                          ("Opens checkout; enter your details.", "how the page is built.*two scraps"),
                           ("Missed it; recording yours.", "two scraps"), ("Two hours; workbook kept.", "two scraps"), ("One page; Friday checklist.", "two scraps"),
                           ("Two hours \u2014 workbook kept.", "two scraps"), ("This button opens a short form.", "how the page is built"),
                           *((line, "how the page is built") for line in (
