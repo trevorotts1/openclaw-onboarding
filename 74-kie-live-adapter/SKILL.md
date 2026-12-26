@@ -12,7 +12,7 @@ description: >
   it observes and records drift but never dispatches a paid job. Submit never
   chooses or changes a model. Infrastructure skill for skills 66, 67 and 68;
   not a client-facing feature.
-version: v1.1.31
+version: v1.1.32
 priority: MEDIUM
 ---
 
@@ -28,8 +28,11 @@ Commands (all print the same JSON shape, add `--json`; every command accepts `--
 
 | Command | What it answers |
 |---|---|
-| `price --model ID [--units N]` | The one price authority: credits from the live catalog `pricingDesc`, registry snapshot as fallback. `credits_estimate` is the highest listed tier; `preflight_required` is that x 1.30. Units: per-job, per-second (`credits/s`, `credits / sec`, `credits per video second`), per-1k-chars (TTS), per-image, per-1m-tokens; every unit except per-job scales by `--units` (seconds, thousand characters, images, million tokens). A duration price such as "A 5-second video costs 160 credits" is per-job for that clip. Some video prices bill input plus output duration: pass the total seconds. |
-| `preflight --model ID [--units N]` | Credit balance against `preflight_required`: `validated` with `ok`, or `fail` with `shortfall` credits. |
+| `price --model ID [--units N] [request flags]` | The one price authority: credits from the live catalog `pricingDesc`, registry snapshot as fallback. Without request flags: `credits_estimate` is the highest listed tier; `preflight_required` is that x 1.30; every unit except per-job scales by `--units` (seconds, thousand characters, characters, images, million tokens); a duration price such as "A 5-second video costs 160 credits" is per-job for that clip. With request flags (or `quote`): the highest safe cost for that exact request (`price_basis: exact_request`). Unknown unit or tier, missing price, stale saved copy, incomplete request = `fail` with a plain reason; no paid request. |
+| `quote --model ID [request flags]` | Exact-request price (K3): the highest safe cost for the model and request, or a refusal. Same `data` keys as `price` plus `price_basis`, `request`, `matched`, `billing_rule`. |
+| `preflight --model ID [--units N] [request flags]` | Credit balance against `preflight_required`: `validated` with `ok`, or `fail` with `shortfall` credits. A price refusal (stale, unknown, missing) returns before the balance read. |
+
+Request flags on `price`, `preflight` and `quote`: `--task-kind`, `--quality`, `--size`, `--length` / `--seconds`, `--quantity`, `--input-length`, `--output-length`, `--characters`, `--tokens`, `--input-tokens`, `--output-tokens`, `--cached-tokens`, `--audio` / `--no-audio`, `--video-input` / `--no-video-input`, and `--request FILE|JSON` for any other key (including the pricing mode name, since `--mode` is the adapter mode).
 | `prompt-budget --model ID [--check --prompt-file F]` | The prompt field, its character max, floor (80 percent) and target (95 to 100 percent). With `--check`: exit 0 in range (warns below 95 percent), exit 3 below the floor (prints the exact characters to ADD), exit 4 above the max (prints the exact characters to CUT). `--prompt-file -` reads stdin. |
 | `latest-family --family gpt-image [--capability "Text to Image,Image to Image"] [--current-default ID] [--refresh]` | Newest generation in the live catalog that has every capability route with a readable schema (registry fallback offline). 6 hour cache. |
 | `success-rate --model ID` | Live 24 hour success rate (average of the non-empty 10 minute buckets). |
@@ -49,6 +52,19 @@ Commands (all print the same JSON shape, add `--json`; every command accepts `--
 - **Retirement rule:** a model is retired ONLY after more than one **good read** confirms it is gone (`RETIRE_AFTER_GOOD_READS = 2`). The first good read without a model keeps it (`availability: unconfirmed_absent`, `absent_good_reads: 1`); a failure, 429, missing schema (`openapi: null`) or short list never counts and never retires. A reappearing model is listed again. Retired models stay visible in the catalog with `availability: retired`, `retired_at` and `last_seen_at`.
 - **Dated snapshots from the one source:** every good live refresh writes `<cache>/snapshots/catalog-kie-YYYY-MM-DD.json` deterministically (`sort_keys`, sorted by id). `scripts/build_model_registry.py` writes `references/kie-model-registry.json` (legacy shape keys kept) plus `references/snapshots/kie-model-registry-YYYY-MM-DD.json` from the same normalized rows.
 - **Live read needs the key by name only:** `scripts/refresh_catalog.sh` sources `~/.openclaw/secrets/.env` when present and tests `-n "$KIE_API_KEY"`; it runs `catalog --refresh` only when the name is set, prints SET / NOT-SET (never the value), and with no key runs `catalog` with no live read. Tests use fake transports only.
+
+## Price engine (K3)
+
+For one exact request and one catalog price text, `quote_price(raw, request)` (CLI `quote`, or `price`/`preflight` with request flags) computes the **highest safe cost**:
+
+- **Units:** per-job, per-image, per-second (output length; when the catalog bills input plus output video duration, input length is added — "With video input: Price × (Input + Output)", "Generated Video Duration + Input Video Duration", "billing rule is (input video duration + output video duration) × unit price"), per-1k-chars (characters rounded up to the next 1,000), per-character, per-1m-tokens (input, output, cached and cache-write rates; a bare total count uses the highest listed rate) and free (0 credits).
+- **Tiers:** quality/mode (medium/high, Turbo/Balanced/Quality, Lite/Fast/Quality/Standard/Pro), length (5s/10s/15s, paired resolution+duration lists such as "10s at 720p or 5s at 1080p"), size (1K/2K/4K/8K, lists `1K/2K`, ceilings `≤2K`, video resolutions, audio on/off, video-input on/off) and quantity ranges ("1-4 images … 5+ images …"). Optional add-on input-image charges are kept apart from the base price. Capability notes such as "up to 3 K resolution" or "generating 1 second of video costs" are not price tiers.
+- **Highest safe:** every tier that matches the request (an untagged tier matches any request; an unspecified request tier does not narrow) is costed and the highest is taken; quantity multiplies the unit cost. A request that names a tier the price text does not list is refused, never rounded to another tier.
+- **No paid request:** unknown unit (per megapixel/minute/model), missing credit figure (USD-only text or empty price), unknown tier, incomplete request (a per-second rate with no output length, per-character(s) with no characters, token rate with no tokens, video input billed with no input length), invalid request, and **stale price** all fail with a plain reason and no number. `price`/`quote` return `state: fail` (`price_unit_unknown`, `price_unavailable`, `price_tier_unknown`, `price_request_incomplete`, `price_request_invalid`, `price_stale`); `preflight` returns that refusal before any balance read.
+- **Stale:** the catalog saved copy older than its age limit (`ttl_seconds`, default 6 h) or the registry snapshot older than `REGISTRY_STALE_DAYS` (30 days) or undated is stale. A model present in the live catalog with no price is refused (no registry fallback). No default price is ever used.
+- **Kept unchanged:** the 1.30x balance check (`preflight_required = ceil(price × 1.30 to 0.01)`), the per-task and per-run caps and the spend ledger in Skill 75 (not modified here), the reference-evidence default price path (`cmd_default_price`, X-97/N43), and every existing command name, CLI flag and JSON output key. `price` and `preflight` `data` gain additive keys: `price_basis` (`highest_tier` or `exact_request`), `price_stale`, `price_age_seconds`, `price_age_limit_seconds`; the exact path adds `request`, `matched`, `billing_rule`. A price change in the live catalog reaches the next `price`/`quote`/`preflight` after a refresh (TTL or `--refresh`).
+
+`tests/test_price_engine_k3.py` covers every unit and tier, highest safe cost, the refuse cases (unit, tier, missing, stale catalog, stale registry, incomplete, invalid), the 1.30x preflight and the Skill 75 ledger's `UNKNOWN_PRICE` / `BUDGET_EXCEEDED` gates, all offline.
 
 ## Consumers (one KIE path)
 

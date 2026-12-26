@@ -27,6 +27,10 @@ A model or schema moves from DISCOVERED or UNKNOWN-DRIFT to a decision only thro
 
 A model's `availability` in the live catalog is `listed` (in the latest good read), `unconfirmed_absent` (missing from one good read; still kept and still listed by `discover`), or `retired` (missing from more than one good read). A failed read, HTTP/body 429, 5xx, a missing or unsynced schema (`openapi: null`), an empty list or a short list (under 4/5 of the last good count when that count is 5 or more) **never** means a model is retired: those keep the last good saved copy with its age. Removal is confirmed only by `RETIRE_AFTER_GOOD_READS = 2` consecutive good reads; a model that reappears in a good read is listed again. Never treat the saved copy as live availability: `catalog` reports `source` (`live`, `cache`, `last-good`) and `stale`.
 
+## Price authority and staleness (K3)
+
+Skill 74 `price` / `quote` / `preflight` is the one price authority. An exact request (quality, length/seconds, size, quantity, input/output length, characters, tokens, audio, video input) gets the highest safe cost from the model's catalog price text, else a refusal. Unknown unit or tier, missing price, an incomplete request, or a saved copy older than its age limit (catalog 6 h TTL; registry 30 days) is **no paid request**: the command fails with a plain reason and preflight stops before reading the balance. Never guess a price, never fall back to a default price, never treat a USD-only or per-megapixel text as a credit price. The 1.30x preflight, the per-task/per-run caps and the spend ledger (Skill 75) are unchanged; the reference per-picture estimate for the GPT Image default (X-97/N43) is unchanged.
+
 ## Rollout
 
 Ship in shadow. An operator may set active on one box after live_smoke.sh passes. Fleet-wide active is a separate decision.

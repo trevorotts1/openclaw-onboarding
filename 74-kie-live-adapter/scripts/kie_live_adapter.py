@@ -354,6 +354,7 @@ _PER_SECOND_RE = re.compile(
     r"(?i)credits?\b[^\n]{0,40}?(?:/|\uff0f|\bper\s+(?:video[\s-])?)\s*(?:s|sec|second)s?\b|\b1[\s-]second\b")
 _PER_TOKENS_RE = re.compile(r"(?i)tokens?\b|/\s*1?\s*m\b|per\s+m\b")
 _PER_KCHARS_RE = re.compile(r"(?i)per\s+1,?000\s+characters|per\s+1\s*k\s+characters")
+_PER_CHAR_RE = re.compile(r"(?i)\bper\s+character\b")
 _PER_IMAGE_RE = re.compile(r"(?i)credits?\b[^\n]{0,30}?(?:per|/)\s*image\b")
 # Units that scale with --units: seconds of output, thousands of characters, images, millions of tokens.
 SCALING_UNITS = ("per-second", "per-1k-chars", "per-image", "per-1m-tokens")
@@ -372,6 +373,7 @@ def parse_pricing(raw):
     unit = ("per-1m-tokens" if _PER_TOKENS_RE.search(text) else
             "per-second" if _PER_SECOND_RE.search(text) else
             "per-1k-chars" if _PER_KCHARS_RE.search(text) else
+            "per-character" if _PER_CHAR_RE.search(text) else
             "per-image" if _PER_IMAGE_RE.search(text) else "per-job")
     return {"credits_min": min(nums) if nums else None, "credits_max": max(nums) if nums else None,
             "unit": unit, "all": nums}
@@ -420,6 +422,590 @@ def estimate_credits(parsed, units=1):
 def preflight_amount(credits):
     """price x 1.30, rounded up to 0.01 credit."""
     return None if credits is None else math.ceil(round(credits * PREFLIGHT_MULT * 100, 6)) / 100.0
+
+
+# ------------------------------------------------------------- price engine (K3)
+# One exact request (model id, task kind, quality/mode, length/seconds, size, quantity,
+# input/output length, characters, tokens) against one catalog price text -> the HIGHEST SAFE cost,
+# or a refusal (no paid request). Every unit the live catalog shows: per-job, per-image, per-second
+# (input + output length), per-1k-chars / per-character, per-1m-tokens; tiers by quality/mode,
+# length, size and quantity. Unknown unit/tier, missing price, stale saved copy or an incomplete
+# request refuses; nothing is ever guessed and no default price is used.
+PRICE_UNITS = ("per-job", "per-image", "per-second", "per-1k-chars", "per-character", "per-1m-tokens")
+_UNKNOWN_PRICE_UNITS = ("per-megapixel", "per-minute", "per-model")
+_NUM = r"\d[\d,]*(?:\.\d+)?"
+
+_UNIT_PATTERNS = (
+    ("per-1m-tokens", re.compile(r"(?i)tokens?\b|/\s*1\s*m\b|\bper\s+m\b|\bper\s+million\s+tokens?\b")),
+    ("per-second", re.compile(r"(?i)(?:/|／)\s*(?:s|sec|second)s?\b|\bper\s+(?:video[\s-])?seconds?\b"
+                              r"|\bper\s+sec\b|\b1[\s-]second\b")),
+    ("per-1k-chars", re.compile(r"(?i)\bper\s+1,?000\s+characters?\b|\bper\s+1\s*k\s+characters?\b")),
+    ("per-character", re.compile(r"(?i)\bper\s+character\b")),
+    ("per-image", re.compile(r"(?i)(?:per|/)\s*(?:output\s+|(?:≤|<=)?\s*\d+(?:\.\d+)?\s*[kK]\s+)?images?"
+                             r"\b(?![\w-]|\s+(?:to|into|editing)\b)")),
+    ("per-megapixel", re.compile(r"(?i)\bper\s+(?:mega)?pixels?\b|\bper\s+mp\b|/megapixel")),
+    ("per-minute", re.compile(r"(?i)\bper\s+minute\b")),
+    ("per-model", re.compile(r"(?i)\bper\s+model\b")),
+)
+_FREE_WORD_RE = re.compile(r"(?i)\bfree\b")
+_CREDIT_FIG_RE = re.compile(r"(?i)(%s)\s*(?:kie\s+)?credits?\b" % _NUM)
+# Token-billed texts state the rate once and follow with bare figures: "cached text input 225 ($1.125)".
+_TOKEN_BARE_FIG_RE = re.compile(r"(?<![$\d.,])(\d[\d,]*(?:\.\d+)?)\s*(?=\(\s*[≈~]?\s*\$)" )
+_BILLS_IO_RE = re.compile(
+    r"(?is)generated\s+video\s+duration\s*\+\s*input\s+video\s+duration"
+    r"|input\s+video\s+duration\s*\+\s*(?:output|generated)\s+video\s+duration"
+    r"|price\s*[×x*]\s*\(\s*input\s*\+\s*output\s*\)"
+    r"|input\s+video\s+seconds\s+are\s+billed\s+at\s+the\s+same\s+rate"
+    r"|video\s+input\s+is\s+charged\s+at\s+the\s+corresponding\s+resolution\s+rate")
+_VALUE_LIST_RE = re.compile(
+    r"(?i)((?:≤|<=)?%s(?:\s*/\s*(?:≤|<=)?%s)+)\s*(?:kie\s+)?credits?[^;\n]{0,160}?"
+    r"\bfor\s+((?:%s(?:\s*/\s*%s)+))\s*s\b[^;\n]{0,60}?\bat\s+(\d+)\s*p\b"
+    % (_NUM, _NUM, _NUM, _NUM))
+_SECTION_RE = re.compile(r"(?i)^\s*(without|with)\s+video\s+input\s*:?\s*$")
+_SENT_RE = re.compile(r"(?<!\d)\.(?!\d)")
+_ADDON_RE = re.compile(r"(?i)\b(?:input\s+images?|additional\s+image\s+input|additional\s+images?|extra\s+images?)\b")
+_SIZE_TOKEN_RE = re.compile(r"(?i)(?:(≤|<=)\s*)?(\d+(?:\.\d+)?)\s*([kp])(?![a-z0-9])")
+_UP_TO_RE = re.compile(r"(?i)(?:up\s+to|upto|max(?:imum)?|at\s+most|can\s+be\s+up\s+to)\s*$")
+_DUR_RE = re.compile(r"(?i)(\d+(?:\.\d+)?)\s*-?\s*(?:seconds?|secs?|s)\b")
+_DUR_FOLLOW_RE = re.compile(r"(?i)\b(?:for|per)\s+(?:a\s+)?(\d+(?:\.\d+)?)\s*-?\s*(?:seconds?|secs?|s)\b")
+_DUR_ONE_VIDEO_RE = re.compile(r"(?i)^\s*of\s+(?:the\s+)?video\b")
+_COMBO_RE = re.compile(r"(?i)(\d+(?:\.\d+)?)\s*s\s+(?:at\s+)?(\d+)\s*p\b")
+_QTY_RE = re.compile(r"(?i)(\d+)\s*\+\s*(?:images?|videos?|pictures?|outputs?|items?)\b"
+                     r"|(\d+)\s*[-–]\s*(\d+)\s*(?:images?|videos?|pictures?|outputs?|items?)\b")
+_LABEL_PATTERNS = (
+    re.compile(r"(?i)\b(lite|fast|quality|standard|pro|max)\s+mode\b"),
+    re.compile(r"(?i)\b(low|medium|high|xhigh|max|turbo|balanced)\s+quality\b"),
+    re.compile(r"(?i)\bfor\s+(turbo|balanced|quality)\b"),
+    re.compile(r"(?i)\b(lite|fast|standard|pro)\s+(?=\d+(?:\.\d+)?\s*s\b)"),
+    re.compile(r"(?i)\(\s*(standard|pro|lite|fast)\s*\)"),
+    re.compile(r"(?im)^\s*(standard|pro|lite|fast|quality)\s*[:：]"),
+    re.compile(r"\b(Turbo|Balanced|Quality)\b(?!\s+v?\d)"),
+)
+_ROLE_PRE_RE = re.compile(
+    r"(?i)(cache\s+writes?|cached\s+(?:text\s+|image\s+|audio\s+)?input|cached\s+input|audio\s+output"
+    r"|image\s+output|text\s+output|output|image\s+input|text\s+input|audio\s+input|input)\b")
+_ROLE_FOLLOW_RE = re.compile(
+    r"(?i)(?:per\s+(?:million|m|1\s*m)|/\s*1?\s*m)\s+"
+    r"(input|output|audio\s+output|cached\s+input|cache\s+writes?)\b")
+_LINE_LEAD_SIZE_RE = re.compile(
+    r"(?i)^\s*(?:[•\-•]\s*)?((?:≤|<=)?\d+(?:\.\d+)?\s*[kKpP]"
+    r"(?:\s*/\s*(?:≤|<=)?\d+(?:\.\d+)?\s*[kKpP])*)\s*(?::|：|—|–|-)")
+
+
+def _unit_in(text):
+    t = text or ""
+    for unit, rx in _UNIT_PATTERNS:
+        if rx.search(t):
+            return unit
+    return None
+
+
+def _doc_unit(text):
+    return _unit_in(text) or "per-job"
+
+
+def _norm_size(val):
+    v = str(val).strip().replace(" ", "").upper()
+    if v.startswith("<="):
+        v = "≤" + v[2:]
+    return v
+
+
+def _size_parts(v):
+    v = _norm_size(v)
+    le = v.startswith("≤")
+    if le:
+        v = v[1:]
+    m = re.match(r"^(\d+(?:\.\d+)?)([KP])$", v)
+    return (le, float(m.group(1)), m.group(2)) if m else (False, None, None)
+
+
+def _size_ok(spec_sizes, req_size):
+    """A request size matches an untagged tier, an exact tier, a list (1K/2K) or a ceiling (≤2K)."""
+    r = _norm_size(req_size)
+    rl, rn, ru = _size_parts(r)
+    for s in spec_sizes or []:
+        sl, sn, su = _size_parts(s)
+        if sn is None or rn is None:
+            if _norm_size(s) == r:
+                return True
+            continue
+        if su != ru:
+            continue
+        if (sl and rn <= sn) or (not sl and rn == sn):
+            return True
+    return False
+
+
+def _sizes_in(text):
+    out = []
+    t = text or ""
+    for m in _SIZE_TOKEN_RE.finditer(t):
+        if _UP_TO_RE.search(t[max(0, m.start() - 16):m.start()]):
+            continue  # "up to 3 K resolution" is a capability limit, not a price tier
+        if re.match(r"(?i)\s*(?:characters?|seconds?|credits?)\b", t[m.end():m.end() + 12]):
+            continue  # "1 K characters" / "1 K seconds" is a rate basis, not a resolution tier
+        val = ("≤" if m.group(1) else "") + m.group(2) + m.group(3).upper()
+        if val not in out:
+            out.append(val)
+    return out
+
+
+def _top_comma_cut(text, keep):
+    """Cut a figure's neighbour text at the last top-level comma (outside parentheses):
+    keep='before' -> this tier's own description; keep='after' -> the next/previous tier's prefix.
+    '8 credits for 1K, 16 credits for 4K' and '($0.015), Standard 10s 768P' separate tiers at that comma."""
+    depth, idx = 0, -1
+    for i, ch in enumerate(text or ""):
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth:
+            depth -= 1
+        elif ch == "," and depth == 0:
+            idx = i
+    t = text or ""
+    if idx < 0:
+        return t
+    return t[:idx] if keep == "before" else t[idx + 1:]
+
+
+def _durations_in(text, following=False):
+    out = []
+    rx = _DUR_FOLLOW_RE if following else _DUR_RE
+    t = text or ""
+    for m in rx.finditer(t):
+        if not following:
+            pre = t[max(0, m.start() - 20):m.start()]
+            if _UP_TO_RE.search(pre):
+                continue
+            if float(m.group(1)) == 1.0 and _DUR_ONE_VIDEO_RE.match(t[m.end():m.end() + 24]):
+                continue  # "generating 1 second of video" is the rate basis, not a duration tier
+        val = float(m.group(1))
+        if val not in out:
+            out.append(val)
+    return out
+
+
+def _combos_in(text):
+    out = []
+    for m in _COMBO_RE.finditer(text or ""):
+        t = (float(m.group(1)), m.group(2) + "P")
+        if t not in out:
+            out.append(t)
+    return out
+
+
+def _label_in(text):
+    t = text or ""
+    for rx in _LABEL_PATTERNS:
+        m = rx.search(t)
+        if m:
+            return m.group(1).lower()
+    return None
+
+
+def _audio_in(text):
+    t = text or ""
+    if re.search(r"(?i)\bno\s*/\s*with\s+audio\b", t):
+        return None  # "no/with audio" = one price for both
+    no = bool(re.search(r"(?i)\bno[-\s]+(?:native\s+)?audio\b", t))
+    yes = bool(re.search(r"(?i)\bwith\s+(?:native\s+)?audio\b", t))
+    return None if no == yes else yes
+
+
+def _video_input_in(text):
+    t = text or ""
+    no = bool(re.search(r"(?i)\bno\s+video(?:\s+input)?\b|\bwithout\s+video\s+input\b", t))
+    yes = bool(re.search(r"(?i)\bwith\s+video\s+input\b|\bwith\s+video\b(?!\s*=)|"
+                         r"\bvideo\s+input\s+required\b|\bwith\s+input\s+videos?\b", t))
+    return None if no == yes else yes
+
+
+def _qty_tier_in(text):
+    m = _QTY_RE.search(text or "")
+    if not m:
+        return None
+    if m.group(1):
+        return {"min": int(m.group(1)), "max": None}
+    return {"min": int(m.group(2)), "max": int(m.group(3))}
+
+
+def _canon_role(word):
+    w = re.sub(r"\s+", " ", (word or "").lower())
+    if w.startswith("cached"):
+        return "cached_input"
+    if w.startswith("cache"):
+        return "cache_write"
+    if w.endswith("output"):
+        return "output"
+    if w.endswith("input"):
+        return "input"
+    return "any"
+
+
+def _role_in(following, preceding, fallback):
+    m = _ROLE_FOLLOW_RE.search(following or "")
+    if m:
+        return _canon_role(m.group(1))
+    for t in (preceding, fallback):
+        ms = list(_ROLE_PRE_RE.finditer(t or ""))
+        if ms:
+            return _canon_role(ms[-1].group(1))
+    return "any"
+
+
+def _extract_fields(text):
+    t = text or ""
+    return {"sizes": _sizes_in(t), "durations": _durations_in(t, False),
+            "dur_follow": _durations_in(t, True), "label": _label_in(t),
+            "audio": _audio_in(t), "video_input": _video_input_in(t), "qty": _qty_tier_in(t)}
+
+
+def _line_fields(line):
+    m = _LINE_LEAD_SIZE_RE.match(line or "")
+    return {"sizes": _sizes_in(m.group(1)) if m else [], "durations": [], "dur_follow": [],
+            "label": _label_in(line), "audio": None, "video_input": None, "qty": None}
+
+
+def parse_price_entries(raw):
+    """Pricing prose -> {unit, entries, addons, bills_input_plus_output, doc_unit, has_credits}.
+
+    Each entry: {credits, unit, tiers: {size, seconds, label, audio, video_input, qty, combos, role}}.
+    Unit resolution: local phrase after the figure, then before it, clause, sentence, else the
+    document unit. Optional add-ons ("input images cost ...") are kept apart from the base price."""
+    text = raw if isinstance(raw, str) else ""
+    doc_unit = _doc_unit(text)
+    entries, addons = [], []
+    bills = bool(_BILLS_IO_RE.search(text))
+    section_vi = None
+    bare_tokens = doc_unit == "per-1m-tokens"
+
+    def figs_in(s):
+        ms = list(_CREDIT_FIG_RE.finditer(s))
+        if bare_tokens:
+            spans = [(m.start(), m.end()) for m in ms]
+            for bm in _TOKEN_BARE_FIG_RE.finditer(s):
+                if not any(a <= bm.start() < b for a, b in spans):
+                    ms.append(bm)
+            ms.sort(key=lambda m: m.start())
+        return ms
+
+    def has_fig(s):
+        return bool(_CREDIT_FIG_RE.search(s) or (bare_tokens and _TOKEN_BARE_FIG_RE.search(s)))
+
+    def push(bucket, credits, unit, tiers):
+        bucket.append({"credits": credits, "unit": unit,
+                       "tiers": {k: v for k, v in tiers.items() if v not in (None, [], {})}})
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        sec = _SECTION_RE.match(line)
+        if sec:
+            section_vi = sec.group(1).lower() == "with"
+            continue
+        if not has_fig(line):
+            continue
+        line_fields = _line_fields(line)
+        for sent in _SENT_RE.split(line):
+            sent = sent.strip()
+            if not sent or not has_fig(sent):
+                continue
+            for m in list(_VALUE_LIST_RE.finditer(sent)):
+                vals = [float(x.replace(",", "")) for x in re.split(r"\s*/\s*", m.group(1))]
+                lens = [float(x) for x in re.split(r"\s*/\s*", m.group(2))]
+                size = m.group(3).upper() + "P"
+                if len(vals) == len(lens):
+                    for v, d in zip(vals, lens):
+                        push(entries, v, doc_unit, {"size": [size], "seconds": [d]})
+                    sent = sent[:m.start()] + " " * (m.end() - m.start()) + sent[m.end():]
+            for seg in [s.strip() for s in sent.split(";")]:
+                if not seg or not has_fig(seg):
+                    continue
+                fseg = _extract_fields(seg)
+                for sub in [s.strip() for s in re.split(r"[|•]", seg)]:
+                    if not sub or not has_fig(sub):
+                        continue
+                    fsub = _extract_fields(sub)
+                    figs = figs_in(sub)
+                    for i, fm in enumerate(figs):
+                        preceding_raw = sub[(figs[i - 1].end() if i else 0):fm.start()]
+                        following_raw = sub[fm.end():(figs[i + 1].start() if i + 1 < len(figs) else len(sub))]
+                        # a comma between tiers separates this tier's own text from its neighbour's prefix
+                        preceding = _top_comma_cut(preceding_raw, "after")
+                        following = _top_comma_cut(following_raw, "before")
+                        fpre, ffollow = _extract_fields(preceding), _extract_fields(following)
+                        cred = float(fm.group(1).replace(",", ""))
+
+                        def pick(key):
+                            for src in (ffollow, fpre, fsub, fseg, line_fields):
+                                v = src.get(key)
+                                if v not in (None, [], {}):
+                                    return v
+                            return None
+
+                        # a following duration counts only as "for/per N s"; "/ 10 s" belongs to the next tier
+                        durations = next((v for v in (ffollow["dur_follow"], fpre["durations"],
+                                                      fsub["durations"], fseg["durations"]) if v), None)
+                        sizes = pick("sizes")
+                        label = pick("label")
+                        audio = pick("audio")
+                        vi = pick("video_input")
+                        if vi is None:
+                            vi = section_vi
+                        qty = fpre["qty"] or fsub["qty"] or fseg["qty"] or ffollow["qty"]
+                        unit = (_unit_in(following) or _unit_in(preceding) or _unit_in(sub)
+                                or _unit_in(seg) or doc_unit)
+                        combos = _combos_in(preceding) or _combos_in(following)
+                        addon = bool(_ADDON_RE.search(preceding) or _ADDON_RE.search(sub))
+                        role = _role_in(following, preceding, sub) if unit == "per-1m-tokens" else None
+                        tiers = {"size": sizes, "seconds": durations, "label": label, "audio": audio,
+                                 "video_input": vi, "qty": qty, "combos": combos, "role": role}
+                        push(addons if addon else entries, cred, unit, tiers)
+    if not entries and not addons and _FREE_WORD_RE.search(text) and not _CREDIT_FIG_RE.search(text):
+        entries.append({"credits": 0.0, "unit": "per-job", "tiers": {}})
+    return {"unit": parse_pricing(text)["unit"], "doc_unit": doc_unit, "entries": entries,
+            "addons": addons, "bills_input_plus_output": bills,
+            "has_credits": bool(_CREDIT_FIG_RE.search(text) or _FREE_WORD_RE.search(text) or entries)}
+
+
+def _norm_request(req):
+    r = req if isinstance(req, dict) else {}
+
+    def first(*keys):
+        for k in keys:
+            if r.get(k) is not None:
+                return r.get(k)
+        return None
+
+    return {"task_kind": r.get("task_kind"), "quality": r.get("quality"), "mode": r.get("mode"),
+            "size": first("size", "resolution"),
+            "output_length": first("output_length", "output_seconds", "length", "seconds", "duration"),
+            "input_length": first("input_length", "input_seconds", "input_duration"),
+            "quantity": first("quantity", "n", "count"),
+            "characters": first("characters", "chars", "text_length"),
+            "tokens": r.get("tokens"), "input_tokens": r.get("input_tokens"),
+            "output_tokens": r.get("output_tokens"), "cached_tokens": r.get("cached_tokens"),
+            "audio": r.get("audio"), "video_input": r.get("video_input")}
+
+
+def _positive_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+
+
+def _combos_match(combos, req):
+    rd, rs = req.get("output_length"), req.get("size")
+    for sec, sz in combos:
+        if rd is not None and float(rd) != float(sec):
+            continue
+        if rs is not None and not _size_ok([sz], rs):
+            continue
+        return True
+    return False
+
+
+def _entry_matches(e, req):
+    t = e.get("tiers") or {}
+    if t.get("combos"):
+        if not _combos_match(t["combos"], req):
+            return False
+    else:
+        if t.get("size") and req.get("size") is not None and not _size_ok(t["size"], req["size"]):
+            return False
+        if t.get("seconds") and req.get("output_length") is not None:
+            if float(req["output_length"]) not in t["seconds"]:
+                return False
+    label = t.get("label")
+    if label:
+        want = [str(x).strip().lower() for x in (req.get("quality"), req.get("mode")) if x]
+        if want and label not in want:
+            return False
+    if t.get("audio") is not None and req.get("audio") is not None and bool(t["audio"]) != bool(req["audio"]):
+        return False
+    if t.get("video_input") is not None and req.get("video_input") is not None:
+        if bool(t["video_input"]) != bool(req["video_input"]):
+            return False
+    q = t.get("qty")
+    if q:
+        qty = float(req.get("quantity") or 1)
+        if qty < q["min"] or (q.get("max") is not None and qty > q["max"]):
+            return False
+    return True
+
+
+def _entry_cost(e, req, spec):
+    """-> (cost, code, reason). None cost = cannot bound this matched tier (no paid request)."""
+    u, rate = e.get("unit"), float(e.get("credits") or 0.0)
+    qty = float(req.get("quantity") or 1)
+    t = e.get("tiers") or {}
+    if u in ("per-job", "per-image"):
+        return round(rate * qty, 4), None, None
+    if u == "per-1k-chars":
+        ch = req.get("characters")
+        if ch is None:
+            return None, "price_request_incomplete", "characters required for a per-1,000-characters price"
+        return round(rate * math.ceil(float(ch) / 1000.0) * qty, 4), None, None
+    if u == "per-character":
+        ch = req.get("characters")
+        if ch is None:
+            return None, "price_request_incomplete", "characters required for a per-character price"
+        return round(rate * float(ch) * qty, 4), None, None
+    if u == "per-second":
+        out, inp = req.get("output_length"), req.get("input_length")
+        if out is None:
+            return None, "price_request_incomplete", "length/seconds (output) required for a per-second price"
+        out = float(out)
+        inp = float(inp) if inp is not None else 0.0
+        vi = t.get("video_input")
+        if vi is True:
+            if req.get("video_input") is True and req.get("input_length") is None:
+                return None, "price_request_incomplete", "input_length required when video input is billed"
+            secs = out + inp
+        elif vi is False:
+            secs = out
+        else:
+            secs = out + inp if spec.get("bills_input_plus_output") else out
+        return round(rate * secs * qty, 4), None, None
+    return None, "price_unit_unknown", "pricing unit %r has no bounded cost" % (u,)
+
+
+def _token_cost(entries, req, qty):
+    rates = {}
+    for e in entries:
+        role = (e.get("tiers") or {}).get("role") or "any"
+        rates[role] = max(rates.get(role, 0.0), float(e["credits"]))
+    any_rate = rates.get("any")
+    if any(req.get(k) is not None for k in ("input_tokens", "output_tokens", "cached_tokens")):
+        it, ot, ct = (float(req.get("input_tokens") or 0), float(req.get("output_tokens") or 0),
+                      float(req.get("cached_tokens") or 0))
+        if it <= 0 and ot <= 0 and ct <= 0:
+            return None, "price_request_incomplete", "a positive token count is required for a per-million-tokens price"
+        total = 0.0
+        for role, tok in (("cached_input", ct), ("input", it), ("output", ot)):
+            if tok <= 0:
+                continue
+            rate = rates.get(role)
+            if rate is None and role == "cached_input":
+                rate = rates.get("input", any_rate) or (max(rates.values()) if rates else None)
+            if rate is None:
+                rate = any_rate
+            if rate is None:
+                return None, "price_tier_unknown", "no %s token rate in the price text" % role.replace("_", " ")
+            total += rate * tok / 1e6
+        return round(total * qty, 4), None, None
+    if req.get("tokens") is not None:
+        allr = [v for v in rates.values() if v is not None]
+        if not allr:
+            return None, "price_unavailable", "no token rate in the price text"
+        return round(max(allr) * float(req["tokens"]) / 1e6 * qty, 4), None, None
+    return None, "price_request_incomplete", "tokens (or input_tokens/output_tokens) required for a per-million-tokens price"
+
+
+def _req_text(req):
+    return ", ".join("%s=%r" % (k, v) for k, v in req.items() if v not in (None, ""))
+
+
+def _matched_view(matched):
+    out = []
+    for e in sorted(matched, key=lambda x: (-float(x.get("cost") if x.get("cost") is not None else x["credits"]),
+                                            float(x["credits"]))):
+        t = e.get("tiers") or {}
+        out.append({"credits": e["credits"], "unit": e["unit"], "cost": e.get("cost"),
+                    "tiers": {k: t[k] for k in ("role", "label", "size", "seconds", "audio",
+                                                "video_input", "qty", "combos") if t.get(k) not in (None, [], {})}})
+    return out[:20]
+
+
+def _tier_inventory(spec):
+    out = {}
+    for k in ("label", "size", "seconds", "audio", "video_input", "qty", "combos", "role"):
+        vals = []
+        for e in spec.get("entries") or []:
+            v = (e.get("tiers") or {}).get(k)
+            if v not in (None, [], {}):
+                s = repr(v) if isinstance(v, (list, dict)) else str(v)
+                if s not in vals:
+                    vals.append(s)
+        if vals:
+            out[k] = vals
+    return out
+
+
+def quote_price(raw, request):
+    """Highest safe cost for one exact request against one catalog price text; or a refusal."""
+    req = _norm_request(request)
+
+    def refuse(code, msg):
+        return {"ok": False, "credits": None, "unit": None, "code": code, "reason": msg, "request": req,
+                "matched": [], "bills_input_plus_output": False, "warnings": []}
+
+    for k in ("output_length", "input_length", "quantity", "characters", "tokens",
+              "input_tokens", "output_tokens", "cached_tokens"):
+        if req.get(k) is not None and not _positive_number(req.get(k)):
+            return refuse("price_request_invalid", "%s must be a positive number (got %r); no paid request" % (k, req.get(k)))
+    for k in ("audio", "video_input"):
+        if req.get(k) is not None and not isinstance(req.get(k), bool):
+            return refuse("price_request_invalid", "%s must be true or false; no paid request" % k)
+    for k in ("quality", "mode", "size"):
+        if req.get(k) is not None and not isinstance(req.get(k), str):
+            return refuse("price_request_invalid", "%s must be a string; no paid request" % k)
+
+    text = raw if isinstance(raw, str) else ""
+    spec = parse_price_entries(text)
+    if not spec["entries"]:
+        u = _unit_in(text)
+        if u in _UNKNOWN_PRICE_UNITS:
+            return refuse("price_unit_unknown", "pricing text prices in %s, which has no bounded cost; no paid request" % u)
+        return refuse("price_unavailable", "pricing text has no credit figure (%r); no paid request"
+                      % (text.strip()[:120] or "empty"))
+    if any(e["unit"] in _UNKNOWN_PRICE_UNITS for e in spec["entries"]):
+        u = next(e["unit"] for e in spec["entries"] if e["unit"] in _UNKNOWN_PRICE_UNITS)
+        return refuse("price_unit_unknown", "pricing text prices in %s, which has no bounded cost; no paid request" % u)
+
+    matched, incomplete = [], []
+    for e in spec["entries"]:
+        if not _entry_matches(e, req):
+            continue
+        if e["unit"] == "per-1m-tokens":
+            matched.append(e)
+            continue
+        cost, code, why = _entry_cost(e, req, spec)
+        if cost is None:
+            incomplete.append((code, why))
+        else:
+            matched.append(dict(e, cost=cost))
+    if incomplete:
+        return refuse(incomplete[0][0], incomplete[0][1] + "; no paid request")
+    if not matched:
+        return refuse("price_tier_unknown", "no price tier matches this request (%s); tiers listed: %s; no paid request"
+                      % (_req_text(req), json.dumps(_tier_inventory(spec), sort_keys=True)))
+    costs = [e["cost"] for e in matched if e.get("cost") is not None]
+    tks = [e for e in matched if e["unit"] == "per-1m-tokens"]
+    if tks:
+        tcost, tcode, twhy = _token_cost(tks, req, float(req.get("quantity") or 1))
+        if tcost is None:
+            return refuse(tcode, twhy + "; no paid request")
+        costs.append(tcost)
+    units = sorted({e["unit"] for e in matched})
+    unit = units[0] if len(units) == 1 else (spec["doc_unit"] if spec["doc_unit"] in units else "mixed")
+    return {"ok": True, "credits": round(max(costs), 4), "unit": unit, "code": None, "reason": None,
+            "request": req, "matched": _matched_view(matched), "warnings": [],
+            "bills_input_plus_output": spec["bills_input_plus_output"], "entries_matched": len(matched)}
+
+
+def catalog_record_price(record, request):
+    """Exact-request price for one normalized catalog record (K2 shape or raw KIE row)."""
+    raw = None
+    if isinstance(record, dict):
+        pu = record.get("price_units") if isinstance(record.get("price_units"), dict) else {}
+        pr = record.get("pricing") if isinstance(record.get("pricing"), dict) else {}
+        raw = (pu.get("raw") if pu.get("raw") is not None else
+               (pr.get("raw") if pr.get("raw") is not None else
+                (record.get("pricingDesc") if record.get("pricingDesc") is not None else record.get("raw"))))
+    elif isinstance(record, str):
+        raw = record
+    return quote_price(raw, request)
 
 
 # ------------------------------------------------------ single live catalog
@@ -1913,42 +2499,129 @@ class Adapter:
             return self.fail(e)
 
     # -- price / preflight (one price authority: live catalog pricingDesc, registry snapshot as fallback)
-    def _price_text(self, model):
-        """-> (pricing_desc|None, source, warnings)."""
+    def _price_source(self, model):
+        """-> {raw, source, stale, age_seconds, age_limit_seconds, warnings}. Catalog copy first, then registry.
+        A saved copy older than its age limit (catalog TTL 6 h; registry 30 days) is stale: no paid request."""
+        live_note = []
         try:
-            models, fetched, src = self.catalog()
-            for m in models:
-                if m.get("model") == model:
-                    return m.get("pricingDesc"), "catalog:" + src, []
+            r = self.refresh_catalog()
+            st = r.get("state") or {}
+            fetched = float(r.get("fetched_at") or st.get("fetched_at") or 0)
+            ttl = int(st.get("ttl_seconds") or CATALOG_TTL)
+            age = max(0, int(self.now() - fetched))
+            raw = None
+            found = False
+            for m in r.get("models") or []:
+                if isinstance(m, dict) and m.get("model") == model:
+                    raw, found = m.get("pricingDesc"), True
+                    break
+            if not found:
+                for n in st.get("normalized") or []:
+                    if isinstance(n, dict) and n.get("id") == model:
+                        raw = (n.get("price_units") or {}).get("raw")
+                        found = True
+                        break
+            if found:
+                return {"raw": raw, "source": "catalog:" + str(r.get("source") or "cache"),
+                        "stale": age >= ttl, "age_seconds": age, "age_limit_seconds": ttl, "warnings": []}
             live_note = ["model not in the live catalog"]
         except KieError as e:
             live_note = ["live catalog unavailable (%s: %s)" % (e.code, self.redact(e.msg))]
         ent = self.reg_entry(model)
         if ent:
             pr = ent.get("pricing") or {}
-            return pr.get("raw"), "registry", live_note + self._reg_note()
-        return None, "none", live_note
+            gen = self.registry()[0].get("generated_at")
+            age_s, stale = None, True
+            try:
+                ts = time.mktime(time.strptime(gen[:19], "%Y-%m-%dT%H:%M:%S"))
+                age_d = (self.now() - ts) / 86400.0
+                age_s = max(0, int(age_d * 86400))
+                stale = age_d > REGISTRY_STALE_DAYS
+            except (TypeError, ValueError):
+                pass  # an undated registry copy cannot be shown fresh
+            return {"raw": pr.get("raw"), "source": "registry", "stale": stale, "age_seconds": age_s,
+                    "age_limit_seconds": REGISTRY_STALE_DAYS * 86400,
+                    "warnings": live_note + self._reg_note()}
+        return {"raw": None, "source": "none", "stale": False, "age_seconds": None,
+                "age_limit_seconds": None, "warnings": live_note}
 
-    def cmd_price(self, model, units=1):
-        raw, src, w = self._price_text(model)
-        if src == "none":
+    def _price_text(self, model):
+        """-> (pricing_desc|None, source, warnings)."""
+        s = self._price_source(model)
+        return s["raw"], s["source"], s["warnings"]
+
+    @staticmethod
+    def _age_text(seconds):
+        if seconds is None:
+            return "unknown"
+        if seconds >= 2 * 86400:
+            return "%d days" % (seconds // 86400)
+        if seconds >= 3600:
+            return "%dh %dm" % (seconds // 3600, (seconds % 3600) // 60)
+        return "%dm" % max(1, seconds // 60)
+
+    def cmd_price(self, model, units=1, request=None):
+        src = self._price_source(model)
+        w = list(src["warnings"])
+        sid = src["source"]
+        if sid == "none":
             return self.fail(KieError("price_unavailable", "no live catalog entry and no registry entry for %s" % model),
                              model_id=model, warnings=w)
+        age_kw = {"price_age_seconds": src["age_seconds"], "price_age_limit_seconds": src["age_limit_seconds"]}
+        if src["stale"]:
+            why = ("price is stale: %s copy is %s old (age limit %s); no paid request — refresh the catalog or "
+                   "rebuild the registry first" % (sid, self._age_text(src["age_seconds"]),
+                                                   self._age_text(src["age_limit_seconds"])))
+            return self.fail(KieError("price_stale", why), model_id=model, warnings=w,
+                             data={"pricing_desc": src["raw"], "price_source": sid, "price_stale": True, **age_kw})
+        raw = src["raw"]
+        if request is not None:
+            q = quote_price(raw, request)
+            if not q["ok"]:
+                return self.fail(KieError(q["code"], q["reason"]), model_id=model, warnings=w,
+                                 data={"pricing_desc": raw, "price_source": sid, "price_basis": "exact_request",
+                                       "price_stale": False, "request": q["request"], **age_kw})
+            parsed = parse_pricing(raw)
+            d = {"pricing_desc": raw, "credits_min": parsed["credits_min"], "credits_max": parsed["credits_max"],
+                 "unit": q["unit"], "units": units, "credits_estimate": q["credits"],
+                 "preflight_required": preflight_amount(q["credits"]), "preflight_multiplier": PREFLIGHT_MULT,
+                 "price_source": sid, "price_basis": "exact_request", "price_stale": False,
+                 "request": q["request"], "matched": q["matched"],
+                 "billing_rule": {"input_plus_output": q["bills_input_plus_output"]}, **age_kw}
+            return self.result(model_id=model, schema_source=sid, warnings=w, data=d)
+        spec = parse_price_entries(raw)
+        if any(e["unit"] in _UNKNOWN_PRICE_UNITS for e in spec["entries"]):
+            bad = next(e["unit"] for e in spec["entries"] if e["unit"] in _UNKNOWN_PRICE_UNITS)
+            return self.fail(KieError("price_unit_unknown",
+                                      "pricing text prices in %s, which has no bounded cost; no paid request" % bad),
+                             model_id=model, warnings=w, data={"pricing_desc": raw, "price_source": sid, **age_kw})
         parsed = parse_pricing(raw)
-        est = estimate_credits(parsed, units)
-        if est is None:
-            w = w + ["pricing text has no credit figure; no estimate (price source: %s)" % src]
-        elif parsed["unit"] in SCALING_UNITS:
+        if parsed["credits_max"] is None:
+            u = _unit_in(raw)
+            if u in _UNKNOWN_PRICE_UNITS:
+                code, msg = "price_unit_unknown", "pricing text prices in %s, which has no bounded cost; no paid request" % u
+            else:
+                code, msg = "price_unavailable", ("pricing text has no credit figure (price source: %s); no paid request" % sid)
+            return self.fail(KieError(code, msg), model_id=model, warnings=w,
+                             data={"pricing_desc": raw, "price_source": sid, **age_kw})
+        est = (round(parsed["credits_max"] * units, 4) if parsed["unit"] == "per-character"
+               else estimate_credits(parsed, units))
+        if parsed["unit"] in SCALING_UNITS or parsed["unit"] == "per-character":
             w = w + ["price is %s; estimate = highest listed tier x units (%s)" % (parsed["unit"], units)]
         if raw and re.search(r"(?i)input video duration", raw):
             w = w + ["billing counts input plus output video duration: pass --units as the total seconds"]
         d = {"pricing_desc": raw, "credits_min": parsed["credits_min"], "credits_max": parsed["credits_max"],
              "unit": parsed["unit"], "units": units, "credits_estimate": est,
-             "preflight_required": preflight_amount(est), "preflight_multiplier": PREFLIGHT_MULT, "price_source": src}
-        return self.result(model_id=model, schema_source=src, warnings=w, data=d)
+             "preflight_required": preflight_amount(est), "preflight_multiplier": PREFLIGHT_MULT,
+             "price_source": sid, "price_basis": "highest_tier", "price_stale": False, **age_kw}
+        return self.result(model_id=model, schema_source=sid, warnings=w, data=d)
 
-    def cmd_preflight(self, model, units=1, price=None):
-        p = price or self.cmd_price(model, units)  # `price`: a cmd_default_price answer for a reference-priced default
+    def cmd_quote(self, model, request=None):
+        """Exact-request price: the highest safe cost for model + request, or a refusal (no paid request)."""
+        return self.cmd_price(model, 1, request=request if request is not None else {})
+
+    def cmd_preflight(self, model, units=1, price=None, request=None):
+        p = price or self.cmd_price(model, units, request=request)  # `price`: a cmd_default_price answer
         if p["state"] == "fail":
             return p
         need = p["data"]["preflight_required"]
@@ -2417,6 +3090,47 @@ def _with_callback(req, url):
     return req
 
 
+def _request_flags():
+    """Exact-request fields shared by price, preflight and quote (K3). --request FILE|JSON carries any
+    other key, including the pricing mode name (--mode is the adapter mode on every command)."""
+    return (
+        ("--task-kind", {}), ("--quality", {}), ("--size", {}),
+        ("--length", {"type": float, "dest": "output_length"}),
+        ("--seconds", {"type": float, "dest": "output_length"}),
+        ("--quantity", {"type": float}),
+        ("--input-length", {"type": float}),
+        ("--output-length", {"type": float}),
+        ("--characters", {"type": float}),
+        ("--tokens", {"type": float}),
+        ("--input-tokens", {"type": float}),
+        ("--output-tokens", {"type": float}),
+        ("--cached-tokens", {"type": float}),
+        ("--audio", {"action": "store_true", "default": None}),
+        ("--no-audio", {"action": "store_false", "dest": "audio", "default": None}),
+        ("--video-input", {"action": "store_true", "default": None}),
+        ("--no-video-input", {"action": "store_false", "dest": "video_input", "default": None}),
+        ("--request", {"help": "exact request JSON file (or inline object): mode, quality, size, length/seconds, "
+                               "quantity, input_length, output_length, characters, tokens, input_tokens, "
+                               "output_tokens, cached_tokens, audio, video_input"}),
+    )
+
+
+def _request_from_args(a):
+    req = {}
+    for k in ("task_kind", "quality", "size", "output_length", "quantity", "input_length", "characters",
+              "tokens", "input_tokens", "output_tokens", "cached_tokens", "audio", "video_input"):
+        v = getattr(a, k, None)
+        if v is not None:
+            req[k] = v
+    inline = getattr(a, "request", None)
+    if inline:
+        extra = json.loads(inline) if inline.lstrip().startswith("{") else _load_json(inline)
+        if not isinstance(extra, dict):
+            raise KieError("bad_request", "--request must be a JSON object")
+        req.update(extra)
+    return req or None
+
+
 def main(argv=None, adapter=None, out=sys.stdout):
     ap = argparse.ArgumentParser(prog="kie_live_adapter.py", description=__doc__.splitlines()[0])
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -2443,8 +3157,9 @@ def main(argv=None, adapter=None, out=sys.stdout):
         ("--timeout", {"type": float, "default": None}),
         ("--callback-url", {"help": "Skill 46 relay callBackUrl; overrides callBackUrl in the request file"}), ua, ah)
     add("credits")
-    add("price", ("--model", {"required": True}), ("--units", {"type": float, "default": 1.0}))
-    add("preflight", ("--model", {"required": True}), ("--units", {"type": float, "default": 1.0}))
+    add("price", ("--model", {"required": True}), ("--units", {"type": float, "default": 1.0}), *_request_flags())
+    add("preflight", ("--model", {"required": True}), ("--units", {"type": float, "default": 1.0}), *_request_flags())
+    add("quote", ("--model", {"required": True}), *_request_flags())
     add("success-rate", ("--model", {"required": True}))
     add("prompt-budget", ("--model", {"required": True}), ("--check", {"action": "store_true"}),
         ("--prompt-file", {}))
@@ -2494,9 +3209,11 @@ def main(argv=None, adapter=None, out=sys.stdout):
         elif a.cmd == "credits":
             r = ad.cmd_credits()
         elif a.cmd == "price":
-            r = ad.cmd_price(a.model, a.units)
+            r = ad.cmd_price(a.model, a.units, request=_request_from_args(a))
         elif a.cmd == "preflight":
-            r = ad.cmd_preflight(a.model, a.units)
+            r = ad.cmd_preflight(a.model, a.units, request=_request_from_args(a))
+        elif a.cmd == "quote":
+            r = ad.cmd_quote(a.model, _request_from_args(a))
         elif a.cmd == "success-rate":
             r = ad.cmd_success_rate(a.model)
         elif a.cmd == "prompt-budget":
