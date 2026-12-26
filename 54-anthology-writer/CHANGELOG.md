@@ -1,4 +1,8 @@
 # Changelog — Anthology Writer (Skill 54)
+## v2.0.13 - 2026-12-26 - G3 lockstep bump (no behaviour change)
+
+- Version bumped so the manifest/changelog reconciliation carries a fresh version above main (G3). ANTHOLOGY-MANIFEST.json, skill-version.txt, SKILL.md and this changelog head now read v2.0.13. No behaviour change.
+
 ## v2.0.12 - 2026-12-26 - version surfaces reconciled
 
 - `mc_board.py` keyed Command Center calls now open through `shared-utils/safe_http.py`; the 12-25 version bump (8781e8ecd) raised skill-version.txt and SKILL.md to v2.0.12 and left ANTHOLOGY-MANIFEST.json and this changelog head at v2.0.11. Manifest and changelog head now read v2.0.12 too, so verify.sh version-consistency passes on all four surfaces. No behaviour change.
