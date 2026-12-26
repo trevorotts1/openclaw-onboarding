@@ -9,12 +9,15 @@
    "branches": null,
    "paths": [
     "23-ai-workforce-blueprint/templates/role-library/presentations/**",
+    "47-movie-producer/kie-adapters/**",
     "51-signature-presentation/hooks/**",
     "51-signature-presentation/scripts/hooks/**",
     "**/.claude-plugin/plugin.json",
-    "66-kie-image/models.json",
-    "67-kie-video/models.json",
+    "66-kie-image/**",
+    "67-kie-video/**",
+    "68-kie-audio/**",
     "74-kie-live-adapter/**",
+    "shared-utils/**",
     "universal-sops/presentation-slide-craft/**",
     "scripts/ci/fast-guards.d/presentation-runner-tests.sh"
    ]
@@ -23,12 +26,15 @@
    "branches": null,
    "paths": [
     "23-ai-workforce-blueprint/templates/role-library/presentations/**",
+    "47-movie-producer/kie-adapters/**",
     "51-signature-presentation/hooks/**",
     "51-signature-presentation/scripts/hooks/**",
     "**/.claude-plugin/plugin.json",
-    "66-kie-image/models.json",
-    "67-kie-video/models.json",
+    "66-kie-image/**",
+    "67-kie-video/**",
+    "68-kie-audio/**",
     "74-kie-live-adapter/**",
+    "shared-utils/**",
     "universal-sops/presentation-slide-craft/**",
     "scripts/ci/fast-guards.d/presentation-runner-tests.sh"
    ]
