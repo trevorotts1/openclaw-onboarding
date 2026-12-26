@@ -4,10 +4,12 @@ import itertools
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from ufa.core.contracts import contract_tests, records, stand_ins, tables  # noqa: E402
@@ -227,6 +229,45 @@ class TestHostAnswers(unittest.TestCase):
         for bad in ("../x", "a/../../x", "/abs", "~x", "", "runs/client-b/run-a/x"):
             with self.assertRaises((Refusal, NotAvailable), msg=bad):
                 host.keep_file("client-a", "run-a", bad, b"x")
+
+    def test_the_openclaw_host_writes_pages_and_gives_skill71_its_worker_and_reviewer_commands(self):
+        """Skill 86: an OpenClaw box with openclaw ready writes pages; its children get Skill 71's commands only."""
+        bare = lambda: host_module.OpenClawHost(self.folder / "ws", home=self.home, settings={})
+        self.assertFalse(bare().writes_pages, "an empty home folder has no openclaw, so it writes no pages")
+        (self.home / "openclaw.json").write_text("{}", encoding="utf-8")
+        with mock.patch("shutil.which", return_value=None):
+            self.assertFalse(bare().writes_pages, "no openclaw program, so it writes no pages")
+        with mock.patch("shutil.which", return_value="openclaw"):
+            ready = bare()
+        self.assertTrue(ready.writes_pages)
+        other_home = self.folder / "other-home"
+        other_home.mkdir()
+        with mock.patch("shutil.which", return_value="openclaw"):
+            self.assertFalse(host_module.OpenClawHost(self.folder / "ws", home=other_home, settings={}).writes_pages,
+                             "no openclaw.json, no openclaw box")
+
+        seen = []
+
+        def fake_run(argv, **kwargs):
+            seen.append((list(argv), kwargs["env"]))
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with mock.patch.object(host_module.subprocess, "run", fake_run):
+            ready.run_child([sys.executable, "/x/swarm_runner.py", "/run"], environment={"KEEP": "yes"})
+            ready.run_child([sys.executable, "/x/visual_repair.py", "/run"])
+            ready.run_child([sys.executable, "/x/other.py"])
+        runner, repair, other = (env for _, env in seen)
+        self.assertNotIn("SKILL71_RUNTIME", other)
+        self.assertEqual("generic-shell", runner["SKILL71_RUNTIME"])
+        self.assertEqual("/usr/bin/env OPENCLAW_SESSION_ID={session_uuid} openclaw agent exec --message-file {brief}",
+                         runner["SKILL71_WORKER_CMD"])
+        self.assertEqual("yes", runner["KEEP"], "the env the caller gave stays")
+        self.assertIn("PATH", runner)
+        self.assertEqual("/usr/bin/env OPENCLAW_SESSION_ID={session_uuid} openclaw agent exec --message-file {brief}",
+                         repair["SKILL71_REVIEWER_CMD"])
+        self.assertNotIn("SKILL71_WORKER_CMD", repair, "the reviewer is not given the writer's command")
+        for name in ("SKILL71_RUNTIME", "SKILL71_WORKER_CMD", "SKILL71_REVIEWER_CMD"):
+            self.assertNotIn(name, other, "no other child gets Skill 71's commands")
 
 
 if __name__ == "__main__":
