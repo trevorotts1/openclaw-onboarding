@@ -182,8 +182,10 @@ fish:
   base_url: https://api.fish.audio
   rps: 1.0
   burst: 10
-  max_inflight: 5            # start width for the voice lane (R55); the ramp grows it
-  ceiling_inflight: 50       # highest published plan cap (05 §7), read at run time
+  # start width for the voice lane (R55); the ramp grows it
+  max_inflight: 5
+  # highest published plan cap (05 §7), read at run time
+  ceiling_inflight: 50
   daily_cap: 0
   poll_counts_toward_rps: true
   ramp_clean_answers: 50
