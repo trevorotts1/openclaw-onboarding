@@ -47,12 +47,22 @@ def entry_from_schema(model_id, doc, meta):
     fields, required, branches = K.flatten_input(isch)
     tt = meta.get("taskType") or []
     pf = K.prompt_field_of(model_id, fields, tt)
+    kind = _KIND.get(path, "sync")
     return {
-        "schema": {"readable": True, "submit_path": path, "method": method, "kind": _KIND.get(path, "sync")},
+        "schema": {"readable": True, "submit_path": path, "method": method, "kind": kind},
         "schema_paths": paths,
         "callback_supported": path == K.JOB_PATH and "callBackUrl" in (body.get("properties") or {}),
-        "required": required, "input_fields": fields, "branches": branches,
+        "required": required, "required_inputs": required, "input_fields": fields, "branches": branches,
+        "additionalProperties": isch.get("additionalProperties"),
         "prompt_field": pf, "verbatim_fields": K.verbatim_fields(model_id, fields, tt),
+        # normalized catalog record fields (K2): endpoint/envelope, allowed values, limits, availability
+        "capability": list(tt),
+        "endpoint": {"path": path, "method": method, "envelope": "createTask" if path == K.JOB_PATH else "sync"},
+        "envelope": "createTask" if path == K.JOB_PATH else "sync",
+        "allowed_values": K._enums_from_fields(fields), "limits": K._limits_from_fields(fields),
+        "schema_source": meta.get("schema_source") or ("live" if meta.get("fetched_at") else "public-docs"),
+        "schema_fetched_at": meta.get("fetched_at"),
+        "availability": "listed", "fetched_at": meta.get("fetched_at"),
     }
 
 
@@ -66,9 +76,15 @@ def pricing_block(raw, status):
 
 
 def base_row(model_id, meta, pricing):
+    pricing = pricing if isinstance(pricing, dict) else {}
     row = {"id": model_id, "provider": meta.get("provider"), "title": meta.get("title"),
-           "taskType": meta.get("taskType") or [], "family": K.family_of(model_id),
-           "version": K.version_of(model_id), "variant": K.variant_of(model_id), "pricing": pricing}
+           "taskType": meta.get("taskType") or [], "capability": list(meta.get("taskType") or []),
+           "family": K.family_of(model_id),
+           "version": K.version_of(model_id), "variant": K.variant_of(model_id), "pricing": pricing,
+           "price_units": {"raw": pricing.get("raw"), "unit": pricing.get("unit"),
+                           "credits_min": pricing.get("credits_min"), "credits_max": pricing.get("credits_max"),
+                           "credits_estimate": pricing.get("credits_estimate")},
+           "availability": "listed", "fetched_at": meta.get("fetched_at")}
     # Owner ruling 2026-11-08: the owner cap travels with the row so the vendor's
     # vendor figure can never outrank it in the snapshot. Read from the policy owner,
     # never restated as a literal here.
@@ -85,16 +101,19 @@ def build_live(ad, limit=None, ids=None, log=print):
         mid = m.get("model")
         if (ids and mid not in ids) or (limit and len(rows) >= limit):
             continue
-        row = base_row(mid, m, pricing_block(m.get("pricingDesc"), "ok"))
+        meta = dict(m, fetched_at=iso(fetched), schema_source="live")
+        row = base_row(mid, meta, pricing_block(m.get("pricingDesc"), "ok"))
         try:
             oa, _, _ = ad.schema(mid)
-            row.update(entry_from_schema(mid, oa, m))
+            row.update(entry_from_schema(mid, oa, meta))
         except K.KieError as e:
             errs += 1
             row.update(schema={"readable": False, "error": {"code": e.code, "msg": ad.redact(e.msg)[:200]}},
-                       schema_paths=[], callback_supported=False, required=[], input_fields={}, branches=[],
-                       prompt_field={"name": None, "maxLength": None, "verbatim": False, "max_source": None,
-                                     "limits_listed": []}, verbatim_fields=[])
+                       schema_paths=[], callback_supported=False, required=[], required_inputs=[], input_fields={},
+                       branches=[], prompt_field={"name": None, "maxLength": None, "verbatim": False, "max_source": None,
+                                                  "limits_listed": []}, verbatim_fields=[],
+                       endpoint=None, envelope=None, allowed_values={}, limits={}, schema_source="none",
+                       schema_fetched_at=None)
         rows.append(row)
         log("%d/%d %s %s" % (len(rows), len(models), mid, "ok" if row["schema"]["readable"] else "no-schema"))
     return rows, {"catalog_total": len(models), "catalog_fetched_at": iso(fetched)}
@@ -178,7 +197,8 @@ def counts(rows):
             "families": dict(sorted(fam.items()))}
 
 
-def build(ad=None, source="auto", out=DEFAULT_OUT, limit=None, ids=None, now=time.time, log=print, transport=None):
+def build(ad=None, source="auto", out=DEFAULT_OUT, limit=None, ids=None, now=time.time, log=print, transport=None,
+          snapshot_dir=None):
     ad = ad or K.Adapter()
     src = source
     if source in ("auto", "live"):
@@ -194,9 +214,15 @@ def build(ad=None, source="auto", out=DEFAULT_OUT, limit=None, ids=None, now=tim
         rows, extra = build_docs(transport or ad.t, limit, log=log)
         src = "public-docs"
     rows.sort(key=lambda r: r["id"])
-    reg = {"schema_version": SCHEMA_VERSION, "generated_at": iso(now()), "source": src, "adapter": K.ADAPTER,
+    generated_at = iso(now())
+    reg = {"schema_version": SCHEMA_VERSION, "generated_at": generated_at, "source": src, "adapter": K.ADAPTER,
            "price_note": "pricing.raw is KIE's pricingDesc prose; credits are parsed numbers (never USD)." if src == "live-api"
-           else "prices unavailable-without-key", "counts": counts(rows), **extra, "models": rows}
+           else "prices unavailable-without-key",
+           "dated_snapshot": "kie-model-registry-%s.json" % generated_at[:10],
+           "counts": counts(rows), **extra, "models": rows}
+    # Dated snapshot generated deterministically from this one source (replaces hand-made copies).
+    snap_dir = snapshot_dir or os.path.join(os.path.dirname(os.path.abspath(out)), "snapshots")
+    K.write_dated_snapshot(reg, snap_dir, "kie-model-registry")
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     tmp = out + ".tmp"
     with open(tmp, "w") as f:
@@ -212,10 +238,12 @@ def main(argv=None):
     ap.add_argument("--source", choices=["auto", "live", "docs"], default="auto")
     ap.add_argument("--limit", type=int)
     ap.add_argument("--models", help="comma-separated ids (partial rebuild for checks)")
+    ap.add_argument("--snapshot-dir", help="where the dated snapshot kie-model-registry-YYYY-MM-DD.json goes "
+                                           "(default: <out dir>/snapshots)")
     a = ap.parse_args(argv)
     try:
         reg = build(source=a.source, out=a.out, limit=a.limit, ids=set(a.models.split(",")) if a.models else None,
-                    log=lambda *x: print(*x, file=sys.stderr))
+                    log=lambda *x: print(*x, file=sys.stderr), snapshot_dir=a.snapshot_dir)
     except K.KieError as e:
         print("registry build failed: %s: %s" % (e.code, e.msg), file=sys.stderr)
         return 1
