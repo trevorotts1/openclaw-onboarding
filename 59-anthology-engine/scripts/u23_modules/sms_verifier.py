@@ -83,7 +83,9 @@ tooling)."""
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -96,6 +98,29 @@ import anthology_registry as reg  # noqa: E402
 EX_OK, EX_ERR, EX_STOP, EX_HELD, EX_MISMATCH = (
     reg.EX_OK, reg.EX_ERR, reg.EX_STOP, reg.EX_HELD, reg.EX_MISMATCH)
 EX_VIOLATION = 4  # enforced violation detected (self-test FAILED)
+
+_SPINTAX_RESOLVE = None
+
+
+def _resolve_choices(text):
+    """Resolve {a|b|c} word choices before an SMS is sent (shared-utils/ghl/spintax.py)."""
+    global _SPINTAX_RESOLVE
+    if _SPINTAX_RESOLVE is None:
+        here = Path(__file__).resolve()
+        candidates = []
+        shared = os.environ.get("SHARED_UTILS_DIR", "").strip()
+        if shared:
+            candidates.append(Path(shared) / "ghl" / "spintax.py")
+        candidates.extend(p / "shared-utils" / "ghl" / "spintax.py" for p in here.parents)
+        candidates.append(Path.home() / ".openclaw" / "skills" / "shared-utils" / "ghl" / "spintax.py")
+        path = next((p for p in candidates if p.is_file()), None)
+        if path is None:
+            raise reg.CafUnreachable("shared-utils/ghl/spintax.py not found")
+        spec = importlib.util.spec_from_file_location("_shared_ghl_spintax_59", str(path))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _SPINTAX_RESOLVE = module.resolve
+    return _SPINTAX_RESOLVE(text)
 
 # The exact outbound-message surface (same public v2 rail the SMS phone
 # provisioner uses; documented in provision_sms_phone.py's surface block).
@@ -164,6 +189,7 @@ def verify_send(client, location_id: str, destination: str, message: str, *,
         return EX_STOP
 
     # -- 3. The send POST (only under --execute) ------------------------------
+    message = _resolve_choices(message)
     out.write("[sms-verifier] Sending outbound SMS to %s (marker %s) and "
               "waiting for HTTP 200 + message identifier.\n"
               % (dest_masked, masked))
