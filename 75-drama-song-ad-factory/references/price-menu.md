@@ -1,5 +1,9 @@
 # Client price menu — drama song ad factory (version 2)
 
+> **Veo note (2026-12-26).** KIE stopped selling Veo 3.1 Fast and Veo 3.1
+> Quality on December 9, 2026. Don't quote or offer those rows. The current
+> Veo is Veo 3.1 Lite, $0.15 per 720p clip.
+
 Snapshot for humans, seen 2026-10-07. KIE list prices, 1 credit = $0.005,
 before any top-up bonus.
 

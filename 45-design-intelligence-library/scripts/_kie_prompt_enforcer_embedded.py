@@ -319,6 +319,7 @@ LAST_KNOWN_MAX = {
     "seedream/5-pro-image-to-image": 5000,
     "seedream/5-pro-layer-decomposition": 5000,
     "seedream/5-pro-text-to-image": 5000,
+    "veo-3-1": 5000,
     "vidu-q4/image-to-video": 20000,
     "vidu-q4/reference-to-video": 20000,
     "wan/2-2-a14b-image-to-video-turbo": 5000,

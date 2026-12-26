@@ -311,8 +311,6 @@ class KieVideo(BaseTool):
         "text_to_video",
         "image_to_video",
         "image_guided_video",
-        "first_frame_control",
-        "first_and_last_frame_control",
     ]
     supports = {
         "image_to_video": True,
@@ -320,8 +318,8 @@ class KieVideo(BaseTool):
         "image_guided_video": True,   # gemini-omni-video reference images
         "native_audio": True,
         "generate_audio": True,
-        "first_frame_pinning": True,           # bytedance/seedance-1.5-pro, 1 input_urls entry
-        "first_and_last_frame_pinning": True,  # bytedance/seedance-1.5-pro, 2 input_urls entries
+        "first_frame_pinning": False,          # only the retired Seedance took input_urls frame pins; no live model does
+        "first_and_last_frame_pinning": False, # same: gemini-omni-video takes reference images, veo3_lite is text-to-video only
     }
     best_for = [
         "brand-consistent videos with reference images (gemini-omni-video)",
