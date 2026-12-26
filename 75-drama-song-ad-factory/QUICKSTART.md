@@ -30,6 +30,16 @@ The command prints "Locked in. I am starting now."
 If a reply does not fit, the command prints a help line and the choices
 again. Send the client that help line, then their next reply.
 
+When the client sends a picture during the interview, add it to the same turn
+with `--photo <picture file>`. If the open question does not already say which
+photo it is, add `--photo-box star`, `--photo-box product` or
+`--photo-box person-<number>`. A picture sent with no words is its own turn:
+
+    python3 scripts/core/intake_preflight/factory.py card --step --run-dir <run folder> --photo <picture file> --photo-box <box>
+
+Only a JPG, PNG or WEBP picture is taken. If the command says the file is not a
+picture, ask the client to send it again as a JPG or PNG.
+
 ## 2. Hand off to the engine
 
 After "Locked in. I am starting now.", start the engine on this run:
