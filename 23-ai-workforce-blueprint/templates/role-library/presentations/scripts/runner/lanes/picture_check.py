@@ -213,7 +213,7 @@ def _ask_person(given, book, number, target, relpath, try_agains, problems, deta
 def _wait_for_decision(given, book, target):
     while True:
         given.alive()
-        book.tick()
+        book.tick(only=(DECISION_ID,))
         record = book.get(DECISION_ID, target)
         if record is not None and record.get("state") != "open":
             return record

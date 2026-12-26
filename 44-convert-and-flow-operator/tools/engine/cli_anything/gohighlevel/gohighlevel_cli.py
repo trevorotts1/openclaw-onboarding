@@ -9,6 +9,7 @@ import sys
 import click
 import requests
 
+from cli_anything.gohighlevel.shared_spintax import resolve_text
 from cli_anything.gohighlevel.utils import ghl_client as api
 
 
@@ -1684,9 +1685,11 @@ def workflows_patch_email(ctx, workflow_id, step_id, subject, body_file, allow_s
     # attributes.body and attributes.html, printed {"ok": true}, and never read the
     # workflow back. That is how ~3,000 emails went out with a subject and no body.
     new_body = None
+    if subject is not None:
+        subject = resolve_text(subject)
     if body_file:
         with open(body_file, encoding="utf-8", errors="replace") as _bf:
-            new_body = _bf.read()
+            new_body = resolve_text(_bf.read())
         _txt = re.sub(r"<[^>]+>", " ", new_body).replace("&nbsp;", " ")
         _txt = " ".join(_txt.split())
         if not _txt:

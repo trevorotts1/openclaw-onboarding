@@ -1,3 +1,8 @@
+### v1.0.31 -- word choices {a|b|c} are resolved before an SMS is sent (2026-12-25)
+
+- `scripts/u23_modules/sms_sender.py` resolves `{a|b|c}` word choices through `shared-utils/ghl/spintax.py` before the send POST and before the read-back compare, so raw braces are never sent and the read-back still matches. Plain text and merge fields stay untouched.
+- `scripts/u23_modules/sms_verifier.py` resolves `{a|b|c}` word choices through the same `shared-utils/ghl/spintax.py` resolver before the outbound send POST, so raw braces are never sent there either. Plain text and merge fields stay untouched.
+
 ### v1.0.25 -- ENGINE-PIN.sha256 restamped; pin drift now fails CI (2026-12-06)
 
 - ENGINE-PIN.sha256 was stale since the G3 lockstep bump of ENGINE-MANIFEST.json skill_version (a pinned file). The updater's stamp-pin re-stamped the pin on the box, so the box copy no longer matched the source tree and the A2.5 early content-gate stopped the install. Pin restamped with `verify.sh stamp-pin`.

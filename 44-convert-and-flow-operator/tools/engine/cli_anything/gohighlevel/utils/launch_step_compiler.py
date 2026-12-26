@@ -27,6 +27,7 @@ from cli_anything.gohighlevel.utils.workflow_builder import (
     VERIFIED_ACTIONS,
     compile_guard_conditions,
     compile_trigger_conditions,
+    resolve_step_text,
     sms_step,
     tag_step,
     wait_step,
@@ -367,6 +368,7 @@ def compile_build(build: Mapping[str, Any], *, bindings: Optional[Mapping[str, A
 
     if blocked:
         return out
+    steps = resolve_step_text(steps)
     wf_key = "%s__flow" % bid
     out["workflows"][wf_key] = {
         "name": (workflows[0].get("name") if workflows else None) or (spec or {}).get("name") or bid,
@@ -822,7 +824,7 @@ def compile_installable(workflow: Mapping[str, Any], build: Mapping[str, Any], *
             email_pending.append(step.get("id"))
     email_actions = sum(1 for step in steps if step.get("type") == "email")
     sms_actions = sum(1 for step in steps if step.get("type") == "sms")
-    out["steps"] = steps
+    out["steps"] = resolve_step_text(steps)
     out["channel_actions"] = {
         "email": {"actions": email_actions,
                   "complete": email_actions > 0 and not email_pending,

@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Optional, Union
 
+from cli_anything.gohighlevel.shared_spintax import resolve_text
 from cli_anything.gohighlevel.utils.ghl_internal_client import InternalGHLClient
 from cli_anything.gohighlevel.utils.safety_gate import draft_only_active_flag
 from cli_anything.gohighlevel.utils.write_lock import WriteLock
@@ -337,6 +338,20 @@ def _resolve_sms_from_number(explicit: str = "") -> str:
     return ""
 
 
+TEXT_ATTR_FIELDS = ("body", "html", "subject", "text")
+
+
+def resolve_step_text(steps: list) -> list:
+    """Resolve {a|b|c} word choices in every text attribute of workflow steps."""
+    for step in steps:
+        attrs = step.get("attributes") if isinstance(step, dict) else None
+        if isinstance(attrs, dict):
+            for field in TEXT_ATTR_FIELDS:
+                if isinstance(attrs.get(field), str):
+                    attrs[field] = resolve_text(attrs[field])
+    return steps
+
+
 def sms_step(name: str, body: str, from_number: str = "", **kw: Any) -> dict:
     # WF-12: always emit a fromNumber key (resolved from kwarg/env, else empty
     # for GHL location-default send-time resolution) so the QC gate can assert
@@ -344,18 +359,18 @@ def sms_step(name: str, body: str, from_number: str = "", **kw: Any) -> dict:
     return {
         "id": _uid(), "type": "sms", "name": f"SMS: {name}",
         "attributes": {
-            "body": body, "attachments": [],
+            "body": resolve_text(body), "attachments": [],
             "fromNumber": _resolve_sms_from_number(from_number),
         }, **kw,
     }
 
 
 def email_step(name: str, subject: str, text: str, from_name: str = "", **kw: Any) -> dict:
-    html = dm_email(text)
+    html = dm_email(resolve_text(text))
     return {
         "id": _uid(), "type": "email", "name": f"Email: {name}",
         "attributes": {
-            "subject": subject, "body": html, "html": html,
+            "subject": resolve_text(subject), "body": html, "html": html,
             "fromName": from_name, "attachments": [], "conditions": [],
             "trackingOptions": {
                 "hasTrackingLinks": False, "hasUtmTracking": False, "hasTags": False,
@@ -2249,6 +2264,7 @@ class CampaignBuilder:
                         f"{wf_name}: branch node(s) {', '.join(unlinked)} have no authored "
                         "branch targets - refusing to build a graph whose conditions cannot "
                         "be wired. Author next/branches on each branch node in the plan.")
+            templates = resolve_step_text(templates)
 
             # A16 layer-7: the step-save backend validates action ids as
             # UUIDs; plan-supplied slug ids are rejected ("Invalid uuid").
