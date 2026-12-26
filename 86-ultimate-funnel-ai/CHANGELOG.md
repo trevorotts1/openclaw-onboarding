@@ -1,7 +1,8 @@
-## [v1.0.16] - December 25, 2026
+## [v1.0.17] - December 25, 2026
 
 ### Changed
 - `tests/PAGEWRITER/test_writing.py` gives the owner's `form_reassurance` answer in the test of a sign-up page whose look needs ten pictures, as PR 4921 made that answer required for a sign-up page; the test's picture questions, counts and limits are unchanged. Tests only: this skill's behaviour is unchanged.
+- Version 1.0.16 is on main (PR 4919); 1.0.17 is this branch's number.
 
 ## [v1.0.13] - December 25, 2026
 
