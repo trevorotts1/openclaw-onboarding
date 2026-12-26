@@ -1,6 +1,7 @@
 """Resolve the authenticated deployment route and compile its private guard request."""
 from __future__ import annotations
 
+from .guard_credential import saved_bearer_authorization_delta
 from .journal import InstallationBlocked, digest
 
 ROUTES = {
@@ -136,10 +137,18 @@ def verify_saved_graph(plan, bindings, capture, guard, definition, *, managed):
     for role, identifier in zip(roles, order):
         row = indexed[identifier]
         expected = capture["nodes"][role]
+        attributes = row.get("attributes")
         if (not expected.get("type") or row.get("type") != expected["type"]
-                or not isinstance(row.get("attributes"), dict)
-                or digest(row["attributes"]) != digest(render(expected.get("attributes"), role))
-                or (role.endswith("End") and row["type"] != capture.get("terminalType"))):
+                or not isinstance(attributes, dict)):
+            raise InstallationBlocked(f"The saved {role} step differs from the authorized native control")
+        rendered = render(expected.get("attributes"), role)
+        allowed = digest(attributes) == digest(rendered)
+        if not allowed and role == "guard":
+            # The one documented secure-credential control is Builder-only. Accept exactly
+            # this guard authorization delta (validated by the existing readback contract),
+            # never any other attribute change or another step.
+            allowed = saved_bearer_authorization_delta(rendered, attributes)
+        if not allowed or (role.endswith("End") and row["type"] != capture.get("terminalType")):
             raise InstallationBlocked(f"The saved {role} step differs from the authorized native control")
     triggers = definition.get("triggers")
     if (not isinstance(triggers, list) or len(triggers) != 1

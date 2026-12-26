@@ -39,6 +39,7 @@ import importlib.util
 import json
 import re
 import sys
+import urllib.parse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -76,7 +77,20 @@ ABOUT_THE_PAGE = re.compile(
     r"|\b(?:this|the|each|every) (?:button|pop-?up)\b|\b(?:checkout(?: page)?|forms?|pop-?up) opens\b"
     r"|\b(?:opens|(?:leads|goes|links|takes you|sends you|brings you) (?:\w+ )?to) (?:up )?(?:in )?"
     r"(?:(?:the|a|an|our) )?(?:(?:new|next|short|secure|sign-?up|registration|order|booking|payment) ){0,2}(?:checkout|forms?|page|pop-?up|window|tab|link)\b", re.I)
+# A test or placeholder address (example.com, a .test name, localhost) is never a real checkout or button address.
+TEST_ADDRESS = re.compile(r"^(?:www\.)?example\.(?:com|org|net)$|(?:^|\.)(?:test|example|invalid)$|^localhost$|^127\.0\.0\.1$", re.I)
 JOINED_SCRAPS = re.compile(r"[;\u2014]|:(?!\d)|\s[-\u2013]\s")
+
+def is_test_address(url):
+    """True when url is empty, '#', or a test or placeholder address (example.com, .test, localhost). A fragment link
+    to something on the same page ("#sign-up") is a real target, not a test address."""
+    url = str(url or "").strip()
+    if not url or url == "#":
+        return True
+    if url.startswith("#"):
+        return False
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    return not host or bool(TEST_ADDRESS.search(host))
 
 # A line that only names our checkout page or the next page: with the page and the way there taken out of it, nothing is left.
 NEXT_PAGE = re.compile(r"\b(?:checkout|(?:next|payment|order|booking) (?:page|step|screen))\b", re.I)
