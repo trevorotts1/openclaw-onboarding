@@ -252,21 +252,27 @@ class Decisions:
             return None
         return found[0]
 
-    def tick(self, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+    def tick(self, now: Optional[datetime] = None, *,
+             only: Optional[Iterable[str]] = None) -> List[Dict[str, Any]]:
         """One turn of the runner's loop.
 
         Picks the recommended answer for every open decision whose 15 minutes are up; sends any reminders
         that are due; and writes the ledger line for an answer another program put in decisions.jsonl.
         Returns the events it wrote, each with `event`, `id`, `unit` and its own fields.
+        `only` names the decision ids this caller owns and times (a waiting lane names its own
+        question); every other question is left exactly as it is, picks and ledger lines alike.
         """
         when = self._now(now)
         stamp = when.isoformat(timespec="seconds")
         events: List[Dict[str, Any]] = []
         new_picks: List[Dict[str, Any]] = []
+        wanted = None if only is None else set(only)
         with _locked(self.run_dir):
             records = _load(self.run_dir)
             if self._pick:
                 for key, (rec, offset) in list(records.items()):
+                    if wanted is not None and rec["id"] not in wanted:
+                        continue
                     if rec["state"] != "open" or not timer_may_answer(rec):
                         continue
                     age = (when - _parse(rec["opened_at"])).total_seconds()
@@ -283,6 +289,8 @@ class Decisions:
                         for rec in new_picks]
             lines = _ledger.read_lines(self.run_dir / _ledger.LEDGER_FILE)
             for rec, offset in records.values():
+                if wanted is not None and rec["id"] not in wanted:
+                    continue
                 if not any(line.get("open_offset") == offset and line["event"] == "decision_opened"
                            for line in lines):
                     events.append({"event": "decision_opened", "id": rec["id"], "unit": rec["unit"],
