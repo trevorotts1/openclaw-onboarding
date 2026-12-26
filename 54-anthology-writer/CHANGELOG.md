@@ -1,4 +1,8 @@
 # Changelog — Anthology Writer (Skill 54)
+## v2.0.12 - 2026-12-26 - version surfaces reconciled
+
+- `mc_board.py` keyed Command Center calls now open through `shared-utils/safe_http.py`; the 12-25 version bump (8781e8ecd) raised skill-version.txt and SKILL.md to v2.0.12 and left ANTHOLOGY-MANIFEST.json and this changelog head at v2.0.11. Manifest and changelog head now read v2.0.12 too, so verify.sh version-consistency passes on all four surfaces. No behaviour change.
+
 ## v2.0.11 - 2026-12-15 - mc_board.py sends the box's public Host on loopback Command Center calls
 
 - `mc_board.py` (byte-identical to 50-email-engine) adds the public `Host` header on a loopback Command Center call when the box has a tenant registry, so the call is no longer refused with 403 unverified_tenant_registration. Version surfaces moved together.
