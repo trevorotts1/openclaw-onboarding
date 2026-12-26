@@ -3,6 +3,9 @@
 All notable changes to this skill are documented here.
 
 ---
+## [2.3.12] - 2026-12-25 - DIRECT EXECUTION MANDATE: owner music/TTS/sound requests are generated in this session, never routed to a card
+
+- `SKILL.md` / `INSTRUCTIONS.md`: owner order of 2026-12-25 - when the owner asks to create/generate/make music, TTS or sounds, generate it yourself in this session through the dispatch sequence; never substitute a board/card note, an escalation offer or an escalate-vs-generate choice for generation. Every spend approval, cap and owner yes the skill requires stays as it is.
 ## [2.3.11] - 2026-12-25 - fix: Suno createTask payloads without endpoint or with camelCase input validate; music dispatch sequence documented
 
 - `scripts/validate_audio_request.py`: `ai-music-api/*` model with no endpoint field now infers `/api/v1/jobs/createTask` instead of falling through to the legacy model check; camelCase input keys are normalized to snake_case for validation with a warning that the request file must be rewritten snake_case before Skill 74 submit (live schema rejects camelCase at dispatch). Two self-test cases added (no-endpoint, camelCase), both exit 0; full self-test green.
