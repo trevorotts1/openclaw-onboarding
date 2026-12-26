@@ -1,5 +1,6 @@
 """Offline regression tests: no client runtime, provider calls or configuration writes."""
 import ast
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -380,6 +381,91 @@ process.stdout.write(JSON.stringify(out));})();'''
             self.assertNotIn('target["skills"] = []', src)
             self.assertNotIn("r'^# SOUL", src)
         self.assertIn('cp -R "$EXTRACTED_DIR/shared-utils/."', (ROOT / 'update-skills.sh').read_text())
+
+MEDIA_BULLET_PREFIX = '  - MEDIA GENERATION EXCEPTION (Skill 68 direct execution, owner order 2026-12-25):'
+# POLICY on main at 869adb137 before the media-generation exception. Removing the
+# one media bullet must reproduce this exact string: every other routing rule
+# stays word for word.
+MAIN_POLICY_SHA256 = 'e356a106f476e1d5eb69f15e3de08d790bc9fc708eaf9eec7c564ada1a7d4308'
+SOP_ROUTING = ROOT / '23-ai-workforce-blueprint/master-orchestrator-dept/SOP-00-Owner-Task-Routing.md'
+MANDATE_PREFIX = 'DIRECT EXECUTION MANDATE (owner order 2026-12-25):'
+MANDATE_SKILL = (
+    'DIRECT EXECUTION MANDATE (owner order 2026-12-25): when the owner asks you to '
+    'create/generate/make music, TTS or sounds, generate it YOURSELF in this session '
+    'through the dispatch sequence below. Never substitute a board/card note, an '
+    'escalation offer, or an escalate-vs-generate choice for generation. The request '
+    'to create is the direction to execute. Generation normally completes in minutes.'
+)
+MANDATE_INSTRUCTIONS = (
+    'DIRECT EXECUTION MANDATE (owner order 2026-12-25): a request to create/generate/make '
+    'music, TTS or sounds is executed BY YOU in this session via the sequences below. Do not '
+    'route it to a card INSTEAD of generating, do not log a note and stop, do not ask the '
+    'owner to pick escalate-vs-generate. The request to create is the direction to execute.'
+)
+
+class MediaGenerationExceptionTests(unittest.TestCase):
+    def test_media_exception_sits_right_after_new_work_in_policy(self):
+        lines = POLICY.splitlines()
+        media = [i for i, line in enumerate(lines) if line.startswith(MEDIA_BULLET_PREFIX)]
+        new_work = [i for i, line in enumerate(lines) if line.startswith('  - NEW WORK:')]
+        self.assertEqual(len(media), 1)
+        self.assertEqual(len(new_work), 1)
+        self.assertEqual(media[0], new_work[0] + 1)
+
+    def test_media_exception_is_media_generation_only_and_keeps_spend_approvals(self):
+        bullet = next(l for l in POLICY.splitlines() if l.startswith(MEDIA_BULLET_PREFIX))
+        for needle in (
+            'MEDIA GENERATION ONLY',
+            'music, a song, TTS/voiceover, a sound, a picture/image or a video',
+            'Skill 68 kie-audio for music and sound, the image and video skills',
+            'you generate it YOURSELF in this session through that skill\'s dispatch sequence end to end',
+            'Do NOT run mc-route.sh task/existing INSTEAD of generating',
+            'Never substitute a board/card note, an escalation offer or an escalate-vs-generate choice',
+            'the request to create IS the direction to execute',
+            'Every spend approval, cap and owner yes the skills require stays exactly as it is.',
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, bullet)
+
+    def test_every_other_routing_rule_stays_word_for_word(self):
+        lines = POLICY.splitlines(keepends=True)
+        kept = [line for line in lines if not line.startswith(MEDIA_BULLET_PREFIX)]
+        self.assertEqual(len(lines) - len(kept), 1)
+        self.assertEqual(
+            hashlib.sha256(''.join(kept).encode()).hexdigest(), MAIN_POLICY_SHA256)
+        for clause in (
+            '  - NEW WORK: if the owner asks for any work',
+            '  - EXISTING WORK: if the owner asks about work already underway',
+            '  - CONVERSATION: if it is only a question, an opinion or small talk, just answer — no call.',
+            '  - COUNCIL ASK (narrow exception):',
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, POLICY)
+
+    def test_media_exception_present_once_in_agents_and_sop(self):
+        for path in (ROOT / 'AGENTS.md', SOP_ROUTING):
+            text = path.read_text()
+            with self.subTest(path=str(path)):
+                self.assertEqual(text.count(MEDIA_BULLET_PREFIX), 1)
+                region = text[text.index(POLICY_MARKER) + len(POLICY_MARKER) + 1:
+                              text.index(POLICY_END_MARKER)]
+                lines = region.splitlines()
+                media = [i for i, line in enumerate(lines) if line.startswith(MEDIA_BULLET_PREFIX)]
+                new_work = [i for i, line in enumerate(lines) if line.startswith('  - NEW WORK:')]
+                self.assertEqual(len(media), 1)
+                self.assertEqual(media[0], new_work[0] + 1)
+                self.assertEqual(lines[media[0]], next(
+                    l for l in POLICY.splitlines() if l.startswith(MEDIA_BULLET_PREFIX)))
+
+    def test_direct_execution_mandate_in_skill_68(self):
+        for name, mandate in (
+            ('SKILL.md', MANDATE_SKILL),
+            ('INSTRUCTIONS.md', MANDATE_INSTRUCTIONS),
+        ):
+            text = (ROOT / '68-kie-audio' / name).read_text()
+            with self.subTest(name=name):
+                self.assertEqual(text.count(MANDATE_PREFIX), 1)
+                self.assertIn(mandate, text)
 
 if __name__ == '__main__':
     unittest.main()
