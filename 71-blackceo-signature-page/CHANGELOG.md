@@ -1,3 +1,9 @@
+## [1.3.61] - 2026-12-25 - run-event shipping never follows a redirect
+
+- `scripts/stage_gate.py`, `scripts/ship_run_events.py`: the optional run-event bearer POST uses shared-utils/safe_http.py `open_keyed` and does not send the event or token to a redirect target (the gate spools or warns as before).
+- `references/external-authorities.json`: the Skill 74 adapter pin follows the repaired `74-kie-live-adapter/scripts/kie_live_adapter.py` (blob f26c30a4, 2026-12-25).
+- Versions 1.3.54 to 1.3.60 belong to main and other branches; 1.3.61 is this branch's number.
+
 ## [1.3.58] - 2026-12-25 - a headline and a step line are finished sentences, and the sign-up popup says what happens to the visitor's details
 
 - `shared-utils/signature_launch/design/conversion/conversion_plan.py`: a headline (a section's, the closing one, or the popup's) or a step line that is two scraps joined by a semicolon, a colon or a dash is refused, as a line under a button already is (Trevor's page rule 4, approved 1:50 PM Eastern). Those two places only: body text is never checked. A good short headline passes.

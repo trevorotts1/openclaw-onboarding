@@ -411,7 +411,7 @@ class TestArchiveAsync:
 #
 # These tests close that hole: they pass ``requester=None`` so the REAL
 # ``_http_request`` runs, and stub only the lowest-level network transport
-# (``urllib.request.urlopen``) — never the ``_http_request``/``requester``
+# (``_open_keyed``) — never the ``_http_request``/``requester``
 # seam itself — so the positional-vs-keyword mismatch on every real call site
 # is actually exercised, offline, with no live GitHub call.
 import io
@@ -473,7 +473,7 @@ class TestLivePathTokenKwarg:
         ``_http_request`` via ``resolve_authenticated_owner(..., requester=None)``.
         Pre-fix this raises TypeError uncaught (no try/except at this layer);
         post-fix it returns the resolved login."""
-        monkeypatch.setattr(urllib.request, "urlopen", _fake_live_urlopen)
+        monkeypatch.setattr(gha, "_open_keyed", _fake_live_urlopen)
         owner = gha.resolve_authenticated_owner("live-token-value", requester=None)
         assert owner == "live-owner"
 
@@ -484,7 +484,7 @@ class TestLivePathTokenKwarg:
         raises TypeError inside the try/except, so the job records a
         'failed' receipt whose error message IS the captured TypeError.
         Post-fix: a 'created' receipt with verify.ok True."""
-        monkeypatch.setattr(urllib.request, "urlopen", _fake_live_urlopen)
+        monkeypatch.setattr(gha, "_open_keyed", _fake_live_urlopen)
 
         project_dir = tmp_path / "proj"
         project_dir.mkdir()

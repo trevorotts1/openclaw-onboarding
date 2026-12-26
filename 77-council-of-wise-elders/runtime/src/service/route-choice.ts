@@ -246,6 +246,7 @@ async function fetchModelIds(
     response = await doFetch(`${compatible.baseUrl.replace(/\/+$/, '')}/models`, {
       method: 'GET',
       headers,
+      redirect: 'error', // the key never follows a redirect, even on the same host
       signal: AbortSignal.timeout(MODEL_LIST_TIMEOUT_MS),
     });
   } catch (error) {

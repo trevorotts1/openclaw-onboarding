@@ -1,4 +1,9 @@
 # Council of Wise Elders (77): Changelog
+## v1.0.94 - 2026-12-25 - the model-list call refuses a redirect
+
+- `runtime/src/service/route-choice.ts`: the GET {baseUrl}/models call that carries the provider bearer now sets `redirect: 'error'`, so a redirect is refused and the key goes to the first address only (same-origin redirects included). The runtime is rebuilt and the package regenerated. Test: `runtime/tests/route-choice.test.ts`.
+- `scripts/ghl-client-emails.py`: the GoHighLevel bearer call uses shared-utils/safe_http.py `open_keyed` and never follows a redirect.
+
 ## v1.0.91 - 2026-12-10 - G3 lockstep toward current main: PR 4304 content now differs from main v1.0.90, so the version moves once more
 
 - Main already shipped v1.0.90 (R21 lockstep roll). This PR changes skill content again, so G3 requires a fresh bump relative to main; 1.0.91 keeps every version marker in step. No behaviour change beyond PR 4304 itself.

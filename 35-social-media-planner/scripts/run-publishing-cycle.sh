@@ -562,6 +562,34 @@ _cc_outbox_drain() {
   command -v python3 >/dev/null 2>&1 || return 0
   CC_LOOPBACK_HOST="$(cc_loopback_host "$CC_BASE")" python3 - "$f" "$CC_BASE" "$CC_TOKEN" "$CC_WEBHOOK_SECRET" <<'PYEOF' 2>/dev/null || true
 import hashlib, hmac, json, os, sys, time, urllib.request, urllib.error
+
+def _safe_http():
+    """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
+    import importlib.util, os, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents,
+             pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+    for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("safe_http", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def open_keyed(request, *args, context=None, **kwargs):
+        https = urllib.request.HTTPSHandler(context=context)
+        return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+
+    def open_download(request, *args, **kwargs):
+        for name in set(request.headers) - {"User-agent", "Accept", "Range"}:
+            request.add_unredirected_header(name, request.headers.pop(name))
+        return urllib.request.urlopen(request, *args, **kwargs)
+    return types.SimpleNamespace(open_keyed=open_keyed, open_download=open_download)
+
+_open_keyed = _safe_http().open_keyed
 path, base, token, secret = sys.argv[1:5]
 try:
     lines = [ln for ln in open(path).read().splitlines() if ln.strip()]
@@ -586,7 +614,7 @@ def call(op):
         headers["Host"] = os.environ["CC_LOOPBACK_HOST"]
     req = urllib.request.Request(f"{base}/api/tasks/ingest", data=raw, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=8) as resp:
+        with _open_keyed(req, timeout=8) as resp:
             return resp.getcode()
     except urllib.error.HTTPError as exc:
         return exc.code

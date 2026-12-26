@@ -524,7 +524,6 @@ with tempfile.TemporaryDirectory(prefix="rr015-c8-") as td:
 # that FLEET export change belongs to the manifest/export owner.
 # --------------------------------------------------------------------------
 with tempfile.TemporaryDirectory(prefix="rr015-c9-") as td:
-    import urllib.request
 
     seen = []
 
@@ -540,8 +539,8 @@ with tempfile.TemporaryDirectory(prefix="rr015-c9-") as td:
         def __exit__(self, *a):
             return False
 
-    _real_urlopen = urllib.request.urlopen
-    urllib.request.urlopen = lambda req, timeout=None: (seen.append(req.headers), _Resp())[1]
+    _real_open = client._open_keyed
+    client._open_keyed = lambda req, timeout=None: (seen.append(req.headers), _Resp())[1]
     try:
         clear_state()
         os.environ[client.SECRET_ENV] = "fixture-v1-secret-value"
@@ -579,7 +578,7 @@ with tempfile.TemporaryDirectory(prefix="rr015-c9-") as td:
         check(client.sends_v2_headers() is False,
               "v2 header emission is OFF by default (live intake reads only x-rescue-secret)")
     finally:
-        urllib.request.urlopen = _real_urlopen
+        client._open_keyed = _real_open
 
 # --------------------------------------------------------------------------
 # CASE 10: the intake's boxEnrolled verdict rides EVERY accepted body and must
@@ -667,19 +666,18 @@ with tempfile.TemporaryDirectory(prefix="rr015-c10b-") as td:
 with tempfile.TemporaryDirectory(prefix="rr015-c11-") as td:
     import io
     import urllib.error
-    import urllib.request
 
     creds("v1")
     calls = []
     answers = {"body": b'{"accepted":false,"status":"rate_limited","retryAfterSeconds":60}'}
 
-    def _urlopen_429(req, timeout=None):
+    def _open_429(req, timeout=None):
         calls.append(1)
         raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {},
                                      io.BytesIO(answers["body"]))
 
-    _real_urlopen = urllib.request.urlopen
-    urllib.request.urlopen = _urlopen_429
+    _real_open = client._open_keyed
+    client._open_keyed = _open_429
     try:
         os.environ["EWS_STATE_DIR"] = td
         r = client.admit(td, box="box-rr015-shed", problem_text="shed fixture",
@@ -706,7 +704,7 @@ with tempfile.TemporaryDirectory(prefix="rr015-c11-") as td:
         check(r2["status"] == "failed" and not r2.get("shed"),
               "non-JSON 429 stays failed/retryable (not a shed)", r2)
     finally:
-        urllib.request.urlopen = _real_urlopen
+        client._open_keyed = _real_open
         clear_state()
 
 # --------------------------------------------------------------------------
