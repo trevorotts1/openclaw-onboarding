@@ -395,6 +395,9 @@ def parse_pricing(raw):
             "per-1k-chars" if _PER_KCHARS_RE.search(text) else
             "per-character" if _PER_CHAR_RE.search(text) else
             "per-image" if _PER_IMAGE_RE.search(text) else "per-job")
+    if unit == "per-1m-tokens":
+        # Token-billed prose states the rate once and follows with bare figures: "cached text input 225 ($1.125)".
+        nums += [float(x.replace(",", "")) for x in _TOKEN_BARE_FIG_RE.findall(text)]
     return {"credits_min": min(nums) if nums else None, "credits_max": max(nums) if nums else None,
             "unit": unit, "all": nums}
 

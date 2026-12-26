@@ -41,13 +41,10 @@ in each table.
 | Kling 3.0 Omni | 720p | 4 | $4.34 | $8.62 | +$0.86 |
 | Kling 3.0 Omni | 1080p | 4 | $5.54 | $11.02 | +$1.10 |
 | Gemini Omni Flash 1.1 | 720p and 1080p (same price) | 6 | $3.96 | $7.86 | +$0.78 |
-| Seedance 2.5 | 720p | 4 | $19.04 | $38.02 | +$3.80 |
-| Seedance 2.5 **(PREMIUM)** | 1080p | 4 | $47.54 | $95.02 | +$9.50 |
 | Wan 3.0 | 720p | 4 | $4.94 | $9.82 | +$0.98 |
 | Wan 3.0 | 1080p | 4 | $9.74 | $19.42 | +$1.94 |
 | Kling 3.0 | 720p (std) | 4 | $4.34 | $8.62 | +$0.86 |
 | Kling 3.0 | 1080p (pro) | 4 | $5.54 | $11.02 | +$1.10 |
-| Seedance 2.0 Mini | 720p (no 1080p) | 4 | $2.60 | $5.14 | +$0.51 |
 
 ### 90 seconds
 
@@ -63,13 +60,10 @@ in each table.
 | Kling 3.0 Omni | 720p | 6 | $6.48 | $12.90 | +$1.28 |
 | Kling 3.0 Omni | 1080p | 6 | $8.28 | $16.50 | +$1.64 |
 | Gemini Omni Flash 1.1 | 720p and 1080p (same price) | 9 | $5.91 | $11.76 | +$1.17 |
-| Seedance 2.5 | 720p | 6 | $28.53 | $57.00 | +$5.69 |
-| Seedance 2.5 **(PREMIUM)** | 1080p | 6 | $71.28 | $142.50 | +$14.24 |
 | Wan 3.0 | 720p | 6 | $7.38 | $14.70 | +$1.46 |
 | Wan 3.0 | 1080p | 6 | $14.58 | $29.10 | +$2.90 |
 | Kling 3.0 | 720p (std) | 6 | $6.48 | $12.90 | +$1.28 |
 | Kling 3.0 | 1080p (pro) | 6 | $8.28 | $16.50 | +$1.64 |
-| Seedance 2.0 Mini | 720p (no 1080p) | 6 | $3.87 | $7.68 | +$0.76 |
 
 ### 2 minutes
 
@@ -92,13 +86,10 @@ rows prices these; the live card still reads Skill 74.
 | Kling 3.0 Omni | 720p | 8 | $8.62 | $17.18 | +$1.71 |
 | Kling 3.0 Omni | 1080p | 8 | $11.02 | $21.98 | +$2.19 |
 | Gemini Omni Flash 1.1 | 720p and 1080p (same price) | 12 | $7.86 | $15.66 | +$1.56 |
-| Seedance 2.5 | 720p | 8 | $38.02 | $75.98 | +$7.59 |
-| Seedance 2.5 **(PREMIUM)** | 1080p | 8 | $95.02 | $189.98 | +$18.99 |
 | Wan 3.0 | 720p | 8 | $9.82 | $19.58 | +$1.95 |
 | Wan 3.0 | 1080p | 8 | $19.42 | $38.78 | +$3.87 |
 | Kling 3.0 | 720p (std) | 8 | $8.62 | $17.18 | +$1.71 |
 | Kling 3.0 | 1080p (pro) | 8 | $11.02 | $21.98 | +$2.19 |
-| Seedance 2.0 Mini | 720p (no 1080p) | 8 | $5.14 | $10.22 | +$1.02 |
 
 ### 3 minutes
 
@@ -114,13 +105,10 @@ rows prices these; the live card still reads Skill 74.
 | Kling 3.0 Omni | 720p | 12 | $12.90 | $25.74 | +$2.57 |
 | Kling 3.0 Omni | 1080p | 12 | $16.50 | $32.94 | +$3.29 |
 | Gemini Omni Flash 1.1 | 720p and 1080p (same price) | 18 | $11.76 | $23.46 | +$2.34 |
-| Seedance 2.5 | 720p | 12 | $57.00 | $113.94 | +$11.39 |
-| Seedance 2.5 **(PREMIUM)** | 1080p | 12 | $142.50 | $284.94 | +$28.49 |
 | Wan 3.0 | 720p | 12 | $14.70 | $29.34 | +$2.93 |
 | Wan 3.0 | 1080p | 12 | $29.10 | $58.14 | +$5.81 |
 | Kling 3.0 | 720p (std) | 12 | $12.90 | $25.74 | +$2.57 |
 | Kling 3.0 | 1080p (pro) | 12 | $16.50 | $32.94 | +$3.29 |
-| Seedance 2.0 Mini | 720p (no 1080p) | 12 | $7.68 | $15.30 | +$1.52 |
 
 ### 5 minutes
 
@@ -136,13 +124,10 @@ rows prices these; the live card still reads Skill 74.
 | Kling 3.0 Omni | 720p | 20 | $21.46 | $42.86 | +$4.28 |
 | Kling 3.0 Omni | 1080p | 20 | $27.46 | $54.86 | +$5.48 |
 | Gemini Omni Flash 1.1 | 720p and 1080p (same price) | 30 | $19.56 | $39.06 | +$3.90 |
-| Seedance 2.5 | 720p | 20 | $94.96 | $189.86 | +$18.98 |
-| Seedance 2.5 **(PREMIUM)** | 1080p | 20 | $237.46 | $474.86 | +$47.48 |
 | Wan 3.0 | 720p | 20 | $24.46 | $48.86 | +$4.88 |
 | Wan 3.0 | 1080p | 20 | $48.46 | $96.86 | +$9.68 |
 | Kling 3.0 | 720p (std) | 20 | $21.46 | $42.86 | +$4.28 |
 | Kling 3.0 | 1080p (pro) | 20 | $27.46 | $54.86 | +$5.48 |
-| Seedance 2.0 Mini | 720p (no 1080p) | 20 | $12.76 | $25.46 | +$2.54 |
 
 ### 10 minutes (long version)
 
@@ -163,13 +148,10 @@ the per-second models, 8-second clips for Veo, 10-second clips for Gemini.
 | Kling 3.0 Omni | 720p | 40 | $42.86 | $85.66 | +$8.56 |
 | Kling 3.0 Omni | 1080p | 40 | $54.86 | $109.66 | +$10.96 |
 | Gemini Omni Flash 1.1 | 720p and 1080p (same price) | 60 | $39.06 | $78.06 | +$7.80 |
-| Seedance 2.5 | 720p | 40 | $189.86 | $379.66 | +$37.96 |
-| Seedance 2.5 **(PREMIUM)** | 1080p | 40 | $474.86 | $949.66 | +$94.96 |
 | Wan 3.0 | 720p | 40 | $48.86 | $97.66 | +$9.76 |
 | Wan 3.0 | 1080p | 40 | $96.86 | $193.66 | +$19.36 |
 | Kling 3.0 | 720p (std) | 40 | $42.86 | $85.66 | +$8.56 |
 | Kling 3.0 | 1080p (pro) | 40 | $54.86 | $109.66 | +$10.96 |
-| Seedance 2.0 Mini | 720p (no 1080p) | 40 | $25.46 | $50.86 | +$5.08 |
 
 ### Rates used (silent, no audio)
 
@@ -182,10 +164,8 @@ the per-second models, 8-second clips for Veo, 10-second clips for Gemini.
 | MiniMax H3 (minimax-h3/image-to-video; minimax-h3/*) | **image-to-video measured (N-55): 32/40/48/56/64 credits for 4/5/6/7/8 s**; 768P per KIE pricing (owner directive 2026-10-22) | **reference-to-video measured: 32/56/64/72/64 credits for 4/5/6/7/8 s** (the 8 s reading is lower than the 7 s reading exactly as measured - recorded, not smoothed); 2K per KIE pricing | 15 s (4-15) | Yes, both |
 | Kling 3.0 Omni (kling-3.0-omni/*) | 720p $0.07/s | 1080p $0.09/s | 15 s (3-15) | Yes, both |
 | Gemini Omni Flash 1.1 (google/gemini-omni-flash-1-1) | 720p $0.63 per 10 s clip (126 cr) | 1080p same $0.63 | 10 s (4, 6, 8 or 10) | Yes, both |
-| Seedance 2.5 (bytedance/seedance-2-5) | 720p $0.315/s | 1080p $0.79/s | 30 s (4-30) | Yes, both |
 | Wan 3.0 (wan/3-0-video) | 720p $0.08/s | 1080p $0.16/s | 30 s (2-30) | Yes, both |
 | Kling 3.0 (kling-3.0/video; std=720p, pro=1080p) | 720p $0.07/s | 1080p $0.09/s | 15 s (3-15) | Yes, both |
-| Seedance 2.0 Mini (bytedance/seedance-2-mini) | 720p $0.041/s | 1080p not offered (480p/720p only) | 15 s (4-15) | Yes, both |
 | HappyWan (happywan/video) | 480P $0.05/s, 720P $0.10/s | 1080P $0.20/s | 45 s (2-45) | Yes, both |
 
 ### Measured prices (N-55; a cost estimate refuses only a model with no price)

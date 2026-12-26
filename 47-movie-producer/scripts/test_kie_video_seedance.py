@@ -34,7 +34,7 @@ pattern as test_kie_adapter_resultjson_decode.py):
      createTask, a too-short one fails schema validation); a submit-time
      exception surfaces as a failed ToolResult, never a crash.
   8. gemini-omni-video: one retry on a transient image-fetch failure, a
-     fallback to veo3_fast on any other failure, createTask never resent after
+     fallback to veo3_lite on any other failure, createTask never resent after
      a network error.
 
 Run:  python3 47-movie-producer/scripts/test_kie_video_seedance.py
@@ -319,7 +319,7 @@ def main() -> int:
           "bytedance/seedance-1.5-pro" in (res_err.error or ""), detail=res_err.error)
     check("createTask was sent exactly once (never retried after a network error)", len(ft.create_calls) == 1)
 
-    print("== gemini-omni-video: transient image-fetch -> one retry; other failure -> veo3_fast fallback ==")
+    print("== gemini-omni-video: transient image-fetch -> one retry; other failure -> veo3_lite fallback ==")
     ft = base.FakeKieTransport()
     ft.prompt_max = len("a calm lake")
     ft.record_queue = [{"code": 200, "data": {"taskId": "a", "state": "fail", "failMsg": "image fetch failed"}}]
@@ -331,8 +331,8 @@ def main() -> int:
     ft.prompt_max = len("a calm lake")
     ft.record_queue = [{"code": 200, "data": {"taskId": "a", "state": "fail", "failMsg": "content policy violation"}}]
     res_fb = base.fresh_tool(vid, "KieVideo", ft).execute({"prompt": "a calm lake", "output_path": str(tmp / "g2.mp4")})
-    check("a non-transient gemini failure is NOT resubmitted (one createTask) and falls back to veo3_fast",
-          res_fb.success and res_fb.data["model"] == "veo3_fast" and len(ft.create_calls) == 1 and len(ft.veo_calls) == 1,
+    check("a non-transient gemini failure is NOT resubmitted (one createTask) and falls back to veo3_lite",
+          res_fb.success and res_fb.data["model"] == "veo3_lite" and len(ft.create_calls) == 1 and len(ft.veo_calls) == 1,
           detail=str(getattr(res_fb, "error", "")))
 
     print("== credit preflight: a real shortfall blocks before createTask ==")

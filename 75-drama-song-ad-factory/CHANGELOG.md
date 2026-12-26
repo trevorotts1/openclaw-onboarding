@@ -4,6 +4,13 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.269 - 2026-12-26 - Seedance leaves the card; Veo 3.1 Lite replaces Veo 3.1
+
+- `scripts/core/choice_card/video_models/video_model_rates.json`: the Seedance 2.5 and Seedance 2.0 Mini rows are retired (KIE no longer sells either; gone from its live list, pages 404). The card now offers MiniMax H3 (recommended, row 1) and Veo 3.1 Lite (row 2, tier `veo3_lite`, 720P 30 credits per video = $0.15 per clip). `veo3_fast`/`veo3` are no longer available (KIE, 2026-12-09). Ultra prices at Lite 4K (150 credits = $0.75).
+- `scripts/core/choice_card/video_models/video_models.py`: `retired_lock_sentence(locked)` gives one plain sentence when a campaign's lock names a model KIE no longer sells, and `chosen()` raises `ModelResolutionError` `MODEL_RETIRED` with it instead of silently falling back to the recommended model.
+- `scripts/core/kie_dispatch/model_lock.py` + `references/price-menu.md`: the Seedance ids leave the allowed menu list (and its price-menu rows); also in `scripts/core/frame_support/frame_support.py`.
+- Tests: `test_video_models.py` (new tests: a model missing from the price list is never offered; a locked Seedance campaign is told and asked again), `test_video_model_registry_r3.py`, `frame_support/test_frame_support.py`, `kie_dispatch` model-lock tests, `style_defaults/test_card_gate_f15.py`, `choice_card/intake_card/test_intake_session.py`.
+
 ## v2.9.267 - 2026-12-25 - word choices {a|b|c} are resolved before a text or email is built
 
 - `scripts/core/ghl_sender/ghl_sender.py` resolves `{a|b|c}` word choices in `build_body` through `shared-utils/ghl/spintax.py` for the text, email subject and email html. Plain text and merge fields stay untouched; no raw choice braces reach the request bytes.

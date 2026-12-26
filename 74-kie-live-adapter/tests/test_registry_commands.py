@@ -507,19 +507,20 @@ class RealPricing(Base):
         """Registry-wide: no model whose pricing text is per second is labeled per-job; duration prices stay per-job."""
         reg = json.loads(slurp(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "references", "kie-model-registry.json")))
         per_second_ids = {
-            "bytedance/seedance-2", "bytedance/seedance-2-5", "bytedance/seedance-2-fast", "bytedance/seedance-2-mini",
-            "bytedance/seedance-1.5-pro", "happyhorse/text-to-video", "happyhorse-1-1/text-to-video", "kling-3.0/video",
+            "pixverse-v7/text-to-video", "kling-4.5-preview/text-to-video", "wan/2-5-text-to-video",
+            "ltx/2-5-pro-text-to-video", "hailuo/02-text-to-video-standard", "happyhorse/text-to-video", "happyhorse-1-1/text-to-video", "kling-3.0/video",
             "kling-3.0-omni/text-to-video", "kling-3.0/motion-control", "kling/v3-turbo-text-to-video",
             "pixverse-v6/text-to-video", "minimax-h3/text-to-video", "wan/3-0-video", "wan/3-0-video-prime",
             "wan/2-2-a14b-speech-to-video-turbo", "wan/2-2-animate-move", "grok-imagine/text-to-video",
             "kling/ai-avatar-pro", "hailuo/02-image-to-video-pro", "wan/2-7-text-to-video", "infinitalk/from-audio"}
-        per_job_ids = {"kling/v2-1-pro", "kling/v2-1-master-text-to-video", "wan/2-6-text-to-video", "runway",
-                       "kling/v2-5-turbo-text-to-video-pro", "veo-3-1", "gpt-image-2-6/sunburst-text-to-image"}
+        per_job_ids = {"kling/v2-1-pro", "kling/v2-1-standard", "wan/2-6-text-to-video", "kling-2.6/text-to-video",
+                       "kling/v2-5-turbo-text-to-video-pro", "veo-3-1"}
         by = {m["id"]: m for m in reg["models"]}
         for i in per_second_ids:
             self.assertEqual(by[i]["pricing"]["unit"], "per-second", i)
         for i in per_job_ids:
             self.assertEqual(by[i]["pricing"]["unit"], "per-job", i)
+        self.assertEqual(by["gpt-image-2-6/sunburst-text-to-image"]["pricing"]["unit"], "per-1m-tokens")
         import re
         phrase = re.compile(r"(?i)credits?\b[^\n]{0,40}?(?:/|／|per\s+(?:video[\s-])?)\s*(?:s|sec|second)s?\b")
         for m in reg["models"]:

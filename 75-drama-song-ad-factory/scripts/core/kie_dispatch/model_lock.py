@@ -49,10 +49,8 @@ ALLOWED_VIDEO_MODELS = (
     "minimax-h3/*",
     "kling-3.0-omni/*",
     "google/gemini-omni-flash-1-1",
-    "bytedance/seedance-2-5",
     "wan/3-0-video",
     "kling-3.0/video",
-    "bytedance/seedance-2-mini",
     "happywan/video",
 )
 

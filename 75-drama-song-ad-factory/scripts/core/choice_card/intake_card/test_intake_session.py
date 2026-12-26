@@ -309,7 +309,7 @@ class IntakeSessionTest(unittest.TestCase):
         db = self.run / "control" / "state.sqlite3"
         self.assertEqual(model_lock.read_locked_model(db, self.run.name),
                          expected.get("lock", expected["kie_model"]))
-        request = models.request_for_run(db, st["run_id"], "A silent scene.", 5,
+        request = models.request_for_run(db, st["run_id"], "A silent scene.", 8,
                                          first_frame_url="https://example.com/frame.png")
         self.assertEqual(request["model"], expected["kie_model"])
         self.assertEqual(st["model_lock"]["provider_identity"]["kie_model"], expected["kie_model"])
@@ -368,7 +368,7 @@ class IntakeSessionTest(unittest.TestCase):
         from choice_card.video_models import video_models as models
         qs, st = self.model_turns(2)
         row = models.model_for(2)
-        altered = dict(row, kie_model="veo-3-1")
+        altered = dict(row, kie_model="minimax-h3/image-to-video")
         with patch.object(models, "model_for", return_value=altered):
             st = session.process(["yes"], qs, run_dir=self.run, purpose_flow=False)
         self.assertFalse(st["done"])
