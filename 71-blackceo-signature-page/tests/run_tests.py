@@ -47,6 +47,8 @@ MODULES = [
     "test_supplied_size_check.py",
     "test_swarm_runner.py",
     "test_swarm_runner_session_id.py",
+    # XN002: the short texts rule, one file under references, read by the copy stage and the Skill 86 desk.
+    "test_short_texts_rule.py",
     "test_browser_hygiene.py",
     "test_shipper.py",
     "test_suppress_fixture.py",

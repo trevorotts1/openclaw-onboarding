@@ -358,6 +358,27 @@ def test_the_answer_travels_to_plain_captions_too(tools, tmp_path, monkeypatch):
     assert style.split(",")[-3:] == ["50", "129", "433"]
 
 
+def test_a_mac_drawn_title_and_card_never_start_above_the_top_margin(tools, tmp_path, monkeypatch):
+    """The Mac's own drawing starts the title and the end card no higher than the margin the page
+    uses (max of 16 percent of the height and the where answer's top margin)."""
+    from final_assembler import captions_burn
+    tools.install("osascript")
+    video = tmp_path / "join.mp4"
+    video.write_text("720 1280 240 0")                          # a tall picture the stand-ins can read
+    told = polish.make(video, _asked_where("TikTok ad"), DOC, tmp_path / "made", PLAIN)
+    assert told["engine"] == PLAIN
+    (job,) = [json.loads(Path(c[-1]).read_text()) for c in tools.asked() if c[0] == "osascript"]
+    look = captions_burn.caption_style(720, 1280, where="TikTok ad")
+    assert job["top"] == pytest.approx(max(1280 * 0.16, look["top_margin_px"]))
+    assert "Math.min(job.height + (job.height + tall) / 2" in polish.MAC
+    assert "2 * job.height - (job.top || 0)" in polish.MAC
+    told = polish.make(paper(tmp_path / "other.mp4"), ASKED, DOC, tmp_path / "none", PLAIN)
+    assert told["engine"] == PLAIN
+    (plain_job,) = [json.loads(Path(c[-1]).read_text()) for c in tools.asked()
+                    if c[0] == "osascript" and str(tmp_path / "none") in c[-1]]
+    assert plain_job["top"] == pytest.approx(48 * 0.16)        # no where answer: today's 16 percent
+
+
 # ── stand-ins for the programs ──────────────────────────────────────────────
 
 #: A stand-in for every program. What it "makes" says its width, its height, its frames and whether
