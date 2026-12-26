@@ -2535,7 +2535,7 @@ class OperatorAlert(unittest.TestCase):
             sent["text"] = json.loads(req.data)["text"]
             return Resp()
         with mock.patch.object(fleet_notify, "alert_target", return_value=("https://x/alert", "H", "s")), \
-             mock.patch.object(fleet_notify.urllib.request, "urlopen", side_effect=urlopen):
+             mock.patch.object(fleet_notify, "_open_keyed", side_effect=urlopen):
             ok = fleet_notify.send_telegram("reset refused: scripts/watchdog-cc.sh not_restored *x* [y]")
         self.assertTrue(ok[0])
         self.assertEqual(sent["text"], "reset refused: scripts/watchdog-cc.sh not\\_restored \\*x\\* \\[y]")

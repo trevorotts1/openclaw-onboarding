@@ -146,6 +146,35 @@ _SOURCE_KEY_RE = re.compile(
 _PENDING_PREFIX = "evt-"
 
 
+def _safe_http():
+    """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
+    import importlib.util, os, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents,
+             pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+    for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("safe_http", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def open_keyed(request, *args, context=None, **kwargs):
+        https = urllib.request.HTTPSHandler(context=context)
+        return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+
+    def open_download(request, *args, **kwargs):
+        for name in set(request.headers) - {"User-agent", "Accept", "Range"}:
+            request.add_unredirected_header(name, request.headers.pop(name))
+        return urllib.request.urlopen(request, *args, **kwargs)
+    return types.SimpleNamespace(open_keyed=open_keyed, open_download=open_download)
+
+_open_keyed = _safe_http().open_keyed
+
+
 def _cc_host_header(url):
     """{"Host": <public host>} for a loopback Command Center call on a box whose
     tenant registry has no loopback entry (else the call gets 403
@@ -484,7 +513,7 @@ class HqHttpTransport:
     def __init__(self, url=None, timeout=EMIT_TIMEOUT_SECONDS, opener=None):
         self.url = url if url is not None else os.environ.get("HQ_CC_ACTIVITY_URL", "")
         self.timeout = timeout
-        self._opener = opener or urllib.request.urlopen
+        self._opener = opener or _open_keyed
 
     def configured(self) -> bool:
         return bool(self.url)

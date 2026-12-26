@@ -154,7 +154,7 @@ reference tasks REQUIRE `&model_name=agnes-video-2.5-flash`. Use the consistent
 safe form for every Flash task:
 
 ```bash
-curl --location --request GET \
+curl --location --max-redirs 0 --request GET \
   'https://apihub.agnes-ai.com/agnesapi?video_id=<VIDEO_ID>&model_name=agnes-video-2.5-flash' \
   --header "Authorization: Bearer $AGNES_AI_API_KEY"
 ```
@@ -231,12 +231,12 @@ curl -X POST https://apihub.agnes-ai.com/v1/videos \
 ### V2.0 retrieve
 
 ```bash
-curl --location --request GET \
+curl --location --max-redirs 0 --request GET \
   'https://apihub.agnes-ai.com/agnesapi?video_id=<VIDEO_ID>' \
   --header "Authorization: Bearer $AGNES_AI_API_KEY"
 
 # optional explicit model form:
-curl --location --request GET \
+curl --location --max-redirs 0 --request GET \
   'https://apihub.agnes-ai.com/agnesapi?video_id=<VIDEO_ID>&model_name=agnes-video-v2.0' \
   --header "Authorization: Bearer $AGNES_AI_API_KEY"
 ```
@@ -244,7 +244,7 @@ curl --location --request GET \
 Legacy-compatible by `task_id`:
 
 ```bash
-curl --location --request GET \
+curl --location --max-redirs 0 --request GET \
   'https://apihub.agnes-ai.com/v1/videos/<TASK_ID>' \
   --header "Authorization: Bearer $AGNES_AI_API_KEY"
 ```

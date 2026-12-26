@@ -8,6 +8,10 @@ what the onboarding repo vendored and what the integration changed.
 
 ---
 
+## [v2.17.3] - 2026-12-25 - Command Center board calls never follow a redirect
+
+- `scripts/cc_board.py`: `_request` uses shared-utils/safe_http.py `open_keyed`, so the bearer and webhook-signature headers stay on the first address.
+
 ## [v2.17.1] - 2026-09-14
 
 ### Fixed

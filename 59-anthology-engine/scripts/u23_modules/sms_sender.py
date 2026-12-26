@@ -124,6 +124,34 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import anthology_registry as reg  # noqa: E402
 
+def _safe_http():
+    """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
+    import importlib.util, os, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents,
+             pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+    for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("safe_http", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def open_keyed(request, *args, context=None, **kwargs):
+        https = urllib.request.HTTPSHandler(context=context)
+        return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+
+    def open_download(request, *args, **kwargs):
+        for name in set(request.headers) - {"User-agent", "Accept", "Range"}:
+            request.add_unredirected_header(name, request.headers.pop(name))
+        return urllib.request.urlopen(request, *args, **kwargs)
+    return types.SimpleNamespace(open_keyed=open_keyed, open_download=open_download)
+
+_open_keyed = _safe_http().open_keyed
+
 EX_OK, EX_ERR, EX_STOP, EX_HELD, EX_MISMATCH = (
     reg.EX_OK, reg.EX_ERR, reg.EX_STOP, reg.EX_HELD, reg.EX_MISMATCH)
 EX_VIOLATION = 4  # enforced violation detected (self-test FAILED)
@@ -210,7 +238,7 @@ class CafClient(reg.CafClient):
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+            with _open_keyed(req, timeout=self._timeout) as resp:
                 raw = resp.read().decode("utf-8") or "{}"
                 return json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as exc:
@@ -665,7 +693,7 @@ def self_test(out=None) -> int:
         # (9) the REAL transport path (CafClient wrapper + patched urlopen):
         #     the browser User-Agent (CF 1010 fix) AND the documented
         #     conversations Version ride the POST — the W0.6/GK-09 pin.
-        _orig_urlopen = urllib.request.urlopen
+        _orig_urlopen = globals()["_open_keyed"]
         captured = {}
 
         class _FakeResp:
@@ -686,7 +714,7 @@ def self_test(out=None) -> int:
                 captured["method"] = req.get_method()
                 captured["path"] = req.full_url
                 return _FakeResp(b'{"conversationId": "conv_LIVE"}')
-            urllib.request.urlopen = _ok_open
+            globals()["_open_keyed"] = _ok_open
             client = CafClient("pit_probe", timeout=5)
             sent = send_test_sms(client, "ct_LIVE", "live test body")
             assert sent.get("conversationId") == "conv_LIVE"
@@ -706,7 +734,7 @@ def self_test(out=None) -> int:
                         b"<!DOCTYPE html><html><head><title>Attention Required! | "
                         b"Cloudflare</title></head><body>error code: 1010 Ray ID: "
                         b"deadbeef</body></html>"))
-            urllib.request.urlopen = _cf_open
+            globals()["_open_keyed"] = _cf_open
             try:
                 send_test_sms(client, "ct_LIVE", "live test body")
                 assert False, "a Cloudflare block must raise"
@@ -715,7 +743,7 @@ def self_test(out=None) -> int:
             except reg.UpstreamBlockedError:
                 pass  # correctly distinguished from a scope problem
         finally:
-            urllib.request.urlopen = _orig_urlopen
+            globals()["_open_keyed"] = _orig_urlopen
 
         out.write("sms_sender self-test: OK (golden+attack fixtures, GET-first "
                   "contact check [absent contact -> never sent], no-execute "

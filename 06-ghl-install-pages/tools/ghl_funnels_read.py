@@ -210,7 +210,7 @@ def _row_id(row: Dict[str, Any]) -> str:
 
 
 def _default_opener(req: urllib.request.Request, timeout: int) -> Any:
-    return urllib.request.urlopen(req, timeout=timeout)
+    return ghl_media._open_keyed(req, timeout=timeout)
 
 
 # ── Transport (ghl_media shape) ──────────────────────────────────────────────

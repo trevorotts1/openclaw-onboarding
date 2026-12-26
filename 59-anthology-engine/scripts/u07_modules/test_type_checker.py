@@ -300,15 +300,15 @@ def test_cafclient_sends_the_browser_ua_on_the_live_requests():
                         .get("user-agent"))
         return _FakeResp()
 
-    real = urllib.request.urlopen
+    real = reg._open_keyed
     try:
-        urllib.request.urlopen = _open
+        reg._open_keyed = _open
         client = reg.CafClient("tok_probe")
         client.list_custom_fields("loc_probe")
         client.create_custom_field("loc_probe", "anthology_cover_choice",
                                    "SINGLE_OPTIONS", options=list(STYLES))
     finally:
-        urllib.request.urlopen = real
+        reg._open_keyed = real
     assert captured and all(ua == reg.CAF_BROWSER_UA for ua in captured), (
         "browser User-Agent not sent on every request: %r" % captured)
 
@@ -902,8 +902,8 @@ def test_live_cli_never_prints_the_token_value():
         calls.append(req)
         return _FakeResp()
 
-    real = urllib.request.urlopen
-    urllib.request.urlopen = _open
+    real = reg._open_keyed
+    reg._open_keyed = _open
     try:
         with _patch(reg, "resolve_pit",
                     lambda: ("CONVERT_AND_FLOW_PIT",
@@ -912,7 +912,7 @@ def test_live_cli_never_prints_the_token_value():
                     lambda override="": ("CONVERT_AND_FLOW_LOCATION_ID", LOC)):
             rc, out, err = _run_cli(["verify"])
     finally:
-        urllib.request.urlopen = real
+        reg._open_keyed = real
     assert "pit-HERMETIC-TOKEN-0123456789abcdef" not in (out + err), (
         "the token value leaked onto an operator surface")
     assert "HERMETIC-TOKEN" not in (out + err), (

@@ -354,7 +354,7 @@ _standing_curl_post() {
   {
     printf 'request = "POST"\n'
     printf 'url = "%s"\n' "$url"
-    printf 'silent\nshow-error\nlocation\n'
+    printf 'silent\nshow-error\n'  # no `location`: the secret in the header never follows a redirect
     printf 'max-time = 10\n'
     printf 'header = "Content-Type: application/json"\n'
     if [ -n "$STANDING_HEADER_NAME" ] && [ -n "$STANDING_HEADER_VALUE" ]; then

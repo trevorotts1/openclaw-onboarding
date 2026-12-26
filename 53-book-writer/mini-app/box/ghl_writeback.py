@@ -520,6 +520,8 @@ def http_json(method: str, base_url: str, path: str, token: str,
     the caller retries with backoff). 4xx (non-429) responses are returned to
     the caller (persistent)."""
     import requests  # local import — requests is a runtime rail, not import-time
+    session = requests.Session()
+    session.max_redirects = 0  # a key never follows a redirect
 
     headers = {
         "Authorization": "Bearer %s" % token,
@@ -531,11 +533,11 @@ def http_json(method: str, base_url: str, path: str, token: str,
     url = "%s%s" % (base_url.rstrip("/"), path)
     try:
         if method == "POST":
-            resp = requests.post(url, headers=headers, json=payload, timeout=timeout)
+            resp = session.post(url, headers=headers, json=payload, timeout=timeout)
         elif method == "PUT":
-            resp = requests.put(url, headers=headers, json=payload, timeout=timeout)
+            resp = session.put(url, headers=headers, json=payload, timeout=timeout)
         else:  # GET
-            resp = requests.get(url, headers=headers, timeout=timeout)
+            resp = session.get(url, headers=headers, timeout=timeout)
     except requests.RequestException as exc:
         raise WritebackRefused(
             AF_PERSISTENT,

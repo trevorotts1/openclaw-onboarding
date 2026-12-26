@@ -111,10 +111,10 @@ def ghl_list_back(media_path: Any, env: Optional[dict] = None) -> Dict[str, Any]
 
 
 def urllib_urlopen():
-    """Import-boundary seam: live urllib urlopen (no mocks)."""
-    import urllib.request
+    """Import-boundary seam: the live opener of ghl_media, which never follows a redirect (no mocks)."""
+    import ghl_media  # noqa: PLC0415
 
-    return urllib.request.urlopen
+    return ghl_media._canon._open_keyed
 
 
 if __name__ == "__main__":
