@@ -169,6 +169,11 @@ def pick_submit(doc):
     raise KieError("schema_no_paths", "schema declares no submit path")
 
 
+def _uri_ok(v):
+    p = urllib.parse.urlparse(v)
+    return p.scheme.lower() in ("http", "https") and bool(p.netloc and p.hostname)
+
+
 def _type_ok(t, v):
     if t == "string":
         return isinstance(v, str)
@@ -184,6 +189,10 @@ def _type_ok(t, v):
         return isinstance(v, dict)
     if t == "null":
         return v is None
+    if t in ("url", "uri"):
+        return isinstance(v, str) and _uri_ok(v)
+    if t == "file":
+        return isinstance(v, str) and bool(v.strip())
     return True
 
 
@@ -217,6 +226,8 @@ def check(s, v, p="input"):
     if "enum" in s and v not in s["enum"]:
         errs.append("%s: %r not in enum %s" % (p, v, s["enum"]))
     if isinstance(v, str):
+        if str(s.get("format") or "").lower() in ("uri", "url") and not _uri_ok(v):
+            errs.append("%s: expected a URL (format %s), got %r" % (p, s.get("format"), v[:80]))
         if "minLength" in s and len(v) < s["minLength"]:
             errs.append("%s: shorter than minLength %s" % (p, s["minLength"]))
         if "maxLength" in s and len(v) > s["maxLength"]:
@@ -226,6 +237,10 @@ def check(s, v, p="input"):
             errs.append("%s: below minimum %s" % (p, s["minimum"]))
         if "maximum" in s and v > s["maximum"]:
             errs.append("%s: above maximum %s" % (p, s["maximum"]))
+        if s.get("multipleOf"):
+            q = v / s["multipleOf"]
+            if abs(q - round(q)) > 1e-9:
+                errs.append("%s: not a multiple of %s" % (p, s["multipleOf"]))
     if isinstance(v, dict):
         props = s.get("properties") or {}
         for r in s.get("required") or []:
@@ -238,9 +253,14 @@ def check(s, v, p="input"):
             for k in v:
                 if k not in props:
                     errs.append("%s: unexpected field %r" % (p, k))
-    if isinstance(v, list) and isinstance(s.get("items"), dict):
-        for i, x in enumerate(v):
-            errs += check(s["items"], x, "%s[%d]" % (p, i))
+    if isinstance(v, list):
+        if "minItems" in s and len(v) < s["minItems"]:
+            errs.append("%s: fewer than minItems %s" % (p, s["minItems"]))
+        if "maxItems" in s and len(v) > s["maxItems"]:
+            errs.append("%s: more than maxItems %s" % (p, s["maxItems"]))
+        if isinstance(s.get("items"), dict):
+            for i, x in enumerate(v):
+                errs += check(s["items"], x, "%s[%d]" % (p, i))
     return errs
 
 
@@ -1024,7 +1044,8 @@ def catalog_good(models, last_count=0):
     return True, None
 
 
-_LIMIT_KEYS = ("type", "minLength", "maxLength", "minimum", "maximum", "minItems", "maxItems", "maxLength_described")
+_LIMIT_KEYS = ("type", "minLength", "maxLength", "minimum", "maximum", "multipleOf", "minItems", "maxItems",
+               "maxLength_described")
 
 
 def _limits_from_fields(fields):
@@ -1042,16 +1063,20 @@ def _enums_from_fields(fields):
             if isinstance(v, dict) and isinstance(v.get("enum"), list)}
 
 
-def schema_from_fields(fields, required, branches, path, method, source, fetched_at, prompt_field=None):
+def schema_from_fields(fields, required, branches, path, method, source, fetched_at, prompt_field=None,
+                       additional_properties=None):
     """Endpoint + envelope + required inputs + allowed values + limits, from one schema body or registry row."""
     env = "createTask" if path == JOB_PATH else ("sync" if path else None)
     fields = fields or {}
-    return {"endpoint": {"path": path, "method": method or "post", "envelope": env} if path else None,
-            "envelope": env, "required_inputs": list(required or []),
-            "allowed_values": _enums_from_fields(fields),
-            "limits": _limits_from_fields(fields),
-            "input_fields": fields, "branches": branches or [],
-            "prompt_field": prompt_field, "schema_source": source, "schema_fetched_at": fetched_at}
+    out = {"endpoint": {"path": path, "method": method or "post", "envelope": env} if path else None,
+           "envelope": env, "required_inputs": list(required or []),
+           "allowed_values": _enums_from_fields(fields),
+           "limits": _limits_from_fields(fields),
+           "input_fields": fields, "branches": branches or [],
+           "prompt_field": prompt_field, "schema_source": source, "schema_fetched_at": fetched_at}
+    if additional_properties is not None:
+        out["additionalProperties"] = additional_properties  # the spec's own closed-object rule, kept
+    return out
 
 
 def normalize_model(row, fetched_at_iso, schema=None, availability="listed", absent_good_reads=0):
@@ -1061,7 +1086,7 @@ def normalize_model(row, fetched_at_iso, schema=None, availability="listed", abs
     tt = list(row.get("taskType") or [])
     raw = row.get("pricingDesc")
     p = parse_pricing(raw)
-    return {"id": row.get("model"), "title": row.get("title"), "provider": row.get("provider"),
+    out = {"id": row.get("model"), "title": row.get("title"), "provider": row.get("provider"),
             "capability": tt, "modality": modality_of(tt),
             "endpoint": s.get("endpoint"), "envelope": s.get("envelope"),
             "required_inputs": s.get("required_inputs") or [],
@@ -1079,6 +1104,70 @@ def normalize_model(row, fetched_at_iso, schema=None, availability="listed", abs
                         "unit": p["unit"], "credits_estimate": estimate_credits(p)},
             "availability": availability, "absent_good_reads": int(absent_good_reads or 0),
             "fetched_at": fetched_at_iso}
+    if s.get("additionalProperties") is not None:
+        out["additionalProperties"] = s["additionalProperties"]
+    return out
+
+
+def record_input_schema(record):
+    """Checkable request schema from ONE K2 catalog record: the spec's required inputs, input fields
+    (allowed values, type, range, length) and oneOf branches exactly as KIE's live spec stated them."""
+    fields = record.get("input_fields") or {}
+    allowed = record.get("allowed_values") or {}
+    limits = record.get("limits") or {}
+    props = {}
+    for k in sorted(set(fields) | set(allowed) | set(limits)):
+        p = dict(fields.get(k) or {})
+        for kk, vv in (limits.get(k) or {}).items():
+            p.setdefault(kk, vv)
+        if k in allowed:
+            p.setdefault("enum", allowed[k])
+        props[k] = p
+    s = {"type": "object", "required": list(record.get("required_inputs") or []), "properties": props}
+    if record.get("additionalProperties") is False:
+        s["additionalProperties"] = False  # only when the live spec itself closes the object
+    branches = record.get("branches") or []
+    if branches:
+        s["oneOf"] = []
+        for b in branches:
+            bs = {"type": "object", "required": list(b.get("required") or []),
+                  "properties": {k: dict(v) for k, v in (b.get("fields") or {}).items()}}
+            if b.get("additionalProperties") is False:
+                bs["additionalProperties"] = False
+            s["oneOf"].append(bs)
+    return s
+
+
+def record_spec_gaps(record, payload, label="input"):
+    """Name every payload field KIE's live spec gives no rule for; never invents a field or a rule."""
+    if not isinstance(payload, dict):
+        return []
+    fields = record.get("input_fields") or {}
+    branch = {}
+    for b in record.get("branches") or []:
+        branch.update(b.get("fields") or {})
+    limits = record.get("limits") or {}
+    allowed = record.get("allowed_values") or {}
+    closed = record.get("additionalProperties") is False
+    gaps = []
+    for k in sorted(payload):
+        if k not in fields and k not in branch and k not in limits and k not in allowed:
+            gaps.append("%s.%s: not declared in KIE's live spec; %s (no rule invented)" % (
+                label, k, "additionalProperties=false refuses it" if closed else "accepted with no rule"))
+            continue
+        info = dict(fields.get(k) or branch.get(k) or {})
+        for kk, vv in (limits.get(k) or {}).items():
+            info.setdefault(kk, vv)
+        if k in allowed:
+            info.setdefault("enum", allowed[k])
+        if not any(kk in info for kk in _RULE_KEYS):
+            gaps.append("%s.%s: KIE's live spec states no type, allowed values, range or length; "
+                        "accepted with no rule (none invented)" % (label, k))
+        elif (isinstance(payload.get(k), str) and "minLength" not in info and "maxLength" not in info
+              and "enum" not in info and "maxLength_described" in info):
+            gaps.append("%s.%s: KIE states its length limit (%s) only in the field description, not as a "
+                        "schema maxLength; not enforced here (none invented)" % (label, k, info["maxLength_described"]))
+    return gaps
 
 
 def write_dated_snapshot(doc, directory, prefix):
@@ -1226,9 +1315,13 @@ def described_limits(desc):
     return out
 
 
+_RULE_KEYS = ("type", "format", "enum", "const", "minLength", "maxLength", "minimum", "maximum",
+              "multipleOf", "minItems", "maxItems", "items", "properties", "oneOf", "anyOf", "allOf", "required")
+
+
 def _finfo(sub):
-    keys = ("type", "format", "minLength", "maxLength", "enum", "minimum", "maximum", "default", "minItems",
-            "maxItems", "nullable")
+    keys = ("type", "format", "minLength", "maxLength", "enum", "minimum", "maximum", "multipleOf", "default",
+            "minItems", "maxItems", "nullable", "additionalProperties")
     d = {k: sub[k] for k in keys if k in sub}
     if "maxLength" not in d:
         lims = described_limits(sub.get("description"))
@@ -1243,7 +1336,7 @@ def _finfo(sub):
         d["properties"] = {k: _finfo(v) for k, v in sub["properties"].items() if isinstance(v, dict)}
         if sub.get("required"):
             d["required"] = list(sub["required"])
-    for kw in ("oneOf", "anyOf"):
+    for kw in ("oneOf", "anyOf", "allOf"):
         if isinstance(sub.get(kw), list):
             d[kw] = [_finfo(b) for b in sub[kw] if isinstance(b, dict)]
     return d
@@ -1264,7 +1357,10 @@ def flatten_input(s):
     for kw in ("oneOf", "anyOf"):
         for b in s.get(kw) or []:
             f, r, _ = flatten_input(b)
-            branches.append({"required": sorted(r), "fields": f})
+            br = {"required": sorted(r), "fields": f}
+            if b.get("additionalProperties") is False:
+                br["additionalProperties"] = False  # branch keeps its own closed-object rule
+            branches.append(br)
             for k, v in f.items():
                 fields.setdefault(k, v)  # first-seen; the branch keeps its own copy
     return fields, sorted(req), branches
@@ -1807,9 +1903,11 @@ class Adapter:
         if isinstance(c, dict) and c.get("openapi"):
             try:
                 path, method, body = pick_submit(c["openapi"])
-                fields, required, branches = flatten_input(self.input_schema(path, body))
+                isch = self.input_schema(path, body)
+                fields, required, branches = flatten_input(isch)
                 return schema_from_fields(fields, required, branches, path, method, "cache",
-                                          iso_utc(c.get("fetched_at") or 0), prompt_field_of(model, fields, task_types))
+                                          iso_utc(c.get("fetched_at") or 0), prompt_field_of(model, fields, task_types),
+                                          additional_properties=isch.get("additionalProperties"))
             except KieError:
                 pass
         ent = self.reg_entry(model)
@@ -1824,7 +1922,8 @@ class Adapter:
             required = ent["required_inputs"] if ent.get("required_inputs") is not None else (ent.get("required") or [])
             if path or fields or ent.get("allowed_values") or ent.get("limits"):
                 v = schema_from_fields(fields, required, ent.get("branches") or [], path, method,
-                                       ent.get("schema_source") or "registry", ent.get("fetched_at"), ent.get("prompt_field"))
+                                       ent.get("schema_source") or "registry", ent.get("fetched_at"), ent.get("prompt_field"),
+                                       additional_properties=ent.get("additionalProperties"))
                 if ent.get("allowed_values"):
                     v["allowed_values"] = ent["allowed_values"]
                 if ent.get("limits"):
@@ -2038,7 +2137,8 @@ class Adapter:
         j = self.call("GET", "%s/api/v1/models/%s/schema" % (self.api, urllib.parse.quote(model, safe="/")), discovery=True)
         oa = (j.get("data") or {}).get("openapi")
         if not oa:
-            raise KieError("schema_not_synced", "schema not synced for %s (openapi is null); not inventing a call path" % model)
+            raise KieError("schema_not_synced", "KIE live spec is missing for %s: schema not synced (openapi is null); "
+                                                "no fields or call path invented" % model)
         fetched = self.now()
         self._write(p, {"fetched_at": fetched, "openapi": oa})
         return oa, fetched, "live"
@@ -2077,13 +2177,41 @@ class Adapter:
         return self.result(warnings=w, data={"path": path, "method": method, "digest": digest,
                                              "input_schema": self.input_schema(path, body)}, **base)
 
+    def _raw_model_row(self, model):
+        """Raw catalog row behind the K2 record: saved catalog row, else registry row, else the id alone."""
+        st = self._catalog_state()
+        for m in (st or {}).get("models") or []:
+            if isinstance(m, dict) and m.get("model") == model:
+                return m
+        ent = self.reg_entry(model)
+        if isinstance(ent, dict):
+            return {"model": model, "title": ent.get("title"), "provider": ent.get("provider"),
+                    "taskType": ent.get("taskType") or [],
+                    "pricingDesc": (ent.get("pricing") or {}).get("raw")}
+        return {"model": model, "taskType": self._task_types(model)}
+
+    def _request_record(self, model, fetched=None):
+        """The K2 catalog record of the chosen model; its spec comes from KIE's live schema (cached
+        by schema()) else the registry row. Request validation reads only this record."""
+        tt = self._task_types(model)
+        view = self._schema_view(model, tt)
+        row = self._raw_model_row(model)
+        if fetched:
+            return normalize_model(row, iso_utc(float(fetched)), view)
+        return normalize_model(row, view.get("schema_fetched_at") or iso_utc(self.now()), view)
+
     def validate(self, model, payload):
         oa, path, method, body, digest, drift, base = self._load(model)
+        rec = self._request_record(model, base.get("schema_fetched_at"))
+        ep = rec.get("endpoint") or {}
+        path, method = ep.get("path") or path, ep.get("method") or method  # special endpoints as the catalog names them
         if path != JOB_PATH and isinstance(payload, dict):
             payload = dict(payload, **{"model": payload.get("model", model)})  # sync bodies carry model inside
-        errs = check(self.input_schema(path, body), payload, "input" if path == JOB_PATH else "body")
-        self.receipt("validate", model=model, digest=digest, drift=drift, errors=errs)
-        return errs, path, method, digest, drift, base
+        label = "input" if path == JOB_PATH else "body"
+        errs = check(record_input_schema(rec), payload, label)
+        gaps = record_spec_gaps(rec, payload, label)
+        self.receipt("validate", model=model, digest=digest, drift=drift, errors=errs, spec_gaps=len(gaps))
+        return errs, path, method, digest, drift, base, gaps
 
     # -- registry snapshot (references/kie-model-registry.json; generated by scripts/build_model_registry.py)
     def registry(self):
@@ -2110,19 +2238,24 @@ class Adapter:
         return w
 
     def _validate_registry(self, model, payload, live_err):
-        ent = self.reg_entry(model)
-        if not ent or not (ent.get("input_fields") or ent.get("branches")):
+        rec = self._request_record(model)  # same K2 catalog record builder; spec from the registry row here
+        if not (rec.get("input_fields") or rec.get("required_inputs") or rec.get("branches")
+                or rec.get("allowed_values") or rec.get("limits")):
             return self.fail(live_err, model_id=model)
-        kind = ((ent.get("schema_paths") or [{}])[0]).get("kind")
-        if kind == "sync" and isinstance(payload, dict):
+        ep = rec.get("endpoint") or {}
+        is_sync = ep.get("envelope") == "sync" or (ep.get("path") not in (None, JOB_PATH))
+        if is_sync and isinstance(payload, dict):
             payload = dict(payload, **{"model": payload.get("model", model)})
-        errs = check(registry_input_schema(ent), payload, "body" if kind == "sync" else "input")
-        self.receipt("validate", model=model, source="registry", errors=errs)
+        label = "body" if is_sync else "input"
+        errs = check(record_input_schema(rec), payload, label)
+        gaps = record_spec_gaps(rec, payload, label)
+        self.receipt("validate", model=model, source="registry", errors=errs, spec_gaps=len(gaps))
         w = ["live schema unavailable (%s: %s); validated against the registry snapshot" % (
             live_err.code, self.redact(live_err.msg))] + self._reg_note()
-        base = dict(model_id=model, capability=", ".join(ent.get("taskType") or []) or None,
-                    schema_source="registry", raw_family="sync" if kind == "sync" else "market")
-        d = {"valid": not errs, "errors": errs, "source": "registry"}
+        w += ["KIE spec gap: " + g for g in gaps]
+        base = dict(model_id=model, capability=", ".join(rec.get("capability") or []) or None,
+                    schema_source="registry", raw_family="sync" if is_sync else "market")
+        d = {"valid": not errs, "errors": errs, "source": "registry", "spec_gaps": gaps}
         if errs:
             return self.result(state="fail", error={"code": "validation_failed", "msg": "; ".join(errs)[:500]},
                                warnings=w, data=d, **base)
@@ -2130,11 +2263,11 @@ class Adapter:
 
     def cmd_validate(self, model, payload):
         try:
-            errs, path, method, digest, drift, base = self.validate(model, payload)
+            errs, path, method, digest, drift, base, gaps = self.validate(model, payload)
         except KieError as e:
             return self._validate_registry(model, payload, e)
-        d = {"valid": not errs, "errors": errs, "path": path, "method": method}
-        w = ["schema changed since last receipt"] if drift else []
+        d = {"valid": not errs, "errors": errs, "path": path, "method": method, "spec_gaps": gaps}
+        w = (["schema changed since last receipt"] if drift else []) + ["KIE spec gap: " + g for g in gaps]
         if errs:
             return self.result(state="fail", error={"code": "validation_failed", "msg": "; ".join(errs)[:500]},
                                warnings=w, data=d, **base)
@@ -2170,23 +2303,26 @@ class Adapter:
             return self.result(state="skipped", model_id=model, fallback_used=False,
                                warnings=["adapter off: use static path"])
         try:
-            errs, path, method, digest, drift, base = self.validate(model, inp)
+            errs, path, method, digest, drift, base, gaps = self.validate(model, inp)
         except KieError as e:
             if not dry_run and self.mode == "shadow":  # diagnostics only; never block the static path
                 return self.result(state="skipped", model_id=model, fallback_used=True,
                                    warnings=["shadow: dispatch via existing static path",
                                              "shadow validation unavailable: %s" % self.redact(e.msg)])
             return self.fail(e, model_id=model)
+        w = (["schema changed since last receipt"] if drift else []) + ["KIE spec gap: " + g for g in gaps]
         if errs:
             return self.result(state="fail", error={"code": "validation_failed", "msg": "; ".join(errs)[:500]},
-                               data={"valid": False, "errors": errs, "path": path}, **base)
+                               warnings=w, data={"valid": False, "errors": errs, "path": path, "spec_gaps": gaps},
+                               **base)
         if dry_run:
-            return self.result(state="validated", data={"valid": True, "errors": [], "dry_run": True,
-                                                        "path": path, "method": method}, **base)
+            return self.result(state="validated", warnings=w,
+                               data={"valid": True, "errors": [], "dry_run": True,
+                                     "path": path, "method": method, "spec_gaps": gaps}, **base)
         if self.mode == "shadow":
             return self.result(state="skipped", fallback_used=True,
-                               warnings=["shadow: dispatch via existing static path"],
-                               data={"valid": True, "path": path}, **base)
+                               warnings=w + ["shadow: dispatch via existing static path"],
+                               data={"valid": True, "path": path, "spec_gaps": gaps}, **base)
         try:
             return self._dispatch(req, model, inp, path, method, base)
         except KieError as e:

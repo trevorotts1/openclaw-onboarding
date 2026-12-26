@@ -42,7 +42,7 @@ Exit codes: 0 ok, 1 state fail. `prompt-budget --check` only: 3 below the 80 per
 
 1. `discover` to see what exists. Never type a model id from memory.
 2. `schema --model ID`, then `upload` any input file and put `data.download_url` into the field the schema names.
-3. `validate` the payload. Fix every listed error. Pick exactly one oneOf branch; do not mix fields.
+3. `validate` the payload. Fix every listed error. Checks come from the K2 catalog record of the model (KIE's live spec): required, allowed values, type (URL for `format: uri`), range, length, oneOf branches and `additionalProperties: false` where the spec states it. `data.spec_gaps` and `warnings` name any field the spec gives no rule for (nothing is invented); a model with no spec fails `schema_not_synced` and sends nothing. Pick exactly one oneOf branch; do not mix fields. The owner prompt cap and verbatim fields stay as before.
 3b. `price` and `preflight` before a paid run: the balance must cover price x 1.30. Pass the exact request (quality, size, length/seconds, quantity, input/output length, characters, tokens, audio, video input) or call `quote` to get the highest safe cost for that request. Unknown unit or tier, missing price, a stale saved copy (catalog older than its 6 h TTL; registry older than 30 days) or an incomplete request is refused with a plain reason and `state: fail` — that is no paid request; preflight returns before reading the balance. `prompt-budget --check` on the prompt: fix exit 3 (too short) or 4 (too long) before dispatch.
 4. `submit --dry-run`, then `run`. Use a longer `--timeout` for video and music (image default is 300 seconds).
 5. The files are saved before the links expire (media may vanish within 24 hours to 14 days; the docs disagree).

@@ -53,6 +53,7 @@ def entry_from_schema(model_id, doc, meta):
         "schema_paths": paths,
         "callback_supported": path == K.JOB_PATH and "callBackUrl" in (body.get("properties") or {}),
         "required": required, "required_inputs": required, "input_fields": fields, "branches": branches,
+        "additionalProperties": isch.get("additionalProperties"),
         "prompt_field": pf, "verbatim_fields": K.verbatim_fields(model_id, fields, tt),
         # normalized catalog record fields (K2): endpoint/envelope, allowed values, limits, availability
         "capability": list(tt),

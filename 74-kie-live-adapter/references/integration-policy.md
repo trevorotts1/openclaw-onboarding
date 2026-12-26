@@ -31,6 +31,12 @@ A model's `availability` in the live catalog is `listed` (in the latest good rea
 
 Skill 74 `price` / `quote` / `preflight` is the one price authority. An exact request (quality, length/seconds, size, quantity, input/output length, characters, tokens, audio, video input) gets the highest safe cost from the model's catalog price text, else a refusal. Unknown unit or tier, missing price, an incomplete request, or a saved copy older than its age limit (catalog 6 h TTL; registry 30 days) is **no paid request**: the command fails with a plain reason and preflight stops before reading the balance. Never guess a price, never fall back to a default price, never treat a USD-only or per-megapixel text as a credit price. The 1.30x preflight, the per-task/per-run caps and the spend ledger (Skill 75) are unchanged; the reference per-picture estimate for the GPT Image default (X-97/N43) is unchanged.
 
+## Request checks and missing spec (K4)
+
+Request validation reads only the K2 catalog record of the chosen model (`record_input_schema`), whose spec is KIE's live schema (cached by `schema`, else the registry row): required inputs, allowed values, type (including `format: uri` as a URL), range, length, nested objects, oneOf branches and `additionalProperties: false` exactly as the spec states them. Validation runs before any paid request and refuses with a plain reason and no request when a check fails.
+
+The adapter never invents a field or a rule. A model with no readable live spec (and no spec in its registry row) fails `schema_not_synced` naming the missing spec; a field the spec gives no rule for, a payload field not declared on an open object, or a length stated only in a field description is named in `data.spec_gaps` and `warnings` and accepted without a rule (a described length is not turned into a hard `maxLength`; prompt-budget owns it). Proven overrides stay in their own layer: an owner-declared prompt cap outranks the live `maxLength` at the paid boundary (`_prompt_gate`), the owner band and ceiling-only rules are unchanged, and word-for-word verbatim fields have no floor and are never rewritten. Special endpoints stay special: the catalog's `endpoint.path` and `envelope` decide the body shape and route (`sync` bodies carry `model` inside), never forced onto `createTask`.
+
 ## Rollout
 
 Ship in shadow. An operator may set active on one box after live_smoke.sh passes. Fleet-wide active is a separate decision.

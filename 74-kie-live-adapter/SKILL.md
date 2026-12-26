@@ -12,7 +12,7 @@ description: >
   it observes and records drift but never dispatches a paid job. Submit never
   chooses or changes a model. Infrastructure skill for skills 66, 67 and 68;
   not a client-facing feature.
-version: v1.1.32
+version: v1.1.33
 priority: MEDIUM
 ---
 
@@ -39,7 +39,7 @@ Request flags on `price`, `preflight` and `quote`: `--task-kind`, `--quality`, `
 | `catalog [--model ID] [--refresh] [--snapshot-dir DIR]` | The one normalized catalog: exact model id, capability/task modes, endpoint and envelope, required inputs, allowed values, limits, price units, availability and `fetched_at` per model, plus `generated_at`, `age_seconds`, `ttl_seconds`, `stale`, `source` (live, cache, last-good, registry). `--refresh` forces a locked live read; `--snapshot-dir` writes a deterministic dated snapshot file. |
 | `what-changed --old SNAPSHOT --new SNAPSHOT` | No-spend report comparing two saved catalog snapshots (raw registry rows or normalized rows): `added`, `removed`, `price_changes`, `capability_changes`, `schema_changes`, `availability_changes`. Reads files only; never touches the network. |
 
-`validate` falls back to the registry snapshot when the live schema is unreachable and still enforces required, enum, minimum, maximum and maxLength.
+`validate` checks the payload against the K2 catalog record of the chosen model (see Request checks (K4) below) and falls back to the registry snapshot when the live schema is unreachable. Every previous JSON key is kept; `data.spec_gaps` is additive.
 
 ## One live catalog (K2)
 
@@ -65,6 +65,19 @@ For one exact request and one catalog price text, `quote_price(raw, request)` (C
 - **Kept unchanged:** the 1.30x balance check (`preflight_required = ceil(price × 1.30 to 0.01)`), the per-task and per-run caps and the spend ledger in Skill 75 (not modified here), the reference-evidence default price path (`cmd_default_price`, X-97/N43), and every existing command name, CLI flag and JSON output key. `price` and `preflight` `data` gain additive keys: `price_basis` (`highest_tier` or `exact_request`), `price_stale`, `price_age_seconds`, `price_age_limit_seconds`; the exact path adds `request`, `matched`, `billing_rule`. A price change in the live catalog reaches the next `price`/`quote`/`preflight` after a refresh (TTL or `--refresh`).
 
 `tests/test_price_engine_k3.py` covers every unit and tier, highest safe cost, the refuse cases (unit, tier, missing, stale catalog, stale registry, incomplete, invalid), the 1.30x preflight and the Skill 75 ledger's `UNKNOWN_PRICE` / `BUDGET_EXCEEDED` gates, all offline.
+
+## Request checks (K4)
+
+`validate` — and the `submit` / `run` gate before any paid request — checks the payload against the K2 catalog record of the chosen model (`record_input_schema`, from KIE's live schema cached by `schema`, else the registry row). No rule is hard-coded in the adapter:
+
+- **Required** inputs must all be present (each named in the error).
+- **Allowed values** (enum), **type** (string, number, integer, boolean, array, object; `format: uri` is a URL; `type: url|file` if a spec ever states it), **range** (minimum, maximum, multipleOf), **length** (minLength, maxLength, minItems, maxItems), nested objects and oneOf/anyOf branch rules are enforced exactly as the spec states them, including `additionalProperties: false` when the spec declares it (request object, nested object and branch).
+- **Missing spec says so, never invents:** a model with no readable live spec and no spec in its registry row fails `schema_not_synced` with "KIE live spec is missing ... no fields or call path invented" and sends nothing. A field the spec gives no rule for, a payload field not declared on an open object, and a length stated only in a field description appear in `data.spec_gaps` and in `warnings` and are accepted without a rule; a described length is never turned into a hard `maxLength` (prompt-budget owns it).
+- **Proven overrides kept:** the owner prompt cap (Trevor 2026-11-08) still outranks the live `maxLength` at the paid boundary (`_prompt_gate`); the owner band, ceiling-only fields and word-for-word verbatim fields (no floor, never rewritten) are unchanged.
+- **Special endpoints stay special:** the catalog's `endpoint.path` and `envelope` decide the body shape and route — a schema-declared `sync` endpoint validates its body with `model` inside and dispatches to that path, never `createTask`.
+- A failed check returns `state: fail` (`validation_failed`) with plain reasons and makes no request; a valid request reaches the submit step. `data.spec_gaps` is additive; every previous command, flag and JSON key is unchanged.
+
+`tests/test_request_checks_k4.py` (20 tests) covers all of this offline with fake catalog/spec fixtures.
 
 ## Consumers (one KIE path)
 
