@@ -1852,7 +1852,12 @@ oc_skill_box_state_paths() {
     # then refused every lip-sync job until the box downloaded it again. Same
     # default rule as the two above: a shipped copy would win, and there is
     # none, so the box copy is put back.
-    75-drama-song-ad-factory) printf '%s\n' ".checkpoint-pending" "scripts/core/state_store.py.part" "assets/face_landmarker.task" ;;
+    # references/engine-settings.json is the engine switch and the engine's
+    # one tuning file (card_session_cli.py, meter.py). Turning it on is an
+    # operator decision made ON the box after the release lands, so a roll
+    # must not put the shipped default back over it: listed in
+    # oc_skill_box_state_overrides_shipped below (the 2026-12-25 switch item).
+    75-drama-song-ad-factory) printf '%s\n' ".checkpoint-pending" "scripts/core/state_store.py.part" "assets/face_landmarker.task" "references/engine-settings.json" ;;
   esac
   return 0
 }
@@ -1868,6 +1873,10 @@ oc_skill_box_state_paths() {
 oc_skill_box_state_overrides_shipped() {
   case "${1:-}" in
     59-anthology-engine) echo "config/field-map.json" ;;
+    # Skill 75's engine switch: the operator sets engine_enabled on the box
+    # (the release ships false). Without this the roll put the shipped
+    # default back over the operator's choice on every update.
+    75-drama-song-ad-factory) echo "references/engine-settings.json" ;;
   esac
   return 0
 }
@@ -11887,6 +11896,19 @@ X11EOF
              | ( cd "$_x11_stage/$SKILL_NAME" && while IFS= read -r -d '' _x11_rel; do
                    _x11_rel="${_x11_rel#./}"
                    if [ -e "$_x11_rel" ] || [ -L "$_x11_rel" ]; then
+                     # Paths whose box copy WINS over a shipped file (see
+                     # oc_skill_box_state_overrides_shipped): Skill 75's engine
+                     # switch and Skill 59's stamped field-map. The box copy is
+                     # put back OVER the release's default; it is not a
+                     # collision and no .x11-kept copy is made. This is the
+                     # staged half of the same exception oc_skill_box_state_restore
+                     # applies on the remove+copy path.
+                     if command -v oc_skill_box_state_overrides_shipped >/dev/null 2>&1 \
+                        && oc_skill_box_state_overrides_shipped "$SKILL_NAME" | grep -qxF "$_x11_rel"; then
+                       cp -RPp -- "$_x11_keep/$_x11_rel" "$_x11_rel" 2>/dev/null \
+                         || exit 1
+                       continue
+                     fi
                      # Custom/shipped collision: the release file stays the one
                      # that is used, and the client's own bytes are PRESERVED
                      # beside it rather than lost. Both survive.

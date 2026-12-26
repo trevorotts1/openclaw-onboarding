@@ -4568,6 +4568,26 @@ for SKILL_DIR in "$ONBOARDING_DIR"/[0-9]*/; do
     # empty here so the preserve-restore block below is a harmless no-op.
     _x11_keep=""
 
+    # >>> S75-SWITCH-BEGIN (Skill 75 engine switch survives a reinstall; tests/unit/s75-switch-survives.test.py)
+    # Skill 75's references/engine-settings.json is the operator's engine
+    # switch: the release ships engine_enabled false, and the operator may turn
+    # it on on the box. A reinstall copies the release over the installed
+    # folder, so the box copy is set aside here and put back over the shipped
+    # default after the copy (the same path update-skills.sh lists in
+    # oc_skill_box_state_overrides_shipped).
+    _s75_switch_keep=""
+    if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ] \
+       && [ -f "$SKILLS_DIR/$SKILL_NAME/references/engine-settings.json" ] \
+       && [ ! -L "$SKILLS_DIR/$SKILL_NAME/references/engine-settings.json" ]; then
+        _s75_switch_keep="$(mktemp "${TMPDIR:-/tmp}/oc-s75-switch.XXXXXX" 2>/dev/null || true)"
+        if [ -z "$_s75_switch_keep" ] || ! cp -p "$SKILLS_DIR/$SKILL_NAME/references/engine-settings.json" "$_s75_switch_keep" 2>/dev/null; then
+            [ -z "$_s75_switch_keep" ] || rm -f "$_s75_switch_keep" 2>/dev/null
+            _s75_switch_keep=""
+            warn "could not set aside Skill 75 references/engine-settings.json before the copy; the shipped default will land"
+        fi
+    fi
+    # <<< S75-SWITCH-BEGIN
+
     mkdir -p "$SKILLS_DIR/$SKILL_NAME"
 
     for ITEM in "$SKILL_DIR"/*; do
@@ -4594,6 +4614,19 @@ for SKILL_DIR in "$ONBOARDING_DIR"/[0-9]*/; do
         python3 -I "${SKILL_DIR%/}/../scripts/s75-shipped-files.py" --note "$SKILL_DIR" "$SKILLS_DIR/.$SKILL_NAME.x11-shipped" \
           || echo "  could not note what Skill 75 ships (non-fatal: the next update may keep a few old files as the client's)"
     fi
+
+    # >>> S75-SWITCH-RESTORE-BEGIN (Skill 75 engine switch survives a reinstall; tests/unit/s75-switch-survives.test.py)
+    if [ -n "${_s75_switch_keep:-}" ]; then
+        if mkdir -p "$SKILLS_DIR/$SKILL_NAME/references" 2>/dev/null \
+           && cp -p "$_s75_switch_keep" "$SKILLS_DIR/$SKILL_NAME/references/engine-settings.json" 2>/dev/null; then
+            note "Skill 75 references/engine-settings.json kept from the box (operator setting survives a reinstall)"
+            rm -f "$_s75_switch_keep" 2>/dev/null
+        else
+            warn "could not put back Skill 75 references/engine-settings.json; saved copy kept at $_s75_switch_keep"
+        fi
+        _s75_switch_keep=""
+    fi
+    # <<< S75-SWITCH-RESTORE-END
 
     # >>> X11-GATE-RESTORE-BEGIN (S75-X11 preserve contract; tests/test_x11_install_gate.py)
     # Put back any manifest-targeted file this release does not ship. Mirrors
