@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -38,6 +42,47 @@ def test_a_stop_while_a_file_is_on_its_way_to_chat_never_sends_it_twice(tmp_path
     lines = [line for line in chat_log.read_text().splitlines() if line.strip()]
     assert len(lines) == 1, lines
     assert "infographic.png" in lines[0] and outside.pages[-1]["state"] == "done"
+
+
+def test_a_runner_killed_during_a_chat_send_never_sends_the_file_twice(tmp_path, monkeypatch):
+    """The runner process dies hard while a chat send is in flight: the send child lives on in its own
+    session, the restarted runner waits for it and honors its sent line instead of sending again."""
+    install_tools(tmp_path, monkeypatch)
+    tools = Path(tmp_path) / "tools" / "openclaw"
+    tools.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, os, sys, time\n"
+        "from pathlib import Path\n"
+        "Path(os.environ['U21_CHAT_LOG'] + '.started').write_text('1')\n"
+        "time.sleep(float(os.environ.get('U21_CHAT_SLEEP', '5')))\n"
+        "with open(os.environ['U21_CHAT_LOG'], 'a') as log: log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "print(json.dumps({'payload': {'message_id': 'msg-77'}}))\n", encoding="utf-8")
+    tools.chmod(0o755)
+    chat_log = tmp_path / "chat.log"
+    child = Path(__file__).resolve().parent / "send_kill_child.py"
+    env = dict(os.environ, U21_CHAT_LOG=str(chat_log), U21_CHAT_SLEEP="5", PRESENTATION_CHAT_TARGET="222")
+    first = subprocess.Popen([sys.executable, str(child), str(tmp_path), "fresh"], env=env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        end = time.monotonic() + 60
+        while not Path(str(chat_log) + ".started").exists():
+            assert first.poll() is None, "the first runner stopped before its chat send started"
+            assert time.monotonic() < end, "the first runner never started its chat send"
+            time.sleep(0.02)
+        os.kill(first.pid, signal.SIGKILL)          # the runner dies hard; its send child keeps going
+        first.wait(timeout=10)
+        second = subprocess.run([sys.executable, str(child), str(tmp_path), "resume"], env=env,
+                                capture_output=True, text=True, timeout=90)
+        assert second.returncode == 0, (second.stdout, second.stderr)
+    finally:
+        if first.poll() is None:
+            first.kill()
+            first.wait()
+    lines = [line for line in chat_log.read_text().splitlines() if line.strip()]
+    assert len(lines) == 1, lines
+    assert "infographic.png" in lines[0]
+    state = json.loads((tmp_path / "run" / "RUN.json").read_text())["state"]
+    assert state == "done", state
 
 
 def test_the_library_child_writes_the_sent_line_itself(tmp_path, monkeypatch):
