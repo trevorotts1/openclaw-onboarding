@@ -108,7 +108,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -125,6 +127,29 @@ import anthology_registry as reg  # noqa: E402
 EX_OK, EX_ERR, EX_STOP, EX_HELD, EX_MISMATCH = (
     reg.EX_OK, reg.EX_ERR, reg.EX_STOP, reg.EX_HELD, reg.EX_MISMATCH)
 EX_VIOLATION = 4  # enforced violation detected (self-test FAILED)
+
+_SPINTAX_RESOLVE = None
+
+
+def _resolve_choices(text):
+    """Resolve {a|b|c} word choices before an SMS is sent (shared-utils/ghl/spintax.py)."""
+    global _SPINTAX_RESOLVE
+    if _SPINTAX_RESOLVE is None:
+        here = Path(__file__).resolve()
+        candidates = []
+        shared = os.environ.get("SHARED_UTILS_DIR", "").strip()
+        if shared:
+            candidates.append(Path(shared) / "ghl" / "spintax.py")
+        candidates.extend(p / "shared-utils" / "ghl" / "spintax.py" for p in here.parents)
+        candidates.append(Path.home() / ".openclaw" / "skills" / "shared-utils" / "ghl" / "spintax.py")
+        path = next((p for p in candidates if p.is_file()), None)
+        if path is None:
+            raise reg.CafUnreachable("shared-utils/ghl/spintax.py not found")
+        spec = importlib.util.spec_from_file_location("_shared_ghl_spintax_59", str(path))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _SPINTAX_RESOLVE = module.resolve
+    return _SPINTAX_RESOLVE(text)
 
 # ---------------------------------------------------------------------------
 # Surface + defaults
@@ -266,6 +291,7 @@ def send_test_sms(client, contact_id: str, message: str):
     Skill 44 canonical send contract byte-exact (type/contactId/message), with
     the conversations surface's documented Version header. Returns the parsed
     response dict (a write is never trusted without a read-back)."""
+    message = _resolve_choices(message)
     return client._request(
         "POST", "/conversations/messages",
         body={"type": SEND_TYPE, "contactId": str(contact_id).strip(),
@@ -328,6 +354,7 @@ def send_action(client, contact_id: str, message: str, *, execute: bool = False,
     POST /conversations/messages, then a bounded read-back confirming the
     newest message of the conversation IS the sent text. Never a false pass."""
     out = out or sys.stderr
+    message = _resolve_choices(message)
     cid_masked = _mask_contact(contact_id)
     msg_marker = _mark_message(message)
 

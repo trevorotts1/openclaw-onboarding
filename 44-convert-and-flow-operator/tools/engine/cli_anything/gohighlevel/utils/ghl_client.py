@@ -15,6 +15,7 @@ from urllib.parse import urlencode
 
 import requests
 
+from cli_anything.gohighlevel.shared_spintax import resolve_text
 from cli_anything.gohighlevel.utils.safety_gate import check_write, SafetyRefused
 
 BASE_URL = "https://services.leadconnectorhq.com"
@@ -217,8 +218,26 @@ def get(path: str, params: dict[str, Any] | None = None, version: str | None = N
     return resp.json()
 
 
+def _resolve_outbound_text(data: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Resolve {a|b|c} word choices in a message payload before it is sent."""
+    if not isinstance(data, dict):
+        return data
+    out = None
+    for key in ("message", "html", "subject"):
+        value = data.get(key)
+        if isinstance(value, str):
+            resolved = resolve_text(value)
+            if resolved != value:
+                if out is None:
+                    out = dict(data)
+                out[key] = resolved
+    return data if out is None else out
+
+
 def post(path: str, data: dict[str, Any] | None = None, version: str | None = None) -> dict:
     """Make a POST request to the GHL API."""
+    if path.rstrip("/") == "/conversations/messages":
+        data = _resolve_outbound_text(data)
     url = f"{BASE_URL}{path}"
     loc = (data or {}).get("locationId") or os.environ.get("GHL_LOCATION_ID", "").strip() or None
     try:

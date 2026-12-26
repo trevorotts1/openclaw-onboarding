@@ -4,6 +4,10 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.264 - 2026-12-25 - word choices {a|b|c} are resolved before a text or email is built
+
+- `scripts/core/ghl_sender/ghl_sender.py` resolves `{a|b|c}` word choices in `build_body` through `shared-utils/ghl/spintax.py` for the text, email subject and email html. Plain text and merge fields stay untouched; no raw choice braces reach the request bytes.
+
 ## v2.9.263 - 2026-12-25 - an update replaces an older Skill 75 and keeps every client file
 
 - `scripts/core/x11_install_gate.sh` `preserve-plan`: with no reviewed manifest the installed folder itself is the proof. It is compared with the release. A file the client added, a shipped file the client changed, a link and an empty folder are kept; an old shipped file nobody changed is not (`scripts/s75-shipped-files.py` says how that is known). A file of unknown origin is kept. This replaces the hold of v2.9.233 for a missing manifest.
