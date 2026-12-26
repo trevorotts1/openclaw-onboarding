@@ -1215,7 +1215,11 @@ class Runner:
         # saved to use it is used; with nothing saved the piece stays asking (above).
         # Check pieces are the exception: their lanes read the answer and accept the
         # saved work the piece checked, with no paid call, so Use restarts them as before.
-        if unit.kind in PAID_KINDS and unit.kind != "check":
+        # A piece that is already done is not paid work waiting to start again: its
+        # question belongs to finished work (a picture_check waiting on the saved
+        # picture, a restored question after a restart), so the answer is applied as
+        # before and nothing reopens it.
+        if unit.kind in PAID_KINDS and unit.kind != "check" and not self._ledger.is_done(name):
             label = self._answer_label(question, line)
             is_use = label in ("use this one", "use this version")
             if line.get("state") == "picked_for_you":

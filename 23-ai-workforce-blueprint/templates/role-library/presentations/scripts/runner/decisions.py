@@ -549,13 +549,13 @@ def _append(path: Path, record: Mapping[str, Any]) -> int:
 
 
 def _since_open(lines: Sequence[Mapping[str, Any]], offset: int) -> List[Mapping[str, Any]]:
-    """Ledger lines for this open, newest first, back to its decision_opened line."""
+    """Ledger lines for this open, newest first, from its decision_opened line on."""
     seen = []
     for line in reversed(lines):
         if line.get("open_offset") == offset:
+            seen.append(line)
             if line["event"] == "decision_opened":
                 break
-            seen.append(line)
     return seen
 
 
