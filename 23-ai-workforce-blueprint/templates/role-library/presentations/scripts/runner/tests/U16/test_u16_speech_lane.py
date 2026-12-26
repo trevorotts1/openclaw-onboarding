@@ -313,7 +313,9 @@ def test_speech_pdf_unit_wraps_the_chain_and_cleans_up_its_staging(tmp_path):
     broken = FakeProgram(code=1, stderr="ModuleNotFoundError: reportlab")
     result, _ = run_unit(unit, run_dir, inputs={"stitch/speech": speech_path}, run_program=broken)
     assert isinstance(result, Failed)
-    assert "could not make the speech PDF" in plain(result.reason)
+    reason = plain(result.reason)
+    assert "could not make the speech PDF" in reason
+    assert "missing" in reason and "ReportLab" in reason
     assert "exit 1" in result.detail and "reportlab" in result.detail
     assert not (run_dir / "delivery" / "speech.pdf").exists()
     assert not list((run_dir / "delivery").glob(".part-*"))
@@ -350,9 +352,27 @@ def test_presenter_guide_unit_stages_the_working_tree_and_saves_the_pdf(tmp_path
     broken = FakeProgram(code=1, stderr="ModuleNotFoundError: reportlab")
     result, _ = run_unit(unit, run_dir, inputs={"stitch/speech": speech_path}, run_program=broken)
     assert isinstance(result, Failed)
-    assert "could not make the presenter guide" in plain(result.reason)
+    reason = plain(result.reason)
+    assert "could not make the presenter guide" in reason
+    assert "missing" in reason and "ReportLab" in reason
     assert "exit 1" in result.detail
     assert not (run_dir / "delivery" / "presenter-guide.pdf").exists()
+
+
+def test_missing_reportlab_names_what_is_missing_in_plain_words(tmp_path):
+    """The real Python error when ReportLab is absent: both PDF units say what is missing."""
+    run_dir = make_run(tmp_path, count=30)
+    speech_path, _, _, _ = stitch_markdown(run_dir, words=60)
+    real_error = "ModuleNotFoundError: No module named 'reportlab'"
+    for unit_name, words in (("pdf/speech", "speech PDF"), ("guide/speech", "presenter guide")):
+        broken = FakeProgram(code=1, stderr=real_error)
+        unit = unit_named(unit_name, run_dir)
+        result, _ = run_unit(unit, run_dir, inputs={"stitch/speech": speech_path}, run_program=broken)
+        assert isinstance(result, Failed)
+        reason = plain(result.reason)
+        assert "could not make the %s" % words in reason
+        assert "missing" in reason and "ReportLab" in reason
+        assert real_error in result.detail
 
 
 # ---- voice/slide-NNN ------------------------------------------------------------------------------

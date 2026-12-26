@@ -42,6 +42,7 @@ LIBRARY_LIST = "https://services.leadconnectorhq.com/medias/files"
 MOST_BYTES = 25_000_000
 WRITING = "writing"
 SMALL_TEXTS, SHORT_TEXT = f"{WRITING}/small-texts.md", 60  # what the reviewer reads line by line, and how many letters a short text has at most
+SHORT_TEXTS_RULE = Path(__file__).resolve().parents[4] / "71-blackceo-signature-page" / "references" / "short-texts-rule.md"  # one copy of the short texts rule, shared with Skill 71's own copy review
 CRITERIA = "Criteria the review must score: "  # the page worker reads the names behind these words (funnel-studio engine/host/pageworker/worker.py)
 NO_WORDS = ("page_pictures", "checkout_price", "brand_colors", "logo_colors", "logo_picture", "fonts", "form_fields")  # answers that no sentence of the page is made from
 PHONE_BODY_PX = 18
@@ -827,7 +828,8 @@ class Desk:
 
     @staticmethod
     def finished(sales):
-        """The rule for every word that the writer holds before and the reviewer after; the page's plan refuses the plainest breaks of it itself."""
+        """The rule for every word that the writer holds before and the reviewer after; the page's plan refuses the plainest breaks of it itself.
+        The short texts rule is one file under Skill 71's references, read here and by Skill 71's own copy review."""
         return "\n".join([
             "## Finished words",
             "The writer writes by these rules, and the reviewer refuses words that break one:",
@@ -835,15 +837,8 @@ class Desk:
             "opens, its layout, pictures, colors or length), is an order to you and never copy. Never "
             + ("'No form; opens the checkout page.' or 'Opens the checkout page.'" if sales else "'Opens a short form.' or 'The button opens a form.'")
             + " under a button: what stands there is true and is for the visitor.",
-            "- Every short text, like the line under a button, an eyebrow or a title in a list, is finished English that the client would sign: one whole sentence, "
-            "or a short phrase people really say, about one thing. No word is left out to save room, and no two scraps are joined by a semicolon, a colon or a "
-            "dash. Never 'Missed it; recording yours.', 'Two hours; workbook kept.' or 'One page; Friday checklist.' Finished, where the owner's facts say so: "
-            "'You get the recording if you miss it.', 'The workbook is yours to keep.', 'Recording included.'",
-            "- A headline or a numbered step line is one finished sentence too, and the code refuses the same two scraps joined by a mark there: no "
-            "semicolon, a colon or a dash in a headline or a step line. Those two places only: never body text.",
-            f"The reviewer reads each line of {SMALL_TEXTS} by itself, as a visitor would, beside the rest of the copy, and scores them all in one criterion named "
-            "finished_words. One line that breaks a rule makes it 5 at most and the verdict fail, and the defects quote that line and say what is wrong with it. "
-            "A line that is only short, or that says in a visitor's words what they get next, breaks no rule."])
+            "",
+            SHORT_TEXTS_RULE.read_text(encoding="utf-8").strip()])
 
     def criteria(self, form):
         """The copy guide's own checks, each by a name the page worker holds the reviewer to: left to choose, it judged one try on what it left out of the next."""

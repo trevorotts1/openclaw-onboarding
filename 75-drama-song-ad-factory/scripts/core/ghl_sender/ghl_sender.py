@@ -40,9 +40,11 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import hashlib
+import importlib.util
 import json
 import os
 import sys
+from pathlib import Path
 
 TOOL_VERSION = "1.0.0"
 SCHEMA_VERSION = "blackceo.ghl-sender/receipt/v1"
@@ -108,6 +110,29 @@ def _require(value, name):
         raise SenderError("missing required field: %s" % name)
     return value
 
+_SPINTAX_RESOLVE = None
+
+
+def _resolve_choices(text):
+    """Resolve {a|b|c} word choices before a message is built (shared-utils/ghl/spintax.py)."""
+    global _SPINTAX_RESOLVE
+    if _SPINTAX_RESOLVE is None:
+        here = Path(__file__).resolve()
+        candidates = []
+        shared = os.environ.get("SHARED_UTILS_DIR", "").strip()
+        if shared:
+            candidates.append(Path(shared) / "ghl" / "spintax.py")
+        candidates.extend(p / "shared-utils" / "ghl" / "spintax.py" for p in here.parents)
+        candidates.append(Path.home() / ".openclaw" / "skills" / "shared-utils" / "ghl" / "spintax.py")
+        path = next((p for p in candidates if p.is_file()), None)
+        if path is None:
+            raise SenderError("shared-utils/ghl/spintax.py not found; refusing to build a message")
+        spec = importlib.util.spec_from_file_location("_shared_ghl_spintax_75", str(path))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _SPINTAX_RESOLVE = module.resolve
+    return _SPINTAX_RESOLVE(text)
+
 def build_body(channel, contact_id, location_id, *, text=None, subject=None,
                html=None, email_from=None, email_to=None):
     """The canonical JSON body for one message. text -> SMS {type,contactId,
@@ -119,10 +144,10 @@ def build_body(channel, contact_id, location_id, *, text=None, subject=None,
     body = {"type": CHANNELS[channel], "contactId": _require(contact_id, "contact_id"),
             "locationId": _require(location_id, "location_id")}
     if channel == "text":
-        body["message"] = _require(text, "text")
+        body["message"] = _resolve_choices(_require(text, "text"))
     else:
-        body["subject"] = _require(subject, "subject")
-        body["html"] = _require(html, "html")
+        body["subject"] = _resolve_choices(_require(subject, "subject"))
+        body["html"] = _resolve_choices(_require(html, "html"))
         body["emailFrom"] = _require(email_from, "email_from")
         body["emailTo"] = _require(email_to, "email_to")
     return body

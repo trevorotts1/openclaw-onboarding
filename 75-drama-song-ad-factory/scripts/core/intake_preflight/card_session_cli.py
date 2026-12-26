@@ -139,6 +139,31 @@ def _to_the_engine(a, path, locked_in):
         print("engine: %s: %r" % (run, why), file=sys.stderr)
 
 
+def _read_photos(paths):
+    """[(picture file, upload id)] for the chat pictures on this turn, or [].
+    A file that is not a JPG, PNG or WEBP picture is refused before anything is
+    kept: nothing is copied and no answer changes."""
+    shots = []
+    if not paths:
+        return shots
+    from engine import decisions                   # the one 12-byte picture reading
+    for raw in paths:
+        src = Path(str(raw)).expanduser()
+        if not src.is_file() or not decisions._is_picture(src):
+            raise ValueError("%s is not a JPG, PNG or WEBP picture; ask the client to send it "
+                             "again as a JPG or PNG." % src.name)
+        shots.append((src, "u_" + os.urandom(12).hex()))
+    return shots
+
+
+def _place_photos(run_root, shots):
+    """Put the chat pictures where the run's order looks for them
+    (intake/uploads/<upload id>.jpg, as engine_order reads them)."""
+    from engine import decisions
+    for src, upload_id in shots:
+        decisions._put_picture(src, run_root, "intake/uploads/%s.jpg" % upload_id)
+
+
 def _file_turn(a, session):
     """One turn of a chat asked from questions.json: at most one reply, saved
     before the next message goes out.
@@ -146,24 +171,33 @@ def _file_turn(a, session):
     The file is kept with the chat, so an update cannot change the choices under
     a question the client is looking at. Only the client's own plan is looked at
     again on every turn: when it came or went, what the client sees because of it
-    is shown again before a reply counts."""
+    is shown again before a reply counts. A picture the client sent in chat rides
+    on the same turn (--photo) and goes into the answer's photo box, as the page
+    keeps it."""
     from choice_card.intake_card import questionnaire
     if getattr(a, "seed_answers_file", None):
         raise ValueError("earlier answers cannot be loaded into this card; ask the client")
     path = _session_path(a)
     path.parent.mkdir(parents=True, exist_ok=True)
     replies = list(getattr(a, "reply", None) or [])
+    photo_box = getattr(a, "photo_box", None)
+    shots = _read_photos(getattr(a, "photo", None))
+    photo_ids = [upload_id for _, upload_id in shots]
+    run_root = path.parent.parent if path.parent.name == "control" else path.parent
     with session.session_lock(str(path) + ".lock"):
         new = not path.exists()
         state = ({"schema": FILE_CARD, "created_at": session._now(), "events": [], "answers": {},
                   "done": False, "questions": questionnaire.load_questions(),
                   "profile": _profile(a, questionnaire)}
                  if new else json.loads(path.read_text(encoding="utf-8")))
+        if photo_ids and state["done"]:
+            raise ValueError("The interview is already locked in; send the photo to the run.")
 
-        def talk(said):
+        def talk(said, photos=()):
             return questionnaire.conversation(
                 said, questions=state["questions"], profile=state["profile"],
-                answers=state["answers"], save_dir=str(path.parent))
+                answers=state["answers"], save_dir=str(path.parent),
+                photos=photos, photo_box=photo_box)
 
         def show(turn):
             pending = {"id": turn["next"] or "recap", "message": turn["message"]}
@@ -192,7 +226,7 @@ def _file_turn(a, session):
         if reason == "QUESTION_ID_MISMATCH":
             message = session.QUESTION_CHANGED_TEXT + "\n\n" + message
         if replies and reason is None:
-            turn = talk(replies)
+            turn = talk(replies, photos=photo_ids)
             fits = turn["exit_code"] == 0
             state["events"].append({
                 "sequence": len(state["events"]) + 1, "raw_answer": replies[0], "source": "client",
@@ -200,12 +234,19 @@ def _file_turn(a, session):
                 "question_id": shown["id"], "question_digest": shown["digest"], "accepted": fits})
             if fits:
                 state["answers"], state["done"] = turn["answers_by_id"], turn["done"]
+                _place_photos(run_root, shots)
                 message = turn["message"]
                 # after "Not yet" the Permission question is still the one waiting
                 show(talk([]) if turn["outcome"] == "waiting_permission" else turn)
             else:                        # R-INT-8: how to answer, then the same question
                 reason, message = "INVALID_OPTION", turn["message"] + "\n\n" + shown["message"]
-        if new or changed or replies:
+        elif photo_ids:                  # the picture alone, with no reply to answer
+            turn = talk([], photos=photo_ids)
+            state["answers"] = turn["answers_by_id"]
+            _place_photos(run_root, shots)
+            show(turn)
+            message = turn["message"]
+        if new or changed or replies or photo_ids:
             session._write(path, state)
     _to_the_engine(a, path, state["done"])
     return {"done": state["done"], "answers": turn["answers"], "message": message,
