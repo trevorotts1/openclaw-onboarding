@@ -713,6 +713,16 @@ class Rules(unittest.TestCase):
         known = {block["id"] for block in cp.read_json(ids)["blocks"]}
         self.assertLessEqual({*cp.RULES["part_blocks"].values(), *cp.RULES["unnumbered_blocks"]}, known)
 
+    def test_a_test_or_empty_address_is_told_from_a_real_one(self):
+        for url in ("https://www.example.com/", "https://example.org/x", "https://shop.example.test/x",
+                    "https://localhost/x", "https://127.0.0.1/x", "", "#", " / "):
+            with self.subTest(url=url):
+                self.assertTrue(cp.is_test_address(url))
+        for url in ("https://link.convertandflow.com/preview/abc", "https://www.steadystudio.com/checkout",
+                    "https://example.com.evil.net/x"):
+            with self.subTest(url=url):
+                self.assertFalse(cp.is_test_address(url))
+
 
 if __name__ == "__main__":
     unittest.main()

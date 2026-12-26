@@ -270,6 +270,11 @@ class Desk:
                 raise Stop(f"You said the price is {said['price']}, but that the checkout page shows {said['checkout_price']}. They must be the same.")
             if not re.match(r"https://[^\s/]+\.[^\s]+$", said["checkout_url"]):
                 raise Stop("The address of the checkout page must be one full address that starts with https://.")
+            import assemble
+
+            if assemble.cp.is_test_address(said["checkout_url"]):
+                raise Stop("The address of the checkout page is a test address (example.com or the like), not a real checkout page. "
+                           "Use the real address of your checkout page.")
             amount = price["amount_minor"] / 100
             amount = int(amount) if amount == int(amount) else amount
             write(self.run / WRITING / "attestation.json", {"url": said["checkout_url"], "attested_by": "the owner", "product": said["offer_name"],
