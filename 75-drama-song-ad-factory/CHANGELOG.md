@@ -23,6 +23,12 @@ frontmatter `version:` field).
 
 - `scripts/core/engine/polish.py` `_drawn`/`MAC`: a block of titles or the end card drawn by the Mac's own AppKit is no longer just centred in the top half: its start is clamped so it never begins above the top margin the page uses (`max(16% of the height, the where answer's top margin)`). The job passes `top`, and the picture name hashes it.
 - Test: `scripts/ds_tests/test_ds_u38.py` `test_a_mac_drawn_title_and_card_never_start_above_the_top_margin`.
+## v2.9.264 - 2026-12-25 - the chat takes photos during the interview; a file that is not a picture leaves the photo card open
+
+- `scripts/core/intake_preflight/factory.py`: `answer` and `card` take `--photo <file>` (repeat for more than one) and `--photo-box <star|product|person-N>`. A picture the client sends in chat during a `questions.json` interview is kept the way the page keeps one: the file is copied to `intake/uploads/<upload id>.jpg` and its id goes into the open photo answer (`star_photos`, `product_photos`, or `characters.rows[k].photo`). A picture with no reply is a turn of its own. A file that is not a JPG, PNG or WEBP picture is refused before anything is copied or answered, with a plain line asking for a JPG or PNG.
+- `scripts/core/choice_card/intake_card/questionnaire.py`: the photo boxes of the file card carry a chat picture into the order. The order the engine builds from the locked-in answers names those files as it does the page's uploads.
+- `scripts/core/engine/decisions.py`: a picture answer whose upload is not a picture is left unanswered, not marked answered. The card stays open for a real picture.
+- Tests: `scripts/ds_tests/test_ds_u17.py` (the live chat takes a photo during the interview), `scripts/ds_tests/test_ds_u21.py` (a non-picture sent straight to the service does not mark the photo card answered).
 
 ## v2.9.263 - 2026-12-25 - an update replaces an older Skill 75 and keeps every client file
 

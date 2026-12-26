@@ -609,7 +609,7 @@ def _page_answer(folder, d, mark):
     if env.get("upload_id"):
         placed = _place_upload(folder, order["base_url"], channel_send._bridge_key(),
                                env["upload_id"])
-        if placed is None:                                     # not arrived: take the answer again
+        if placed is not True:                                 # not arrived or not a picture: the card stays open
             return None
     return env["value"]
 

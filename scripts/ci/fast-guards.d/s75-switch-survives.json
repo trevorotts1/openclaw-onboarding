@@ -1,0 +1,35 @@
+{
+ "name": "s75-switch-survives",
+ "was": "new (2026-12-25)",
+ "script": "scripts/ci/fast-guards.d/s75-switch-survives.sh",
+ "python311": true,
+ "suite": "updater",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "update-skills.sh",
+    "install.sh",
+    "check-updates.sh",
+    "scripts/skill-content-hash.sh",
+    "75-drama-song-ad-factory/references/engine-settings.json",
+    "tests/unit/s75-switch-survives.test.py",
+    "tests/unit/onb-fastupdate.test.sh",
+    "tests/fixtures/onb-fastupdate/skill-content-hash.pre-fix.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "update-skills.sh",
+    "install.sh",
+    "check-updates.sh",
+    "scripts/skill-content-hash.sh",
+    "75-drama-song-ad-factory/references/engine-settings.json",
+    "tests/unit/s75-switch-survives.test.py",
+    "tests/unit/onb-fastupdate.test.sh",
+    "tests/fixtures/onb-fastupdate/skill-content-hash.pre-fix.sh"
+   ]
+  }
+ }
+}
