@@ -7,7 +7,7 @@ description: >
   Imagen 4), payload validation against a machine-readable registry, prompt
   sizing against published limits, asynchronous task dispatch with callbacks or
   polling, and mandatory real visual QC.
-version: v2.2.19
+version: v2.2.20
 metadata:
   version: "2.2.11"
   priority: HIGH
@@ -15,7 +15,7 @@ metadata:
 
 # KIE Image — Model Selection, Validation, Dispatch, and QC
 
-The KIE.ai Market API (`POST https://api.kie.ai/api/v1/jobs/createTask`) serves
+The KIE.ai Market API (`POST https://api.kie.ai/api/v1/jobs/createTask`; vendor fact, live source Skill 74 `catalog`) serves
 every image family this skill covers. All tasks are asynchronous: the 200 from
 createTask means the task was CREATED, never completed. This skill owns the
 whole path: pick the model, size the prompt, validate the payload, dispatch,
@@ -25,7 +25,11 @@ wait (callback or poll), and visually QC the result.
 
 1. **Explicit wins.** If the user names a model/family and it can satisfy the
    request, use it — capability match and user preference win. Never "fix" an
-   explicit pick.
+   explicit pick. A compatible model that `models.json` does not carry yet (a canonical id,
+   or a versioned title such as "seedream 6.0") is visible from the Skill 74 catalog:
+   `select_image_model.py` asks `discover` and `catalog --model`, selects it only as an
+   explicit pick, and refuses a retired/not-listed, wrong-modality or enum-conflicting
+   model with no substitute. The catalog never changes a default.
 2. **Else the GPT Image default is the newest GPT Image generation in KIE's live
    catalog** (owner order 2026-10-05: if a new GPT Image model comes out, the
    system moves to it automatically; resolved by Skill 74 `latest-family`, with
@@ -79,7 +83,7 @@ wait (callback or poll), and visually QC the result.
 
 ## Registry (curated policy, not the catalog)
 
-`models.json` is this skill's CURATED POLICY and verified-override registry: which models we route to, the owner-confirmed caps, ratio and reference rules, and the routing defaults. It is NOT the exhaustive KIE catalog and is not the live source of limits or prices: the live schema (checked through Skill 74 `validate`) and Skill 74 `price` are, with the generated snapshot as their fallback. A model absent from `models.json` is DISCOVERED, never an automatic default. `models.json` — 32 entries covering all spec 7.2 families and their routes,
+`models.json` is this skill's CURATED POLICY and verified-override registry: which models we route to, the owner-confirmed caps, ratio and reference rules, and the routing defaults. It is NOT the exhaustive KIE catalog and is not the live source of limits or prices: the live schema (checked through Skill 74 `validate`) and Skill 74 `price` are, with the generated snapshot as their fallback. A model absent from `models.json` is DISCOVERED, never an automatic default. `models.json` — 39 entries covering all spec 7.2 families and their routes,
 each with `source_url`, `last_verified_at`, `cap_status`, prompt caps, house
 band, reference limits, resolutions, ratios, and known inconsistencies. Every
 numeric limit is traceable to a quoted first-party value fetched 2026-08-26.

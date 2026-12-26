@@ -1,3 +1,10 @@
+## [2.2.20] - 2026-12-25 - new compatible image models visible from the Skill 74 catalog; no default changes
+
+- `scripts/adapter_bridge.py`: read-only catalog helpers `catalog_model` (`catalog --model ID`) and `catalog_discover` (`discover --modality image`); absent or broken adapter returns None.
+- `scripts/select_image_model.py`: when a request names a model the static registry does not carry (canonical id token, or a versioned title/id phrase such as "seedream 6.0" or "muse image 2.0"), the Skill 74 catalog is asked and the named model is selected as an explicit pick. Retired/unconfirmed, missing, wrong-modality or enum-conflicting catalog rows (resolution / aspect ratio) are refused with a clear reason and no substitute. A static canonical id or alias still wins, the GPT Image newest-Sunburst default and its fallback are untouched, and nothing from the catalog is ever a default. Ordinary requests never call the bridge.
+- `SKILL.md`: routing policy point 1 and the registry section name the catalog visibility rule; registry count corrected to 39 entries; createTask endpoint marked a vendor fact sourced from Skill 74 `catalog`.
+- `tests/test_catalog_visibility.py`: 6 tests with a fake Skill 74 CLI (no network, no key).
+
 ## [2.2.16] - 2026-11-10 - docs: "All other families" prompt-cap wording no longer teaches the retired 19,000 ceiling (INST-001 #21)
 
 - `SKILL.md` Prompt rules and `EXAMPLES.md` MISTAKE 3: the "house band is a TARGET ... no hard rejections above 19,000" sentences are replaced. The limit comes from Skill 74 (live schema first); with no verified maximum `validate_prompt.py` refuses a pass (UNKNOWN_MAX); the retired 19,000 house ceiling is not applied. Prose only; no executable, mapping, cap or test changed. `07-kie-setup/tests/test_official_docs_port.py` SKILL_VERSIONS follows to 2.2.16.

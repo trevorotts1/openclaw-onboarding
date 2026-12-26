@@ -670,16 +670,146 @@ def detect_aspect_ratio(text):
             return ratio
     return None
 
+# --- Skill 74 catalog: new compatible image models become visible when named explicitly --------
+_CATALOG_MEMO = {}
+_ID_TOKEN_RE = r"(?<![a-z0-9._\-/])([a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*)"
+
+def _normkey(s):
+    return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
+
+def _catalog_rows():
+    """Image rows from Skill 74 `discover` that the static registry does not carry. [] when down."""
+    if "rows" not in _CATALOG_MEMO:
+        rows = adapter_bridge.catalog_discover("image") or []
+        _CATALOG_MEMO["rows"] = [r for r in rows if r.get("model") not in MODEL_TO_FAMILY]
+    return _CATALOG_MEMO["rows"]
+
+def catalog_needed(text, family, explicit_id, frag):
+    """True only when the request may name a model the static registry does not carry."""
+    if explicit_id:
+        return False
+    norm = normalize(text)
+    for tok in re.findall(_ID_TOKEN_RE, norm):
+        if tok not in MODEL_TO_FAMILY:
+            return True
+    versions = re.findall(r"\b\d+\.\d+\b", norm)
+    if not versions:
+        return False
+    if family is None:
+        return True
+    return not any(v in (frag or "") for v in versions)
+
+def _catalog_phrase_len(row, norm):
+    best = 0
+    for p in (normalize(row.get("title") or ""), normalize(row.get("model") or "")):
+        if p and len(p) >= 6 and re.search(r"\d", p) and re.search(
+                r"(^|[\s,.!?/])" + re.escape(p) + r"($|[\s,.!?/])", norm):
+            best = max(best, len(p))
+    return best
+
+def _pick_catalog_row(rows, text):
+    """Prefer the row whose capability covers the detected task (most specialised first); else the first."""
+    tk = _normkey(detect_task(text))
+    hits = [r for r in rows if any(_normkey(c) == tk for c in (r.get("taskType") or []))]
+    if not hits:
+        return rows[0]
+    return min(hits, key=lambda r: (len(r.get("taskType") or []), r.get("model") or ""))
+
+def catalog_candidate(text):
+    """(row, matched_phrase_len) for a catalog image model named explicitly, else (None, 0)."""
+    norm = normalize(text)
+    rows = _catalog_rows()
+    if not rows:
+        return None, 0
+    for tok in re.findall(_ID_TOKEN_RE, norm):
+        hit = [r for r in rows if normalize(r.get("model") or "") == tok]
+        if hit:
+            return _pick_catalog_row(hit, text), len(tok)
+    best_len, tied = 0, []
+    for r in rows:
+        n = _catalog_phrase_len(r, norm)
+        if n > best_len:
+            best_len, tied = n, [r]
+        elif n == best_len and n:
+            tied.append(r)
+    return (_pick_catalog_row(tied, text) if tied else None), best_len
+
+def _catalog_enum(rec, *names):
+    vals = []
+    lim, allow = rec.get("limits") or {}, rec.get("allowed_values") or {}
+    for n in names:
+        e = (lim.get(n) or {}).get("enum") if isinstance(lim.get(n), dict) else None
+        if isinstance(e, list):
+            vals += [str(x) for x in e]
+        if isinstance(allow.get(n), list):
+            vals += [str(x) for x in allow[n]]
+    return vals
+
+def catalog_answer(row, request):
+    """Resolve one catalog row to the selector answer. Explicit picks only; missing/retired/conflicting refused."""
+    mid = row["model"]
+    if "rec" not in _CATALOG_MEMO:
+        _CATALOG_MEMO["rec"] = {}
+    if mid not in _CATALOG_MEMO["rec"]:
+        _CATALOG_MEMO["rec"][mid] = adapter_bridge.catalog_model(mid)
+    info = _CATALOG_MEMO["rec"][mid]
+    if not info.get("reachable"):
+        return None  # bridge went away mid-lookup: caller falls back to the static registry
+    rec = info.get("record")
+    if not rec:
+        return {"valid": False, "selected_model_id": None, "alternative": None,
+                "reason": "model %r is not in the Skill 74 catalog (%s); no substitute is chosen"
+                          % (mid, info.get("error") or "no catalog record"),
+                "notes": ["explicit pick refused; no model substituted"]}
+    if rec.get("availability") != "listed":
+        return {"valid": False, "selected_model_id": None, "alternative": None,
+                "reason": "model %r is %s in the Skill 74 catalog and is not listed; no substitute is chosen"
+                          % (mid, rec.get("availability") or "unknown"),
+                "notes": ["explicit pick refused; no model substituted"]}
+    caps = list(rec.get("capability") or [])
+    if rec.get("modality") != "image":
+        return {"valid": False, "selected_model_id": None, "alternative": None,
+                "reason": "model %r is not an image model per Skill 74 (capability %s); refusing"
+                          % (mid, ", ".join(caps) or "unknown"),
+                "notes": ["explicit pick refused; no model substituted"]}
+    res = detect_resolution(request)
+    res_enum = _catalog_enum(rec, "resolution", "image_size", "size")
+    if res and res_enum and res.lower() not in [x.lower() for x in res_enum]:
+        return {"valid": False, "selected_model_id": None, "alternative": None,
+                "reason": "%s publishes %s resolution(s) only per Skill 74 catalog; %s requested"
+                          % (mid, "|".join(res_enum), res),
+                "notes": ["explicit pick refused; no model substituted"]}
+    ratio = detect_aspect_ratio(request)
+    ratio_enum = _catalog_enum(rec, "aspect_ratio", "ratio")
+    if ratio and ratio_enum and ratio not in ratio_enum:
+        return {"valid": False, "selected_model_id": None, "alternative": None,
+                "reason": "%s publishes aspect ratios %s only per Skill 74 catalog; %s requested"
+                          % (mid, ", ".join(ratio_enum), ratio),
+                "notes": ["explicit pick refused; no model substituted"]}
+    return {"valid": True, "selected_model_id": mid, "alternative": None,
+            "reason": "Explicit catalog model requested: %s (Skill 74 catalog; capability %s)"
+                      % (mid, ", ".join(caps) or "unknown"),
+            "notes": ["selected from the Skill 74 catalog (explicit pick only; never a default); "
+                      "Skill 74 validate checks the payload before submit"]}
 
 def select(request):
     family, explicit_id, frag = family_from_text(request)
     dynamic = False
-    if family is None:
-        family = "gpt-image-2-6/sunburst"  # operator default since #2860 (caps carried forward, KIE-066)
-        dynamic = True
-    elif family == "gpt-image-2-6/sunburst" and explicit_id is None and frag in GENERIC_GPT_ALIASES:
-        dynamic = True
-    ans = choose_answer(family, request, explicit_id, dynamic)
+    ans = None
+    if catalog_needed(request, family, explicit_id, frag):
+        cat_row, cat_len = catalog_candidate(request)
+        if cat_row is not None and (family is None or cat_len > len(frag or "")):
+            cat_ans = catalog_answer(cat_row, request)
+            if cat_ans is not None:
+                ans = cat_ans
+                family = cat_row["model"].split("/")[0]
+    if ans is None:
+        if family is None:
+            family = "gpt-image-2-6/sunburst"  # operator default since #2860 (caps carried forward, KIE-066)
+            dynamic = True
+        elif family == "gpt-image-2-6/sunburst" and explicit_id is None and frag in GENERIC_GPT_ALIASES:
+            dynamic = True
+        ans = choose_answer(family, request, explicit_id, dynamic)
     # registry-driven capability check applies to ALL families; explicit pins
     # are re-checked too. ratio_override carries an already-resolved ratio
     # through to the check so it is never re-rejected against the enum it was
@@ -807,6 +937,7 @@ def _dynamic_selftest():
             fh.write("import json, os, sys\nsys.stdout.write(open(os.path.join(os.path.dirname(__file__), 'answer.json')).read())\n")
         for name, answer, req, exp in DYNAMIC_CASES:
             _DEFAULT_MEMO.clear()
+            _CATALOG_MEMO.clear()
             if answer is None:
                 os.environ["KIE_LIVE_ADAPTER_PATH"] = ""
             elif answer == "broken":
@@ -825,14 +956,99 @@ def _dynamic_selftest():
     else:
         os.environ["KIE_LIVE_ADAPTER_PATH"] = saved
     _DEFAULT_MEMO.clear()
+    _CATALOG_MEMO.clear()
     return failures
 
+_CATALOG_NEW = {
+    "seedream/6-0-text-to-image": {
+        "id": "seedream/6-0-text-to-image", "title": "Seedream 6.0", "modality": "image",
+        "capability": ["Text to Image"], "availability": "listed",
+        "limits": {"resolution": {"enum": ["1K", "2K", "4K"]}, "aspect_ratio": {"enum": ["1:1", "16:9"]}}},
+    "seedream/6-0-image-to-image": {
+        "id": "seedream/6-0-image-to-image", "title": "Seedream 6.0", "modality": "image",
+        "capability": ["Image to Image"], "availability": "listed"},
+    "muse/image-2-0": {
+        "id": "muse/image-2-0", "title": "Muse Image 2.0", "modality": "image",
+        "capability": ["Text to Image"], "availability": "listed",
+        "limits": {"resolution": {"enum": ["1K", "2K"]}}},
+    "old-vendor/image-1-0": {
+        "id": "old-vendor/image-1-0", "title": "Old Vendor Image 1.0", "modality": "image",
+        "capability": ["Text to Image"], "availability": "retired"},
+    "sound/video-9-0": {
+        "id": "sound/video-9-0", "title": "Sound Video 9.0", "modality": "video",
+        "capability": ["Text to Video"], "availability": "listed"},
+}
+
+def _catalog_fake(d, rows, records):
+    script = os.path.join(d, "kie_live_adapter.py")
+    with open(os.path.join(d, "catalog.json"), "w") as fh:
+        json.dump(records, fh)
+    with open(os.path.join(d, "discover.json"), "w") as fh:
+        json.dump(rows, fh)
+    with open(script, "w") as fh:
+        fh.write("import json, os, sys\n"
+                 "d = os.path.dirname(__file__)\n"
+                 "a = sys.argv[1:]\n"
+                 "if a and a[0] == 'catalog' and '--model' in a:\n"
+                 "    m = a[a.index('--model') + 1]\n"
+                 "    recs = json.load(open(os.path.join(d, 'catalog.json')))\n"
+                 "    out = ({'state': 'success', 'data': {'models': [recs[m]]}} if m in recs else\n"
+                 "           {'state': 'fail', 'data': {}, 'error': {'code': 'model_not_found', 'msg': 'no catalog record for %s' % m}})\n"
+                 "elif a and a[0] == 'discover':\n"
+                 "    out = {'state': 'success', 'data': {'models': json.load(open(os.path.join(d, 'discover.json')))}}\n"
+                 "else:\n"
+                 "    out = {'state': 'fail', 'error': {'code': 'unexpected', 'msg': 'unexpected call'}}\n"
+                 "sys.stdout.write(json.dumps(out))\n")
+    return script
+
+def _catalog_selftest():
+    import tempfile
+    rows = [{"model": m, "title": r["title"], "taskType": r["capability"]} for m, r in _CATALOG_NEW.items()]
+    cases = [
+        ("new image model named by id token", "use seedream/6-0-text-to-image for a poster",
+         "seedream/6-0-text-to-image", True),
+        ("new image model by versioned title", "seedream 6.0 studio shot", "seedream/6-0-text-to-image", True),
+        ("title with edit task picks the image-to-image route", "seedream 6.0 edit this photo",
+         "seedream/6-0-image-to-image", True),
+        ("another new image model is visible", "muse image 2.0 product render", "muse/image-2-0", True),
+        ("retired catalog model refused", "old vendor image 1.0 poster", None, False),
+        ("wrong-modality catalog model refused", "sound video 9.0 still frame", None, False),
+        ("catalog enum conflict refused", "muse image 2.0 at 4K", None, False),
+        ("default unchanged: generic request stays GPT Image 2.6 sunburst",
+         "general product photography request", "gpt-image-2-6/sunburst-text-to-image", True),
+    ]
+    failures = []
+    saved = os.environ.get("KIE_LIVE_ADAPTER_PATH")
+    with tempfile.TemporaryDirectory() as d:
+        script = _catalog_fake(d, rows, _CATALOG_NEW)
+        os.environ["KIE_LIVE_ADAPTER_PATH"] = script
+        for name, req, exp_id, exp_valid in cases:
+            _CATALOG_MEMO.clear()
+            _DEFAULT_MEMO.clear()
+            got = select(req)
+            if got["selected_model_id"] != exp_id or got["valid"] != exp_valid:
+                failures.append("FAIL %s: %r expected id=%s valid=%s got id=%s valid=%s (%s)" % (
+                    name, req, exp_id, exp_valid, got["selected_model_id"], got["valid"], got["reason"]))
+        os.environ["KIE_LIVE_ADAPTER_PATH"] = ""
+        _CATALOG_MEMO.clear()
+        _DEFAULT_MEMO.clear()
+        got = select("seedream 6.0 studio shot")
+        if got["selected_model_id"] != "seedream/5-pro-text-to-image":
+            failures.append("FAIL adapter-down fallback: got %s" % got["selected_model_id"])
+    if saved is None:
+        os.environ.pop("KIE_LIVE_ADAPTER_PATH", None)
+    else:
+        os.environ["KIE_LIVE_ADAPTER_PATH"] = saved
+    _CATALOG_MEMO.clear()
+    _DEFAULT_MEMO.clear()
+    return failures
 
 def selftest():
     # the static battery must not depend on the network or on a sibling adapter: bridge off
     saved = os.environ.get("KIE_LIVE_ADAPTER_PATH")
     os.environ["KIE_LIVE_ADAPTER_PATH"] = ""
     _DEFAULT_MEMO.clear()
+    _CATALOG_MEMO.clear()
     failures = []
     for req, exp_id, exp_valid, exp_alt in SELFTEST_CASES:
         res = select(req)
@@ -852,7 +1068,8 @@ def selftest():
     else:
         os.environ["KIE_LIVE_ADAPTER_PATH"] = saved
     failures += _dynamic_selftest()
-    total = len(SELFTEST_CASES) + len(DYNAMIC_CASES)
+    failures += _catalog_selftest()
+    total = len(SELFTEST_CASES) + len(DYNAMIC_CASES) + 9
     if failures:
         print("select_image_model.py --self-test FAILED", file=sys.stderr)
         for f in failures:
