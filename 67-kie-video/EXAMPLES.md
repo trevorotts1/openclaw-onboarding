@@ -98,7 +98,7 @@ curl -sS https://api.kie.ai/api/v1/jobs/createTask \
       "prompt": "Cinematic low-angle tracking shot through a neon-lit Tokyo alleyway in the rain, vibrant reflections on wet asphalt, steam rising from street vents.",
       "duration": 8,
       "aspect_ratio": "16:9",
-      "resolution": "1080p"
+      "resolution": "768P"
     },
     "callBackUrl": "https://callback.blackceo.com/api/kie"
   }'

@@ -1,10 +1,10 @@
 # QC Checklist: KIE Video (Skill 67)
 
 ## 1. Purpose
-Enables the agent to generate videos through the KIE.ai API across 37 video models
-(Wan 3.0/2.7, Kling 3.0 Omni/3.0/2.6/2.5 Turbo, ByteDance Seedance 2.5/2.0 Mini,
-PixVerse V6, MiniMax H3, HappyHorse 1.1/1.0, Gemini Omni Video, Runway Dedicated,
-Veo 3.1 Dedicated), with machine-readable registry, model-aware prompt validation
+Enables the agent to generate videos through the KIE.ai API across 35 video models
+(Wan 3.0/2.7, Kling 3.0 Omni/3.0/2.6/2.5 Turbo,
+PixVerse V6, MiniMax H3, HappyHorse 1.1/1.0, Gemini Omni Video,
+Veo 3.1 Lite Dedicated), with machine-readable registry, model-aware prompt validation
 (Rules A–E), payload validation before dispatch, async createTask/dedicated dispatch,
 recordInfo/callback waiting, and MANDATORY multi-frame visual QC (Frame 0, Midpoint, Final Frame).
 
@@ -39,8 +39,8 @@ recordInfo/callback waiting, and MANDATORY multi-frame visual QC (Frame 0, Midpo
 - [ ] Connectivity proven WITHOUT burning credits: recordInfo with an invalid
       taskId answers non-401 (404/400 = key authenticates, endpoint alive).
 - [ ] Confirm the agent can explain: createTask 200 ≠ done; state enum
-      waiting/queuing/generating/success/fail; dedicated endpoints for Runway/Veo;
-      Runway 1080p 5s limitation; 429 = rate limited (back off);
+      waiting/queuing/generating/success/fail; dedicated endpoint for Veo 3.1 Lite;
+      429 = rate limited (back off);
       callbacks are HMAC-SHA256 signed; retention (KIE documents 14 days for generated media but result URLs typically expire after 24 hours; persist immediately).
 - [ ] Run validator test suites — every one must print PASS and exit 0:
       `python3 scripts/normalize_alias.py --self-test` (PASS)

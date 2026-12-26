@@ -27,13 +27,13 @@ Add:
 - detailed model tables live in skill references/, not here
 
 ## KIE Video (67)
-- KIE.ai API video generation across 37 models. Key: KIE_API_KEY (env var NAME per repo convention).
+- KIE.ai API video generation across 35 models. Key: KIE_API_KEY (env var NAME per repo convention).
 - Create (Market): POST https://api.kie.ai/api/v1/jobs/createTask (async — 200 = task CREATED, not finished).
-- Dedicated routes: Runway (POST /api/v1/runway/generate), Veo 3.1 (POST /api/v1/veo/generate).
+- Dedicated route: Veo 3.1 Lite (POST /api/v1/veo/generate). Runway is no longer sold by KIE.
 - Query: GET https://api.kie.ai/api/v1/jobs/recordInfo?taskId=<TASK_ID> (state: waiting/queuing/generating/success/fail).
 - Default picks: Long-form (>15s) -> Wan 3.0 (wan/3-0-video); Multi-shot -> Kling 3.0 Omni; 2K -> MiniMax H3; explicit user model wins.
 - Validators run before dispatch: scripts/validate_prompt.py, scripts/validate_payload.py, scripts/select_video_model.py, scripts/normalize_alias.py.
-- Prompt bands: rule 12 budget on every model (95-100% of the verified max, never below 80%, limit from Skill 74): Wan 3.0/Gemini Omni/Seedance 2.5 (20K-30K cap); MiniMax/PixVerse/Wan 2.7 (5K-7K caps); Kling Omni (3,072 cap); others NOT_PUBLISHED.
+- Prompt bands: rule 12 budget on every model (95-100% of the verified max, never below 80%, limit from Skill 74): Wan 3.0/Gemini Omni (20K-30K cap); MiniMax/PixVerse/Wan 2.7 (5K-7K caps); Kling Omni (3,072 cap); others NOT_PUBLISHED.
 - Full registry + per-family tables: [MASTER_FILES_FOLDER]/67-kie-video/models.json, [MASTER_FILES_FOLDER]/67-kie-video/references/
 ```
 
@@ -47,7 +47,7 @@ Add:
 ## KIE Video API (Skill 67)
 - Auth: Bearer <KIE_API_KEY>
 - POST https://api.kie.ai/api/v1/jobs/createTask (asynchronous; response 200 = task created with taskId)
-- Dedicated APIs: POST https://api.kie.ai/api/v1/runway/generate, POST https://api.kie.ai/api/v1/veo/generate
+- Dedicated API: POST https://api.kie.ai/api/v1/veo/generate (Veo 3.1 Lite; Runway no longer sold)
 - GET https://api.kie.ai/api/v1/jobs/recordInfo?taskId=<TASK_ID> (state enum: waiting/queuing/generating/success/fail; resultJson.resultUrls on success)
 - Callbacks: callBackUrl field; HMAC-SHA256 scheme base64(HMAC-SHA256(taskId + "." + timestampSeconds, webhookHmacKey)); headers X-Webhook-Timestamp / X-Webhook-Signature; ack {"code":200,"msg":"success"}
 - Rate: 20 new generation requests/10s; 100+ concurrent. Retention: KIE documents 14 days for generated media but result URLs typically expire after 24 hours; download/persist immediately.
@@ -63,7 +63,7 @@ Add:
 
 ```
 ## KIE Video (67) — installed
-- KIE.ai Market API + Dedicated Runway/Veo endpoints; async createTask -> recordInfo polling or Skill 46 callback (never treat 200 as done)
+- KIE.ai Market API + Dedicated Veo endpoint; async createTask -> recordInfo polling or Skill 46 callback (never treat 200 as done)
 - Key: KIE_API_KEY; autonomous routing by capability hierarchy, explicit model wins
 - Registry + tables: [MASTER_FILES_FOLDER]/67-kie-video/models.json, [MASTER_FILES_FOLDER]/67-kie-video/references/
 ```

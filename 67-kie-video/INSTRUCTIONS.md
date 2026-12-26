@@ -47,13 +47,11 @@ The KIE.ai API is CREATE-THEN-POLL:
 
 1. Dispatch task:
    - Generic models: `POST https://api.kie.ai/api/v1/jobs/createTask`
-   - Dedicated Runway: `POST https://api.kie.ai/api/v1/runway/generate`
    - Dedicated Veo 3.1: `POST https://api.kie.ai/api/v1/veo/generate`
 2. HTTP 200 response means task was CREATED and QUEUED, NOT completed. It carries a
    `taskId`, never a video.
 3. Wait: callBackUrl (Skill 46 relay) or recordInfo polling:
    - Market: `GET https://api.kie.ai/api/v1/jobs/recordInfo?taskId=<TASK_ID>`
-   - Runway: `GET https://api.kie.ai/api/v1/runway/record-detail?taskId=<TASK_ID>`
    - Veo 3.1: `GET https://api.kie.ai/api/v1/veo/record-info?taskId=<TASK_ID>`
 4. State lifecycle: waiting -> queuing -> generating -> success | fail.
 5. On success, download the generated video immediately. KIE documents 14 days for generated media but its task-detail page says result URLs typically expire after 24 hours; download/persist immediately.
@@ -69,7 +67,7 @@ Run normalizer on natural-language model mentions:
 
 Mappings: "Kling O3" -> kling-3.0-omni, "Wan 3 Prime" -> wan-3-0, "Seed Dance" -> bytedance,
 "Mini Max" / "Hailuo" -> minimax-h3, "Happy Horse 1.1" -> happyhorse-1-1,
-"Gemini Omni" -> gemini-omni-video, "Runway Gen3" -> runway, "Veo 3.1" -> veo3.
+"Gemini Omni" -> gemini-omni-video, "Veo 3.1" -> veo3_lite.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 STEP 2: SELECT THE MODEL
@@ -81,14 +79,14 @@ Exit 0: prints the selected canonical model ID + task mode. Exit 1: no model can
 Routing policy:
 - Explicit user/manifest model selection is strictly honored.
 - Autonomous hierarchy:
-  - Long-form (>15s to 30s): `wan/3-0-video` (or `wan/3-0-video-prime`) or `bytedance/seedance-2-5`
+  - Long-form (>15s to 30s): `wan/3-0-video` (or `wan/3-0-video-prime`)
   - Multi-shot Storyboards: `kling-3.0-omni/text-to-video` or `kling-3.0/video`
   - 2K Native Resolution: `minimax-h3/text-to-video`
   - Character Consistency / Slots: `gemini-omni-video`
   - Video Editing / Repainting: `wan/2-7-videoedit`
   - Motion Transfer (Puppeteer): `kling-3.0/motion-control`
-  - Short + Cheap: `kling/v2-5-turbo-text-to-video-pro` or `bytedance/seedance-2-mini`
-  - Dedicated: `runway` or `veo3` / `veo3_fast` / `veo3_lite`
+  - Short + Cheap: `kling/v2-5-turbo-text-to-video-pro` or `kling/v2-5-turbo-image-to-video-pro`
+  - Dedicated: `veo3_lite`
   - Compute the clip count BEFORE dispatch when the target exceeds the model max: N = ceil(target / model_max), multi-clip plan per references/models.md "Clip Planning for Long Targets".
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -117,13 +115,12 @@ Validate full payload JSON against models.json:
   python3 scripts/validate_payload.py --file payload.json
 
 Enforces:
-- Endpoint/family match (`kie-market` -> `createTask`, `runway-dedicated` -> `generate`, `veo3-dedicated` -> `generate`).
+- Endpoint/family match (`kie-market` -> `createTask`, `veo3-dedicated` -> `generate`).
 - Duration against the model's duration window: range windows are errors when outside bounds (string "2-30s" or array [3, 15] shapes); discrete and comma-list windows ("5s or 10s", "4, 6, 8s") are errors when the duration is not a listed option.
 - Resolution in allowed enum.
 - Media reference counts against the registry's numeric max_reference_images/videos/audios fields (and prose caps where they carry "imgs"/"vids" counts) plus file-size structural rules.
-- Veo generationType constraints: REFERENCE_2_VIDEO only on veo3_fast/veo3_lite at 8s with 1-3 image_urls; FIRST_AND_LAST_FRAMES_2_VIDEO exactly 2 image_urls; default path 1-2 image_urls.
+- Veo generationType constraints (veo3_lite): REFERENCE_2_VIDEO at 8s with 1-3 image_urls; FIRST_AND_LAST_FRAMES_2_VIDEO exactly 2 image_urls; default path 1-2 image_urls.
 - Wan 2.7 family 500-character negative_prompt cap (VERIFIED).
-- Runway 1080p 5s duration ceiling (10s requires 720p).
 
 Durations above a model's maximum are surfaced by the selector as a clip-plan note (Step 2) before payload validation runs.
 
@@ -161,9 +158,9 @@ shadow mode and sent nothing: dispatch with curl as below (steps 1 and 2 already
 If the adapter is absent, steps 1 and 2 are skipped with a one-line note and the curl
 path is used.
 
-Dedicated routes (Runway `/api/v1/runway/generate`, Veo 3.1 `/api/v1/veo/generate`):
+Dedicated route (Veo 3.1 Lite `/api/v1/veo/generate`; Runway is no longer sold by KIE):
 this skill's curated route stays the dispatch route. KIE's live catalog also lists
-Runway and Veo ids whose schema declares createTask (observed in the Skill 74 registry
+Veo ids whose schema declares createTask (observed in the Skill 74 registry
 snapshot of 2026-10-06); which route is authoritative is an owner decision recorded
 as open in CHANGELOG, not changed here. Still run `A preflight` for the matching catalog
 id when one exists.
