@@ -1,3 +1,9 @@
+## [v2.1.77] - 2026-12-26 - signature-funnel self-test no longer crashes when the KIE adapter is absent
+
+- `scripts/prove_sf_prompt_floor.py`: the self-test fixtures now fail closed with the plain `ADAPTER_UNAVAILABLE` message (no traceback) when Skill 74 prompt-budget gives no maximum; with an adapter present the assertions are unchanged.
+- `examples/golden-daybreak/build_golden.py`: `build_prompt_ledger` stops with the same plain `ADAPTER_UNAVAILABLE` message instead of `NoneType` arithmetic.
+- Version bump v2.1.76 -> v2.1.77: `VERSION`, `skill-version.txt`, `SKILL.md` frontmatter (G3). `scripts/SF-PROVER-PIN.sha256` is untouched here: the `sf-prover-pin-authority` workflow mints it.
+
 ## [v2.1.75] - 2026-12-25 - the launch plan carries no machine folder
 
 - `scripts/launch_persona_adapter.py`, `scripts/persona_brief.py`: the two persona records no longer return `persona_root` (the Skill 22 path of the box that ran it; `persona_skill` still names the source). The same answers gave another plan digest on each machine or run folder.
