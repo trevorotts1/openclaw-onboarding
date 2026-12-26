@@ -7,7 +7,7 @@ description: >
   legacy /api/v1/generate music-generation route is RETIRED), supported audio
   processing operations, and speech-to-text CAPABILITY DETECTION (ADVERTISED_NOT_YET_VERIFIED — no
   endpoint, dispatch_enabled false).
-version: v2.3.12
+version: v2.3.13
 metadata:
   version: "2.3.4"
   priority: HIGH
@@ -136,9 +136,11 @@ of the Skill 46 relay), then this skill's audio QC; see INSTRUCTIONS.md. Music d
 plus `wait --timeout 600` and `save`. The adapter default mode is shadow, which sends nothing and
 returns `skipped` — a music request is not dispatched until submit runs with `--mode active`. A model missing from
 `models.json` is DISCOVERED, never an automatic default (no auto-latest for audio). Suno keeps
-its curated layered route (current createTask envelope + legacy dedicated family). The STT gate
-stays fail-closed: the validator may report, from a free catalog GET, that a speech-to-text
-model exists, and still refuses dispatch.
+its curated layered route (current createTask envelope + legacy dedicated family). A TTS model missing from
+`models.json` is checked by Skill 74 `validate` (Text to Speech capability only; anything else is refused).
+New abilities stay off until proven and allowed: the STT gate stays fail-closed (the validator may report,
+from a free catalog GET, that a speech-to-text model exists, and still refuses dispatch), and the retired
+legacy `/api/v1/generate` music route stays refused with no fallback or silent switch-back.
 
 ## Async completion
 

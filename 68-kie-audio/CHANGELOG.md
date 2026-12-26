@@ -3,6 +3,11 @@
 All notable changes to this skill are documented here.
 
 ---
+## [2.3.13] - 2026-12-25 - K5: kept contract pinned by tests; new abilities stay off
+
+- `tests/test_kept_contract.py`: 5 offline tests with a fake Skill 74 CLI (no network, no key): retired legacy `/api/v1/generate` music route refused (WW-30); current `ai-music-api/*` createTask envelope still rides createTask; a TTS model missing from `models.json` is checked by Skill 74 `validate`; a Speech to Text model named as TTS is refused; STT dispatch stays refused even when the catalog lists a candidate.
+- `SKILL.md`: registry role note names Skill 74 `validate` for TTS models missing from `models.json` (Text to Speech capability only) and restates that new abilities stay off (STT fail-closed, retired music route refused). No validator limit, enum, voice, timing, text/lyrics or file check changed.
+
 ## [2.3.12] - 2026-12-25 - DIRECT EXECUTION MANDATE: owner music/TTS/sound requests are generated in this session, never routed to a card
 
 - `SKILL.md` / `INSTRUCTIONS.md`: owner order of 2026-12-25 - when the owner asks to create/generate/make music, TTS or sounds, generate it yourself in this session through the dispatch sequence; never substitute a board/card note, an escalation offer or an escalate-vs-generate choice for generation. Every spend approval, cap and owner yes the skill requires stays as it is.
