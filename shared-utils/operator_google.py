@@ -44,13 +44,19 @@ def _session(scope: str):
         return None, f"no service account at {SA_PATH}"
     try:
         from google.oauth2 import service_account  # type: ignore
-        from google.auth.transport.requests import AuthorizedSession  # type: ignore
+        from google.auth.transport.requests import AuthorizedSession, Request  # type: ignore
+        import requests
     except ImportError as e:
         return None, f"google-auth not installed ({e.name})"
     try:
         creds = service_account.Credentials.from_service_account_file(
             str(SA_PATH), scopes=[scope], subject=OPERATOR_EMAIL)
-        return AuthorizedSession(creds), ""
+        # A key never follows a redirect (README.md, safe_http.py): not on the calls, not on the token call.
+        token_calls = requests.Session()
+        token_calls.mount("https://", requests.adapters.HTTPAdapter(max_retries=3))  # as google-auth's own
+        session = AuthorizedSession(creds, auth_request=Request(token_calls))
+        token_calls.max_redirects = session.max_redirects = 0
+        return session, ""
     except Exception as e:  # noqa: BLE001
         return None, f"service account unusable: {e.__class__.__name__}"
 

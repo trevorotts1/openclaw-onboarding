@@ -274,7 +274,8 @@ class Decisions:
         return found[0]
 
     def tick(self, now: Optional[datetime] = None, *,
-             leave_alone: Optional[Callable[[Mapping[str, Any]], bool]] = None) -> List[Dict[str, Any]]:
+             leave_alone: Optional[Callable[[Mapping[str, Any]], bool]] = None,
+             only: Optional[Iterable[str]] = None) -> List[Dict[str, Any]]:
         """One turn of the runner's loop.
 
         Picks the recommended answer for every open decision whose 15 minutes are up; sends any reminders
@@ -283,16 +284,21 @@ class Decisions:
         `leave_alone` marks questions another program owns and times: this tick neither picks
         them nor writes their ledger or reminder lines. With none passed, every question is
         this book's to tick, as the catalogue promise says.
+        `only` names the decision ids this caller owns and times (a waiting lane names its own
+        question); every other question is left exactly as it is, picks and ledger lines alike.
         """
         when = self._now(now)
         stamp = when.isoformat(timespec="seconds")
         events: List[Dict[str, Any]] = []
         new_picks: List[Dict[str, Any]] = []
+        wanted = None if only is None else set(only)
         with _locked(self.run_dir):
             records = _load(self.run_dir)
             if self._pick:
                 for key, (rec, offset) in list(records.items()):
                     if leave_alone is not None and leave_alone(rec):
+                        continue
+                    if wanted is not None and rec["id"] not in wanted:
                         continue
                     if rec["state"] != "open" or not timer_may_answer(rec):
                         continue
@@ -312,6 +318,8 @@ class Decisions:
             ordinals = _state_ordinals(self.run_dir)
             for rec, offset in records.values():
                 if leave_alone is not None and leave_alone(rec):
+                    continue
+                if wanted is not None and rec["id"] not in wanted:
                     continue
                 n_open, n_answered, n_picked = ordinals.get((rec["id"], rec["unit"]), (0, 0, 0))
                 if not _already(lines, rec, offset, "decision_opened", n_open):

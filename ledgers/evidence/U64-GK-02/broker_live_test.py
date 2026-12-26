@@ -16,8 +16,12 @@ import sys
 import base64
 import threading
 import http.server
+import pathlib
 import urllib.request
 import urllib.error
+
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[3] / "shared-utils"))
+from safe_http import open_keyed as _open_keyed  # noqa: E402  the key never follows a redirect
 
 BASE = "https://main.blackceoautomations.com/webhook/anthology-drive-u64-canary"
 TOKEN_ENV = "ANTHOLOGY_DRIVE_BROKER_TOKEN"
@@ -38,7 +42,7 @@ def call(action, body, label, base=None, token=None):
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with _open_keyed(req, timeout=60) as resp:
             code = resp.getcode()
             out = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:

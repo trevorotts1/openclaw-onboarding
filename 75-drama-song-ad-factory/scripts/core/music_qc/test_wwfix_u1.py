@@ -4080,6 +4080,17 @@ def test_u17_text_request_bytes_are_the_canonical_shape():
                         "\"message\":\"%s\"}" % _U17_LINK).encode("utf-8"),
           "U17: the text body bytes are exactly the canonical shape")
 
+def test_u17_word_choices_are_resolved_before_the_request_bytes():
+    r = GLS.build_request("text", "C1", "L1",
+                          text="{Hey|Hi} {first_name}, {it's|this is} ready.")
+    check(json.loads(r["body"])["message"] == "Hey {first_name}, it's ready.",
+          "U17: {a|b} word choices are resolved and a merge field stays untouched")
+    e = GLS.build_request("email", "C1", "L1", subject="{Hello|Hi} {first_name}",
+                          html="{Hey|Hi} body", email_from="a@x.test", email_to="b@y.test")
+    body = json.loads(e["body"])
+    check(body["subject"] == "Hello {first_name}" and body["html"] == "Hey body",
+          "U17: e-mail subject and html word choices are resolved too")
+
 def test_u17_email_request_bytes_are_the_canonical_shape():
     r = GLS.build_request("email", "C1", "L1", subject="Your video",
                           html="<p>ready</p>", email_from="a@x.test", email_to="b@y.test")

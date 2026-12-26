@@ -1550,5 +1550,44 @@ def test_the_chat_photo_command_puts_the_picture_where_the_order_names_it(root):
     assert (run.folder / LEAD_PHOTO).read_bytes() == picture.read_bytes()
 
 
+@needs_node
+def test_a_non_picture_sent_straight_to_the_service_does_not_mark_the_photo_card_answered(studio):
+    """U21-ADV-2: a file that is no picture, sent past the page straight to the
+    service, puts nothing home and the photo card stays open (not answered)."""
+    s = studio(order=dict(MUSIC, see=[], star_photos=[LEAD_PHOTO]))
+    photo_card(s.run)
+    assert s.until("open", **{"question box": None}) <= 30, s.places()
+
+    def service(path, body=None, method="POST", key="b" * 64, raw=None, ctype="application/json"):
+        data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+        req = urllib.request.Request(s.url + path, data=data, method=method,
+                                     headers={"x-ds-key": key, "content-type": ctype})
+        with urllib.request.urlopen(req, timeout=30) as got:
+            return got.status, json.loads(got.read() or b"{}")
+
+    words = b"normal words, not a picture"
+    status, uploaded = service("/api/studio/uploads", {
+        "channel": "image", "filename": "photo.png", "size_bytes": len(words),
+        "content_type": "image/png", "header_bytes": [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]})
+    assert status == 201 and uploaded["upload_id"]
+    # the phone's PUT carries words under the claim of a PNG: the service keeps them as sent
+    service("/r2/" + uploaded["object_path"], raw=words, method="PUT", key="", ctype="image/png")
+    status, answered = service("/api/studio/orders/%s/approvals/script/answer" % ORDER,
+                               {"version": 1, "value": "1", "upload_id": uploaded["upload_id"]},
+                               key="c" * 64)
+    assert status == 200 and answered["answer"]["upload_id"] == uploaded["upload_id"]
+    status, listed = service("/api/studio/orders/%s/approvals" % ORDER, method="GET", key="c" * 64)
+    assert listed["items"][0]["answer"]["upload_id"] == uploaded["upload_id"]   # the answer is there
+
+    for _ in range(15):                        # the engine looks at the page again
+        s.turn()
+        s.seen = s.on_page(advance=1, settle=True)
+        s.clock.sleep(1)
+    assert decisions.read(s.dir, "photo")["status"] == "open"
+    assert not (s.dir / "decisions" / "photo.answer.json").exists()
+    assert not (s.dir / LEAD_PHOTO).exists()   # nothing was put home
+    assert s.run.decisions["photo"]["status"] == "open" and not s.run.decisions["photo"].get("answer")
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

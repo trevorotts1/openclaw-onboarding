@@ -72,7 +72,8 @@ class GateWorld(f53.World):
         location = argv[argv.index("--location-id") + 1]
         env = {**environment, "GHL_LOCATION_ID": location, "CAF_ALLOWED_LOCATION_IDS": location,
                "MISSION_CONTROL_URL": f53.BASE, "MC_API_TOKEN": f53.TOKEN, "HOME": str(self.folder)}
-        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(urllib.request, "urlopen", self._urlopen):
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(urllib.request, "urlopen", self._urlopen), \
+                mock.patch.object(safety_gate, "_open_keyed", self._urlopen):
             try:
                 safety_gate.check_write("POST", "https://crm.test/custom-fields/", {}, location_id=location)
             except safety_gate.SafetyRefused as exc:

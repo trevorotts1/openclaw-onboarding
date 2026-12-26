@@ -1,3 +1,26 @@
+## [v1.0.20] - December 26, 2026
+
+### Fixed
+- The OpenClaw host (`ufa/adapters/access/host.py`) sets `writes_pages` when its worker is ready (the box has `openclaw.json` and the `openclaw` program), so Skill 71's adapter writes the page in the run instead of falling to the old answered-intake path. Its children `swarm_runner.py` and `visual_repair.py` get Skill 71's OpenClaw worker and reviewer commands (`SKILL71_RUNTIME`, `SKILL71_WORKER_CMD`, `SKILL71_REVIEWER_CMD`).
+
+## [v1.0.19] - December 25, 2026
+
+### Fixed
+- The vision review helper (`ufa/adapters/media/media_review.py`) and Skill 6's child helper (`ufa/adapters/skill06/bridge.py`) find `shared-utils/safe_http.py` only in their own parent folders, so the engine names no home folder or settings file outside the host (F60 a7).
+
+## [v1.0.18] - December 25, 2026
+
+### Changed
+- `tests/PAGEWRITER/test_writing.py` gives the owner's `form_reassurance` answer in the test of a sign-up page whose look needs ten pictures, as PR 4921 made that answer required for a sign-up page; the test's picture questions, counts and limits are unchanged. Tests only: this skill's behaviour is unchanged.
+- `tests/F24/test_write_gate.py`, `tests/F26/test_skill44_real_gate.py` and `tests/F32/test_write_gate.py` patch the Skill 44 safety gate's opener (`safety_gate._open_keyed`, and `approval_record._open_keyed` in F26, as Skill 44's own tests already do) in their real-gate stand-ins; the gate reads the approval record through that opener since PR 4919. Tests only: this skill's behaviour is unchanged.
+- Version 1.0.17 is on main (PR 4936); 1.0.18 is this branch's number.
+
+## [v1.0.17] - December 25, 2026
+
+### Fixed
+- The short texts rule the desk gives the writer and the reviewer is read from Skill 71's `references/short-texts-rule.md`, one file shared with Skill 71's own copy review, so the rule text has one copy. No mark, threshold or check changes.
+
+
 ## [v1.0.13] - December 25, 2026
 
 ### Fixed
@@ -33,7 +56,9 @@ All notable changes to this skill are documented here.
 
 ### Changed
 - The F53 kinds contract test now expects the two reads after an approved chat answer, in order: the request, then the yes. Tests only: this skill's behaviour is unchanged.
+
 ### Fixed
+- The GoHighLevel media upload (WebP/JPEG) and the optional vision reviewer call now use shared-utils/safe_http.py `open_keyed`, so their bearer header stays on the first address when a service redirects.
 - A form's field that Convert & Flow marks in no way we knew, such as a file a visitor has to send, is counted by its own name. Before, a form that also asks for a file read as "first name and email", and the page promised less than the form asks for.
 - A page whose reader wrote a report that could not be used, also when it was asked once more, is refused in a plain sentence that says so and what to do. Before, the owner read "the look is refused at round 1 of 3".
 - A page whose file is not there is called not built, and the next step is to build it again. Before, the owner read the file's folder path. The other refusals of Skill 71 show no folder path either; what the script said stands whole in `details.full_text`.

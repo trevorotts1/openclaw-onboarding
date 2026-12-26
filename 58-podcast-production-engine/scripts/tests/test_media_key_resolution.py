@@ -64,7 +64,7 @@ class TestResolveMediaKey(unittest.TestCase):
 
     def test_resolves_url_from_top_level_field(self):
         body = json.dumps({"url": "https://cdn.podbean.com/fresh.mp3"}).encode()
-        with mock.patch("urllib.request.urlopen", return_value=FakeResponse(body)) as m:
+        with mock.patch.object(PS, "_open_keyed", return_value=FakeResponse(body)) as m:
             url = PS.resolve_media_key("mk-123", "tok", api_base="http://mock.invalid/v1", timeout=5)
         self.assertEqual(url, "https://cdn.podbean.com/fresh.mp3")
         # Bounded: urlopen was called with a timeout kwarg.
@@ -74,13 +74,13 @@ class TestResolveMediaKey(unittest.TestCase):
 
     def test_probes_nested_file_field(self):
         body = json.dumps({"file": {"download_url": "https://cdn.podbean.com/nested.mp3"}}).encode()
-        with mock.patch("urllib.request.urlopen", return_value=FakeResponse(body)):
+        with mock.patch.object(PS, "_open_keyed", return_value=FakeResponse(body)):
             url = PS.resolve_media_key("mk-123", "tok", api_base="http://mock.invalid/v1", timeout=5)
         self.assertEqual(url, "https://cdn.podbean.com/nested.mp3")
 
     def test_raises_when_no_url_in_response(self):
         body = json.dumps({"other": "x"}).encode()
-        with mock.patch("urllib.request.urlopen", return_value=FakeResponse(body)):
+        with mock.patch.object(PS, "_open_keyed", return_value=FakeResponse(body)):
             with self.assertRaises(RuntimeError):
                 PS.resolve_media_key("mk-123", "tok", api_base="http://mock.invalid/v1", timeout=5)
 
@@ -125,7 +125,7 @@ class TestRosterStoresMediaKey(unittest.TestCase):
         PS.cmd_output(self.conn, self._args(field="mp3_media_key", value="mk-abc-123"))
         body = json.dumps({"url": "https://cdn.podbean.com/fresh.mp3"}).encode()
         buf = io.StringIO()
-        with mock.patch("urllib.request.urlopen", return_value=FakeResponse(body)):
+        with mock.patch.object(PS, "_open_keyed", return_value=FakeResponse(body)):
             with contextlib.redirect_stdout(buf):
                 PS.cmd_resolve_media_key(
                     self.conn,

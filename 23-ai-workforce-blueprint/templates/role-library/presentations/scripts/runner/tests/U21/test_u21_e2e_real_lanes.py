@@ -19,7 +19,6 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.request
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -46,7 +45,6 @@ KEY = "not-a-real-key-e2e"
 TITLE = "The Quiet Habit"
 OFFER = "The Quiet Habit Course"
 RECEIPT_LANES = tuple(l for l in LANES if l not in ("plan", "bundle"))
-REAL_URLOPEN = urllib.request.urlopen
 
 PAGE_REPLIES = {
     "sales": {"headline": "Build a habit that stays", "subhead": "The Quiet Habit Course for busy people.",
@@ -203,14 +201,12 @@ class Room:
 class FakeKie:
     """Fake KIE behind urlopen for the deck-picture lane (build_deck's own calls)."""
 
-    def __init__(self, run_dir, ops, fish_url):
-        self.run_dir, self.ops, self.fish_url = Path(run_dir), ops, fish_url
+    def __init__(self, run_dir, ops):
+        self.run_dir, self.ops = Path(run_dir), ops
         self.jobs, self.next_id, self.lock = {}, 0, threading.Lock()
 
     def urlopen(self, req, timeout=None):
         url = req.full_url
-        if self.fish_url and url.startswith(self.fish_url):
-            return REAL_URLOPEN(req, timeout=timeout)
         assert req.get_header("Authorization") == "Bearer " + KEY, url
         if url == bd.CREATE_URL:
             return self._create(json.loads(req.data))
@@ -467,7 +463,7 @@ def test_real_lanes_run_to_done(tmp_path, monkeypatch):
     ops = []
     fish = FakeFish(run_dir, ops)
     fish_url = fish.start()
-    kie = FakeKie(run_dir, ops, fish_url)
+    kie = FakeKie(run_dir, ops)
     modules = discover_lanes()
     by_file = {Path(m.__file__).name: m for m in modules}
     pictures_m, pages_m, speech_m = by_file["pictures.py"], by_file["pages.py"], by_file["speech.py"]
@@ -482,7 +478,8 @@ def test_real_lanes_run_to_done(tmp_path, monkeypatch):
     monkeypatch.setenv("E2E_RELEASE_JOIN", str(Path(tmp_path) / "release-join"))
     monkeypatch.setattr(prompt_gate, "ocr_engine_diagnostic", lambda: {
         "available": False, "engine": None, "reason": "pytesseract-import-failed", "detail": "offline"})
-    monkeypatch.setattr(urllib.request, "urlopen", kie.urlopen)
+    monkeypatch.setattr(bd, "_open_keyed", kie.urlopen)
+    monkeypatch.setattr(bd, "_open_download", kie.urlopen)
 
     # deck pictures lane (real work, fake makers/key/transport edges)
     monkeypatch.setattr(pictures_m, "choose_makers", fast_makers)

@@ -264,7 +264,8 @@
     return fetch('/api/media/upload?tk=' + encodeURIComponent(opts.token), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      redirect: 'error'
     }).then(function (r) { return r.json(); }).then(function (res) {
       if (!res.ok || !res.upload || !res.upload.url) {
         return { status: 'failed', error: res.message || 'upload-refused' };
@@ -272,7 +273,8 @@
       return fetch(res.upload.url, {
         method: res.upload.method || 'PUT',
         headers: res.upload.headers || {},
-        body: opts.blob
+        body: opts.blob,
+        redirect: 'error'
       }).then(function () {
         return { status: 'queued', answerId: opts.answerId };
       });
@@ -285,7 +287,7 @@
     var max = 60; // ~2.5 min of polling, then surface retry
     function tick() {
       if (attempts++ >= max) { onUpdate({ status: 'failed', error: 'timeout' }); return; }
-      fetch('/api/media/' + encodeURIComponent(answerId) + '?tk=' + encodeURIComponent(token))
+      fetch('/api/media/' + encodeURIComponent(answerId) + '?tk=' + encodeURIComponent(token), { redirect: 'error' })
         .then(function (r) { return r.json(); })
         .then(function (view) {
           onUpdate(view);
@@ -872,7 +874,8 @@
       fetch('/api/answers?tk=' + encodeURIComponent(this.token), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        redirect: 'error'
       }).then(function (r) {
         if (r.status === 409) { finalize(); }        // already answered -> advance
         else if (r.ok) { finalize(); }

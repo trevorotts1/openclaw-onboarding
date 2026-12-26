@@ -98,7 +98,7 @@ class FakeCC:
 
 
 def install_urlopen(monkeypatch, handler):
-    monkeypatch.setattr(cc_board.urllib.request, "urlopen", handler)
+    monkeypatch.setattr(cc_board, "_open_keyed", handler)
 
 
 def make_run(tmp_path, *, state="done", unit_state="done"):

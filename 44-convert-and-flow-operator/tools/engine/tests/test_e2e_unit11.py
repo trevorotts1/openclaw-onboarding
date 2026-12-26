@@ -1753,7 +1753,7 @@ class TestZHCFolderStandingApprovalAndFolderKeyPlan(unittest.TestCase):
             def read(self):
                 return json.dumps({"approval": rec}).encode()
 
-        p = patch("urllib.request.urlopen", side_effect=lambda req, timeout=None: _Resp())
+        p = patch("cli_anything.gohighlevel.utils.safety_gate._open_keyed", side_effect=lambda req, timeout=None: _Resp())
         p.start()
         self.addCleanup(p.stop)
         os.environ["GHL_FIREBASE_REFRESH_TOKEN"] = "sandbox-refresh-token"

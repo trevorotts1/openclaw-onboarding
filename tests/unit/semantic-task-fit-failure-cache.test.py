@@ -96,12 +96,12 @@ class _FakeModels:
 
 
 class _FakeGenaiClient:
-    def __init__(self, api_key=None, _state=None):
+    def __init__(self, api_key=None, _state=None, **_http):
         self.models = _FakeModels(_state)
 
 
 def _fake_client_factory(state):
-    def _ctor(api_key=None):
+    def _ctor(api_key=None, **_http):
         return _FakeGenaiClient(api_key=api_key, _state=state)
     return _ctor
 

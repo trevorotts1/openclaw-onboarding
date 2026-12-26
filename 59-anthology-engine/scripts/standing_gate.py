@@ -143,6 +143,7 @@ def _curl_cfg_text(url, header_name, header_value):
         "silent",
         "show-error",
         "location",
+        "max-redirs = 0",
         "max-time = %d" % DEFAULT_TIMEOUT,
         'header = "Content-Type: application/json"',
     ]

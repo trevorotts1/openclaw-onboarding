@@ -33,6 +33,7 @@ except ImportError:  # a box whose shared tools are older
 
 _COMMON = "common.json"
 WORKER_SECONDS = 900  # what Skill 71 gives its own reviewer
+SKILL71_OPENCLAW_EXEC = "/usr/bin/env OPENCLAW_SESSION_ID={session_uuid} openclaw agent exec --message-file {brief}"  # openclaw_worker.EXEC
 _SECRET_SETTING = re.compile(r"(?i)(token|secret|password|passwd|api_?key|private_key|authorization|cookie)")
 
 
@@ -61,6 +62,7 @@ class OpenClawHost:
         ready = (self._home / "openclaw.json").is_file() and shutil.which("openclaw")
         self._message_sender = message_sender or (self._tell_the_owner if ready else None)
         self._worker_starter = worker_starter or (self._run_a_worker if ready else None)
+        self.writes_pages = self._worker_starter is not None
         self._models = dict(models or {})
         self._cc_url = command_center_url
         self._store_path = Path(store_path) if store_path else None
@@ -180,6 +182,13 @@ class OpenClawHost:
             env["HOME"] = self._settings["HOME"]
         env.update(environment or {})
         env.update(given)
+        if len(argv) > 1:  # Skill 71's runner and its look start their workers through Skill 71's own OpenClaw command
+            name = Path(str(argv[1])).name
+            if name == "swarm_runner.py":
+                env["SKILL71_RUNTIME"] = "generic-shell"
+                env["SKILL71_WORKER_CMD"] = SKILL71_OPENCLAW_EXEC
+            elif name == "visual_repair.py":
+                env["SKILL71_REVIEWER_CMD"] = SKILL71_OPENCLAW_EXEC
         try:
             done = subprocess.run(argv, env=env, cwd=folder, input=input_text, capture_output=True,
                                   text=True, timeout=timeout_seconds)

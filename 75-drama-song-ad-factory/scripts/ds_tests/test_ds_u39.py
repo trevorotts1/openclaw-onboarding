@@ -481,8 +481,9 @@ def test_premiere_sends_wide_url_only_for_both_and_a_retry_after_a_kill_sends_no
         tmp_path, monkeypatch):
     """The body the Premiere screen is sent: both links for an order with two videos, the body of
     one shape byte for byte as it was, and a kill after the send sends nothing twice when the
-    service kept both links. An older service that kept only the tall link is sent the same body
-    again without an error being written down."""
+    service kept both links. An older service (health 0.1.0) that kept only the tall link is sent
+    nothing again after a kill; a new one (health 0.2.0) with the tall link already shown gets the
+    wide link."""
     monkeypatch.syspath_prepend(str(SKILL / "shared-bridge"))
     import studio_bridge
 
@@ -501,12 +502,16 @@ def test_premiere_sends_wide_url_only_for_both_and_a_retry_after_a_kill_sends_no
             self.logs.append((args, facts))
 
     class FakeService:
-        """The studio service as _premiere meets it: GET the order, POST state events."""
+        """The studio service as _premiere meets it: GET health and the order, POST state events.
+        An older service is health 0.1.0 and forgets wide_url; the new one is 0.2.0."""
 
         def __init__(self, old=False):
             self.order, self.bodies, self.old, self.kill = {"state": "waiting", "delivery": {}}, [], old, False
+            self.version = "0.1.0" if old else "0.2.0"
 
         def http(self, method, url, key=None, body=None):
+            if method == "GET" and url.endswith("/api/studio/health"):
+                return 200, {"ok": True, "service": "drama-studio-service", "version": self.version}
             if method == "GET":
                 return 200, {"order": dict(self.order)}
             self.bodies.append(body)
@@ -558,12 +563,20 @@ def test_premiere_sends_wide_url_only_for_both_and_a_retry_after_a_kill_sends_no
     premiere(killed, both)                      # the service kept both links: nothing is sent again
     assert len(killed.bodies) == seen
 
-    old = FakeService(old=True)                 # an older service forgets wide_url and takes the tall one
-    run = premiere(old, both)
+    old = FakeService(old=True)                 # an older service (0.1.0) forgets wide_url, keeps tall
+    old.kill = True
+    with pytest.raises(Dead):
+        premiere(old, both)                     # the computer went off after the send landed
     assert old.order["delivery"] == {"url": tall, "kind": "ghl"}
-    premiere(old, both)                         # a retry after a kill: the same body, no error written down
-    assert old.deliveries() == [{"url": tall, "kind": "ghl", "wide_url": wide}] * 2
+    run = premiere(old, both)                   # a retry after the kill: the tall link landed, nothing is sent
+    assert old.deliveries() == [{"url": tall, "kind": "ghl", "wide_url": wide}]
     assert run.logs == [] and old.order["state"] == "delivered"
+
+    late = FakeService()                        # a new service (0.2.0) with the tall link shown already
+    late.order = {"state": "delivered", "delivery": {"url": tall, "kind": "ghl"}}
+    run = premiere(late, both)                  # gets the wide link, no ready step again, no error
+    assert late.deliveries() == [{"url": tall, "kind": "ghl", "wide_url": wide}]
+    assert [body.get("event") for body in late.bodies] == ["deliver"] and run.logs == []
 
 
 def test_the_delivery_card_words_for_two_videos_come_from_client_messages():

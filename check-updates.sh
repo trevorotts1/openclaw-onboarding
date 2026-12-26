@@ -353,6 +353,23 @@ if sha_cmd is None:
     print("no_sha_tool")
     sys.exit(0)
 
+def _engine_settings_legal(path):
+    """True for a Skill 75 references/engine-settings.json in one of the two
+    LEGAL states scripts/skill-content-hash.sh excludes on both sides (boolean
+    engine_enabled; optional positive reserve_gb). A corrupted or wrong-typed
+    file stays in scope and still reads as drift."""
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(doc, dict) or not isinstance(doc.get("engine_enabled"), bool):
+            return False
+        if "reserve_gb" in doc:
+            r = doc["reserve_gb"]
+            if isinstance(r, bool) or not isinstance(r, (int, float)) or not r > 0:
+                return False
+        return True
+    except Exception:
+        return False
+
 drift = []
 for skill_name, recorded_digest in recorded_skills.items():
     skill_dir = Path(skills_dir) / skill_name
@@ -381,6 +398,11 @@ for skill_name, recorded_digest in recorded_skills.items():
             continue
 
         rel = str(fpath.relative_to(skill_dir))
+        # Same exclusion as scripts/skill-content-hash.sh: the operator's
+        # engine switch is kept over the release default on update.
+        if skill_name == "75-drama-song-ad-factory" and rel == "references/engine-settings.json" \
+           and _engine_settings_legal(fpath):
+            continue
         r = subprocess.run(sha_cmd + [str(fpath)], capture_output=True, text=True, timeout=10)
         file_digest = r.stdout.split()[0] if r.returncode == 0 else "error"
         file_hash_input.append(f"{rel}:{file_digest}")

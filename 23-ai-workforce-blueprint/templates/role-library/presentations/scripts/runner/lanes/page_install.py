@@ -191,7 +191,7 @@ def _ask(given, decision_id, asked, blocks=(), again=None):
                 raise  # not "already open": another install opens the same question for both
     while True:
         given.alive()
-        book.tick()
+        book.tick(only=(decision_id,))
         record = book.get(decision_id, ASKED_BY)
         if record["state"] != "open":
             return record

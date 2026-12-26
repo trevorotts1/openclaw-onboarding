@@ -37,10 +37,10 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 try:
     from runner.unit_api import Failed, Unit, UnitFailed
-    from runner.writer_client import load_providers
+    from runner.writer_client import _open_keyed, load_providers
 except ImportError:  # loaded as a bare file with the scripts folder on the path
     from unit_api import Failed, Unit, UnitFailed  # type: ignore
-    from writer_client import load_providers  # type: ignore
+    from writer_client import _open_keyed, load_providers  # type: ignore
 
 AFTER = ("plan/outline",)
 SPEECH_LANES = ("speech", "video")
@@ -537,6 +537,12 @@ def _output_tail(result: Any) -> str:
             (getattr(result, "stderr", "") or "")).strip()[-700:]
 
 
+def _missing_reportlab(result: Any) -> bool:
+    """True when a PDF script stopped because the free PDF helper ReportLab is not on this computer."""
+    tail = _output_tail(result)
+    return "ModuleNotFoundError" in tail and "reportlab" in tail.lower()
+
+
 def _tag_work():
     def work(given):
         source = given.inputs.get("stitch/speech")
@@ -739,7 +745,7 @@ def _fish_tts(config: Mapping[str, Any], api_key: str, model: str, pick: Mapping
         headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json",
                  "model": model})
     try:
-        with urllib.request.urlopen(request, timeout=config["timeout"]) as response:
+        with _open_keyed(request, timeout=config["timeout"]) as response:
             audio = response.read()
             return audio, response.headers.get("Content-Type", "") or ""
     except urllib.error.HTTPError as exc:
@@ -1039,6 +1045,10 @@ def _speech_pdf_work(plan: SpeechPlan):
                                         "--out", str(spec), "--pdf-out", str(part)])
             code = getattr(result, "returncode", result)
             if code != 0:
+                if _missing_reportlab(result):
+                    _fail("I could not make the speech PDF for the talk. This computer is missing the free "
+                          "PDF helper called ReportLab. Set it up, then try again.",
+                          detail="speech_pdf_chain exit %s: %s" % (code, _output_tail(result)))
                 _fail("I could not make the speech PDF for the talk. I will try again.",
                       detail="speech_pdf_chain exit %s: %s" % (code, _output_tail(result)))
             if not part.is_file() or part.stat().st_size == 0:
@@ -1076,6 +1086,10 @@ def _guide_work():
             result = given.run_program([sys.executable, str(PRESENTER_GUIDE_SCRIPT), "--run-dir", str(stage)])
             code = getattr(result, "returncode", result)
             if code != 0:
+                if _missing_reportlab(result):
+                    _fail("I could not make the presenter guide for the talk. This computer is missing the "
+                          "free PDF helper called ReportLab. Set it up, then try again.",
+                          detail="presenter_guide exit %s: %s" % (code, _output_tail(result)))
                 _fail("I could not make the presenter guide for the talk. I will try again.",
                       detail="presenter_guide exit %s: %s" % (code, _output_tail(result)))
             made = deliver / "PRESENTER-GUIDE.pdf"

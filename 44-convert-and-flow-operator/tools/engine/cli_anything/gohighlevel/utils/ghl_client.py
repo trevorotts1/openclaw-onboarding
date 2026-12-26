@@ -15,7 +15,12 @@ from urllib.parse import urlencode
 
 import requests
 
+from cli_anything.gohighlevel.shared_spintax import resolve_text
 from cli_anything.gohighlevel.utils.safety_gate import check_write, SafetyRefused
+
+# a key never follows a redirect (shared-utils/README.md)
+_SESSION = requests.Session()
+_SESSION.max_redirects = 0
 
 BASE_URL = "https://services.leadconnectorhq.com"
 
@@ -212,13 +217,31 @@ def _headers(version: str | None = None, path: str = "", method: str = "") -> di
 def get(path: str, params: dict[str, Any] | None = None, version: str | None = None) -> dict:
     """Make a GET request to the GHL API."""
     url = f"{BASE_URL}{path}"
-    resp = requests.get(url, headers=_headers(version, path, "GET"), params=params, timeout=30)
+    resp = _SESSION.get(url, headers=_headers(version, path, "GET"), params=params, timeout=30)
     resp.raise_for_status()
     return resp.json()
 
 
+def _resolve_outbound_text(data: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Resolve {a|b|c} word choices in a message payload before it is sent."""
+    if not isinstance(data, dict):
+        return data
+    out = None
+    for key in ("message", "html", "subject"):
+        value = data.get(key)
+        if isinstance(value, str):
+            resolved = resolve_text(value)
+            if resolved != value:
+                if out is None:
+                    out = dict(data)
+                out[key] = resolved
+    return data if out is None else out
+
+
 def post(path: str, data: dict[str, Any] | None = None, version: str | None = None) -> dict:
     """Make a POST request to the GHL API."""
+    if path.rstrip("/") == "/conversations/messages":
+        data = _resolve_outbound_text(data)
     url = f"{BASE_URL}{path}"
     loc = (data or {}).get("locationId") or os.environ.get("GHL_LOCATION_ID", "").strip() or None
     try:
@@ -226,7 +249,7 @@ def post(path: str, data: dict[str, Any] | None = None, version: str | None = No
     except SafetyRefused as exc:
         print(f"SAFETY GATE: {exc}", file=sys.stderr)
         sys.exit(1)
-    resp = requests.post(url, headers=_headers(version, path, "POST"), json=data or {}, timeout=30)
+    resp = _SESSION.post(url, headers=_headers(version, path, "POST"), json=data or {}, timeout=30)
     resp.raise_for_status()
     return resp.json()
 
@@ -240,7 +263,7 @@ def put(path: str, data: dict[str, Any] | None = None, version: str | None = Non
     except SafetyRefused as exc:
         print(f"SAFETY GATE: {exc}", file=sys.stderr)
         sys.exit(1)
-    resp = requests.put(url, headers=_headers(version, path, "PUT"), json=data or {}, timeout=30)
+    resp = _SESSION.put(url, headers=_headers(version, path, "PUT"), json=data or {}, timeout=30)
     resp.raise_for_status()
     return resp.json()
 
@@ -260,7 +283,7 @@ def delete(path: str, version: str | None = None, body: dict[str, Any] | None = 
     except SafetyRefused as exc:
         print(f"SAFETY GATE: {exc}", file=sys.stderr)
         sys.exit(1)
-    resp = requests.delete(url, headers=_headers(version, path, "DELETE"), json=body, timeout=30)
+    resp = _SESSION.delete(url, headers=_headers(version, path, "DELETE"), json=body, timeout=30)
     resp.raise_for_status()
     try:
         return resp.json()

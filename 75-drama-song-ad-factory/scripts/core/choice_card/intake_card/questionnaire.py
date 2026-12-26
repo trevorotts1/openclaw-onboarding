@@ -625,6 +625,70 @@ class Questionnaire:
         ans["quick_test_asked"] = True
         return None
 
+    # ---- photos from chat -------------------------------------------------
+    def attach_photos(self, answers, upload_ids, box=None):
+        """Put upload ids from pictures sent in chat into the photo box the card has open.
+
+        The page keeps who_stars photos under the ids questions.json gives its two
+        boxes (``product_photos``, ``star_photos``) and a character row's photo under
+        ``rows[k]["photo"]``; this writes the same shape, so an order read from a chat
+        matches one read from the page. ``box`` names the box: ``star``, ``product``
+        or ``person-N``; when omitted it is the open box (the character detail being
+        asked, the star box for choices 2 and 3, else the product box)."""
+        ids = [str(one) for one in (upload_ids or ()) if str(one)]
+        answers = copy.deepcopy(answers or {})
+        if not ids:
+            return answers
+        who = self.by_id.get("who_stars") or {}
+        up, star_up = who.get("upload") or {}, who.get("star_upload") or {}
+        star_ns = list(star_up.get("shows_for_options") or [])
+        star_now = self._answer_n(answers, "who_stars") in star_ns
+        pend = self.detail_pending(answers)
+        row = pend["index"] if pend and pend["kind"] in ("row_name", "row_about") else None
+        kind, index = (str(box).strip().lower() if box not in (None, "") else ""), row
+        if kind.startswith("person-"):
+            if not kind[7:].isdigit() or int(kind[7:]) < 1:
+                raise ValueError("photo box person-N needs a person's number")
+            kind, index = "person", int(kind[7:]) - 1
+        elif kind not in ("", "star", "product"):
+            raise ValueError("photo box must be star, product or person-N")
+        elif not kind:
+            kind = "person" if row is not None else ("star" if star_now else "product")
+        if kind == "person" and index == 0 and star_now:
+            kind = "star"                     # Person 1 is the star: their photos are the star's
+        if kind == "star":
+            ans = answers.get("who_stars")
+            if ans is None or not star_now:
+                raise ValueError("The star photo box opens for choices 2 and 3 of Who stars in it.")
+            self._keep_photos(ans, star_up, ids)
+        elif kind == "product":
+            ans = answers.get("who_stars")
+            if ans is None:
+                raise ValueError("Answer Who stars in it first, or give the photo with that answer.")
+            self._keep_photos(ans, up, ids)
+        else:
+            ans = answers.get("characters")
+            have = self._answer_n(answers, "characters") or 0
+            if ans is None or index is None or index < 0 or index >= have:
+                raise ValueError("There is no Person %d to add a photo to."
+                                 % ((index or 0) + 1))
+            if len(ids) > 1:
+                raise ValueError("A person's photo box holds one picture.")
+            rows = ans.get("rows") if isinstance(ans.get("rows"), list) else []
+            rows = [dict(r) if isinstance(r, dict) else {} for r in rows]
+            rows += [{} for _ in range(index + 1 - len(rows))]
+            rows[index]["photo"] = ids[0]
+            ans["rows"] = rows
+        return answers
+
+    @staticmethod
+    def _keep_photos(ans, box, ids):
+        have = list(ans.get(box["id"]) or [])
+        most = box.get("max") or len(have) + len(ids)
+        if len(have) + len(ids) > most:
+            raise ValueError("This photo box holds %d pictures." % most)
+        ans[box["id"]] = have + ids
+
     # ---- Which tools? -----------------------------------------------------
     def own_plan_pick(self, q):
         """The "Use my own plan" choice under question 14, or None where it may not be
@@ -708,6 +772,9 @@ def _reply_line(item, ans, people=None):
         rows.append(built)
     if any(any(row.values()) for row in rows):
         more["rows"] = rows
+    for box in (item.get("upload"), item.get("star_upload")):
+        if box and ans.get(box["id"]):         # a photo box the chat filled (page shape)
+            more[box["id"]] = list(ans[box["id"]])
     if ans.get("voices"):
         voices = list(ans["voices"])
         if people is not None:      # the page sends one voice per person, no more
@@ -756,7 +823,8 @@ def _tip_line(tip):
 
 
 def conversation(replies, questions=None, profile=None, context=None,
-                 save_dir=None, quick_test=None, questions_path=None, answers=None):
+                 save_dir=None, quick_test=None, questions_path=None, answers=None,
+                 photos=(), photo_box=None):
     """Take replies in order; return the next message and the state.
 
     questions: a loaded questions dict (or None to read the one file).
@@ -767,12 +835,16 @@ def conversation(replies, questions=None, profile=None, context=None,
     save_dir: where the saved order goes on lock-in or Permission "Not yet".
     answers: what this chat already answered (a returned ``answers_by_id``), so
              a running chat passes only its newest reply.
+    photos: upload ids of pictures the client sent in chat with this turn (the
+            caller placed the files where the order looks for them); photo_box
+            names the box they go to, or None for the open one.
     """
     data = questions if isinstance(questions, dict) else load_questions(questions_path)
     profile = dict(profile or {})
     ctx = dict(context or {})
     q = Questionnaire(data, profile=profile)
     answers = copy.deepcopy(answers or {})
+    todo_photos = [str(one) for one in (photos or ()) if str(one)]
     asked = []
     tips = []
     tip_shown = False
@@ -911,11 +983,18 @@ def conversation(replies, questions=None, profile=None, context=None,
             else:
                 last_message, exit_code, outcome = "", 0, "asking"
                 reopened = False
+                if todo_photos:
+                    answers = q.attach_photos(answers, todo_photos,
+                                              photo_box or "person-%d" % (pend["index"] + 1))
+                    todo_photos = []
             continue
         item, path = next_q()
         if item is None:
             low = (reply or "").strip().lower()
             if low in LOCK_WORDS:
+                if todo_photos:
+                    answers = q.attach_photos(answers, todo_photos, photo_box)
+                    todo_photos = []
                 saved = _save_order(save_dir, q, "started", answers)
                 started = True
                 done = True
@@ -930,7 +1009,8 @@ def conversation(replies, questions=None, profile=None, context=None,
                 old = answers.pop(qid, None)
                 if isinstance(old, dict):
                     kept = {k: copy.deepcopy(old[k]) for k in
-                            ("story", "rows", "voices", "quick_test", "quick_test_asked")
+                            ("story", "rows", "voices", "quick_test", "quick_test_asked",
+                             "product_photos", "star_photos")
                             if k in old}
                     if kept:
                         answers.setdefault("_kept_details", {})[qid] = kept
@@ -970,6 +1050,12 @@ def conversation(replies, questions=None, profile=None, context=None,
             for key in ("story", "rows", "voices"):
                 if key in old:
                     ans[key] = copy.deepcopy(old[key])
+            if item["id"] == "who_stars":     # as the page keeps them: logo always, star for 2 and 3
+                if old.get("product_photos"):
+                    ans["product_photos"] = copy.deepcopy(old["product_photos"])
+                star_up = item.get("star_upload") or {}
+                if old.get("star_photos") and ans.get("n") in (star_up.get("shows_for_options") or []):
+                    ans["star_photos"] = copy.deepcopy(old["star_photos"])
             if item["id"] == "voice":
                 if q.video_kind(answers) == "tv":
                     if ans.get("voices"):
@@ -991,6 +1077,9 @@ def conversation(replies, questions=None, profile=None, context=None,
         asked.append(item["id"])
         reopened = False
         drop_what_no_longer_fits()
+        if todo_photos:
+            answers = q.attach_photos(answers, todo_photos, photo_box)
+            todo_photos = []
         exit_code = 0
         if item["id"] == "quality" and not tip_shown and q.tip_applies(profile):
             tip = q.which_tools(profile, tip_shown=False).get("tip")
@@ -1005,6 +1094,9 @@ def conversation(replies, questions=None, profile=None, context=None,
             continue
         last_message = ""
 
+    if todo_photos and not done:          # a picture sent on its own, with no reply
+        answers = q.attach_photos(answers, todo_photos, photo_box)
+        todo_photos = []
     item, path = next_q()
     pend = q.detail_pending(answers) if not done else None
     if not last_message:

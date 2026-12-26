@@ -145,6 +145,36 @@ PY
 }
 
 # ----------------------------------------------------------
+# _engine_settings_legal PATH — exit 0 when a Skill 75
+# references/engine-settings.json is in one of its two LEGAL states: a JSON
+# object whose "engine_enabled" is a boolean (false as shipped, true when the
+# operator turned the engine on) and whose optional "reserve_gb" is a positive
+# number. It is box state the release keeps over its own default on update and
+# reinstall (oc_skill_box_state_overrides_shipped), so a box copy the operator
+# set is not drift. Anything else — unparseable JSON, wrong type, no
+# engine_enabled — stays IN SCOPE and still fails the content gate, exactly as
+# a corrupted preserved field-map does. python3 absent -> exit 0 (out of
+# scope): never withhold a stamp over a file another verifier owns.
+# ----------------------------------------------------------
+_engine_settings_legal() {
+  command -v python3 >/dev/null 2>&1 || return 0
+  python3 - "$1" <<'PY' 2>/dev/null
+import json, sys
+try:
+    doc = json.load(open(sys.argv[1], encoding="utf-8"))
+    if not isinstance(doc, dict) or not isinstance(doc.get("engine_enabled"), bool):
+        raise ValueError("engine_enabled must be a boolean")
+    if "reserve_gb" in doc:
+        r = doc["reserve_gb"]
+        if isinstance(r, bool) or not isinstance(r, (int, float)) or not r > 0:
+            raise ValueError("reserve_gb must be a positive number")
+except Exception:
+    sys.exit(1)
+sys.exit(0)
+PY
+}
+
+# ----------------------------------------------------------
 # Volatile / local-only files to exclude from content hash.
 #
 # A3 HASH-RACE FIX (v12.39.0): install-time post-processors (hash-content-manifest.py,
@@ -374,6 +404,19 @@ _should_exclude() {
     */75-drama-song-ad-factory/*.x11-kept) return 0 ;;
     # The skill's own Python environment, built on the box by its preflight.
     */75-drama-song-ad-factory/.venv-skill75/*) return 0 ;;
+    # A2.5/A3 ENGINE SWITCH FIX: references/engine-settings.json is the
+    # operator's switch and the engine's one tuning file. A box copy the
+    # operator changed is kept over the release default
+    # (oc_skill_box_state_overrides_shipped), so on an update DEST carries
+    # "engine_enabled": true while SRC carries the shipped false and the
+    # content digest would differ on every such box. Exclude ONLY a legal
+    # settings document (see _engine_settings_legal), on BOTH sides; a
+    # corrupted or wrong-typed file stays in scope and still fails the gate.
+    */75-drama-song-ad-factory/references/engine-settings.json)
+      if _engine_settings_legal "$f"; then
+        return 0
+      fi
+      return 1 ;;
   esac
   # Z18-D1 residual: named preserved paths. _X11_CLIENT_FILES (the record the
   # swap leaves beside the skill, plus OC_X11_PRESERVE_EXCLUDE from a caller) is
