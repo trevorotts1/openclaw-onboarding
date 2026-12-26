@@ -49,8 +49,8 @@ import urllib.parse
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import (cut_plan, decisions, eyes, join, ladder, ledger, meter, reference_planner, song,
-               timings)
+from . import (clips, cut_plan, decisions, eyes, join, ladder, ledger, meter, reference_planner,
+               song, timings)
 
 STAGE = "quick-test-stage"          # our own item: what the test is, how far it went, what was paid
 CARD = "quick-test"                 # decisions.CARDS["quick-test"]
@@ -307,14 +307,14 @@ def _start(run, want):
     cut = dict(run.items[cut_plan.CUTS], status="done", file=str(cuts), error=None,
                pieces=len(doc["pieces"]),
                tight=sum(1 for piece in doc["pieces"] if piece.get("tight")))
-    new, clips = [cut, stage], []
+    new, clip_ids = [cut, stage], []
     for n, piece in enumerate(doc["pieces"], 1):
         prompt, clip, sound = ("prompt-clip-test-%02d" % n, "clip-%02d-test" % n,
                                "sound-piece-test-%02d" % n)
-        clips.append(clip)
+        clip_ids.append(clip)
         new += [
             {"id": prompt, "kind": "text", "counted": False,
-             "note": "The words for quick test piece %d" % n, "waits_for": []},
+             "note": "The words for quick test piece %d" % n, "waits_for": [clips.HOLD]},
             {"id": "check-" + prompt, "kind": "check", "counted": False,
              "note": "A look at: The words for quick test piece %d" % n, "waits_for": [prompt],
              "checks": prompt},
@@ -326,7 +326,7 @@ def _start(run, want):
              "note": "A look at: The quick test, piece %d" % n, "waits_for": [clip], "checks": clip},
         ]
     new.append({"id": JOIN, "kind": meter.JOIN, "counted": False, "note": "The quick test, joined",
-                "waits_for": clips + [HOLD]})
+                "waits_for": clip_ids + [HOLD]})
     override = dict(run.order, video_model=cfg["model"], resolution=cfg["size"],
                     longest_clip_s=cfg["longest_s"])
     run._write([{"event": "add", "order": override, "items": new}])

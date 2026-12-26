@@ -4,6 +4,11 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.265 - 2026-12-25 - a quick test's clip prompt is briefed before a writer may start it
+
+- `scripts/core/engine/quick_test.py` `_start`: the test's `prompt-clip-test-NN` items are created with `clips.HOLD` in `waits_for` (they were `[]`), so a writer cannot start one in the beat the test is created, before `clips.py` has briefed it with its pictures, beats and sound. `clips.py` then briefs it and removes HOLD as for any clip prompt.
+- Test: `scripts/ds_tests/test_ds_u49.py` `test_u49_a1_a_test_prompt_waits_for_its_brief_from_the_beat_it_exists`.
+
 ## v2.9.264 - 2026-12-25 - the Mac-drawn titles and end card keep the top margin
 
 - `scripts/core/engine/polish.py` `_drawn`/`MAC`: a block of titles or the end card drawn by the Mac's own AppKit is no longer just centred in the top half: its start is clamped so it never begins above the top margin the page uses (`max(16% of the height, the where answer's top margin)`). The job passes `top`, and the picture name hashes it.
