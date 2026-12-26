@@ -18,6 +18,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, Union
 
@@ -257,6 +258,7 @@ _TICK_LANES = {
 }
 _SIGNATURE_FRAMES = ("rulebook", "vault", "quest", "original")
 _MODES = ("ultra", "standard", "saver", "economy")
+COST_WAIT_SECONDS = 6.0  # bounded wait for the live price read, as the interview page uses (U45)
 
 
 def _json_obj(path: Path) -> Optional[Dict[str, Any]]:
@@ -325,6 +327,106 @@ def _structure_source() -> Optional[Path]:
             path = skill / "structure" / "sp_structure.json"
             return path if path.is_file() else None
     return None
+
+
+def _cost_answers(intake: Mapping[str, Any], sp: Optional[Mapping[str, Any]], signature: bool,
+                  ticks: List[str]) -> Dict[str, Any]:
+    """The answers the cost helper sums, in its shape, counting only what was ticked."""
+    answers: Dict[str, Any] = {}
+    raw = intake.get("answers") if isinstance(intake.get("answers"), Mapping) else {}
+    for key, value in raw.items():
+        answers[str(key)] = value
+    for qid in ("presentation_type", "duration_min", "teaching_steps"):
+        if qid not in answers:
+            value = _answer_of(intake, sp, qid)
+            if value is not None:
+                answers[qid] = value
+    if signature:
+        answers["presentation_type"] = "signature"
+    answers["deliverables"] = ", ".join(ticks)
+    return answers
+
+
+def _look_samples_paid(root: Path) -> int:
+    """Look pictures already paid for in this folder: one per saved task id (as the page counts)."""
+    path = root / "ledger.jsonl"
+    if not path.is_file():
+        return 0
+    seen = set()
+    for line in _ledger.read_lines(path):
+        if str(line.get("unit") or "").startswith("look_sample/") \
+                and line.get("event") in ("submitted", "resent", "found_by_tag") and line.get("task_id"):
+            seen.add(str(line["task_id"]))
+    return len(seen)
+
+
+def _cost_file_ok(path: Path) -> bool:
+    """True only when the saved guess would actually guard: a guess and a credit rate, both above 0."""
+    data = _json_obj(path)
+    if data is None:
+        return False
+    try:
+        return float(data.get("guess") or 0.0) > 0 and float(data.get("usd_per_credit") or 0.0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _write_cost_fallback(root: Path, helpers: Any, answers: Mapping[str, Any], look_samples: int) -> bool:
+    """The guess from the last written-down price (no live read). True when a usable file stands."""
+    def no_live_price() -> Any:
+        raise RuntimeError("no live price read")
+
+    try:
+        answer = helpers.cost_guess(answers, look_samples=look_samples, reader=no_live_price)
+        rate = float(helpers._kie().load_price_evidence().get("usd_per_credit") or 0.0)
+    except Exception:  # noqa: BLE001 -- no written-down price on this box; leave no file behind
+        return False
+    if answer.guess <= 0 or rate <= 0:
+        return False
+    save(root, "plan/cost.json", json.dumps(
+        {"guess": round(answer.guess, 4), "usd_per_credit": rate, "line": answer.line},
+        indent=2) + "\n")
+    return _cost_file_ok(root / "plan" / "cost.json")
+
+
+def _write_cost_from_interview(root: Path, answers: Mapping[str, Any], look_samples: int) -> None:
+    """plan/cost.json from the interview page's own helper, before RUN.json is made.
+
+    A slow or unreadable live price read never holds the start: after a short wait the guess
+    falls back to the last written-down price and its date, with no live read at all. When even
+    that cannot be read, no file is left behind: a guess of 0 or a credit rate of 0 would turn
+    the money guard off in silence, where no file at all brings the runner's plain warning.
+    """
+    target = root / "plan" / "cost.json"
+    if target.is_file():
+        if _cost_file_ok(target):
+            return
+        target.unlink()  # left by an earlier try that could not read a price; make it again
+    helpers = None
+    try:
+        from . import interview_helpers as helpers_module
+
+        helpers = helpers_module
+    except Exception:  # noqa: BLE001 -- a missing helper leaves no file; the runner warns in plain words
+        helpers = None
+    if helpers is not None:
+        done: Dict[str, Any] = {}
+
+        def work() -> None:
+            try:
+                done["answer"] = helpers.save_cost(root, answers, look_samples=look_samples)
+            except BaseException as exc:  # noqa: BLE001 -- the run still starts
+                done["error"] = exc
+
+        thread = threading.Thread(target=work, name="save-cost", daemon=True)
+        thread.start()
+        thread.join(COST_WAIT_SECONDS)
+        if not thread.is_alive() and "error" not in done and _cost_file_ok(target):
+            return
+        if _write_cost_fallback(root, helpers, answers, look_samples):
+            return
+    if target.is_file():
+        target.unlink()
 
 
 _INTERVIEW_BRIDGE: Any = None
@@ -468,6 +570,10 @@ def ensure_run_from_interview(run_dir: Union[str, Path]) -> Path:
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
         if (root / "RUN.json").is_file():
             return root
+        # The cost guess goes in before RUN.json: a crash between the two files then leaves a
+        # cost file with no run yet (kept on the retry), never a run with no money guard.
+        _write_cost_from_interview(root, _cost_answers(intake, sp, signature, ticks),
+                                   _look_samples_paid(root))
         made = True
         try:
             RunFolder.create(root, run=run_id, title=title, asked=asked, mode=mode,

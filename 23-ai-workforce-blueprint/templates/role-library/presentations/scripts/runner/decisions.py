@@ -131,6 +131,26 @@ def timer_may_answer(decision: Mapping[str, Any]) -> bool:
     return True
 
 
+def watchdog_owned(decision: Mapping[str, Any]) -> bool:
+    """The crash_loop question belongs to the watchdog's progress close, not to any timer
+    that ticks beside it (the runner, another door, a re-check). A plain Decisions.tick()
+    with no owner passed still picks it, as the catalogue promise says."""
+    return decision.get("id") == "crash_loop" and decision.get("unit") in (None, "run")
+
+
+def lane_waited(decision: Mapping[str, Any]) -> bool:
+    """Questions whose opener waits inside its own work and ticks the timer itself:
+    the picture check's picture_fix and the page install's two whole-run questions.
+    Anybody else ticking them puts a second hand on a waiting lane's question."""
+    return decision.get("id") in ("connect_pages", "publish_pages", "picture_fix")
+
+
+def others_question(decision: Mapping[str, Any]) -> bool:
+    """A question some other program owns and times; a bystander tick must leave it alone,
+    picks and ledger lines included."""
+    return watchdog_owned(decision) or lane_waited(decision)
+
+
 def waiting_units(decisions: Iterable[Mapping[str, Any]]) -> set:
     """Every unit held back right now: the `blocks` of each open decision. Everything else keeps going."""
     return {unit for decision in decisions if decision.get("state") == "open"
@@ -169,7 +189,7 @@ class Decisions:
         """Open one decision. Writes its line to decisions.jsonl and the token to decision-tokens.json."""
         if decision_id not in DECISION_IDS:
             raise ValueError(f"there is no decision named {decision_id!r}")
-        unit = _words(unit, "unit")
+        unit = _words("run" if unit is None else unit, "unit")
         question = _words(question, "question")
         options, recommended = _choices(decision_id, choices, recommended)
         blocked = _blocks(blocks)
@@ -204,6 +224,7 @@ class Decisions:
     def answer(self, decision_id: str, unit: str, choice: str, *, answered_from: str,
                answered_by: str = "person", now: Optional[datetime] = None) -> Dict[str, Any]:
         """Record a person's answer. First answer wins: a later one raises AlreadyAnswered."""
+        unit = "run" if unit is None else unit  # a whole-run question may be written with unit null
         if answered_from not in PERSON_PLACES:
             raise ValueError(f"a person answers from one of {PERSON_PLACES}, not {answered_from!r}")
         answered_by = _words(answered_by, "answered_by")
@@ -253,12 +274,16 @@ class Decisions:
         return found[0]
 
     def tick(self, now: Optional[datetime] = None, *,
+             leave_alone: Optional[Callable[[Mapping[str, Any]], bool]] = None,
              only: Optional[Iterable[str]] = None) -> List[Dict[str, Any]]:
         """One turn of the runner's loop.
 
         Picks the recommended answer for every open decision whose 15 minutes are up; sends any reminders
         that are due; and writes the ledger line for an answer another program put in decisions.jsonl.
         Returns the events it wrote, each with `event`, `id`, `unit` and its own fields.
+        `leave_alone` marks questions another program owns and times: this tick neither picks
+        them nor writes their ledger or reminder lines. With none passed, every question is
+        this book's to tick, as the catalogue promise says.
         `only` names the decision ids this caller owns and times (a waiting lane names its own
         question); every other question is left exactly as it is, picks and ledger lines alike.
         """
@@ -271,6 +296,8 @@ class Decisions:
             records = _load(self.run_dir)
             if self._pick:
                 for key, (rec, offset) in list(records.items()):
+                    if leave_alone is not None and leave_alone(rec):
+                        continue
                     if wanted is not None and rec["id"] not in wanted:
                         continue
                     if rec["state"] != "open" or not timer_may_answer(rec):
@@ -288,20 +315,23 @@ class Decisions:
                          "answer": rec["answer"], "note": PICKED_NOTE, "at": rec["answered_at"]}
                         for rec in new_picks]
             lines = _ledger.read_lines(self.run_dir / _ledger.LEDGER_FILE)
+            ordinals = _state_ordinals(self.run_dir)
             for rec, offset in records.values():
+                if leave_alone is not None and leave_alone(rec):
+                    continue
                 if wanted is not None and rec["id"] not in wanted:
                     continue
-                if not any(line.get("open_offset") == offset and line["event"] == "decision_opened"
-                           for line in lines):
+                n_open, n_answered, n_picked = ordinals.get((rec["id"], rec["unit"]), (0, 0, 0))
+                if not _already(lines, rec, offset, "decision_opened", n_open):
                     events.append({"event": "decision_opened", "id": rec["id"], "unit": rec["unit"],
                                    "open_offset": offset})
                 if rec["state"] == "picked_for_you":
-                    if not _logged(lines, offset, "picked_for_you"):
+                    if not _already(lines, rec, offset, "picked_for_you", n_picked):
                         events.append({"event": "picked_for_you", "id": rec["id"], "unit": rec["unit"],
                                        "open_offset": offset, "answer": rec["answer"], "note": PICKED_NOTE,
                                        "at": rec.get("answered_at") or stamp})
                 elif rec["state"] == "answered":
-                    if not _logged(lines, offset, "decision_answered"):
+                    if not _already(lines, rec, offset, "decision_answered", n_answered):
                         events.append({"event": "decision_answered", "id": rec["id"], "unit": rec["unit"],
                                        "open_offset": offset, "answer": rec["answer"],
                                        "at": rec.get("answered_at") or stamp})
@@ -319,7 +349,7 @@ class Decisions:
 
     def get(self, decision_id: str, unit: str) -> Optional[Dict[str, Any]]:
         """The last line for this id and unit, or None."""
-        found = _load(self.run_dir).get((decision_id, unit))
+        found = _load(self.run_dir).get((decision_id, "run" if unit is None else unit))
         return found[0] if found else None
 
     def current(self, open_only: bool = False) -> List[Dict[str, Any]]:
@@ -497,8 +527,10 @@ def _load(run_dir: Path) -> Dict[Tuple[str, str], Tuple[Dict[str, Any], int]]:
             rec = json.loads(line)
         except ValueError:
             continue
-        if (isinstance(rec, dict) and rec.get("state") in STATES
-                and isinstance(rec.get("id"), str) and isinstance(rec.get("unit"), str)):
+        if isinstance(rec, dict) and rec.get("state") in STATES and isinstance(rec.get("id"), str):
+            # A whole-run question written before the update may carry unit null; it is the run's.
+            if not isinstance(rec.get("unit"), str):
+                rec = dict(rec, unit="run")
             key = (rec["id"], rec["unit"])
             opened = start if rec["state"] == "open" or key not in out else out[key][1]
             out[key] = (rec, opened)
@@ -525,18 +557,64 @@ def _append(path: Path, record: Mapping[str, Any]) -> int:
 
 
 def _since_open(lines: Sequence[Mapping[str, Any]], offset: int) -> List[Mapping[str, Any]]:
-    """Ledger lines for this open, newest first, back to its decision_opened line."""
+    """Ledger lines for this open, newest first, from its decision_opened line on."""
     seen = []
     for line in reversed(lines):
         if line.get("open_offset") == offset:
+            seen.append(line)
             if line["event"] == "decision_opened":
                 break
-            seen.append(line)
     return seen
 
 
 def _logged(lines: Sequence[Mapping[str, Any]], offset: int, event: str) -> bool:
     return any(line["event"] == event for line in _since_open(lines, offset))
+
+
+def _state_ordinals(run_dir: Path) -> Dict[Tuple[str, str], Tuple[int, int, int]]:
+    """(opens, answers, picks) per id and unit in decisions.jsonl: the latest line's place in line."""
+    out: Dict[Tuple[str, str], List[int]] = {}
+    try:
+        raw = (run_dir / DECISIONS_FILE).read_bytes()
+    except FileNotFoundError:
+        return {}
+    for line in raw.splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not (isinstance(rec, dict) and isinstance(rec.get("id"), str)):
+            continue
+        unit = rec.get("unit") if isinstance(rec.get("unit"), str) else "run"
+        counts = out.setdefault((rec["id"], unit), [0, 0, 0])
+        if rec.get("state") == "open":
+            counts[0] += 1
+        elif rec.get("state") == "answered":
+            counts[1] += 1
+        elif rec.get("state") == "picked_for_you":
+            counts[2] += 1
+    return {key: (counts[0], counts[1], counts[2]) for key, counts in out.items()}
+
+
+def _already(lines: Sequence[Mapping[str, Any]], rec: Mapping[str, Any], offset: int,
+             event: str, ordinal: int) -> bool:
+    """True when this open's ledger line is already written, by this module (open_offset) or
+    by the runner's own hand (no open_offset, matched by order: the k-th ledger line for
+    this id and unit belongs to the k-th open)."""
+    if _logged(lines, offset, event):
+        return True
+    if ordinal <= 0:
+        return False
+    seen = 0
+    for line in lines:
+        if line.get("event") != event or line.get("id") != rec.get("id"):
+            continue
+        # A whole-run line written before the update carries no unit at all.
+        whole_run = rec.get("unit") == "run" and line.get("unit") is None \
+            and not line.get("decision_unit")
+        if whole_run or rec.get("unit") in (line.get("unit"), line.get("decision_unit")):
+            seen += 1
+    return seen >= ordinal
 
 
 def _reminders_sent(lines: Sequence[Mapping[str, Any]], offset: int) -> int:

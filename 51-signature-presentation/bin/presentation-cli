@@ -807,7 +807,36 @@ def cmd_resume(args: argparse.Namespace) -> int:
     engine_argv = base + ["--resume", "--run-dir", str(run_dir)]
     if args.engine_args:
         engine_argv += args.engine_args
-    # Direct argv exec — no shell, no reconstruction. posix_spawn-equivalent.
+    # Old state wins. Only a run already made by the new builder can use it here.
+    if ((run_dir / "RUN.json").is_file() and not (run_dir / "state.json").is_file()
+            and (scripts_dir / "runner" / "engine_switch.py").is_file()):
+        # Read the box store in a child, as the canonical door does. Keep the
+        # legacy invocation and its environment intact if the switch is off.
+        engine_argv = [base[0], "-IB", "-c", """
+import contextlib, io, os, sys
+before = os.environ.copy()
+sys.path.insert(0, os.getcwd())
+try:
+    with contextlib.redirect_stderr(io.StringIO()):
+        from presentation_job import env_store
+        env_store.load_into_process()
+except Exception:
+    pass
+try:
+    with contextlib.redirect_stderr(io.StringIO()):
+        from runner import engine_switch
+        use_new = engine_switch.engine() == "new"
+except Exception:
+    use_new = False
+if not use_new:
+    os.execve(sys.argv[3], sys.argv[3:], before)
+if sys.argv[2]:
+    print("Extra resume arguments cannot be passed to the new builder.", file=sys.stderr)
+    sys.exit(2)
+rc = engine_switch.start_new_runner(sys.argv[1], sys.executable, background=False)
+sys.exit(rc if rc >= 0 else 1)
+""", str(run_dir), "extra" if args.engine_args else "", *engine_argv]
+    # Direct argv exec, no shell.
     proc = subprocess.run(engine_argv, cwd=str(scripts_dir))
     try:
         with _board_lock(board_path):

@@ -999,6 +999,27 @@ def _inf_collect(given, key, task_ids, prompt):
         time.sleep(pause)
 
 
+def _accepted_use(answer):
+    """True when the answer kept the work as it is (Use this one). Mirrors copy.py."""
+    if not isinstance(answer, Mapping):
+        return False
+    raw = answer.get("answer")
+    choices = answer.get("choices")
+    if isinstance(choices, (list, tuple)) and raw is not None:
+        if isinstance(raw, int) and not isinstance(raw, bool) and 0 <= raw < len(choices):
+            raw = choices[raw]
+        elif isinstance(raw, str):
+            for choice in choices:
+                if isinstance(choice, Mapping) and (
+                        str(choice.get("key", "")).lower() == raw.strip().lower()
+                        or str(choice.get("label", "")).strip().lower() == raw.strip().lower()):
+                    raw = choice
+                    break
+    if isinstance(raw, Mapping):
+        raw = raw.get("label") or raw.get("answer") or ""
+    return isinstance(raw, str) and raw.strip().lower() in ("use this one", "use this version")
+
+
 def _infographic_check(given):
     import build_infographic as bi
     png = given.inputs.get("infographic/main")
@@ -1007,6 +1028,9 @@ def _infographic_check(given):
     shape = bi.verify_infographic_shape(png)
     if shape.get("dims_read") and not shape.get("ratio_ok"):
         _fail("The infographic picture is the wrong shape. I will make it again.", redo="infographic/main")
+    if _accepted_use(given.answer):
+        result = {"pass": True, "sha256": _sha256(png), "notes": "the person kept this picture as it is"}
+        return given.save(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
     if given.writer is None:
         _fail("The picture checker is not ready for the infographic. I will try again.")
     facts = _infographic_facts(given.run_dir)

@@ -177,8 +177,8 @@ def _ask(given, decision_id, asked, blocks=(), again=None):
     """Ask once for the whole run and wait for the answer. `again` is an answer already acted on.
 
     shortcut: this waits inside `work` and runs the 15 minute timer itself, because Failed(ask=...)
-    cannot carry these words and choices and runner.py does not call Decisions.tick(). Return
-    Failed(ask=...) here when the runner can carry a lane's own question.
+    cannot carry these words and choices. The runner's own tick leaves these questions alone
+    (decisions.lane_waited); return Failed(ask=...) here when the runner can carry a lane's question.
     """
     question, choices, recommended = asked
     book = _decisions(given.run_dir)

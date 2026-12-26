@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Mapping, Optional, Sequence, Tuple
 
-from .decisions import Decisions
+from .decisions import Decisions, others_question
 from .errors import LABELS
 
 # Lanes -> tools their work needs (spec R54). Nothing else is checked.
@@ -167,6 +167,13 @@ def check(run_dir: Any, asked: Optional[Sequence[str]] = None, *, probe: Optiona
             open_decisions.append(made.decision)
         elif existing.get("state") == "open":
             open_decisions.append(existing)
+    try:  # a re-check after 15 minutes picks the recommended answer, even with no runner alive;
+        # questions another program owns (crash_loop, lane-waited) are not this check's to pick
+        book.tick(now=now, leave_alone=others_question)
+    except Exception:  # noqa: BLE001 -- the timer must never stop the start-up check
+        pass
+    open_decisions = [item for item in open_decisions
+                      if (book.get(str(item.get("id")), item.get("unit")) or {}).get("state") == "open"]
     return Report(chosen, tuple(missing), tuple(open_decisions), tuple(opened))
 
 

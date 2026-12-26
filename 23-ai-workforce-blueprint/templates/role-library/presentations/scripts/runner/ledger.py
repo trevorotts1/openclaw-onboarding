@@ -38,6 +38,17 @@ STATE_AFTER = {
     "lost": "ready", "rung_up": "ready", "decision_opened": "asking", "decision_answered": "ready",
     "picked_for_you": "ready",
 }
+
+
+def state_after(current: str, event: str) -> str:
+    """The one rule for a unit's state after one ledger line, shared by every reader."""
+    if current == "done" and event in ("decision_opened", "decision_answered", "picked_for_you"):
+        return current  # a question about finished work (a check waiting on it) must not move it
+    if current == "started" and event in ("decision_answered", "picked_for_you"):
+        return current  # a late answer line must not rewind work already started again
+    return STATE_AFTER.get(event, current)
+
+
 _NEW_TASK = ("submitted", "found_by_tag", "resent")
 # A saved task id is paid for. It stays on the unit, to be asked about, until one of these ends the try.
 _TRY_OVER = ("done", "skipped_done", "failed", "rung_up")
@@ -201,7 +212,7 @@ class Ledger:
             return
         rec = self._record(line.get("lane"), unit)
         rec.update({key: line[key] for key in ("t", "event", "rung", "file") if key in line})
-        rec["state"] = STATE_AFTER.get(event, rec["state"])
+        rec["state"] = state_after(rec["state"], event)
         if rec["state"] != "done":
             rec["file"] = None
         if event in _NEW_TASK:

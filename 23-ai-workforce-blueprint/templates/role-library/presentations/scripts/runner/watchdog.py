@@ -34,7 +34,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 from xml.sax.saxutils import escape as _xml_escape
 
 from . import ledger as _ledger
-from .decisions import AlreadyAnswered, Decisions
+from .decisions import AlreadyAnswered, Decisions, others_question
 from .run_folder import save as _save_file
 
 CHECK_SECONDS = 60          # the twin checks the runner at least this often (it watches liveness every second)
@@ -394,6 +394,11 @@ class Supervisor:
         """One turn. Returns alive, starting, started, waiting, crash_loop, stopped or done."""
         moment = now if now is not None else self.clock()
         self._observe_progress(moment)
+        try:  # questions nobody ticks while no runner is alive still get their 15 minute pick;
+            # crash_loop itself is closed above by progress, and lane-waited questions keep their own timer
+            Decisions(self.run_dir).tick(moment, leave_alone=others_question)
+        except Exception:  # noqa: BLE001 -- the timer must never stop the watch itself
+            pass
         if _is_terminal(self.run_dir):
             if self._proc is not None:
                 self._proc.poll()
