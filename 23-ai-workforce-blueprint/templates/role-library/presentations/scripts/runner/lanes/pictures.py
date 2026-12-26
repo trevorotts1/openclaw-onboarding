@@ -272,7 +272,7 @@ def _intake_answer(run_dir, key):
 def _draw(given, kind, makers_file, text, photos):
     if not given.task_ids and (given.answer or {}).get("state") == "picked_for_you":
         # The timer answered, and that is never a yes to spend more.
-        _fail("I have no picture for this slide yet, and making more costs money. Pick Try again when you want one.",
+        _fail("I have no picture for this slide yet, and making more costs money. I will make one when you say so.",
               ask="picture_fix")
     lines = read_lines(given.run_dir / LEDGER_FILE)
     sent_back = [line for line in lines if line["event"] == "failed" and line.get("redo") == given.unit.name]
@@ -335,8 +335,8 @@ def _wait_for_picture(given, body, turn, again, told) -> Path:
         elif given.rung >= 3 and starts >= MOST_STARTS \
                 and time.monotonic() - quiet_since >= silence_limit("picture") - 2 * gap:
             # The runner's own limit would start this rung again, and pay again, with nobody asked.
-            _fail("The picture service took this picture and never sent it back. Pick Try again and I will ask "
-                  "for it once more.")
+            _fail("The picture service took this picture and never sent it back. I will ask for it once more "
+                  "when you say so.")
         time.sleep(gap)
 
 
@@ -416,7 +416,11 @@ def _final_prompt(given, text, sent_back, longest) -> str:
               detail="%d characters, the limit is %d" % (len(text), longest))
     typed = str((given.answer or {}).get("answer") or "")
     choices = (given.answer or {}).get("choices") or ()
-    if not choices or any(typed in (choice.get("key"), choice.get("label")) for choice in choices):
+    buttons = ("try again", "use this one", "use this version", "tell me what to change",
+               "let me tell you what to change", "let me change the words on this slide",
+               "continue", "continue after top-up")
+    if (typed.strip().lower() in buttons or not choices
+            or any(typed in (choice.get("key"), choice.get("label")) for choice in choices)):
         typed = ""      # a tap, not words of their own
     for lead, note in (("PUT THIS RIGHT", sent_back[-1].get("reason") if sent_back else ""), ("ALSO ASKED FOR", typed)):
         note = "\n\n%s: %s" % (lead, " ".join(str(note).split())) if note else ""

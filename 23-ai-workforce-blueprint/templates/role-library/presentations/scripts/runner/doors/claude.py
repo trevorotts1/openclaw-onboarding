@@ -445,6 +445,10 @@ def watch_decisions(run_dir: Any, *, base_url: str = "", notify: Optional[Callab
     end = stop or threading.Event()
     done = 0
     while not end.is_set():
+        try:  # the 15 minute picks run even while only this door is watching, except other programs' questions
+            decisions_module.Decisions(Path(run_dir)).tick(leave_alone=decisions_module.others_question)
+        except OSError:
+            pass
         notify_open_decisions(run_dir, base_url=base_url, notify=notify, platform=platform, which=which)
         done += 1
         if rounds is not None and done >= rounds:

@@ -206,7 +206,7 @@ def _units_now(root: Path) -> Dict[str, Dict[str, Any]]:
         rec = known.setdefault(name, {"lane": line.get("lane"), "state": "waiting"})
         if line.get("lane"):
             rec["lane"] = line["lane"]
-        rec["state"] = ledger_module.STATE_AFTER.get(line["event"], rec["state"])
+        rec["state"] = ledger_module.state_after(rec["state"], line["event"])
     return known
 
 

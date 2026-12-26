@@ -52,9 +52,8 @@ def strip_json(text):
 
 def _safe_http():
     """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
-    import importlib.util, os, pathlib, types
-    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents,
-             pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+    import importlib.util, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents]
     for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
         if helper.is_file():
             spec = importlib.util.spec_from_file_location("safe_http", helper)
