@@ -810,7 +810,8 @@ def _norm_request(req):
             "characters": first("characters", "chars", "text_length"),
             "tokens": r.get("tokens"), "input_tokens": r.get("input_tokens"),
             "output_tokens": r.get("output_tokens"), "cached_tokens": r.get("cached_tokens"),
-            "audio": r.get("audio"), "video_input": r.get("video_input")}
+            "audio": r.get("audio"), "video_input": r.get("video_input"),
+            "max_mode": r.get("max_mode")}
 
 
 def _positive_number(v):
@@ -841,6 +842,8 @@ def _entry_matches(e, req):
                 return False
     label = t.get("label")
     if label:
+        if label == "max" and req.get("max_mode") is False:
+            return False
         want = [str(x).strip().lower() for x in (req.get("quality"), req.get("mode")) if x]
         if want and label not in want:
             return False
@@ -967,7 +970,7 @@ def quote_price(raw, request):
               "input_tokens", "output_tokens", "cached_tokens"):
         if req.get(k) is not None and not _positive_number(req.get(k)):
             return refuse("price_request_invalid", "%s must be a positive number (got %r); no paid request" % (k, req.get(k)))
-    for k in ("audio", "video_input"):
+    for k in ("audio", "video_input", "max_mode"):
         if req.get(k) is not None and not isinstance(req.get(k), bool):
             return refuse("price_request_invalid", "%s must be true or false; no paid request" % k)
     for k in ("quality", "mode", "size"):
@@ -3268,16 +3271,18 @@ def _request_flags():
         ("--no-audio", {"action": "store_false", "dest": "audio", "default": None}),
         ("--video-input", {"action": "store_true", "default": None}),
         ("--no-video-input", {"action": "store_false", "dest": "video_input", "default": None}),
+        ("--max-mode", {"action": "store_true", "default": None}),
+        ("--no-max-mode", {"action": "store_false", "dest": "max_mode", "default": None}),
         ("--request", {"help": "exact request JSON file (or inline object): mode, quality, size, length/seconds, "
                                "quantity, input_length, output_length, characters, tokens, input_tokens, "
-                               "output_tokens, cached_tokens, audio, video_input"}),
+                               "output_tokens, cached_tokens, audio, video_input, max_mode"}),
     )
 
 
 def _request_from_args(a):
     req = {}
     for k in ("task_kind", "quality", "size", "output_length", "quantity", "input_length", "characters",
-              "tokens", "input_tokens", "output_tokens", "cached_tokens", "audio", "video_input"):
+              "tokens", "input_tokens", "output_tokens", "cached_tokens", "audio", "video_input", "max_mode"):
         v = getattr(a, k, None)
         if v is not None:
             req[k] = v

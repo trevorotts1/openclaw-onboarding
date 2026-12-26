@@ -6,6 +6,7 @@ frontmatter `version:` field).
 
 ## v2.9.269 - 2026-12-26 - Seedance leaves the card; Veo 3.1 Lite replaces Veo 3.1
 
+- `scripts/core/catalog_calculator/card_render.py` `price_fn_default`: for ai-music-api models the price call passes `--no-max-mode`, so the card quotes the request the factory really sends (12 credits, plain) instead of the Max Mode tier (24). `song_usd` stays 0.06; EXPECT tables untouched.
 - `scripts/core/choice_card/video_models/video_model_rates.json`: the Seedance 2.5 and Seedance 2.0 Mini rows are retired (KIE no longer sells either; gone from its live list, pages 404). The card now offers MiniMax H3 (recommended, row 1) and Veo 3.1 Lite (row 2, tier `veo3_lite`, 720P 30 credits per video = $0.15 per clip). `veo3_fast`/`veo3` are no longer available (KIE, 2026-12-09). Ultra prices at Lite 4K (150 credits = $0.75).
 - `scripts/core/choice_card/video_models/video_models.py`: `retired_lock_sentence(locked)` gives one plain sentence when a campaign's lock names a model KIE no longer sells, and `chosen()` raises `ModelResolutionError` `MODEL_RETIRED` with it instead of silently falling back to the recommended model.
 - `scripts/core/kie_dispatch/model_lock.py` + `references/price-menu.md`: the Seedance ids leave the allowed menu list (and its price-menu rows); also in `scripts/core/frame_support/frame_support.py`.

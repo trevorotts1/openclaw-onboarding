@@ -46,6 +46,34 @@ class BareTokenFigures(unittest.TestCase):
         self.assertEqual((p["credits_min"], p["credits_max"], p["unit"]), (140.0, 2800.0, "per-1m-tokens"))
         self.assertEqual(K.estimate_credits(p), 2800.0)
 
+# Live pricingDesc of ai-music-api/generate (registry 2026-12-26): plain 12, Max Mode (Custom Mode only) 24.
+AI_MUSIC_GENERATE = (
+    "Generate Music costs 12 credits per request (≈ $0.06). \n"
+    "High-tier top-ups (+10% bonus) bring effective pricing down to ~$0.054 per request.\n"
+    "Generate Music with Max Mode (Custom Mode only) costs 24 credits per request (≈ $0.12).")
+
+class MaxModeRequest(unittest.TestCase):
+    def test_max_mode_false_quotes_the_plain_request_only(self):
+        q = K.quote_price(AI_MUSIC_GENERATE, {"max_mode": False})
+        self.assertTrue(q["ok"], q)
+        self.assertEqual(q["credits"], 12.0)
+
+    def test_max_mode_true_quotes_the_max_tier(self):
+        q = K.quote_price(AI_MUSIC_GENERATE, {"max_mode": True})
+        self.assertTrue(q["ok"], q)
+        self.assertEqual(q["credits"], 24.0)
+
+    def test_absent_max_mode_keeps_todays_answer(self):
+        q = K.quote_price(AI_MUSIC_GENERATE, {})
+        self.assertTrue(q["ok"], q)
+        self.assertEqual(q["credits"], 24.0)  # highest tier, as before the max_mode field existed
+
+    def test_price_line_without_max_mode_is_unchanged(self):
+        for req in ({"max_mode": False}, {"max_mode": True}, {}):
+            q = K.quote_price(KLING_V2_1_PRO, req)
+            self.assertTrue(q["ok"], q)
+            self.assertEqual(q["credits"], 100.0)  # highest listed tier, same as before
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -852,18 +852,6 @@
               "shown_when_own_plan": true
             },
             {
-              "id": "seedance-2-5",
-              "text": "Seedance 2.5",
-              "detail": "Another video maker today's card offers.",
-              "recommended": false
-            },
-            {
-              "id": "seedance-2-0-mini",
-              "text": "Seedance 2.0 Mini",
-              "detail": "Another video maker today's card offers.",
-              "recommended": false
-            },
-            {
               "id": "veo-3-1",
               "text": "Google Veo 3.1",
               "detail": "Another video maker today's card offers.",
