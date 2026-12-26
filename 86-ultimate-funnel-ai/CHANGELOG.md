@@ -1,3 +1,8 @@
+## [v1.0.17] - December 25, 2026
+
+### Fixed
+- The short texts rule the desk gives the writer and the reviewer is read from Skill 71's `references/short-texts-rule.md`, one file shared with Skill 71's own copy review, so the rule text has one copy. No mark, threshold or check changes.
+
 ## [v1.0.13] - December 25, 2026
 
 ### Fixed

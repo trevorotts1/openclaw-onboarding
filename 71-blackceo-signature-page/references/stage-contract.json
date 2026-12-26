@@ -186,6 +186,8 @@
         "the ONE selected copy guide, per copy_selection (intake copy_version): references/BlackCEO-Signature-Landing-Page-Standard-v6.md or references/BlackCEO-Signature-Landing-Page-Long-Form-v6.md",
         "the selected guide's copy spec, per copy_selection: references/copy-specs/standard-v6.json or references/copy-specs/long-form-v6.json",
         "the selected guide's emotional-quality chapter extract, per copy_selection: references/copy-specs/standard-emotional-quality.md or references/copy-specs/long-form-emotional-quality.md",
+        "references/short-texts-rule.md (the short texts rule: the reviewer reads each short text by itself and scores finished_words)",
+        "copy/copy-manifest.json (the short texts of the page are read from it)",
         "copy/internal-manuscript.md",
         "copy/public-copy.md"
       ],
