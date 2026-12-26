@@ -173,6 +173,10 @@ def find_adapter():
     here = os.path.dirname(os.path.abspath(__file__))
     roots = [os.path.abspath(os.path.join(here, "..")), os.environ.get("OPENCLAW_SKILLS_DIR") or "",
              os.path.join(os.path.expanduser("~"), ".openclaw", "skills"), "/data/.openclaw/skills"]
+    cc = os.environ.get("CLAUDE_CONFIG_DIR") or ""
+    roots += [os.path.join(os.path.expanduser(cc), "skills") if cc else "",
+              os.path.join(os.path.expanduser("~"), ".claude-nine", "skills"),
+              os.path.join(os.path.expanduser("~"), ".claude", "skills")]
     for r in roots:
         if not r:
             continue

@@ -1749,6 +1749,8 @@ def build_prompt_ledger() -> dict:
         # KIE rule 12: a golden prompt sits at 95 to 100 percent of the model max. The authored body carries the
         # scene; genuine, scene-bound direction (direction_bank) supplies the rest. Never repetition or filler.
         bud = KPE.budget_for(IMAGE_MODEL_DEFAULT)
+        if bud is None:
+            raise SystemExit("ADAPTER_UNAVAILABLE: %s" % KPE.check(IMAGE_MODEL_DEFAULT, "")["message"])
         goal = bud["target_min"] + (bud["max"] - bud["target_min"]) // 4  # clauses overshoot by under 600, so aim low in the band
         need = goal - len(authored) - len(SIG_GRADE_BLOCK) - 2
         rec["prompt"] = _p(authored, direction_bank.direction(authored, idx, need), SIG_GRADE_BLOCK)
