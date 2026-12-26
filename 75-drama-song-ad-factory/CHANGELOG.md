@@ -4,6 +4,13 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.264 - 2026-12-25 - the chat takes photos during the interview; a file that is not a picture leaves the photo card open
+
+- `scripts/core/intake_preflight/factory.py`: `answer` and `card` take `--photo <file>` (repeat for more than one) and `--photo-box <star|product|person-N>`. A picture the client sends in chat during a `questions.json` interview is kept the way the page keeps one: the file is copied to `intake/uploads/<upload id>.jpg` and its id goes into the open photo answer (`star_photos`, `product_photos`, or `characters.rows[k].photo`). A picture with no reply is a turn of its own. A file that is not a JPG, PNG or WEBP picture is refused before anything is copied or answered, with a plain line asking for a JPG or PNG.
+- `scripts/core/choice_card/intake_card/questionnaire.py`: the photo boxes of the file card carry a chat picture into the order. The order the engine builds from the locked-in answers names those files as it does the page's uploads.
+- `scripts/core/engine/decisions.py`: a picture answer whose upload is not a picture is left unanswered, not marked answered. The card stays open for a real picture.
+- Tests: `scripts/ds_tests/test_ds_u17.py` (the live chat takes a photo during the interview), `scripts/ds_tests/test_ds_u21.py` (a non-picture sent straight to the service does not mark the photo card answered).
+
 ## v2.9.263 - 2026-12-25 - an update replaces an older Skill 75 and keeps every client file
 
 - `scripts/core/x11_install_gate.sh` `preserve-plan`: with no reviewed manifest the installed folder itself is the proof. It is compared with the release. A file the client added, a shipped file the client changed, a link and an empty folder are kept; an old shipped file nobody changed is not (`scripts/s75-shipped-files.py` says how that is known). A file of unknown origin is kept. This replaces the hold of v2.9.233 for a missing manifest.
