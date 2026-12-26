@@ -35,7 +35,7 @@ def test_cli_post_resolves_word_choices_before_a_conversation_send(monkeypatch):
         return _Response()
 
     with patch.object(ghl_client, "check_write"), \
-            patch.object(ghl_client.requests, "post", side_effect=fake_post):
+            patch.object(ghl_client._SESSION, "post", side_effect=fake_post):
         ghl_client.post("/conversations/messages", {
             "type": "SMS", "contactId": "contact_1",
             "message": "{Hey|Hi} {first_name}, {it's|this is} ready."})
@@ -53,7 +53,7 @@ def test_cli_post_keeps_plain_text_and_other_paths_untouched(monkeypatch):
         return _Response()
 
     with patch.object(ghl_client, "check_write"), \
-            patch.object(ghl_client.requests, "post", side_effect=fake_post):
+            patch.object(ghl_client._SESSION, "post", side_effect=fake_post):
         ghl_client.post("/conversations/messages", {
             "type": "SMS", "contactId": "contact_1", "message": "Hi {first_name}"})
         ghl_client.post("/contacts/", {"message": "{Hey|Hi}"})

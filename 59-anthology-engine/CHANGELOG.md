@@ -1,4 +1,4 @@
-### v1.0.30 -- word choices {a|b|c} are resolved before an SMS is sent (2026-12-25)
+### v1.0.31 -- word choices {a|b|c} are resolved before an SMS is sent (2026-12-25)
 
 - `scripts/u23_modules/sms_sender.py` resolves `{a|b|c}` word choices through `shared-utils/ghl/spintax.py` before the send POST and before the read-back compare, so raw braces are never sent and the read-back still matches. Plain text and merge fields stay untouched.
 
