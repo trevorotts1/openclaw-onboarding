@@ -209,5 +209,119 @@ class GuardCredentialReadbackTests(unittest.TestCase):
         self.assertEqual(report["status"], "bound")
 
 
+class GuardGraphWiringTests(unittest.TestCase):
+    """The scoped saved-graph gate (crm.routes.verify_saved_graph) accepts exactly one delta:
+    the single guard's saved Bearer authorization, validated by the readback contract."""
+
+    def setUp(self):
+        from crm.tests import test_production
+        from crm.journal import InstallationBlocked  # noqa: F401 (used by tests)
+        fixture = test_production.ClaimGraphTests()
+        fixture.setUp()
+        self.plan, self.bindings = fixture.plan, fixture.bindings
+        self.guard, self.capture, self.graph = fixture.guard, fixture.capture, fixture.graph
+        # The captured guard shape: an explicit unbound authorization before the UI save.
+        self.capture["nodes"]["guard"]["attributes"]["authorization"] = {"type": "NONE", "data": None}
+        self.graph["actions"][0]["attributes"]["authorization"] = {"type": "NONE", "data": None}
+        self.assertEqual(self.check(self.graph), "guard")
+
+    def check(self, graph):
+        from crm.routes import verify_saved_graph
+        return verify_saved_graph(self.plan, self.bindings, self.capture, self.guard, graph, managed=True)
+
+    def bound(self, atype="BEARER_TOKEN", data=None):
+        graph = copy.deepcopy(self.graph)
+        graph["actions"][0]["attributes"]["authorization"] = {
+            "type": atype, "data": {"name": "Guard key"} if data is None else data}
+        return graph
+
+    def test_saved_bearer_authorization_delta_is_accepted(self):
+        self.assertEqual(self.check(self.bound()), "guard")
+        for atype in ("Bearer Token", "bearer", "bearer-token"):
+            with self.subTest(atype=atype):
+                self.assertEqual(self.check(self.bound(atype=atype)), "guard")
+
+    def test_non_bearer_or_malformed_authorization_is_not_accepted(self):
+        from crm.journal import InstallationBlocked
+        for graph in (
+            self.bound(atype="BASIC_AUTH"),
+            self.bound(atype="NONE"),
+            self.bound(atype=""),
+            self.bound(data={}),
+            self.bound(data={"name": ""}),
+        ):
+            with self.assertRaises(InstallationBlocked):
+                self.check(graph)
+
+    def test_other_guard_attribute_change_with_bearer_delta_still_fails(self):
+        from crm.journal import InstallationBlocked
+        for mutate in (
+            lambda a: a["GUARD_BODY"].update({"locationId": "another"}),
+            lambda a: a.update({"GUARD_URL": "https://evil.example.test/v1/guard"}),
+            lambda a: a.update({"NEW_FIELD": True}),
+        ):
+            graph = self.bound()
+            mutate(graph["actions"][0]["attributes"])
+            with self.subTest(mutate=mutate), self.assertRaises(InstallationBlocked):
+                self.check(graph)
+
+    def test_unknown_authorization_subfield_or_bad_data_fails(self):
+        from crm.journal import InstallationBlocked
+        graph = self.bound()
+        graph["actions"][0]["attributes"]["authorization"]["credentialId"] = "c-1"
+        with self.assertRaises(InstallationBlocked):
+            self.check(graph)
+
+    def test_other_steps_remain_exactly_digest_checked(self):
+        from crm.journal import InstallationBlocked
+        graph = self.bound()
+        graph["actions"][1]["attributes"]["CLAIMED"] = "review"
+        with self.assertRaises(InstallationBlocked):
+            self.check(graph)
+
+    def test_capture_without_unbound_authorization_cannot_accept_saved_authorization(self):
+        from crm.journal import InstallationBlocked
+        capture = copy.deepcopy(self.capture)
+        del capture["nodes"]["guard"]["attributes"]["authorization"]
+        graph = self.bound()
+        with self.assertRaises(InstallationBlocked):
+            from crm.routes import verify_saved_graph
+            verify_saved_graph(self.plan, self.bindings, capture, self.guard, graph, managed=True)
+
+    def test_delta_helper_is_false_unless_bound_bearer(self):
+        from crm.guard_credential import saved_bearer_authorization_delta
+        before = copy.deepcopy(self.graph["actions"][0]["attributes"])
+        after = self.bound()["actions"][0]["attributes"]
+        self.assertTrue(saved_bearer_authorization_delta(before, after))
+        self.assertFalse(saved_bearer_authorization_delta(before, before))
+        self.assertFalse(saved_bearer_authorization_delta(before, self.bound(atype="BASIC_AUTH")["actions"][0]["attributes"]))
+
+
+class GuardGraphBridgeTests(unittest.TestCase):
+    """Actual saved-readback entry point: crm.ats_bridge.saved_graph_check -> verify_saved_graph."""
+
+    def _bridge(self):
+        from crm.tests import test_ats_bridge
+        bridge = test_ats_bridge.TestBridge()
+        bridge.setUp()
+        return bridge
+
+    def test_ats_bridge_saved_readback_accepts_saved_bearer_authorization_delta(self):
+        from crm.provider import workflow_digest
+        bridge = self._bridge()
+        capture = bridge.f.capture
+        graph = bridge.f.graph
+        capture["nodes"]["guard"]["attributes"]["authorization"] = {"type": "NONE", "data": None}
+        graph["actions"][0]["attributes"]["authorization"] = {"type": "NONE", "data": None}
+        bridge.bindings["workflowDigest"] = workflow_digest(graph)
+        bridge.obs["definition"] = graph
+        self.assertIs(bridge.call(), True)
+        graph["actions"][0]["attributes"]["authorization"] = {"type": "BEARER_TOKEN",
+                                                              "data": {"name": "Guard key"}}
+        bridge.bindings["workflowDigest"] = workflow_digest(graph)
+        bridge.obs["definition"] = graph
+        self.assertIs(bridge.call(), True)
+
+
 if __name__ == "__main__":
     unittest.main()

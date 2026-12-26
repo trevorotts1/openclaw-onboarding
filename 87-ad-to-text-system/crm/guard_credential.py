@@ -270,3 +270,44 @@ def validate_guard_credential_readback(baseline, saved, *, expected_key_name=Non
     }
     report["status"] = "invalid" if errors else "bound"
     return report
+
+
+# The only documented Builder control for this credential is Authorization -> Bearer Token,
+# then select an existing saved key by name. The serialized type literal is provider-owned;
+# accept only unambiguous bearer spellings and fail closed on anything else.
+_BEARER_AUTH_TYPES = frozenset({"bearer", "bearer_token", "bearer_token_auth", "bearer_auth"})
+
+
+def guard_authorization_delta_report(before_attributes, after_attributes):
+    """Run the readback contract over one guard action's attribute pair.
+
+    crm.routes.verify_saved_graph calls this on the guard step only: the capture's rendered,
+    unbound guard attributes are the baseline and the saved action attributes are the saved
+    readback. Both are wrapped in the actual saved draft template shape, so the same
+    validate_guard_credential_readback contract decides bound/unbound/invalid.
+    Returns None when either side is not an attributes dict.
+    """
+    if not isinstance(before_attributes, dict) or not isinstance(after_attributes, dict):
+        return None
+    template = {"id": "guard", "type": GUARD_TYPE, "name": "guard"}
+    baseline = {"templates": [dict(template, attributes=copy.deepcopy(before_attributes))]}
+    saved = {"templates": [dict(template, attributes=copy.deepcopy(after_attributes))]}
+    return validate_guard_credential_readback(baseline, saved)
+
+
+def saved_bearer_authorization_delta(before_attributes, after_attributes):
+    """True only for the single authorized guard delta: a saved Bearer credential binding.
+
+    The Builder's secure credential control is the only documented way to select a named,
+    location-scoped key (Authorization -> Bearer Token -> saved key). The scoped saved-graph
+    gate may accept this one delta instead of failing the guard attribute digest; any other
+    change, any non-bearer authorization type or any ambiguity stays rejected (fail closed).
+    """
+    report = guard_authorization_delta_report(before_attributes, after_attributes)
+    if not report or report.get("status") != "bound":
+        return False
+    after_type = (report.get("authorization") or {}).get("afterType")
+    if not isinstance(after_type, str):
+        return False
+    normalized = after_type.strip().lower().replace("-", "_").replace(" ", "_")
+    return normalized in _BEARER_AUTH_TYPES
