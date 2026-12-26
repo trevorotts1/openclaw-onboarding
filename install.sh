@@ -4655,14 +4655,12 @@ for SKILL_DIR in "$ONBOARDING_DIR"/[0-9]*/; do
         # that spins (83 hung 17+ min at 100% CPU on a fresh Mac) must never
         # stall the install, but one flat cap also false-kills legitimately
         # long suites (71 full suite measured 364s in a repo checkout).
-        # Named allowances: 49 -> 600s (measured 297s outside sandbox),
-        # 71 -> 900s, 83 -> 1800s (its ~1200-test discovery is slow, not
-        # spinning; the spin itself was diagnosed and bounded in skill 83 own
-        # verify). Every other skill: 120s. Env override:
+        # Named allowances: 71 -> 900s, 83 -> 1800s (its ~1200-test discovery
+        # is slow, not spinning; the spin itself was diagnosed and bounded in
+        # skill 83 own verify). Every other skill: 120s. Env override:
         # OPENCLAW_VERIFY_TIMEOUT_<skill> (digits only) wins over the table.
         _vt_secs=120
         case "$SKILL_NAME" in
-            49-*) _vt_secs=600 ;;
             71-*) _vt_secs=900 ;;
             83-*) _vt_secs=1800 ;;
         esac
@@ -5660,7 +5658,6 @@ if [ -n "${_VERIFY_RETRY_LIST:-}" ]; then
             # Same per-skill allowance table as Step 5 (QC4529 round 2).
             _vt2_secs=120
             case "$_vs" in
-                49-*) _vt2_secs=600 ;;
                 71-*) _vt2_secs=900 ;;
                 83-*) _vt2_secs=1800 ;;
             esac

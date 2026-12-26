@@ -864,26 +864,6 @@ oc_bounded_seconds() {
   [ "$v" -le 3600 ] || v=3600
   printf '%s' "$v"
 }
-# Per-skill post-copy verify allowance. Same table and precedence as install.sh:
-# 49 -> 600s, 71 -> 900s, 83 -> 1800s; every other skill gets
-# OPENCLAW_VERIFY_TIMEOUT_SECONDS (default 120s). OPENCLAW_VERIFY_TIMEOUT_<skill>
-# (digits only) wins over the table.
-oc_verify_timeout_seconds() {
-  local name="${1:-}" secs env_name env_val
-  secs="$(oc_bounded_seconds "${OPENCLAW_VERIFY_TIMEOUT_SECONDS:-120}" 120)"
-  case "$name" in
-    49-*) secs=600 ;;
-    71-*) secs=900 ;;
-    83-*) secs=1800 ;;
-  esac
-  env_name="OPENCLAW_VERIFY_TIMEOUT_${name%%-*}"
-  env_val="${!env_name:-}"
-  case "$env_val" in
-    ''|*[!0-9]*) ;;
-    *) secs="$(oc_bounded_seconds "$env_val" "$secs")" ;;
-  esac
-  printf '%s' "$secs"
-}
 # oc_bounded_run <seconds> <kind> <command...>
 # `kind` names the diagnostics subfolder (stamp-pin | verify | installer).
 # The helper's --label vocabulary is fixed (skills-info|qc-script); the KIND is
@@ -12073,8 +12053,7 @@ X11EOF
       # BOUNDED (BOUNDED-CHILD-V1). THIS is the child that actually spun: a
       # verify.sh with no deadline hung the whole roll. It is killed at the
       # deadline, the skill stays UNVERIFIED, and the next skill is attempted.
-      # Per-skill allowance table + env override match install.sh (oc_verify_timeout_seconds).
-      _vf_secs="$(oc_verify_timeout_seconds "$SKILL_NAME")"
+      _vf_secs="$(oc_bounded_seconds "${OPENCLAW_VERIFY_TIMEOUT_SECONDS:-180}" 180)"
       _vf_rc=0
       _vf_out="$(mktemp "${TMPDIR:-/tmp}/oc-verify-out.XXXXXX" 2>/dev/null || echo /dev/null)"
       oc_bounded_run "$_vf_secs" verify bash "$SKILLS_DIR/$SKILL_NAME/verify.sh" >"$_vf_out" 2>&1 || _vf_rc=$?
