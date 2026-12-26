@@ -1,3 +1,4 @@
+## [Unreleased]  -  2026-12-26  -  Skill 51 (v2.1.19): `presentation-cli resume` keeps old-started runs on the old engine and only hands a new-builder run (RUN.json and no state.json) to the new runner when the box switch is set to new. Resume with the switch off is unchanged. Risk: LOW.
 ## [Unreleased]  -  2026-12-25  -  Skill 75's engine switch survives an update and a reinstall
 
 - `update-skills.sh`: Skill 75's `references/engine-settings.json` is the operator's engine switch (the release ships `engine_enabled: false`). It is now on the Skill 75 box-state list (`oc_skill_box_state_paths`) and on the override list (`oc_skill_box_state_overrides_shipped`), so an update keeps the box's copy over the shipped default instead of putting the release's file back; the staged swap overlays the box copy over the release file (the same rule `oc_skill_box_state_restore` applies on the remove+copy path) and makes no `.x11-kept` copy for it.

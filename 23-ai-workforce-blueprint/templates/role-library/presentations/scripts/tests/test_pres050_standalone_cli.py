@@ -279,6 +279,68 @@ def test_cli_full_lifecycle_with_hostile_argv(tmp_path):
     assert "cancellation wins" in proc.stdout
 
 
+@pytest.mark.parametrize(("setting", "old_state", "new_state", "extra", "expected", "rc"), [
+    ("old", False, True, True, "old", 0),
+    ("new", True, False, True, "old", 0),
+    ("new", True, True, True, "old", 0),
+    ("new", False, False, False, "old", 0),
+    ("new", False, True, False, "new", 0),
+    (None, False, True, False, "new", 0),  # switch stored on disk, not exported
+    ("new", False, True, True, "neither", 2),  # old-only arguments are not dropped
+])
+def test_cli_resume_keeps_builder_ownership(tmp_path, setting, old_state, new_state, extra, expected, rc):
+    ws = tmp_path / "workspace with spaces"
+    scripts = ws / "departments" / "Presentations" / "scripts"
+    runner = scripts / "runner"
+    runner.mkdir(parents=True)
+    for name in ("build_deck.py", "run_signature_deck.py"):
+        (scripts / name).touch()
+    record = """import json, sys
+from pathlib import Path
+if '--run-dir' in sys.argv:
+    run = Path(sys.argv[sys.argv.index('--run-dir') + 1])
+    (run / '{}.json').write_text(json.dumps(sys.argv[1:]))
+"""
+    (scripts / "presentation_job.py").write_text(record.format("old"))
+    (runner / "runner.py").write_text(record.format("new"))
+    shutil.copy2(SCRIPTS_DIR / "runner" / "engine_switch.py", runner)
+    pkg = scripts / "presentation_job"
+    pkg.mkdir()
+    for name in ("__init__.py", "env_store.py", "oc_paths.py"):
+        shutil.copy2(SCRIPTS_DIR / "presentation_job" / name, pkg)
+    home = tmp_path / "home"
+    store = home / ".openclaw" / "secrets" / ".env"
+    store.parent.mkdir(parents=True)
+    store.write_text("PRESENTATION_ENGINE=new\n")
+    env = {"HOME": str(home), "PATH": os.environ["PATH"], "OPENCLAW_PLATFORM": "mac",
+           "PRESENTATION_NOTIFY_CMD": "true", "PYTHONDONTWRITEBYTECODE": "1"}
+    if setting is not None:
+        env["PRESENTATION_ENGINE"] = setting
+    base = _cli_base(ws)
+    start = _run_cli(base + ["start"], env, tmp_path)
+    assert start.returncode == 0, start.stdout + start.stderr
+    started = json.loads(start.stdout)
+    run = Path(started["run_dir"])
+    if old_state:
+        (run / "state.json").write_text('{"job_id": "pj_fixture"}')
+    if new_state:
+        (run / "RUN.json").write_text('{"run": "fixture", "state": "working"}')
+    extra_args = ["--", "--phase", "phase with spaces"] if extra else []
+    result = _run_cli(base + ["resume", "--run-id", started["run_id"], *extra_args], env, tmp_path)
+    assert result.returncode == rc, result.stdout + result.stderr
+    written = sorted(p.stem for p in run.glob("*.json") if p.stem in ("old", "new"))
+    assert written == ([] if expected == "neither" else [expected])
+    if expected != "neither":
+        forwarded = ["--run-dir", str(run)]
+        if expected == "old":
+            forwarded = ["--resume", *forwarded, *extra_args[1:]]
+        assert json.loads((run / f"{expected}.json").read_text()) == forwarded
+    if rc == 0:
+        assert json.loads(result.stdout)["revision"] == 2
+    else:
+        assert "cannot be passed to the new builder" in result.stderr
+
+
 def test_cli_optional_delivery_does_not_block_unrelated_production(tmp_path):
     """QC-PRES-050 check 2, second half: GHL declined (default features)
     starts fine with no GHL creds; GHL selected without creds refuses (60);
