@@ -74,7 +74,7 @@ class _FakeResp:
 
 
 class _Recorder:
-    """Stand-in for urllib.request.urlopen. Captures requests and replays a queue
+    """Stand-in for cc_board._open_keyed. Captures requests and replays a queue
     of (status, payload) responses; a response may be an Exception to raise."""
 
     def __init__(self):
@@ -207,11 +207,11 @@ class FailSoftTest(unittest.TestCase):
 class AuthAndContractTest(unittest.TestCase):
     def setUp(self):
         self.rec = _Recorder()
-        self._orig = cc_board.urllib.request.urlopen
-        cc_board.urllib.request.urlopen = self.rec
+        self._orig = cc_board._open_keyed
+        cc_board._open_keyed = self.rec
 
     def tearDown(self):
-        cc_board.urllib.request.urlopen = self._orig
+        cc_board._open_keyed = self._orig
 
     def _verify_signature(self, request):
         body = request["body"].encode("utf-8")
@@ -393,8 +393,8 @@ class AuthAndContractTest(unittest.TestCase):
                 return _FakeResp(200, {"task": {"status": "review"}})
 
         strict = _StrictRec()
-        orig = cc_board.urllib.request.urlopen
-        cc_board.urllib.request.urlopen = strict
+        orig = cc_board._open_keyed
+        cc_board._open_keyed = strict
         try:
             with tempfile.TemporaryDirectory() as d:
                 rd = Path(d)
@@ -416,7 +416,7 @@ class AuthAndContractTest(unittest.TestCase):
                 self.assertIn("QC", retry["note"])  # summary still rode in on the note
                 self.assertTrue(cc_board.assert_min_one_advance(rd))
         finally:
-            cc_board.urllib.request.urlopen = orig
+            cc_board._open_keyed = orig
 
     def test_collect_qc_summary_reads_governed_reports(self):
         with tempfile.TemporaryDirectory() as d:
@@ -521,11 +521,11 @@ class DeliverableTest(unittest.TestCase):
 
     def setUp(self):
         self.rec = _Recorder()
-        self._orig = cc_board.urllib.request.urlopen
-        cc_board.urllib.request.urlopen = self.rec
+        self._orig = cc_board._open_keyed
+        cc_board._open_keyed = self.rec
 
     def tearDown(self):
-        cc_board.urllib.request.urlopen = self._orig
+        cc_board._open_keyed = self._orig
 
     def _verify_signature(self, request):
         body = request["body"].encode("utf-8")
@@ -609,8 +609,8 @@ class RegistrationGateRoundTripTest(unittest.TestCase):
         # suite's own recorder.
         cc_board._request = _PRISTINE_REQUEST
         cc_board.board_config = _PRISTINE_BOARD_CONFIG
-        self._orig_urlopen = cc_board.urllib.request.urlopen
-        cc_board.urllib.request.urlopen = self.rec
+        self._orig_urlopen = cc_board._open_keyed
+        cc_board._open_keyed = self.rec
         self._chk = None
         self._cc_verified = None
         try:
@@ -621,7 +621,7 @@ class RegistrationGateRoundTripTest(unittest.TestCase):
             pass
 
     def tearDown(self):
-        cc_board.urllib.request.urlopen = self._orig_urlopen
+        cc_board._open_keyed = self._orig_urlopen
 
     def _round_trip_run_dir(self):
         """Run dir whose manifest was produced by a REAL ingest_deck_task call

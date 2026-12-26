@@ -650,7 +650,7 @@ def produce_deliverables(launch: Dict[str, Any], answers: Dict[str, Any],
     block: Dict[str, Any] = {
         "record_type": DELIVERY_RECORD_TYPE,
         "state": state if rows else "not_produced",
-        "run_dir": str(base) if base is not None else None,
+        "run_dir": None,  # no machine folder in the plan: its digest must not depend on it
         "items": rows,
         "counts": {"produced": len(produced), "not_produced": len(rows) - len(produced)},
         "free_item": next(({"offer_id": r["offer_id"], "item": r["item"], "state": r["state"],

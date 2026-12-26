@@ -3,6 +3,12 @@
 All notable changes to this skill are documented here.
 
 ---
+## [2.0.9] - 2026-12-25 - polling commands refuse a redirect; package regenerated
+
+- `EXAMPLES.md`, `INSTALL.md`, `agnes-video-full.md`: the bearer polling commands now pass `--location --max-redirs 0`, so curl exits 47 on a redirect and the key is not sent to the new address (same-origin included).
+- `agnes-video.skill`: regenerated from the skill folder.
+
+---
 ## [2.0.7] - 2026-11-10 - docs: retired prompt-band wording reworded to KIE prompt rule 12 (INST-001 #21)
 
 - `SKILL.md`: prose only; no behaviour change. Version bumped so G3 sees the touched content above main.

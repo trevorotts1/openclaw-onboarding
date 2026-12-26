@@ -78,6 +78,7 @@ class CafRestDataPlane:
             self.redactor.register(pit)
         self.timeout = timeout
         self._session = requests.Session()
+        self._session.max_redirects = 0  # a key never follows a redirect
         self._tier0_write_supported: bool | None = None
 
     # -- Tier 0 caf -------------------------------------------------------

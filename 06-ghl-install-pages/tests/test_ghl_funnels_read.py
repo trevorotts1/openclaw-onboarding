@@ -29,6 +29,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -593,7 +594,12 @@ class TestStaleClaimCorrections:
         version = open(
             os.path.join(_SKILL_ROOT, "skill-version.txt"), encoding="utf-8"
         ).read().strip()
-        assert version == "v27.1.40"
+        skill_md = open(
+            os.path.join(_SKILL_ROOT, "SKILL.md"), encoding="utf-8"
+        ).read()
+        found = re.search(r'^\s*version:\s*["\']?(v\d+\.\d+\.\d+)', skill_md, re.M)
+        assert found, "SKILL.md has no metadata.version"
+        assert version == found.group(1)
 
     def test_protected_build_claim_untouched(self):
         text = open(os.path.join(_TOOLS, "seed-ghl-auth.py"), encoding="utf-8").read()

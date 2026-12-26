@@ -1,5 +1,9 @@
 # Changelog - 65 Rescue Receiver (65-rescue-receiver)
 
+## [v23.6.16] - 2026-12-25 - escalation and ticket prune calls never follow a redirect
+
+- `rr_escalate.py`, `rr_tickets_prune.py`: the keyed urllib calls use shared-utils/safe_http.py `open_keyed`; a 3xx answer is returned as the HTTP code with no request to the new address.
+
 ## [next] - 2026-11-13 - Rescue Rangers reply loop repair
 
 `RECEIVER_VERSION` 1.8.0 to 1.9.0.

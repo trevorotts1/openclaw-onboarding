@@ -477,6 +477,7 @@ cfg_lines() {
   printf 'silent\n'
   printf 'show-error\n'
   printf 'location\n'
+  printf 'max-redirs = 0\n'
   printf 'max-time = %s\n' "$CURL_MAX_TIME"
   if [ "${USE_BASIC:-0}" = "1" ]; then
     printf 'user = "%s:%s"\n' "$PODBEAN_CLIENT_ID" "$PODBEAN_CLIENT_SECRET"
@@ -533,6 +534,7 @@ broker_cfg_lines() {
   printf 'silent\n'
   printf 'show-error\n'
   printf 'location\n'
+  printf 'max-redirs = 0\n'
   printf 'max-time = %s\n' "$CURL_MAX_TIME"
   printf 'header = "Content-Type: application/json"\n'
   printf 'header = "X-Podbean-Broker-Token: %s"\n' "$PODBEAN_BROKER_TOKEN"
@@ -585,6 +587,7 @@ proxy_cfg_lines() {
   printf 'silent\n'
   printf 'show-error\n'
   printf 'location\n'
+  printf 'max-redirs = 0\n'
   printf 'max-time = %s\n' "$CURL_MAX_TIME"
   printf 'header = "Content-Type: application/json"\n'
   printf 'header = "X-Podcast-Publish-Token: %s"\n' "$PODBEAN_PUBLISH_TOKEN"

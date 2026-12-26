@@ -1114,13 +1114,17 @@ def add_tile(frame, category, name):
 def save_page(frame):
     save = frame.locator('#pg-funnel-builder__btn--save, #pg-website-builder__btn--save')
     loading, saved = save.locator('img[alt="loading"]'), frame.get_by_text(re.compile(r"Last saved"))
-    saved_before = saved.count() > 0
+    earlier = saved.first.inner_text() if saved.count() > 0 else None
     click(save)
     def finished():
         return not loading.count() and saved.count() > 0
-    if saved_before:
-        # In the instant after the click an earlier save's words still stand there: see this save begin first.
-        settle(lambda: loading.count() > 0 or not saved.count(), 5)
+    if earlier is not None:
+        # An earlier save's words still stand there: see this save begin first (loading picture, words going, or the words changing).
+        def began():
+            return loading.count() > 0 or not saved.count() or saved.first.inner_text() != earlier
+        settle(began, 5)
+        if not began():
+            raise Stop("Page save never produced a completed-save indication")
     wait_until(finished, "Page save never produced a completed-save indication")
 
 

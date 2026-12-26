@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -107,6 +108,22 @@ class BrandColorsTest(unittest.TestCase):
         self.assertIn("secondary #445566", res.block())
 
     # --- D1: the owner check is equality, never containment ---
+    def test_a_font_in_a_folder_below_makes_the_text_logo(self):
+        """Linux keeps its fonts in folders below /usr/share/fonts (truetype/dejavu, truetype/liberation)."""
+        from PIL import ImageFont
+        real_font = ImageFont.load_default(size=26).font_bytes  # Pillow's own: the same on every machine
+        for installed, brand_font in (("dejavu/DejaVuSerif.ttf", "Playfair Display"),
+                                      ("liberation/LiberationSerif-Regular.ttf", None),
+                                      ("lora/Lora[wght].ttf", "Lora[wght]")):
+            with self.subTest(installed=installed), tempfile.TemporaryDirectory() as td:
+                font = Path(td) / "fonts" / "truetype" / installed
+                font.parent.mkdir(parents=True)
+                font.write_bytes(real_font)
+                with mock.patch.object(bc, "FONT_DIRS", (Path(td) / "fonts",)):
+                    logo = bc.render_wordmark(td, "Acme Coaching", {"text": "#1B2A41"}, brand_font)
+                self.assertEqual(logo["font"], font.name)
+                self.assertTrue((Path(td) / logo["files"]).is_file())
+
     def test_owner_must_equal_brand_id_not_contain_it(self):
         # P1: "Acme" is a prefix of another client's "acme-coaching"
         self.assertFalse(bc.resolve(run(self.tmp.name, "Acme", ACME)).ok)

@@ -6,6 +6,7 @@
 - `check-updates.sh`: the A4 content check excludes the same legal file.
 - Test: `tests/unit/s75-switch-survives.test.py` (`s75-switch-survives`), with the pre-fix hash fixture kept in step. Risk: MEDIUM.
 
+## [Unreleased]  -  2026-12-25  -  Presentations, Signature interview (Skill 23 role library): a Signature talk finished through the chat turn-gate stops with a plain sentence when the computer has no signing key, instead of ending in a raw error; and a finish whose transcript envelope cannot be signed now stops (exit 5, no record written, ledger left open) as the standard interview does, instead of only warning and writing the record. No signing rule, check or key is changed. Risk: LOW.
 ## [Unreleased]  -  2026-12-25  -  the update replaces an older Drama Studio (Skill 75, v2.9.263) and keeps every client file
 
 - `update-skills.sh`: a box with an older Skill 75 kept it for good, because the update held whenever no reviewed manifest was there, and nothing ever writes one. The installed folder is now compared with the release: what the client added or changed is kept (a changed shipped file as `<name>.x11-kept` beside the release's own), an old shipped file nobody changed goes, and the two folders are swapped as before. The hold stays for a folder whose inventory cannot be taken, and for refuse mode; a readable manifest works as before.

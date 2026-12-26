@@ -188,7 +188,7 @@ discover_openrouter_minimax() {
   local body
   # "${auth_header[@]+...}" guard keeps the empty-array case safe under `set -u` on bash 3.2
   # (macOS default): no key -> zero curl args; key present -> two args (-H and its value).
-  if body="$(curl -fsSL --max-time 15 "${auth_header[@]+"${auth_header[@]}"}" "$url" 2>/dev/null)"; then
+  if body="$(curl -fsSL --location --max-redirs 0 --max-time 15 "${auth_header[@]+"${auth_header[@]}"}" "$url" 2>/dev/null)"; then
     # Find latest minimax model — prefer m3 over older versions
     model_id="$(echo "$body" | python3 -c "
 import json, sys, re

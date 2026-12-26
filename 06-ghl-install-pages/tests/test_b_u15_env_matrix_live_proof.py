@@ -499,11 +499,13 @@ class TestGroundTruthEmitter:
         with a synthetic VPS-side receipt, and confirm real parity checks
         pass — proves the two halves of this module are actually wired
         together, not just independently self-consistent. `supervisor()`
-        reads real `sys.platform` (no injection seam), so the VPS half is
-        emitted under a monkeypatched `sys.platform='linux'` — the box-id
-        fields under test (durable_root/is_vps/supervisor) are exercised for
-        real, just under the platform this fixture is simulating."""
+        reads real `sys.platform` (no injection seam), so the Mac half is
+        emitted under a monkeypatched `sys.platform='darwin'` and the VPS half
+        under `sys.platform='linux'` — the box-id fields under test
+        (durable_root/is_vps/supervisor) are exercised for real, just under
+        the platform this fixture is simulating."""
         g = self._mod()
+        monkeypatch.setattr(sys, "platform", "darwin")
         mac_receipt = g.run_fixture_ground_truth(
             str(tmp_path / "mac"), box_label="fixture-mac",
             env={"HOME": "/Users/fixture"}, isdir=lambda p: p == "/Users/fixture/.openclaw",

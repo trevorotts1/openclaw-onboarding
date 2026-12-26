@@ -181,6 +181,7 @@
         "shared-utils/resolve_db.py",
         "shared-utils/resolve-oc-root.sh",
         "shared-utils/resolve-owner-chat.sh",
+        "shared-utils/safe_http.py",
         "shared-utils/secret_helper.py",
         "shared-utils/secret_names.json",
         "shared-utils/semantic_task_fit.py",

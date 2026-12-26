@@ -109,11 +109,11 @@ def test_new_run_starts_at_the_new_root(tmp_path, monkeypatch):
 
 # ── B. ledger root resolution + legacy merge ────────────────────────────────
 
-def test_ledger_root_prefers_durable_root(tmp_path, monkeypatch):
+def test_ledger_root_prefers_durable_root(monkeypatch):
     monkeypatch.delenv("GHL_LEDGER_ROOT", raising=False)
     monkeypatch.setattr(gb, "_durable_root_for_ledger",
-                        lambda: str(tmp_path / "durable"))
-    assert gb.ledger_root() == str(tmp_path / "durable" / "skill6-ledgers")
+                        lambda: "/data/.openclaw")
+    assert gb.ledger_root() == "/data/.openclaw/skill6-ledgers"
     assert gb.ledger_root_is_ephemeral() is False
 
 
