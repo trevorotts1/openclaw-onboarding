@@ -6408,7 +6408,8 @@ def cmd_answer(a):
     questions = shown.pop("questions", None)
     return _card_session(
         argparse.Namespace(run_dir=a.run_dir, reply=[a.reply],
-                           answer_source_ref=a.message_id, **shown),
+                           answer_source_ref=a.message_id,
+                           photo=a.photo, photo_box=a.photo_box, **shown),
         questions, _purpose_flow_for(a.run_dir, None))
 
 
@@ -6584,6 +6585,12 @@ def main(argv=None):
     an.add_argument("--reply", required=True, help="The client's own words.")
     an.add_argument("--from", dest="message_id", required=True, metavar="MESSAGE_ID",
                     help="Id of the client's message the words came from.")
+    an.add_argument("--photo", action="append", default=[],
+                    help="A picture file the client sent in chat with this reply "
+                         "(repeat for more than one); it goes into the photo box.")
+    an.add_argument("--photo-box", default=None,
+                    help="Which photo box a chat picture goes to: star, product, "
+                         "or person-N. Default: the box the card has open.")
     st = sub.add_parser("status", help="Where the run is, what it is waiting for, "
                         "and what the engine will do next, in plain words.")
     st.add_argument("--run-dir", required=True, help="Run dir whose STATE.json is read.")
@@ -6610,6 +6617,12 @@ def main(argv=None):
                    help="one question per message (I7): print only the next message")
     c.add_argument("--reply", action="append", default=[],
                    help="a client reply so far, in order (repeat the flag)")
+    c.add_argument("--photo", action="append", default=[],
+                   help="A picture file the client sent in chat with this turn "
+                        "(repeat for more than one); it goes into the photo box.")
+    c.add_argument("--photo-box", default=None,
+                   help="Which photo box a chat picture goes to: star, product, "
+                        "or person-N. Default: the box the card has open.")
     c.add_argument("--question-id", default=None,
                    help="Identity of the renderer-produced question being answered.")
     c.add_argument("--question-digest", default=None,

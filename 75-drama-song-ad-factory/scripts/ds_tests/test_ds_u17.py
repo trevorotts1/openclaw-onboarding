@@ -1346,6 +1346,92 @@ def test_u17_the_live_chat_locks_in_and_help_and_not_yet_lose_nothing(live, tmp_
     assert chat.factory(*call).stdout.strip() == first
 
 
+def test_u17_the_live_chat_takes_a_photo_during_the_interview(live, tmp_path):
+    """R-INT-5: the chat takes the photos the page's upload boxes take, and the
+    locked-in order carries them in the page's own shape."""
+    skill = live[0]
+    chat = Chat(skill, tmp_path / "chat-photo")
+    pics = {}
+    for name, head in (("star.png", b"\x89PNG\r\n\x1a\n"), ("logo.webp", b"RIFF\x10\x00\x00\x00WEBP"),
+                       ("maya.jpg", b"\xff\xd8\xff\xe0")):
+        path = tmp_path / name
+        path.write_bytes(head + b"the client's picture " + name.encode())
+        pics[name] = path
+    bad = tmp_path / "words.jpg"
+    bad.write_bytes(b"plain words, not a picture")
+
+    assert _count(chat.card()) == (1, 16)
+    while chat.saved()["pending"]["id"] != "who_stars":
+        qid = chat.saved()["pending"]["id"]
+        chat.answer(SAY.get(qid, "recommended"))
+    assert "Who should be the star of your video?" in chat.saved()["pending"]["message"]
+
+    # a file that is no picture is refused: nothing kept, the same question waits
+    refused = chat.factory("answer", "--run-dir", chat.run, "--reply", "2",
+                           "--from", "u17-photo-bad", "--photo", str(bad))
+    assert refused.returncode != 0 and "JPG or PNG" in (refused.stdout + refused.stderr)
+    assert chat.saved()["pending"]["id"] == "who_stars"
+    assert "who_stars" not in chat.saved()["answers"] and not (chat.run / "intake").exists()
+
+    # choice 2 with the star's photo sent in the same message
+    good = chat.factory("answer", "--run-dir", chat.run, "--reply", "2",
+                        "--from", "u17-photo-star", "--photo", str(pics["star.png"]))
+    assert good.returncode == 0, (good.stdout, good.stderr)
+    star = chat.saved()["answers"]["who_stars"]
+    assert len(star["star_photos"]) == 1 and "product_photos" not in star
+    star_id = star["star_photos"][0]
+    assert (chat.run / "intake" / "uploads" / (star_id + ".jpg")).read_bytes() == \
+        pics["star.png"].read_bytes()
+
+    # the logo box, the picture sent by itself with no reply
+    good = chat.factory("card", "--step", "--run-dir", chat.run,
+                        "--photo", str(pics["logo.webp"]), "--photo-box", "product")
+    assert good.returncode == 0, (good.stdout, good.stderr)
+    logo_id = chat.saved()["answers"]["who_stars"]["product_photos"][0]
+    assert (chat.run / "intake" / "uploads" / (logo_id + ".jpg")).read_bytes() == \
+        pics["logo.webp"].read_bytes()
+
+    # walk on to Person 2's name and give their photo there
+    while chat.saved()["pending"]["id"] != "characters:name-2":
+        qid = chat.saved()["pending"]["id"]
+        chat.answer(SAY.get(qid, "recommended"))
+    good = chat.factory("answer", "--run-dir", chat.run, "--reply", "Maya",
+                        "--from", "u17-photo-person", "--photo", str(pics["maya.jpg"]))
+    assert good.returncode == 0, (good.stdout, good.stderr)
+    rows = chat.saved()["answers"]["characters"]["rows"]
+    assert rows[1]["name"] == "Maya" and rows[1]["photo"].startswith("u_")
+    maya_id = rows[1]["photo"]
+    assert (chat.run / "intake" / "uploads" / (maya_id + ".jpg")).read_bytes() == \
+        pics["maya.jpg"].read_bytes()
+
+    chat.walk({})                              # the rest of the chat, to the recap
+    assert chat.answer("lock it in") == LOCKED
+    order = chat.order()
+    by_id = dict(zip(order["reply_ids"], order["replies"]))
+    who = json.loads(by_id["who_stars"].split("\n", 1)[1])
+    assert who == {"star_photos": [star_id], "product_photos": [logo_id]}
+    chars = json.loads(by_id["characters"].split("\n", 1)[1])
+    assert chars["rows"][1]["photo"] == maya_id
+
+    # the engine reads the same photos out of the locked-in order
+    audio = skill.parent / "68-kie-audio" / "models.json"       # as a real install has it
+    audio.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(SKILLS / "68-kie-audio" / "models.json", audio)
+    probe = subprocess.run(
+        [sys.executable, "-c",
+         "import json,sys; sys.path.insert(0, sys.argv[1]); "
+         "from intake_preflight import factory; print(json.dumps(factory.engine_order(sys.argv[2])))",
+         str(skill / "scripts" / "core"), str(chat.run)],
+        capture_output=True, text=True, timeout=120, cwd=str(skill),
+        env={k: v for k, v in os.environ.items() if not k.startswith(("OPEN", "DS_", "AGNES"))}
+        | {"HOME": str(chat.home), "TMPDIR": str(chat.home), "PYTHONDONTWRITEBYTECODE": "1"})
+    assert probe.returncode == 0, probe.stderr
+    order_doc = json.loads(probe.stdout)
+    assert order_doc["star_photos"] == ["intake/uploads/%s.jpg" % star_id]
+    assert order_doc["product_photos"] == ["intake/uploads/%s.jpg" % logo_id]
+    assert order_doc["people"][1]["photo"] == "intake/uploads/%s.jpg" % maya_id
+
+
 # ── R-INT-10 / T04-23 in the live chat: "Use my own plan" ────────────────────
 #: A stand-in key of the plan, and the two facts its shipped entry still lacks. 12 is not the
 #: number in the questions file, so the line can only have it from the entry.
