@@ -14,7 +14,15 @@ class RefuseRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _post_signed(action, role, data, *, timeout=25):
+def post(action, data, signed=False, *, timeout=25):
+    # signed is retained for existing Skill 6 callers. Every request is signed.
+    if action=="sync":
+        action="history/sync"
+    if action in ("events/inbound","events/outcomes") and data.get("historical") is True:
+        action=action.replace("events/","history/")
+    role = next((k for k,v in ACTIONS.items() if action in v),None)
+    if not role or not isinstance(data,dict):
+        raise ValueError("Unsupported service operation")
     account = scope(os.environ)
     for k in ("locationId","companyId","workspaceId","installationId","permissionRevision","tenantId"):
         if k in data and data[k]!=account[k]:
@@ -39,27 +47,3 @@ def _post_signed(action, role, data, *, timeout=25):
         if response.headers.get_content_type()!="application/json":
             raise RuntimeError("Unexpected service response")
         return json.loads(response.read(24*1024*1024))
-
-
-def post(action, data, signed=False, *, timeout=25):
-    # signed is retained for existing Skill 6 callers. Every request is signed.
-    if action=="sync":
-        action="history/sync"
-    if action in ("events/inbound","events/outcomes") and data.get("historical") is True:
-        action=action.replace("events/","history/")
-    role = next((k for k,v in ACTIONS.items() if action in v),None)
-    if not role or not isinstance(data,dict):
-        raise ValueError("Unsupported service operation")
-    return _post_signed(action, role, data, timeout=timeout)
-
-
-def post_signed_inbound(data, *, timeout=25):
-    """Send the SWARM-1415 signed-inbound envelope with the EVENT HMAC role.
-
-    signed-inbound is deliberately not added to isolation.ACTIONS (that table
-    is the 7-lane/21-destination access plan). The CC route verifies this exact
-    action name with the EVENT secret, so sign the ats.v2 message directly.
-    """
-    if not isinstance(data,dict):
-        raise ValueError("Unsupported service operation")
-    return _post_signed("signed-inbound", "EVENT", data, timeout=timeout)
