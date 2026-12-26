@@ -1,4 +1,9 @@
 # Changelog - Skill 74 KIE Live Adapter
+## [1.1.35] - 2026-12-26 - MAIN RED FIX: cmd_price keeps its old answer keys; catalog first again
+
+- `scripts/kie_live_adapter.py`: `_price_source` reads the catalog through `self.catalog()` again (one live read, cache TTL, registry fallback), so the old `price` path is reachable without a stale-catalog refusal the old code never returned. `cmd_price` keeps its pre-K3 answer keys on every fail (missing model, stale, unknown unit, no credit figure, refused exact request): `credits_estimate` is present and `None` when unknown (`no price` and `preflight_required` also `None`). `preflight` and `cmd_preflight` still refuse with `price_unestimable` on `None`.
+- Restores the two runner tests red on c968570f: U14 `test_the_live_price_of_one_picture_reaches_the_money_guards_reader` (BANANA 2K reads 6 credits from KIE's own text) and U3 `test_model_lists.py` line 147 (`cmd_price(PRIME)["data"]["credits_estimate"] is None`).
+
 ## [1.1.34] - 2026-12-26 - broken catalog list never retires a model (K7)
 
 - `scripts/kie_live_adapter.py`: `catalog_good(models, last_count)` now checks that the live list is a real list of model rows: a non-list `models`, a row that is not a dict with a non-empty string `model` id, or duplicate model ids is refused as `broken_list` (told apart from `short_list`), and `refresh_catalog` raises the code `catalog_good` returns. A broken list keeps the last good saved copy (`source: last-good`, `last_refresh_error.code: broken_list`) and never increments `absent_good_reads` or retires a model. Retirement still needs `RETIRE_AFTER_GOOD_READS = 2` good reads; 429 retry/backoff, short-list floor, lock/coalescing and the last-good age warning are unchanged.
