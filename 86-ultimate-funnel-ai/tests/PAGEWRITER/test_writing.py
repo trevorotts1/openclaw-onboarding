@@ -111,7 +111,8 @@ class Writing(unittest.TestCase):
     def test_a_sign_up_page_whose_look_needs_ten_pictures_asks_for_ten_in_the_chat(self):
         lines = "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Picture {n}" for n in range(12))
         said = {**{name: "said" for name, _ in writing.QUESTIONS}, "audience": "Consultants, founders and executives",
-                "design_style": "A", "deliverables": "a; b; c; d; e", "page_pictures": "\n".join(lines.splitlines()[:9])}
+                "design_style": "A", "deliverables": "a; b; c; d; e", "form_reassurance": "said",
+                "page_pictures": "\n".join(lines.splitlines()[:9])}
         for kind, form in (("opt_in", "long-form"), (None, "long-form")):
             with self.subTest(kind=kind):
                 asked = writing.missing(said, kind, form)
