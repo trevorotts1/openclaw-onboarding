@@ -722,6 +722,23 @@ def test_u49_a1_r_vid_8_a_test_piece_the_ladder_split_twice_is_joined_in_order(s
     assert run.items["quick-test-join"]["status"] == "landed"
 
 
+def test_u49_a1_a_test_prompt_waits_for_its_brief_from_the_beat_it_exists(studio):
+    """A prompt-clip-test-NN item is created with clips.HOLD in its waits_for and no brief, so a
+    writer cannot start it in the beat it is added, before clips.py has briefed it."""
+    folder = studio.run(gaps=(29.4, 45), quick_test=SWITCH)
+    run = studio.engine(folder)
+    lines = lines_of(run)
+    added = next(i for line in lines if line.get("event") == "add"
+                 for i in (line.get("items") or ())
+                 if isinstance(i, dict) and i.get("id") == "prompt-clip-test-01")
+    assert added["waits_for"] == ["clip-words"] and "brief" not in added
+    briefed = next(n for n, line in enumerate(lines)
+                   if line.get("item") == "prompt-clip-test-01" and line.get("brief"))
+    calling = next(n for n, line in enumerate(lines)
+                   if line.get("item") == "prompt-clip-test-01" and line.get("stage") == "call")
+    assert briefed < calling                                 # the writer is asked with a brief, never before
+
+
 def test_u49_a1_r_vid_8_nothing_at_full_size_is_sent_before_a_yes(studio):
     folder = studio.run(gaps=(29.4, 45), quick_test=SWITCH)
     run = studio.engine(folder)

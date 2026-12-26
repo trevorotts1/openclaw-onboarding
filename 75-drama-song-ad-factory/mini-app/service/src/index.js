@@ -45,7 +45,7 @@ import { approvalsRoute } from './approvals-api.js';
 import { authorityPrefix } from './approval-store.js';
 import { orderRetentionKind, withRetentionKind } from './retention.js';
 
-export const SERVICE_VERSION = '0.1.0';
+export const SERVICE_VERSION = '0.2.0';
 export { randomConnectHex };
 
 /** S75-071 — the order id the page mints for one recap: `r_` plus eight

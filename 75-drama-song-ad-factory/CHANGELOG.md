@@ -4,9 +4,25 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
-## v2.9.264 - 2026-12-25 - word choices {a|b|c} are resolved before a text or email is built
+## v2.9.267 - 2026-12-25 - word choices {a|b|c} are resolved before a text or email is built
 
 - `scripts/core/ghl_sender/ghl_sender.py` resolves `{a|b|c}` word choices in `build_body` through `shared-utils/ghl/spintax.py` for the text, email subject and email html. Plain text and merge fields stay untouched; no raw choice braces reach the request bytes.
+
+## v2.9.266 - 2026-12-25 - an older page service is sent the delivery once after a crash
+
+- `scripts/core/engine/deliver.py` `_premiere`: when the page already shows this tall link and no wide link, the engine asks the page's `/api/studio/health`. A service older than 0.2.0 (which kept no `delivery.wide_url`) is taken as having landed the tall link and nothing is sent again; a 0.2.0 service still gets the wide link. Before, an engine killed after the send posted the same body once more to an older service (U39-R5-ADV-1); no second message ever went to the client.
+- `mini-app/service/src/index.js`: `SERVICE_VERSION` is `0.2.0` (the service that keeps `delivery.wide_url`).
+- Test: `scripts/ds_tests/test_ds_u39.py` `test_premiere_sends_wide_url_only_for_both_and_a_retry_after_a_kill_sends_nothing_twice`.
+
+## v2.9.265 - 2026-12-25 - a quick test's clip prompt is briefed before a writer may start it
+
+- `scripts/core/engine/quick_test.py` `_start`: the test's `prompt-clip-test-NN` items are created with `clips.HOLD` in `waits_for` (they were `[]`), so a writer cannot start one in the beat the test is created, before `clips.py` has briefed it with its pictures, beats and sound. `clips.py` then briefs it and removes HOLD as for any clip prompt.
+- Test: `scripts/ds_tests/test_ds_u49.py` `test_u49_a1_a_test_prompt_waits_for_its_brief_from_the_beat_it_exists`.
+
+## v2.9.264 - 2026-12-25 - the Mac-drawn titles and end card keep the top margin
+
+- `scripts/core/engine/polish.py` `_drawn`/`MAC`: a block of titles or the end card drawn by the Mac's own AppKit is no longer just centred in the top half: its start is clamped so it never begins above the top margin the page uses (`max(16% of the height, the where answer's top margin)`). The job passes `top`, and the picture name hashes it.
+- Test: `scripts/ds_tests/test_ds_u38.py` `test_a_mac_drawn_title_and_card_never_start_above_the_top_margin`.
 
 ## v2.9.263 - 2026-12-25 - an update replaces an older Skill 75 and keeps every client file
 

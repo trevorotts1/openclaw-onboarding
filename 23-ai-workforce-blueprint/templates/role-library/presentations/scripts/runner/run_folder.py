@@ -11,10 +11,12 @@
 from __future__ import annotations
 
 import fcntl
+import importlib.util
 import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, Union
@@ -325,6 +327,60 @@ def _structure_source() -> Optional[Path]:
     return None
 
 
+_INTERVIEW_BRIDGE: Any = None
+_BRIDGE_TRIED = False
+
+
+def _interview_bridge() -> Any:
+    """The interview app's bridge, which owns the look table and the people cast words."""
+    global _INTERVIEW_BRIDGE, _BRIDGE_TRIED
+    if not _BRIDGE_TRIED:
+        _BRIDGE_TRIED = True
+        path = Path(__file__).resolve().parents[2] / "intake" / "interview-app" / "bridge" / "intake_bridge.py"
+        if path.is_file():
+            try:
+                spec = importlib.util.spec_from_file_location("intake_bridge_for_run_folder", str(path))
+                module = importlib.util.module_from_spec(spec)
+                sys.modules[spec.name] = module
+                try:
+                    spec.loader.exec_module(module)
+                except BaseException:
+                    sys.modules.pop(spec.name, None)
+                    raise
+                _INTERVIEW_BRIDGE = module
+            except Exception:  # noqa: BLE001 -- a missing bridge never stops a start
+                _INTERVIEW_BRIDGE = None
+    return _INTERVIEW_BRIDGE
+
+
+def _save_interview_look(root: Path, intake: Mapping[str, Any], sp: Optional[Mapping[str, Any]]) -> None:
+    """The look and the people picked in chat: plan/style.json and plan/cast.json for the new builder.
+
+    The interview page's bridge writes plan/style.json before the start; nothing on the chat path
+    does. Answers from the finished record use the bridge's own one look table and cast words.
+    """
+    pick = str(_answer_of(intake, sp, "look") or "").strip().lower()
+    people = str(_answer_of(intake, sp, "people_in_pictures") or "").strip()
+    if not pick and not people:
+        return
+    bridge = _interview_bridge()
+    if bridge is None:
+        return
+    plan = root / "plan"
+    if pick and not (plan / "style.json").is_file():
+        brand = str(_answer_of(intake, sp, "brand_primary") or "")
+        picked = next((d for d in bridge._look_definitions(brand) if d["set"] == 1 and d["key"] == pick), None)
+        if picked is not None:
+            save(root, "plan/style.json", json.dumps({
+                "family": picked["style"]["family"], "palette": picked["style"]["palette"],
+                "look": pick, "set": 1, "label": picked["label"]}, indent=2) + "\n")
+    if people and not (plan / "cast.json").is_file():
+        cast = bridge._look_cast({"people_in_pictures": people,
+                                  "people_who": _answer_of(intake, sp, "people_who") or ""})
+        if cast:
+            save(root, "plan/cast.json", json.dumps({"default": cast}, indent=2, ensure_ascii=False) + "\n")
+
+
 def ensure_run_from_interview(run_dir: Union[str, Path]) -> Path:
     """Make the run from a finished interview when RUN.json is missing; leave an existing run alone.
 
@@ -412,11 +468,14 @@ def ensure_run_from_interview(run_dir: Union[str, Path]) -> Path:
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
         if (root / "RUN.json").is_file():
             return root
+        made = True
         try:
             RunFolder.create(root, run=run_id, title=title, asked=asked, mode=mode,
                              models=models, pin=pin, pick_for_me=pick_for_me, deliverables=ticks)
         except FileExistsError:
-            pass  # made by a starter that does not take this lock; RUN.json is written whole or not at all
+            made = False  # made by a starter that does not take this lock; RUN.json is written whole or not at all
+        if made:
+            _save_interview_look(root, intake, sp)
         return root
     finally:
         try:
