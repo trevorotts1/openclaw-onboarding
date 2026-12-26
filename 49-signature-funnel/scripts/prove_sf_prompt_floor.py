@@ -744,9 +744,18 @@ _VOCAB = (
 )
 
 
+def _budget_or_unavailable() -> Dict[str, Any]:
+    """Rule 12 band for the default model; fail closed with the plain ADAPTER_UNAVAILABLE message."""
+    b = KPE.budget_for(IMAGE_MODEL_DEFAULT)
+    if b is None:
+        raise StructureError("ADAPTER_UNAVAILABLE: %s"
+                             % KPE.check(IMAGE_MODEL_DEFAULT, "")["message"])
+    return b
+
+
 def _target() -> int:
     """The middle of the rule 12 target band for the default image model (self-test fixtures)."""
-    b = KPE.budget_for(IMAGE_MODEL_DEFAULT)
+    b = _budget_or_unavailable()
     return (b["target_min"] + b["max"]) // 2
 
 
@@ -843,7 +852,7 @@ def _violation_cases():
     def too_short(led):
         led["prompts"][0]["prompt"] = "short prompt " * 5
     def too_long(led):
-        led["prompts"][0]["prompt"] = _valid_photo_prompt(KPE.budget_for(IMAGE_MODEL_DEFAULT)["max"] + 200)
+        led["prompts"][0]["prompt"] = _valid_photo_prompt(_budget_or_unavailable()["max"] + 200)
     def no_grade(led):
         p = _valid_photo_prompt().replace("140 percent", "a bit more").replace(
             "signature color", "regular color").replace("melanin-true", "even").replace(
@@ -1013,6 +1022,11 @@ def run_coverage_self_test() -> bool:
 
 def run_self_test() -> int:
     ok = True
+    try:
+        _budget_or_unavailable()
+    except StructureError as exc:
+        print(f"SELF-TEST SKIPPED (fail closed): {exc}")
+        return EXIT_FAILCLOSED
     v, _ = verify(_valid_ledger())
     if v:
         ok = False

@@ -142,6 +142,8 @@ def problems(model, text, kind="descriptive", fallback_max=None):
 def rewrite_to_band(model, text, rewriter, kind="descriptive", fallback_max=None, tries=TRIES):
     """Check; call rewriter(text, verdict) for a new text and check again, up to `tries`."""
     v = check(model, text, kind, fallback_max)
+    if v["max"] is None:
+        raise PromptBudgetEscalation(v)
     for _ in range(tries):
         if v["ok"]:
             return text, v
