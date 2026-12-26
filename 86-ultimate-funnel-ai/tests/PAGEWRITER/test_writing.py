@@ -11,7 +11,7 @@ ENGINE = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ENGINE), str(ENGINE / "tests/F22")]
 
 import rig  # noqa: E402
-from ufa.adapters.skill71 import adapter as adapter_module, desk, writing  # noqa: E402
+from ufa.adapters.skill71 import adapter as adapter_module, desk, promise, writing  # noqa: E402
 
 SHARED, SKILL_71 = ENGINE.parent / "shared-utils", ENGINE.parent / "71-blackceo-signature-page"
 
@@ -1510,6 +1510,24 @@ class Writing(unittest.TestCase):
         self.assertEqual(raw, b"New words.\n")
         kept = markup.reworded("copy/copy-manifest.json", json.dumps({"a": ["Your own work\u00a0begins."]}).encode(), "Your own work\u00a0begins.", "New words.", still_shown=False)
         self.assertEqual(json.loads(kept), {"a": ["New words."]})
+
+    def test_a_test_checkout_address_does_not_pass_as_a_finished_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            desk.write(run / "writing/facts.json", {"run_id": "run-1", "page_kind": "sales", "form": "standard", "answers": {
+                "offer_name": "The Class", "price": "$97", "checkout_price": "$97", "checkout_url": "https://www.example.com/",
+                "logo_colors": "#1B2A4A, #FAFAFA"}})
+            with self.assertRaisesRegex(desk.Stop, "test address"):
+                desk.Desk(SKILL_71, folder).answers()
+
+    def test_a_button_with_a_test_or_empty_address_stops_the_page_as_finished(self):
+        page = '<section data-section="1"><a class="sl-cta" href="%s">Join</a></section>'
+        for href in ("https://www.example.com/", "", "#"):
+            with self.subTest(href=href):
+                problems = promise.check(page % href, {"form_id": None}, None, None, None)
+                self.assertTrue(any(p.startswith("CTA:") and "test or empty address" in p for p in problems), problems)
+        real = promise.check(page % "https://link.convertandflow.com/preview/abc", {"form_id": None}, None, None, None)
+        self.assertFalse(any("test or empty address" in p for p in real), real)
 
 
 if __name__ == "__main__":
