@@ -1,3 +1,8 @@
+## [v1.0.20] - December 26, 2026
+
+### Fixed
+- The OpenClaw host (`ufa/adapters/access/host.py`) sets `writes_pages` when its worker is ready (the box has `openclaw.json` and the `openclaw` program), so Skill 71's adapter writes the page in the run instead of falling to the old answered-intake path. Its children `swarm_runner.py` and `visual_repair.py` get Skill 71's OpenClaw worker and reviewer commands (`SKILL71_RUNTIME`, `SKILL71_WORKER_CMD`, `SKILL71_REVIEWER_CMD`).
+
 ## [v1.0.19] - December 25, 2026
 
 ### Fixed
