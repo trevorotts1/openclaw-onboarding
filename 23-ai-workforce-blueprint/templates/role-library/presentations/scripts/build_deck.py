@@ -291,6 +291,37 @@ from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlparse, quote
 
 
+def _safe_http():
+    """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
+    import importlib.util, os, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents,
+             pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+    for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("safe_http", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def open_keyed(request, *args, context=None, **kwargs):
+        https = urllib.request.HTTPSHandler(context=context)
+        return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+
+    def open_download(request, *args, **kwargs):
+        for name in set(request.headers) - {"User-agent", "Accept", "Range"}:
+            request.add_unredirected_header(name, request.headers.pop(name))
+        return urllib.request.urlopen(request, *args, **kwargs)
+    return types.SimpleNamespace(open_keyed=open_keyed, open_download=open_download)
+
+
+_open_keyed = _safe_http().open_keyed
+_open_download = _safe_http().open_download
+
+
 def _load_kie_prompt_enforcer():
     """Find shared-utils/kie_prompt_enforcer.py (repo checkout or installed skills tree) and import it.
     Fail closed: without the shared enforcer there is no prompt length gate, so the renderer cannot run."""
@@ -1892,7 +1923,7 @@ def _http_json(method: str, url: str, api_key: str, body: Optional[dict] = None)
     }
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with _open_keyed(req, timeout=60) as resp:
             reply = json.loads(resp.read().decode())
     except urllib.error.HTTPError as exc:
         if exc.code == 429:
@@ -2376,7 +2407,7 @@ def download_image(url: str, dest: Path, api_key: str) -> int:
         "Authorization": f"Bearer {api_key}",
         "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
     })
-    with urllib.request.urlopen(req, timeout=180) as resp:
+    with _open_download(req, timeout=180) as resp:
         dest.write_bytes(resp.read())
     return dest.stat().st_size
 
@@ -8212,7 +8243,7 @@ def _fetch_kie_balance(api_key: str, url: str = KIE_CREDIT_URL,
         "Accept": "application/json",
     })
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _open_keyed(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         # FIX-6 — a 401/403 on the credit call is a PERMANENT auth failure (wrong
@@ -13498,7 +13529,7 @@ def _r2_put_object(token: str, account_id: str, bucket: str, object_key: str,
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
+        with _open_keyed(req, timeout=120) as resp:
             code = int(resp.getcode())
             if code not in (200, 201):
                 raise RuntimeError(f"R2 PutObject returned HTTP {code} for key {object_key!r}")

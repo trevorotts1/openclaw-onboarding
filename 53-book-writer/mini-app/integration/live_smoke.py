@@ -470,6 +470,8 @@ def _ghl_request(method: str, base_url: str, path: str, token: str,
     """One raw requests call to GHL (Skill 44 rails). Live cleanup + readback
     helper; the write itself goes through the real U15 write-back."""
     import requests
+    session = requests.Session()
+    session.max_redirects = 0  # a key never follows a redirect
     headers = {
         "Authorization": "Bearer %s" % token,
         "Content-Type": "application/json",
@@ -478,7 +480,7 @@ def _ghl_request(method: str, base_url: str, path: str, token: str,
         "User-Agent": "book-writer-mini-app-u20-smoke",
     }
     url = "%s%s" % (base_url.rstrip("/"), path)
-    resp = requests.request(method, url, headers=headers, json=payload, timeout=timeout)
+    resp = session.request(method, url, headers=headers, json=payload, timeout=timeout)
     try:
         body = resp.json() if resp.content else {}
     except ValueError:

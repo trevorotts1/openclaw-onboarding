@@ -139,7 +139,7 @@ class ProductionConfigTests(unittest.TestCase):
             for env, count in (({**environment(), "FISH_AUDIO_VOICE_ID": "wrong"}, 0), (environment(), 1)):
                 error = config.urllib.error.HTTPError("https://api.fish.audio/v1/tts", 503, "synthetic-key", {}, None)
                 with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "argv", argv), \
-                     mock.patch.object(config.urllib.request, "urlopen", side_effect=error) as network, \
+                     mock.patch.object(config, "_open_keyed", side_effect=error) as network, \
                      contextlib.redirect_stderr(io.StringIO()) as output:
                     self.assertEqual(config.main(), 1)
                     self.assertEqual(network.call_count, count)
@@ -158,7 +158,7 @@ class ProductionConfigTests(unittest.TestCase):
             response.read.return_value = b"synthetic-audio"
             argv = ["fish_audio_config.py", "tts", "--root", directory, "--text-file", str(root / "text.txt"), "--output", str(root / "audio.mp3")]
             with mock.patch.dict(os.environ, environment(), clear=True), mock.patch.object(sys, "argv", argv), \
-                 mock.patch.object(config.urllib.request, "urlopen", return_value=response) as network, \
+                 mock.patch.object(config, "_open_keyed", return_value=response) as network, \
                  contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(config.main(), 0)
                 request = network.call_args.args[0]

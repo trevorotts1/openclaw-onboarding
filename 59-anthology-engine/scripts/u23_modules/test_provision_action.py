@@ -387,7 +387,7 @@ def _request_user_agent(monkeypatch, client, path, query=None, body=None):
         captured["ua"] = {k.lower(): v for k, v in req.header_items()}.get("user-agent")
         return _FakeResp()
 
-    monkeypatch.setattr(reg.urllib.request, "urlopen", _fake_urlopen)
+    monkeypatch.setattr(reg, "_open_keyed", _fake_urlopen)
     client._request("GET", path, query=query, body=body)
     return captured.get("ua")
 

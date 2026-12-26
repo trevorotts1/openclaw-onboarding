@@ -289,12 +289,17 @@ class GhlHttpClient:
             "Version": API_VERSION,
         }
 
+    def _session(self):
+        import requests  # local import: never needed by the fixture/selftest tier
+
+        session = requests.Session()
+        session.max_redirects = 0  # a key never follows a redirect
+        return session
+
     def search_contacts(
         self, location_id: str, tag: str, page_limit: int = 100,
         search_after: Optional[str] = None,
     ) -> Dict[str, Any]:
-        import requests  # local import: never needed by the fixture/selftest tier
-
         body: Dict[str, Any] = {
             "locationId": location_id,
             "pageLimit": page_limit,
@@ -302,7 +307,7 @@ class GhlHttpClient:
         }
         if search_after:
             body["searchAfter"] = search_after
-        resp = requests.post(
+        resp = self._session().post(
             f"{BASE_URL}/contacts/search", headers=self._headers(), json=body,
             timeout=self.timeout,
         )
@@ -310,9 +315,7 @@ class GhlHttpClient:
         return resp.json()
 
     def get_contact(self, contact_id: str) -> Optional[Dict[str, Any]]:
-        import requests
-
-        resp = requests.get(
+        resp = self._session().get(
             f"{BASE_URL}/contacts/{contact_id}", headers=self._headers(),
             timeout=self.timeout,
         )
@@ -323,9 +326,7 @@ class GhlHttpClient:
         return data.get("contact", data) if isinstance(data, dict) else data
 
     def enroll_contact_in_workflow(self, contact_id: str, workflow_id: str) -> Dict[str, Any]:
-        import requests
-
-        resp = requests.post(
+        resp = self._session().post(
             f"{BASE_URL}/contacts/{contact_id}/workflow/{workflow_id}",
             headers=self._headers(), json={}, timeout=self.timeout,
         )
@@ -337,9 +338,7 @@ class GhlHttpClient:
             return {"status": resp.status_code}
 
     def delete_contact(self, contact_id: str) -> Dict[str, Any]:
-        import requests
-
-        resp = requests.delete(
+        resp = self._session().delete(
             f"{BASE_URL}/contacts/{contact_id}", headers=self._headers(),
             timeout=self.timeout,
         )

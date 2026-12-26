@@ -34,8 +34,8 @@
       "file": "kie_generate.py",
       "canonical_path": "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/kie_generate.py",
       "mirror_path": "23-ai-workforce-blueprint/templates/presentation-render/kie_generate.py",
-      "canonical_sha256": "3b75162b2b0e9baf32bbb67d9c6744a26dde553bd29a682687378d0c0510bc06",
-      "mirror_sha256": "878e8df24ea6ecfc0867d8b6c46e6f0a039faffd164dcc1e070211f7588721ad",
+      "canonical_sha256": "8be71dad0ab605103488633ea9eefdc686597eb99fe7b5110f0a937232d0a268",
+      "mirror_sha256": "981d4c14f33143b797f42423747e1cc43e01789b16ed1b1d409b4ea95c7a4ced",
       "canonical_side": "role-library-scripts",
       "reason": "Divergence recorded, now declared INTENTIONAL in both file headers (2026-10-05). The FIX 67 secret-name canon is ported to the twin (four functions byte-identical). The twin deliberately has NO front-door nonce gate (Skill 06 ghl_media.py runs it for non-deck page images with no run directory and no nonce, and the gate imports build_deck.py, absent beside the twin; porting it would make every Skill 06 call exit 2) and NO kie_tasks.py lifecycle (own submit loop and round-robin poll loop, first look 5 seconds after submit then every 5 seconds for up to 100 minutes; both copies pace submits at the one shared KIE counter, spec 02 R17/R19). Pinned by sha256 on BOTH sides: any edit to either copy invalidates this waiver and the gate fails until the change is reviewed and re-recorded.",
       "recorded_at": "2026-10-05"

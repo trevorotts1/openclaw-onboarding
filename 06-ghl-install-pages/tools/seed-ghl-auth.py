@@ -186,6 +186,34 @@ import ghl_secret_resolver as _resolver  # noqa: E402
 FIREBASE_API_KEY = "AIzaSyB_w3vXmsI7WeQtrIOkjR6xTRVN5uOieiE"
 FIREBASE_TOKEN_URL = f"https://securetoken.googleapis.com/v1/token?key={FIREBASE_API_KEY}"
 
+def _safe_http():
+    """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
+    import importlib.util, os, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents,
+             pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+    for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("safe_http", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def open_keyed(request, *args, context=None, **kwargs):
+        https = urllib.request.HTTPSHandler(context=context)
+        return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+
+    def open_download(request, *args, **kwargs):
+        for name in set(request.headers) - {"User-agent", "Accept", "Range"}:
+            request.add_unredirected_header(name, request.headers.pop(name))
+        return urllib.request.urlopen(request, *args, **kwargs)
+    return types.SimpleNamespace(open_keyed=open_keyed, open_download=open_download)
+
+_open_keyed = _safe_http().open_keyed
+
 # Env-resolution order — IDENTICAL to transport.py _resolve_refresh_token().
 REFRESH_ENV_VARS = (
     "GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN",
@@ -321,7 +349,7 @@ def _exchange(refresh_token: str) -> dict:
     for attempt in range(1, MINT_MAX_ATTEMPTS + 1):
         last_attempt = attempt >= MINT_MAX_ATTEMPTS
         try:
-            with urllib.request.urlopen(req, context=_CTX, timeout=10) as r:
+            with _open_keyed(req, context=_CTX, timeout=10) as r:
                 return json.loads(r.read())  # unchanged return contract
         except urllib.error.HTTPError as e:
             # Read the Google error message so we can classify hard-auth vs transient.

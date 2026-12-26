@@ -58,7 +58,7 @@ Expected response (QUEUED — no video yet):
 
 Poll — ALWAYS with model_name for Flash:
 
-curl --location --request GET \
+curl --location --max-redirs 0 --request GET \
   'https://apihub.agnes-ai.com/agnesapi?video_id=video_abc123&model_name=agnes-video-2.5-flash' \
   --header "Authorization: Bearer $AGNES_AI_API_KEY"
 
@@ -130,7 +130,7 @@ curl -X POST https://apihub.agnes-ai.com/v1/videos \
 
 Step 2 — poll by video_id (model_name optional for V2.0):
 
-curl --location --request GET \
+curl --location --max-redirs 0 --request GET \
   'https://apihub.agnes-ai.com/agnesapi?video_id=video_abc123' \
   --header "Authorization: Bearer $AGNES_AI_API_KEY"
 
@@ -211,13 +211,13 @@ EXAMPLE 8: POLL FORMS + NORMALIZATION
 
 V2.0 with explicit model_name (optional but explicit):
 
-curl --location --request GET \
+curl --location --max-redirs 0 --request GET \
   'https://apihub.agnes-ai.com/agnesapi?video_id=video_abc123&model_name=agnes-video-v2.0' \
   --header "Authorization: Bearer $AGNES_AI_API_KEY"
 
 Legacy path by task_id (V2.0):
 
-curl --location --request GET \
+curl --location --max-redirs 0 --request GET \
   'https://apihub.agnes-ai.com/v1/videos/task_abc123' \
   --header "Authorization: Bearer $AGNES_AI_API_KEY"
 

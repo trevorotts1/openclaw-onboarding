@@ -37,10 +37,10 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 try:
     from runner.unit_api import Failed, Unit, UnitFailed
-    from runner.writer_client import load_providers
+    from runner.writer_client import _open_keyed, load_providers
 except ImportError:  # loaded as a bare file with the scripts folder on the path
     from unit_api import Failed, Unit, UnitFailed  # type: ignore
-    from writer_client import load_providers  # type: ignore
+    from writer_client import _open_keyed, load_providers  # type: ignore
 
 AFTER = ("plan/outline",)
 SPEECH_LANES = ("speech", "video")
@@ -739,7 +739,7 @@ def _fish_tts(config: Mapping[str, Any], api_key: str, model: str, pick: Mapping
         headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json",
                  "model": model})
     try:
-        with urllib.request.urlopen(request, timeout=config["timeout"]) as response:
+        with _open_keyed(request, timeout=config["timeout"]) as response:
             audio = response.read()
             return audio, response.headers.get("Content-Type", "") or ""
     except urllib.error.HTTPError as exc:
