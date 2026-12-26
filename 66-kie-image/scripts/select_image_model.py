@@ -684,6 +684,22 @@ def _catalog_rows():
         _CATALOG_MEMO["rows"] = [r for r in rows if r.get("model") not in MODEL_TO_FAMILY]
     return _CATALOG_MEMO["rows"]
 
+def _explicit_unknown_id(text):
+    """First model-like slash id token in text the static registry does not carry, else None.
+
+    A model-like token has a lettered first segment (never a domain), is not a numeric size pair
+    such as 1080p/720p, and carries a digit or a hyphenated route (ghost/never-heard-9)."""
+    for tok in re.findall(_ID_TOKEN_RE, normalize(text)):
+        if tok in MODEL_TO_FAMILY:
+            continue
+        head, _, tail = tok.partition("/")
+        if "." in head or not re.match(r"[a-z]", head):
+            continue
+        if len(head) >= 2 and len(tail) >= 3 and re.search(r"[a-z]", tail) and (
+                re.search(r"\d", tail) or "-" in tail):
+            return tok
+    return None
+
 def catalog_needed(text, family, explicit_id, frag):
     """True only when the request may name a model the static registry does not carry."""
     if explicit_id:
@@ -792,10 +808,17 @@ def catalog_answer(row, request):
             "notes": ["selected from the Skill 74 catalog (explicit pick only; never a default); "
                       "Skill 74 validate checks the payload before submit"]}
 
+def _refuse_unknown_model(mid):
+    """A named explicit model the static registry and the Skill 74 catalog do not carry: clear error, no substitute."""
+    return {"valid": False, "selected_model_id": None, "alternative": None,
+            "reason": "model %r is not in the Skill 74 catalog or models.json; no substitute is chosen" % mid,
+            "notes": ["explicit pick refused; no model substituted"]}
+
 def select(request):
     family, explicit_id, frag = family_from_text(request)
     dynamic = False
     ans = None
+    cat_row = None
     if catalog_needed(request, family, explicit_id, frag):
         cat_row, cat_len = catalog_candidate(request)
         if cat_row is not None and (family is None or cat_len > len(frag or "")):
@@ -803,6 +826,10 @@ def select(request):
             if cat_ans is not None:
                 ans = cat_ans
                 family = cat_row["model"].split("/")[0]
+    if ans is None and explicit_id is None and cat_row is None:
+        unk = _explicit_unknown_id(request)
+        if unk is not None:
+            ans = _refuse_unknown_model(unk)
     if ans is None:
         if family is None:
             family = "gpt-image-2-6/sunburst"  # operator default since #2860 (caps carried forward, KIE-066)
@@ -892,6 +919,9 @@ SELFTEST_CASES = [
      "gpt-image-2-6/sunburst-text-to-image", True, None),
     ("use gpt image 2.6 for a photo at 9:21 aspect ratio in 4K",
      "gpt-image-2-6/sunburst-text-to-image", True, None),
+    # K7: an explicit slash-form model id that is not in models.json or the Skill 74 catalog
+    # is a clear error, never a silent substitute for the default.
+    ("use ghost/never-heard-9 for a poster", None, False, None),
 ]
 
 
@@ -1016,6 +1046,7 @@ def _catalog_selftest():
         ("catalog enum conflict refused", "muse image 2.0 at 4K", None, False),
         ("default unchanged: generic request stays GPT Image 2.6 sunburst",
          "general product photography request", "gpt-image-2-6/sunburst-text-to-image", True),
+        ("unknown explicit slash id refused, never substituted", "use ghost/never-heard-9 for a poster", None, False),
     ]
     failures = []
     saved = os.environ.get("KIE_LIVE_ADAPTER_PATH")
@@ -1069,7 +1100,7 @@ def selftest():
         os.environ["KIE_LIVE_ADAPTER_PATH"] = saved
     failures += _dynamic_selftest()
     failures += _catalog_selftest()
-    total = len(SELFTEST_CASES) + len(DYNAMIC_CASES) + 9
+    total = len(SELFTEST_CASES) + len(DYNAMIC_CASES) + 10
     if failures:
         print("select_image_model.py --self-test FAILED", file=sys.stderr)
         for f in failures:

@@ -624,6 +624,22 @@ def _catalog_phrase_len(row, norm):
 
 _ID_TOKEN_RE = r"(?<![a-z0-9._\-/])([a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*)"
 
+def _explicit_unknown_id(text):
+    """First model-like slash id token in text the static registry does not carry, else None.
+
+    A model-like token has a lettered first segment (never a domain), is not a numeric size pair
+    such as 1080p/720p, and carries a digit or a hyphenated route (ghost/never-heard-9)."""
+    for tok in re.findall(_ID_TOKEN_RE, normalize(text)):
+        if tok in MODEL_TO_FAMILY:
+            continue
+        head, _, tail = tok.partition("/")
+        if "." in head or not re.match(r"[a-z]", head):
+            continue
+        if len(head) >= 2 and len(tail) >= 3 and re.search(r"[a-z]", tail) and (
+                re.search(r"\d", tail) or "-" in tail):
+            return tok
+    return None
+
 def catalog_needed(text, family, explicit_id, frag):
     """True only when the request may name a model the static registry does not carry.
 
@@ -755,9 +771,16 @@ def clip_plan_note(model_id, dur):
     )
 
 
+def _refuse_unknown_model(mid):
+    """A named explicit model the static registry and the Skill 74 catalog do not carry: clear error, no substitute."""
+    return {"valid": False, "selected_model_id": None, "alternative": None,
+            "reason": "model %r is not in the Skill 74 catalog or models.json; no substitute is chosen" % mid,
+            "notes": ["explicit pick refused; no model substituted"]}
+
 def select(request):
     family, explicit_id, frag = family_from_text(request)
     ans = None
+    cat_row = None
     if catalog_needed(request, family, explicit_id, frag):
         cat_row, cat_len = catalog_candidate(request)
         if cat_row is not None:
@@ -768,6 +791,10 @@ def select(request):
                 if cat_ans is not None:
                     ans = cat_ans
                     family = cat_row["model"].split("/")[0]
+    if ans is None and explicit_id is None and cat_row is None:
+        unk = _explicit_unknown_id(request)
+        if unk is not None:
+            ans = _refuse_unknown_model(unk)
     if ans is None:
         if family is None:
             family, auto_model_id = autonomous_route(request)
@@ -881,6 +908,9 @@ SELFTEST_CASES = [
     ("puppeteer this character portrait using the driving dance video", "kling-3.0/motion-control", True, None),
     # 40. Autonomous routing: Short + cheap -> kling/v2-5-turbo-text-to-video-pro
     ("fast turnaround short + cheap video clip of rain falling", "kling/v2-5-turbo-text-to-video-pro", True, None),
+    # 41. K7: an explicit slash-form model id that is not in models.json or the Skill 74 catalog
+    # is a clear error, never a silent substitute for the autonomous default.
+    ("use ghost/never-heard-9 for a trailer", None, False, None),
 ]
 
 
@@ -953,6 +983,7 @@ def _catalog_selftest():
         ("wrong-modality catalog model is refused", "paint builder 1.0 poster", None, False),
         ("default never changes because catalog has new models", "a quiet river at sunrise", "wan/3-0-video", True),
         ("static canonical pin still wins", "kling 3.0 video single shot scene", "kling-3.0/video", True),
+        ("unknown explicit slash id refused, never substituted", "use ghost/never-heard-9 for a trailer", None, False),
     ]
     failures = []
     saved = os.environ.get("KIE_LIVE_ADAPTER_PATH")
@@ -1021,7 +1052,7 @@ def selftest():
         for f in failures:
             print("  " + f, file=sys.stderr)
         return 1
-    total = len(SELFTEST_CASES) + len(note_cases()) + 9
+    total = len(SELFTEST_CASES) + len(note_cases()) + 10
     print(f"select_video_model.py --self-test: {total}/{total} passed")
     return 0
 

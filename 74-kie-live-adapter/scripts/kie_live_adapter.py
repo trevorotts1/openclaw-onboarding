@@ -1034,14 +1034,24 @@ def iso_utc(ts):
 
 
 def catalog_good(models, last_count=0):
-    """A catalog read is GOOD only when it is a real, non-short list. Anything else keeps the last good copy."""
-    if not isinstance(models, list) or not models:
-        return False, "empty model list"
+    """A catalog read is GOOD only when it is a real, non-short list of usable model rows.
+    Anything else keeps the last good copy. -> (good, why, code); a broken list is told apart
+    from a short list and never retires a model."""
+    if not isinstance(models, list):
+        return False, "broken list: model list is not a list", "broken_list"
+    if not models:
+        return False, "empty model list", "short_list"
+    bad = [m for m in models if not (isinstance(m, dict) and isinstance(m.get("model"), str) and m["model"].strip())]
+    if bad:
+        return False, "broken list: %d of %d rows have no usable model id" % (len(bad), len(models)), "broken_list"
+    ids = [m["model"].strip() for m in models]
+    if len(set(ids)) != len(ids):
+        return False, "broken list: duplicate model ids in %d rows" % len(ids), "broken_list"
     if last_count and last_count >= 5:
         floor = (int(last_count) * SHORT_LIST_NUM + SHORT_LIST_DEN - 1) // SHORT_LIST_DEN
-        if len(models) < floor:
-            return False, "short list: %d models, last good had %d (floor %d)" % (len(models), last_count, floor)
-    return True, None
+        if len(ids) < floor:
+            return False, "short list: %d models, last good had %d (floor %d)" % (len(ids), last_count, floor), "short_list"
+    return True, None, None
 
 
 _LIMIT_KEYS = ("type", "minLength", "maxLength", "minimum", "maximum", "multipleOf", "minItems", "maxItems",
@@ -2077,9 +2087,9 @@ class Adapter:
             try:
                 j = self.call("GET", self.api + "/api/v1/models", discovery=True)
                 models = ((j.get("data") or {}).get("models")) or []
-                good, why = catalog_good(models, (st2 or {}).get("live_count") or len((st2 or {}).get("models") or []))
+                good, why, code = catalog_good(models, (st2 or {}).get("live_count") or len((st2 or {}).get("models") or []))
                 if not good:
-                    raise KieError("short_list", why or "short list")
+                    raise KieError(code or "short_list", why or "short list")
             except KieError as e:
                 self._record_failure(e)
                 if st2:
