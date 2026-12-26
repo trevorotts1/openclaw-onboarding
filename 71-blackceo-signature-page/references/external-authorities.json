@@ -9,16 +9,16 @@
       "repo": "trevorotts1/openclaw-onboarding"
     },
     {
-      "blob_sha": "897a8ee52d31f692b56deeeaec817476b4ce54aa",
-      "checked_on": "2026-11-10",
+      "blob_sha": "67c661859f9d01b443f0b8aba029297959099129",
+      "checked_on": "2026-12-26",
       "description": "Shared prompt-budget enforcer imported by this skill's prompt validation (budget_for / length band enforcement against Skill 74's adapter and registry).",
       "name": "kie-prompt-enforcer",
       "path": "shared-utils/kie_prompt_enforcer.py",
       "repo": "trevorotts1/openclaw-onboarding"
     },
     {
-      "blob_sha": "f26c30a44a49367bbf99c3a92cc0dd9d72227044",
-      "checked_on": "2026-12-25",
+      "blob_sha": "602555b9628d5f884b44267e24abc24b908e5630",
+      "checked_on": "2026-12-26",
       "description": "Skill 74 KIE live adapter: the transport, live model registry source, and prompt-budget authority this skill dispatches image generation through (see references/kie-generation-route.md).",
       "name": "skill-74-kie-live-adapter",
       "path": "74-kie-live-adapter/scripts/kie_live_adapter.py",
