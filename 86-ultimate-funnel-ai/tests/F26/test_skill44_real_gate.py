@@ -100,7 +100,9 @@ class GateWorld(f53.World):
         location = environment.get("CAF_LOCATION_ID") or environment["GOHIGHLEVEL_LOCATION_ID"]
         env = {**environment, "GHL_LOCATION_ID": location, "CAF_ALLOWED_LOCATION_IDS": location,
                "HOME": str(self.folder)}
-        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(urllib.request, "urlopen", self._urlopen):
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(urllib.request, "urlopen", self._urlopen), \
+                mock.patch.object(safety_gate, "_open_keyed", self._urlopen), \
+                mock.patch.object(approval_record, "_open_keyed", self._urlopen):
             if words[1] == "build":
                 why = plan_mode_refusal(os.path.join(folder, words[words.index("--plan-mode-file") + 1]))
                 if why:
