@@ -1,6 +1,6 @@
 ---
 name: ad-to-text-system
-version: 1.0.3
+version: 1.0.4
 description: Use for Skill 87, skill eighty-seven, Ad to Text, a Text Me Now page, a Priority Code campaign or a request to let people text the business from an ad. Open, resume, start a draft or explain.
 ---
 
