@@ -1,3 +1,7 @@
+### v1.0.32 -- G3 lockstep bump: version records reconciled (2026-12-26)
+
+- ENGINE-MANIFEST.json skill_version v1.0.31 -> v1.0.32, lockstep with skill-version.txt and SKILL.md; ENGINE-MANIFEST.json is in the ENGINE-PIN enforcement set, so ENGINE-PIN.sha256 was restamped with `bash 59-anthology-engine/verify.sh stamp-pin`. No behaviour change.
+
 ### v1.0.31 -- word choices {a|b|c} are resolved before an SMS is sent (2026-12-25)
 
 - `scripts/u23_modules/sms_sender.py` resolves `{a|b|c}` word choices through `shared-utils/ghl/spintax.py` before the send POST and before the read-back compare, so raw braces are never sent and the read-back still matches. Plain text and merge fields stay untouched.

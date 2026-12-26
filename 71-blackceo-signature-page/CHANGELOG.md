@@ -1,3 +1,9 @@
+## [1.3.64] - 2026-12-26 - external authorities re-pinned to the current blobs (Skill 74 adapter and the shared prompt enforcer)
+
+- `references/external-authorities.json`: `kie-prompt-enforcer` (`shared-utils/kie_prompt_enforcer.py`) re-stamped to blob 67c661859f9d01b443f0b8aba029297959099129 (checked_on 2026-12-26).
+- `references/external-authorities.json`: `skill-74-kie-live-adapter` (`74-kie-live-adapter/scripts/kie_live_adapter.py`) re-stamped to blob 602555b9628d5f884b44267e24abc24b908e5630 (checked_on 2026-12-26).
+- Version bump 1.3.63 -> 1.3.64: `VERSION`, `skill-version.txt`, `SKILL.md` frontmatter. No code change.
+
 ## [1.3.63] - 2026-12-25 - the missing 1.3.60 changelog entry is added and the version markers stay in step
 
 - `VERSION`, `skill-version.txt` and the `SKILL.md` version line stood at 1.3.60 when the batch merge shipped 1.3.60, while the top of this file still named 1.3.58; the 1.3.60 entry below brings the changelog in step with them, and 1.3.63 raises the version for this changelog repair. No page rule, check or script changes.

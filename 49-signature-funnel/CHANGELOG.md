@@ -1,3 +1,8 @@
+## [v2.1.78] - 2026-12-26 - LAUNCH_MODE.md names only represented stages
+
+- `LAUNCH_MODE.md`: the scope sentence drops the backticked `--location-id <location_id of launch.json>` placeholder and reads "ask with --location-id set to the location id of launch.json", so every backticked token after "What the launch chain enforces" is a real write target or Skill 83 stage; `scripts/test_launch_mode_doc.py` `test_every_backticked_stage_is_represented` passes again.
+- Version bump v2.1.77 -> v2.1.78: `VERSION`, `skill-version.txt`, `SKILL.md` frontmatter (G3). `scripts/SF-PROVER-PIN.sha256` is untouched here: the `sf-prover-pin-authority` workflow mints it.
+
 ## [v2.1.77] - 2026-12-26 - signature-funnel self-test no longer crashes when the KIE adapter is absent
 
 - `scripts/prove_sf_prompt_floor.py`: the self-test fixtures now fail closed with the plain `ADAPTER_UNAVAILABLE` message (no traceback) when Skill 74 prompt-budget gives no maximum; with an adapter present the assertions are unchanged.
