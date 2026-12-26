@@ -127,7 +127,7 @@ PENDING_U16 = "W-F-U16"        # spoken-share band (landed as SPK001)
 #: The video model every dispatch fixture uses. On price-menu.md (F14) and a
 #: video-id by cue, so the model lock, the storyboard gate and the choice
 #: card all run exactly as they do on a real clip job (the F5 fixture model).
-VIDEO_MODEL = "bytedance/seedance-2-mini"
+VIDEO_MODEL = "wan/3-0-video"
 
 CTX: dict = {}                 # run-scoped fixtures, built once in main()
 

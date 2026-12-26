@@ -1381,6 +1381,20 @@ def make_runner(timeout=300, *, process_context=None):
     return _run
 
 
+def preflight_argv(model, units, request=None):
+    """The Skill 74 preflight argv for one job (without --json).
+
+    veo-3-1 is priced per resolution (Lite 720p 30 / 1080p 35 / 4K 150 credits per video):
+    without the resolution preflight answers the 4K ceiling, so a client with enough credits
+    for the 720p clip the card quoted would be wrongly stopped."""
+    argv = ["preflight", "--model", model, "--units", str(units)]
+    if model == "veo-3-1":
+        res = ((request or {}).get("input") or {}).get("resolution")
+        if isinstance(res, str) and res.strip():
+            argv += ["--size", res.strip()]
+    return argv
+
+
 def _call(runner, adapter, args):
     """One Skill 74 command -> (rc, parsed_or_None, raw). No exception escapes."""
     try:
@@ -2651,9 +2665,7 @@ def _dispatch_pipeline(*, model, request, save_dir, ledger_db, run_id, logical_k
                                "client yet - nothing has been generated."})
 
     # ---- 3. Skill 74 preflight --------------------------------------------
-    p_rc, p, p_raw = _call(run, adapter,
-                           ["preflight", "--model", model,
-                            "--units", str(units), "--json"])
+    p_rc, p, p_raw = _call(run, adapter, preflight_argv(model, units, request))
     if p is None:
         return stop("error", "preflight-unreadable",
                     "Skill 74 preflight did not answer JSON; do not dispatch",

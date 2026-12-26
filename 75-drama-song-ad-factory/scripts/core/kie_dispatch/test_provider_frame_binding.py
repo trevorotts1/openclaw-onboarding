@@ -180,18 +180,18 @@ class ProviderFrameBindingTest(unittest.TestCase):
         self.assertEqual(end['frame_role'], 'end')
         request = self.frame_request({'first_frame_url': start['url'], 'last_frame_url': end['url']},
                                      {'first_frame_url': start, 'last_frame_url': end})
-        self.assertIsNone(dispatch.provider_frame_refusal('bytedance/seedance-2-5', request, self.run, approved, selected))
+        self.assertIsNone(dispatch.provider_frame_refusal('wan/3-0-video', request, self.run, approved, selected))
 
     def test_a_start_receipt_cannot_stand_in_for_the_end_picture(self):
         approved, selected = self.two_picture_run()
         start, end = self.uploaded('s1', 'start'), self.uploaded('s1', 'end')
         request = self.frame_request({'first_frame_url': start['url'], 'last_frame_url': start['url']},
                                      {'first_frame_url': start, 'last_frame_url': start})
-        refusal = dispatch.provider_frame_refusal('bytedance/seedance-2-5', request, self.run, approved, selected)
+        refusal = dispatch.provider_frame_refusal('wan/3-0-video', request, self.run, approved, selected)
         self.assertIn(refusal['reason_code'], ('PROVIDER_FRAME_APPROVAL_STALE', 'PROVIDER_FRAME_UPLOAD_UNVERIFIED'), refusal)
         request = self.frame_request({'first_frame_url': start['url'], 'last_frame_url': end['url']},
                                      {'first_frame_url': start})
-        refusal = dispatch.provider_frame_refusal('bytedance/seedance-2-5', request, self.run, approved, selected)
+        refusal = dispatch.provider_frame_refusal('wan/3-0-video', request, self.run, approved, selected)
         self.assertEqual(refusal['reason_code'], 'PROVIDER_FRAME_UPLOAD_UNVERIFIED', refusal)
 
     def test_storyboard_approval_refuses_one_picture_under_two_names(self):
@@ -224,7 +224,7 @@ class ProviderFrameBindingTest(unittest.TestCase):
         binding = self.uploaded()
         request = self.frame_request({'first_frame_url': binding['url'], 'last_frame_url': 'https://fixture.invalid/end.png'},
                                      {'first_frame_url': binding})
-        refusal = dispatch.provider_frame_refusal('bytedance/seedance-2-5', request, self.run, approved, selected)
+        refusal = dispatch.provider_frame_refusal('wan/3-0-video', request, self.run, approved, selected)
         self.assertEqual(refusal['reason_code'], 'PROVIDER_END_FRAME_NOT_APPROVED', refusal)
 
     def test_tail_and_end_image_fields_are_checked_now(self):

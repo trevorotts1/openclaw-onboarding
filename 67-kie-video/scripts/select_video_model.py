@@ -32,7 +32,7 @@ import adapter_bridge  # noqa: E402  (Skill 74 bridge; optional at runtime)
 VERSION = "2.1.0"
 
 # ---------------------------------------------------------------------------
-# Routing registry for all 37 KIE Video models across all families.
+# Routing registry for all 33 KIE Video models across all families.
 # ---------------------------------------------------------------------------
 
 REGISTRY = {
@@ -76,14 +76,6 @@ REGISTRY = {
             "i2v": {"canonical_model_id": "kling/v2-5-turbo-image-to-video-pro", "task": "image-to-video"},
         },
         "default": "t2v",
-    },
-    "bytedance": {
-        "name": "ByteDance Seedance",
-        "routes": {
-            "seedance-2-5": {"canonical_model_id": "bytedance/seedance-2-5", "task": "text-to-video"},
-            "seedance-2-mini": {"canonical_model_id": "bytedance/seedance-2-mini", "task": "text-to-video"},
-        },
-        "default": "seedance-2-5",
     },
     "pixverse-v6": {
         "name": "PixVerse V6",
@@ -151,11 +143,9 @@ REGISTRY = {
     "veo3": {
         "name": "Veo 3.1 Dedicated",
         "routes": {
-            "quality": {"canonical_model_id": "veo3", "task": "text-to-video"},
-            "fast": {"canonical_model_id": "veo3_fast", "task": "text-to-video"},
             "lite": {"canonical_model_id": "veo3_lite", "task": "text-to-video"},
         },
-        "default": "fast",
+        "default": "lite",
     },
 }
 
@@ -208,18 +198,6 @@ ALIASES = {
     "kling 2.5": "kling-2-5-turbo",
     "kling": "kling-2-5-turbo",
     "cling": "kling-2-5-turbo",
-    # ByteDance / Seedance
-    "bytedance/seedance-2-5": "bytedance",
-    "bytedance/seedance-2-mini": "bytedance",
-    "seedance 2.5": "bytedance",
-    "seedance-2-5": "bytedance",
-    "seedance 2 mini": "bytedance",
-    "seedance mini": "bytedance",
-    "seedance-2-mini": "bytedance",
-    "seedance": "bytedance",
-    "seed dance": "bytedance",
-    "sea dance": "bytedance",
-    "bytedance": "bytedance",
     # PixVerse V6
     "pixverse-v6/reference-to-video": "pixverse-v6",
     "pixverse-v6/transition": "pixverse-v6",
@@ -440,8 +418,6 @@ def autonomous_route(request):
 
     # 7. Long-form (>15s) or rich multimodal references
     if (dur is not None and dur > 15) or re.search(r"\b(long[- ]form|narrative|extended duration|30s|20s|25s)\b", norm):
-        if re.search(r"\b(seedance|bytedance|50 assets|30 images)\b", norm):
-            return "bytedance", "bytedance/seedance-2-5"
         return "wan-3-0", "wan/3-0-video"
 
     # 8. Short + cheap / fast turnaround
@@ -504,12 +480,6 @@ def choose_answer(family, request, explicit_model_id):
             return _ok(routes["i2v"]["canonical_model_id"], "Kling 2.5 Turbo image-to-video pro route")
         return _ok(routes["t2v"]["canonical_model_id"], "Kling 2.5 Turbo text-to-video pro route")
 
-    # --- ByteDance / Seedance ---
-    if family == "bytedance":
-        if re.search(r"\b(mini|lite|speed|fast)\b", norm):
-            return _ok(routes["seedance-2-mini"]["canonical_model_id"], "ByteDance Seedance 2.0 Mini route")
-        return _ok(routes["seedance-2-5"]["canonical_model_id"], "ByteDance Seedance 2.5 route")
-
     # --- PixVerse V6 ---
     if family == "pixverse-v6":
         if task == "transition" or re.search(r"\btransition\b", norm):
@@ -566,13 +536,15 @@ def choose_answer(family, request, explicit_model_id):
     if family == "runway":
         return _ok(routes["all"]["canonical_model_id"], "Runway dedicated route")
 
-    # --- Veo Dedicated ---
+    # --- Veo Dedicated: KIE sells only the Lite tier (veo3/veo3_fast unavailable since 2026-12-09) ---
     if family == "veo3":
-        if re.search(r"\b(quality|ultra|pro)\b", norm):
-            return _ok(routes["quality"]["canonical_model_id"], "Veo 3.1 Quality route")
-        if re.search(r"\blite\b", norm):
+        if re.search(r"veo3_lite|\blite\b", norm):
             return _ok(routes["lite"]["canonical_model_id"], "Veo 3.1 Lite route")
-        return _ok(routes["fast"]["canonical_model_id"], "Veo 3.1 Fast route (default)")
+        if re.search(r"veo3[_ -]?fast|\bfast\b", norm):
+            return _refuse_veo("Fast")
+        if re.search(r"\b(quality|ultra|pro)\b", norm) or re.search(r"\bveo3\b", norm):
+            return _refuse_veo("Quality")
+        return _ok(routes["lite"]["canonical_model_id"], "Veo 3.1 Lite route (default)")
 
     # Fallback default
     default = fam_spec.get("default")
@@ -767,7 +739,7 @@ def clip_plan_note(model_id, dur):
     return (
         f"target {dur}s exceeds {model_id} max {int(max_dur) if max_dur == int(max_dur) else max_dur}s; "
         f"plan {n} clips (N = ceil({dur}/{int(max_dur) if max_dur == int(max_dur) else max_dur})) or choose a "
-        f"longer-max model (Wan 3.0 / Seedance 2.5 reach 30s)"
+        f"longer-max model (Wan 3.0 reaches 30s)"
     )
 
 
@@ -776,6 +748,20 @@ def _refuse_unknown_model(mid):
     return {"valid": False, "selected_model_id": None, "alternative": None,
             "reason": "model %r is not in the Skill 74 catalog or models.json; no substitute is chosen" % mid,
             "notes": ["explicit pick refused; no model substituted"]}
+
+def _refuse_seedance():
+    """Seedance left KIE's live list: say so and ask again, never swap silently to another model."""
+    return {"valid": False, "selected_model_id": None, "alternative": None,
+            "reason": "KIE no longer sells Seedance; choose again from the models still on sale "
+                      "(MiniMax H3 remains recommended)",
+            "notes": ["explicit pick refused; no model substituted"]}
+
+def _refuse_veo(tier):
+    """KIE no longer offers Veo 3.1 Fast/Quality (since 2026-12-09): named request refused, Lite offered."""
+    return {"valid": False, "selected_model_id": None, "alternative": "veo3_lite",
+            "reason": "KIE no longer offers Veo 3.1 %s (unavailable since 2026-12-09); "
+                      "choose Veo 3.1 Lite instead" % tier,
+            "notes": ["explicit pick refused; Veo 3.1 Lite offered as the alternative; no silent swap"]}
 
 def select(request):
     family, explicit_id, frag = family_from_text(request)
@@ -792,9 +778,12 @@ def select(request):
                     ans = cat_ans
                     family = cat_row["model"].split("/")[0]
     if ans is None and explicit_id is None and cat_row is None:
-        unk = _explicit_unknown_id(request)
-        if unk is not None:
-            ans = _refuse_unknown_model(unk)
+        if re.search(r"\b(seedance|seed dance|sea dance|bytedance)\b", normalize(request)):
+            ans = _refuse_seedance()
+        else:
+            unk = _explicit_unknown_id(request)
+            if unk is not None:
+                ans = _refuse_unknown_model(unk)
     if ans is None:
         if family is None:
             family, auto_model_id = autonomous_route(request)
@@ -850,10 +839,10 @@ SELFTEST_CASES = [
     ("kling 2.5 turbo text to video pro fast generation", "kling/v2-5-turbo-text-to-video-pro", True, None),
     # 11. Kling 2.5 Turbo I2V
     ("kling 2.5 turbo image to video pro start image", "kling/v2-5-turbo-image-to-video-pro", True, None),
-    # 12. ByteDance Seedance 2.5
-    ("bytedance seedance 2.5 extended 30s scene with audio", "bytedance/seedance-2-5", True, None),
-    # 13. ByteDance Seedance 2.0 Mini
-    ("seedance 2 mini fast lower cost generation", "bytedance/seedance-2-mini", True, None),
+    # 12. Seedance left KIE's live list: named request is refused, never swapped silently
+    ("bytedance seedance 2.5 extended 30s scene with audio", None, False, None),
+    # 13. Seedance 2.0 Mini also refused, not routed to another model
+    ("seedance 2 mini fast lower cost generation", None, False, None),
     # 14. PixVerse V6 T2V
     ("pixverse v6 text to video commercial clip", "pixverse-v6/text-to-video", True, None),
     # 15. PixVerse V6 I2V
@@ -892,12 +881,14 @@ SELFTEST_CASES = [
     ("gemini omni video with character slots and voice sync", "gemini-omni-video", True, None),
     # 32. Runway Dedicated
     ("cinematic sequence via runway gen 3", "runway", True, None),
-    # 33. Veo 3.1 Quality
-    ("veo 3.1 quality 8s scene", "veo3", True, None),
-    # 34. Veo 3.1 Fast
-    ("veo 3.1 fast generation 6s", "veo3_fast", True, None),
-    # 35. Veo 3.1 Lite
+    # 33. Veo 3.1 Quality left KIE 2026-12-09: named request refused, Lite offered, never swapped
+    ("veo 3.1 quality 8s scene", None, False, "veo3_lite"),
+    # 34. Veo 3.1 Fast left KIE 2026-12-09: named request refused, Lite offered, never swapped
+    ("veo 3.1 fast generation 6s", None, False, "veo3_lite"),
+    # 35. Veo 3.1 Lite is the remaining Veo tier
     ("veo 3 lite lightweight render", "veo3_lite", True, None),
+    # 35b. Veo 3.1 with no tier named defaults to Lite
+    ("veo 3.1 cinematic shot", "veo3_lite", True, None),
     # 36. Autonomous routing: Long-form >15s -> wan/3-0-video
     ("generate a 25s continuous dramatic narrative video of space station", "wan/3-0-video", True, None),
     # 37. Autonomous routing: Multi-shot storyboard -> kling-3.0-omni/text-to-video
@@ -1027,6 +1018,13 @@ def selftest():
                 f"FAIL {req!r}: expected id={exp_id} valid={exp_valid} alt={exp_alt}; "
                 f"got id={res['selected_model_id']} valid={res['valid']} alt={res['alternative']}"
             )
+    # Rule 1: a model KIE retired gets one plain sentence and the choice again, never a silent swap.
+    for req, want in (("bytedance seedance 2.5 extended 30s scene with audio", "KIE no longer sells Seedance"),
+                      ("veo 3.1 fast generation 6s", "KIE no longer offers Veo 3.1 Fast"),
+                      ("veo 3.1 quality 8s scene", "KIE no longer offers Veo 3.1 Quality")):
+        res = select(req)
+        if want not in res["reason"]:
+            failures.append(f"FAIL retired-model sentence {req!r}: reason={res['reason']!r}")
     if failures:
         print("select_video_model.py --self-test FAILED", file=sys.stderr)
         for f in failures:

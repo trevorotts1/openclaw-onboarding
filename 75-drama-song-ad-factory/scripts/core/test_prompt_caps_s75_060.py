@@ -103,38 +103,33 @@ def test_every_sold_model_has_a_cap_or_a_named_refusal():
 
 # ---- 2. the two sourced rows ---------------------------------------------
 def test_the_two_new_rows_carry_their_source():
-    row = PL.OVERRIDES["bytedance/seedance-2-mini"]
-    check("Seedance 2.0 Mini is held at the vendor page's 20,000",
-          row["cap"] == 20000, row)
-    check("Seedance 2.0 Mini is VERIFIED and names the page it was read from",
-          row["status"] == "VERIFIED"
-          and row["source_url"] == "https://docs.kie.ai/market/bytedance/seedance-2-mini"
-          and "2026-11-12" in row["source"], row)
-    veo = PL.OVERRIDES["veo3_fast"]
-    check("Veo 3.1 Fast is held at the conservative sibling cap 5,000",
+    # KIE retired Seedance and the veo3_fast/veo3 tiers (2026-12-09); the card now sells
+    # Veo 3.1 Lite (veo3_lite) and the retired overrides are gone.
+    check("Seedance 2.0 Mini and veo3_fast overrides are gone (KIE no longer sells them)",
+          "bytedance/seedance-2-mini" not in PL.OVERRIDES
+          and "veo3_fast" not in PL.OVERRIDES, sorted(PL.OVERRIDES))
+    veo = PL.OVERRIDES["veo3_lite"]
+    check("Veo 3.1 Lite is held at the conservative sibling cap 5,000",
           veo["cap"] == 5000, veo)
-    check("Veo 3.1 Fast stays UNVERIFIED and says the page states no cap",
+    check("Veo 3.1 Lite stays UNVERIFIED and says the page states no cap",
           veo["status"] == "UNVERIFIED"
           and veo["source_url"] == "https://docs.kie.ai/veo3-api/generate-veo-3-video"
           and "no prompt maxLength" in veo["source"], veo)
-    check("neither new row claims a negative_prompt cap the catalog does not declare",
-          row["negative_prompt"] is None and veo["negative_prompt"] is None,
-          (row.get("negative_prompt"), veo.get("negative_prompt")))
+    check("the new row claims no negative_prompt cap the catalog does not declare",
+          veo["negative_prompt"] is None, veo.get("negative_prompt"))
     caps = PL.video_caps("veo-3-1")          # the market id the card's row uses
-    check("the market id veo-3-1 answers from the veo3_fast row",
+    check("the market id veo-3-1 answers from the veo3_lite row",
           caps["prompt"] == 5000 and caps["negative_prompt"] is None, caps)
-    check("Seedance 2.5 keeps its catalog cap of 30,000",
-          PL.video_caps("bytedance/seedance-2-5")["prompt"] == 30000)
 
 
 # ---- 3. the refusal is real, not decorative ------------------------------
 def test_a_sold_model_with_no_cap_refuses():
     video = PL.find_catalogs()[1]
     real = PL.sold_video_models
-    PL.sold_video_models = lambda: {"veo3"}    # a catalog row with a null cap
+    PL.sold_video_models = lambda: {"kling-3.0/video"}   # catalog row with a null cap, no override
     try:
         try:
-            PL.video_caps("veo3", models_path=video)
+            PL.video_caps("kling-3.0/video", models_path=video)
         except PL.PromptLimitError as exc:
             check("a sold model with no cap and no override is refused",
                   exc.code == "PROMPT_LIMIT_NO_CAP" and "OVERRIDES" in str(exc),
@@ -144,7 +139,7 @@ def test_a_sold_model_with_no_cap_refuses():
                   "no refusal")
     finally:
         PL.sold_video_models = real
-    caps = PL.video_caps("veo3", models_path=video)
+    caps = PL.video_caps("kling-3.0/video", models_path=video)
     check("an unsold null-cap model still answers with cap None (unchanged)",
           caps["prompt"] is None, caps)
 

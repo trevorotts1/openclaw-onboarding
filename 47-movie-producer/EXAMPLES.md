@@ -124,7 +124,7 @@ Expected `selected_provider`: `kie`
 
 ### Text-to-video (no source image)
 
-`gemini-omni-video` is the default model even without a source image. The `kie_video.py` adapter falls back to `veo3_fast` (POST `/api/v1/veo/generate`) only when the primary model fails, not because an image is missing:
+`gemini-omni-video` is the default model even without a source image. The `kie_video.py` adapter falls back to `veo3_lite` (POST `/api/v1/veo/generate`) only when the primary model fails, not because an image is missing:
 
 ```python
 from tools.tool_registry import registry

@@ -169,7 +169,7 @@ def test_seedance_refused():
 
 def test_mismatch_refused():
     tmp = tempfile.mkdtemp(prefix="f14-")
-    env, fake, _ = disp(BASE_SCRIPT, "mismatch", "bytedance/seedance-2-mini",
+    env, fake, _ = disp(BASE_SCRIPT, "mismatch", "wan/3-0-video",
                         lock=DEFAULT, tmp=tmp)
     check("f14: menu model != locked refused", env["outcome"] == "rejected",
           str(env["outcome"]))
@@ -178,7 +178,7 @@ def test_mismatch_refused():
           str(env["reason_code"]))
     check("f14: mismatch evidence names both",
           env["evidence"].get("locked_model") == DEFAULT
-          and env["evidence"].get("requested_model") == "bytedance/seedance-2-mini",
+          and env["evidence"].get("requested_model") == "wan/3-0-video",
           str(env["evidence"]))
     check("f14: mismatch precedes Skill 74", fake.order() == [],
           str(fake.order()))

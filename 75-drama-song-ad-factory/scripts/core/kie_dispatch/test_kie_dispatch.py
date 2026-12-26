@@ -262,8 +262,8 @@ def test_video_wait_budget():
                      "credits_consumed": 30}),
     })
     env, db, fake, _ = run_case(script, "vidwait",
-                                model="bytedance/seedance-2-mini",
-                                lock_model="bytedance/seedance-2-mini")
+                                model="wan/3-0-video",
+                                lock_model="wan/3-0-video")
     w_argv = fake.argv_of("wait")
     check("video: wait budget 1200",
           w_argv and w_argv[w_argv.index("--timeout") + 1] == "1200",
@@ -303,8 +303,8 @@ def test_wait_timeout_keeps_task_id():
                                "msg": "deadline 300s reached"}}),
     })
     env, db, fake, _ = run_case(script, "waittimeout",
-                                model="bytedance/seedance-2-mini",
-                                lock_model="bytedance/seedance-2-mini")
+                                model="wan/3-0-video",
+                                lock_model="wan/3-0-video")
     check("wait-timeout: waiting", env["outcome"] == "waiting",
           str(env["outcome"]))
     check("wait-timeout: reason unknown-outcome-no-retry",
@@ -426,6 +426,20 @@ def test_preflight_shortfall():
     check("shortfall: reservation released at zero",
           row and row[0] == "reconciled" and row[1] == "failed"
           and row[2] == 0, str(row))
+
+
+def test_veo_preflight_argv_passes_the_request_resolution():
+    """veo-3-1 is priced per resolution (720p 30 / 4K 150 credits): the dispatch preflight
+    must ask with the request's own resolution, so a 720p job is not checked against the 4K price."""
+    argv = MODULE.preflight_argv("veo-3-1", 1, {"input": {"resolution": "720p"}})
+    check("veo 720p: preflight argv carries --size 720p",
+          argv == ["preflight", "--model", "veo-3-1", "--units", "1.0", "--size", "720p"], str(argv))
+    argv = MODULE.preflight_argv("veo-3-1", 1, {"input": {"resolution": "4k"}})
+    check("veo 4k: preflight argv carries --size 4k", "--size" in argv and "4k" in argv, str(argv))
+    argv = MODULE.preflight_argv("veo-3-1", 1, {"input": {}})
+    check("veo without a resolution: argv unchanged (no --size)", "--size" not in argv, str(argv))
+    argv = MODULE.preflight_argv("minimax-h3/image-to-video", 8, {"input": {"resolution": "768P"}})
+    check("another model: preflight argv unchanged", argv == ["preflight", "--model", "minimax-h3/image-to-video", "--units", "8"], str(argv))
 
 
 def test_prompt_over_max():

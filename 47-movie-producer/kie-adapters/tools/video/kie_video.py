@@ -4,16 +4,11 @@ Provides capability "video_generation" via the KIE.ai API.
 
 DEFAULT model:   gemini-omni-video (image-guided, 4-8s, aspect_ratio always
                  required, duration MUST be a STRING — the verified 422 fix).
-FALLBACK model:  veo3_fast (text-to-video, durations 4/6/8s only, different
+FALLBACK model:  veo3_lite (text-to-video, durations 4/6/8s only, different
                  endpoint and poll URL).
-ALSO SUPPORTED:  bytedance/seedance-1.5-pro (Skill 62 U5 extension, added
-                 2026-07-15) — text-to-video (input_urls omitted) or
-                 image-to-video with 1-2 `input_urls`. TWO images
-                 (`input_urls[0]` = first frame, `input_urls[1]` = last
-                 frame) pin BOTH endpoints of the clip ("frame pinning"),
-                 the capability the Cinematic and Web Funnel Engine (Skill 62)
-                 needs for seam-continuous connector clips between scenes
-                 (spec §10.1/§10.2, CINEMATIC-AND-WEB-FUNNEL-ENGINE-SPEC.md).
+RETIRED:         bytedance/seedance-1.5-pro is no longer sold by KIE (absent from the
+                 2026-12-26 live list).  A request naming a seedance model is refused with
+                 one plain sentence naming veo3_lite or gemini-omni-video; nothing is sent.
 
 ONE KIE PATH: this file is a thin BaseTool wrapper. Every KIE call (live-schema
 validate, prompt-budget, credit preflight, createTask, wait, save) runs through
@@ -26,7 +21,7 @@ scripts/test_kie_embedded_client_hashlock.py; the clone and the Docker image
 carry only the two adapter files, so the copy travels inside one of them).
 Each run prints which path ran: ``path=skill74`` or ``path=embedded``.
 
-ONE EXCEPTION, kept on purpose: veo3 / veo3_fast use KIE's legacy
+ONE EXCEPTION, kept on purpose: veo3_lite uses KIE's legacy
 ``POST /api/v1/veo/generate`` + ``GET /api/v1/veo/record-info`` route, which
 Skill 74 does not model (it submits to the createTask path a schema declares and
 polls jobs/recordInfo). That route's body and its successFlag poll are Skill 47's
@@ -95,7 +90,10 @@ _GEMINI_VALID_DURATIONS = {"4", "5", "6", "7", "8"}
 _VEO_VALID_DURATIONS    = {"4", "6", "8"}
 
 _DEFAULT_MODEL    = "gemini-omni-video"
-_FALLBACK_MODEL   = "veo3_fast"
+_FALLBACK_MODEL   = "veo3_lite"
+# KIE retired veo3 and veo3_fast on 2026-12-09 ("please use veo3_lite"); a request naming
+# either old model runs as veo3_lite and says so in result.data.warnings.
+_RETIRED_VEO_MODELS = ("veo3", "veo3_fast")
 _DEFAULT_DURATION = "8"   # STRING — the 422 fix
 
 _VALID_ASPECT_RATIOS = {"16:9", "9:16"}   # gemini-omni-video / veo (generate-celebration-video.sh line 425)
@@ -275,7 +273,7 @@ class KieVideo(BaseTool):
     """KIE.ai video generation — fleet-standard video provider for client boxes.
 
     Default model: gemini-omni-video (image-guided).
-    Fallback model: veo3_fast (text-to-video, different endpoint).
+    Fallback model: veo3_lite (text-to-video, different endpoint).
 
     Routes through KIE.ai so that no FAL/Runway/HeyGen/Minimax/Kling keys
     are needed on the client box.  The video_selector auto-discovers this tool
@@ -286,11 +284,9 @@ class KieVideo(BaseTool):
     (org-chart, logo) carry through into the rendered clip — the same pattern
     used for ZHC celebration videos across the fleet (Skill 37).
 
-    bytedance/seedance-1.5-pro (Skill 62 U5 extension) additionally supports
-    TWO-IMAGE `input_urls` FRAME PINNING: passing exactly two images pins the
-    first frame AND the last frame of the generated clip, which is what the
-    Cinematic and Web Funnel Engine (Skill 62) needs to render seam-continuous
-    connector clips between two already-approved scene stills.
+    bytedance/seedance-1.5-pro is no longer offered by KIE: a request naming any
+    seedance model is refused with one plain sentence naming veo3_lite or
+    gemini-omni-video (no silent swap, nothing sent).
     """
 
     name = "kie_video"
@@ -315,8 +311,6 @@ class KieVideo(BaseTool):
         "text_to_video",
         "image_to_video",
         "image_guided_video",
-        "first_frame_control",
-        "first_and_last_frame_control",
     ]
     supports = {
         "image_to_video": True,
@@ -324,28 +318,22 @@ class KieVideo(BaseTool):
         "image_guided_video": True,   # gemini-omni-video reference images
         "native_audio": True,
         "generate_audio": True,
-        "first_frame_pinning": True,           # bytedance/seedance-1.5-pro, 1 input_urls entry
-        "first_and_last_frame_pinning": True,  # bytedance/seedance-1.5-pro, 2 input_urls entries
+        "first_frame_pinning": False,          # only the retired Seedance took input_urls frame pins; no live model does
+        "first_and_last_frame_pinning": False, # same: gemini-omni-video takes reference images, veo3_lite is text-to-video only
     }
     best_for = [
         "brand-consistent videos with reference images (gemini-omni-video)",
         "image-to-video generation from org charts and infographics",
         "fleet-standard production video via KIE.ai at ~$0.50-$1.00/clip",
-        "text-to-video fallback via veo3_fast",
-        "seam-continuous scene/connector clips via bytedance/seedance-1.5-pro "
-        "two-image first/last-frame pinning (input_urls)",
+        "text-to-video fallback via veo3_lite",
     ]
     not_good_for = [
         "free/zero-key generation (requires KIE_API_KEY)",
         "offline generation",
-        "durations outside 4/6/8s (Veo), 4-8s (Gemini Omni), or 4/8/12s (Seedance)",
-        "paid Seedance calls before a live price is confirmed — Kie.ai's own "
-        "docs state pricing is not listed for bytedance/seedance-1.5-pro "
-        "(07-kie-setup/kie-setup-full.md); Skill 74 preflight reports an "
-        "unpriced model and proceeds, so the caller's budget gate must "
-        "resolve a live price before any paid call",
+        "durations outside 4/6/8s (Veo) or 4-8s (Gemini Omni)",
+        "bytedance/seedance-1.5-pro — no longer offered by KIE; such a request is refused",
     ]
-    fallback_tools = ["kie_video"]  # internal fallback: gemini-omni -> veo3_fast
+    fallback_tools = ["kie_video"]  # internal fallback: gemini-omni -> veo3_lite
 
     # Bias the scoring engine toward this provider
     quality_score: float = 0.90
@@ -361,24 +349,24 @@ class KieVideo(BaseTool):
             },
             "model": {
                 "type": "string",
-                "enum": ["gemini-omni-video", "veo3", "veo3_fast", _SEEDANCE_MODEL],
+                "enum": ["gemini-omni-video", "veo3_lite"],
                 "default": "gemini-omni-video",
                 "description": (
                     "KIE model to use.  gemini-omni-video is the default and "
                     "supports reference images (image-guided generation).  "
-                    "veo3 / veo3_fast use a different endpoint; they are "
-                    "text-to-video only (no image references).  "
-                    "bytedance/seedance-1.5-pro (Skill 62 U5) supports 0-2 "
-                    "`input_urls` -- 2 images pins BOTH the first and last "
-                    "frame of the clip."
+                    "veo3_lite uses a different endpoint; it is "
+                    "text-to-video only (no image references).  The retired "
+                    "names veo3 and veo3_fast run as veo3_lite with a notice.  "
+                    "bytedance/seedance-1.5-pro is no longer offered by KIE: "
+                    "a request naming it is refused and names veo3_lite or "
+                    "gemini-omni-video instead."
                 ),
             },
             "duration": {
                 "type": "string",
                 "description": (
                     "Clip duration in seconds as a STRING.  "
-                    "gemini-omni-video accepts '4'-'8'; veo3/veo3_fast accept '4', '6', or '8'; "
-                    "bytedance/seedance-1.5-pro accepts '4', '8', or '12'.  "
+                    "gemini-omni-video accepts '4'-'8'; veo3_lite accepts '4', '6', or '8'.  "
                     "MUST be a string, not an integer (422 fix, verified 2026-05-27)."
                 ),
                 "default": "8",
@@ -389,20 +377,16 @@ class KieVideo(BaseTool):
                 "default": "16:9",
                 "description": (
                     "Output aspect ratio.  ALWAYS included in the request body "
-                    "for gemini-omni-video (KIE 422 fix, v10.X.4) and REQUIRED "
-                    "for bytedance/seedance-1.5-pro.  gemini-omni-video/veo3/"
-                    "veo3_fast only accept 16:9 or 9:16; other values snap to "
-                    "16:9 for those models but are valid as-is for Seedance "
-                    "(1:1/4:3/3:4/16:9/9:16/21:9)."
+                    "for gemini-omni-video (KIE 422 fix, v10.X.4).  gemini-omni-video/"
+                    "veo3_lite only accept 16:9 or 9:16; other values snap to "
+                    "16:9 for those models."
                 ),
             },
             "generate_audio": {
                 "type": "boolean",
                 "default": True,
                 "description": (
-                    "Include synchronized audio in the generated clip.  For "
-                    "bytedance/seedance-1.5-pro the KIE default is false and "
-                    "enabling it increases cost (07-kie-setup/kie-setup-full.md)."
+                    "Include synchronized audio in the generated clip."
                 ),
             },
             "resolution": {
@@ -410,33 +394,25 @@ class KieVideo(BaseTool):
                 "enum": ["480p", "720p", "1080p"],
                 "default": "720p",
                 "description": (
-                    "Output resolution -- bytedance/seedance-1.5-pro only.  "
-                    "Ignored for gemini-omni-video/veo3/veo3_fast, which use "
-                    "their own fixed defaults."
+                    "Output resolution.  Ignored for gemini-omni-video/veo3_lite, "
+                    "which use their own fixed defaults."
                 ),
             },
             "fixed_lens": {
                 "type": "boolean",
                 "default": False,
                 "description": (
-                    "Lock the camera position -- bytedance/seedance-1.5-pro "
-                    "only (KIE `fixed_lens` field). Ignored for other models."
+                    "Lock the camera position (KIE `fixed_lens` field). Ignored "
+                    "for gemini-omni-video/veo3_lite."
                 ),
             },
             "input_urls": {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": (
-                    "bytedance/seedance-1.5-pro FRAME PINNING.  0-2 public "
-                    "image URLs, order-significant: index 0 = FIRST frame, "
-                    "index 1 (optional) = LAST frame.  0 entries = pure "
-                    "text-to-video; 1 entry = image-to-video from that start "
-                    "frame; 2 entries = the clip is pinned to begin on the "
-                    "first image and end on the second (spec §10.1/§10.2 "
-                    "'two-image input_urls frame pinning').  Each URL must be "
-                    "publicly reachable by KIE servers -- upload local files "
-                    "first through Skill 74 upload (see kie_image).  Ignored for "
-                    "every other model (they use image_urls/image_url instead)."
+                    "Ignored: this was the bytedance/seedance-1.5-pro frame-pin "
+                    "field, and Seedance is no longer offered by KIE.  Use "
+                    "image_urls for gemini-omni-video reference images."
                 ),
             },
             "image_urls": {
@@ -446,9 +422,7 @@ class KieVideo(BaseTool):
                     "Reference image URLs for gemini-omni-video.  Each URL must "
                     "be publicly reachable by KIE/Gemini servers.  Upload local "
                     "files first through Skill 74 upload (see kie_image).  "
-                    "Ignored for veo3/veo3_fast (text-to-video only) and for "
-                    "bytedance/seedance-1.5-pro (use `input_urls` instead, "
-                    "which preserves first/last-frame order)."
+                    "Ignored for veo3_lite (text-to-video only)."
                 ),
             },
             "image_url": {
@@ -481,7 +455,7 @@ class KieVideo(BaseTool):
             "input_urls": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Echo of the frame-pin input_urls actually submitted (bytedance/seedance-1.5-pro only; empty otherwise).",
+                "description": "Echo of the frame-pin input_urls actually submitted (Seedance is retired; always empty).",
             },
         },
     }
@@ -567,7 +541,7 @@ class KieVideo(BaseTool):
         """Snap duration to a model-valid string value.
 
         gemini-omni-video: accepts 4-8 (passed as STRING per 422 fix).
-        veo3 / veo3_fast: accepts 4, 6, 8 (as STRING).
+        veo3_lite: accepts 4, 6, 8 (as STRING).
         bytedance/seedance-1.5-pro: accepts 4, 8, 12 (as STRING).
         """
         if model == "gemini-omni-video":
@@ -606,7 +580,7 @@ class KieVideo(BaseTool):
 
         bytedance/seedance-1.5-pro accepts a much wider set
         (1:1/4:3/3:4/16:9/9:16/21:9 -- kie-setup-full.md 'Seedance 1.5 Pro')
-        than gemini-omni-video/veo3/veo3_fast (16:9/9:16 only).
+        than gemini-omni-video/veo3_lite (16:9/9:16 only).
         """
         if model == _SEEDANCE_MODEL:
             return raw if raw in _SEEDANCE_VALID_ASPECT_RATIOS else "16:9"
@@ -614,7 +588,7 @@ class KieVideo(BaseTool):
 
     def _snap_resolution(self, raw: str) -> str:
         """Snap output resolution to a valid bytedance/seedance-1.5-pro value
-        (480p/720p/1080p). Not used by gemini-omni-video/veo3/veo3_fast,
+        (480p/720p/1080p). Not used by gemini-omni-video/veo3_lite,
         which have no user-selectable resolution field."""
         return raw if raw in _SEEDANCE_VALID_RESOLUTIONS else _SEEDANCE_DEFAULT_RESOLUTION
 
@@ -708,7 +682,7 @@ class KieVideo(BaseTool):
         self, adapter: Any, model: str, prompt: str, duration: str, aspect_ratio: str,
         generate_audio: bool, save_dir: str,
     ) -> dict[str, Any]:
-        """veo3 / veo3_fast on KIE's legacy Veo route (see the module docstring). The body has a
+        """veo3_lite on KIE's legacy Veo route (see the module docstring). The body has a
         top-level 'prompt' and an INTEGER duration (verified against generate-celebration-video.sh
         submit_veo(), lines 534-545 + 07-kie-setup/EXAMPLES.md Example 4). Raises RuntimeError."""
         try:
@@ -799,10 +773,11 @@ class KieVideo(BaseTool):
           - gemini-omni-video: createTask, input.duration as STRING, aspect_ratio
               always set, image_urls accepted for image-guided generation.
               One retry on a transient image-fetch failure (the same URLs); any other
-              failure falls back to veo3_fast. createTask is never retried after a
+              failure falls back to veo3_lite. createTask is never retried after a
               network error (Skill 74 rule: that could charge twice).
           - bytedance/seedance-1.5-pro: createTask, 0-2 `input_urls` frame pins.
-          - veo3 / veo3_fast: the legacy Veo route (see the module docstring),
+          - veo3_lite (retired names veo3 / veo3_fast run as veo3_lite with a notice):
+              the legacy Veo route (see the module docstring),
               duration as integer, no image references.
 
         Returns a ToolResult with data keys:
@@ -817,7 +792,17 @@ class KieVideo(BaseTool):
 
         start = time.time()
         prompt = inputs.get("prompt", "")
+        warnings: list[str] = []
         model = inputs.get("model", _DEFAULT_MODEL)
+        if model in _RETIRED_VEO_MODELS:
+            warnings.append(f"kie_video: {model} is no longer available from KIE (retired 2026-12-09); "
+                            f"this run uses {_FALLBACK_MODEL} instead.")
+            model = _FALLBACK_MODEL
+        if "seedance" in str(model).lower():
+            # KIE no longer sells Seedance (absent from the 2026-12-26 live list): one plain sentence
+            # naming the live options, no silent swap, nothing sent.
+            return ToolResult(success=False, error=(
+                f"kie_video: {model} is no longer offered by KIE; choose veo3_lite or gemini-omni-video instead."))
         raw_duration = str(inputs.get("duration", _DEFAULT_DURATION))
         aspect_ratio = self._snap_aspect(inputs.get("aspect_ratio", "16:9"), model)
         generate_audio = bool(inputs.get("generate_audio", True))
@@ -836,7 +821,6 @@ class KieVideo(BaseTool):
         used_model = model
         used_input_urls: list[str] = []
         credits: Any = None
-        warnings: list[str] = []
         save_dir = tempfile.mkdtemp(prefix="kie_video_")
 
         def adopt(job: dict[str, Any]) -> None:
@@ -868,7 +852,7 @@ class KieVideo(BaseTool):
                 adopt(job)
                 used_input_urls = input_urls
 
-            # --- gemini-omni-video (primary), then veo3_fast ---
+            # --- gemini-omni-video (primary), then veo3_lite ---
             elif model == "gemini-omni-video":
                 task_input = {
                     "prompt": prompt,
@@ -906,11 +890,11 @@ class KieVideo(BaseTool):
                     except RuntimeError as exc:
                         return ToolResult(
                             success=False,
-                            error=f"kie_video: gemini-omni-video failed and veo3_fast fallback also failed: {exc}",
+                            error=f"kie_video: gemini-omni-video failed and {_FALLBACK_MODEL} fallback also failed: {exc}",
                         )
                     task_id, result_url, saved_path, used_model = veo["task_id"], veo["url"], veo["path"], _FALLBACK_MODEL
 
-            # --- direct veo3 / veo3_fast ---
+            # --- direct veo3_lite (retired names veo3 / veo3_fast were mapped to veo3_lite above) ---
             else:
                 try:
                     veo = self._run_veo_legacy(
@@ -919,7 +903,8 @@ class KieVideo(BaseTool):
                 except _KieUnresolved as exc:
                     return self._unresolved_result(model, exc.task_id, str(exc), label, warnings)
                 except RuntimeError as exc:
-                    return ToolResult(success=False, error=f"kie_video: {model} failed: {exc}")
+                    return ToolResult(success=False, data={"warnings": warnings},
+                                      error=f"kie_video: {model} failed: {exc}")
                 task_id, result_url, saved_path = veo["task_id"], veo["url"], veo["path"]
 
             if not result_url or not saved_path:

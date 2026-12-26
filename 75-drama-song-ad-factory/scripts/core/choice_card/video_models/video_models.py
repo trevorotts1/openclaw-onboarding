@@ -315,15 +315,43 @@ def entry_for_lock(locked):
     return next((m for m in MODELS if m.get("lock", m["kie_model"]) == locked), None)
 
 
+#: KIE stopped selling these models (2026-12-26): the card no longer offers
+#: them, but a campaign already locked to one is told so and asked again.
+RETIRED_MODEL_NAMES = {"bytedance/seedance-2-5": "Seedance 2.5",
+                       "bytedance/seedance-2-mini": "Seedance 2.0 Mini"}
+
+
+def retired_lock_sentence(locked):
+    """One plain sentence when a campaign's lock names a model KIE no longer
+    sells (no card row today), else None. Never a silent swap to another model
+    or price: the caller asks the choice again."""
+    if not locked or entry_for_lock(locked):
+        return None
+    name = RETIRED_MODEL_NAMES.get(locked)
+    if name:
+        return ("KIE no longer sells %s, so please choose a video model again."
+                % name)
+    return ("%s is not a video model on the card any more, so please choose a "
+            "video model again." % locked)
+
+
 def chosen(state_store=None, run_id=None, n=None):
-    """The client's model: explicit n, else the run-state lock, else the default (H3)."""
+    """The client's model: explicit n, else the run-state lock, else the default (H3).
+
+    A lock naming a model the card no longer offers (KIE retired it) raises
+    ModelResolutionError MODEL_RETIRED with the plain sentence -- it never
+    falls back to the recommended model or its price."""
     if n is not None:
         return model_for(int(n))
     if state_store and run_id:
         import kie_dispatch.model_lock as ML
-        m = entry_for_lock(ML.read_locked_model(state_store, run_id))
+        locked = ML.read_locked_model(state_store, run_id)
+        m = entry_for_lock(locked)
         if m:
             return m
+        sentence = retired_lock_sentence(locked)
+        if sentence:
+            raise ModelResolutionError("MODEL_RETIRED", sentence)
     return next(m for m in MODELS if m["recommended"])
 
 

@@ -11,7 +11,7 @@ THE ORIGINAL BUG (confirmed live against api.kie.ai during the v14.1.x render pr
 
     1. image gpt-image-2-6     createTask -> /jobs/recordInfo         (Skill 74 run)
     2. video gemini-omni-video createTask -> /jobs/recordInfo         (Skill 74 run)
-    3. video veo3_fast         veo/generate -> /veo/record-info       (legacy Veo route over Skill 74's Adapter)
+    3. video veo3_lite         veo/generate -> /veo/record-info       (legacy Veo route over Skill 74's Adapter)
 
   and that a malformed / empty resultJson degrades to a failed ToolResult (never a crash).
 
@@ -254,13 +254,16 @@ def main() -> int:
     t = FakeKieTransport()
     t.prompt_max = len("a calm lake")
     t.veo_record = {"code": 200, "data": {"successFlag": 1, "response": {}, "resultJson": json.dumps({"resultUrls": [RESULT_URL]})}}
-    res = fresh_tool(vid, "KieVideo", t).execute({"prompt": "a calm lake", "model": "veo3_fast", "duration": "8",
+    res = fresh_tool(vid, "KieVideo", t).execute({"prompt": "a calm lake", "model": "veo3_lite", "duration": "8",
                                                   "output_path": str(tmp / "veo.mp4")})
-    check("video veo3_fast generate->record-info (resultJson string fallback): success", res.success and res.data.get("model") == "veo3_fast",
+    check("video veo3_lite generate->record-info (resultJson string fallback): success", res.success and res.data.get("model") == "veo3_lite",
           detail=str(getattr(res, "error", "")))
-    check("video veo3_fast: result URL decoded from the JSON string", res.data.get("kie_result_url") == RESULT_URL)
-    check("video veo3_fast: legacy body keeps a top-level prompt and an INTEGER duration",
+    check("video veo3_lite: result URL decoded from the JSON string", res.data.get("kie_result_url") == RESULT_URL)
+    check("video veo3_lite: legacy body keeps a top-level prompt and an INTEGER duration",
           t.veo_calls and t.veo_calls[0].get("prompt") == "a calm lake" and t.veo_calls[0].get("duration") == 8 and "input" not in t.veo_calls[0])
+    check("video veo3_lite: submitted body names veo3_lite and no retirement notice is shown",
+          t.veo_calls and t.veo_calls[0].get("model") == "veo3_lite"
+          and not any("no longer available" in w for w in (res.data.get("warnings") or [])))
 
     print("== malformed / empty resultJson degrades to a failed ToolResult, never a crash ==")
     for label, rj in (("malformed", "{not json"), ("empty", ""), ("non-dict", "[1,2,3]")):
