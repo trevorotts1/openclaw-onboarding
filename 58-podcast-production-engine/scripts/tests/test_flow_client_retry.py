@@ -72,13 +72,13 @@ def test_4xx_no_retry():
     client = _setup_client(sleeps)
 
     seq = [_mk_httperror(409, '{"code":"revision_conflict"}')]
-    orig = urllib.request.urlopen
+    orig = flow_client._open_keyed
     mock = _fake_urlopen(seq)
-    urllib.request.urlopen = mock
+    flow_client._open_keyed = mock
     try:
         status, body = client._http_transport({"action": "get_flow", "flowId": "f1"})
     finally:
-        urllib.request.urlopen = orig
+        flow_client._open_keyed = orig
 
     assert status == 409, "expected 409, got %d" % status
     assert body.get("code") == "revision_conflict"
@@ -97,13 +97,13 @@ def test_5xx_retry_then_success():
         _mk_httperror(503, '{"error":"down"}'),
         (200, '{"ok":true,"result":{"flow":{"flowId":"f1","revision":1}}}'),
     ]
-    orig = urllib.request.urlopen
+    orig = flow_client._open_keyed
     mock = _fake_urlopen(seq)
-    urllib.request.urlopen = mock
+    flow_client._open_keyed = mock
     try:
         status, body = client._http_transport({"action": "get_flow", "flowId": "f1"})
     finally:
-        urllib.request.urlopen = orig
+        flow_client._open_keyed = orig
 
     assert status == 200, "expected 200 after retry, got %d" % status
     assert body.get("ok") is True
@@ -123,13 +123,13 @@ def test_urlerror_retry_then_success():
         urllib.error.URLError("connection refused"),
         (200, '{"ok":true,"result":{}}'),
     ]
-    orig = urllib.request.urlopen
+    orig = flow_client._open_keyed
     mock = _fake_urlopen(seq)
-    urllib.request.urlopen = mock
+    flow_client._open_keyed = mock
     try:
         status, body = client._http_transport({"action": "get_flow", "flowId": "f1"})
     finally:
-        urllib.request.urlopen = orig
+        flow_client._open_keyed = orig
 
     assert status == 200, "expected 200 after retry"
     assert len(sleeps) == 1
@@ -148,8 +148,8 @@ def test_urlerror_exhaustion_raises_flow_error():
         urllib.error.URLError("refused"),
         urllib.error.URLError("refused"),
     ]
-    orig = urllib.request.urlopen
-    urllib.request.urlopen = _fake_urlopen(seq)
+    orig = flow_client._open_keyed
+    flow_client._open_keyed = _fake_urlopen(seq)
     try:
         client._http_transport({"action": "get_flow", "flowId": "f1"})
     except flow_client.FlowError as exc:
@@ -158,7 +158,7 @@ def test_urlerror_exhaustion_raises_flow_error():
     else:
         raise AssertionError("expected FlowError on URLError exhaustion")
     finally:
-        urllib.request.urlopen = orig
+        flow_client._open_keyed = orig
 
     assert len(sleeps) == 2, "2 sleeps (between attempts 1->2 and 2->3)"
     print("  [PASS] URLError exhaustion raises FlowError (unchanged surface)")
@@ -175,12 +175,12 @@ def test_5xx_exhaustion_returns_last_response():
         _mk_httperror(502, '{"error":"gateway"}'),
         _mk_httperror(500, '{"error":"boom"}'),
     ]
-    orig = urllib.request.urlopen
-    urllib.request.urlopen = _fake_urlopen(seq)
+    orig = flow_client._open_keyed
+    flow_client._open_keyed = _fake_urlopen(seq)
     try:
         status, body = client._http_transport({"action": "get_flow", "flowId": "f1"})
     finally:
-        urllib.request.urlopen = orig
+        flow_client._open_keyed = orig
 
     assert status == 500, "expected 500 from last exhausted attempt"
     assert len(sleeps) == 2
@@ -198,14 +198,14 @@ def test_retry_delay_env_shrinks_sleeps():
         urllib.error.URLError("e2"),
         urllib.error.URLError("e3"),
     ]
-    orig = urllib.request.urlopen
-    urllib.request.urlopen = _fake_urlopen(seq)
+    orig = flow_client._open_keyed
+    flow_client._open_keyed = _fake_urlopen(seq)
     try:
         client._http_transport({"action": "get_flow", "flowId": "f1"})
     except flow_client.FlowError:
         pass
     finally:
-        urllib.request.urlopen = orig
+        flow_client._open_keyed = orig
 
     os.environ.pop(flow_client._RETRY_DELAY_ENV, None)
     assert sleeps == [1, 2], "with base=1: delay1=1, delay2=2, got %s" % sleeps
@@ -233,8 +233,8 @@ def test_retry_logged_to_stderr():
         urllib.error.URLError("refused"),
         (200, '{"ok":true}'),
     ]
-    orig = urllib.request.urlopen
-    urllib.request.urlopen = _fake_urlopen(seq)
+    orig = flow_client._open_keyed
+    flow_client._open_keyed = _fake_urlopen(seq)
     saved_stderr = sys.stderr
     try:
         buf = io.StringIO()
@@ -243,7 +243,7 @@ def test_retry_logged_to_stderr():
         output = buf.getvalue()
     finally:
         sys.stderr = saved_stderr
-        urllib.request.urlopen = orig
+        flow_client._open_keyed = orig
 
     assert len(sleeps) == 1
     assert "retrying in" in output, "expected retry log in stderr, got: %r" % output

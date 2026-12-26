@@ -307,9 +307,10 @@ def _embed_text(text: str, api_key: str, timeout_ms: int = None):
             _sys.path.insert(0, _su)
         from embedding_engine import GEMINI_MODEL as _GEMINI_MODEL
         from embedding_engine import GEMINI_OUTPUT_DIM as _OUT_DIM
+        # client_args: the key never follows a redirect (shared-utils/README.md, safe_http.py)
         client = genai.Client(
             api_key=api_key,
-            **({"http_options": types.HttpOptions(timeout=timeout_ms)} if timeout_ms else {}))
+            http_options={"timeout": timeout_ms or None, "client_args": {"follow_redirects": False}})
         response = client.models.embed_content(
             model=_GEMINI_MODEL,
             contents=text,

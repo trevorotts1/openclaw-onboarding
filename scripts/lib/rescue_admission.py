@@ -99,10 +99,41 @@ import hashlib
 import json
 import os
 import sys
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
 RESCUE_ADMISSION_CLIENT_VERSION = "1.0.0"
+
+
+def _safe_http():
+    """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
+    import importlib.util, os, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents,
+             pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+    for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("safe_http", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def open_keyed(request, *args, context=None, **kwargs):
+        https = urllib.request.HTTPSHandler(context=context)
+        return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+
+    def open_download(request, *args, **kwargs):
+        for name in set(request.headers) - {"User-agent", "Accept", "Range"}:
+            request.add_unredirected_header(name, request.headers.pop(name))
+        return urllib.request.urlopen(request, *args, **kwargs)
+    return types.SimpleNamespace(open_keyed=open_keyed, open_download=open_download)
+
+_open_keyed = _safe_http().open_keyed
 
 
 def _load_ews_ledger():
@@ -436,7 +467,8 @@ def _handle_http_error(exc):
     is a JSON object = the intake's own shed answer (AdmissionShed, terminal,
     F47), any other 4xx = explicit refusal (terminal for this attempt). A 429
     with a non-JSON body came from a proxy in front of the intake, not from
-    RR-01, so no shed ticket exists and it stays retryable."""
+    RR-01, so no shed ticket exists and it stays retryable. So does a refused
+    redirect (3xx): the intake itself was never reached."""
     code = int(getattr(exc, "code", 0) or 0)
     try:
         detail = exc.read(BODY_READ_LIMIT).decode("utf-8", "replace")
@@ -445,7 +477,7 @@ def _handle_http_error(exc):
     if code == 429 and _is_json_object(detail):
         raise AdmissionShed(
             "intake HTTP 429: %s" % trim(detail)) from exc
-    if code == 429 or code >= 500:
+    if code == 429 or code >= 500 or 300 <= code < 400:
         raise AdmissionTransportError(
             "intake HTTP %d: %s" % (code, trim(detail))) from exc
     raise AdmissionRefused(
@@ -490,8 +522,6 @@ def urllib_transport(url, payload_bytes, timeout=None):
     parses the verdict -- a status is not the receipt). Raises
     AdmissionRefused for 4xx/refusal, AdmissionTransportError for
     network/5xx/timeout/undetermined."""
-    import urllib.error
-    import urllib.request
     timeout = timeout or timeout_seconds()
     schema, cred, bid = resolve_admission_schema()
     headers = {"Content-Type": "application/json"}
@@ -515,7 +545,7 @@ def urllib_transport(url, payload_bytes, timeout=None):
     req = urllib.request.Request(url, data=payload_bytes,
                                  headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+        with _open_keyed(req, timeout=timeout) as resp:
             status = int(getattr(resp, "status", 0) or 0)
             body = resp.read(BODY_READ_LIMIT).decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:

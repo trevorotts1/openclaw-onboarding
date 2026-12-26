@@ -38,7 +38,9 @@ All notable changes to this skill are documented here.
 
 ### Changed
 - The F53 kinds contract test now expects the two reads after an approved chat answer, in order: the request, then the yes. Tests only: this skill's behaviour is unchanged.
+
 ### Fixed
+- The GoHighLevel media upload (WebP/JPEG) and the optional vision reviewer call now use shared-utils/safe_http.py `open_keyed`, so their bearer header stays on the first address when a service redirects.
 - A form's field that Convert & Flow marks in no way we knew, such as a file a visitor has to send, is counted by its own name. Before, a form that also asks for a file read as "first name and email", and the page promised less than the form asks for.
 - A page whose reader wrote a report that could not be used, also when it was asked once more, is refused in a plain sentence that says so and what to do. Before, the owner read "the look is refused at round 1 of 3".
 - A page whose file is not there is called not built, and the next step is to build it again. Before, the owner read the file's folder path. The other refusals of Skill 71 show no folder path either; what the script said stands whole in `details.full_text`.

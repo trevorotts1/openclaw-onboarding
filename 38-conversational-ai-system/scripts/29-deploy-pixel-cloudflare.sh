@@ -164,6 +164,7 @@ export default {
     const body = await request.text();
     const resp = await fetch(env.ZHC_PIXEL_ORIGIN, {
       method: "POST",
+      redirect: "manual", // the token never follows a redirect: a 3xx answers ok:false
       headers: {
         "Content-Type": "application/json",
         "Authorization": "Bearer " + env.ZHC_PIXEL_TOKEN

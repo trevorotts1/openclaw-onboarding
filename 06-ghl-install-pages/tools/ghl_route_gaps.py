@@ -35,6 +35,7 @@ RAW_MARKERS = (
     "urllib.request.Request(",
     "urllib.request.urlopen(",
     "urlopen(req",
+    "_open_keyed(",
     "leadconnectorhq.com",
 )
 

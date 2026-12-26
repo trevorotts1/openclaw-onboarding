@@ -6,6 +6,14 @@
 - No mark, limit or rule changes.
 - Version 27.1.131 belongs to the open branch XMAS-REDIRECT; 27.1.133 is this branch's number (27.1.132 is its merge).
 
+## [v27.1.132] - 2026-12-25 - bulk workflow enrollment never follows a redirect
+
+- `tools/ghl_bulk_workflow_enroll.py`: the GHL REST client's search, get, enroll and delete calls use a `requests.Session` with `max_redirects = 0`, so a redirect no longer sends the location token to the new address.
+
+## [v27.1.131] - 2026-12-25 - keyed calls never follow a redirect
+
+- The keyed HTTP senders (dispatcher read-back, funnels read, GitHub archive, media upload and folder, public adapter, Vercel, board posts, and the browser-page token fetches) use shared-utils/safe_http.py `open_keyed` or `redirect: 'error'`, so a redirect no longer sends the token to the new address. The seed auth exchange uses the same opener.
+
 ## [v27.1.130] - 2026-12-25 - a page whose words we write can go on after the owner's yes
 
 - The dispatcher asked for an owner approval of kind `copy`, and no part of the system could give one, so a "write it for me" page waited for good. The kind exists now in the owner approval helper, the approval check and Command Center (migration 197). It is a yes to the words only: it implies no other kind and permits no live write.

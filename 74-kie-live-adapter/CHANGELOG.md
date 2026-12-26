@@ -1,4 +1,8 @@
 # Changelog - Skill 74 KIE Live Adapter
+## [1.1.30] - 2026-12-25 - keyed calls never follow a redirect; result downloads still do
+
+- `scripts/kie_live_adapter.py`: `UrllibTransport.request` sends requests that carry Authorization through shared-utils/safe_http.py `open_keyed` (every redirect becomes the HTTP answer, no request to the new address). Result downloads carry no key and keep following redirects under the existing allow-list guard.
+
 ## [1.1.22] - 2026-12-08 - QC names the failing unit test
 
 - `qc-74-kie-live-adapter.sh` kept only the last 4 lines of the unit-test output, so a failing run printed "1 failed" and never which test or why (the 2026-12-07 8:50 PM roll on the operator Mac left skill 74 NOT verified with no cause on disk). It now keeps the whole output and prints the FAIL/ERROR lines. No adapter behaviour changed; the 216 tests pass here.

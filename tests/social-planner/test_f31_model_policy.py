@@ -286,14 +286,14 @@ class TestAdapterRegistry(unittest.TestCase):
                 captured["url"] = req.full_url
                 return FakeResp()
 
-            orig = pa.urllib.request.urlopen
-            pa.urllib.request.urlopen = fake_urlopen
+            orig = pa._open_keyed
+            pa._open_keyed = fake_urlopen
             try:
                 out = pa.get_adapter("deepseek").invoke(
                     "deepseek/deepseek-v4.1-flash", [{"role": "user", "content": "hi"}]
                 )
             finally:
-                pa.urllib.request.urlopen = orig
+                pa._open_keyed = orig
             self.assertEqual(out["provider_id"], "deepseek")
             self.assertEqual(out["model_id"], "deepseek/deepseek-v4.1-flash")
             self.assertIn("api.deepseek.com", captured["url"],

@@ -1,0 +1,99 @@
+# safe_http_places.txt — places outside tests that still call urlopen() or build_opener().
+# Read by tests/unit/safe-http-places.test.py; that guard FAILS on any call not listed here
+# and on any stale line. Every entry was read and marked: NOT KEYED (says why), ALREADY SAFE
+# (names its guard), NOT A CALL (string/docstring/fixture), or KEYED, LEFT (owner named).
+# The README's def _safe_http() helper blocks are recognised by the guard and need no entry.
+# Format: path <TAB> exact code line (stripped) <TAB> why. One line per (file, exact code line).
+06-ghl-install-pages/tools/ghl_builder.py	with urllib.request.urlopen(req, timeout=timeout) as r:	NOT KEYED: public page GET verify, User-Agent only
+06-ghl-install-pages/tools/ghl_image_stage.py	with urllib.request.urlopen(req, timeout=timeout) as resp:	NOT KEYED: public CDN URL check GET, User-Agent only
+06-ghl-install-pages/tools/ghl_route_gaps.py	"urllib.request.urlopen(",	NOT A CALL: string marker in RAW_MARKERS (route-gap scanner)
+06-ghl-install-pages/tools/ghl_route_gaps.py	"urlopen(req",	NOT A CALL: string marker in RAW_MARKERS (route-gap scanner)
+06-ghl-install-pages/tools/ghl_selector_drift_probe.py	with urllib.request.urlopen(url, timeout=20) as resp:  # noqa: S310 - public GET, read-only	NOT KEYED: published page GET, no headers
+06-ghl-install-pages/tools/ghl_survey_builder.py	with urllib.request.urlopen(req, timeout=timeout) as resp:	NOT KEYED: public URL receipt GET, User-Agent only
+06-ghl-install-pages/tools/ghl_vercel.py	with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:	NOT KEYED: public embeddability GET, User-Agent only
+23-ai-workforce-blueprint/department-groups/quality-reliability/23-ai-workforce-blueprint/templates/role-library/rescue-rangers/scripts/verify.sh	urllib.request.urlopen(req, timeout=5)	NOT KEYED: verify.sh loopback test case with a fake signature
+23-ai-workforce-blueprint/scripts/generate-role-library.py	with urllib.request.urlopen("http://localhost:11434/api/tags", timeout=5) as r:	NOT KEYED: localhost:11434 Ollama tags
+23-ai-workforce-blueprint/templates/presentation-render/render_deck.py	with urllib.request.urlopen(req, timeout=120) as resp:	NOT KEYED: public result image download, User-Agent only
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/build_deck.py	opener = urllib.request.build_opener(_NoRedirect)	ALREADY SAFE: _NoRedirect opener (teleprompter public URL status check)
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/approvals.py	with urllib.request.urlopen(req, timeout=10) as resp:	KEYED, LEFT: old engine presentation_job/, owner Presentation room, rule M8
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/capacity.py	with urllib.request.urlopen(request, timeout=timeout) as response:	KEYED, LEFT: old engine presentation_job/, owner Presentation room, rule M8
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/credit_preflight.py	with urllib.request.urlopen(req,	NOT KEYED: public OpenRouter model list, User-Agent only (inside presentation_job/, rule M8)
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/dispatcher.py	with urllib.request.urlopen(req, timeout=DEEPSEEK_TIMEOUT_S) as resp:	KEYED, LEFT: old engine presentation_job/, owner Presentation room, rule M8 (same line at 2350)
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/dispatcher.py	with urllib.request.urlopen(req2, timeout=DEEPSEEK_TIMEOUT_S) as resp2:	KEYED, LEFT: old engine presentation_job/, owner Presentation room, rule M8
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/persona_service/resources/helpers/llm_score.py	with urllib.request.urlopen(req, timeout=timeout) as resp:	KEYED, LEFT: old engine presentation_job/, owner Presentation room, rule M8
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/phases.py	with urllib.request.urlopen(req,	KEYED, LEFT: old engine presentation_job/, owner Presentation room, rule M8
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/research_web.py	opener = urllib.request.build_opener(_NoRedirect(),	ALREADY SAFE: _NoRedirect opener (presentation_job/, rule M8)
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/research_web.py	urllib.request.urlopen(), whose default HTTPRedirectHandler silently	NOT A CALL: docstring text about urlopen
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/research_web.py	with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_S) as resp:	KEYED, LEFT: Brave search key, presentation_job/, owner Presentation room, rule M8
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/runner/doors/claude.py	with urllib.request.urlopen(request, timeout=_router_read_timeout(providers_path)) as response:	NOT KEYED: local writing router GET /models, empty headers
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/runner/lanes/page_install.py	with urllib.request.urlopen(url, timeout=60) as reply:	NOT KEYED: GET saved-page URL from the page record, no headers (signed-URL status not verified)
+23-ai-workforce-blueprint/templates/role-library/presentations/scripts/workbook_builder.py	with urllib.request.urlopen(req, timeout=120) as resp, open(dest, "wb") as f:	NOT KEYED: KIE result download carries no Bearer (CDN 403s on auth)
+32-command-center-setup/scripts/cc_truth_check.py	with urllib.request.urlopen(url, timeout=8) as resp:	NOT KEYED: local app health probe, no headers
+32-command-center-setup/scripts/interview-launch.py	with urllib.request.build_opener(NoRedirect()).open(request,timeout=15) as response: return response.status, None	ALREADY SAFE: NoRedirect() opener
+32-command-center-setup/scripts/move-task.py	with urllib.request.urlopen(req, timeout=cfg["timeout"]) as resp:	KEYED, PATCH ONLY: urllib never follows a redirect on PATCH (not on audit list)
+32-command-center-setup/scripts/verify-tenant-readiness.py	with urllib.request.build_opener(NoRedirect()).open(Request(url,headers={**headers,'User-Agent':headers.get('User-Agent') or USER_AGENT}),timeout=timeout) as response:	ALREADY SAFE: NoRedirect() opener
+32-command-center-setup/scripts/verify-tenant-readiness.py	with urllib.request.build_opener(NoRedirect()).open(request,timeout=timeout) as response:	ALREADY SAFE: NoRedirect() opener
+45-design-intelligence-library/scripts/graphics_ghl_push.py	_opener = opener or (lambda u, t: urllib.request.urlopen(u, timeout=t))	NOT KEYED: public media URL liveness GET, no auth header
+47-movie-producer/kie-adapters/tools/graphics/kie_image.py	send = urllib.request.build_opener(*([_GuardRedirect(guard)] if guard else [])).open	ALREADY SAFE: no-key result download under _GuardRedirect(guard) allow-list
+52-avatar-alchemist/scripts/aa_egress_gate.py	stdlib uploader — `import urllib.request; urlopen(Request(url, data=...))` —	NOT A CALL: docstring / forged-uploader test fixture text
+52-avatar-alchemist/scripts/aa_egress_gate.py	urllib.request.urlopen(req, timeout=5)	NOT A CALL: forged-uploader test fixture text
+52-avatar-alchemist/scripts/aa_links_gate.py	with urllib.request.urlopen(req, timeout=timeout) as r:	NOT KEYED: link-check HEAD/GET, User-Agent only
+52-avatar-alchemist/verify.sh	"    urllib.request.urlopen(req)\n"	NOT A CALL: writes the forged-uploader fixture text
+53-book-writer/mini-app/box/capability_probe.py	with urllib.request.urlopen(base_url, timeout=timeout) as resp:	NOT KEYED: own Worker base URL GET, no headers
+58-podcast-production-engine/scripts/guard-activation-health.py	with urllib.request.urlopen(req, timeout=timeout) as resp:	NOT KEYED: gateway health HEAD, no headers
+59-anthology-engine/scripts/revoke-anthology-client.sh	with urlopen(req, timeout=4) as resp:	NOT KEYED: intake route probe POST, Content-Type only
+59-anthology-engine/scripts/u04_modules/prefill_verifier.py	with urllib.request.urlopen(	NOT KEYED: loopback 127.0.0.1 JSON check
+59-anthology-engine/scripts/u04_modules/prefill_verifier.py	with urllib.request.urlopen(req, timeout=timeout) as resp:	NOT KEYED: public form page GET, no credential
+59-anthology-engine/scripts/u04_modules/query_key_checker.py	with urllib.request.urlopen(req, timeout=timeout) as resp:	NOT KEYED: public page GET, no credential
+59-anthology-engine/scripts/u08_u09_modules/prefill_verifier.py	with urllib.request.urlopen(	NOT KEYED: loopback 127.0.0.1 JSON check
+59-anthology-engine/scripts/u08_u09_modules/prefill_verifier.py	with urllib.request.urlopen(req, timeout=timeout) as resp:	NOT KEYED: public form page GET, no credential
+62-cinematic-web-funnel-engine/scripts/run_browser_qc.py	with urllib.request.urlopen(url, timeout=2) as resp:  # noqa: S310 - localhost only	NOT KEYED: localhost only
+71-blackceo-signature-page/scripts/validate_install.py	with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT) as resp:	UNDETERMINED, LEFT: founder photo receipt URL, User-Agent only; signed URL not proven
+74-kie-live-adapter/scripts/kie_live_adapter.py	send = urllib.request.build_opener(*([_GuardRedirect(guard)] if guard else [])).open	ALREADY SAFE: no-key result download under _GuardRedirect(guard) allow-list
+75-drama-song-ad-factory/mini-app/video-link-delivery/video_link_delivery.py	resp = fetcher(req, timeout) if fetcher is not None else urllib.request.urlopen(req, timeout=timeout)	NOT KEYED: public video link GET, no headers
+75-drama-song-ad-factory/scripts/core/agnes_dispatch/agnes_dispatch.py	with urllib.request.urlopen(req, timeout=180) as resp:	ALREADY SAFE: Authorization set with add_unredirected_header (stays on first request)
+75-drama-song-ad-factory/scripts/core/cc_sync.py	with urllib.request.build_opener(_NoRedirect).open(req, timeout=15) as r:	ALREADY SAFE: _NoRedirect opener
+75-drama-song-ad-factory/scripts/core/engine/deliver.py	with urllib.request.build_opener(_NoRedirect).open(ask, timeout=UPLOAD_S) as told:	ALREADY SAFE: _NoRedirect opener
+75-drama-song-ad-factory/scripts/core/engine/eyes.py	with urllib.request.build_opener(_NoRedirect).open(request, timeout=ASK_TIMEOUT_S) as got:	ALREADY SAFE: _NoRedirect opener
+75-drama-song-ad-factory/scripts/core/research_engine/gather.py	with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310	NOT KEYED: public page GET, browser headers only (no credential)
+75-drama-song-ad-factory/scripts/qc_static_checks.py	'import urllib.request\nurllib.request.urlopen("https://api.kie.ai/x")\n')	NOT A CALL: self-test fixture string
+75-drama-song-ad-factory/shared-bridge/checks/run_checks.py	urllib.request.urlopen(base + "/api/studio/health", timeout=10)	NOT KEYED: loopback 127.0.0.1 test helper (control check)
+75-drama-song-ad-factory/shared-bridge/studio_bridge.py	opener = urllib.request.build_opener(_NoRedirect())	ALREADY SAFE: _NoRedirect() opener
+75-drama-song-ad-factory/shared-bridge/studio_bridge.py	with urllib.request.build_opener(_NoRedirect()).open(req, timeout=timeout) as resp:	ALREADY SAFE: _NoRedirect() opener
+86-ultimate-funnel-ai/ufa/adapters/access/host.py	with urllib.request.build_opener(_SameAddress).open(req, timeout=timeout) as resp:	ALREADY SAFE: _SameAddress opener
+86-ultimate-funnel-ai/ufa/adapters/approvals/cc_child.py	with urllib.request.build_opener(_SameAddress).open(req, timeout=timeout) as resp:	ALREADY SAFE: _SameAddress opener
+86-ultimate-funnel-ai/ufa/adapters/media/media_upload.py	response = urllib.request.urlopen(urllib.request.Request(	NOT KEYED: public link and PNG check GET, User-Agent only
+86-ultimate-funnel-ai/ufa/adapters/skill71/desk.py	urllib.request.urlopen("https://fonts.googleapis.com/css2?family=" + urllib.parse.quote_plus(family), timeout=60).close()	NOT KEYED: Google Fonts CSS GET
+86-ultimate-funnel-ai/ufa/adapters/skill71/desk.py	with urllib.request.build_opener(SameAddress).open(urllib.request.Request(	ALREADY SAFE: SameAddress opener (keyed media upload)
+86-ultimate-funnel-ai/ufa/adapters/skill71/desk.py	with urllib.request.build_opener(SameAddress).open(urllib.request.Request(f"{LIBRARY_LIST}?{asked}", headers={	ALREADY SAFE: SameAddress opener (keyed library list)
+86-ultimate-funnel-ai/ufa/adapters/skill71/desk.py	with urllib.request.urlopen(address, timeout=60) as answer:	NOT KEYED: library picture download, no headers
+86-ultimate-funnel-ai/ufa/adapters/skill71/desk.py	with urllib.request.urlopen(body["css2_request"], timeout=60) as answer:	NOT KEYED: Google Fonts css2 GET
+86-ultimate-funnel-ai/ufa/adapters/skill71/desk.py	with urllib.request.urlopen(file, timeout=60) as answer:	NOT KEYED: gstatic font file GET
+86-ultimate-funnel-ai/ufa/adapters/skill71/desk.py	with urllib.request.urlopen(urllib.request.Request(address, headers={"User-Agent": OUR_NAME}), timeout=60) as answer:	NOT KEYED: public form page GET, User-Agent only
+86-ultimate-funnel-ai/ufa/campaign/intake/website.py	with urlopen(request, timeout=timeout) as response:  # noqa: S310 - the caller checks the https scheme	NOT KEYED: public website GET; the caller checks the https scheme
+86-ultimate-funnel-ai/ufa/campaign/workorders/post_card.py	with urllib.request.build_opener(_SameAddress).open(req, timeout=timeout) as resp:	ALREADY SAFE: _SameAddress opener
+86-ultimate-funnel-ai/ufa/experiments/finish/finish.py	with urllib.request.urlopen(urllib.request.Request(url, headers={	NOT KEYED: public page read-back, User-Agent only
+86-ultimate-funnel-ai/ufa/releases/restore/recovery.py	with urllib.request.urlopen(urllib.request.Request(url, headers={	NOT KEYED: public page read-back, User-Agent only
+86-ultimate-funnel-ai/ufa/studio/design_import/figma.py	_OPENER = urllib.request.build_opener(_NoRedirect)	ALREADY SAFE: _NoRedirect opener
+87-ad-to-text-system/connection.py	with urllib.request.build_opener(urllib.request.ProxyHandler({}),RefuseRedirect()).open(req,timeout=timeout) as response:	ALREADY SAFE: RefuseRedirect() opener; Skill 87 left alone
+87-ad-to-text-system/crm/highlevel.py	self.opener = build_opener(ProxyHandler({}), NoRedirect())	ALREADY SAFE: NoRedirect() opener; Skill 87 left alone
+87-ad-to-text-system/crm/principal_binding.py	opener=urllib.request.build_opener(NoRedirect(),urllib.request.HTTPSHandler(context=transport_module._CTX))	ALREADY SAFE: NoRedirect() opener; Skill 87 left alone
+87-ad-to-text-system/crm/publication.py	with build_opener(NoRedirect()).open(request, timeout=15) as response:	ALREADY SAFE: NoRedirect() opener; Skill 87 left alone
+87-ad-to-text-system/crm/workflow_inventory.py	return urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=context)).open(req, timeout=timeout)	ALREADY SAFE: NoRedirect() opener; Skill 87 left alone
+87-ad-to-text-system/owner_routes.py	client = build_opener(ProxyHandler({}), NoRedirect())	ALREADY SAFE: NoRedirect() opener; Skill 87 left alone
+87-ad-to-text-system/owner_service_access.py	with build_opener(ProxyHandler({}),NoRedirect()).open(req,timeout=25) as response:	ALREADY SAFE: NoRedirect() opener; Skill 87 left alone
+87-ad-to-text-system/source_reader.py	with build_opener(ProxyHandler({}), RefuseRedirect()).open(request, timeout=12) as response:	ALREADY SAFE: RefuseRedirect() opener; Skill 87 left alone
+QUALITY-CONTROL/book-writer-review-20260824/backups/53-book-writer-pre-fix/scripts/mc_board.py	with urllib.request.urlopen(req, timeout=cfg["timeout"]) as resp:	NOT A LIVE SENDER: archived pre-fix backup copy (QUALITY-CONTROL)
+scripts/consolidation-proof.py	with urllib.request.urlopen(base + health, timeout=10) as resp:	NOT KEYED: loopback health check
+scripts/consolidation-proof.py	with urllib.request.urlopen(base.rstrip("/") + "/healthz",	NOT KEYED: loopback health check
+scripts/oc-sqlite-store-cap.py	with urllib.request.urlopen(url, timeout=timeout) as resp:  # nosec - loopback	NOT KEYED: loopback healthz
+scripts/ready-check.py	with urllib.request.urlopen(url, timeout=10) as r:	NOT KEYED: local health probe, no headers (callers pass local app / Command Center URLs)
+scripts/verify-routing.sh	with urllib.request.urlopen(req, timeout=15) as r:	NOT KEYED: loopback --probe POST, Content-Type only (same line also at 1264 and 1308)
+shared-utils/cc_owner_questions/cc_owner_questions.py	_OPENER = urllib.request.build_opener(_NoRedirect)	ALREADY SAFE: _NoRedirect opener
+shared-utils/client_intake/palette_help.py	with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 (scheme checked above)	NOT KEYED: public website GET, User-Agent only, public host checked
+shared-utils/embedding_engine.py	with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310 — local server	NOT KEYED: local Ollama embed, Content-Type only
+shared-utils/embedding_health.py	with urllib.request.urlopen(f"{url}/api/tags", timeout=10) as resp:	NOT KEYED: local Ollama /api/tags
+shared-utils/embedding_health.py	with urllib.request.urlopen(req, timeout=10) as resp:	NOT KEYED: local Ollama /api/show
+shared-utils/embedding_health.py	with urllib.request.urlopen(req, timeout=20) as resp:	NOT KEYED: local Ollama smoke embed
+shared-utils/nine_router_guard.py	opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))	NOT KEYED: loopback 127.0.0.1:20128 health probe, no headers
+shared-utils/social_bootstrap.py	with urllib.request.urlopen(req, timeout=30) as resp:	NOT KEYED: webhook POST, Content-Type only, no auth header

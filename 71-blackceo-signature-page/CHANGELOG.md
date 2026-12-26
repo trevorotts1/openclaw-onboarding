@@ -1,7 +1,13 @@
-## [1.3.61] - 2026-12-25 - the changelog is in step with VERSION after the batch merge
+## [1.3.62] - 2026-12-25 - the missing 1.3.60 changelog entry is added and the version markers stay in step
 
-- `VERSION`, `skill-version.txt` and the `SKILL.md` version line stood at 1.3.60 while the top of this file still named 1.3.58; the 1.3.60 entry below brings the changelog in step with them, and 1.3.61 raises the version for this changelog repair. No page rule, check or script changes.
+- `VERSION`, `skill-version.txt` and the `SKILL.md` version line stood at 1.3.60 when the batch merge shipped 1.3.60, while the top of this file still named 1.3.58; the 1.3.60 entry below brings the changelog in step with them, and 1.3.62 raises the version for this changelog repair. No page rule, check or script changes.
 - 1.3.60 holds the 1.3.59 rules together with the 1.3.58 words: a page average just under 8.5 fails, a missing automatic-failures list is named, a fresh reviewer finishes only the missing second look, a headline and a step line are finished sentences, and the sign-up popup says what happens to the visitor's details.
+
+## [1.3.61] - 2026-12-25 - run-event shipping never follows a redirect
+
+- `scripts/stage_gate.py`, `scripts/ship_run_events.py`: the optional run-event bearer POST uses shared-utils/safe_http.py `open_keyed` and does not send the event or token to a redirect target (the gate spools or warns as before).
+- `references/external-authorities.json`: the Skill 74 adapter pin follows the repaired `74-kie-live-adapter/scripts/kie_live_adapter.py` (blob f26c30a4, 2026-12-25).
+- Versions 1.3.54 to 1.3.60 belong to main and other branches; 1.3.61 is this branch's number.
 
 ## [1.3.60] - 2026-12-25 - a mean just under 8.5 fails, a missing automatic-failures list is named, a fresh reviewer finishes only the missing second look, a headline and a step line are finished sentences, and the sign-up popup says what happens to the visitor's details
 
@@ -13,6 +19,7 @@
 - `shared-utils/signature_launch/design/assemble.py`: the built sign-up popup renders the plan's heading and line as its heading and its intro paragraph (the selected-fields consent line still follows when present).
 - `shared-utils/signature_launch/design/interest_popup/interest_popup.py`: a popup given no heading shows its button's words, never the generic "Get the details".
 - No page check, mark, limit or number of rounds changes.
+
 
 ## [1.3.58] - 2026-12-25 - a headline and a step line are finished sentences, and the sign-up popup says what happens to the visitor's details
 

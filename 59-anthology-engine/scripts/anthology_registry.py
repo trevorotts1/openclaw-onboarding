@@ -85,6 +85,34 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+def _safe_http():
+    """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
+    import importlib.util, os, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents,
+             pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+    for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("safe_http", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def open_keyed(request, *args, context=None, **kwargs):
+        https = urllib.request.HTTPSHandler(context=context)
+        return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+
+    def open_download(request, *args, **kwargs):
+        for name in set(request.headers) - {"User-agent", "Accept", "Range"}:
+            request.add_unredirected_header(name, request.headers.pop(name))
+        return urllib.request.urlopen(request, *args, **kwargs)
+    return types.SimpleNamespace(open_keyed=open_keyed, open_download=open_download)
+
+_open_keyed = _safe_http().open_keyed
+
 # W0.6 (cover_render.py): services.leadconnectorhq.com is Cloudflare-fronted and
 # 403s urllib's default "Python-urllib/x.y" User-Agent at the WAF edge (CF error
 # 1010) BEFORE the request ever reaches Convert and Flow -- so a browser User-Agent
@@ -368,7 +396,7 @@ class CafClient:
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+            with _open_keyed(req, timeout=self._timeout) as resp:
                 raw = resp.read().decode("utf-8") or "{}"
                 return json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as exc:
@@ -581,7 +609,7 @@ class InternalRailClient:
             req = urllib.request.Request(
                 token_url, data=body,
                 headers={"Content-Type": "application/x-www-form-urlencoded"}, method="POST")
-            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+            with _open_keyed(req, timeout=self._timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 return data.get("id_token") or ""
         except InternalRailUnavailable:
@@ -603,7 +631,7 @@ class InternalRailClient:
             return self._get_fn(path, tok)
         req = urllib.request.Request(INTERNAL_API_BASE + path, headers=_internal_request_headers(tok))
         try:
-            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+            with _open_keyed(req, timeout=self._timeout) as resp:
                 raw = resp.read().decode("utf-8") or "{}"
                 return json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as exc:
@@ -1747,7 +1775,7 @@ def self_test() -> int:
     # crafted upstream response drives the exact production code path. A default
     # urllib UA would 403 at the Cloudflare edge; a genuine scope body must raise
     # ScopeDenied; a Cloudflare/WAF block must NOT be mislabeled as a scope denial.
-    _orig_urlopen = urllib.request.urlopen
+    _orig_urlopen = _open_keyed
     captured_ua = {}
 
     class _FakeResp:
@@ -1771,7 +1799,7 @@ def self_test() -> int:
         def _ok_open(req, timeout=None):
             captured_ua["ua"] = {k.lower(): v for k, v in req.header_items()}.get("user-agent")
             return _FakeResp(b'{"pipelines": []}')
-        urllib.request.urlopen = _ok_open
+        globals()["_open_keyed"] = _ok_open
         CafClient("tok_probe").list_pipelines("loc_test_QcDX")
         assert captured_ua.get("ua") == CAF_BROWSER_UA, \
             "browser User-Agent not sent on the request: %r" % captured_ua.get("ua")
@@ -1788,7 +1816,7 @@ def self_test() -> int:
         def _scope_open(req, timeout=None):
             raise _http_error(401, b'{"message": "The token is not authorized for this scope."}',
                               {"Content-Type": "application/json"})
-        urllib.request.urlopen = _scope_open
+        globals()["_open_keyed"] = _scope_open
         try:
             CafClient("tok_probe").list_pipelines("loc_test_QcDX")
             assert False, "a genuine scope denial must raise ScopeDenied"
@@ -1801,7 +1829,7 @@ def self_test() -> int:
                               b"<!DOCTYPE html><html><head><title>Attention Required! | Cloudflare</title></head>"
                               b"<body>error code: 1010 Ray ID: deadbeef</body></html>",
                               {"Server": "cloudflare", "Content-Type": "text/html"})
-        urllib.request.urlopen = _cf_open
+        globals()["_open_keyed"] = _cf_open
         try:
             CafClient("tok_probe").list_pipelines("loc_test_QcDX")
             assert False, "a Cloudflare block must raise, but NOT ScopeDenied"
@@ -1813,7 +1841,7 @@ def self_test() -> int:
         # (d) a non-JSON / non-Cloudflare 403 is ALSO not a scope denial
         def _plain_open(req, timeout=None):
             raise _http_error(403, b"Forbidden", {"Content-Type": "text/plain"})
-        urllib.request.urlopen = _plain_open
+        globals()["_open_keyed"] = _plain_open
         try:
             CafClient("tok_probe").list_pipelines("loc_test_QcDX")
             assert False, "a plain 403 must raise"
@@ -1822,7 +1850,7 @@ def self_test() -> int:
         except UpstreamBlockedError:
             pass
     finally:
-        urllib.request.urlopen = _orig_urlopen
+        globals()["_open_keyed"] = _orig_urlopen
 
     # unit-level: the body classifier itself agrees
     assert _auth_denial_kind(b'{"message": "The token is not authorized for this scope."}') == "scope"

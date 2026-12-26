@@ -550,7 +550,7 @@ PLAYWRIGHT_SEED_JS = (
     "  for (let attempt = 1; attempt <= 3; attempt++) {"
     "    try {"
     "      const resp = await fetch(lc.url, { method: lc.method || 'GET',"
-    "        headers: lcHeaders, mode: 'cors', credentials: 'omit' });"
+    "        headers: lcHeaders, mode: 'cors', credentials: 'omit', redirect: 'error' });"
     "      if (resp.status === 200) {"
     "        const cand = await resp.json();"
     "        if (cand && typeof cand.apiKey === 'string' && cand.apiKey.length >= 8 &&"

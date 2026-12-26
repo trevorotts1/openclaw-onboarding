@@ -531,7 +531,8 @@ def _install_http_handler(monkeypatch, responses):
     handler = _RecordingHTTPHandler(responses)
     director = urllib.request.OpenerDirector()
     director.add_handler(handler)
-    monkeypatch.setattr(urllib.request, "urlopen", director.open)
+    monkeypatch.setattr(ap, "_open_keyed", director.open)
+    monkeypatch.setattr(reg, "_open_keyed", director.open)
     return handler
 
 
@@ -640,7 +641,7 @@ def test_real_rail_client_transport_error_on_put_is_held(monkeypatch):
     def _boom(*args, **kwargs):
         raise urllib.error.URLError("fixture: connection refused")
 
-    monkeypatch.setattr(urllib.request, "urlopen", _boom)
+    monkeypatch.setattr(ap, "_open_keyed", _boom)
     rail = _real_rail_client()
     with pytest.raises(reg.InternalRailUnavailable):
         rail.put_trigger(LOC_TMPL, TRIGGER_ID, {"id": TRIGGER_ID})

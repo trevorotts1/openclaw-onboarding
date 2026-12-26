@@ -259,14 +259,16 @@ class RequestsTransport(KieTransport):
 
     def post_json(self, url, *, headers, body, timeout):
         import requests
-
-        resp = requests.post(url, headers=headers, json=body, timeout=timeout)
+        session = requests.Session()
+        session.max_redirects = 0  # a key never follows a redirect
+        resp = session.post(url, headers=headers, json=body, timeout=timeout)
         return HttpResponse(status_code=resp.status_code, json_body=_safe_json(resp))
 
     def get_json(self, url, *, headers, params, timeout):
         import requests
-
-        resp = requests.get(url, headers=headers, params=params, timeout=timeout)
+        session = requests.Session()
+        session.max_redirects = 0  # a key never follows a redirect
+        resp = session.get(url, headers=headers, params=params, timeout=timeout)
         return HttpResponse(status_code=resp.status_code, json_body=_safe_json(resp))
 
     def download(self, url, *, timeout):
