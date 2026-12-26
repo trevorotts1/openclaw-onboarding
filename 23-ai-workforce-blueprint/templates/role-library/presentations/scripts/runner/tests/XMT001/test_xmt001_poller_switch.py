@@ -227,3 +227,60 @@ def test_poller_skips_a_live_new_builder_run(tmp_path):
         assert not (tmp_path / "launcher-called.txt").exists(), "a live run was started a second time"
     finally:
         sleeper.terminate()
+
+
+def test_poller_skips_a_live_new_builder_run_restarted_by_the_watchdog(tmp_path):
+    """After the twin restarts the runner, .engine.pid still names the dead first spawn while
+    runner.lock/runner.pid name the live runner: the run is skipped, not started again."""
+    sleeper = subprocess.Popen(["sleep", "20"], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               start_new_session=True)
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+
+    def prepare(run_dir):
+        (run_dir / "RUN.json").write_text(json.dumps({"run": "run-1", "state": "working"}))
+        (run_dir / ".engine.pid").write_text(f"{dead.pid}\n")
+        (run_dir / "runner.lock").write_text(f"{sleeper.pid}\n")
+        (run_dir / "runner.pid").write_text(f"{sleeper.pid}\n")
+
+    try:
+        log_text = _run_walk(tmp_path, setting="new", prepare=prepare)
+        assert "0 launched, 0 refused, 1 skipped" in log_text, log_text
+        assert not (tmp_path / "launcher-called.txt").exists(), (
+            "a live new-builder run restarted by the watchdog was started a second time")
+    finally:
+        sleeper.terminate()
+
+
+def test_verify_engine_running_accepts_live_runner_after_watchdog_restart(tmp_path):
+    """verify_engine_running: a stale dead .engine.pid plus a live runner.lock/runner.pid
+    is a running new-builder engine."""
+    sleeper = subprocess.Popen(["sleep", "20"], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               start_new_session=True)
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    run_dir = tmp_path / "pres-rig-live"
+    run_dir.mkdir()
+    (run_dir / ".engine.pid").write_text(f"{dead.pid}\n")
+    (run_dir / "runner.lock").write_text(f"{sleeper.pid}\n")
+    (run_dir / "runner.pid").write_text(f"{sleeper.pid}\n")
+    harness = "\n".join([
+        "set -uo pipefail",
+        "PROG=presentation-intake-poll.sh",
+        "log() { :; }",
+        "export PRESENTATION_LAUNCH_VERIFY_S=0",
+        _helpers(),
+        f'if verify_engine_running "{run_dir}" 0; then echo "RC=0 $VERIFY_WHY"; else echo "RC=1 $VERIFY_WHY"; fi',
+    ])
+    try:
+        result = subprocess.run(["bash", "-c", harness], capture_output=True,
+                                text=True, timeout=120,
+                                env={"HOME": str(tmp_path / "home"),
+                                     "PATH": os.environ["PATH"], "LANG": "en_US.UTF-8"})
+        assert result.returncode == 0, (
+            f"harness failed:\nstdout: {result.stdout}\nstderr: {result.stderr}")
+        assert result.stdout.startswith("RC=0 "), result.stdout
+    finally:
+        sleeper.terminate()
