@@ -510,9 +510,9 @@ def selftest():
             False,
             "exceeds VERIFIED hard cap",
         ),
-        # 3. Valid Runway dedicated payload
+        # 3. Runway left KIE (deprecated): its dedicated payload is refused, never routed
         (
-            "Valid Runway dedicated",
+            "Runway retired: dedicated payload refused",
             {
                 "api_family": "runway-dedicated",
                 "create_endpoint": "/api/v1/runway/generate",
@@ -521,34 +521,32 @@ def selftest():
                 "quality": "1080p",
                 "aspectRatio": "16:9",
             },
-            True,
-            None,
-        ),
-        # 4. Runway 1080p + 10s rule violation -> must fail
-        (
-            "Runway 1080p 10s conflict",
-            {
-                "api_family": "runway-dedicated",
-                "create_endpoint": "/api/v1/runway/generate",
-                "prompt": "Cinematic sequence",
-                "duration": 10,
-                "quality": "1080p",
-            },
             False,
-            "restricted to 5 seconds",
+            "not present in registry",
         ),
-        # 5. Wrong family: Runway using createTask -> must fail
+        # 3b. Runway named as the model: refused the same way
         (
-            "Runway wrong endpoint",
+            "Runway retired: named model refused",
             {
                 "model": "runway",
                 "create_endpoint": "/api/v1/jobs/createTask",
                 "input": {"prompt": "test"},
             },
             False,
+            "not present in registry",
+        ),
+        # 3c. Wrong endpoint still caught for a live model
+        (
+            "Wan 3.0 wrong endpoint",
+            {
+                "model": "wan/3-0-video",
+                "create_endpoint": "/api/v1/veo/generate",
+                "input": {"prompt": "test"},
+            },
+            False,
             "create_endpoint mismatch",
         ),
-        # 6. Valid Veo3 lite payload (the only Veo tier KIE still sells)
+        # 4. Valid Veo3 lite payload (the only Veo tier KIE still sells)
         (
             "Valid Veo3 Lite",
             {
@@ -664,33 +662,7 @@ def selftest():
             False,
             "not in supported options",
         ),
-        # 15. Discrete or-list window: runway dur 7 -> error (previously warning-only)
-        (
-            "Runway discrete dur 7",
-            {
-                "api_family": "runway-dedicated",
-                "create_endpoint": "/api/v1/runway/generate",
-                "prompt": "A",
-                "duration": 7,
-                "quality": "720p",
-            },
-            False,
-            "not in supported options",
-        ),
-        # 16. Discrete or-list window: runway dur 10 at 720p -> valid
-        (
-            "Runway discrete dur 10 720p",
-            {
-                "api_family": "runway-dedicated",
-                "create_endpoint": "/api/v1/runway/generate",
-                "prompt": "A",
-                "duration": 10,
-                "quality": "720p",
-            },
-            True,
-            None,
-        ),
-        # 17. Kling 2.5 turbo discrete window dur 7 -> error (previously warning-only)
+        # 15. Kling 2.5 turbo discrete window dur 7 -> error (previously warning-only)
         (
             "Kling turbo discrete dur 7",
             {

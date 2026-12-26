@@ -433,7 +433,7 @@ def test_veo_preflight_argv_passes_the_request_resolution():
     must ask with the request's own resolution, so a 720p job is not checked against the 4K price."""
     argv = MODULE.preflight_argv("veo-3-1", 1, {"input": {"resolution": "720p"}})
     check("veo 720p: preflight argv carries --size 720p",
-          argv == ["preflight", "--model", "veo-3-1", "--units", "1.0", "--size", "720p"], str(argv))
+          argv == ["preflight", "--model", "veo-3-1", "--units", "1", "--size", "720p"], str(argv))
     argv = MODULE.preflight_argv("veo-3-1", 1, {"input": {"resolution": "4k"}})
     check("veo 4k: preflight argv carries --size 4k", "--size" in argv and "4k" in argv, str(argv))
     argv = MODULE.preflight_argv("veo-3-1", 1, {"input": {}})
@@ -715,6 +715,7 @@ TESTS = [
     test_shadow_skip,
     test_off_mode_skips,
     test_preflight_shortfall,
+    test_veo_preflight_argv_passes_the_request_resolution,
     test_prompt_over_max,
     test_unknown_outcome_no_retry,
     test_submit_crash_is_unknown_no_retry,

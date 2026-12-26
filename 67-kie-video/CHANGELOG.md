@@ -4,6 +4,15 @@ All notable changes to this skill are documented here.
 
 ---
 
+## [v2.1.21] - 2026-12-26 - Runway retired from the picker; veo3_lite carries the 5,000 owner prompt cap
+
+- `models.json`: removed the `runway` (Runway Dedicated) row (docs.kie.ai/runway-api/generate-ai-video says "Runway is no longer available on Kie.ai", deprecated: true). 36 -> 35 models. Added `"owner_prompt_cap_chars": 5000` to the `veo3_lite` row (same value the retired `veo3_fast` row carried; KIE says use veo3_lite, so the owner cap follows it). A live probe is no longer needed: no LIVE_PROBE_REQUIRED row remains.
+- `scripts/select_video_model.py`: removed the Runway family, its aliases, the dedicated-route branch and the `choose_answer` block; a Runway-named request is refused with one plain sentence (KIE no longer sells Runway; choose again, MiniMax H3 remains recommended), alternative null, never swapped silently. Self-test: 42 -> 43 cases (case 32 now refused, case 32b plain runway added), total 55 -> 56.
+- `scripts/normalize_alias.py`: removed the Runway aliases and `FAMILY_OF["runway"]`; self-test asserts "runway gen3" and "runway" now return None.
+- `scripts/validate_prompt.py`: the Runway probe now asserts the retired row is refused as not in registry (same 20 rows).
+- `scripts/validate_payload.py`: Runway dedicated payloads (with api_family, with named model) are asserted refused "not present in registry"; the two Runway-only duration fixtures are gone; a wrong-endpoint check now uses Wan 3.0. 34 -> 32 cases. The shared `api_family == "runway-dedicated"` branch in `validate()` stays (it routes to the registry lookup, which refuses it).
+- `skill-version.txt`: v2.1.20 -> v2.1.21.
+
 ## [v2.1.20] - 2026-12-26 - Seedance and Veo Fast/Quality retired from the picker; Veo 3.1 Lite is the Veo default
 
 - `models.json`: removed the `bytedance/seedance-2-5` and `bytedance/seedance-2-mini` rows (KIE no longer sells any Seedance video model; absent from its live 282-model list) and the `veo3` (Veo 3.1 Quality) and `veo3_fast` (Veo 3.1 Fast) rows (KIE: unavailable since 2026-12-09, use veo3_lite). 40 -> 36 models; `veo3_lite` stays.

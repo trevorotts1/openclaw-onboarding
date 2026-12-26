@@ -32,7 +32,7 @@ import adapter_bridge  # noqa: E402  (Skill 74 bridge; optional at runtime)
 VERSION = "2.1.0"
 
 # ---------------------------------------------------------------------------
-# Routing registry for all 33 KIE Video models across all families.
+# Routing registry for all 32 KIE Video models across all families.
 # ---------------------------------------------------------------------------
 
 REGISTRY = {
@@ -130,13 +130,6 @@ REGISTRY = {
         "name": "Gemini Omni Video",
         "routes": {
             "all": {"canonical_model_id": "gemini-omni-video", "task": "multimodal-video"},
-        },
-        "default": "all",
-    },
-    "runway": {
-        "name": "Runway Dedicated",
-        "routes": {
-            "all": {"canonical_model_id": "runway", "task": "text-to-video"},
         },
         "default": "all",
     },
@@ -252,11 +245,6 @@ ALIASES = {
     "gemini omni video": "gemini-omni-video",
     "gemini omni": "gemini-omni-video",
     "gemini video": "gemini-omni-video",
-    # Runway Dedicated
-    "runway gen3": "runway",
-    "runway gen 3": "runway",
-    "runway gen-3": "runway",
-    "runway": "runway",
     # Veo Dedicated
     "veo3_fast": "veo3",
     "veo3_lite": "veo3",
@@ -387,8 +375,6 @@ def autonomous_route(request):
     res = detect_resolution(request)
 
     # 1. Dedicated requests
-    if re.search(r"\brunway\b", norm):
-        return "runway", None
     if re.search(r"\bveo\b", norm):
         return "veo3", None
 
@@ -531,10 +517,6 @@ def choose_answer(family, request, explicit_model_id):
     # --- Gemini Omni Video ---
     if family == "gemini-omni-video":
         return _ok(routes["all"]["canonical_model_id"], "Gemini Omni Video route")
-
-    # --- Runway Dedicated ---
-    if family == "runway":
-        return _ok(routes["all"]["canonical_model_id"], "Runway dedicated route")
 
     # --- Veo Dedicated: KIE sells only the Lite tier (veo3/veo3_fast unavailable since 2026-12-09) ---
     if family == "veo3":
@@ -756,6 +738,13 @@ def _refuse_seedance():
                       "(MiniMax H3 remains recommended)",
             "notes": ["explicit pick refused; no model substituted"]}
 
+def _refuse_runway():
+    """Runway left KIE (docs.kie.ai/runway-api/generate-ai-video line 19): say so and ask again, never swap silently."""
+    return {"valid": False, "selected_model_id": None, "alternative": None,
+            "reason": "KIE no longer sells Runway; choose again from the models still on sale "
+                      "(MiniMax H3 remains recommended)",
+            "notes": ["explicit pick refused; no model substituted"]}
+
 def _refuse_veo(tier):
     """KIE no longer offers Veo 3.1 Fast/Quality (since 2026-12-09): named request refused, Lite offered."""
     return {"valid": False, "selected_model_id": None, "alternative": "veo3_lite",
@@ -780,6 +769,8 @@ def select(request):
     if ans is None and explicit_id is None and cat_row is None:
         if re.search(r"\b(seedance|seed dance|sea dance|bytedance)\b", normalize(request)):
             ans = _refuse_seedance()
+        elif re.search(r"\brunway\b", normalize(request)):
+            ans = _refuse_runway()
         else:
             unk = _explicit_unknown_id(request)
             if unk is not None:
@@ -879,8 +870,10 @@ SELFTEST_CASES = [
     ("happyhorse video edit modification", "happyhorse/video-edit", True, None),
     # 31. Gemini Omni Video
     ("gemini omni video with character slots and voice sync", "gemini-omni-video", True, None),
-    # 32. Runway Dedicated
-    ("cinematic sequence via runway gen 3", "runway", True, None),
+    # 32. Runway left KIE (deprecated): named request is refused, never swapped silently
+    ("cinematic sequence via runway gen 3", None, False, None),
+    # 32b. a plain Runway request (no generation number) is refused the same way
+    ("make a runway drone shot over a city", None, False, None),
     # 33. Veo 3.1 Quality left KIE 2026-12-09: named request refused, Lite offered, never swapped
     ("veo 3.1 quality 8s scene", None, False, "veo3_lite"),
     # 34. Veo 3.1 Fast left KIE 2026-12-09: named request refused, Lite offered, never swapped
@@ -1020,6 +1013,8 @@ def selftest():
             )
     # Rule 1: a model KIE retired gets one plain sentence and the choice again, never a silent swap.
     for req, want in (("bytedance seedance 2.5 extended 30s scene with audio", "KIE no longer sells Seedance"),
+                      ("runway gen 3 cinematic shot", "KIE no longer sells Runway"),
+                      ("runway", "KIE no longer sells Runway"),
                       ("veo 3.1 fast generation 6s", "KIE no longer offers Veo 3.1 Fast"),
                       ("veo 3.1 quality 8s scene", "KIE no longer offers Veo 3.1 Quality")):
         res = select(req)

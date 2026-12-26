@@ -2665,7 +2665,7 @@ def _dispatch_pipeline(*, model, request, save_dir, ledger_db, run_id, logical_k
                                "client yet - nothing has been generated."})
 
     # ---- 3. Skill 74 preflight --------------------------------------------
-    p_rc, p, p_raw = _call(run, adapter, preflight_argv(model, units, request))
+    p_rc, p, p_raw = _call(run, adapter, preflight_argv(model, units, request) + ["--json"])
     if p is None:
         return stop("error", "preflight-unreadable",
                     "Skill 74 preflight did not answer JSON; do not dispatch",

@@ -1363,50 +1363,6 @@
     },
     {
       "provider": "kie",
-      "display_name": "Runway (Dedicated)",
-      "family": "runway",
-      "canonical_model_id": "runway",
-      "aliases": [],
-      "modality": "video",
-      "tasks": [
-        "text-to-video",
-        "image-to-video",
-        "cinematic-motion"
-      ],
-      "api_family": "runway-dedicated",
-      "create_endpoint": "/api/v1/runway/generate",
-      "query_endpoint": "/api/v1/runway/record-detail",
-      "auth_env": "KIE_API_KEY",
-      "vendor_hard_cap_chars": null,
-      "vendor_hard_cap_tokens": null,
-      "cap_status": "LIVE_PROBE_REQUIRED",
-      "known_inconsistencies": [
-        "docs.kie.ai states 1800; API error string states 2048 — conflict, LIVE_PROBE_REQUIRED"
-      ],
-      "house_prompt_min_chars": null,
-      "house_prompt_target_chars": null,
-      "house_prompt_max_chars": null,
-      "duration_window_seconds": "5s or 10s (10s 720p only)",
-      "resolutions": [
-        "720p",
-        "1080p (5s only)"
-      ],
-      "max_media_refs": "1 optional imageUrl",
-      "max_reference_images": 1,
-      "max_reference_videos": null,
-      "max_reference_audios": null,
-      "native_audio": false,
-      "control_fields": [
-        "imageUrl",
-        "waterMark"
-      ],
-      "source_url": "https://docs.kie.ai/runway-api/generate-ai-video",
-      "last_verified_at": "2026-08-26",
-      "active": true,
-      "sync": false
-    },
-    {
-      "provider": "kie",
       "display_name": "Veo 3.1 Lite (Dedicated)",
       "family": "veo3",
       "canonical_model_id": "veo3_lite",

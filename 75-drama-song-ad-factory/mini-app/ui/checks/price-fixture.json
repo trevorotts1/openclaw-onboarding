@@ -36,7 +36,7 @@
       "prices_usd": {"60": 4.11, "180": 11.73, "600": 38.4}
     },
     "4": {
-      "name": "Google Veo 3.1",
+      "name": "Veo 3.1 Lite",
       "unit": "clip",
       "shot_s": 8,
       "rate_usd": 0.3,

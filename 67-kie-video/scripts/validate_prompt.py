@@ -199,7 +199,7 @@ def selftest():
         ("minimax 7000 = max ok", "x" * 7000, "minimax-h3/text-to-video", True, "PASS", None, False),
         ("minimax 7001 above max", "x" * 7001, "minimax-h3/text-to-video", False, "ABOVE_MAX", None, True),
         ("kling 3.0 video not published: UNKNOWN, no floor", "x" * 800, "kling-3.0/video", True, "UNKNOWN", None, False),
-        ("runway live probe required: UNKNOWN, no floor", "x" * 1500, "runway", True, "UNKNOWN", None, False),
+        ("runway left KIE: retired row refused as not in registry", "x" * 1500, "runway", False, "UNKNOWN", "not in registry", False),
         ("veo3_lite not published: UNKNOWN, no floor", "x" * 60, "veo3_lite", True, "UNKNOWN", None, False),
         ("unknown model fails", "test prompt", "not/a-real-video-model", False, "UNKNOWN", "not in registry", False),
         ("happyhorse 4000 CJK exceeds Chinese cap", "好" * 4000, "happyhorse-1-1/text-to-video", False, None,

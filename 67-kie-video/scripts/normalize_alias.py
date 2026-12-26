@@ -69,11 +69,6 @@ ALIAS_MAP = {
     "gemini omni": "gemini-omni-video",
     "gemini video": "gemini-omni-video",
     "gemini omni video": "gemini-omni-video",
-    # Runway variations
-    "runway": "runway",
-    "runway gen3": "runway",
-    "runway gen 3": "runway",
-    "runway video": "runway",
     # Veo variations
     "veo": "veo3",
     "veo3": "veo3",
@@ -140,9 +135,6 @@ FAMILY_OF = {
     "gemini-omni-video": [
         "gemini-omni-video",
     ],
-    "runway": [
-        "runway",
-    ],
     "veo3": [
         "veo3_lite",
     ],
@@ -184,7 +176,9 @@ def main(argv=None) -> int:
         assert normalize_alias("hailuo") == "minimax-h3"
         assert normalize_alias("happy horse 1.1") == "happyhorse-1-1"
         assert normalize_alias("gemini omni") == "gemini-omni-video"
-        assert normalize_alias("runway gen3") == "runway"
+        # Runway left KIE (deprecated): no family, no fabricated model
+        assert normalize_alias("runway gen3") is None
+        assert normalize_alias("runway") is None
         assert normalize_alias("veo 3.1") == "veo3"
         # every family maps to at least one real canonical id
         for fam, ids in FAMILY_OF.items():
