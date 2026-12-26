@@ -4,7 +4,7 @@ description: >
   Complete setup, credential management, and API router reference for KIE.ai, a
   unified API platform for generating images, videos, and audio through one API
   key and consistent async job conventions.
-version: v7.2.13
+version: v7.2.14
 metadata:
   version: "7.2.3"
   priority: CRITICAL
@@ -51,13 +51,13 @@ When dispatching media generation requests, use this routing architecture:
 
 1. **API key setup** — How to configure `KIE_API_KEY` in `~/.openclaw/secrets/.env` (and legacy paths), and verify it works with a credit/health check.
 2. **Generic Market API pattern** — Standard two-step async job flow:
-   - Create task: `POST https://api.kie.ai/api/v1/jobs/createTask`
-   - Query task: `GET https://api.kie.ai/api/v1/jobs/recordInfo?taskId=<TASK_ID>`
+   - Create task: `POST https://api.kie.ai/api/v1/jobs/createTask` (vendor fact; Skill 74 `catalog` is the live source for this endpoint, per-model paths and envelopes)
+   - Query task: `GET https://api.kie.ai/api/v1/jobs/recordInfo?taskId=<TASK_ID>` (Skill 74 `catalog` / `wait`)
    - States: `waiting`, `queuing`, `generating`, `success`, `fail` (HTTP 200 means accepted, not complete).
 3. **Dedicated API families** — Dedicated endpoints that bypass generic `createTask`:
    - Runway: `POST /api/v1/runway/generate`, `GET /api/v1/runway/record-detail`
    - Veo: `POST /api/v1/veo/generate`, `GET /api/v1/veo/record-info?taskId=XXX`
-   - Suno / Music: `POST /api/v1/generate`, `GET /api/v1/generate/record-info`
+   - Suno / Music: `POST /api/v1/jobs/createTask` with `ai-music-api/*` (current); the legacy `/api/v1/generate*` family is retired and refused by Skill 68
 4. **Callback vs polling policy**: Production batches dispatched through the Skill 74 route prefer Skill 46 (`callBackUrl`); stepped/exponential backoff for polling (initial 2-3s delay, respect 429, never hammer). Department exception: Presentations deck runs never use Skill 46 callbacks; they poll through the department's canonical engine (see `references/kie-common-rules.md` rule 4).
 5. **Rate limits and retention** — 20 new requests per 10s per account; 100+ concurrent running tasks. KIE documents 14 days for generated media but its task-detail page says result URLs typically expire after 24 hours; download/persist immediately.
 6. **Error codes** — Handling 401 (unauthorized), 402 (insufficient credits), 429 (rate limited), 422 (validation error), 500/501 (server/generation failed).
@@ -66,8 +66,9 @@ When dispatching media generation requests, use this routing architecture:
 ## Common Rules and Skill 74
 
 - **`references/kie-common-rules.md` is the single source of truth** for KIE authority order, endpoints, rate limits, polling, prompt caps, credit preflight, prices, retention, keys, model ids, the image pin and the prompt budget. Read it before this skill's other files; where another file disagrees with it, the common rules win.
-- **`references/kie-official-agent-docs-digest.md` is the digest of KIE's official agent docs** (the nine docs.kie.ai/ai-agent pages fetched 2026-10-09, with the vendor archive fingerprints). It records what was absorbed, the plain-English troubleshooting table, and the never-rules for vendor skills and chat-provider setups.
+- **`references/kie-official-agent-docs-digest.md` is the digest of KIE's official agent docs** (the nine docs.kie.ai/ai-agent pages fetched 2026-10-09, with the vendor archive fingerprints). It records what was absorbed, the plain-English troubleshooting table, and the never-rules for vendor skills and chat-provider setups, plus the 2026-12-25 note on KIE's own CLI/MCP (documented at kie.ai/cli, not installed).
 - **Skill 74 (`74-kie-live-adapter`) is the mechanics layer**, a dependency declared in `PREREQS.json` (optional: Skill 74 itself requires this skill first, and the modality skills fall back to static tables and curl when it is absent). Skills 66, 67 and 68 keep the policy (which model, which limits); they run `kie_live_adapter.py validate` (live schema, registry fallback) and `preflight` (balance must cover price x 1.30) before `submit --mode active`, then their own QC. Production batches on this route pass `--callback-url` of the Skill 46 relay. Presentations deck runs are not on this route: Skill 74 never runs inside a deck run, and decks learn completion by polling (rule 4 of the common rules).
+- **One paid route.** Every paid KIE call goes through Skill 74: `catalog` and `schema` give the live vendor facts (model ids, capabilities, endpoints, limits, price units, availability), `validate` and `prompt-budget --check` check the request, `quote` / `price` and `preflight` price it (balance must cover price x 1.30), then `submit --mode active`, `wait`, `save`. Skills 66, 67 and 68 keep the policy and read vendor facts (ids, limits, prices) from Skill 74 wherever its live catalog answers; the price authority (common rules rule 7, `kie_live_adapter.py price` / `quote`) is the only price source for a paid request. KIE now documents its own CLI and six-tool MCP at `kie.ai/cli`; neither is installed, and Skill 74 stays the one governed paid path.
 - Adapter health is part of this skill's QC: `qc-kie-setup.sh` checks the adapter is present and that `health --json` runs, hermetically (no network, placeholder key); set `KIE_QC_OFFLINE=1` to skip the live credit probe too. The same QC prints report-only findings for vendor skill folders and KIE chat-provider settings; it never mutates a box.
 
 ## Files in This Folder (Reading Order)
@@ -84,7 +85,7 @@ When dispatching media generation requests, use this routing architecture:
 - **Never install KIE's vendor agent skills** (`npx skills add https://kie.ai`); skill 74 is the one paid door. Never offer KIE as a chat provider for a coding agent (`api.kie.ai/anthropic`). See common rules rule 14.
 - **NEVER use OpenAI's endpoint format** (`/v1/images/generations`) for KIE. KIE has its own endpoint structure.
 - **All tasks are asynchronous.** A 200 response on task creation means the job was queued/accepted, NOT that it is finished.
-- **Rate limits:** Maximum 20 new tasks per 10 seconds per account. Maximum 10 status queries per second per API key. Obey HTTP 429 with backoff.
+- **Rate limits:** Maximum 20 new tasks per 10 seconds per account. Maximum 10 status queries per second per taskId. Obey HTTP 429 with backoff.
 - **Generated files expire:** KIE documents 14 days for generated media but its task-detail page says result URLs typically expire after 24 hours; download/persist immediately.
 - **For production batch jobs:** Use Skill 46 (kie-callback-relay) callback architecture rather than polling sequentially. **Presentations decks are the exception:** a deck run never uses Skill 46 callbacks and never dispatches through Skill 74; the Presentations engine (`build_deck.py`, `kie_generate.py`) batch-polls `recordInfo`, and that polling is the department's doctrine (Presentations department decision record, 2026-10-14).
 - **Department pipelines OVERRIDE defaults:** Never override a model pinned by Presentations (GPT-Image-2.6 only), Movie Producer, or department manifests.

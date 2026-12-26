@@ -1,3 +1,12 @@
+## [v7.2.14] - 2026-12-25 - one paid route explained, catalog facts pointer, rate wording
+
+- `SKILL.md`: new "One paid route" bullet: Skill 74 `catalog` and `schema` give the vendor facts (ids, capabilities, endpoints, limits, price units, availability), `validate` and `prompt-budget` check the request, `quote` / `price` and `preflight` price it at price x 1.30, then `submit --mode active`, `wait`, `save`; KIE's own CLI and six-tool MCP (kie.ai/cli, 2026-12-25) are documented but not installed, and Skill 74 stays the one governed paid path.
+- `SKILL.md`: createTask/recordInfo lines point at Skill 74 `catalog` for the live endpoint facts (HTTP 200 warning kept); Suno / Music line names the current `ai-music-api/*` createTask envelope and the retired legacy route; status-query rate corrected to "10 per second per taskId" to match `references/kie-common-rules.md` rule 3.
+- `references/kie-official-agent-docs-digest.md`: 2026-12-25 update recording KIE's first-party CLI/MCP and why policy is unchanged (neither installed; rule 14 stands).
+- `INSTRUCTIONS.md`: endpoint table marked as a worked example; live paths read from Skill 74 `catalog`; file-stream upload row named via the catalog pointer (the three upload routes live in Skill 74).
+- `tests/test_official_docs_port.py`: `SKILL_VERSIONS` pins refreshed to the shipped versions (07 7.2.14, 74 1.1.33, 66 2.2.20, 68 2.3.13).
+- Old price tables in `kie-setup-full.md` and the historical figures in `INSTRUCTIONS.md`/`EXAMPLES.md` are left in place: `kie-setup-full.md` still has named users (core reference pointer in `CORE_UPDATES.md`, `INSTALL.md`, `wire.sh`, and the Presentations decision record) and already carries the historical-snapshot notice pointing at Skill 74 `price`.
+
 ## [v7.2.12] - 2026-11-10 - repack kie-setup.skill from current source (no behaviour change)
 
 - `kie-setup.skill` rebuilt so its SKILL.md and kie-setup-full.md members equal the files in this folder. G3 patch bump for the repack.
