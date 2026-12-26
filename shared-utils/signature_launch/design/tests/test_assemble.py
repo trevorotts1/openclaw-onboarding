@@ -46,7 +46,7 @@ import stage_gate  # noqa: E402
 import validate_handoff  # noqa: E402
 conversion_check = _load("sl_conversion_check_test", HERE.parent / "conversion" / "conversion_check.py")
 
-PAY = "https://checkout.example.test/steady-week"
+PAY = "https://checkout.steadystudio.com/steady-week"
 FORM_ID = "frm-fixture-steady-1"
 OFFER = "Own Your Week"
 REASSURANCE = "No card needed today."

@@ -15,7 +15,7 @@ from html import unescape
 from urllib.parse import parse_qs, urlparse
 
 from .asking import visible_text
-from .writing import NO_PROOF
+from .writing import NO_PROOF, _design
 
 PLAIN_QUOTES = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
 TAG_RE = re.compile(r"<[^>]+>")
@@ -129,6 +129,17 @@ def check(html, body, brief=None, offer=None, destination=None, plan=None, proof
             if not any(_fold(label) == _fold(want) for label in labels):
                 problems.append(f"CTA: no button reads {want!r}, the promise's action; the page's buttons read "
                                 + ", ".join(repr(label) for label in labels))
+        design = _design()
+        check_address = getattr(getattr(design, "cp", None), "is_test_address", None)
+        for anchor in CTA_RE.finditer(html):
+            if anchor.group(1).lower() != "a":
+                continue
+            found = HREF_RE.search(anchor.group(2))
+            href = unescape(found.group(1)).strip() if found else ""
+            bad = check_address(href) if check_address else (not href or href == "#")
+            if bad:
+                label = " ".join(TAG_RE.sub(" ", anchor.group(3)).split())
+                problems.append(f"CTA: the button {label!r} points at a test or empty address ({href!r}); a finished page needs its real address")
 
     # -- terms --
     terms = offer_terms(brief, offer)
