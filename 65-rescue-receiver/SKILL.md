@@ -8,7 +8,7 @@ description: >
   tooling — never announces itself to the client, never touches client models
   or credentials.
 metadata:
-  version: "v23.6.15"
+  version: "v23.6.16"
   priority: HIGH
 ---
 

@@ -697,7 +697,7 @@ _MANAGED_BRIDGE_JS = r"""(function (cfg) {
     .replace('{funnel_id}', cfg.funnelId || '');
   async function readBlob() {
     const rec = await fetch(cfg.pageRead.path, {
-      method: cfg.pageRead.method, headers: authHeaders()});
+      method: cfg.pageRead.method, redirect: 'error', headers: authHeaders()});
     if (!rec.ok) { throw new Error('page-read:' + rec.status); }
     const page = await rec.json();
     const url = dig(page, cfg.pageDataUrlPath);
@@ -730,7 +730,7 @@ _MANAGED_BRIDGE_JS = r"""(function (cfg) {
       integrations: dig(blob, 'integrations') || {}
     };
     const res = await fetch(fill(cfg.autosave.path), {
-      method: cfg.autosave.method,
+      method: cfg.autosave.method, redirect: 'error',
       headers: Object.assign(authHeaders(), {'Content-Type': 'application/json'}),
       body: JSON.stringify(body)});
     if (!res.ok) { throw new Error('autosave:' + res.status); }
@@ -738,7 +738,7 @@ _MANAGED_BRIDGE_JS = r"""(function (cfg) {
   }
   async function readPage() {
     const rec = await fetch(fill(cfg.pageRead.path), {
-      method: cfg.pageRead.method, headers: authHeaders()});
+      method: cfg.pageRead.method, redirect: 'error', headers: authHeaders()});
     if (!rec.ok) { throw new Error('page-read:' + rec.status); }
     return rec.json();
   }

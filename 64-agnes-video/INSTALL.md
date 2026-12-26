@@ -105,7 +105,7 @@ STEP 3: SELF-TESTS
 
 7. Poll for the result (wait ~15s first), replacing the id:
 
-     curl -s --location --request GET \
+     curl -s --location --max-redirs 0 --request GET \
        'https://apihub.agnes-ai.com/agnesapi?video_id=YOUR_VIDEO_ID' \
        --header "Authorization: Bearer $AGNES_AI_API_KEY"
 

@@ -126,6 +126,36 @@ import u05_modules.golden_scoped as golden  # noqa: E402
 import u05_modules.negative_verifier as neg  # noqa: E402
 import u05_modules.workflow_reader as reader  # noqa: E402
 
+import urllib.request
+
+def _safe_http():
+    """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
+    import importlib.util, os, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents,
+             pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+    for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("safe_http", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def open_keyed(request, *args, context=None, **kwargs):
+        https = urllib.request.HTTPSHandler(context=context)
+        return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+
+    def open_download(request, *args, **kwargs):
+        for name in set(request.headers) - {"User-agent", "Accept", "Range"}:
+            request.add_unredirected_header(name, request.headers.pop(name))
+        return urllib.request.urlopen(request, *args, **kwargs)
+    return types.SimpleNamespace(open_keyed=open_keyed, open_download=open_download)
+
+_open_keyed = _safe_http().open_keyed
+
 EX_OK, EX_ERR, EX_STOP, EX_HELD, EX_MISMATCH = (
     reg.EX_OK, reg.EX_ERR, reg.EX_STOP, reg.EX_HELD, reg.EX_MISMATCH)
 EX_VIOLATION = 4  # enforced violation detected (self-test FAILED)
@@ -673,7 +703,7 @@ class _PitRailClient:
                      "Accept": "application/json",
                      "User-Agent": reg.CAF_BROWSER_UA})
         try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            with _open_keyed(req, timeout=15) as resp:
                 raw = resp.read().decode("utf-8") or "{}"
                 return json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as exc:
