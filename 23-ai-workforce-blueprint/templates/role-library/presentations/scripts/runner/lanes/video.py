@@ -22,6 +22,7 @@ R61: no model id, limit or price is typed here.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -43,6 +44,7 @@ except ImportError:  # loaded as a bare file with the scripts folder on the path
 from presentation_job import hardware_budget  # noqa: E402
 import build_webinar_video as bwv  # noqa: E402
 import webinar_ffmpeg as wf  # noqa: E402
+from runner.run_folder import save as _save_file  # noqa: E402
 
 AFTER = ("plan/outline",)
 VIDEO_LANE = "video"
@@ -51,6 +53,7 @@ JOIN_NAME = "join/deck"
 JOIN_FILE = "delivery/" + bwv.WEBINAR_FILENAME_TEMPLATE.format(deck_slug="deck")
 UPLOAD_NAME = "upload/video"
 UPLOAD_FILE = "delivery/video-upload.json"
+UPLOAD_INTENT = "delivery/.video-upload-intent.json"   # which video bytes were last sent to the library
 TIMING_FILE = "clips/video-timing.json"
 LENGTH_TOLERANCE_SEC = 2.0  # R53: the video's length equals the voice length within 2 seconds
 
@@ -309,11 +312,25 @@ def _upload_work(given):
     if not _media_connected():
         receipt["notes"].append("No media library is connected, so your video stays in your delivery folder.")
         return given.save(_json_text(receipt))
+    name = bwv.WEBINAR_FILENAME_TEMPLATE.format(deck_slug=slug)
     try:
-        record = bwv.upload_webinar(video, root, slug)
-    except Exception as exc:  # noqa: BLE001 -- a failed upload is a failed try the ladder handles
-        _fail("I could not put your video in your media library. I will try again.",
-              detail="%s: %s" % (type(exc).__name__, str(exc)[:300]))
+        mark = _sha256_of(video)
+    except OSError as exc:
+        _fail("I could not read the video to send it. I will try again.", detail=str(exc)[:300])
+    intent = _read_json(root / UPLOAD_INTENT)
+    record: Mapping[str, Any] = {}
+    if intent.get("name") == name and intent.get("sha") == mark:
+        # This very video was sent before and its answer was lost: look in the library before sending again.
+        file_id, url = _library_video(name, video.stat().st_size)
+        if file_id and url:
+            record = {"ghl_media_id": file_id, "ghl_url": url}
+    if not record:
+        _save_file(root, UPLOAD_INTENT, _json_text({"name": name, "sha": mark}))
+        try:
+            record = bwv.upload_webinar(video, root, slug)
+        except Exception as exc:  # noqa: BLE001 -- a failed upload is a failed try the ladder handles
+            _fail("I could not put your video in your media library. I will try again.",
+                  detail="%s: %s" % (type(exc).__name__, str(exc)[:300]))
     record = record if isinstance(record, Mapping) else {}
     url = str(record.get("ghl_url") or record.get("url") or "").strip()
     file_id = str(record.get("ghl_media_id") or record.get("fileId") or "").strip()
@@ -326,6 +343,37 @@ def _upload_work(given):
     receipt["deck_slug"] = slug
     receipt["notes"].append("Your video is in your media library.")
     return given.save(_json_text(receipt))
+
+
+def _sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _library_video(name: str, size: int) -> Tuple[str, str]:
+    """(file id, link) of a video already in the media library under this exact name and size, or ("", "")."""
+    try:
+        import ghl_media
+        location_id = ghl_media.resolve_location_id()
+        pit = ghl_media.resolve_location_pit()
+        listing = ghl_media.list_media(location_id, pit, media_type="file", query=name, limit=25)
+    except Exception:  # noqa: BLE001 -- a read that fails, or no token, leaves the upload as it was
+        return "", ""
+    for entry in listing.get("data") or []:
+        if not isinstance(entry, Mapping) or str(entry.get("name") or "").strip() != name:
+            continue
+        listed_size = next((entry[key] for key in ("size", "fileSize", "sizeBytes")
+                            if isinstance(entry.get(key), int) and not isinstance(entry.get(key), bool)), None)
+        if listed_size is not None and listed_size != size:
+            continue
+        file_id = str(entry.get("fileId") or entry.get("_id") or entry.get("id") or "").strip()
+        url = str(entry.get("url") or entry.get("fileUrl") or "").strip()
+        if file_id and url:
+            return file_id, url
+    return "", ""
 
 
 def _media_connected() -> bool:

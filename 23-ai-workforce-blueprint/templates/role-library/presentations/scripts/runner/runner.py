@@ -898,7 +898,9 @@ class Runner:
         gen_now = self._generation.get(target, 0)
         if self._ledger.is_done(target):
             target_unit = self._units[target]
+            asked = self._ladders[target].open_question  # a question restored by a restart is still the runner's
             self._ladders[target] = Ladder(target_unit.kind, target, run_id=self.run_id)
+            self._ladders[target].open_question = asked
             self._send("ready", target_unit, rung=1, reason="a check asked for it again")
             self._ready_at[target] = now
             self._priority[target] = HOLD_PRIORITY
