@@ -129,7 +129,7 @@ def finished_interview(tmp_path: Path, script=None) -> Path:
 # --- fakes for the runner subprocess (sitecustomize on PYTHONPATH) -----------------
 
 FAKES = r'''
-import io, json, os, re, struct, time, types, urllib.request
+import io, json, os, re, struct, time, types
 
 def _png(words):
     return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", 2560, 1440) + b"\x08\x02\x00\x00\x00" + words.encode()
@@ -201,7 +201,8 @@ class _FakeWriter:
         return types.SimpleNamespace(text=("This is the talk, written plainly and warmly, slide by slide. " * 40))
 
 def _patch():
-    urllib.request.urlopen = _FakeKie().urlopen
+    import build_deck
+    build_deck._open_keyed = build_deck._open_download = _FakeKie().urlopen
     try:
         from runner import writer_client
         writer_client.WriterClient.detect = classmethod(lambda cls, mode=None, **kw: _FakeWriter())
@@ -431,6 +432,39 @@ def _no_fish_needed(run_dir: Path) -> None:
 
     report = preflight.check(run_dir, probe=lambda tool: tool != "fish_audio_key")
     assert not [m for m in report.missing if m.tool == "fish_audio_key"], report.missing
+
+
+def test_chat_interview_saves_the_picked_look_and_people_cast(tmp_path):
+    """A chat interview keeps the look and people answers: the slides use the picked look."""
+    sys.path.insert(0, str(SCRIPTS))
+    run_dir = finished_interview(tmp_path, script={
+        "look": "b", "people_in_pictures": "audience", "people_who": "mostly_women"})
+    from runner.lanes import prompts
+    from runner.run_folder import ensure_run_from_interview
+
+    ensure_run_from_interview(run_dir)
+    style = json.loads((run_dir / "plan" / "style.json").read_text(encoding="utf-8"))
+    assert style == {"family": "Montserrat",
+                     "palette": {"background": "#FFF7F2", "primary": "#C8104E",
+                                 "secondary": "#231F20", "ink": "#231F20"},
+                     "look": "b", "set": 1, "label": "Bold Crimson"}, style
+    assert prompts._style_for(run_dir)["palette"]["primary"] == "#C8104E"
+    cast = json.loads((run_dir / "plan" / "cast.json").read_text(encoding="utf-8"))
+    expected = [{"role": "a listener", "descriptor": "a woman in her forties"}]
+    assert cast["default"] == expected, cast
+    assert prompts._cast_for(run_dir, 1, {}, {}) == expected
+
+
+def test_chat_interview_with_no_people_writes_no_cast_and_keeps_look_a(tmp_path):
+    sys.path.insert(0, str(SCRIPTS))
+    run_dir = finished_interview(tmp_path, script={"look": "a", "people_in_pictures": "no_people"})
+    from runner.run_folder import ensure_run_from_interview
+
+    ensure_run_from_interview(run_dir)
+    style = json.loads((run_dir / "plan" / "style.json").read_text(encoding="utf-8"))
+    assert style["look"] == "a" and style["label"] == "Warm Ivory"
+    assert style["palette"]["primary"] == "#C9A24B"
+    assert not (run_dir / "plan" / "cast.json").exists()
 
 
 def test_second_round_script_only_buys_no_voice(tmp_path):

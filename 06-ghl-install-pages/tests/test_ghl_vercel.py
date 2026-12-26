@@ -594,7 +594,6 @@ class TestResolveTokenStoreFallback:
 import io  # noqa: E402
 import json as _json  # noqa: E402
 import urllib.error  # noqa: E402
-import urllib.request  # noqa: E402
 
 
 class _LiveResp:
@@ -636,7 +635,7 @@ class TestLivePathMakePublic:
             raise urllib.error.HTTPError(url, 404, "Not Found", {},
                                          io.BytesIO(b'{"error": {"code": "not_found"}}'))
 
-        monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+        monkeypatch.setattr(gv.ghl_github_archive, "_open_keyed", fake_urlopen)
         assert gv.make_public("dpl_live1", "fake", requester=None) is True
         assert ("PATCH", f"{_API}/v9/projects/{_PROJECT_ID}",
                 {"ssoProtection": None, "passwordProtection": None}) in seen

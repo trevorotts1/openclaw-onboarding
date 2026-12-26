@@ -138,7 +138,7 @@ class TestHttpJsonAuthClassification:
     def test_401_raises_auth_error(self, monkeypatch):
         def fake_urlopen(req, timeout=None):
             raise _http_error(401, body=b'{"code":401,"msg":"Unauthorized"}')
-        monkeypatch.setattr(bd.urllib.request, "urlopen", fake_urlopen)
+        monkeypatch.setattr(bd, "_open_keyed", fake_urlopen)
         with pytest.raises(bd.AuthError) as exc_info:
             bd._http_json("POST", bd.CREATE_URL, "deadbeef", body={})
         assert "401" in str(exc_info.value)
@@ -147,21 +147,21 @@ class TestHttpJsonAuthClassification:
     def test_403_raises_auth_error(self, monkeypatch):
         def fake_urlopen(req, timeout=None):
             raise _http_error(403, body=b"forbidden")
-        monkeypatch.setattr(bd.urllib.request, "urlopen", fake_urlopen)
+        monkeypatch.setattr(bd, "_open_keyed", fake_urlopen)
         with pytest.raises(bd.AuthError):
             bd._http_json("POST", bd.CREATE_URL, "deadbeef", body={})
 
     def test_429_raises_rate_limited_not_auth(self, monkeypatch):
         def fake_urlopen(req, timeout=None):
             raise _http_error(429)
-        monkeypatch.setattr(bd.urllib.request, "urlopen", fake_urlopen)
+        monkeypatch.setattr(bd, "_open_keyed", fake_urlopen)
         with pytest.raises(bd.RateLimited):
             bd._http_json("POST", bd.CREATE_URL, "deadbeef", body={})
 
     def test_500_raises_runtime_error_not_auth(self, monkeypatch):
         def fake_urlopen(req, timeout=None):
             raise _http_error(500, body=b"oops")
-        monkeypatch.setattr(bd.urllib.request, "urlopen", fake_urlopen)
+        monkeypatch.setattr(bd, "_open_keyed", fake_urlopen)
         with pytest.raises(RuntimeError) as exc_info:
             bd._http_json("POST", bd.CREATE_URL, "deadbeef", body={})
         assert "500" in str(exc_info.value)
@@ -187,7 +187,7 @@ class TestRenderSlideFailsFast:
         def no_sleep(seconds):
             sleeps.append(seconds)
 
-        monkeypatch.setattr(bd.urllib.request, "urlopen", fake_urlopen)
+        monkeypatch.setattr(bd, "_open_keyed", fake_urlopen)
         monkeypatch.setattr(bd.time, "sleep", no_sleep)
 
         started = time.monotonic()
@@ -239,7 +239,7 @@ class TestRenderSlideFailsFast:
         def no_sleep(seconds):
             sleeps.append(seconds)
 
-        monkeypatch.setattr(bd.urllib.request, "urlopen", fake_urlopen)
+        monkeypatch.setattr(bd, "_open_keyed", fake_urlopen)
         monkeypatch.setattr(bd.time, "sleep", no_sleep)
 
         with pytest.raises(RuntimeError) as exc_info:

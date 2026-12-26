@@ -222,15 +222,15 @@ def test_cafclient_sends_the_browser_ua_on_the_live_requests():
                         .get("user-agent"))
         return _FakeResp()
 
-    real = urllib.request.urlopen
+    real = reg._open_keyed
     try:
-        urllib.request.urlopen = _open
+        reg._open_keyed = _open
         client = reg.CafClient("tok_probe")
         client.list_custom_fields("loc_probe")
         client.create_custom_field("loc_probe", "anthology_cover_choice",
                                    "SINGLE_OPTIONS")
     finally:
-        urllib.request.urlopen = real
+        reg._open_keyed = real
     assert captured and all(ua == reg.CAF_BROWSER_UA for ua in captured), (
         "browser User-Agent not sent on every request: %r" % captured)
 

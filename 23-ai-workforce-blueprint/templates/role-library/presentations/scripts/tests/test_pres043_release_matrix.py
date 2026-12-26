@@ -34,7 +34,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import urllib.request
 from pathlib import Path
 
 import pytest
@@ -502,16 +501,10 @@ def _sandbox_cc_double():
 
 
 def _install_urlopen(opener):
-    import urllib.error  # noqa: E402
+    import cc_board  # noqa: E402
 
-    real = urllib.request.urlopen
-
-    def fake(req, timeout=None):
-        if isinstance(req, str):
-            return real(req, timeout=timeout)
-        return opener(req, timeout)
-
-    urllib.request.urlopen = fake
+    real = cc_board._open_keyed
+    cc_board._open_keyed = lambda req, timeout=None: opener(req, timeout)
     return real
 
 
@@ -545,7 +538,7 @@ def test_board_updates_are_task_bound(tmp_path):
         refs = [store["tasks"][t]["source_ref"] for t in tids]
         assert refs[0] != refs[1]
     finally:
-        urllib.request.urlopen = real
+        cc_board._open_keyed = real
 
 
 def test_board_disabled_continues_ungrouped(tmp_path):

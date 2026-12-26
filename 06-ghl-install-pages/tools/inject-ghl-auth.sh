@@ -356,7 +356,7 @@ read -r -d '' INJECT_JS <<'JS' || true
   let i = null, lastErr = "";
   for (let attempt = 1; attempt <= LC_MAX_ATTEMPTS; attempt++) {
     try {
-      const resp = await fetch(lc.url, { method: lc.method || "GET", headers: lcHeaders, mode: "cors", credentials: "omit" });
+      const resp = await fetch(lc.url, { method: lc.method || "GET", headers: lcHeaders, mode: "cors", credentials: "omit", redirect: "error" });
       if (resp.status !== 200) {
         const body = (await resp.text()).slice(0, 200);
         // 401/403/1010 = bot-check/clearance not yet warm; 5xx/429 = transient.

@@ -33,6 +33,29 @@ import math
 import urllib.request
 import urllib.error
 
+
+def _safe_http():
+    """shared-utils/safe_http.py beside this decision core: a key never follows a redirect. No process environment or home
+    paths in this core, so the helper is found from this file and an older box gets the refusal in short."""
+    import importlib.util, pathlib
+    helper = pathlib.Path(__file__).resolve().parents[2] / "safe_http.py"
+    try:
+        spec = importlib.util.spec_from_file_location("safe_http", helper)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.open_keyed
+    except Exception:
+        class Refuse(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *args):
+                return None
+
+        def open_keyed(request, *args, context=None, **kwargs):
+            https = urllib.request.HTTPSHandler(context=context)
+            return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+        return open_keyed
+
+_open_keyed = _safe_http()
+
 ENDPOINT = "https://openrouter.ai/api/alpha/decisions"
 REQUESTED_MODEL = "typesafe/jev-1.13"
 MODEL_FAMILY = "typesafe/jev-1.13"
@@ -321,7 +344,7 @@ def _urllib_transport(url, headers, body_bytes, timeout):
         url, data=body_bytes, headers=headers, method="POST"
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _open_keyed(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             return resp.status, json.loads(raw) if raw.strip() else {}
     except urllib.error.HTTPError as exc:

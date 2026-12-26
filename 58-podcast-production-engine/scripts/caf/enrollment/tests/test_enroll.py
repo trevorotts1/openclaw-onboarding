@@ -1,7 +1,7 @@
 """Unit tests for the Podcast Engine enrollment layer (PRD Step 17).
 
 Every test is hermetic. No live CRM is ever contacted: caf is replaced by an
-injected fake runner, and the one REST-fallback test monkeypatches requests.post.
+injected fake runner, and the one REST-fallback test monkeypatches requests.Session.post.
 A test that shells out to the real caf or reaches the network is a hard failure
 by construction (the real runner is never passed in).
 
@@ -305,7 +305,7 @@ def test_rest_fallback_used_when_caf_enroll_fails(monkeypatch):
         return _Resp()
 
     import requests
-    monkeypatch.setattr(requests, "post", fake_post)
+    monkeypatch.setattr(requests.Session, "post", lambda self, url, **kw: fake_post(url, **kw))
 
     # caf enroll fails (rc!=0) but reads succeed; tags confirm on re-read.
     state = {"workflows": {en.WF_04: {"id": "W04", "trigger": "direct_add"},
@@ -330,7 +330,7 @@ def test_rest_fallback_429_full_stop(monkeypatch):
         status_code = 429
 
     import requests
-    monkeypatch.setattr(requests, "post", lambda url, **k: _Resp())
+    monkeypatch.setattr(requests.Session, "post", lambda self, url, **k: _Resp())
     with pytest.raises(en.RateLimited):
         en.enroll_via_rest("C9", "W1", "pit-token", "LOC")
 

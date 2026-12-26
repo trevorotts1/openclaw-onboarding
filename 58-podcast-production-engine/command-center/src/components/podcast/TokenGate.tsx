@@ -29,6 +29,7 @@ export default function TokenGate() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: token.trim() }),
+        redirect: 'error',
       });
       if (res.ok) {
         setToken('');

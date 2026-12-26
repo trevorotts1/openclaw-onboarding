@@ -82,7 +82,7 @@ def _patch_owner_ids_oracle(real_ids):
         raise AssertionError(f"unexpected oracle URL {req.full_url!r}")
 
     patches = [
-        _mock.patch.object(cc_board.urllib.request, "urlopen", _fake_open),
+        _mock.patch.object(cc_board, "_open_keyed", _fake_open),
         _mock.patch.object(cc_board, "board_config", return_value={
             "base_url": "https://cc.example.test",
             "token": "tok-test",
@@ -2926,8 +2926,7 @@ def test_kie_balance_preflight():
     # NOT {"data": {"credit": N}}. _fetch_kie_balance must read the bare-number form
     # (a prior parser only handled the dict form and false-aborted every real run with
     # ample credits). Lock the live shape.
-    import urllib.request as _ur
-    _orig = _ur.urlopen
+    _orig = build_deck._open_keyed
 
     class _FakeResp:
         def __init__(self, body): self._b = body.encode()
@@ -2935,13 +2934,13 @@ def test_kie_balance_preflight():
         def __enter__(self): return self
         def __exit__(self, *a): return False
     try:
-        _ur.urlopen = lambda *a, **k: _FakeResp(
+        build_deck._open_keyed = lambda *a, **k: _FakeResp(
             '{"code":200,"msg":"success","data":1951.33}')
         bal = build_deck._fetch_kie_balance("stub-key")
         if abs(bal - 1951.33) > 0.01:
             fails.append(f"KIE-BALANCE: live {{data:<number>}} shape misparsed as {bal!r}")
     finally:
-        _ur.urlopen = _orig
+        build_deck._open_keyed = _orig
     print(f"KIE-BALANCE (3C)             -> {'PASS' if not fails else 'FAIL'}")
     return fails
 

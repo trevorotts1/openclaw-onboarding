@@ -134,6 +134,8 @@ Full 14-op table in references/music.md. Highlights:
 
 Exit 2 = do NOT dispatch. Fix the payload, do not bypass the validator.
 
+DIRECT EXECUTION MANDATE (owner order 2026-12-25): a request to create/generate/make music, TTS or sounds is executed BY YOU in this session via the sequences below. Do not route it to a card INSTEAD of generating, do not log a note and stop, do not ask the owner to pick escalate-vs-generate. The request to create is the direction to execute.
+
 ## Dispatch through Skill 74 (TTS, Market createTask)
 
 This skill owns the policy: which model, the limits, the enums, the STT gate. Skill 74

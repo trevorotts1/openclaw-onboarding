@@ -276,16 +276,31 @@ def http_request(
     """
     if requests is None:  # pragma: no cover
         raise MediaError("The 'requests' library is required but not installed.")
-    response = requests.request(
-        method,
-        url,
-        headers=headers,
-        params=params,
-        data=data,
-        files=files,
-        timeout=timeout,
-        allow_redirects=allow_redirects,
-    )
+    if bucket:
+        # keyed call (Location PIT bearer): never follow a redirect
+        session = requests.Session()
+        session.max_redirects = 0
+        response = session.request(
+            method,
+            url,
+            headers=headers,
+            params=params,
+            data=data,
+            files=files,
+            timeout=timeout,
+        )
+    else:
+        # public CDN reachability (no credential) still follows a redirect
+        response = requests.request(
+            method,
+            url,
+            headers=headers,
+            params=params,
+            data=data,
+            files=files,
+            timeout=timeout,
+            allow_redirects=allow_redirects,
+        )
     if bucket and getattr(response, "status_code", None) == 429:
         raise RateLimited(
             "Convert and Flow rate limit (429). Full stop; hold-queue and "
@@ -1010,6 +1025,17 @@ def _self_test() -> bool:
         # exercise the 429 branch directly through a fake requests layer
         _saved = globals().get("requests")
         class _FakeRequests:
+            class _Session:
+                max_redirects = 0
+
+                @staticmethod
+                def request(*a: Any, **k: Any) -> Any:
+                    return _RateResp()
+
+            @classmethod
+            def Session(cls) -> Any:
+                return cls._Session()
+
             @staticmethod
             def request(*a: Any, **k: Any) -> Any:
                 return _RateResp()

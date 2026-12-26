@@ -433,7 +433,7 @@ class KieKvPoller {
 
   /** Minimal fetch wrapper (uses native fetch available in Node 18+) */
   async _fetch(url, opts = {}) {
-    return fetch(url, opts);
+    return fetch(url, { ...opts, redirect: 'error' });
   }
 }
 
