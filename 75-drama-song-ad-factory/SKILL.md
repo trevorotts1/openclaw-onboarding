@@ -1037,7 +1037,7 @@ only while a key is present; a run without that answer behaves exactly as today.
   2026-12-01): 10 clips = 20 pictures, a 90 s ad = 9 clips = 18 pictures. A clip
   missing either picture is refused `AGNES_END_FRAME_MISSING` before anything is
   reserved. The same rule holds for every image-to-video model that takes an end frame
-  (MiniMax H3, Seedance, Veo, Wan, Kling 3.0 and 2.5, PixVerse transition, Hailuo 02);
+  (MiniMax H3, Veo, Wan, Kling 3.0 and 2.5, PixVerse transition, Hailuo 02);
   only a non-H3 model that cannot take both may keep the start picture, named
   `END_FRAME_UNSUPPORTED:<model>`. **Agnes runs are capped at 5 minutes** (Trevor 2026-10-13) - the
   10-minute long version is KIE-only - and no run is ever split across days.

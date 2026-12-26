@@ -82,7 +82,7 @@ This skill exposes **only `KIE_API_KEY`** in the client `.env`. Operator keys NE
 - `DEPENDENCY-MANIFEST.md` — the §A no-vendoring decision
 - `kie-adapters/` — our two Kie.AI BaseTool adapters (copied into the clone at install)
   - `tools/graphics/kie_image.py`: Kie image generation (gpt-image-2-6/*); thin wrapper over Skill 74 plus the embedded, hash-locked copy of Skill 74's client
-  - `tools/video/kie_video.py`: Kie video generation (gemini-omni-video / seedance / veo3_lite); thin wrapper over Skill 74 (reads the embedded client from `kie_image.py` when Skill 74 is not installed)
+  - `tools/video/kie_video.py`: Kie video generation (gemini-omni-video / veo3_lite); thin wrapper over Skill 74 (reads the embedded client from `kie_image.py` when Skill 74 is not installed)
 - `scripts/` — the deterministic **attestation spine** (OUR code; gates AROUND OpenMontage, never vendors it). See the binding "Attestation spine" section in `INSTRUCTIONS.md`.
   - `executive_producer.py` — the gate-and-attest driver (5 DMAIC phases; `AF-VID-PHASE-SKIPPED`)
   - `video_build_check.py` — receipt validators + the V-CONTROL postflight gate
