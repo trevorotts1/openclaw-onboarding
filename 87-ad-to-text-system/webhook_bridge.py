@@ -462,7 +462,8 @@ def signed_inbound_payload(handoff, observed, *, now_ms=None, original=None):
         body["ownership"]["activeAgentId"] = ownership["activeAgentId"]
     if delivery is not None:
         body["delivery"] = delivery
-    body["nowMs"] = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    if now_ms is not None:
+        body["nowMs"] = int(now_ms)
     return body
 
 

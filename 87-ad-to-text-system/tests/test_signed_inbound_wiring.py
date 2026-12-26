@@ -169,6 +169,12 @@ class SignedInboundPayloadTests(unittest.TestCase):
         self.assertEqual(body["nowMs"], 5000)
         self.assertNotIn("delivery", body)
 
+    def test_payload_omits_nowMs_by_default_so_cc_uses_server_time(self):
+        body = bridge.signed_inbound_payload(self.handoff, self.observed)
+        self.assertNotIn("nowMs", body)
+        injected = bridge.signed_inbound_payload(self.handoff, self.observed, now_ms=5000)
+        self.assertEqual(injected["nowMs"], 5000)
+
     def test_payload_keeps_null_that_original_also_has(self):
         original = {**self.original, "conversationProviderId": None}
         body = bridge.signed_inbound_payload(self.handoff, self.observed, original=original)
@@ -503,6 +509,7 @@ class ProcessSignedInboundWiringTests(unittest.TestCase):
         self.assertEqual(body["message"]["record"]["messageTypeId"], 2)
         self.assertNotIn("type", body["message"]["record"])
         self.assertEqual(body["conversation"]["record"]["id"], THREAD)
+        self.assertNotIn("nowMs", body)
         self.assertIn("permission", body)
         self.assertNotIn("campaignId", body)
         self.assertNotIn("route", body)

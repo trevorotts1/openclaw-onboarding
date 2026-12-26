@@ -135,7 +135,8 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
     capture = capture_callback(capture_directory(), raw, signature, kid)
     handoff = join_handoff(capture, os.environ["AD_TO_TEXT_GHL_KEYRING"],
                            api_key=os.environ.get("GOHIGHLEVEL_API_KEY"))
-    body = signed_inbound_payload(handoff, observed, now_ms=int(time.time() * 1000), original=original)
+    # Do NOT send nowMs: CC must use server time so queued/retried delivery cannot freeze freshness.
+    body = signed_inbound_payload(handoff, observed, original=original)
     return submit_signed_inbound(signed_inbound_envelope(body))
 
 
