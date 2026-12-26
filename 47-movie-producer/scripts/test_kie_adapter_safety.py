@@ -104,8 +104,10 @@ def main() -> int:
     ft = transport()
     ft.record_queue = [RUNNING] * 400
     res = base.fresh_tool(vid, "KieVideo", ft).execute({"prompt": "a calm lake", "model": "bytedance/seedance-1.5-pro", "output_path": str(tmp / "s.mp4")})
-    check("seedance timeout: unresolved with the task id, no second job",
-          res.success is False and res.data.get("kie_task_id") == "task-1" and len(ft.create_calls) == 1, detail=str(res.data))
+    check("seedance is refused before any call: exact retirement sentence, no createTask, no task id",
+          res.success is False
+          and res.error == "kie_video: bytedance/seedance-1.5-pro is no longer offered by KIE; choose veo3_lite or gemini-omni-video instead."
+          and ft.create_calls == [] and ft.calls == [] and res.data.get("kie_task_id") is None, detail=repr(res.error))
 
     print("== 1b. a LOST createTask answer that is not a socket error is unknown too (gateway 502 page, any 5xx) ==")
     ft = transport()
@@ -122,7 +124,10 @@ def main() -> int:
     ft2 = transport()
     ft2.create_raw = (502, b"Bad Gateway")
     res2 = base.fresh_tool(vid, "KieVideo", ft2).execute({"prompt": "a calm lake", "model": "bytedance/seedance-1.5-pro", "output_path": str(tmp / "s2.mp4")})
-    check("seedance createTask HTTP 502: unresolved, sent once", res2.success is False and len(ft2.create_calls) == 1 and res2.data.get("needs_repoll") is True)
+    check("seedance request with an armed 502 gateway: refused before any call, sent zero times, no repoll flag",
+          res2.success is False and ft2.create_calls == [] and ft2.calls == []
+          and "is no longer offered by KIE" in (res2.error or "") and not res2.data.get("needs_repoll"),
+          detail=repr(res2.error))
     ft = transport()
     ft.veo_raw = (502, b"Bad Gateway")
     res = base.fresh_tool(vid, "KieVideo", ft).execute({"prompt": "a calm lake", "model": "veo3_fast", "output_path": str(tmp / "v2.mp4")})
@@ -190,8 +195,7 @@ def main() -> int:
                 os.environ[k] = v
 
     print("== 3. owner rule 12: below 80 percent rejected, 80-95 percent warns and expands, 95 passes, 101 refused ==")
-    for name, mod, cls, extra in (("image", img, "KieImage", {}), ("video gemini", vid, "KieVideo", {}),
-                                  ("video seedance", vid, "KieVideo", {"model": "bytedance/seedance-1.5-pro"})):
+    for name, mod, cls, extra in (("image", img, "KieImage", {}), ("video gemini", vid, "KieVideo", {})):
         def run(n):
             ft = transport()
             ft.prompt_max = 1000   # hard floor 800, 95 percent target 950
@@ -209,6 +213,15 @@ def main() -> int:
         check(f"{name}: 95 percent passes and is submitted", res.success is True and len(ft.create_calls) == 1, detail=str(getattr(res, "error", "")))
         res, ft = run(1010)
         check(f"{name}: 101 percent is refused with the characters to cut", res.success is False and "CUT exactly 10" in (res.error or "") and ft.create_calls == [])
+    for n in (790, 800, 950, 1010):
+        ft = transport()
+        ft.prompt_max = 1000
+        res = base.fresh_tool(vid, "KieVideo", ft).execute({
+            "prompt": "x" * n, "model": "bytedance/seedance-1.5-pro", "output_path": str(tmp / f"sd{n}.mp4")})
+        check(f"video seedance: {n} chars -> retirement sentence, no prompt-band text, nothing sent",
+              res.success is False
+              and res.error == "kie_video: bytedance/seedance-1.5-pro is no longer offered by KIE; choose veo3_lite or gemini-omni-video instead."
+              and ft.calls == [], detail=repr(res.error))
     ft = transport()
     ft.prompt_max = 1000
     res = base.fresh_tool(vid, "KieVideo", ft).execute({"prompt": "x" * 100, "output_path": str(tmp / "gf.mp4")})
