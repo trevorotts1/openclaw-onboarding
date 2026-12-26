@@ -100,5 +100,26 @@ class SmsNullOptionalSubtypeTests(unittest.TestCase):
             self.assertEqual(crm.claim_inbound(claim_job, result)["decision"], "record-only")
 
 
+    def test_explicit_null_primary_type_is_still_rejected(self):
+        for label in ("SMS", "TYPE_CUSTOM_SMS"):
+            for valid_optionals in ({}, {"messageTypeId": 20, "messageTypeString": "TYPE_CUSTOM_SMS"},
+                                    {"messageTypeId": None, "messageTypeString": "TYPE_CUSTOM_SMS"}):
+                record = {"messageType": label, "type": None, "messageTypeId": None,
+                          "messageTypeString": None, "conversationProviderId": "custom-1", **valid_optionals}
+                with self.assertRaises(crm.InstallationBlocked):
+                    inbound.sms_kind(record, webhook=False)
+            # Conflicting non-null evidence cannot make the null primary type acceptable.
+            with self.assertRaises(crm.InstallationBlocked):
+                inbound.sms_kind({"messageType": label, "type": None, "messageTypeId": 2,
+                                  "messageTypeString": "TYPE_SMS", "conversationProviderId": "custom-1"}, webhook=False)
+
+    def test_missing_primary_type_key_keeps_previous_behavior(self):
+        self.assertEqual(inbound.sms_kind({"messageType": "SMS"}, webhook=False), 2)
+        self.assertEqual(inbound.sms_kind({"messageType": "TYPE_CUSTOM_SMS",
+                                           "conversationProviderId": "custom-1"}, webhook=False), 20)
+        self.assertEqual(inbound.sms_kind({"messageType": "TYPE_CUSTOM_SMS",
+                                           "conversationProviderId": "custom-1",
+                                           "messageTypeId": None, "messageTypeString": None}, webhook=False), 20)
+
 if __name__ == "__main__":
     unittest.main()
