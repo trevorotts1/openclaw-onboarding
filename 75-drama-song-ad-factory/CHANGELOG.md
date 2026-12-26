@@ -4,6 +4,12 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.266 - 2026-12-25 - an older page service is sent the delivery once after a crash
+
+- `scripts/core/engine/deliver.py` `_premiere`: when the page already shows this tall link and no wide link, the engine asks the page's `/api/studio/health`. A service older than 0.2.0 (which kept no `delivery.wide_url`) is taken as having landed the tall link and nothing is sent again; a 0.2.0 service still gets the wide link. Before, an engine killed after the send posted the same body once more to an older service (U39-R5-ADV-1); no second message ever went to the client.
+- `mini-app/service/src/index.js`: `SERVICE_VERSION` is `0.2.0` (the service that keeps `delivery.wide_url`).
+- Test: `scripts/ds_tests/test_ds_u39.py` `test_premiere_sends_wide_url_only_for_both_and_a_retry_after_a_kill_sends_nothing_twice`.
+
 ## v2.9.265 - 2026-12-25 - a quick test's clip prompt is briefed before a writer may start it
 
 - `scripts/core/engine/quick_test.py` `_start`: the test's `prompt-clip-test-NN` items are created with `clips.HOLD` in `waits_for` (they were `[]`), so a writer cannot start one in the beat the test is created, before `clips.py` has briefed it with its pictures, beats and sound. `clips.py` then briefs it and removes HOLD as for any clip prompt.
