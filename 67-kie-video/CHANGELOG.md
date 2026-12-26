@@ -4,6 +4,12 @@ All notable changes to this skill are documented here.
 
 ---
 
+## [v2.1.18] - 2026-12-25 - new KIE video models visible from the Skill 74 catalog; no default changes
+
+- `scripts/adapter_bridge.py`: read-only catalog helpers `catalog_model` (`catalog --model ID`) and `catalog_discover` (`discover --modality video`); absent or broken adapter still returns None.
+- `scripts/select_video_model.py`: when a request names a model the static registry does not carry (canonical id token, or a versioned title/id phrase such as "kling 4.5 preview" or "muse video 2.0"), the Skill 74 catalog is asked and the named model is selected as an explicit pick. Retired/unconfirmed, wrong-modality or unknown catalog rows are refused with a clear reason and no substitute. A static canonical id or alias still wins; nothing from the catalog is ever a default (Kling 4.5 Preview, Muse Video 2.0 and others become visible only when named). Clip-plan note reads the catalog duration maximum for catalog-only models. Ordinary requests never call the bridge (slash id token or uncovered dotted version required).
+- `tests/test_catalog_visibility.py`: 7 tests with a fake Skill 74 CLI (no network, no key): visibility by id and title, image-to-video route pick, default unchanged, retired/unconfirmed refused, wrong modality refused, adapter-down static fallback, clip-plan note from catalog limit, and validate_payload routing a new model to Skill 74.
+
 ## [v2.1.11] - 2026-12-04 - correct H3 first/last frame capability
 
 - KIE's [H3 image-to-video request example](https://docs.kie.ai/market/minimax-h3/image-to-video) includes both fields; the catalog now reports a paired request rather than only one endpoint image. The separate reference-to-video endpoint retains its nine-image maximum.

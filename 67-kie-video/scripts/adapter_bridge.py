@@ -50,3 +50,30 @@ def validate(model, input_obj):
             json.dump(input_obj, fh)
         got = run(["validate", "--model", model, "--payload", f, "--json"])
     return got[1] if got else None
+
+def _answer(args):
+    got = run(args)
+    if not got:
+        return False, None
+    j = got[1]
+    return True, j if isinstance(j, dict) else None
+
+def catalog_model(model):
+    """Skill 74 `catalog --model ID` -> {"reachable": bool, "record": dict|None, "error": str|None}."""
+    reachable, j = _answer(["catalog", "--model", model, "--json"])
+    rec, err = None, None
+    if reachable and j is not None:
+        if j.get("state") == "success" and isinstance(j.get("data"), dict):
+            rows = j["data"].get("models") or []
+            rec = rows[0] if rows and isinstance(rows[0], dict) else None
+        elif isinstance(j.get("error"), dict):
+            err = j["error"].get("msg")
+    return {"reachable": reachable, "record": rec, "error": err}
+
+def catalog_discover(modality="video", limit=500):
+    """Skill 74 `discover --modality video` rows [{model,title,provider,taskType,pricingDesc}], or None when down."""
+    reachable, j = _answer(["discover", "--modality", modality, "--limit", str(limit), "--json"])
+    if reachable and j is not None and j.get("state") == "success" and isinstance(j.get("data"), dict):
+        rows = j["data"].get("models") or []
+        return [r for r in rows if isinstance(r, dict) and r.get("model")]
+    return None

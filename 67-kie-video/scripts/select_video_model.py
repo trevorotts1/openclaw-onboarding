@@ -6,7 +6,12 @@ select_video_model.py - Skill 67 kie-video model selector.
 Maps a natural-language video request to a KIE canonical_model_id, or
 returns valid=false with an alternative when the request cannot be served.
 
-STDLIB PYTHON3 ONLY. Deterministic. No network. No secrets read.
+New KIE video models become visible from the Skill 74 catalog without editing this table: when
+the request names a model id, or a versioned model title, that the static registry below does
+not carry, the catalog is asked and the named model is selected as an explicit pick. Nothing
+is ever made a default from the catalog and no default in REGISTRY changes by itself.
+
+STDLIB PYTHON3 ONLY. No secrets read. Deterministic when the Skill 74 bridge is absent.
 
 Exit codes:
   0  selected (valid=true)
@@ -20,6 +25,9 @@ import json
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import adapter_bridge  # noqa: E402  (Skill 74 bridge; optional at runtime)
 
 VERSION = "2.1.0"
 
@@ -594,6 +602,115 @@ def registry_by_id():
     return _REG_BY_ID
 
 
+_CATALOG_MEMO = {}  # per-process cache for the Skill 74 catalog lookups used by this selector
+
+def _normkey(s):
+    return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
+
+def _catalog_rows():
+    """Video rows from Skill 74 `discover` that the static registry does not carry. [] when down."""
+    if "rows" not in _CATALOG_MEMO:
+        rows = adapter_bridge.catalog_discover("video") or []
+        _CATALOG_MEMO["rows"] = [r for r in rows if r.get("model") not in MODEL_TO_FAMILY]
+    return _CATALOG_MEMO["rows"]
+
+def _catalog_phrase_len(row, norm):
+    best = 0
+    for p in (normalize(row.get("title") or ""), normalize(row.get("model") or "")):
+        if p and len(p) >= 6 and re.search(r"\d", p) and re.search(
+                r"(^|[\s,.!?/])" + re.escape(p) + r"($|[\s,.!?/])", norm):
+            best = max(best, len(p))
+    return best
+
+_ID_TOKEN_RE = r"(?<![a-z0-9._\-/])([a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*)"
+
+def catalog_needed(text, family, explicit_id, frag):
+    """True only when the request may name a model the static registry does not carry.
+
+    Keeps the bridge cold for ordinary requests: a static canonical id never asks; a slash-form
+    id token asks; a dotted version ('4.5', '2.0') asks unless the static alias already covered it."""
+    if explicit_id:
+        return False
+    norm = normalize(text)
+    for tok in re.findall(_ID_TOKEN_RE, norm):
+        if tok not in MODEL_TO_FAMILY:
+            return True
+    versions = re.findall(r"\b\d+\.\d+\b", norm)
+    if not versions:
+        return False
+    if family is None:
+        return True
+    return not any(v in (frag or "") for v in versions)
+
+def catalog_candidate(text):
+    """(row, matched_phrase_len) for a catalog model named explicitly in text, else (None, 0).
+
+    Explicit only: a canonical id token, or a versioned title/id phrase (for example
+    'kling 4.5 preview' or 'muse video 2.0'). Never picks a default.
+    """
+    norm = normalize(text)
+    rows = _catalog_rows()
+    if not rows:
+        return None, 0
+    for tok in re.findall(_ID_TOKEN_RE, norm):
+        hit = [r for r in rows if normalize(r.get("model") or "") == tok]
+        if hit:
+            return _pick_catalog_row(hit, text), len(tok)
+    best_len, tied = 0, []
+    for r in rows:
+        n = _catalog_phrase_len(r, norm)
+        if n > best_len:
+            best_len, tied = n, [r]
+        elif n == best_len and n:
+            tied.append(r)
+    return (_pick_catalog_row(tied, text) if tied else None), best_len
+
+def _pick_catalog_row(rows, text):
+    """Prefer the row whose capability covers the detected task (most specialised first); else the first."""
+    tk = _normkey(detect_task(text))
+    hits = [r for r in rows if any(_normkey(c) == tk for c in (r.get("taskType") or []))]
+    if not hits:
+        return rows[0]
+    return min(hits, key=lambda r: (len(r.get("taskType") or []), r.get("model") or ""))
+
+def catalog_answer(row, text):
+    """Resolve a catalog row to the selector answer. Explicit picks only; a missing or retired model is refused."""
+    mid = row["model"]
+    if "rec" not in _CATALOG_MEMO:
+        _CATALOG_MEMO["rec"] = {}
+    if mid not in _CATALOG_MEMO["rec"]:
+        _CATALOG_MEMO["rec"][mid] = adapter_bridge.catalog_model(mid)
+    info = _CATALOG_MEMO["rec"][mid]
+    if not info.get("reachable"):
+        return None  # bridge went away mid-lookup: caller falls back to the static registry
+    rec = info.get("record")
+    if not rec:
+        return {"valid": False, "selected_model_id": None, "alternative": None,
+                "reason": "model %r is not in the Skill 74 catalog (%s); no substitute is chosen"
+                          % (mid, info.get("error") or "no catalog record"),
+                "notes": ["explicit pick refused; no model substituted"]}
+    if rec.get("availability") != "listed":
+        return {"valid": False, "selected_model_id": None, "alternative": None,
+                "reason": "model %r is %s in the Skill 74 catalog and is not listed; no substitute is chosen"
+                          % (mid, rec.get("availability") or "unknown"),
+                "notes": ["explicit pick refused; no model substituted"]}
+    caps = list(rec.get("capability") or [])
+    if rec.get("modality") != "video":
+        return {"valid": False, "selected_model_id": None, "alternative": None,
+                "reason": "model %r is not a video model per Skill 74 (capability %s); refusing"
+                          % (mid, ", ".join(caps) or "unknown"),
+                "notes": ["explicit pick refused; no model substituted"]}
+    task = detect_task(text)
+    notes = ["selected from the Skill 74 catalog (explicit pick only; never a default); "
+             "Skill 74 validate checks the payload before submit"]
+    if caps and _normkey(task) not in [_normkey(c) for c in caps]:
+        notes.append("requested task %s is not listed in the catalog capability (%s); "
+                     "Skill 74 validate decides what the payload may use" % (task, ", ".join(caps)))
+    return {"valid": True, "selected_model_id": mid, "alternative": None,
+            "reason": "Explicit catalog model requested: %s (Skill 74 catalog; capability %s)"
+                      % (mid, ", ".join(caps) or "unknown"),
+            "notes": notes}
+
 def duration_max_for(model_id):
     """Return the max supported duration (high bound) for a model, or None.
 
@@ -601,10 +718,17 @@ def duration_max_for(model_id):
       [3, 15]             -> 15
       "2-30s (or -1 auto)" -> 30
       "4, 6, 8s (default 8)" -> 8 (max discrete option)
+    A catalog-only model falls back to the duration maximum in its Skill 74 catalog record.
     """
+    if not model_id:
+        return None
     entry = registry_by_id().get(model_id)
     if entry is None:
-        return None
+        info = adapter_bridge.catalog_model(model_id)
+        rec = info.get("record") or {}
+        lim = ((rec.get("limits") or {}).get("duration") or {})
+        mx = lim.get("maximum") if isinstance(lim, dict) else None
+        return float(mx) if isinstance(mx, (int, float)) else None
     window = entry.get("duration_window_seconds")
     if isinstance(window, list) and len(window) == 2:
         return float(window[1])
@@ -633,13 +757,25 @@ def clip_plan_note(model_id, dur):
 
 def select(request):
     family, explicit_id, frag = family_from_text(request)
-    if family is None:
-        family, auto_model_id = autonomous_route(request)
-        if explicit_id is None:
-            explicit_id = auto_model_id
-    ans = choose_answer(family, request, explicit_id)
+    ans = None
+    if catalog_needed(request, family, explicit_id, frag):
+        cat_row, cat_len = catalog_candidate(request)
+        if cat_row is not None:
+            # New catalog model named explicitly. A static canonical id or alias still wins; a
+            # catalog title/id phrase wins only when it is more specific than the static alias.
+            if family is None or (explicit_id is None and cat_len > len(frag or "")):
+                cat_ans = catalog_answer(cat_row, request)
+                if cat_ans is not None:
+                    ans = cat_ans
+                    family = cat_row["model"].split("/")[0]
+    if ans is None:
+        if family is None:
+            family, auto_model_id = autonomous_route(request)
+            if explicit_id is None:
+                explicit_id = auto_model_id
+        ans = choose_answer(family, request, explicit_id)
 
-    notes = []
+    notes = list(ans.get("notes") or [])
     dur = detect_duration(request)
     note = clip_plan_note(ans["selected_model_id"], dur)
     if note:
@@ -760,8 +896,94 @@ def note_cases():
     ]
 
 
+_CATALOG_NEW = {
+    "kling-4.5-preview/text-to-video": {
+        "id": "kling-4.5-preview/text-to-video", "title": "Kling 4.5 Preview", "modality": "video",
+        "capability": ["Text to Video", "Image to Video"], "availability": "listed",
+        "limits": {"duration": {"minimum": 3, "maximum": 10}}},
+    "kling-4.5-preview/image-to-video": {
+        "id": "kling-4.5-preview/image-to-video", "title": "Kling 4.5 Preview", "modality": "video",
+        "capability": ["Image to Video"], "availability": "listed"},
+    "muse/video-2-0": {
+        "id": "muse/video-2-0", "title": "Muse Video 2.0", "modality": "video",
+        "capability": ["Text to Video"], "availability": "listed"},
+    "old-vendor/video-1-0": {
+        "id": "old-vendor/video-1-0", "title": "Old Vendor Video 1.0", "modality": "video",
+        "capability": ["Text to Video"], "availability": "retired"},
+    "paint/video-wrong-1-0": {
+        "id": "paint/video-wrong-1-0", "title": "Paint Builder 1.0", "modality": "image",
+        "capability": ["Text to Image"], "availability": "listed"},
+}
+
+def _catalog_fake(d, rows, records):
+    script = os.path.join(d, "kie_live_adapter.py")
+    with open(os.path.join(d, "catalog.json"), "w") as fh:
+        json.dump(records, fh)
+    with open(os.path.join(d, "discover.json"), "w") as fh:
+        json.dump(rows, fh)
+    with open(script, "w") as fh:
+        fh.write("import json, os, sys\n"
+                 "d = os.path.dirname(__file__)\n"
+                 "a = sys.argv[1:]\n"
+                 "if a and a[0] == 'catalog' and '--model' in a:\n"
+                 "    m = a[a.index('--model') + 1]\n"
+                 "    recs = json.load(open(os.path.join(d, 'catalog.json')))\n"
+                 "    out = ({'state': 'success', 'data': {'models': [recs[m]]}} if m in recs else\n"
+                 "           {'state': 'fail', 'data': {}, 'error': {'code': 'model_not_found', 'msg': 'no catalog record for %s' % m}})\n"
+                 "elif a and a[0] == 'discover':\n"
+                 "    out = {'state': 'success', 'data': {'models': json.load(open(os.path.join(d, 'discover.json')))}}\n"
+                 "else:\n"
+                 "    out = {'state': 'fail', 'error': {'code': 'unexpected', 'msg': 'unexpected call'}}\n"
+                 "sys.stdout.write(json.dumps(out))\n")
+    return script
+
+def _catalog_selftest():
+    import tempfile
+    rows = [{"model": m, "title": r["title"], "taskType": r["capability"]} for m, r in _CATALOG_NEW.items()]
+    cases = [
+        ("new model named by id token", "use kling-4.5-preview/text-to-video for a city flyover",
+         "kling-4.5-preview/text-to-video", True),
+        ("new model named by versioned title beats the short kling alias", "kling 4.5 preview cinematic shot",
+         "kling-4.5-preview/text-to-video", True),
+        ("new model title with image-to-video task picks that route", "kling 4.5 preview image to video",
+         "kling-4.5-preview/image-to-video", True),
+        ("muse video 2.0 becomes visible", "make a muse video 2.0 dreamscape", "muse/video-2-0", True),
+        ("retired catalog model named is refused, no substitute", "old vendor video 1.0 trailer",
+         None, False),
+        ("wrong-modality catalog model is refused", "paint builder 1.0 poster", None, False),
+        ("default never changes because catalog has new models", "a quiet river at sunrise", "wan/3-0-video", True),
+        ("static canonical pin still wins", "kling 3.0 video single shot scene", "kling-3.0/video", True),
+    ]
+    failures = []
+    saved = os.environ.get("KIE_LIVE_ADAPTER_PATH")
+    with tempfile.TemporaryDirectory() as d:
+        script = _catalog_fake(d, rows, _CATALOG_NEW)
+        os.environ["KIE_LIVE_ADAPTER_PATH"] = script
+        for name, req, exp_id, exp_valid in cases:
+            _CATALOG_MEMO.clear()
+            got = select(req)
+            if got["selected_model_id"] != exp_id or got["valid"] != exp_valid:
+                failures.append("FAIL %s: %r expected id=%s valid=%s got id=%s valid=%s (%s)" % (
+                    name, req, exp_id, exp_valid, got["selected_model_id"], got["valid"], got["reason"]))
+        # adapter unreachable: old routing is untouched (kling 4.5 preview falls to the kling alias)
+        os.environ["KIE_LIVE_ADAPTER_PATH"] = ""
+        _CATALOG_MEMO.clear()
+        got = select("kling 4.5 preview cinematic shot")
+        if got["selected_model_id"] != "kling/v2-5-turbo-text-to-video-pro":
+            failures.append("FAIL unreachable fallback: got %s" % got["selected_model_id"])
+    if saved is None:
+        os.environ.pop("KIE_LIVE_ADAPTER_PATH", None)
+    else:
+        os.environ["KIE_LIVE_ADAPTER_PATH"] = saved
+    _CATALOG_MEMO.clear()
+    return failures
+
 def selftest():
     failures = []
+    # the static battery must not depend on the network or on a sibling adapter: bridge off
+    saved = os.environ.get("KIE_LIVE_ADAPTER_PATH")
+    os.environ["KIE_LIVE_ADAPTER_PATH"] = ""
+    _CATALOG_MEMO.clear()
     for req, exp_id, exp_valid, exp_alt in SELFTEST_CASES:
         res = select(req)
         got_bad = (
@@ -789,12 +1011,17 @@ def selftest():
                 f"FAIL note-case {req!r}: expected note containing {expect_note!r} got notes={res['notes']}"
             )
 
+    if saved is None:
+        os.environ.pop("KIE_LIVE_ADAPTER_PATH", None)
+    else:
+        os.environ["KIE_LIVE_ADAPTER_PATH"] = saved
+    failures += _catalog_selftest()
     if failures:
         print("select_video_model.py --self-test FAILED", file=sys.stderr)
         for f in failures:
             print("  " + f, file=sys.stderr)
         return 1
-    total = len(SELFTEST_CASES) + len(note_cases())
+    total = len(SELFTEST_CASES) + len(note_cases()) + 9
     print(f"select_video_model.py --self-test: {total}/{total} passed")
     return 0
 
