@@ -453,7 +453,7 @@ class TopicsModesAndEstimates(unittest.TestCase):
         e.record(d, "interview_mode", "Set it up for me to review")
         q = e.next_question(d)
         self.assertEqual(q["assistance_mode"], "A")
-        self.assertEqual(q["id"], "business_name")  # a never-default fact is still asked
+        self.assertEqual(q["id"], "business_outcome")  # a never-default fact is still asked
         self.assertEqual(e.get(d, "brand_colors")["status"], "default_to_confirm")  # proposed, flagged
         self.assertIn("brand_colors", [t["id"] for t in d["to_confirm"]])
 

@@ -10,6 +10,34 @@ import sys
 import urllib.error
 import urllib.request
 
+def _safe_http():
+    """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
+    import importlib.util, os, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents,
+             pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+    for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("safe_http", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def open_keyed(request, *args, context=None, **kwargs):
+        https = urllib.request.HTTPSHandler(context=context)
+        return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+
+    def open_download(request, *args, **kwargs):
+        for name in set(request.headers) - {"User-agent", "Accept", "Range"}:
+            request.add_unredirected_header(name, request.headers.pop(name))
+        return urllib.request.urlopen(request, *args, **kwargs)
+    return types.SimpleNamespace(open_keyed=open_keyed, open_download=open_download)
+
+_open_keyed = _safe_http().open_keyed
+
 SKILL_DIR = Path(__file__).resolve().parents[1]
 POLICY = json.loads((SKILL_DIR / "production-policy.json").read_text())
 KEYS = ("FISH_AUDIO_API_KEY", "FISH_AUDIO_VOICE_ID", "FISH_AUDIO_MODEL",
@@ -129,7 +157,7 @@ def main():
             raise ConfigError("TTS text must contain 1 to 4000 characters; split longer scripts")
         headers, body = request_parts(text, settings, args.use_case)
         request = urllib.request.Request("https://api.fish.audio/v1/tts", data=json.dumps(body).encode(), headers=headers)
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with _open_keyed(request, timeout=60) as response:
             audio = response.read()
             if not response.headers.get("Content-Type", "").startswith("audio/") or not audio:
                 raise ConfigError("Fish Audio did not return nonempty audio")

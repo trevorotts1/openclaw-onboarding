@@ -112,7 +112,7 @@ class _Resp:
 def _approve_writes(tc, location_id="LOC123"):
     """S44-16: approve writes with a verified record served by a faked Command Center.
 
-    Patches the shared transport (urllib.request.urlopen), not safety_gate._fetch_record,
+    Patches the shared opener (safety_gate._open_keyed), not safety_gate._fetch_record,
     because other test modules re-import safety_gate and change module identity.
     """
     os.environ.update(
@@ -126,7 +126,7 @@ def _approve_writes(tc, location_id="LOC123"):
         "revoked": False, "verification_class": "authenticated_platform_record",
         "source_message_ref": "telegram:1234567890:1",
     }
-    p = patch("urllib.request.urlopen",
+    p = patch("cli_anything.gohighlevel.utils.safety_gate._open_keyed",
               side_effect=lambda req, timeout=None: _Resp({"approval": rec}))
     p.start()
     tc.addCleanup(p.stop)

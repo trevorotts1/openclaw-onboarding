@@ -101,3 +101,65 @@ K.budget_for(model)                                                # {max, floor
 
 Every gate listed in `kie_prompt_gates.json` imports it and keeps no band of its own;
 `tests/unit/kie-prompt-enforcer-and-gates.test.py` fails if one stops or a separate hard-coded band returns.
+
+### safe_http.py
+
+A request that carries a key (in a header, the body or the address) never follows a redirect, because the tool would send
+the same key on to the new address. `safe_http.py` is the one opener for Python's `urllib`. It takes what
+`urllib.request.urlopen` takes (`request`, `timeout=`, `context=`) and gives back the same answer and the same errors.
+
+| Call | On a redirect |
+|------|---------------|
+| `open_keyed(request, timeout=30)` | refused: `urllib.error.HTTPError` with the 3xx code and a plain sentence. The second address gets nothing. |
+| `open_download(request, timeout=30)` | only for a file that lies behind a redirect. Followed for GET, without the key (only User-Agent, Accept and Range go on), only to https and only to a public address. |
+
+Put this function in the file that sends and take the opener once at the top of the file. It finds `shared-utils` the way
+the other helpers are found. On a box whose `shared-utils` is older it does the same in short: the skill keeps working and
+the key still goes nowhere else, only the look at the new address (https and public) is missing there. A file in
+`shared-utils/` that already imports its neighbours by name may write `from safe_http import open_keyed` instead, but not
+`fleet_preflight.py` and `embedding_health.py`: `update-skills.sh` also fetches those two without the rest.
+
+```python
+def _safe_http():
+    """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
+    import importlib.util, os, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents,
+             pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+    for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("safe_http", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def open_keyed(request, *args, context=None, **kwargs):
+        https = urllib.request.HTTPSHandler(context=context)
+        return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+
+    def open_download(request, *args, **kwargs):
+        for name in set(request.headers) - {"User-agent", "Accept", "Range"}:
+            request.add_unredirected_header(name, request.headers.pop(name))
+        return urllib.request.urlopen(request, *args, **kwargs)
+    return types.SimpleNamespace(open_keyed=open_keyed, open_download=open_download)
+
+_open_keyed = _safe_http().open_keyed        # then: with _open_keyed(req, timeout=15) as resp:
+```
+
+Everything else has the switch built in, so it needs no file of ours:
+
+| Sender | Refuse a redirect with |
+|--------|------------------------|
+| `requests` | `session.max_redirects = 0` on the `requests.Session` (raises `TooManyRedirects`). Not `allow_redirects=False`: a 3xx answer then counts as `ok`. |
+| Google's `AuthorizedSession` | the same line on it, and on the session of its token call: `AuthorizedSession(creds, auth_request=Request(session))` |
+| `curl` | `--location --max-redirs 0`, in a config file `location` and `max-redirs = 0` (exit code 47). Without them a 3xx answer is exit code 0. |
+| `fetch` in a browser page or Node | `redirect: 'error'` |
+| `fetch` in a Cloudflare Worker | `redirect: 'manual'`, then treat a 3xx status as an error. `'error'` fails every call when the Worker's compatibility date is before 2026-12-22. |
+| `google-genai` | `types.HttpOptions(client_args={"follow_redirects": False})` |
+| `openai` | `http_client=openai.DefaultHttpxClient(follow_redirects=False)` |
+
+`tests/unit/safe-http.test.py` proves the Python calls, this function, `requests`, `curl` and `fetch` (in Node) on two
+local servers. A test that replaces `urllib.request.urlopen` has to replace `_open_keyed` in the sending file instead.

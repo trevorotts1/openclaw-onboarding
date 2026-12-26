@@ -1322,6 +1322,7 @@ async function triggerDeptStart(request, env) {
   try {
     const resp = await fetch(cc.replace(/\/$/, "") + "/api/tasks/ingest", {
       method: "POST",
+      redirect: "manual", // a key never follows a redirect: a 3xx is not ok and is recorded as failed below
       headers: {
         "content-type": "application/json",
         ...(env.CC_DEPT_START_TOKEN ? { authorization: "Bearer " + env.CC_DEPT_START_TOKEN } : {}),
@@ -2528,7 +2529,7 @@ function lookClient() {
     if (src.indexOf("data:") === 0 || src.indexOf("blob:") === 0) return src;
     if (pics[src] === undefined) {
       pics[src] = "";
-      rawFetch(src, { cache: "no-store", headers: hdrs() }).then(function (r) {
+      rawFetch(src, { cache: "no-store", redirect: "error", headers: hdrs() }).then(function (r) {
         if (!r.ok) throw new Error("picture");
         return r.blob();
       }).then(function (b) {
@@ -2596,7 +2597,7 @@ function lookClient() {
         if (state.busy) return;
         state.busy = true;
         paint();
-        rawFetch("/api/sessions/" + token + "/look/more", { method: "POST", headers: hdrs(), body: "{}" })
+        rawFetch("/api/sessions/" + token + "/look/more", { method: "POST", redirect: "error", headers: hdrs(), body: "{}" })
           .then(function () { state.busy = false; fetchLook(); })
           .catch(function () { state.busy = false; fetchLook(); });
       };
@@ -2606,7 +2607,7 @@ function lookClient() {
     }
   }
   function fetchLook() {
-    rawFetch("/api/sessions/" + token + "/look", { cache: "no-store", headers: hdrs() })
+    rawFetch("/api/sessions/" + token + "/look", { cache: "no-store", redirect: "error", headers: hdrs() })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) { state.look = d || null; paint(); })
       .catch(function () { paint(); });

@@ -486,11 +486,32 @@ class FullBleedTests(unittest.TestCase):
         self.assertEqual([], frame.clicks)
 
 
+class SavedWords:
+    """The "Last saved" words: the old time stands till a save ends, then a later one (the real page shows minutes)."""
+
+    OLD, NEW = "Last saved Dec 24, 11:27 PM", "Last saved Dec 24, 11:32 PM"
+
+    def __init__(self, frame):
+        self.frame = frame
+
+    @property
+    def first(self):
+        return self
+
+    def count(self):
+        return int(self.frame.saved_before or self.frame.since() >= self.frame.ends)
+
+    def inner_text(self):
+        later = self.frame.since() >= self.frame.ends and not self.frame.words_unchanged
+        return self.NEW if later else self.OLD
+
+
 class SaveFrame:
     """The save button: its loading picture shows from `begins` to `ends` seconds after the click."""
 
-    def __init__(self, clock, *, begins, ends, saved_before):
+    def __init__(self, clock, *, begins, ends, saved_before, words_unchanged=False):
         self.clock, self.begins, self.ends, self.saved_before, self.clicked_at = clock, begins, ends, saved_before, None
+        self.words_unchanged = words_unchanged
 
     def since(self):
         return -1 if self.clicked_at is None else self.clock.t - self.clicked_at
@@ -503,7 +524,7 @@ class SaveFrame:
         return save
 
     def get_by_text(self, text):
-        return CountLocator(lambda: int(self.saved_before or self.since() >= self.ends))
+        return SavedWords(self)
 
 
 class SaveTests(unittest.TestCase):
@@ -519,6 +540,24 @@ class SaveTests(unittest.TestCase):
         clock = Clock()
         with clocked(clock), self.assertRaisesRegex(runner.Stop, 'never produced a completed-save'):
             runner.save_page(SaveFrame(clock, begins=0.5, ends=999.0, saved_before=True))
+
+    def test_a_late_save_or_a_dead_click_is_not_taken_as_done_from_the_old_last_saved(self):
+        for begins, ends in ((6.0, 10.0), (float('inf'), float('inf'))):
+            with self.subTest(begins=begins):
+                clock = Clock()
+                with clocked(clock), self.assertRaisesRegex(runner.Stop, 'never produced a completed-save'):
+                    runner.save_page(SaveFrame(clock, begins=begins, ends=ends, saved_before=True))
+                self.assertEqual(5.0, clock.t)
+
+    def test_a_quick_save_between_two_looks_is_accepted_only_when_the_last_saved_words_changed(self):
+        clock = Clock()
+        with clocked(clock):
+            runner.save_page(SaveFrame(clock, begins=0.1, ends=0.2, saved_before=True))
+        self.assertEqual(0.25, clock.t)
+        clock = Clock()
+        with clocked(clock), self.assertRaisesRegex(runner.Stop, 'never produced a completed-save'):
+            runner.save_page(SaveFrame(clock, begins=0.1, ends=0.2, saved_before=True, words_unchanged=True))
+        self.assertEqual(5.0, clock.t)
 
 
 # ── seo: named waits ─────────────────────────────────────────────────────────

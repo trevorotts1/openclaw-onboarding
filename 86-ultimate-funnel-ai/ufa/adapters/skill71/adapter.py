@@ -361,6 +361,61 @@ class Skill71Adapter:
         said = lines[started[-1] + 1] if started[-1] + 1 < len(lines) else ""
         return "it gave no reason" if said.startswith("FAIL") or not said else said
 
+    @staticmethod
+    def _refused_reasons(report):
+        """Why a look report was refused, as the owner may read it: no folder path, one plain line each, a missing look first."""
+        reasons = [skill71.at_sentence(skill71.without_paths(str(one)))
+                   for one in ((report or {}).get("reasons") or []) if str(one).strip()]
+        return [one for one in reasons if " is missing" in one] + [one for one in reasons if " is missing" not in one]
+
+    @staticmethod
+    def _fit_reasons(reasons, room):
+        """As many recorded reasons as fit in `room` characters, the rest counted."""
+        shown, used = [], 0
+        for one in reasons:
+            piece = one if not shown else "; " + one
+            if len(piece) <= room - used:
+                shown.append(one)
+                used += len(piece)
+                continue
+            if not shown and room > 12:
+                shown.append(skill71.at_sentence(one, room))
+            break
+        more = len(reasons) - len(shown)
+        return "; ".join(shown) + (f" and {more} more" if more else "") if shown else ""
+
+    @staticmethod
+    def _refused_owner_line(report):
+        """The owner's plain sentence for a refused look: the recorded reasons, and a retry only when one is recorded."""
+        reasons = Skill71Adapter._refused_reasons(report)
+        asked = ", also when its reasons were asked for once more" if (report or {}).get("notes_to_write_again") else ""
+        start = f"The page is not offered: a reader's report could not be used{asked}"
+        end = " That says nothing against the page. Ask for the page again: it is looked at anew."
+        said = Skill71Adapter._fit_reasons(reasons, 300 - len(start) - len(end) - (3 if reasons else 1))
+        return start + (f": {said}" if said else "") + "." + end
+
+    @staticmethod
+    def _stopped_owner_line(answer, report):
+        """The owner's plain sentence for a reviewer that stopped: its last words, never a count or a claim about scores,
+        and the look the report records as missing."""
+        stopped = Skill71Adapter._reviewer_stopped(answer)
+        if not stopped:
+            return ""
+        reasons = Skill71Adapter._refused_reasons(report)
+        head, prefix = " The look recorded: ", "The page is written and laid out, but its reviewer stopped: "
+        reserve = len(head) + (len(reasons[0]) if reasons else 0) + 1
+        stopped = skill71.at_sentence(stopped, max(300 - len(prefix) - 1 - reserve, 40))
+        if not stopped.endswith((".", "!", "?")):
+            stopped += "."
+        line = prefix + stopped
+        if reasons and len(line) + len(head) + 2 < 300:
+            said = Skill71Adapter._fit_reasons(reasons, 300 - len(line) - len(head) - 1)
+            if said:
+                line += head + said + "."
+        if len(line) > 300:
+            line = prefix + skill71.at_sentence(stopped, 300 - len(prefix))
+        return line
+
     def _look_only(self, command, folder, run_dir, html_file, html_raw, brief):
         """Look at one stored revision of a page Skill 71 did not build, and return the look's reports.
 
@@ -550,8 +605,7 @@ class Skill71Adapter:
             answer = self._look(folder, client_id, run_id, run_dir, look_only=False, builder=f"ufa-skill71-{command['command_id']}")
             reports = skill71.read_look_reports(self.host, client_id, run_id, "responsive-html") if writes else []
             if not reports or skill71.look_status(reports[-1]["doc"], reports[-1]["round"]) != "blocked":
-                stopped = self._reviewer_stopped(answer)
-                return stopped and f"The page is written and laid out, but its reviewer stopped twice before it gave a score: {stopped.rstrip('.')}."
+                return self._stopped_owner_line(answer, reports[-1]["doc"] if reports else None)
             self._desk("look", folder, run_dir, str(turn))
             asked = json.loads(self._fetch(client_id, run_id, "writing/look-repair.json"))
             if turn >= REWRITES or not asked["defects"]:
@@ -940,8 +994,7 @@ class Skill71Adapter:
     def _why_not_offered(folder, report, final):
         """What the look still marks down, in whole sentences and by the standard's own names; every note stands in the result's details."""
         if final["status"] == "refused":  # a reader's paper, never a mark: the page itself was not found wrong
-            return ("The page is written and laid out, but the report of a reader who looked at it could not be used, also when it was asked for "
-                    "once more. So the page is not offered yet. That says nothing against the page. Ask for the page again: it is looked at anew.")
+            return Skill71Adapter._refused_owner_line(report)
         try:
             standard = json.loads(Path(skill71.script(folder, "references", "visual-standard.json")).read_text(encoding="utf-8"))["lines"]
         except (OSError, ValueError, KeyError):
@@ -1248,8 +1301,9 @@ class Skill71Adapter:
                     except records.ContractError as exc:
                         failing.append(skill71.line_text(f"the look result is not a valid look receipt: {exc}"))
                     if receipt is not None and receipt["status"] != "passed":
-                        failing += receipt["failing_lines"] or [
-                            skill71.line_text(f"the look is {receipt['status']} at round {receipt['round']} of 3.")]
+                        failing += receipt["failing_lines"] or (
+                            [self._refused_owner_line(item["doc"])] if receipt["status"] == "refused" else
+                            [skill71.line_text(f"the look is {receipt['status']} at round {receipt['round']} of 3.")])
                 else:
                     failing.append("the look reported no result for the page")
         failing = [skill71.line_text(line) for line in failing if str(line).strip()]

@@ -122,8 +122,8 @@ class FailSoftTest(unittest.TestCase):
 class AuthAndContractTest(unittest.TestCase):
     def setUp(self):
         self.rec = _Recorder()
-        self._orig = cc_board.urllib.request.urlopen
-        cc_board.urllib.request.urlopen = self.rec
+        self._orig = cc_board._open_keyed
+        cc_board._open_keyed = self.rec
         # Clear any pre-existing state map for these tests.
         self._tmp_state = tempfile.TemporaryDirectory()
         self._orig_state = cc_board._STATE_FILE
@@ -131,7 +131,7 @@ class AuthAndContractTest(unittest.TestCase):
         cc_board._STATE_FILE = cc_board._STATE_DIR / "board-map.json"
 
     def tearDown(self):
-        cc_board.urllib.request.urlopen = self._orig
+        cc_board._open_keyed = self._orig
         cc_board._STATE_DIR = Path.home() / ".openclaw" / "podcast-engine"
         cc_board._STATE_FILE = self._orig_state
         self._tmp_state.cleanup()
@@ -190,15 +190,15 @@ class ShowNameTitleTest(unittest.TestCase):
 
     def setUp(self):
         self.rec = _Recorder()
-        self._orig = cc_board.urllib.request.urlopen
-        cc_board.urllib.request.urlopen = self.rec
+        self._orig = cc_board._open_keyed
+        cc_board._open_keyed = self.rec
         self._tmp_state = tempfile.TemporaryDirectory()
         self._orig_state = cc_board._STATE_FILE
         cc_board._STATE_DIR = Path(self._tmp_state.name)
         cc_board._STATE_FILE = cc_board._STATE_DIR / "board-map.json"
 
     def tearDown(self):
-        cc_board.urllib.request.urlopen = self._orig
+        cc_board._open_keyed = self._orig
         cc_board._STATE_DIR = Path.home() / ".openclaw" / "podcast-engine"
         cc_board._STATE_FILE = self._orig_state
         self._tmp_state.cleanup()
@@ -248,15 +248,15 @@ class ShowNameTitleTest(unittest.TestCase):
 class IdempotencyTest(unittest.TestCase):
     def setUp(self):
         self.rec = _Recorder()
-        self._orig = cc_board.urllib.request.urlopen
-        cc_board.urllib.request.urlopen = self.rec
+        self._orig = cc_board._open_keyed
+        cc_board._open_keyed = self.rec
         self._tmp_state = tempfile.TemporaryDirectory()
         self._orig_state = cc_board._STATE_FILE
         cc_board._STATE_DIR = Path(self._tmp_state.name)
         cc_board._STATE_FILE = cc_board._STATE_DIR / "board-map.json"
 
     def tearDown(self):
-        cc_board.urllib.request.urlopen = self._orig
+        cc_board._open_keyed = self._orig
         cc_board._STATE_DIR = Path.home() / ".openclaw" / "podcast-engine"
         cc_board._STATE_FILE = self._orig_state
         self._tmp_state.cleanup()
@@ -291,15 +291,15 @@ class IdempotencyTest(unittest.TestCase):
 class PatchPhaseTest(unittest.TestCase):
     def setUp(self):
         self.rec = _Recorder()
-        self._orig = cc_board.urllib.request.urlopen
-        cc_board.urllib.request.urlopen = self.rec
+        self._orig = cc_board._open_keyed
+        cc_board._open_keyed = self.rec
         self._tmp_state = tempfile.TemporaryDirectory()
         self._orig_state = cc_board._STATE_FILE
         cc_board._STATE_DIR = Path(self._tmp_state.name)
         cc_board._STATE_FILE = cc_board._STATE_DIR / "board-map.json"
 
     def tearDown(self):
-        cc_board.urllib.request.urlopen = self._orig
+        cc_board._open_keyed = self._orig
         cc_board._STATE_DIR = Path.home() / ".openclaw" / "podcast-engine"
         cc_board._STATE_FILE = self._orig_state
         self._tmp_state.cleanup()
@@ -351,15 +351,15 @@ class PatchPhaseTest(unittest.TestCase):
 class CloseTest(unittest.TestCase):
     def setUp(self):
         self.rec = _Recorder()
-        self._orig = cc_board.urllib.request.urlopen
-        cc_board.urllib.request.urlopen = self.rec
+        self._orig = cc_board._open_keyed
+        cc_board._open_keyed = self.rec
         self._tmp_state = tempfile.TemporaryDirectory()
         self._orig_state = cc_board._STATE_FILE
         cc_board._STATE_DIR = Path(self._tmp_state.name)
         cc_board._STATE_FILE = cc_board._STATE_DIR / "board-map.json"
 
     def tearDown(self):
-        cc_board.urllib.request.urlopen = self._orig
+        cc_board._open_keyed = self._orig
         cc_board._STATE_DIR = Path.home() / ".openclaw" / "podcast-engine"
         cc_board._STATE_FILE = self._orig_state
         self._tmp_state.cleanup()
@@ -571,15 +571,15 @@ class DeliverableTest(unittest.TestCase):
 
     def setUp(self):
         self.rec = _Recorder()
-        self._orig = cc_board.urllib.request.urlopen
-        cc_board.urllib.request.urlopen = self.rec
+        self._orig = cc_board._open_keyed
+        cc_board._open_keyed = self.rec
         self._tmp_state = tempfile.TemporaryDirectory()
         self._orig_state = cc_board._STATE_FILE
         cc_board._STATE_DIR = Path(self._tmp_state.name)
         cc_board._STATE_FILE = cc_board._STATE_DIR / "board-map.json"
 
     def tearDown(self):
-        cc_board.urllib.request.urlopen = self._orig
+        cc_board._open_keyed = self._orig
         cc_board._STATE_DIR = Path.home() / ".openclaw" / "podcast-engine"
         cc_board._STATE_FILE = self._orig_state
         self._tmp_state.cleanup()

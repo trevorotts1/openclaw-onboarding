@@ -1,3 +1,11 @@
+## [v2.1.75] - 2026-12-25 - the launch plan carries no machine folder
+
+- `scripts/launch_persona_adapter.py`, `scripts/persona_brief.py`: the two persona records no longer return `persona_root` (the Skill 22 path of the box that ran it; `persona_skill` still names the source). The same answers gave another plan digest on each machine or run folder.
+- `scripts/launch_plan.py`: `produce_deliverables` writes `deliverables.run_dir` as null in the plan (`run_dir` is still where the files are written; nothing in the plan reads the field), so two run folders make the same plan and the same digest.
+- `shared-utils/signature_launch/fixtures/session_contract.complete_plan.json`: the stored complete plan and its digest are remade from the fixed generator.
+- No mark, limit or rule changes.
+- Version 2.1.74 is on main (the owner's yes is recognized, for this launch's own account); 2.1.75 is this branch's number.
+
 ## [v2.1.74] - 2026-12-25 - the owner's yes is recognized, for this launch's own account
 
 - Placeholder pictures, the launch plan, a paid picture budget and going live asked Command Center's record for a bare word it never holds, so every honest yes was refused. They now compare the record's account with the launch's own `location_id` (placeholder pictures: this box's account); kind, plan hash, person, spend cap, end date and taking back are checked as before.
