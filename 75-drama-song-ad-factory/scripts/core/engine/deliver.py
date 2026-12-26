@@ -306,10 +306,22 @@ def _premiere(run, rows):
             raise OSError("the studio page said %s" % status)
         return status, told
 
+    def old_service():
+        """True when the page service is older than 0.2.0, which first kept the wide link."""
+        status, told = studio_bridge._http("GET", order["base_url"].rstrip("/") + "/api/studio/health")
+        try:
+            version = tuple(int(n) for n in str(told["version"]).split("."))
+            return status == 200 and version[:2] < (0, 2)
+        except (KeyError, TypeError, ValueError):
+            return False
+
     shown = tell("GET")[1].get("order") or {}
     shown_delivery = shown.get("delivery") or {}
     if shown_delivery.get("url") == link and shown_delivery.get("wide_url") == wide_link:
         return                                     # this delivery landed already: a retry says nothing
+    if (shown_delivery.get("url") == link and wide_link and shown_delivery.get("wide_url") is None
+            and old_service()):
+        return                                     # an older service keeps no wide link: the tall one landed
     if shown.get("state") not in ("delivered", "done"):
         tell("POST", "/state", event="ready")      # first delivery only: the page wants this step first
     delivery = {"url": link, "kind": "ghl"}

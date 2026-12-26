@@ -473,6 +473,38 @@ def review_brief_for(stage):
     cls = criteria_class(stage)
     return REVIEW_BRIEFS.get((stage, cls), "generic-reviewer.md")
 
+SHORT_TEXT = 60  # how many characters a short text has at most (the writing desk's SHORT_TEXT, desk.py)
+
+def short_texts_from_manifest(run_dir):
+    """The short texts of the page, from copy/copy-manifest.json, in the list form the writing desk
+    writes for its reviewer (writing/small-texts.md): every string of 60 characters or fewer with a
+    letter, and every button's words. Read on a client's own box, where Skill 86's desk is not there."""
+    try:
+        held = json.loads((Path(run_dir) / "copy" / "copy-manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(held, dict):
+        return []
+    lines = []
+
+    def short(where, value):
+        if isinstance(value, dict):
+            for name, one in value.items():
+                short(f"{where}, {name}", one)
+        elif isinstance(value, list):
+            for one in value:
+                short(where, one)
+        elif isinstance(value, str) and re.search(r"[^\W\d_]", value) and len(value) <= SHORT_TEXT:
+            lines.append(f"- {where}: {value}")
+
+    for button in held.get("ctas") if isinstance(held.get("ctas"), list) else []:
+        if isinstance(button, dict) and isinstance(button.get("label"), str) and button["label"].strip():
+            lines.append(f"- section {button.get('section')}, button: {button['label']}")
+    for section, blocks in (held.get("copy") if isinstance(held.get("copy"), dict) else {}).items():
+        short(f"section {section}", blocks)
+    short("end of the page", held.get("parts"))
+    return lines
+
 
 def build_graph(run_dir, contract, stages):
     """Nodes: id -> dict(kind, stage, item, deps, capability)."""
@@ -695,6 +727,11 @@ class Runner:
             if art:
                 inputs.append(f"- Artifact under review: {art}")
             inputs.append(f"- Scores file to write: {note_file}.scores.json")
+            if stage == "copy":
+                short = short_texts_from_manifest(self.run_dir)
+                if short:
+                    inputs.append("- Short texts of the page, from copy/copy-manifest.json, "
+                                  "each read by itself:\n" + "\n".join("  " + line for line in short))
             outputs = [f"{note_file}.scores.json"]
             validators = ["scripts/write_review.py (executed by the runner "
                           "with your session id)"]
