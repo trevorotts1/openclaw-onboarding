@@ -1,0 +1,6 @@
+## Short texts are finished words
+
+- Every short text, like the line under a button, an eyebrow or a title in a list, is finished English that the client would sign: one whole sentence, or a short phrase people really say, about one thing. No word is left out to save room, and no two scraps are joined by a semicolon, a colon or a dash. Never 'Missed it; recording yours.', 'Two hours; workbook kept.' or 'One page; Friday checklist.' Finished, where the owner's facts say so: 'You get the recording if you miss it.', 'The workbook is yours to keep.', 'Recording included.'
+- A headline or a numbered step line is one finished sentence too, and the code refuses the same two scraps joined by a mark there: no semicolon, a colon or a dash in a headline or a step line. Those two places only: never body text.
+
+The reviewer reads each short text of the page by itself (each line of writing/small-texts.md where the writing desk wrote that list, or each short text read from copy/copy-manifest.json), as a visitor would, beside the rest of the copy, and scores them all in one criterion named finished_words. One line that breaks a rule makes it 5 at most and the verdict fail, and the defects quote that line and say what is wrong with it. A line that is only short, or that says in a visitor's words what they get next, breaks no rule.
