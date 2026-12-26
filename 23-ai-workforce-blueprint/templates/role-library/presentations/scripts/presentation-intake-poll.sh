@@ -734,6 +734,28 @@ LOCK_MTIME_BEFORE=0
 # so a refusal in the log carries its own evidence instead of a bare verdict.
 VERIFY_WHY=""
 
+# _engine_is_new -- true only when the box's new-builder switch says "new".
+# The one reader is runner/engine_switch.py; the box env store is loaded in
+# this child so the answer matches the launcher's, without changing this
+# process's environment. No switch file or any other value means old.
+_engine_is_new() {
+    [ -f "$SCRIPTS_DIR/runner/engine_switch.py" ] || return 1
+    local _kind=""
+    _kind="$(cd "$SCRIPTS_DIR" && python3 -c '
+try:
+    from presentation_job import env_store
+    env_store.load_into_process()
+except Exception:
+    pass
+try:
+    from runner import engine_switch
+    print(engine_switch.engine())
+except Exception:
+    print("old")
+' 2>/dev/null)" || return 1
+    [ "$_kind" = "new" ]
+}
+
 # file_mtime <path> -- epoch seconds, or 0 when absent/unreadable. BSD stat
 # (`-f %m`, macOS) first, GNU stat (`-c %Y`, Linux/VPS) second; each result is
 # validated as digits so the wrong stat's output can never be mistaken for a
@@ -798,6 +820,14 @@ verify_engine_running() {
     while : ; do
         pid="$(read_engine_pid "$run_dir")"
         if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            # The new builder takes runner.lock (RunFolder writes "<pid>") and
+            # never touches .job.lock. A runner.lock naming this live pid is
+            # the same claim as .job.lock: an engine owns this run.
+            lockpid="$(awk 'NR==1{print $1}' "$run_dir/runner.lock" 2>/dev/null)"
+            if [ -n "$lockpid" ] && [ "$lockpid" = "$pid" ]; then
+                VERIFY_WHY="engine pid $pid is alive and holds runner.lock (new builder)"
+                return 0
+            fi
             if [ -f "$run_dir/.job.lock" ]; then
                 now="$(file_mtime "$run_dir/.job.lock")"
                 if [ "$now" -gt "$baseline" ]; then
@@ -915,6 +945,17 @@ while IFS= read -r run_dir; do
     if [ ! -f "$INTAKE_LEDGER" ]; then
         SKIPPED_NO_INTAKE=$((SKIPPED_NO_INTAKE + 1))
         continue
+    fi
+
+    # U42: a run made by the new builder keeps RUN.json, not state.json, so the
+    # state.json liveness check below never sees it. Its runner holds runner.lock
+    # and .engine.pid names it: skip while alive instead of dispatching again.
+    if [ ! -f "$STATE_JSON" ] && [ -f "$run_dir/RUN.json" ] && _engine_is_new; then
+        PID="$(read_engine_pid "$run_dir")"
+        if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+            SKIPPED_RUNNING=$((SKIPPED_RUNNING + 1))
+            continue
+        fi
     fi
 
     # Check intake completeness
@@ -1384,7 +1425,7 @@ for phase_id, cap in router.PHASE_CAPABILITY.items():
         # dispatch-mode note above.
         # FIX 5: the engine is never started when the credit preflight refused.
         CREATE_RC=$PREFLIGHT_RC
-        if [ "$PREFLIGHT_RC" -eq 0 ]; then
+        if [ "$PREFLIGHT_RC" -eq 0 ] && ! _engine_is_new; then
         env ${RUN_MODE:+PRESENTATION_MODE="$RUN_MODE"} python3 "$ENGINE_ENTRY" --new --run-dir "$run_dir" --intake "$ENGINE_INTAKE_TMP" 2>&1 | while IFS= read -r line; do
             log "  [create] $line"
         done
@@ -1399,6 +1440,28 @@ for phase_id, cap in router.PHASE_CAPABILITY.items():
         elif [ "$CREATE_RC" -ne 0 ]; then
             log "  NOT LAUNCHED: engine --new exited $CREATE_RC for $run_dir -- no job was created. Counted as REFUSED, never as a launch."
             REFUSED_DISPATCH=$((REFUSED_DISPATCH + 1))
+        elif [ ! -f "$run_dir/state.json" ] && _engine_is_new; then
+            # U42: the box switch is new and the old engine never started this
+            # run, so the new builder makes it. Start through the launcher, the
+            # one place every start passes, whose own switch calls runner.runner.
+            LOCK_MTIME_BEFORE="$(file_mtime "$run_dir/.job.lock")"
+            ( cd "$SCRIPTS_DIR" && python3 -m presentation_job.launcher --new --run-dir "$run_dir" ${RUN_MODE:+--mode "$RUN_MODE"} ) 2>&1 | while IFS= read -r line; do
+                log "  [new-builder] $line"
+            done
+            DISPATCH_RC=${PIPESTATUS[0]}
+            if [ "$DISPATCH_RC" -eq 0 ]; then
+                if verify_engine_running "$run_dir" "$LOCK_MTIME_BEFORE"; then
+                    log "  LAUNCHED: $VERIFY_WHY"
+                    NEW_LAUNCHES=$((NEW_LAUNCHES + 1))
+                else
+                    log "  NOT LAUNCHED: the new builder launcher exited 0 but no engine is RUNNING for $run_dir after ${LAUNCH_VERIFY_S}s -- $VERIFY_WHY. A spawn that dies is not a launch. Counted as REFUSED, never as a launch."
+                    engine_stderr_tail "$run_dir"
+                    REFUSED_DISPATCH=$((REFUSED_DISPATCH + 1))
+                fi
+            else
+                log "  NOT LAUNCHED: the launcher refused this new-builder dispatch (exit $DISPATCH_RC) -- see the launcher lines above. Counted as REFUSED, never as a launch."
+                REFUSED_DISPATCH=$((REFUSED_DISPATCH + 1))
+            fi
         elif [ -f "$run_dir/state.json" ]; then
             # Engine job created -- now launch the run (background).
             # We use Python subprocess here because poll.sh itself must return quickly.

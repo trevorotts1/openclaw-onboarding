@@ -570,6 +570,27 @@ _pres35_resolve_entry_interpreter || exit 2
 # branch keyed on `command -v python3` skipped its gate in exactly that case.
 have_py() { [ -x "$PRESENTATION_PY" ] || command -v "$PRESENTATION_PY" >/dev/null 2>&1; }
 
+# U42: the one reader of the new-builder switch is runner/engine_switch.py.
+# The box store is loaded in a child only, so the old path's environment stays as it was.
+_engine_is_new() {
+    have_py || return 1
+    [ -f "$SCRIPTS_DIR/runner/engine_switch.py" ] || return 1
+    local _kind=""
+    _kind="$(cd "$SCRIPTS_DIR" && "$PRESENTATION_PY" -c '
+try:
+    from presentation_job import env_store
+    env_store.load_into_process()
+except Exception:
+    pass
+try:
+    from runner import engine_switch
+    print(engine_switch.engine())
+except Exception:
+    print("old")
+' 2>/dev/null)" || return 1
+    [ "$_kind" = "new" ]
+}
+
 PROC_MANIFEST="$RUN_DIR/working/checkpoints/process_manifest.json"
 
 # ---------------------------------------------------------------------------
@@ -1740,6 +1761,34 @@ presentation_type: $_RESOLVE_OUT"
     RUN_MODE="$(read_run_mode "$RUN_DIR")"
     export PRESENTATION_MODE="$RUN_MODE"
     if [ -n "$RUN_MODE" ]; then note "run mode from intake ledger: $RUN_MODE"; else note "no run mode declared in intake; engine default (standard) applies"; fi
+
+    # U42: the box switch decides which builder makes a NEW run. A run the old
+    # engine already started (state.json) finishes on the old engine either way.
+    # With the switch off this block does nothing and the old path runs as before.
+    if [ ! -f "$RUN_DIR/state.json" ] && _engine_is_new; then
+        note "the box switch is new -- starting the new builder (runner.runner) on this run"
+        _attempt_budget_gate
+        "$PRESENTATION_PY" - "$SCRIPTS_DIR" "$RUN_DIR" "$PRESENTATION_PY" "$RUN_MODE" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+try:
+    from presentation_job import env_store
+    env_store.load_into_process()
+except Exception:
+    pass
+from runner import engine_switch
+rc = engine_switch.start_new_runner(sys.argv[2], sys.argv[3], background=False,
+                                    mode=(sys.argv[4] or None))
+sys.exit(rc if rc >= 0 else 1)
+PY
+        _NEW_RC=$?
+        if [ "$_NEW_RC" -eq 0 ]; then
+            [ -n "$_ATTEMPT_FILE" ] && rm -f "$_ATTEMPT_FILE"
+            [ -n "$_ATTEMPT_META" ] && rm -f "$_ATTEMPT_META"
+        fi
+        rm -f "$_ENGINE_INTAKE_TMP" 2>/dev/null || true
+        exit "$_NEW_RC"
+    fi
 
     # Step 2: Create the engine job (state.json).
     # This is idempotent -- if state.json already exists, the engine refuses to overwrite.
