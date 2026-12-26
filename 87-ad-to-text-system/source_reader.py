@@ -9,7 +9,7 @@ from urllib.request import Request, ProxyHandler, build_opener
 
 from connection import RefuseRedirect
 from crm.highlevel import HighLevel, native_id
-from crm.journal import digest
+from crm.journal import InstallationBlocked, digest
 from crm.inbound import sms_kind
 from crm.registered_lines import registered_number
 from crm.plan import https
@@ -83,6 +83,41 @@ def message_read(api, identity, method):
     return evidence("message", record, record={k: record[k] for k in fields if k in record})
 
 
+def conversation_read(api, identity):
+    """Independent exact conversation read for the item-7 signed inbound join.
+
+    The CC signed-inbound contract requires an ExactObservation<CrmConversationRecord>
+    whose record id/locationId/contactId bind the signed original and whose
+    evidenceRef is distinct from the message evidence.  Never derive it from the
+    message or permission record: this is a separate GET /conversations/{id}.
+    """
+    require(allowed_contact(identity))
+    thread = native_id(identity["conversationId"])
+    answer = api.request("GET", "/conversations/" + thread)
+    wrapper = answer.get("conversation") if isinstance(answer, dict) else None
+    record = wrapper if isinstance(wrapper, dict) else answer
+    require(isinstance(record, dict) and record.get("id") == thread
+            and record.get("locationId") == identity["locationId"]
+            and record.get("contactId") == identity["contactId"]
+            and record.get("deleted") is not True)
+    return evidence("conversation", record,
+                    record={k: record[k] for k in ("id", "locationId", "contactId") if k in record})
+
+
+def _checked_conversation(identity, observation):
+    require(isinstance(observation, dict)
+            and isinstance(observation.get("evidenceRef"), str)
+            and bool(observation["evidenceRef"].strip())
+            and type(observation.get("observedAtMs")) is int
+            and isinstance(observation.get("record"), dict))
+    record = observation["record"]
+    require(record.get("id") == identity["conversationId"]
+            and record.get("locationId") == identity["locationId"]
+            and record.get("contactId") == identity["contactId"]
+            and record.get("deleted") is not True)
+    return observation
+
+
 def snapshot(identity, route):
     scope = scope_of({**route, "provider": "ghl"})
     require(allowed_contact(identity) and identity["locationId"] == scope["locationId"] and identity["to"] == route["number"])
@@ -94,7 +129,19 @@ def snapshot(identity, route):
         # supply the full set if the v3 response omits a required field.
         answer = request_read(scope, "snapshot", request)
         require(answer["lookup"] == request)
-        return answer["readback"]
+        readback = answer["readback"]
+        require(isinstance(readback, dict))
+        if "conversation" in readback:
+            _checked_conversation(identity, readback["conversation"])
+        elif os.environ.get("GOHIGHLEVEL_API_KEY") or os.environ.get("CAF_API_KEY"):
+            # A v3 exact read is allowed only when it really binds the same
+            # conversation; otherwise no claim. Never fabricate the observation.
+            readback = {**readback,
+                        "conversation": conversation_read(HighLevel(scope["locationId"]), identity)}
+        else:
+            raise InstallationBlocked(
+                "Managed snapshot lacks an exact conversation observation; no claim")
+        return readback
 
     contact_id = native_id(identity["contactId"])
     api = HighLevel(scope["locationId"])
@@ -128,5 +175,6 @@ def snapshot(identity, route):
         status = raw["dndSettings"]["SMS"]["status"]
         require(status in ("active", "permanent", "inactive") and type(permission["smsDnd"]) is bool)
         permission["smsDnd"] = status != "inactive" or permission["smsDnd"]
+    conversation = conversation_read(api, identity)
     return {"message": message, "line": line, "contact": contact, "permission": permission,
-            "ownership": answer["readback"]["ownership"]}
+            "ownership": answer["readback"]["ownership"], "conversation": conversation}

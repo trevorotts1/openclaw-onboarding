@@ -19,8 +19,10 @@ from crm.journal import digest
 from ghl_ingress import IDENTITY, classify, identity_of, live_routes, lookup_event, process, verified_event
 from provider_feed import (MAX_PAYLOAD, allowed_contact, database, pilot_contacts, parse, receive, reference, require, retention,
                            source_key, state_dir)
+from webhook_bridge import bridge_capture, capture_callback, capture_directory
 
 GUARD = set(IDENTITY) | {"campaignId", "revision", "pilot"}
+ROUTE_REPORT_WAKE = threading.Event()
 
 
 def initialize():
@@ -102,6 +104,21 @@ def enqueue(raw, signature, kid):
             return
         db.execute("INSERT INTO webhook VALUES(?,?,?,?,?,?,?,?,?)",
                    (key, fingerprint, state, now, expires, raw, kid, signature, request))
+
+
+def accept_webhook(raw, signature, kid):
+    """Capture before verify, discover the exact key, then use the receiver queue.
+
+    This is the actual /v1/webhook runtime entry.  capture_callback() writes the
+    exact callback first (so an unknown kid is not lost); bridge_capture() adds
+    the verification key only after the signature verifies and then invokes the
+    existing receiver.enqueue().  It never calls a provider or /v1/guard.
+    """
+    capture = capture_callback(capture_directory(), raw, signature, kid)
+    result = bridge_capture(capture, os.environ["AD_TO_TEXT_GHL_KEYRING"],
+                            api_key=os.environ.get("GOHIGHLEVEL_API_KEY"), enqueue=enqueue)
+    ROUTE_REPORT_WAKE.set()
+    return result
 
 
 def dispatch(request, *, observe=False):
@@ -225,7 +242,7 @@ class Handler(BaseHTTPRequestHandler):
             raw = self.rfile.read(int(size))
             require(len(raw) == int(size))
             if self.path == "/v1/webhook":
-                enqueue(raw, self.only("X-GHL-Signature"), self.only("X-GHL-Signature-Kid"))
+                accept_webhook(raw, self.only("X-GHL-Signature"), self.only("X-GHL-Signature-Kid"))
                 response = {"received": True}
             elif self.path == "/v1/guard":
                 response = dispatch(parse(raw))
@@ -304,7 +321,8 @@ def route_reports():
             # Stale reports automatically close publication. A reporting issue
             # must not interfere with opt-out processing on existing routes.
             pass
-        time.sleep(25)
+        ROUTE_REPORT_WAKE.wait(25)
+        ROUTE_REPORT_WAKE.clear()
 
 
 def main():
