@@ -38,6 +38,7 @@ def urlopen(request, timeout=None):
     row = {"_id": "funnel-1", "locationId": asked["locationId"], "domainId": "domain-1", "deleted": False, "note": "played-" + request.get_header("Authorization")}
     return Answer(json.dumps({"funnels": [row], "count": 1, "traceId": "trace-1"}).encode())
 urllib.request.urlopen = urlopen
+_open_keyed = urlopen
 '''
 
 

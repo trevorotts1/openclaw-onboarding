@@ -27,6 +27,34 @@ Exit 0 = all four PASS; exit 1 = any FAIL / auth error.
 from __future__ import annotations
 import argparse, json, os, ssl, sys, urllib.request, urllib.error
 
+def _safe_http():
+    """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
+    import importlib.util, os, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents,
+             pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+    for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("safe_http", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def open_keyed(request, *args, context=None, **kwargs):
+        https = urllib.request.HTTPSHandler(context=context)
+        return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+
+    def open_download(request, *args, **kwargs):
+        for name in set(request.headers) - {"User-agent", "Accept", "Range"}:
+            request.add_unredirected_header(name, request.headers.pop(name))
+        return urllib.request.urlopen(request, *args, **kwargs)
+    return types.SimpleNamespace(open_keyed=open_keyed, open_download=open_download)
+
+_open_keyed = _safe_http().open_keyed
+
 FIREBASE_API_KEY_DEFAULT = "AIzaSyB_w3vXmsI7WeQtrIOkjR6xTRVN5uOieiE"  # GHL public Firebase web-app identifier - shared, non-secret, same value GHL embeds in its own SPA
 FIREBASE_API_KEY = os.environ.get("FIREBASE_API_KEY") or FIREBASE_API_KEY_DEFAULT
 BASE = "https://backend.leadconnectorhq.com"
@@ -69,7 +97,7 @@ def _mint(refresh):
     req = urllib.request.Request(
         f"https://securetoken.googleapis.com/v1/token?key={FIREBASE_API_KEY}",
         data=body, headers={"Content-Type": "application/x-www-form-urlencoded"}, method="POST")
-    with urllib.request.urlopen(req, context=CTX, timeout=15) as r:
+    with _open_keyed(req, context=CTX, timeout=15) as r:
         return json.loads(r.read()).get("id_token", "")
 
 
@@ -78,7 +106,7 @@ def _get(tok, path):
         "token-id": tok, "channel": "APP", "source": "WEB_USER",
         "version": "2021-07-28", "Accept": "application/json", "User-Agent": UA})
     try:
-        with urllib.request.urlopen(req, context=CTX, timeout=45) as r:
+        with _open_keyed(req, context=CTX, timeout=45) as r:
             txt = r.read().decode()
             return r.status, (json.loads(txt) if txt.strip() else {})
     except urllib.error.HTTPError as e:

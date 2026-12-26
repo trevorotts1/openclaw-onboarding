@@ -106,11 +106,10 @@ class ReviewPdfStageTests(unittest.TestCase):
         self.assertEqual(dl.title_band("downsell_1", "desktop", "desktop-wireframe", 8),
                          "DOWNSELL 1 \u00b7 DESKTOP WIREFRAME \u00b7 8 SECTIONS")
         # render: page 2 and the last page are the bare section image, edge to edge, no label of any kind
-        import pypdf
         for n in (1, 2):
             src = Image.open(self.run_dir / "desktop-wireframe" / f"section-0{n + 1}.png").convert("RGB")
             self.assertEqual(vrp.page_sizes(review / "landing_DESKTOP_WIREFRAMES.pdf")[n][1] * 2, src.size[1])
-        self.assertEqual(len(pypdf.PdfReader(str(review / "landing_DESKTOP_WIREFRAMES.pdf")).pages), 3)
+        self.assertEqual(vrp.count_pages(review / "landing_DESKTOP_WIREFRAMES.pdf"), 3)
 
     def test_old_layout_with_bands_between_sections_fails_the_validator(self):
         make_images(self.run_dir, "desktop-wireframe", "section-{n:02d}.png", 600)

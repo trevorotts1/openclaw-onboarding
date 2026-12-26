@@ -31,6 +31,10 @@ A reviewer that stopped before its first score, a misread sight-test word includ
 once in that round by a second reviewer in a session of its own, on a new packet with a new word.
 There is one try for each packet, and a second stop ends the look.
 
+A reviewer that fails after it wrote visual-check-1 is followed once by a fresh reviewer in a
+session of its own that finishes only the missing visual-check-2 on the same packet; visual-check-1
+stays byte for byte what the first session wrote.
+
 A reader whose reasons alone are refused (too short, or naming no place on the page) is asked for
 those reasons once more, with why. Its marks stand: a receipt that moved one is put back.
 
@@ -868,9 +872,12 @@ def reviewer_argv(template, values):
     return argv
 
 
-def build_brief(run_dir, stage, round_no, packet, flag, follow_up=False, new_session=False, notes=None):
+def build_brief(run_dir, stage, round_no, packet, flag, follow_up=False, new_session=False, notes=None,
+                finish_second=False):
     folder = packet_folder(run_dir, stage)
     steps = packet.get("steps") or []
+    if finish_second and len(steps) >= 6:
+        steps = [*steps[:4], steps[4].replace("visual-check-1", "visual-check-2"), steps[-1]]
     if notes:
         steps = [*(steps[:3] if new_session else []),
                  "These reasons were refused. Your scores, verdict, automatic failures and defects stand: "
@@ -894,6 +901,9 @@ def build_brief(run_dir, stage, round_no, packet, flag, follow_up=False, new_ses
     lines += [f"{n}. {step}" for n, step in enumerate(steps, 1)]
     if notes:
         lines += ["", "Then run the verify command. You are finished."]
+    elif finish_second:
+        lines += ["", "visual-check-1 is another session's: do not open it and leave it exactly as it is. "
+                      "Write only the missing visual-check-2."]
     elif new_session:
         lines += ["", "visual-check-1 and visual-check-2 are another session's: leave them as they are."]
     if follow_up:
@@ -903,7 +913,8 @@ def build_brief(run_dir, stage, round_no, packet, flag, follow_up=False, new_ses
         lines += ["", "After visual-check-2 and the verify command: if it asks for a third look, write visual-check-3 "
                       "with scripts/write_review.py and run verify once more. Otherwise you are finished."]
     text = "\n".join(lines) + "\n"
-    path = folder / f"reviewer-brief-round-{round_no}{'-third' if follow_up else ''}{'-reasons' if notes else ''}.md"
+    path = folder / (f"reviewer-brief-round-{round_no}{'-third' if follow_up else ''}"
+                     f"{'-second' if finish_second else ''}{'-reasons' if notes else ''}.md")
     path.write_text(text, encoding="utf-8")
     return path, text
 
@@ -1010,13 +1021,27 @@ def run_verify(run_dir, flags):
     return result, code
 
 
+def written_looks(run_dir, stage, packet_sha):
+    """{look number: path} of the receipts written for this packet."""
+    run_dir = Path(run_dir)
+    packet_rel = (packet_folder(run_dir, stage) / "packet.json").relative_to(run_dir).as_posix()
+    found = {}
+    for path in (run_dir / "private" / "reviews" / stage).glob("visual-check-*.review.json"):
+        receipt = load_json(path)
+        if (isinstance(receipt, dict) and receipt.get("artifact") == packet_rel
+                and receipt.get("artifact_sha256") == packet_sha):
+            number = path.name[len("visual-check-"):].split(".", 1)[0]
+            if number.isdigit():
+                found[int(number)] = path
+    return found
+
+
 def stopped_before_a_score(run_dir, stage, spawn, result):
     """True when this packet's reviewer ended with no score written; a score that was given stands."""
     if spawn.get("exit") == 0 and result.get("status") != "no_sight":
         return False
     packet_sha = sha256_file(packet_folder(run_dir, stage) / "packet.json")
-    return all((load_json(path) or {}).get("artifact_sha256") != packet_sha
-               for path in (Path(run_dir) / "private" / "reviews" / stage).glob("visual-check-*.review.json"))
+    return not written_looks(run_dir, stage, packet_sha)
 
 
 def marks(receipt):
@@ -1119,16 +1144,25 @@ def main(argv=None):
             return 1
         sessions = []  # one for every start of this round, in order
         for second in (False, True):
+            finish_second, first_look = False, None
             if second:  # once a round, and never on the packet the first one was given
-                if not stopped_before_a_score(run_dir, stage, spawn, result):
+                packet_sha = sha256_file(packet_folder(run_dir, stage) / "packet.json")
+                written = written_looks(run_dir, stage, packet_sha)
+                if stopped_before_a_score(run_dir, stage, spawn, result):
+                    fresh = make_packet(run_dir, stage, flags, args, prior_lines)
+                    if fresh is None:
+                        break
+                    packet = fresh
+                elif 1 in written and 2 not in written:
+                    # The model died in the second look: a fresh reviewer writes only visual-check-2 on the
+                    # same packet, and visual-check-1 stays byte for byte what the first session wrote.
+                    finish_second, first_look = True, (written[1], written[1].read_bytes())
+                else:
                     break
-                fresh = make_packet(run_dir, stage, flags, args, prior_lines)
-                if fresh is None:
-                    break
-                packet = fresh
             session = reviewer_session_id(stage, round_no, builder, template, second)
             sessions.append(session)
-            brief_path, brief_text = build_brief(run_dir, stage, round_no, packet, " ".join(flags))
+            brief_path, brief_text = build_brief(run_dir, stage, round_no, packet, " ".join(flags),
+                                                 finish_second=finish_second)
             values = {"brief": str(brief_path), "brief_text": brief_text, "stage": stage,
                       "round": round_no, "session": session, "session_uuid": session, "run_dir": str(run_dir),
                       "packet": str(packet_folder(run_dir, stage) / "packet.json")}
@@ -1137,6 +1171,9 @@ def main(argv=None):
             if spawn.get("exit") not in (0,):
                 if spawn.get("stderr"):
                     print(spawn["stderr"].strip()[:500])
+            if first_look:
+                first_look[0].parent.mkdir(parents=True, exist_ok=True)
+                first_look[0].write_bytes(first_look[1])
             result, verify_code = run_verify(run_dir, flags)
 
         def for_reasons(notes):
@@ -1157,7 +1194,10 @@ def main(argv=None):
             sessions.append(session)
             values.update({"brief": str(follow_path), "brief_text": follow_text,
                            "session": session, "session_uuid": session})
+            keep_first = written[1].read_bytes() if 1 in written else None
             spawn_reviewer(template, values, run_dir, args.reviewer_timeout)
+            if keep_first is not None:
+                written[1].write_bytes(keep_first)
             result, verify_code = run_verify(run_dir, flags)
             if set(result.get("notes_to_write_again") or {}) == {"visual-check-3"}:
                 reasons_once_more(run_dir, stage, result, for_reasons)

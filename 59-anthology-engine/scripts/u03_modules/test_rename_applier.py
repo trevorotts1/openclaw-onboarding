@@ -442,7 +442,7 @@ def _install_http_handler(monkeypatch, responses):
     handler = _RecordingHTTPHandler(responses)
     director = urllib.request.OpenerDirector()
     director.add_handler(handler)
-    monkeypatch.setattr(urllib.request, "urlopen", director.open)
+    monkeypatch.setattr(ap, "_open_keyed", director.open)
     return handler
 
 
@@ -519,7 +519,7 @@ def test_v3_client_transport_error_is_caf_unreachable_held(monkeypatch):
     def _boom(*args, **kwargs):
         raise urllib.error.URLError("fixture: connection refused")
 
-    monkeypatch.setattr(urllib.request, "urlopen", _boom)
+    monkeypatch.setattr(ap, "_open_keyed", _boom)
     client = _real_client("pit-test-only-token")
     with pytest.raises(reg.CafUnreachable):
         client.get_pipeline("pipe_ren")

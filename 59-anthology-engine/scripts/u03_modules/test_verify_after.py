@@ -511,7 +511,7 @@ def test_cafclient_rides_browser_ua_on_every_request(monkeypatch):
         captured["ua"] = {k.lower(): v for k, v in req.header_items()}.get("user-agent")
         return _FakeResp()
 
-    monkeypatch.setattr(urllib.request, "urlopen", _open)
+    monkeypatch.setattr(reg, "_open_keyed", _open)
     reg.CafClient("tok_probe").list_pipelines("loc_probe")
     assert captured.get("ua") == reg.CAF_BROWSER_UA, (
         "browser User-Agent not sent on the request: %r" % captured.get("ua"))

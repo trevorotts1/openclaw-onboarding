@@ -7,7 +7,7 @@ description: >
   legacy /api/v1/generate music-generation route is RETIRED), supported audio
   processing operations, and speech-to-text CAPABILITY DETECTION (ADVERTISED_NOT_YET_VERIFIED — no
   endpoint, dispatch_enabled false).
-version: v2.3.11
+version: v2.3.12
 metadata:
   version: "2.3.4"
   priority: HIGH
@@ -50,6 +50,8 @@ This skill is for KIE AUDIO specifically. It is NOT the general TTS default:
 department pipelines and other skills pin their own audio model. When the
 request reaches the generic media router with KIE selected and the ask is
 audio/music/TTS, route here (AGENTS.md routing block).
+
+DIRECT EXECUTION MANDATE (owner order 2026-12-25): when the owner asks you to create/generate/make music, TTS or sounds, generate it YOURSELF in this session through the dispatch sequence below. Never substitute a board/card note, an escalation offer, or an escalate-vs-generate choice for generation. The request to create is the direction to execute. Generation normally completes in minutes.
 
 ## Supported models
 

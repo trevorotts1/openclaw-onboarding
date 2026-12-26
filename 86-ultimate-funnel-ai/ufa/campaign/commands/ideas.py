@@ -28,6 +28,8 @@ IDEAS = {
     "B8": "the place of the proof strip",
 }
 WORDED = ("B0", "B3", "B4")  # these put new words on the page: the owner's own, or the writer's
+NO_END = ("The double quotes in the plan do not show where the owner's new words end. Put “ before them and ” after them, and keep the "
+          "quotes inside them straight.")
 
 
 def said(plan):
@@ -37,9 +39,23 @@ def said(plan):
 
 
 def new_words(plan, idea):
-    """The new words a plan shows the owner, in quotes after the idea's own; None when it shows none."""
-    found = re.search(re.escape(SAY + IDEAS[idea]) + r'\s*:\s*["“]([^"“”]+)["”]', " ".join(plan.split()), re.IGNORECASE)
-    return found.group(1).strip() if found else None
+    """The new words a plan shows the owner, in quotes after the idea's own; None when it shows none, "" when a quote inside
+    them, or a stray one, leaves open where they end: a cut-off piece is never taken for the owner's words."""
+    plan = " ".join(plan.split())
+    found = re.search(re.escape(SAY + IDEAS[idea]) + r'\s*:\s*(["“])', plan, re.IGNORECASE)
+    if not found:
+        return None
+    rest, depth, end = plan[found.end():], 1, None
+    for quote in re.finditer('[“”]' if found.group(1) == "“" else '"', rest):
+        before, after = rest[:quote.start()][-1:], rest[quote.end():][:1]
+        # a straight quote opens only where a word begins after it and none ends before it
+        opens = quote.group() == "“" or quote.group() == '"' and before in ' ([—–"' and after not in ' .,;:!?)]"'
+        depth += 1 if opens else -1
+        if depth == 0 and end is None:
+            end = quote.start()
+        if depth < 0:
+            return ""
+    return "" if depth else rest[:end].strip() or None
 
 
 def page_count(groups):
@@ -94,7 +110,10 @@ def check(command, approvals, store):
         if len(named) != 1:
             raise Refusal(f"The owner cannot see which idea this version B is. Put this into the plan, for one idea: '{SAY}...', ended with the "
                           f"exact words the description of idea in {ACTION} gives for its code.")
-        if named[0] in WORDED and not new_words(request["plan"], named[0]) and WRITER.lower() not in request["plan"].lower():
+        shown = new_words(request["plan"], named[0]) if named[0] in WORDED else None
+        if shown == "":
+            raise Refusal(NO_END)
+        if named[0] in WORDED and not shown and WRITER.lower() not in request["plan"].lower():
             raise Refusal("The owner cannot see the new words. In the plan, put them in double quotes after the words of the idea and a colon, "
                           f"or, when the owner named none, write: {WRITER}")
     elif command["action"] == ACTION:
@@ -108,6 +127,11 @@ def check(command, approvals, store):
                 named = f"idea {yes[0]}, {IDEAS[yes[0]]}" if len(yes) == 1 else "a card that names no one idea"
                 raise Refusal(f"The owner said yes to {named}. This asks for idea {idea}, {IDEAS[idea]}, so nothing was built.")
             shown, sent = new_words(request["plan"], idea), command["inputs"].get("words")
-            if shown != sent:
+            folded = " ".join(sent.split()) if isinstance(sent, str) else sent  # the card's spaces are folded the same way
+            if shown == "" or (shown and shown != folded and re.search(re.escape(shown) + r'["“”]\s*\S', folded or "")):
+                raise Refusal(f"Nothing was built. {NO_END} Then ask for a new yes.")
+            if shown != folded:
                 raise Refusal(f"Nothing was built. The owner said yes to these new words, so send them as words, exactly: {shown}" if shown else
                               "Nothing was built. The owner's yes shows no new words of the owner's, so leave words out or ask for a new yes that shows them.")
+            if folded != sent:
+                command["inputs"]["words"] = folded  # the adapter checks the same words again, and holds them to one space

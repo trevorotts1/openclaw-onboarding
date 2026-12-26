@@ -147,6 +147,30 @@
         "answer_status": "provided",
         "answer_source": "client"
       }
+    },
+    "launch.automation_reentry": {
+      "value": "Run it again for each new purchase",
+      "state": "provided",
+      "source_ref": "answers-file:d6_reentry",
+      "question_id": null,
+      "provenance": {
+        "question_id": "d6_reentry",
+        "raw": "Run it again for each new purchase",
+        "answer_status": "provided",
+        "answer_source": "client"
+      }
+    },
+    "launch.purchase_identity": {
+      "value": "Transaction ID (recommended)",
+      "state": "provided",
+      "source_ref": "answers-file:d7_purchase_identity",
+      "question_id": null,
+      "provenance": {
+        "question_id": "d7_purchase_identity",
+        "raw": "Transaction ID (recommended)",
+        "answer_status": "provided",
+        "answer_source": "client"
+      }
     }
   },
   "launch_plan": {
@@ -162,6 +186,11 @@
           "offer_id": "MAIN-A",
           "slot": "main",
           "display_name": "Starter",
+          "deliverables": [
+            "6 video lessons",
+            "Templates pack"
+          ],
+          "exclusions": [],
           "price_id": "MAIN-A-USD",
           "amount_minor": 29700,
           "amount_raw": 29700,
@@ -170,6 +199,7 @@
           "billing_schedule": [],
           "billing_schedule_raw": [],
           "terms_source": null,
+          "recurring_interval": null,
           "native_product_id": null,
           "entitlements": [
             "main-a"
@@ -183,12 +213,30 @@
             "test_only": true,
             "price_approval_status": "provided",
             "amount_state": "provided"
-          }
+          },
+          "deliverables_detail": [
+            {
+              "item": "6 video lessons",
+              "kind": "unknown",
+              "evidence": null
+            },
+            {
+              "item": "Templates pack",
+              "kind": "generated_file",
+              "evidence": "templates"
+            }
+          ]
         },
         {
           "offer_id": "MAIN-B",
           "slot": "main",
           "display_name": "Premium",
+          "deliverables": [
+            "12 video lessons",
+            "4 live calls",
+            "Templates pack"
+          ],
+          "exclusions": [],
           "price_id": "MAIN-B-USD",
           "amount_minor": 49700,
           "amount_raw": 49700,
@@ -197,6 +245,7 @@
           "billing_schedule": [],
           "billing_schedule_raw": [],
           "terms_source": null,
+          "recurring_interval": null,
           "native_product_id": null,
           "entitlements": [
             "main-b"
@@ -210,12 +259,33 @@
             "test_only": true,
             "price_approval_status": "provided",
             "amount_state": "provided"
-          }
+          },
+          "deliverables_detail": [
+            {
+              "item": "12 video lessons",
+              "kind": "unknown",
+              "evidence": null
+            },
+            {
+              "item": "4 live calls",
+              "kind": "future_session",
+              "evidence": "4 live calls"
+            },
+            {
+              "item": "Templates pack",
+              "kind": "generated_file",
+              "evidence": "templates"
+            }
+          ]
         },
         {
           "offer_id": "U1",
           "slot": "upsell_1",
           "display_name": "VIP Strategy Day",
+          "deliverables": [
+            "One private strategy day"
+          ],
+          "exclusions": [],
           "price_id": "U1-USD",
           "amount_minor": 99700,
           "amount_raw": 99700,
@@ -224,6 +294,7 @@
           "billing_schedule": [],
           "billing_schedule_raw": [],
           "terms_source": null,
+          "recurring_interval": null,
           "native_product_id": null,
           "entitlements": [
             "u1"
@@ -237,12 +308,23 @@
             "test_only": true,
             "price_approval_status": "provided",
             "amount_state": "provided"
-          }
+          },
+          "deliverables_detail": [
+            {
+              "item": "One private strategy day",
+              "kind": "unknown",
+              "evidence": null
+            }
+          ]
         },
         {
           "offer_id": "D1",
           "slot": "downsell_1",
           "display_name": "VIP Strategy Day, 3 payments",
+          "deliverables": [
+            "One private strategy day"
+          ],
+          "exclusions": [],
           "price_id": "D1-USD",
           "amount_minor": 39900,
           "amount_raw": 39900,
@@ -251,6 +333,7 @@
           "billing_schedule": [],
           "billing_schedule_raw": [],
           "terms_source": null,
+          "recurring_interval": null,
           "native_product_id": null,
           "entitlements": [
             "d1"
@@ -264,7 +347,14 @@
             "test_only": true,
             "price_approval_status": "provided",
             "amount_state": "provided"
-          }
+          },
+          "deliverables_detail": [
+            {
+              "item": "One private strategy day",
+              "kind": "unknown",
+              "evidence": null
+            }
+          ]
         }
       ],
       "landing_url": null,
@@ -276,6 +366,123 @@
         "lane": "L14",
         "requested": true,
         "reason": "billing/route conversion belongs to the bridge; the planner keeps the approved minor units, currency and schedule verbatim"
+      },
+      "proposal": {
+        "record": {
+          "offer_id": "MAIN-PROPOSED",
+          "slot": "main",
+          "display_name": "The Elevation Method",
+          "description": "A 6-week group program that helps new coaches get their first 10 paying clients.",
+          "deliverables": [
+            "12 video lessons",
+            "4 live calls",
+            "Templates pack"
+          ],
+          "deliverable_kinds": [
+            {
+              "item": "12 video lessons",
+              "kind": "unknown",
+              "evidence": null
+            },
+            {
+              "item": "4 live calls",
+              "kind": "future_session",
+              "evidence": "4 live calls"
+            },
+            {
+              "item": "Templates pack",
+              "kind": "generated_file",
+              "evidence": "templates"
+            }
+          ],
+          "price": null,
+          "price_status": "recommended_unapproved",
+          "state": "recommended_unapproved",
+          "journey_mode": "multiple_options",
+          "free_item": false,
+          "missing": [
+            "the price (a number you give, or say 'it is free')"
+          ],
+          "derived_from": [
+            "answers-file:offer_name",
+            "answers-file:offer_description",
+            "answers-file:deliverables"
+          ],
+          "persona": {
+            "task": "offer_architecture",
+            "persona_id": "hormozi-100m-offers",
+            "governs": "offer value, promise, scope, price logic and deliverability",
+            "sections": [
+              "Section 4A - The Execution Standard",
+              "Section 4B - Quality Control Protocol"
+            ],
+            "recommendation": {
+              "kind": "offer_architecture",
+              "value": {
+                "journey_mode": "multiple_options",
+                "free_route": false,
+                "one_outcome": "After 6 weeks you have a clear offer and three client conversations booked.",
+                "one_avatar": "New coaches who want their first paying clients; career changers who want to coach on the side"
+              },
+              "missing": [
+                "the price (a number the client gives, or 'it is free')"
+              ],
+              "rationale": "Read the client's own funnel shape, price, deliverables and outcome. The offer is built from those facts only; a free offer takes the free route, which is the one route that accepts a zero price, and a missing price is named rather than filled in."
+            },
+            "governed": [
+              "funnel_shape",
+              "packages",
+              "deliverables",
+              "offer_name",
+              "offer_description",
+              "offer_transformation",
+              "audience"
+            ],
+            "evidence": {
+              "funnel_shape": "multiple_options",
+              "packages": [
+                {
+                  "display_name": "Starter",
+                  "deliverables": [
+                    "6 video lessons",
+                    "Templates pack"
+                  ],
+                  "price": {
+                    "amount_minor": 29700,
+                    "currency": "USD"
+                  }
+                },
+                {
+                  "display_name": "Premium",
+                  "deliverables": [
+                    "12 video lessons",
+                    "4 live calls",
+                    "Templates pack"
+                  ],
+                  "price": {
+                    "amount_minor": 49700,
+                    "currency": "USD"
+                  }
+                }
+              ],
+              "deliverables": [
+                "12 video lessons",
+                "4 live calls",
+                "Templates pack"
+              ],
+              "offer_name": "The Elevation Method",
+              "offer_description": "A 6-week group program that helps new coaches get their first 10 paying clients.",
+              "offer_transformation": "After 6 weeks you have a clear offer and three client conversations booked.",
+              "audience": "New coaches who want their first paying clients; career changers who want to coach on the side"
+            },
+            "recommended_journey_mode": "multiple_options",
+            "quotes_used": false,
+            "endorsement_claimed": false
+          },
+          "note": "A proposal built only from what you have already said. No name, price or promise is invented, and nothing here is approved.",
+          "how_to_change": "Answer the offer questions, or say which part you want changed."
+        },
+        "state": "recommended_unapproved"
       }
     },
     "launch_calendar": {
@@ -392,7 +599,7 @@
         "id": "email_pre_launch",
         "kind": "pre_launch",
         "provider": "skill50",
-        "email_count": 4,
+        "email_count": 5,
         "draft_only": true,
         "waits_for": [
           "page_landing"
@@ -422,7 +629,7 @@
         "id": "email_upsell_1",
         "kind": "upsell_followup",
         "provider": "skill50",
-        "email_count": 2,
+        "email_count": 3,
         "draft_only": true,
         "waits_for": [
           "page_upsell_1"
@@ -435,7 +642,7 @@
         "id": "email_downsell_1",
         "kind": "downsell_followup",
         "provider": "skill50",
-        "email_count": 2,
+        "email_count": 3,
         "draft_only": true,
         "waits_for": [
           "page_downsell_1"
@@ -517,6 +724,14 @@
           "email_welcome_access",
           "page_thank_you"
         ],
+        "variant_tag": "main",
+        "settings": {
+          "reentry": "allow",
+          "enrollment": "successive"
+        },
+        "purchase_identity": {
+          "transaction_id": "ghl.transaction.id"
+        },
         "access_destination": "https://elevationcoaching.com/access",
         "entitlements": [
           "main-a",
@@ -525,7 +740,7 @@
         "prerequisites": []
       },
       {
-        "id": "auto_upsell_branch",
+        "id": "auto_upsell_1",
         "family": "upsell_downsell",
         "template": "launch-b/upsell-downsell-branch",
         "build_rail": "skill44_engine",
@@ -535,9 +750,24 @@
           "detail": "bought or declined routes to the matching follow-up"
         },
         "waits_for": [
-          "email_upsell_1",
+          "email_upsell_1"
+        ],
+        "followed_offer_id": "U1"
+      },
+      {
+        "id": "auto_downsell_1",
+        "family": "upsell_downsell",
+        "template": "launch-b/upsell-downsell-branch",
+        "build_rail": "skill44_engine",
+        "draft_only": true,
+        "trigger": {
+          "type": "upsell_decision",
+          "detail": "bought or declined routes to the matching follow-up"
+        },
+        "waits_for": [
           "email_downsell_1"
-        ]
+        ],
+        "followed_offer_id": "D1"
       },
       {
         "id": "auto_abandoned_checkout",
@@ -596,6 +826,230 @@
         ]
       }
     ],
+    "deliverables": {
+      "record_type": "signature-launch.deliverables.v1",
+      "state": "not_produced",
+      "run_dir": null,
+      "items": [
+        {
+          "item": "6 video lessons",
+          "kind": "unknown",
+          "evidence": null,
+          "offer_id": "MAIN-A",
+          "offer_name": "Starter",
+          "state": "not_produced",
+          "missing_capability": [
+            "no producer in this repository writes this item's own content (a live call, a human-delivered service, a course module or an unidentified item); the promise is kept and the gap is named instead of being filled with a placeholder file"
+          ],
+          "note": "the client's words do not say what kind of thing this is"
+        },
+        {
+          "item": "Templates pack",
+          "kind": "generated_file",
+          "evidence": "templates",
+          "offer_id": "MAIN-A",
+          "offer_name": "Starter",
+          "state": "not_produced",
+          "missing_capability": [
+            "no run directory is bound to this call, so nothing was written; the launcher passes the run folder (run_dir) and the item is produced there"
+          ]
+        },
+        {
+          "item": "12 video lessons",
+          "kind": "unknown",
+          "evidence": null,
+          "offer_id": "MAIN-B",
+          "offer_name": "Premium",
+          "state": "not_produced",
+          "missing_capability": [
+            "no producer in this repository writes this item's own content (a live call, a human-delivered service, a course module or an unidentified item); the promise is kept and the gap is named instead of being filled with a placeholder file"
+          ],
+          "note": "the client's words do not say what kind of thing this is"
+        },
+        {
+          "item": "4 live calls",
+          "kind": "future_session",
+          "evidence": "4 live calls",
+          "offer_id": "MAIN-B",
+          "offer_name": "Premium",
+          "state": "not_produced",
+          "missing_capability": [
+            "no producer in this repository writes this item's own content (a live call, a human-delivered service, a course module or an unidentified item); the promise is kept and the gap is named instead of being filled with a placeholder file"
+          ],
+          "note": "a scheduled live happening; it is not a file"
+        },
+        {
+          "item": "Templates pack",
+          "kind": "generated_file",
+          "evidence": "templates",
+          "offer_id": "MAIN-B",
+          "offer_name": "Premium",
+          "state": "not_produced",
+          "missing_capability": [
+            "no run directory is bound to this call, so nothing was written; the launcher passes the run folder (run_dir) and the item is produced there"
+          ]
+        },
+        {
+          "item": "One private strategy day",
+          "kind": "unknown",
+          "evidence": null,
+          "offer_id": "U1",
+          "offer_name": "VIP Strategy Day",
+          "state": "not_produced",
+          "missing_capability": [
+            "no producer in this repository writes this item's own content (a live call, a human-delivered service, a course module or an unidentified item); the promise is kept and the gap is named instead of being filled with a placeholder file"
+          ],
+          "note": "the client's words do not say what kind of thing this is"
+        },
+        {
+          "item": "One private strategy day",
+          "kind": "unknown",
+          "evidence": null,
+          "offer_id": "D1",
+          "offer_name": "VIP Strategy Day, 3 payments",
+          "state": "not_produced",
+          "missing_capability": [
+            "no producer in this repository writes this item's own content (a live call, a human-delivered service, a course module or an unidentified item); the promise is kept and the gap is named instead of being filled with a placeholder file"
+          ],
+          "note": "the client's words do not say what kind of thing this is"
+        }
+      ],
+      "counts": {
+        "produced": 0,
+        "not_produced": 7
+      },
+      "free_item": null,
+      "missing_capability": [
+        "no producer in this repository writes this item's own content (a live call, a human-delivered service, a course module or an unidentified item); the promise is kept and the gap is named instead of being filled with a placeholder file",
+        "no run directory is bound to this call, so nothing was written; the launcher passes the run folder (run_dir) and the item is produced there"
+      ],
+      "files": [],
+      "record": null
+    },
+    "personas": {
+      "adapter": "skill83-launch-task-personas/v2",
+      "engine": "Skill 22 persona blueprints, Task Mode",
+      "persona_skill": "book-to-persona-coaching-leadership-system",
+      "voice_persona_id": "sinek-start-with-why",
+      "topic_persona_id": "hormozi-100m-offers",
+      "task_personas": [
+        {
+          "task": "offer_architecture",
+          "persona_id": "hormozi-100m-offers",
+          "governs": "offer value, promise, scope, price logic and deliverability",
+          "sections": [
+            "Section 4A - The Execution Standard",
+            "Section 4B - Quality Control Protocol"
+          ],
+          "preserves": [
+            "value architecture before copy",
+            "one avatar and one specific outcome",
+            "the real price and scope logic the client supplied",
+            "scarcity and urgency only where the client recorded them",
+            "a deliverable first-week promise"
+          ],
+          "applied_to": [
+            "offers"
+          ],
+          "governed": [
+            "audience"
+          ],
+          "recommendation": {
+            "kind": "offer_architecture",
+            "value": null,
+            "missing": [
+              "what is being sold",
+              "what the buyer actually gets",
+              "the price (a number the client gives, or 'it is free')"
+            ],
+            "rationale": "Read the client's own funnel shape, price, deliverables and outcome. The offer is built from those facts only; a free offer takes the free route, which is the one route that accepts a zero price, and a missing price is named rather than filled in."
+          },
+          "blueprint_present": true,
+          "blueprint_ref": "personas/hormozi-100m-offers/persona-blueprint.md"
+        },
+        {
+          "task": "conversion_path",
+          "persona_id": "russell-brunson-the-funnel-hackers-cookbook",
+          "governs": "lead magnet, page sequence, order bump, upsell, downsell and conversion path",
+          "sections": [
+            "Section 4A - The Execution Standard"
+          ],
+          "preserves": [
+            "the named funnel recipe before any page",
+            "the complete page sequence in order",
+            "the order bump on the order form",
+            "one-click upsell and downsell offers",
+            "follow-up after the thank-you page"
+          ],
+          "applied_to": [
+            "offers",
+            "journey_mode"
+          ],
+          "governed": [
+            "copy_profile"
+          ],
+          "recommendation": {
+            "kind": "conversion_path",
+            "value": null,
+            "missing": [
+              "the funnel shape (one offer, a few packages, or levels)"
+            ],
+            "rationale": "The page sequence comes from Skill 49's own landing-page rule and the route law: landing, a selection page only for a few-packages launch, checkout, the upsell and downsell the client enabled, then thank-you. Nothing is added that the client did not choose."
+          },
+          "blueprint_present": true,
+          "blueprint_ref": "personas/russell-brunson-the-funnel-hackers-cookbook/persona-blueprint.md"
+        },
+        {
+          "task": "why_and_voice",
+          "persona_id": "sinek-start-with-why",
+          "governs": "WHY, audience alignment, brand promise and voice",
+          "sections": [
+            "Section 4A - The Execution Standard"
+          ],
+          "preserves": [
+            "WHY before WHAT",
+            "a belief-fit audience, named as who it is for and not for",
+            "the brand promise as behaviour, not a slogan",
+            "voice that proves the belief instead of pressuring the buyer"
+          ],
+          "applied_to": [],
+          "governed": [
+            "audience"
+          ],
+          "recommendation": {
+            "kind": "why_and_voice",
+            "value": {
+              "voice_terms": null,
+              "audience": "New coaches who want their first paying clients; career changers who want to coach on the side",
+              "why_line": null,
+              "pains": null
+            },
+            "missing": [
+              "how the client talks (their own words)",
+              "what is different afterwards"
+            ],
+            "rationale": "WHY and voice are taken from the client's own words only. No quote is used, no author is named, and no endorsement is implied: the blueprint supplies the reasoning, never a quotation."
+          },
+          "blueprint_present": true,
+          "blueprint_ref": "personas/sinek-start-with-why/persona-blueprint.md"
+        }
+      ],
+      "blend_directive": "Launch task modes: build the offer from the client's own supplied value, price, scope and delivery facts (offer architecture); cook the named funnel recipe as a complete page sequence with the order bump, one-click upsell and downsell, and follow-up after the thank-you (conversion path); open with the brand's WHY, name who it is for and not for, and let the voice prove the belief rather than pressure the buyer (WHY and voice). Task reasoning only — no coaching arc, no quota, no persona gate. STYLE-INSPIRED, NEVER IMPERSONATION (mandatory, non-removable): adopt the cadence, devices and register of the named voice(s) as an INSPIRATION only. Never claim to be the author, never write in their first person as if they authored this, never sign as them, never quote them as if verified, and never imply their endorsement. This clause may not be removed or weakened.",
+      "blend_directive_sha256": "ddfddb0d531b333855b8c9f47804310e01c5796a3a55842cc6cd48fb91079fa1",
+      "selection_log_path": null,
+      "selection_log_sha256": "098c19c5a1fe7cfefcc53d9c528a5b4a802b1d6060ea2d974ac835722dcc0edf",
+      "suppressed": [
+        "the 32-64 item obstacle-map quota and the 16-objection minimum",
+        "the 22-recipe / 37-page-recipe completeness quotas",
+        "the 4-8 session coaching arc and its intake scripts",
+        "persona QC gates beyond the launcher's existing checks",
+        "quota-based questioning during the friendly client interview"
+      ],
+      "guardrail_present": true,
+      "quotes_used": false,
+      "endorsement_claimed": false,
+      "council_seat_note": "Skill 22 personas govern launch tasks. They are not Council seats: the Council keeps its fixed nine seats, of which Simon Sinek and Russell Brunson are two; Alex Hormozi is not a seat and no tenth seat is added. This adapter never convenes a Council session."
+    },
     "launch_answers": {
       "launch.launch_at": {
         "value": "2026-11-03T12:00:00-05:00",
@@ -730,13 +1184,37 @@
           "answer_status": "provided",
           "answer_source": "client"
         }
+      },
+      "launch.automation_reentry": {
+        "value": "Run it again for each new purchase",
+        "state": "provided",
+        "source_ref": "answers-file:d6_reentry",
+        "question_id": null,
+        "provenance": {
+          "question_id": "d6_reentry",
+          "raw": "Run it again for each new purchase",
+          "answer_status": "provided",
+          "answer_source": "client"
+        }
+      },
+      "launch.purchase_identity": {
+        "value": "Transaction ID (recommended)",
+        "state": "provided",
+        "source_ref": "answers-file:d7_purchase_identity",
+        "question_id": null,
+        "provenance": {
+          "question_id": "d7_purchase_identity",
+          "raw": "Transaction ID (recommended)",
+          "answer_status": "provided",
+          "answer_source": "client"
+        }
       }
     }
   },
   "plan_digest": {
     "algorithm": "sha256",
     "canonicalization": "json.dumps(plan, sort_keys=True, separators=(',',':'), ensure_ascii=False).encode('utf-8')",
-    "value": "307bc2383cf00d192065897c3cf9918e5f925c7ca9c51804f4289abf11151938"
+    "value": "0cffbb66f24911f682cb20bab960b117bc66e6d740b667cc2bd825b9d7f5be82"
   },
   "required_behavior": [
     "channels is an array; text work only when 'text' is present",

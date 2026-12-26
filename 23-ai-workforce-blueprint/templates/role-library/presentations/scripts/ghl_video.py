@@ -91,6 +91,34 @@ GHL_MEDIA_UPLOAD_PATH = ghl_media.GHL_MEDIA_UPLOAD_PATH
 # a failed run deletes the probe/temp file it uploaded). Never leaves junk.
 GHL_MEDIA_DELETE_PATH = "/medias/delete-files"
 
+def _safe_http():
+    """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
+    import importlib.util, os, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents,
+             pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+    for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("safe_http", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def open_keyed(request, *args, context=None, **kwargs):
+        https = urllib.request.HTTPSHandler(context=context)
+        return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+
+    def open_download(request, *args, **kwargs):
+        for name in set(request.headers) - {"User-agent", "Accept", "Range"}:
+            request.add_unredirected_header(name, request.headers.pop(name))
+        return urllib.request.urlopen(request, *args, **kwargs)
+    return types.SimpleNamespace(open_keyed=open_keyed, open_download=open_download)
+
+_open_keyed = _safe_http().open_keyed
+
 # The SAME browser User-Agent the shared module proves is required for the services.*
 # origin (Cloudflare 1010 bot-signature WAF block). Duplicated here because the shared
 # module's private ``_GHL_UA`` is not in its exported symbol list; the literal UA is
@@ -173,7 +201,7 @@ def delete_media_file(file_id: str, location_id: str, pit: str, *,
     req.add_header("Version", GHL_MEDIA_VERSION_V3)
     req.add_header("User-Agent", _GHL_UA)
     req.add_header("Content-Type", "application/json")
-    _opener = opener or (lambda r, t: urllib.request.urlopen(r, timeout=t))
+    _opener = opener or (lambda r, t: _open_keyed(r, timeout=t))
     try:
         resp = _send_with_retry(req, timeout, _opener)
         return int(resp.getcode())

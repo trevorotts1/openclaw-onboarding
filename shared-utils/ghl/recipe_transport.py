@@ -59,6 +59,35 @@ except ImportError:  # direct script execution
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import capability_inventory as ci
 
+
+def _safe_http():
+    """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
+    import importlib.util, os, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents,
+             pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+    for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("safe_http", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def open_keyed(request, *args, context=None, **kwargs):
+        https = urllib.request.HTTPSHandler(context=context)
+        return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+
+    def open_download(request, *args, **kwargs):
+        for name in set(request.headers) - {"User-agent", "Accept", "Range"}:
+            request.add_unredirected_header(name, request.headers.pop(name))
+        return urllib.request.urlopen(request, *args, **kwargs)
+    return types.SimpleNamespace(open_keyed=open_keyed, open_download=open_download)
+
+_open_keyed = _safe_http().open_keyed
+
 # --------------------------------------------------------------------------
 # Bounded backoff (contract: "Bounded backoff on provider limits")
 # --------------------------------------------------------------------------
@@ -345,7 +374,7 @@ class RestExecutor:
             headers["Content-Type"] = "application/json"
         request = urllib.request.Request(url, data=body, headers=headers, method=verb)
         try:
-            with urllib.request.urlopen(request, timeout=self._timeout) as resp:
+            with _open_keyed(request, timeout=self._timeout) as resp:
                 raw = resp.read().decode("utf-8", "replace")
                 return AttemptResult(
                     "ok", http_status=getattr(resp, "status", None) or resp.getcode(),

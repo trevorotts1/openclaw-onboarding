@@ -50,7 +50,7 @@ OUTCOME_WINDOW_DAYS = 7
 QUALITY_POLICY = {"window_days": 7, "max_loss_points": 5, "min_mature_per_arm": 50}
 CONNECT_DOMAIN_SAY = ("Set-up step: connect a domain in Convert & Flow's settings. No program here can connect "
                       "one; add the domain and its DNS record yourself. "
-                      "Then choose it in the funnel itself: Sites, Funnels, your funnel, Settings, Domain, Save.")
+                      "A new funnel starts without a domain: choose it in the funnel itself, Sites, Funnels, your funnel, Settings, Domain, Save.")
 CONNECT_DOMAIN_WHY = "A split test needs your own web address connected in Convert & Flow."
 ADDRESS_NOTE = ("These are the planned addresses of pages that are not live. Each one is proven only when its page is installed "
                 "at that path and read back.")

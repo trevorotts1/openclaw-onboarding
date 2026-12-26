@@ -56,6 +56,34 @@ class KieError(Exception):
 
 
 # ---------------------------------------------------------------- transport
+def _safe_http():
+    """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
+    import importlib.util, os, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents,
+             pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+    for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("safe_http", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def open_keyed(request, *args, context=None, **kwargs):
+        https = urllib.request.HTTPSHandler(context=context)
+        return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+
+    def open_download(request, *args, **kwargs):
+        for name in set(request.headers) - {"User-agent", "Accept", "Range"}:
+            request.add_unredirected_header(name, request.headers.pop(name))
+        return urllib.request.urlopen(request, *args, **kwargs)
+    return types.SimpleNamespace(open_keyed=open_keyed, open_download=open_download)
+
+_open_keyed = _safe_http().open_keyed
+
 class _GuardRedirect(urllib.request.HTTPRedirectHandler):
     """Follow a redirect only when guard(new_url) is true (the --allow-host list); else the 3xx is the answer."""
 
@@ -73,9 +101,12 @@ class UrllibTransport:
 
     def request(self, method, url, headers=None, body=None, timeout=60, guard=None):
         req = urllib.request.Request(url, data=body, method=method, headers=headers or {})
-        opener = urllib.request.build_opener(_GuardRedirect(guard)) if guard else urllib.request.build_opener()
+        if req.has_header("Authorization"):
+            send = _open_keyed
+        else:  # a result download carries no key: its redirect is followed
+            send = urllib.request.build_opener(*([_GuardRedirect(guard)] if guard else [])).open
         try:
-            with opener.open(req, timeout=timeout) as r:
+            with send(req, timeout=timeout) as r:
                 return r.status, r.read()
         except urllib.error.HTTPError as e:
             return e.code, e.read()

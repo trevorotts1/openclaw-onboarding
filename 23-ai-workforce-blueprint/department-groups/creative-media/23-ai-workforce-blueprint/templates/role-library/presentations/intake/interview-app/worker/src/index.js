@@ -849,6 +849,7 @@ async function triggerDeptStart(request, env) {
   try {
     const resp = await fetch(cc.replace(/\/$/, "") + "/api/tasks/ingest", {
       method: "POST",
+      redirect: "manual", // a key never follows a redirect: a 3xx is not ok and is recorded as failed below
       headers: {
         "content-type": "application/json",
         // Preserved bearer (now the dedicated handoff credential when the box

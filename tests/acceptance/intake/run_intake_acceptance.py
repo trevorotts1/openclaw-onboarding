@@ -43,6 +43,9 @@ HERE = Path(__file__).resolve().parent
 POLICY_PY = HERE.parents[2] / "shared-utils" / "ceo_execution_policy.py"
 ENGINE_PY = HERE.parents[2] / "shared-utils" / "decision-engine.py"
 NAMING_MAP = HERE.parents[2] / "23-ai-workforce-blueprint" / "department-naming-map.json"
+sys.path.append(str(POLICY_PY.parent))
+from safe_http import open_keyed as _open_keyed  # noqa: E402  the key never follows a redirect
+
 SPLITS = {"frozen": ["corpus_frozen.json"], "train": ["corpus_train.json"],
           "all": ["corpus_train.json", "corpus_frozen.json"]}
 TASK_MARK = "mc-route.sh task"
@@ -399,7 +402,7 @@ def post_json(ep, payload, timeout=120):
     key = os.environ.get(ep.get("api_key_env") or "", "")
     if key:
         req.add_header("Authorization", "Bearer " + key)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with _open_keyed(req, timeout=timeout) as r:
         return json.loads(r.read())
 
 

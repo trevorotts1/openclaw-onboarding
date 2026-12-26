@@ -2103,6 +2103,33 @@ def provider_health_of(root, now=None):
             continue
     if not chunks: return []
     return scan_provider_health("\n".join(chunks), now)
+def _safe_http():
+    """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
+    import importlib.util, os, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents,
+             pathlib.Path(os.path.expanduser("~/.openclaw/skills")), pathlib.Path("/data/.openclaw/skills")]
+    for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("safe_http", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def open_keyed(request, *args, context=None, **kwargs):
+        https = urllib.request.HTTPSHandler(context=context)
+        return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+
+    def open_download(request, *args, **kwargs):
+        for name in set(request.headers) - {"User-agent", "Accept", "Range"}:
+            request.add_unredirected_header(name, request.headers.pop(name))
+        return urllib.request.urlopen(request, *args, **kwargs)
+    return types.SimpleNamespace(open_keyed=open_keyed, open_download=open_download)
+
+_open_keyed = _safe_http().open_keyed
 def _ph_send_rescue(msg, root):
     """Existing escalation surface (disk-usage-alert.sh shape): Rescue Rangers
     webhook, only with a resolvable box slug. Never invents a sender."""
@@ -2117,7 +2144,7 @@ def _ph_send_rescue(msg, root):
     if os.environ.get("RESCUE_RANGERS_WEBHOOK_SECRET"):
         req.add_header("X-Rescue-Secret", os.environ["RESCUE_RANGERS_WEBHOOK_SECRET"])
     try:
-        with _ur.urlopen(req, timeout=15) as r: return 200 <= r.status < 300
+        with _open_keyed(req, timeout=15) as r: return 200 <= r.status < 300
     except (OSError, ValueError):
         return False
 def dispatch_provider_health_alerts(findings, state_dir, now=None, sender=None):

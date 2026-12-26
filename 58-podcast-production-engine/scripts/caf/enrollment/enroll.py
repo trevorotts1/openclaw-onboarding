@@ -363,7 +363,9 @@ def enroll_via_rest(
     except ImportError as exc:  # pragma: no cover
         raise EnrollmentError("requests is required for the REST fallback.") from exc
     url = f"{BASE_HOST}/contacts/{contact_id}/workflow/{workflow_id}"
-    response = requests.post(
+    session = requests.Session()
+    session.max_redirects = 0  # a key never follows a redirect
+    response = session.post(
         url,
         headers={
             "Authorization": f"Bearer {token}",

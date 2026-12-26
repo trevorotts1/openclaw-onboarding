@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from world import ANSWERS, CLIENT, RUN, SCOPE, SENTENCE, World  # noqa: E402
 
+from ufa.adapters.skill71 import writing  # noqa: E402
 from ufa.campaign.commands import recall  # noqa: E402
 from ufa.campaign.commands.own_actions import quoted  # noqa: E402
 from ufa.core.contracts import records  # noqa: E402
@@ -107,6 +108,43 @@ class TestOwnerDoor(World):
         self.assertIn("the form asks for first name, last name and email address, nothing else, and says: By sending this form you agree that we may "
                       "contact you by email.", asked["plan"])
         self.assertIn("Name only what it should ask for", self.refused("offer.answer", {"name": "form_fields", "value": "name and email, no phone"}))
+
+    def test_none_clears_an_optional_answer_and_a_needed_one_stays_required(self):
+        self.ask("offer.answer", {"name": "founder_story", "value": "A story only the owner tells."})
+        self.assertEqual(["A story only the owner tells."], self.fact("founder_story"))
+        before = self.offer()["revision"]
+        self.ask("offer.answer", {"name": "founder_story", "value": "none"})
+        self.assertEqual([], self.fact("founder_story"))
+        self.assertEqual(before + 1, self.offer()["revision"], "a clear is a versioned save like any answer")
+        self.assertNotIn("founder_story", writing.answers(self.offer()["body"]))
+        self.ask("offer.answer", {"answers": [{"name": "promise", "value": "I promise this."},
+                                              {"name": "proof", "value": "A client said it worked."}]})
+        self.ask("offer.answer", {"answers": [{"name": "promise", "value": "None"},
+                                              {"name": "voice", "value": "plain and warm"}]})
+        self.assertEqual(([], ["plain and warm"]), (self.fact("promise"), self.fact("voice")))
+        self.ask("offer.answer", {"name": "audience", "value": "Owners with a steady week."})
+        said = self.ask("offer.answer", {"name": "audience", "value": "none"}, state="refused")
+        self.assertIn("cannot be cleared", said["message"])
+        self.assertEqual(["Owners with a steady week."], self.fact("audience"))
+        self.assertIn("cannot be cleared", self.refused("offer.answer", {"name": "price", "value": "none"}))
+        self.assertIn("cannot be cleared", self.refused("offer.answer", {"name": "offer_name", "value": "none"}))
+        self.assertEqual([], self.fact("offer_name"), "the needed offer name is still open")
+        self.ask("offer.answer", {"name": "terms", "value": "none"})
+        self.assertEqual(["none"], self.fact("terms"), "terms keeps its own say none")
+
+    def test_a_cleared_form_answer_is_shown_before_the_yes_and_leaves_the_accounts_form_alone(self):
+        self.ask("offer.answer", {"name": "form_fields", "value": "name and email"})
+        self.assertEqual(["name and email"], self.fact("form_fields"))
+        said = self.ask("offer.answer", {"name": "form_fields", "value": "name and email, no phone"}, state="refused")
+        self.assertIn("Name only what it should ask for", said["message"])
+        asked = self.waits("offer.answer", {"name": "form_fields", "value": "none"})
+        self.assertIn('The offer\'s form_fields is "none"', asked["plan"])
+        self.assertIn("clears your answer to form fields", asked["plan"])
+        self.assertIn("Convert & Flow is left as it is", asked["plan"])
+        self.host.inbox.owner_decides(asked["approval_id"], via="chat")
+        self.send("offer.answer", {"name": "form_fields", "value": "none"}, asked["approval_id"])
+        self.assertEqual([], self.fact("form_fields"))
+        self.assertNotIn("form_fields", writing.answers(self.offer()["body"]))
 
     def test_what_was_found_is_confirmed_as_it_stands(self):
         self.ask("offer.answer", NAME)

@@ -60,6 +60,23 @@ class TestChangeLater(unittest.TestCase):
             stored = w.store.get("client-a", "skill06_current", "run-a:solo:A")["body"]
             self.assertEqual(2, stored["page_revision"])
 
+    def test_a_changed_revision_reads_back_words_the_earlier_page_did_not_have(self):
+        first = (STYLE + '<section id="one"><h1>Plan your book in one evening</h1>'
+                 '<p>Evening class for solo owners: outline your book</p><p>Price 97</p></section>\n')
+        second = first.replace("97", "47")
+        with World() as w:
+            w.seed_page_revision(first)
+            self.assertEqual("done", w.module.handle(w.install_ask())["state"])
+            self.assertEqual("Plan your book in one evening", w.readbacks()[-1]["markers"][0])
+            w.seed_page_revision(second, revision=2)
+            w.fake.requests.clear()
+            res = w.module.handle(w.install_ask(revision=2, page_id="page-1", funnel_name=None))
+            self.assertEqual("done", res["state"], res["message"])
+            marker = w.readbacks()[-1]["markers"][0]
+            self.assertEqual("Price 47", marker)
+            self.assertNotIn(marker, blocks.visible_text(first))
+            self.assertEqual(marker, w.recipe_calls("pages.install_code")[0]["inputs"]["marker"])
+
     def test_a_later_revision_is_never_planned_with_fewer_blocks_than_the_page_holds(self):
         small = STYLE + section("one", 200)
         with World() as w:
