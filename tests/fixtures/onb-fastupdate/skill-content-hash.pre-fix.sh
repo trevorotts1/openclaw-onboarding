@@ -129,6 +129,36 @@ PY
 }
 
 # ----------------------------------------------------------
+# _engine_settings_legal PATH — exit 0 when a Skill 75
+# references/engine-settings.json is in one of its two LEGAL states: a JSON
+# object whose "engine_enabled" is a boolean (false as shipped, true when the
+# operator turned the engine on) and whose optional "reserve_gb" is a positive
+# number. It is box state the release keeps over its own default on update and
+# reinstall (oc_skill_box_state_overrides_shipped), so a box copy the operator
+# set is not drift. Anything else — unparseable JSON, wrong type, no
+# engine_enabled — stays IN SCOPE and still fails the content gate. Kept in
+# step with scripts/skill-content-hash.sh (tests/unit/onb-fastupdate.test.sh
+# compares their output on real trees).
+# ----------------------------------------------------------
+_engine_settings_legal() {
+  command -v python3 >/dev/null 2>&1 || return 0
+  python3 - "$1" <<'PY' 2>/dev/null
+import json, sys
+try:
+    doc = json.load(open(sys.argv[1], encoding="utf-8"))
+    if not isinstance(doc, dict) or not isinstance(doc.get("engine_enabled"), bool):
+        raise ValueError("engine_enabled must be a boolean")
+    if "reserve_gb" in doc:
+        r = doc["reserve_gb"]
+        if isinstance(r, bool) or not isinstance(r, (int, float)) or not r > 0:
+            raise ValueError("reserve_gb must be a positive number")
+except Exception:
+    sys.exit(1)
+sys.exit(0)
+PY
+}
+
+# ----------------------------------------------------------
 # Volatile / local-only files to exclude from content hash.
 #
 # A3 HASH-RACE FIX (v12.39.0): install-time post-processors (hash-content-manifest.py,
@@ -328,6 +358,15 @@ _should_exclude() {
     */75-drama-song-ad-factory/.checkpoint-pending) return 0 ;;
     */75-drama-song-ad-factory/scripts/core/state_store.py.part) return 0 ;;
     */75-drama-song-ad-factory/assets/face_landmarker.task) return 0 ;;
+    # A2.5/A3 ENGINE SWITCH FIX (same as scripts/skill-content-hash.sh):
+    # a legal box references/engine-settings.json is kept over the release
+    # default, so it is out of scope on BOTH sides; a corrupted or wrong-typed
+    # file stays in scope and still fails the gate.
+    */75-drama-song-ad-factory/references/engine-settings.json)
+      if _engine_settings_legal "$f"; then
+        return 0
+      fi
+      return 1 ;;
   esac
   case "$base" in
     # Python compiled/optimised bytecode files — same rationale as __pycache__

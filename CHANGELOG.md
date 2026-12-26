@@ -1,3 +1,11 @@
+## [Unreleased]  -  2026-12-25  -  Skill 75's engine switch survives an update and a reinstall
+
+- `update-skills.sh`: Skill 75's `references/engine-settings.json` is the operator's engine switch (the release ships `engine_enabled: false`). It is now on the Skill 75 box-state list (`oc_skill_box_state_paths`) and on the override list (`oc_skill_box_state_overrides_shipped`), so an update keeps the box's copy over the shipped default instead of putting the release's file back; the staged swap overlays the box copy over the release file (the same rule `oc_skill_box_state_restore` applies on the remove+copy path) and makes no `.x11-kept` copy for it.
+- `install.sh`: a reinstall sets the box's `references/engine-settings.json` aside before the Step 5 copy and puts it back over the release default afterwards.
+- `scripts/skill-content-hash.sh`: a legal `references/engine-settings.json` (boolean `engine_enabled`, optional positive `reserve_gb`) is excluded from the Skill 75 content digest on both sides, like the stamped field-map for Skill 59, so a kept switch does not fail A2.5/A3; a corrupted or wrong-typed file stays in scope.
+- `check-updates.sh`: the A4 content check excludes the same legal file.
+- Test: `tests/unit/s75-switch-survives.test.py` (`s75-switch-survives`), with the pre-fix hash fixture kept in step. Risk: MEDIUM.
+
 ## [Unreleased]  -  2026-12-25  -  the update replaces an older Drama Studio (Skill 75, v2.9.263) and keeps every client file
 
 - `update-skills.sh`: a box with an older Skill 75 kept it for good, because the update held whenever no reviewed manifest was there, and nothing ever writes one. The installed folder is now compared with the release: what the client added or changed is kept (a changed shipped file as `<name>.x11-kept` beside the release's own), an old shipped file nobody changed goes, and the two folders are swapped as before. The hold stays for a folder whose inventory cannot be taken, and for refuse mode; a readable manifest works as before.
