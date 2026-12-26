@@ -7,7 +7,7 @@ description: >
   Imagen 4), payload validation against a machine-readable registry, prompt
   sizing against published limits, asynchronous task dispatch with callbacks or
   polling, and mandatory real visual QC.
-version: v2.2.20
+version: v2.2.21
 metadata:
   version: "2.2.11"
   priority: HIGH
@@ -29,7 +29,8 @@ wait (callback or poll), and visually QC the result.
    or a versioned title such as "seedream 6.0") is visible from the Skill 74 catalog:
    `select_image_model.py` asks `discover` and `catalog --model`, selects it only as an
    explicit pick, and refuses a retired/not-listed, wrong-modality or enum-conflicting
-   model with no substitute. The catalog never changes a default.
+   model with no substitute. An explicit model id that is in neither `models.json` nor the
+   catalog is refused by name, never replaced by the default. The catalog never changes a default.
 2. **Else the GPT Image default is the newest GPT Image generation in KIE's live
    catalog** (owner order 2026-10-05: if a new GPT Image model comes out, the
    system moves to it automatically; resolved by Skill 74 `latest-family`, with

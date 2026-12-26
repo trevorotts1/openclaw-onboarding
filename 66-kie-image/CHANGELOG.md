@@ -1,3 +1,8 @@
+## [2.2.21] - 2026-12-26 - an unknown explicit model id is a clear error, never a silent default (K7)
+
+- `scripts/select_image_model.py`: when a request names an explicit slash-form model id that is in neither `models.json` nor the Skill 74 catalog (`ghost/never-heard-9`), `select` now refuses with `valid: false`, `selected_model_id: null`, a reason naming the id and a "no model substituted" note, instead of falling through to the GPT Image default. `_explicit_unknown_id` only treats a lettered first segment with a model-like tail (digit or hyphen, e.g. `ghost/never-heard-9`) as an id, so ratios, domains and `1080p/720p` size pairs are untouched. A static canonical id or alias still wins; a catalog model named explicitly still wins; all 53 prior self-test cases are unchanged and the unknown-id case is added (now 55/55).
+- `SKILL.md`: routing policy point 1 states an explicit model id that is not in the catalog is refused, never substituted.
+
 ## [2.2.20] - 2026-12-25 - new compatible image models visible from the Skill 74 catalog; no default changes
 
 - `scripts/adapter_bridge.py`: read-only catalog helpers `catalog_model` (`catalog --model ID`) and `catalog_discover` (`discover --modality image`); absent or broken adapter returns None.

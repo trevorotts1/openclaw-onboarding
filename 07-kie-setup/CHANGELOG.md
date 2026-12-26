@@ -1,3 +1,7 @@
+## [v7.2.15] - 2026-12-26 - docs-port test pins follow the shipped K7 versions (test pin only, no behaviour change)
+
+- `tests/test_official_docs_port.py`: `SKILL_VERSIONS` now pins 07 7.2.15, 74 1.1.34 and 66 2.2.21 (was 7.2.14 / 1.1.33 / 2.2.20). Test-only change; G3 patch bump for touching a file inside this skill directory.
+
 ## [v7.2.14] - 2026-12-25 - one paid route explained, catalog facts pointer, rate wording
 
 - `SKILL.md`: new "One paid route" bullet: Skill 74 `catalog` and `schema` give the vendor facts (ids, capabilities, endpoints, limits, price units, availability), `validate` and `prompt-budget` check the request, `quote` / `price` and `preflight` price it at price x 1.30, then `submit --mode active`, `wait`, `save`; KIE's own CLI and six-tool MCP (kie.ai/cli, 2026-12-25) are documented but not installed, and Skill 74 stays the one governed paid path.

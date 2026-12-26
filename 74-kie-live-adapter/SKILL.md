@@ -12,7 +12,7 @@ description: >
   it observes and records drift but never dispatches a paid job. Submit never
   chooses or changes a model. Infrastructure skill for skills 66, 67 and 68;
   not a client-facing feature.
-version: v1.1.33
+version: v1.1.34
 priority: MEDIUM
 ---
 
@@ -48,8 +48,8 @@ Request flags on `price`, `preflight` and `quote`: `--task-kind`, `--quality`, `
 - **Saved copy with date and age limit:** `<cache>/catalog.json` carries `fetched_at`, `generated_at`, `ttl_seconds` (default 6 hours, `CATALOG_TTL`), `good_reads`, `normalized`, `absent` and `retired`. A fresh saved copy answers with `catalog:cache` (no network).
 - **Safe refresh:** a refresh takes `<cache>/refresh.lock` (atomic create; a lock older than 120 s is stale and broken). Concurrent callers coalesce: the waiters poll (bounded at 20 s) for the fresh copy and return `catalog:cache` without a second KIE read. The saved copy is always replaced atomically (`tmp` + `os.replace`), so two refreshes cannot corrupt it.
 - **Bounded backoff:** after a failed refresh the adapter writes `<cache>/catalog-backoff.json` and does not call KIE again until `next_try_at` (30 s, 60 s, 120 s, ... capped at 15 minutes). A good read clears it. `--refresh` bypasses the window on purpose.
-- **Last good copy with its age:** a failed read, 429, 5xx, empty or short list (`< 4/5` of the last good count when that count is 5 or more) never overwrites the saved copy. Callers get the last good copy with `source: last-good`, `age_seconds`, `stale`, `last_refresh_error` and a warning naming `generated_at` and age.
-- **Retirement rule:** a model is retired ONLY after more than one **good read** confirms it is gone (`RETIRE_AFTER_GOOD_READS = 2`). The first good read without a model keeps it (`availability: unconfirmed_absent`, `absent_good_reads: 1`); a failure, 429, missing schema (`openapi: null`) or short list never counts and never retires. A reappearing model is listed again. Retired models stay visible in the catalog with `availability: retired`, `retired_at` and `last_seen_at`.
+- **Last good copy with its age:** a failed read, 429, 5xx, empty list, short list (`< 4/5` of the last good count when that count is 5 or more) or broken list (rows that are not model dicts with a non-empty string `model`, duplicate ids, or a non-list `models`; error code `broken_list`, told apart from `short_list`) never overwrites the saved copy. Callers get the last good copy with `source: last-good`, `age_seconds`, `stale`, `last_refresh_error` and a warning naming `generated_at` and age.
+- **Retirement rule:** a model is retired ONLY after more than one **good read** confirms it is gone (`RETIRE_AFTER_GOOD_READS = 2`). The first good read without a model keeps it (`availability: unconfirmed_absent`, `absent_good_reads: 1`); a failure, 429, missing schema (`openapi: null`), short list or broken list (`broken_list`) never counts and never retires. A reappearing model is listed again. Retired models stay visible in the catalog with `availability: retired`, `retired_at` and `last_seen_at`.
 - **Dated snapshots from the one source:** every good live refresh writes `<cache>/snapshots/catalog-kie-YYYY-MM-DD.json` deterministically (`sort_keys`, sorted by id). `scripts/build_model_registry.py` writes `references/kie-model-registry.json` (legacy shape keys kept) plus `references/snapshots/kie-model-registry-YYYY-MM-DD.json` from the same normalized rows.
 - **Live read needs the key by name only:** `scripts/refresh_catalog.sh` sources `~/.openclaw/secrets/.env` when present and tests `-n "$KIE_API_KEY"`; it runs `catalog --refresh` only when the name is set, prints SET / NOT-SET (never the value), and with no key runs `catalog` with no live read. Tests use fake transports only.
 

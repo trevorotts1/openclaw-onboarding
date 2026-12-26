@@ -16,7 +16,7 @@ echo "== Skill 74 KIE Live Adapter - QC (offline)"
 BEFORE="$(snap)"
 for f in SKILL.md INSTALL.md INSTRUCTIONS.md CORE_UPDATES.md QC.md CHANGELOG.md PREREQS.json skill-version.txt wire.sh \
          vendor-approval.json scripts/kie_live_adapter.py scripts/build_model_registry.py references/kie-model-registry.json scripts/vendor_skill_probe.sh scripts/live_smoke.sh scripts/refresh_catalog.sh \
-         tests/test_catalog_single_source.py tests/test_price_engine_k3.py tests/test_request_checks_k4.py \
+         tests/test_catalog_single_source.py tests/test_price_engine_k3.py tests/test_request_checks_k4.py tests/test_k7_proof.py \
          references/adapter-contract.md references/integration-policy.md references/vendor-research.md references/decision-log.md \
          tests/test_adapter_contract.py tests/test_shadow_mode.py tests/test_no_chat_agent_mutation.py tests/test_registry_commands.py tests/test_consumer_options.py \
          scripts/check_default_image_model.py references/kie-default-price-evidence.json tests/test_default_image_model.py; do
