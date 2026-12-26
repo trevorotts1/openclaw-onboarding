@@ -139,11 +139,15 @@ def sms_kind(record, *, webhook):
             raise InstallationBlocked("Convert and Flow Go High Level SMS has conflicting channel types")
         subtype = code
     for key in (("messageTypeId",) if webhook else ("messageTypeId", "type")):
-        if record.get(key) is not None:
-            code = record[key]
-            if type(code) is not int or code not in (2, 20) or subtype not in (None, code):
-                raise InstallationBlocked("Convert and Flow Go High Level SMS has conflicting numeric channel")
-            subtype = code
+        # Only the optional messageTypeId may be null; a present primary readback type must stay an int.
+        if key == "messageTypeId" and record.get(key) is None:
+            continue
+        if key not in record:
+            continue
+        code = record[key]
+        if type(code) is not int or code not in (2, 20) or subtype not in (None, code):
+            raise InstallationBlocked("Convert and Flow Go High Level SMS has conflicting numeric channel")
+        subtype = code
     if subtype == 20 and not _field(record.get("conversationProviderId"), "SMS provider").strip():
         raise InstallationBlocked("Convert and Flow Go High Level custom SMS has no provider identifier")
     return subtype if subtype is not None else ("SMS" if webhook else 2)
