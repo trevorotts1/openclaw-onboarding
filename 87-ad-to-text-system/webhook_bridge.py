@@ -367,3 +367,100 @@ def join_handoff(capture_path, keyring_path, *, fetch=None, api_key=None, now=No
             "kid": doc["kid"], "key": verified["record"],
             "webhookEvidenceRef": verified["evidenceRef"],
             "captureSha256": doc["rawSha256"], "keyState": verified["state"]}
+
+PERMISSION_FIELDS = ("locationId", "contactId", "conversationId", "receivingNumber",
+                     "replyPermitted", "globalDnd", "smsDnd", "locationSuppressed",
+                     "smsOptOut", "observedAtMs")
+OWNERSHIP_FIELDS = ("locationId", "contactId", "conversationId", "receivingNumber",
+                    "owner", "observedAtMs")
+
+
+def capture_directory():
+    """Private capture directory: explicit override or under the private state dir."""
+    configured = os.environ.get("AD_TO_TEXT_WEBHOOK_CAPTURE_DIR")
+    if configured:
+        return Path(configured)
+    from provider_feed import state_dir
+    return state_dir() / "webhook-captures"
+
+
+def capture_path(capture_dir, raw):
+    raw = validate_raw(raw)
+    return Path(capture_dir) / ("webhook-" + hashlib.sha256(raw).hexdigest()[:24] + ".json")
+
+
+def _pick(record, fields, label):
+    _require(isinstance(record, dict), label + "-invalid")
+    missing = [name for name in fields if name not in record]
+    _require(not missing, label + "-missing-" + (missing[0] if missing else "field"))
+    return {name: record[name] for name in fields}
+
+
+def signed_inbound_payload(handoff, observed, *, now_ms=None, original=None):
+    """Build the exact CC /api/ad-to-text/signed-inbound body.
+
+    The route is never supplied: CC resolves it from the current ats_routes
+    report.  The body contains only the item-7 contract fields (plus the
+    connection layer adds serviceScope/requestNonce inside the signed JSON).
+    Message record JSON null optionals that the callback did not have are
+    omitted (JS undefined-equivalent) and a string webhook 'type' field is
+    never sent as a message record field; numeric 2/20 is preserved.
+    """
+    _require(isinstance(handoff, dict) and handoff.get("schema") == JOIN_HANDOFF_SCHEMA,
+             "join-handoff-schema-invalid")
+    _require(isinstance(observed, dict), "signed-inbound-observations-missing")
+    for name in ("message", "conversation", "permission", "ownership"):
+        _require(isinstance(observed.get(name), dict), "signed-inbound-" + name + "-missing")
+
+    message = observed["message"]
+    conversation = observed["conversation"]
+    _require(isinstance(message.get("evidenceRef"), str) and message["evidenceRef"].strip()
+             and type(message.get("observedAtMs")) is int,
+             "signed-inbound-message-observation-invalid")
+    _require(isinstance(conversation.get("evidenceRef"), str)
+             and conversation["evidenceRef"].strip()
+             and type(conversation.get("observedAtMs")) is int,
+             "signed-inbound-conversation-observation-invalid")
+    _require(isinstance(message.get("record"), dict), "signed-inbound-message-record-invalid")
+    _require(isinstance(conversation.get("record"), dict), "signed-inbound-conversation-record-invalid")
+
+    record = message["record"]
+    clean_record = {}
+    for key, value in record.items():
+        if value is None and not (isinstance(original, dict) and key in original
+                                  and original.get(key) is None):
+            continue
+        clean_record[key] = value
+    if isinstance(clean_record.get("type"), str):
+        clean_record.pop("type")
+    conv = conversation["record"]
+    _require(all(name in conv for name in ("id", "locationId", "contactId")),
+             "signed-inbound-conversation-record-invalid")
+
+    references = [message["evidenceRef"], conversation["evidenceRef"]]
+    delivery = observed.get("delivery")
+    if delivery is not None:
+        _require(isinstance(delivery, dict) and isinstance(delivery.get("evidenceRef"), str)
+                 and delivery["evidenceRef"].strip(), "signed-inbound-delivery-invalid")
+        references.append(delivery["evidenceRef"])
+    _require(len(references) == len(set(references)), "signed-inbound-evidence-not-distinct")
+
+    body = {
+        "rawBody": handoff["rawBody"], "signature": handoff["signature"],
+        "kid": handoff["kid"],
+        "message": {"evidenceRef": message["evidenceRef"],
+                    "observedAtMs": message["observedAtMs"], "record": clean_record},
+        "conversation": {"evidenceRef": conversation["evidenceRef"],
+                         "observedAtMs": conversation["observedAtMs"],
+                         "record": {name: conv[name] for name in ("id", "locationId", "contactId")}},
+        "permission": _pick(observed["permission"], PERMISSION_FIELDS, "signed-inbound-permission"),
+        "ownership": _pick(observed["ownership"], OWNERSHIP_FIELDS, "signed-inbound-ownership"),
+    }
+    ownership = observed["ownership"]
+    if (ownership.get("owner") == "native_ghl"
+            and ownership.get("activeAgentId") is not None):
+        body["ownership"]["activeAgentId"] = ownership["activeAgentId"]
+    if delivery is not None:
+        body["delivery"] = delivery
+    body["nowMs"] = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    return body
