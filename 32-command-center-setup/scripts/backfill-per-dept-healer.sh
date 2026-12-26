@@ -9,7 +9,9 @@
 #   - Heartbeat OFF for Healer: never adds healer to agents.defaults.heartbeat.agentsOnly
 #   - NEVER touches IDENTITY / SOUL / MEMORY of existing agents (write_if_missing contract)
 #   - Interview-complete gated: exits 0 with SKIP message if interviewComplete != true
-#   - Backs up openclaw.json and mission-control.db before any write
+#   - Backs up openclaw.json before any write. A copy of mission-control.db is made ONLY
+#     when a person asks (--db-backup, or CC_DB_BACKUP=1 typed by hand); by default NO
+#     database copy is made (clients ran out of disk). No script may pass the flag or set it.
 #   - Writes per-box receipt to /tmp/v12-healer-backfill/<box-slug>.json
 #   - Hard fails if openclaw config validate returns non-zero; restores backup
 #   - Re-runnable: every insert is WHERE NOT EXISTS; every file write is write-if-missing
@@ -17,6 +19,7 @@
 # Usage:
 #   bash 32-command-center-setup/scripts/backfill-per-dept-healer.sh
 #   bash 32-command-center-setup/scripts/backfill-per-dept-healer.sh --dry-run
+#   bash 32-command-center-setup/scripts/backfill-per-dept-healer.sh --db-backup   # manual opt-in DB copy
 #
 # Exit codes:
 #   0 -- success OR interview incomplete (skip is a pass, not a failure)
@@ -49,11 +52,16 @@ fi
 CONFIG_FILE="$OC_ROOT/openclaw.json"
 BACKUP_DIR="$OC_ROOT/backups"
 DRY_RUN=0
+DB_BACKUP_OPT_IN=0
+[[ "${CC_DB_BACKUP:-}" == "1" ]] && DB_BACKUP_OPT_IN=1
 
-if [[ "${1:-}" == "--dry-run" ]]; then
-  DRY_RUN=1
-  echo "[backfill-healer] DRY RUN mode -- no writes will be made"
-fi
+for _arg in "$@"; do
+  case "$_arg" in
+    --dry-run)   DRY_RUN=1
+                 echo "[backfill-healer] DRY RUN mode -- no writes will be made" ;;
+    --db-backup) DB_BACKUP_OPT_IN=1 ;;
+  esac
+done
 
 if [[ ! -f "$CONFIG_FILE" ]]; then
   echo "[backfill-healer] FATAL: openclaw.json not found at $CONFIG_FILE" >&2
@@ -161,9 +169,11 @@ if [[ $DRY_RUN -eq 0 ]]; then
   cp "$CONFIG_FILE" "$BACKUP_CONFIG"
   echo "[backfill-healer] backed up openclaw.json -> $BACKUP_CONFIG"
 
-  # Backup mission-control.db if found
+  # Database copy: MANUAL OPT-IN ONLY (--db-backup / CC_DB_BACKUP=1). Default: none.
   DB_BACKUP=""
-  if [[ -n "$CC_DB" ]]; then
+  if [[ "$DB_BACKUP_OPT_IN" != "1" ]]; then
+    echo "[backfill-healer] no database copy made (default; pass --db-backup to make one)"
+  elif [[ -n "$CC_DB" ]]; then
     DB_BACKUP="$BACKUP_DIR/mission-control-backup-${TS}-pre-backfill-healer.db"
     cp "$CC_DB" "$DB_BACKUP"
     echo "[backfill-healer] backed up mission-control.db -> $DB_BACKUP"

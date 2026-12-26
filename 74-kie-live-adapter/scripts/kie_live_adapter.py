@@ -2650,14 +2650,14 @@ class Adapter:
         A saved copy older than its age limit (catalog TTL 6 h; registry 30 days) is stale: no paid request."""
         live_note = []
         try:
-            r = self.refresh_catalog()
-            st = r.get("state") or {}
-            fetched = float(r.get("fetched_at") or st.get("fetched_at") or 0)
+            models, fetched, src = self.catalog()
+            st = self._catalog_state() or {}
+            fetched = float(fetched or st.get("fetched_at") or 0)
             ttl = int(st.get("ttl_seconds") or CATALOG_TTL)
             age = max(0, int(self.now() - fetched))
             raw = None
             found = False
-            for m in r.get("models") or []:
+            for m in models or []:
                 if isinstance(m, dict) and m.get("model") == model:
                     raw, found = m.get("pricingDesc"), True
                     break
@@ -2668,7 +2668,7 @@ class Adapter:
                         found = True
                         break
             if found:
-                return {"raw": raw, "source": "catalog:" + str(r.get("source") or "cache"),
+                return {"raw": raw, "source": "catalog:" + str(src or "cache"),
                         "stale": age >= ttl, "age_seconds": age, "age_limit_seconds": ttl, "warnings": []}
             live_note = ["model not in the live catalog"]
         except KieError as e:
@@ -2712,21 +2712,25 @@ class Adapter:
         sid = src["source"]
         if sid == "none":
             return self.fail(KieError("price_unavailable", "no live catalog entry and no registry entry for %s" % model),
-                             model_id=model, warnings=w)
+                             model_id=model, warnings=w,
+                             data={"pricing_desc": None, "credits_estimate": None, "preflight_required": None,
+                                   "price_source": sid})
         age_kw = {"price_age_seconds": src["age_seconds"], "price_age_limit_seconds": src["age_limit_seconds"]}
         if src["stale"]:
             why = ("price is stale: %s copy is %s old (age limit %s); no paid request — refresh the catalog or "
                    "rebuild the registry first" % (sid, self._age_text(src["age_seconds"]),
                                                    self._age_text(src["age_limit_seconds"])))
             return self.fail(KieError("price_stale", why), model_id=model, warnings=w,
-                             data={"pricing_desc": src["raw"], "price_source": sid, "price_stale": True, **age_kw})
+                             data={"pricing_desc": src["raw"], "credits_estimate": None, "price_source": sid,
+                                   "price_stale": True, **age_kw})
         raw = src["raw"]
         if request is not None:
             q = quote_price(raw, request)
             if not q["ok"]:
                 return self.fail(KieError(q["code"], q["reason"]), model_id=model, warnings=w,
-                                 data={"pricing_desc": raw, "price_source": sid, "price_basis": "exact_request",
-                                       "price_stale": False, "request": q["request"], **age_kw})
+                                 data={"pricing_desc": raw, "credits_estimate": None, "price_source": sid,
+                                       "price_basis": "exact_request", "price_stale": False,
+                                       "request": q["request"], **age_kw})
             parsed = parse_pricing(raw)
             d = {"pricing_desc": raw, "credits_min": parsed["credits_min"], "credits_max": parsed["credits_max"],
                  "unit": q["unit"], "units": units, "credits_estimate": q["credits"],
@@ -2740,7 +2744,10 @@ class Adapter:
             bad = next(e["unit"] for e in spec["entries"] if e["unit"] in _UNKNOWN_PRICE_UNITS)
             return self.fail(KieError("price_unit_unknown",
                                       "pricing text prices in %s, which has no bounded cost; no paid request" % bad),
-                             model_id=model, warnings=w, data={"pricing_desc": raw, "price_source": sid, **age_kw})
+                             model_id=model, warnings=w,
+                             data={"pricing_desc": raw, "credits_min": None, "credits_max": None, "unit": None,
+                                   "units": units, "credits_estimate": None, "preflight_required": None,
+                                   "preflight_multiplier": PREFLIGHT_MULT, "price_source": sid, **age_kw})
         parsed = parse_pricing(raw)
         if parsed["credits_max"] is None:
             u = _unit_in(raw)
@@ -2749,7 +2756,10 @@ class Adapter:
             else:
                 code, msg = "price_unavailable", ("pricing text has no credit figure (price source: %s); no paid request" % sid)
             return self.fail(KieError(code, msg), model_id=model, warnings=w,
-                             data={"pricing_desc": raw, "price_source": sid, **age_kw})
+                             data={"pricing_desc": raw, "credits_min": parsed["credits_min"],
+                                   "credits_max": parsed["credits_max"], "unit": parsed["unit"], "units": units,
+                                   "credits_estimate": None, "preflight_required": None,
+                                   "preflight_multiplier": PREFLIGHT_MULT, "price_source": sid, **age_kw})
         est = (round(parsed["credits_max"] * units, 4) if parsed["unit"] == "per-character"
                else estimate_credits(parsed, units))
         if parsed["unit"] in SCALING_UNITS or parsed["unit"] == "per-character":
