@@ -46,6 +46,15 @@ JOB_PATH = "/api/v1/jobs/createTask"
 # Result CDNs answer urllib's default agent with 403/1010; a plain product agent is sent on result downloads.
 DOWNLOAD_UA = "Mozilla/5.0 (compatible; OpenClaw-KIE-Live-Adapter/1.1)"
 UPLOAD_MIMES = ("image/", "video/", "audio/", "application/pdf")
+# K2 single live catalog: one normalized record per model, a dated saved copy with a TTL, a lock file
+# with coalescing, bounded backoff, and last good copy with its age. A failed read, 429, missing schema
+# or short list NEVER retires a model: removal is confirmed by more than one good read.
+CATALOG_SCHEMA_VERSION = "2.0.0"
+RETIRE_AFTER_GOOD_READS = 2       # more than one good read; anything else (error, 429, short list) changes nothing
+SHORT_LIST_NUM, SHORT_LIST_DEN = 4, 5   # a live list under 4/5 of the last good count is short, never a catalog
+REFRESH_LOCK_TIMEOUT = 120        # seconds before a lock left behind by a dead refresher is stale
+REFRESH_WAIT = 20                 # seconds a coalesced caller waits for the in-flight refresh
+BACKOFF_BASE, BACKOFF_CAP = 30, 900   # bounded refresh backoff: 30s, 60s, ... capped at 15 minutes
 
 
 class KieError(Exception):
@@ -411,6 +420,172 @@ def estimate_credits(parsed, units=1):
 def preflight_amount(credits):
     """price x 1.30, rounded up to 0.01 credit."""
     return None if credits is None else math.ceil(round(credits * PREFLIGHT_MULT * 100, 6)) / 100.0
+
+
+# ------------------------------------------------------ single live catalog
+def iso_utc(ts):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
+
+
+def catalog_good(models, last_count=0):
+    """A catalog read is GOOD only when it is a real, non-short list. Anything else keeps the last good copy."""
+    if not isinstance(models, list) or not models:
+        return False, "empty model list"
+    if last_count and last_count >= 5:
+        floor = (int(last_count) * SHORT_LIST_NUM + SHORT_LIST_DEN - 1) // SHORT_LIST_DEN
+        if len(models) < floor:
+            return False, "short list: %d models, last good had %d (floor %d)" % (len(models), last_count, floor)
+    return True, None
+
+
+_LIMIT_KEYS = ("type", "minLength", "maxLength", "minimum", "maximum", "minItems", "maxItems", "maxLength_described")
+
+
+def _limits_from_fields(fields):
+    out = {}
+    for k, v in sorted((fields or {}).items()):
+        if isinstance(v, dict):
+            lim = {kk: v[kk] for kk in _LIMIT_KEYS if kk in v}
+            if lim:
+                out[k] = lim
+    return out
+
+
+def _enums_from_fields(fields):
+    return {k: v["enum"] for k, v in sorted((fields or {}).items())
+            if isinstance(v, dict) and isinstance(v.get("enum"), list)}
+
+
+def schema_from_fields(fields, required, branches, path, method, source, fetched_at, prompt_field=None):
+    """Endpoint + envelope + required inputs + allowed values + limits, from one schema body or registry row."""
+    env = "createTask" if path == JOB_PATH else ("sync" if path else None)
+    fields = fields or {}
+    return {"endpoint": {"path": path, "method": method or "post", "envelope": env} if path else None,
+            "envelope": env, "required_inputs": list(required or []),
+            "allowed_values": _enums_from_fields(fields),
+            "limits": _limits_from_fields(fields),
+            "input_fields": fields, "branches": branches or [],
+            "prompt_field": prompt_field, "schema_source": source, "schema_fetched_at": fetched_at}
+
+
+def normalize_model(row, fetched_at_iso, schema=None, availability="listed", absent_good_reads=0):
+    """One normalized catalog record: exact id, capabilities, endpoint/envelope, inputs, allowed values,
+    limits, price units, availability and fetched_at. Additive to the raw catalog row."""
+    s = schema or {}
+    tt = list(row.get("taskType") or [])
+    raw = row.get("pricingDesc")
+    p = parse_pricing(raw)
+    return {"id": row.get("model"), "title": row.get("title"), "provider": row.get("provider"),
+            "capability": tt, "modality": modality_of(tt),
+            "endpoint": s.get("endpoint"), "envelope": s.get("envelope"),
+            "required_inputs": s.get("required_inputs") or [],
+            "allowed_values": s.get("allowed_values") or {},
+            "limits": s.get("limits") or {},
+            "input_fields": s.get("input_fields") or {},
+            "branches": s.get("branches") or [],
+            "prompt_field": s.get("prompt_field"),
+            "schema_source": s.get("schema_source") or "none",
+            "schema_fetched_at": s.get("schema_fetched_at"),
+            "price_units": {"raw": raw, "unit": p["unit"], "credits_min": p["credits_min"],
+                            "credits_max": p["credits_max"], "credits_estimate": estimate_credits(p)},
+            "pricing": {"raw": raw, "status": "ok" if p["all"] else "no-credit-figure",
+                        "credits_min": p["credits_min"], "credits_max": p["credits_max"],
+                        "unit": p["unit"], "credits_estimate": estimate_credits(p)},
+            "availability": availability, "absent_good_reads": int(absent_good_reads or 0),
+            "fetched_at": fetched_at_iso}
+
+
+def write_dated_snapshot(doc, directory, prefix):
+    """Deterministic dated snapshot (<prefix>-YYYY-MM-DD.json) from the one catalog source."""
+    os.makedirs(directory, exist_ok=True)
+    date = (doc.get("generated_at") or "")[:10] or "undated"
+    path = os.path.join(directory, "%s-%s.json" % (prefix, date))
+    tmp = "%s.%s.tmp" % (path, uuid.uuid4().hex[:8])
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(doc, f, indent=1, sort_keys=True)
+        f.write("\n")
+    os.replace(tmp, path)
+    return path
+
+
+def _diff_price_view(row):
+    u = row.get("price_units") if isinstance(row.get("price_units"), dict) else {}
+    p = row.get("pricing") if isinstance(row.get("pricing"), dict) else {}
+    raw = u["raw"] if "raw" in u else p.get("raw")
+    parsed = parse_pricing(raw)
+    cmin = u["credits_min"] if "credits_min" in u else p.get("credits_min")
+    cmax = u["credits_max"] if "credits_max" in u else p.get("credits_max")
+    if raw is not None:
+        cmin = parsed["credits_min"] if cmin is None else cmin
+        cmax = parsed["credits_max"] if cmax is None else cmax
+    return {"raw": raw,
+            "unit": u.get("unit") or p.get("unit") or (parsed["unit"] if raw is not None else None),
+            "credits_min": cmin, "credits_max": cmax}
+
+
+def _diff_cap_view(row):
+    return sorted(row["capability"] if row.get("capability") is not None else (row.get("taskType") or []))
+
+
+def _diff_schema_view(row):
+    ep = row.get("endpoint") if isinstance(row.get("endpoint"), dict) else {}
+    sps = row.get("schema_paths") if isinstance(row.get("schema_paths"), list) else []
+    sp = sps[0] if sps and isinstance(sps[0], dict) else {}
+    sch = row.get("schema") if isinstance(row.get("schema"), dict) else {}
+    path = ep.get("path") or sch.get("submit_path") or sp.get("path")
+    fields = row.get("input_fields") or {}
+    return {"endpoint_path": path,
+            "envelope": ep.get("envelope") or row.get("envelope") or ("createTask" if path == JOB_PATH else ("sync" if path else None)),
+            "required_inputs": sorted(row["required_inputs"] if row.get("required_inputs") is not None else (row.get("required") or [])),
+            "input_fields": fields,
+            "allowed_values": row["allowed_values"] if row.get("allowed_values") is not None else _enums_from_fields(fields),
+            "limits": row["limits"] if row.get("limits") is not None else _limits_from_fields(fields)}
+
+
+def _field_diff(a, b):
+    a, b = a or {}, b or {}
+    return {"added": sorted(set(b) - set(a)), "removed": sorted(set(a) - set(b)),
+            "changed": sorted(k for k in set(a) & set(b) if a[k] != b[k])}
+
+
+def catalog_diff(old_doc, new_doc):
+    """No-spend what-changed report between two saved catalog snapshots (raw registry or normalized rows)."""
+    def rows(doc):
+        out = {}
+        for r in (doc or {}).get("models") or []:
+            if isinstance(r, dict) and r.get("id"):
+                out[r["id"]] = r
+        return out
+    old, new = rows(old_doc), rows(new_doc)
+    added, removed = sorted(set(new) - set(old)), sorted(set(old) - set(new))
+    prices, caps, schemas, avails = [], [], [], []
+    for mid in sorted(set(old) & set(new)):
+        o, n = old[mid], new[mid]
+        op, np = _diff_price_view(o), _diff_price_view(n)
+        if op != np:
+            prices.append({"id": mid, "old": op, "new": np})
+        oc, nc = _diff_cap_view(o), _diff_cap_view(n)
+        if oc != nc:
+            caps.append({"id": mid, "old": oc, "new": nc})
+        os_, ns = _diff_schema_view(o), _diff_schema_view(n)
+        changed = sorted(k for k in os_ if os_[k] != ns[k])
+        if changed:
+            ent = {"id": mid, "changed": changed,
+                   "old": {k: os_[k] for k in changed if k != "input_fields"},
+                   "new": {k: ns[k] for k in changed if k != "input_fields"}}
+            if "input_fields" in changed:
+                ent["fields"] = _field_diff(os_["input_fields"], ns["input_fields"])
+            schemas.append(ent)
+        ao, an = o.get("availability"), n.get("availability")
+        if ao is not None and an is not None and ao != an:
+            avails.append({"id": mid, "old": ao, "new": an})
+    return {"old_generated_at": (old_doc or {}).get("generated_at"),
+            "new_generated_at": (new_doc or {}).get("generated_at"),
+            "old_count": len(old), "new_count": len(new), "added": added, "removed": removed,
+            "price_changes": prices, "capability_changes": caps, "schema_changes": schemas,
+            "availability_changes": avails,
+            "changed": bool(added or removed or prices or caps or schemas or avails),
+            "spend_credits": 0, "network_used": False}
 
 
 def _shared_module(name):
@@ -976,17 +1151,273 @@ class Adapter:
         with open(p, "w") as f:
             f.write(repr(self.now()))
 
-    # -- discovery
+    # -- single live catalog: saved copy with date/TTL, locked coalesced refresh, backoff, last good age
+    def _catalog_path(self):
+        return self._cpath("catalog.json")
+
+    def _lock_path(self):
+        return self._cpath("refresh.lock")
+
+    def _backoff_path(self):
+        return self._cpath("catalog-backoff.json")
+
+    def _warn_once(self, msg):
+        if msg not in self.warnings:
+            self.warnings.append(msg)
+
+    def _backoff_state(self):
+        b = self._read(self._backoff_path())
+        return b if isinstance(b, dict) else {}
+
+    def _clear_backoff(self):
+        try:
+            os.unlink(self._backoff_path())
+        except OSError:
+            pass
+
+    def _record_failure(self, e):
+        bo = self._backoff_state()
+        fails = int(bo.get("failures", 0)) + 1
+        delay = min(BACKOFF_BASE * (2 ** (fails - 1)), BACKOFF_CAP)
+        self._write(self._backoff_path(), {
+            "failures": fails,
+            "last_error": {"code": getattr(e, "code", "error"), "msg": self.redact(getattr(e, "msg", str(e)))[:300]},
+            "last_failed_at": self.now(), "next_try_at": self.now() + delay})
+
+    def _acquire_lock(self, now, token):
+        """Atomic lock file; a lock older than REFRESH_LOCK_TIMEOUT is stale and broken once."""
+        os.makedirs(self.cache, exist_ok=True)
+        lp = self._lock_path()
+        for _ in range(2):
+            try:
+                fd = os.open(lp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                os.write(fd, json.dumps({"pid": os.getpid(), "token": token, "started_at": now}).encode())
+                os.close(fd)
+                return True
+            except FileExistsError:
+                info = self._read(lp) or {}
+                started = info.get("started_at") if isinstance(info, dict) else None
+                if isinstance(started, (int, float)) and now - started > REFRESH_LOCK_TIMEOUT:
+                    try:
+                        os.unlink(lp)
+                    except OSError:
+                        pass
+                    continue
+                return False
+        return False
+
+    def _release_lock(self, token):
+        info = self._read(self._lock_path()) or {}
+        if isinstance(info, dict) and info.get("token") == token:
+            try:
+                os.unlink(self._lock_path())
+            except OSError:
+                pass
+
+    def _schema_view(self, model, task_types=()):
+        """Endpoint, inputs, enums and limits for one model from its cached schema, else the registry row."""
+        safe = hashlib.sha256(model.encode()).hexdigest()[:24]
+        c = self._read(self._cpath("schema", safe + ".json"))
+        if isinstance(c, dict) and c.get("openapi"):
+            try:
+                path, method, body = pick_submit(c["openapi"])
+                fields, required, branches = flatten_input(self.input_schema(path, body))
+                return schema_from_fields(fields, required, branches, path, method, "cache",
+                                          iso_utc(c.get("fetched_at") or 0), prompt_field_of(model, fields, task_types))
+            except KieError:
+                pass
+        ent = self.reg_entry(model)
+        if isinstance(ent, dict):
+            ep = ent.get("endpoint") if isinstance(ent.get("endpoint"), dict) else {}
+            sps = ent.get("schema_paths") if isinstance(ent.get("schema_paths"), list) else []
+            sp = sps[0] if sps and isinstance(sps[0], dict) else {}
+            sch = ent.get("schema") if isinstance(ent.get("schema"), dict) else {}
+            path = ep.get("path") or sch.get("submit_path") or sp.get("path")
+            method = ep.get("method") or sp.get("method") or "post"
+            fields = ent.get("input_fields") or {}
+            required = ent["required_inputs"] if ent.get("required_inputs") is not None else (ent.get("required") or [])
+            if path or fields or ent.get("allowed_values") or ent.get("limits"):
+                v = schema_from_fields(fields, required, ent.get("branches") or [], path, method,
+                                       ent.get("schema_source") or "registry", ent.get("fetched_at"), ent.get("prompt_field"))
+                if ent.get("allowed_values"):
+                    v["allowed_values"] = ent["allowed_values"]
+                if ent.get("limits"):
+                    v["limits"] = ent["limits"]
+                return v
+        return {"endpoint": None, "envelope": None, "required_inputs": [], "allowed_values": {}, "limits": {},
+                "input_fields": {}, "branches": [], "prompt_field": None, "schema_source": "none", "schema_fetched_at": None}
+
+    def _normalize_rows(self, rows, fetched_at, absent=None, retired=None):
+        absent, retired = absent or {}, retired or {}
+        out = []
+        for m in rows:
+            if not isinstance(m, dict) or not m.get("model"):
+                continue
+            mid = m["model"]
+            out.append(normalize_model(
+                m, iso_utc(fetched_at), self._schema_view(mid, m.get("taskType") or []),
+                availability="unconfirmed_absent" if mid in absent else "listed",
+                absent_good_reads=int(absent.get(mid, 0))))
+        for mid, info in (retired or {}).items():
+            last = (info or {}).get("last_known")
+            if not isinstance(last, dict) or not last:
+                continue
+            rec = normalize_model(last, iso_utc(fetched_at), self._schema_view(mid, last.get("taskType") or []),
+                                  availability="retired",
+                                  absent_good_reads=int(info.get("absent_good_reads", RETIRE_AFTER_GOOD_READS)))
+            rec["retired_at"] = info.get("retired_at")
+            rec["last_seen_at"] = info.get("last_seen_at")
+            out.append(rec)
+        out.sort(key=lambda r: r["id"] or "")
+        return out
+
+    def _catalog_state(self, doc=None):
+        """Saved catalog copy (old two-key format is normalized on read, never dropped)."""
+        d = doc if doc is not None else self._read(self._catalog_path())
+        if not isinstance(d, dict) or not isinstance(d.get("models"), list):
+            return None
+        if "normalized" not in d:
+            d = dict(d)
+            fetched = float(d.get("fetched_at") or 0)
+            d["generated_at"] = d.get("generated_at") or iso_utc(fetched)
+            d["ttl_seconds"] = d.get("ttl_seconds") or CATALOG_TTL
+            d["good_reads"] = d.get("good_reads", 1)
+            d["absent"] = d.get("absent") or {}
+            d["retired"] = d.get("retired") or {}
+            d["live_count"] = d.get("live_count", len(d["models"]))
+            d["normalized"] = self._normalize_rows(d["models"], fetched, d["absent"], d["retired"])
+        return d
+
+    def _stale(self, st, now):
+        return now - float(st.get("fetched_at") or 0) >= float(st.get("ttl_seconds") or CATALOG_TTL)
+
+    def _age_warning(self, st, why):
+        age = max(0, int(self.now() - float(st.get("fetched_at") or 0)))
+        ttl = int(st.get("ttl_seconds") or CATALOG_TTL)
+        return "showing last good copy generated_at=%s age %ds (age limit %ds): %s" % (
+            st.get("generated_at"), age, ttl, why)
+
+    def _wait_for_fresh(self, st):
+        """Coalesce: another caller holds the refresh lock; wait (bounded) for its fresh copy."""
+        old_f = float((st or {}).get("fetched_at") or 0)
+        old_g = int((st or {}).get("good_reads", 0))
+        deadline = self.now() + REFRESH_WAIT
+        while self.now() < deadline:
+            self.sleep(0.5)
+            cur = self._catalog_state()
+            if cur and (float(cur.get("fetched_at") or 0) > old_f or int(cur.get("good_reads", 0)) > old_g):
+                return cur
+            if not os.path.exists(self._lock_path()):
+                break
+        return None
+
+    def _merge_catalog(self, old, live_models, now):
+        """One good read: update rows, count missing models, retire only at RETIRE_AFTER_GOOD_READS."""
+        old = old or {}
+        prev = {m.get("model"): m for m in old.get("models") or [] if isinstance(m, dict) and m.get("model")}
+        seen = {m.get("model") for m in live_models if isinstance(m, dict)}
+        absent = {k: int(v) for k, v in (old.get("absent") or {}).items()}
+        retired = {k: dict(v) for k, v in (old.get("retired") or {}).items() if isinstance(v, dict)}
+        for mid in list(absent):
+            if mid in seen:
+                absent.pop(mid)
+        for mid in seen:
+            retired.pop(mid, None)  # reappeared in a good read: not retired
+        for mid in prev:
+            if mid not in seen:
+                absent[mid] = absent.get(mid, 0) + 1
+                if absent[mid] >= RETIRE_AFTER_GOOD_READS:
+                    retired[mid] = {"retired_at": iso_utc(now), "last_seen_at": iso_utc(old.get("fetched_at") or now),
+                                    "absent_good_reads": absent[mid], "last_known": prev[mid]}
+                    absent.pop(mid)
+        rows = list(live_models) + [prev[mid] for mid in sorted(absent) if mid in prev]
+        state = {"schema_version": CATALOG_SCHEMA_VERSION, "fetched_at": now, "generated_at": iso_utc(now),
+                 "ttl_seconds": CATALOG_TTL, "source": "live", "live_count": len(live_models),
+                 "good_reads": int(old.get("good_reads", 0)) + 1, "models": rows, "absent": absent,
+                 "retired": retired, "last_good_at": iso_utc(now)}
+        state["normalized"] = self._normalize_rows(rows, now, absent, retired)
+        return state
+
+    def _snapshot_doc(self, st):
+        recs = st.get("normalized") or []
+        return {"schema_version": CATALOG_SCHEMA_VERSION, "generated_at": st.get("generated_at"),
+                "fetched_at": st.get("fetched_at"), "ttl_seconds": st.get("ttl_seconds") or CATALOG_TTL,
+                "source": st.get("source") or "live",
+                "counts": {"models": len(recs),
+                           "listed": sum(r.get("availability") == "listed" for r in recs),
+                           "unconfirmed_absent": sum(r.get("availability") == "unconfirmed_absent" for r in recs),
+                           "retired": sum(r.get("availability") == "retired" for r in recs)},
+                "models": recs}
+
+    def write_catalog_snapshot(self, st, directory=None):
+        """Deterministic dated snapshot (<dir>/catalog-kie-YYYY-MM-DD.json) from the saved catalog copy."""
+        return write_dated_snapshot(self._snapshot_doc(st), directory or self._cpath("snapshots"), "catalog-kie")
+
+    def refresh_catalog(self, force=False):
+        """Saved copy with date/TTL -> locked coalesced refresh -> bounded backoff -> last good with its age."""
+        st = self._catalog_state()
+        now = self.now()
+        if st and not force and not self._stale(st, now):
+            return {"models": st["models"], "fetched_at": st["fetched_at"], "source": "cache", "state": st, "error": None}
+        bo = self._backoff_state()
+        if not force and bo and now < float(bo.get("next_try_at", 0)):
+            why = "refresh in backoff after %s failure(s), next try in %ds (%s)" % (
+                bo.get("failures"), max(0, int(float(bo.get("next_try_at", 0)) - now)),
+                (bo.get("last_error") or {}).get("code"))
+            if st:
+                self._warn_once(self._age_warning(st, why))
+                return {"models": st["models"], "fetched_at": st["fetched_at"], "source": "last-good",
+                        "state": st, "error": bo.get("last_error") or {"code": "backoff", "msg": why}}
+            raise KieError("catalog_backoff", "catalog unavailable; %s" % why)
+        token = uuid.uuid4().hex
+        locked = self._acquire_lock(now, token)
+        if not locked:
+            fresh = self._wait_for_fresh(st)
+            if fresh:
+                return {"models": fresh["models"], "fetched_at": fresh["fetched_at"], "source": "cache",
+                        "state": fresh, "error": None}
+            if not os.path.exists(self._lock_path()):
+                locked = self._acquire_lock(self.now(), token)  # holder finished without a fresh copy; try once
+        if not locked:
+            if st:
+                self._warn_once(self._age_warning(st, "another refresh is still in progress"))
+                return {"models": st["models"], "fetched_at": st["fetched_at"], "source": "last-good", "state": st,
+                        "error": {"code": "refresh_in_progress", "msg": "another refresh holds the catalog lock"}}
+            raise KieError("refresh_in_progress", "another refresh holds the catalog lock and no saved copy exists")
+        try:
+            st2 = self._catalog_state()
+            if st2 and not force and not self._stale(st2, self.now()):
+                return {"models": st2["models"], "fetched_at": st2["fetched_at"], "source": "cache",
+                        "state": st2, "error": None}
+            try:
+                j = self.call("GET", self.api + "/api/v1/models", discovery=True)
+                models = ((j.get("data") or {}).get("models")) or []
+                good, why = catalog_good(models, (st2 or {}).get("live_count") or len((st2 or {}).get("models") or []))
+                if not good:
+                    raise KieError("short_list", why or "short list")
+            except KieError as e:
+                self._record_failure(e)
+                if st2:
+                    self._warn_once(self._age_warning(st2, "refresh failed (%s: %s)" % (e.code, self.redact(e.msg)[:200])))
+                    return {"models": st2["models"], "fetched_at": st2["fetched_at"], "source": "last-good",
+                            "state": st2, "error": {"code": e.code, "msg": self.redact(e.msg)}}
+                raise
+            new = self._merge_catalog(st2, models, self.now())
+            self._write(self._catalog_path(), new)
+            self._clear_backoff()
+            try:
+                self.write_catalog_snapshot(new)
+            except OSError:
+                pass  # the saved copy above is the authority; a dated copy is derived evidence
+            self.receipt("catalog_refresh", total=len(models), live_count=new["live_count"],
+                         good_reads=new["good_reads"], absent=sorted(new["absent"]), retired=sorted(new["retired"]))
+            return {"models": new["models"], "fetched_at": new["fetched_at"], "source": "live", "state": new, "error": None}
+        finally:
+            self._release_lock(token)
+
     def catalog(self):
-        p = self._cpath("catalog.json")
-        c = self._read(p)
-        if c and self.now() - c.get("fetched_at", 0) < CATALOG_TTL:
-            return c["models"], c["fetched_at"], "cache"
-        j = self.call("GET", self.api + "/api/v1/models", discovery=True)
-        models = ((j.get("data") or {}).get("models")) or []
-        fetched = self.now()
-        self._write(p, {"fetched_at": fetched, "models": models})
-        return models, fetched, "live"
+        r = self.refresh_catalog()
+        return r["models"], r["fetched_at"], r["source"]
 
     def cmd_discover(self, modality="any", query=None, provider=None, task_type=None, limit=50):
         models, fetched, src = self.catalog()
@@ -1896,6 +2327,49 @@ class Adapter:
         except KieError:
             return False
 
+    # -- catalog views (no paid call; the refresh is a read)
+    def cmd_catalog(self, model=None, refresh=False, snapshot_dir=None):
+        """One normalized catalog: exact id, capability, endpoint/envelope, inputs, allowed values, limits,
+        price units, availability, fetched_at; saved copy age; optional deterministic dated snapshot."""
+        try:
+            r = self.refresh_catalog(force=refresh)
+        except KieError as e:
+            return self.fail(e, model_id=model)
+        st = r["state"] or {}
+        recs = list(st.get("normalized") or self._normalize_rows(
+            st.get("models") or [], st.get("fetched_at") or 0, st.get("absent"), st.get("retired")))
+        age = max(0, int(self.now() - float(st.get("fetched_at") or 0)))
+        ttl = int(st.get("ttl_seconds") or CATALOG_TTL)
+        if model:
+            recs = [x for x in recs if x["id"] == model]
+            if not recs:
+                return self.fail(KieError("model_not_found", "no catalog record for %s" % model),
+                                 model_id=model, data={"generated_at": st.get("generated_at"), "age_seconds": age})
+        d = {"generated_at": st.get("generated_at"), "fetched_at": st.get("fetched_at"), "age_seconds": age,
+             "ttl_seconds": ttl, "stale": age >= ttl, "source": r["source"], "good_reads": st.get("good_reads"),
+             "count": len(recs), "retired_ids": sorted((st.get("retired") or {}).keys()),
+             "absent_ids": sorted((st.get("absent") or {}).keys()),
+             "last_refresh_error": r.get("error"), "models": recs}
+        if snapshot_dir:
+            try:
+                d["snapshot_path"] = self.write_catalog_snapshot(st, snapshot_dir)
+            except OSError as e:
+                return self.fail(KieError("snapshot_failed", "snapshot not written: %s" % e),
+                                 model_id=model, data=d)
+        return self.result(model_id=model, schema_source="catalog:" + r["source"],
+                           schema_fetched_at=st.get("fetched_at"), data=d)
+
+    def cmd_what_changed(self, old_path, new_path):
+        """No-spend report comparing two saved catalog snapshots; never touches the network."""
+        try:
+            old, new = _load_json(old_path), _load_json(new_path)
+        except (OSError, ValueError) as e:
+            return self.fail(KieError("bad_snapshot", "cannot read snapshot: %s" % e))
+        for label, doc in (("old", old), ("new", new)):
+            if not isinstance(doc, dict) or not isinstance(doc.get("models"), list):
+                return self.fail(KieError("bad_snapshot", "%s snapshot needs a models list" % label))
+        return self.result(data=catalog_diff(old, new))
+
     # -- account
     def cmd_credits(self):
         try:
@@ -1912,6 +2386,16 @@ class Adapter:
              "data_root_resolver": (self.layout or {}).get("resolver"),
              "data_root_warning": self.data_root_warning,
              "data_migration_note": getattr(self, "migration_note", None)}
+        st = self._catalog_state()
+        if st:  # saved catalog copy age (local file only; no network)
+            age = max(0, int(self.now() - float(st.get("fetched_at") or 0)))
+            ttl = int(st.get("ttl_seconds") or CATALOG_TTL)
+            d.update({"catalog_generated_at": st.get("generated_at"), "catalog_age_seconds": age,
+                      "catalog_ttl_seconds": ttl, "catalog_stale": age >= ttl})
+        bo = self._backoff_state()
+        if bo:
+            d["catalog_last_refresh_error"] = bo.get("last_error")
+            d["catalog_next_try_at"] = bo.get("next_try_at")
         if not self.key:
             return self.result(state="fail", error={"code": "no_key", "msg": "KIE_API_KEY is not set"}, data=d)
         try:
@@ -1966,6 +2450,10 @@ def main(argv=None, adapter=None, out=sys.stdout):
         ("--prompt-file", {}))
     add("latest-family", ("--family", {"required": True}), ("--capability", {"action": "append"}),
         ("--current-default", {}), ("--refresh", {"action": "store_true"}))
+    add("catalog", ("--refresh", {"action": "store_true"}),
+        ("--model", {"help": "one exact model id; omit for the whole catalog"}),
+        ("--snapshot-dir", {"help": "write a deterministic dated snapshot file to this directory"}))
+    add("what-changed", ("--old", {"required": True}), ("--new", {"required": True}))
     add("save", ("--task-id", {"required": True}), ("--save-dir", {"required": True}),
         ("--info", {"help": "envelope JSON from a SYNC submit: its data.response is the "
                             "result. Without it save re-queries the task."}), ua, ah)
@@ -2026,6 +2514,10 @@ def main(argv=None, adapter=None, out=sys.stdout):
         elif a.cmd == "latest-family":
             caps = [c.strip() for x in (a.capability or []) for c in x.split(",") if c.strip()]
             r = ad.cmd_latest_family(a.family, caps or None, a.current_default, a.refresh)
+        elif a.cmd == "catalog":
+            r = ad.cmd_catalog(a.model, a.refresh, a.snapshot_dir)
+        elif a.cmd == "what-changed":
+            r = ad.cmd_what_changed(a.old, a.new)
         else:
             r = ad.cmd_save(a.task_id, a.save_dir,
                             info=(_load_json(a.info) if getattr(a, "info", None) else None))

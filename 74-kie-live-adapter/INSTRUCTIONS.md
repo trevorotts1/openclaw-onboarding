@@ -22,7 +22,10 @@ python3 scripts/kie_live_adapter.py preflight --model ID [--units N] --json
 python3 scripts/kie_live_adapter.py success-rate --model ID --json
 python3 scripts/kie_live_adapter.py prompt-budget --model ID [--check --prompt-file F] --json
 python3 scripts/kie_live_adapter.py latest-family --family gpt-image [--capability "Text to Image,Image to Image"] --json
-python3 scripts/build_model_registry.py            (rebuild references/kie-model-registry.json)
+python3 scripts/kie_live_adapter.py catalog [--model ID] [--refresh] [--snapshot-dir DIR] --json
+python3 scripts/kie_live_adapter.py what-changed --old OLD.json --new NEW.json --json
+bash scripts/refresh_catalog.sh [--snapshot-dir DIR]  (live read only; reads KIE_API_KEY by name, never prints it)
+python3 scripts/build_model_registry.py            (rebuild references/kie-model-registry.json + dated snapshot)
 ```
 
 Any command takes `--mode off|shadow|active` to override the mode for that call only (default unchanged: shadow).
@@ -46,11 +49,11 @@ Default mode is shadow, so `submit` and `run` return `skipped` with `fallback_us
 
 ## Credentials and limits
 
-Key lookup: environment KIE_API_KEY first, then the shared resolver in shared-utils (secret_names.json canon). Values are never printed. 401 or 403: one attempt, no retry; report and do not loop. Catalog, schema, price and success-rate share one request per second per account, so the adapter caches (catalog 6 hours, schema 24 hours) and spaces discovery calls at least 1.1 seconds apart.
+Key lookup: environment KIE_API_KEY first, then the shared resolver in shared-utils (secret_names.json canon). Values are never printed. 401 or 403: one attempt, no retry; report and do not loop. Catalog, schema, price and success-rate share one request per second per account, so the adapter caches (catalog 6 hours plus saved-copy TTL, schema 24 hours), spaces discovery calls at least 1.1 seconds apart, refresh under a lock with coalescing and bounded backoff, and keeps the last good catalog copy with its age. A failed read, 429, missing schema or short list never retires a model; removal needs more than one good read. `what-changed` compares two saved snapshots and never touches the network.
 
 ## Where things live
 
-Cache and drift receipts: `~/.openclaw/cache/kie-live-adapter` (override KIE_LIVE_CACHE_DIR, KIE_LIVE_RECEIPT_DIR). Nothing is written in the skill folder.
+Every path is under the ONE durable root resolved by `shared-utils/durable-data-root.sh` (`$OPENCLAW_DATA_ROOT`, else `$OPENCLAW_ROOT`/`$OC_ROOT`, else `/data/.openclaw`, else `$HOME/.openclaw`): receipts are evidence at `<root>/data/kie-jobs/kie-live-adapter/receipts/YYYYMMDD.jsonl`; the re-fetchable cache (catalog saved copy, dated snapshots, schemas, backoff and lock files) is `<root>/cache/kie-live-adapter/`. Override with KIE_LIVE_CACHE_DIR / KIE_LIVE_RECEIPT_DIR. `health` reports both paths, the catalog age/stale flag and any last refresh error. Nothing is written in the skill folder.
 
 ## Rollback
 

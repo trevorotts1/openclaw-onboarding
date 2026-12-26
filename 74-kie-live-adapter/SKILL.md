@@ -12,7 +12,7 @@ description: >
   it observes and records drift but never dispatches a paid job. Submit never
   chooses or changes a model. Infrastructure skill for skills 66, 67 and 68;
   not a client-facing feature.
-version: v1.1.30
+version: v1.1.31
 priority: MEDIUM
 ---
 
@@ -33,8 +33,22 @@ Commands (all print the same JSON shape, add `--json`; every command accepts `--
 | `prompt-budget --model ID [--check --prompt-file F]` | The prompt field, its character max, floor (80 percent) and target (95 to 100 percent). With `--check`: exit 0 in range (warns below 95 percent), exit 3 below the floor (prints the exact characters to ADD), exit 4 above the max (prints the exact characters to CUT). `--prompt-file -` reads stdin. |
 | `latest-family --family gpt-image [--capability "Text to Image,Image to Image"] [--current-default ID] [--refresh]` | Newest generation in the live catalog that has every capability route with a readable schema (registry fallback offline). 6 hour cache. |
 | `success-rate --model ID` | Live 24 hour success rate (average of the non-empty 10 minute buckets). |
+| `catalog [--model ID] [--refresh] [--snapshot-dir DIR]` | The one normalized catalog: exact model id, capability/task modes, endpoint and envelope, required inputs, allowed values, limits, price units, availability and `fetched_at` per model, plus `generated_at`, `age_seconds`, `ttl_seconds`, `stale`, `source` (live, cache, last-good, registry). `--refresh` forces a locked live read; `--snapshot-dir` writes a deterministic dated snapshot file. |
+| `what-changed --old SNAPSHOT --new SNAPSHOT` | No-spend report comparing two saved catalog snapshots (raw registry rows or normalized rows): `added`, `removed`, `price_changes`, `capability_changes`, `schema_changes`, `availability_changes`. Reads files only; never touches the network. |
 
 `validate` falls back to the registry snapshot when the live schema is unreachable and still enforces required, enum, minimum, maximum and maxLength.
+
+## One live catalog (K2)
+
+`scripts/kie_live_adapter.py` keeps ONE normalized catalog record per model (`normalize_model`): exact model id, capability/task modes, modality, endpoint and envelope (`createTask` on `/api/v1/jobs/createTask`, or `sync` on the schema-declared path), required inputs, allowed values (enums), limits (type, min/max, maxLength, items), price units (`pricingDesc` parsed: per-job, per-second, per-1k-chars, per-image, per-1m-tokens), availability (`listed`, `unconfirmed_absent`, `retired`) and `fetched_at`. Endpoint, inputs, enums and limits come from the cached per-model schema, else the registry row; the live list read is one request.
+
+- **Saved copy with date and age limit:** `<cache>/catalog.json` carries `fetched_at`, `generated_at`, `ttl_seconds` (default 6 hours, `CATALOG_TTL`), `good_reads`, `normalized`, `absent` and `retired`. A fresh saved copy answers with `catalog:cache` (no network).
+- **Safe refresh:** a refresh takes `<cache>/refresh.lock` (atomic create; a lock older than 120 s is stale and broken). Concurrent callers coalesce: the waiters poll (bounded at 20 s) for the fresh copy and return `catalog:cache` without a second KIE read. The saved copy is always replaced atomically (`tmp` + `os.replace`), so two refreshes cannot corrupt it.
+- **Bounded backoff:** after a failed refresh the adapter writes `<cache>/catalog-backoff.json` and does not call KIE again until `next_try_at` (30 s, 60 s, 120 s, ... capped at 15 minutes). A good read clears it. `--refresh` bypasses the window on purpose.
+- **Last good copy with its age:** a failed read, 429, 5xx, empty or short list (`< 4/5` of the last good count when that count is 5 or more) never overwrites the saved copy. Callers get the last good copy with `source: last-good`, `age_seconds`, `stale`, `last_refresh_error` and a warning naming `generated_at` and age.
+- **Retirement rule:** a model is retired ONLY after more than one **good read** confirms it is gone (`RETIRE_AFTER_GOOD_READS = 2`). The first good read without a model keeps it (`availability: unconfirmed_absent`, `absent_good_reads: 1`); a failure, 429, missing schema (`openapi: null`) or short list never counts and never retires. A reappearing model is listed again. Retired models stay visible in the catalog with `availability: retired`, `retired_at` and `last_seen_at`.
+- **Dated snapshots from the one source:** every good live refresh writes `<cache>/snapshots/catalog-kie-YYYY-MM-DD.json` deterministically (`sort_keys`, sorted by id). `scripts/build_model_registry.py` writes `references/kie-model-registry.json` (legacy shape keys kept) plus `references/snapshots/kie-model-registry-YYYY-MM-DD.json` from the same normalized rows.
+- **Live read needs the key by name only:** `scripts/refresh_catalog.sh` sources `~/.openclaw/secrets/.env` when present and tests `-n "$KIE_API_KEY"`; it runs `catalog --refresh` only when the name is set, prints SET / NOT-SET (never the value), and with no key runs `catalog` with no live read. Tests use fake transports only.
 
 ## Consumers (one KIE path)
 
@@ -49,7 +63,7 @@ A synchronous endpoint (a model whose schema declares its own path, for example 
 
 ## Registry
 
-`references/kie-model-registry.json` is generated by `scripts/build_model_registry.py` from KIE's live API (catalog once, one schema call per model, spaced 1.1 seconds, key through shared-utils `key_resolver`); with no key it reads KIE's public docs and records prices as `unavailable-without-key`. Per model: id, provider, taskType, family, numeric version, variant, schema paths (createTask or sync), every input field with type, required, minLength, maxLength, enum, minimum, maximum and default (`$ref` resolved, oneOf branches kept), the descriptive prompt field and its maxLength, verbatim-content fields (TTS text, lyrics), raw `pricingDesc` and parsed credits, `generated_at`, and `source`. It is a dated snapshot and the offline fallback only; the live schema wins whenever it can be read. Rebuild it after KIE adds models.
+`references/kie-model-registry.json` is generated by `scripts/build_model_registry.py` from KIE's live API (catalog once, one schema call per model, spaced 1.1 seconds, key through shared-utils `key_resolver`); with no key it reads KIE's public docs and records prices as `unavailable-without-key`. Per model: id, provider, taskType, family, numeric version, variant, schema paths (createTask or sync), every input field with type, required, minLength, maxLength, enum, minimum, maximum and default (`$ref` resolved, oneOf branches kept), the descriptive prompt field and its maxLength, verbatim-content fields (TTS text, lyrics), raw `pricingDesc` and parsed credits, `generated_at`, and `source`. It is a dated snapshot and the offline fallback only; the live schema wins whenever it can be read. Each row also carries the K2 normalized catalog fields (`capability`, `endpoint`, `envelope`, `required_inputs`, `allowed_values`, `limits`, `price_units`, `availability`, `fetched_at`, `schema_source`). The generator writes a deterministic dated copy to `references/snapshots/kie-model-registry-YYYY-MM-DD.json` from the same source; compare two snapshots with `what-changed` (no network, no spend). Rebuild it after KIE adds models (`python3 scripts/build_model_registry.py`; one live read per model schema, spaced 1.1 s).
 
 ## Prompt budget (owner order 2026-10-05)
 

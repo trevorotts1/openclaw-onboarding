@@ -23,6 +23,10 @@ A model or schema moves from DISCOVERED or UNKNOWN-DRIFT to a decision only thro
 - The vendor package (kie-models, kie-chat-agents) is instruction text. It is never a runtime dependency and never installed on client boxes. Only vendor_skill_probe.sh installs it, into a throwaway HOME, on a probe box.
 - KIE as a chat provider for coding agents (`kie-chat-agents`, `ANTHROPIC_BASE_URL=https://api.kie.ai/anthropic`) is out of scope. Skill 74 never writes settings files (proved by tests/test_no_chat_agent_mutation.py). This skill stays the one paid door for KIE media calls; chat billing is not this skill's business.
 
+## Catalog availability and retirement rule (K2)
+
+A model's `availability` in the live catalog is `listed` (in the latest good read), `unconfirmed_absent` (missing from one good read; still kept and still listed by `discover`), or `retired` (missing from more than one good read). A failed read, HTTP/body 429, 5xx, a missing or unsynced schema (`openapi: null`), an empty list or a short list (under 4/5 of the last good count when that count is 5 or more) **never** means a model is retired: those keep the last good saved copy with its age. Removal is confirmed only by `RETIRE_AFTER_GOOD_READS = 2` consecutive good reads; a model that reappears in a good read is listed again. Never treat the saved copy as live availability: `catalog` reports `source` (`live`, `cache`, `last-good`) and `stale`.
+
 ## Rollout
 
 Ship in shadow. An operator may set active on one box after live_smoke.sh passes. Fleet-wide active is a separate decision.

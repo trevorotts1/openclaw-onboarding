@@ -15,7 +15,8 @@ snap() { (cd "$D" && find . -type f | LC_ALL=C sort | while read -r f; do printf
 echo "== Skill 74 KIE Live Adapter - QC (offline)"
 BEFORE="$(snap)"
 for f in SKILL.md INSTALL.md INSTRUCTIONS.md CORE_UPDATES.md QC.md CHANGELOG.md PREREQS.json skill-version.txt wire.sh \
-         vendor-approval.json scripts/kie_live_adapter.py scripts/build_model_registry.py references/kie-model-registry.json scripts/vendor_skill_probe.sh scripts/live_smoke.sh \
+         vendor-approval.json scripts/kie_live_adapter.py scripts/build_model_registry.py references/kie-model-registry.json scripts/vendor_skill_probe.sh scripts/live_smoke.sh scripts/refresh_catalog.sh \
+         tests/test_catalog_single_source.py \
          references/adapter-contract.md references/integration-policy.md references/vendor-research.md references/decision-log.md \
          tests/test_adapter_contract.py tests/test_shadow_mode.py tests/test_no_chat_agent_mutation.py tests/test_registry_commands.py tests/test_consumer_options.py \
          scripts/check_default_image_model.py references/kie-default-price-evidence.json tests/test_default_image_model.py; do
@@ -36,6 +37,8 @@ chk "adapter parses (no bytecode written)" "python3 -c \"import ast;ast.parse(op
 chk "bash syntax: wire.sh" "bash -n '$D/wire.sh'"
 chk "bash syntax: vendor_skill_probe.sh" "bash -n '$D/scripts/vendor_skill_probe.sh'"
 chk "bash syntax: live_smoke.sh" "bash -n '$D/scripts/live_smoke.sh'"
+chk "bash syntax: refresh_catalog.sh" "bash -n '$D/scripts/refresh_catalog.sh'"
+chk "refresh_catalog.sh executable" "[ -x '$D/scripts/refresh_catalog.sh' ]"
 chk "no file named model-map.json" "[ -z \"\$(find '$D' -name model-map.json)\" ]"
 chk "no Authorization or key literal in fixtures" "! cat '$D'/tests/fixtures/* | tr 'A-Z' 'a-z' | awk '/bearer |authorization/{f=1} END{exit !f}'"
 
