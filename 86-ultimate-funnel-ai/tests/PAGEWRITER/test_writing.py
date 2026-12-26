@@ -11,7 +11,7 @@ ENGINE = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ENGINE), str(ENGINE / "tests/F22")]
 
 import rig  # noqa: E402
-from ufa.adapters.skill71 import adapter as adapter_module, desk, writing  # noqa: E402
+from ufa.adapters.skill71 import adapter as adapter_module, desk, promise, writing  # noqa: E402
 
 SHARED, SKILL_71 = ENGINE.parent / "shared-utils", ENGINE.parent / "71-blackceo-signature-page"
 
@@ -164,9 +164,10 @@ class Writing(unittest.TestCase):
         rows = [{"pictures": {"photo": {}, "cards": {"per_entry": True}}}, {"pictures": {"portrait": {}}}, {"pictures": {}}]
         self.assertEqual(desk.Desk.picture_places(rows), 5)
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(desk.urllib.request, "urlopen", side_effect=AssertionError("opened")):
-            line = "https://storage.googleapis.com/msgsndr/here/media/%s.png Bread"
+            media = "https://storage.googleapis.com/msgsndr/here/media/%s.png"
+            words = ["Loaf one", "Loaf two", "Loaf three", "Loaf four", "Loaf five"]
             desk.write(Path(folder) / "writing/facts.json", {"location_id": "here", "fewest_pictures": 3, "answers": {
-                "page_pictures": "\n".join(line % n for n in "abcca")}})
+                "page_pictures": "\n".join(f"{media % n} {w}" for n, w in zip("abcca", words))}})
             with self.assertRaisesRegex(desk.Stop, "has 5 places for a picture and shows none twice, and you sent 3 different ones. Send 2 more"):
                 desk.Desk(SKILL_71, folder).pictures(5)
 
@@ -464,6 +465,34 @@ class Writing(unittest.TestCase):
             with self.assertRaisesRegex(desk.Stop, "Your logo is not in your own"):
                 desk.Desk(SKILL_71, folder).pictures()
 
+    def test_picture_captions_say_what_each_picture_really_shows_and_fit_the_offer(self):
+        """Each picture's words must be its own, true of it and about this offer; a placeholder or a file name is refused, and the review asks two questions."""
+        from unittest import mock
+
+        from PIL import Image
+        drawn = io.BytesIO()
+        Image.new("RGB", (600, 200)).save(drawn, "PNG")
+        media = "https://storage.googleapis.com/msgsndr/here/media/%s.png"
+
+        def pictures(*lines):
+            with tempfile.TemporaryDirectory() as folder, mock.patch.object(desk.urllib.request, "urlopen", lambda *_, **__: io.BytesIO(drawn.getvalue())):
+                desk.write(Path(folder) / "writing/facts.json", {"location_id": "here", "fewest_pictures": 2, "answers": {
+                    "page_pictures": "\n".join(lines), "business_name": "Walk Bakery", "offer_name": "Own Your Week"}})
+                return desk.Desk(SKILL_71, folder).pictures()
+
+        two = (f"{media % 'a'} A loaf on the cooling rack", f"{media % 'b'} Two bakers at the morning counter")
+        self.assertEqual([one["id"] for one in pictures(*two)], ["IMG-001", "IMG-002"], "two distinct true captions pass")
+        with self.assertRaisesRegex(desk.Stop, "Two different pictures are captioned the same: 'bread on the plate'"):
+            pictures(f"{media % 'a'} Bread on the plate", f"{media % 'b'}  bread on the   plate ")
+        for caption in ("photo", "istock-123.jpg", "123"):
+            with self.subTest(caption=caption), self.assertRaisesRegex(desk.Stop, "not a file name or a placeholder"):
+                pictures(two[0], f"{media % 'b'} {caption}")
+        with tempfile.TemporaryDirectory() as folder:
+            desk.write(Path(folder) / "writing/facts.json", {"answers": {"offer_name": "Bread Class"}})
+            criteria = desk.Desk(SKILL_71, folder).criteria("standard")
+        self.assertIn("- picture_captions_true_and_fit:", criteria)
+        self.assertIn("Are the words beside it true of the picture? Does the picture fit this offer (Bread Class)?", criteria)
+
     def test_a_picture_under_the_librarys_new_address_is_looked_up_in_the_accounts_own_library(self):
         """https://files.leadconnectorhq.com/file/<id>/<name> names no account, so only the library's own answer counts."""
         import http.server
@@ -586,7 +615,7 @@ class Writing(unittest.TestCase):
                     mock.patch.object(desk, "LIBRARY_LIST", f"http://127.0.0.1:{server.server_port}/medias/files"), \
                     mock.patch.object(desk.urllib.request, "urlopen", lambda address, **_: io.BytesIO(served[address])):
                 desk.write(Path(folder) / "writing/facts.json", {"location_id": "here", "fewest_pictures": 4, "answers": {
-                    "page_pictures": "\n".join(f"{address} Bread" for address in list(served)[:4]), "business_name": "Walk Bakery"}})
+                    "page_pictures": "\n".join(f"{address} {'Bread' if n == 0 else f'Bread {n}'}" for n, address in enumerate(list(served)[:4])), "business_name": "Walk Bakery"}})
                 return desk.Desk(SKILL_71, folder).pictures()
 
         first = pictures()
@@ -701,7 +730,7 @@ class Writing(unittest.TestCase):
                 line = said.splitlines()[-1]
                 self.assertEqual(line, desk.CRITERIA + "opening_promise, felt_recognition, matching_response, conviction_in_the_why, clarity_in_the_what, "
                                  "human_significance_in_benefits, founder_vulnerability_and_rise, reason_to_act, voice_and_continuity, section_writing_tests, steps_in_order, "
-                                 "line_under_button, letter_signature, owner_words, promises_agree, time_promises, finished_words")
+                                 "line_under_button, letter_signature, owner_words, promises_agree, time_promises, picture_captions_true_and_fit, finished_words")
                 self.assertIn("- human_significance_in_benefits: Three distinct payoffs", said)
 
     def test_the_letter_is_signed_with_the_founders_own_name_when_the_owner_gave_one(self):
@@ -954,6 +983,38 @@ class Writing(unittest.TestCase):
             told = refused("IMG-001", "IMG-002", "Two hours.", "A workbook.")
             self.assertRegex(told[0], "section 2 shows a list and nothing above it says what it is")
             self.assertRegex(told[1], "'No form; opens the checkout page.' says how the page is built.*'Missed it; recording yours.' is two scraps")
+
+    def test_a_line_under_a_button_that_names_the_checkout_page_is_refused_by_the_plan_trial(self):
+        """The plan trial refuses the four lines that described the button on three real pages, and passes the eight repaired lines."""
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            desk.write(run / "writing/facts.json", {})
+            desk.write(run / "image-map-upload/image-map.json", {"images": [{"id": f"IMG-00{n}"} for n in (1, 2)]})
+            at_work = desk.Desk(SKILL_71, folder)
+            import assemble
+            rows = [{"section": one, "block": "hero-bright-photo", "copy": {}, "pictures": {"photo": {}}, "drawn": []} for one in "12"]
+
+            def refused(line):
+                desk.write(run / "copy/copy-manifest.json", {"ctas": [], "copy": {}, "pictures": {"1": {"photo": "IMG-001"}, "2": {"photo": "IMG-002"}}})
+                desk.write(run / "copy/internal-manuscript.md", f"[CTA MICROCOPY: {line}]\n")
+                with mock.patch.object(at_work, "layout", lambda: (assemble, {}, {}, rows)), \
+                        mock.patch.object(assemble.cp, "build_plan", return_value={"needs": [], "buttons": []}), mock.patch.object(assemble, "assemble"):
+                    return at_work.trial("copy")
+
+            for line in ("Opens the checkout page to join and pay.", "Opens the checkout page to save your place.",
+                         "Opens checkout; enter your details.", "Opens checkout to pay and enroll."):
+                with self.subTest(line=line):
+                    told = refused(line)
+                    self.assertEqual(len(told), 1)
+                    self.assertIn(f"'{line}' says how the page is built", told[0])
+            for line in ("Live class, workbook and recording included.", "Seven pieces, one payment of $97.",
+                         "Bring your week. We plan it together.", "Four weeks, on the phone you already have.",
+                         "Seven pieces, one payment of $149.", "Your first morning walk starts here.",
+                         "Founders ready for one steady week.", "save your four weekly lessons"):
+                with self.subTest(line=line):
+                    self.assertEqual(refused(line), [])
 
     def test_a_picture_with_a_middle_as_light_as_the_page_is_kept_out_of_a_round_place(self):
         """A person before a white sun: the page check calls that round picture empty, and a whole good page was lost over it."""
@@ -1510,6 +1571,24 @@ class Writing(unittest.TestCase):
         self.assertEqual(raw, b"New words.\n")
         kept = markup.reworded("copy/copy-manifest.json", json.dumps({"a": ["Your own work\u00a0begins."]}).encode(), "Your own work\u00a0begins.", "New words.", still_shown=False)
         self.assertEqual(json.loads(kept), {"a": ["New words."]})
+
+    def test_a_test_checkout_address_does_not_pass_as_a_finished_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            desk.write(run / "writing/facts.json", {"run_id": "run-1", "page_kind": "sales", "form": "standard", "answers": {
+                "offer_name": "The Class", "price": "$97", "checkout_price": "$97", "checkout_url": "https://www.example.com/",
+                "logo_colors": "#1B2A4A, #FAFAFA"}})
+            with self.assertRaisesRegex(desk.Stop, "test address"):
+                desk.Desk(SKILL_71, folder).answers()
+
+    def test_a_button_with_a_test_or_empty_address_stops_the_page_as_finished(self):
+        page = '<section data-section="1"><a class="sl-cta" href="%s">Join</a></section>'
+        for href in ("https://www.example.com/", "", "#"):
+            with self.subTest(href=href):
+                problems = promise.check(page % href, {"form_id": None}, None, None, None)
+                self.assertTrue(any(p.startswith("CTA:") and "test or empty address" in p for p in problems), problems)
+        real = promise.check(page % "https://link.convertandflow.com/preview/abc", {"form_id": None}, None, None, None)
+        self.assertFalse(any("test or empty address" in p for p in real), real)
 
 
 if __name__ == "__main__":

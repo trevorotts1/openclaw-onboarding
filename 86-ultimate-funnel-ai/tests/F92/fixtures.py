@@ -75,7 +75,7 @@ PAGE_HTML = """<!doctype html>
 </section>
 <section data-section="close" id="close" class="close">
   <h2 id="close-title">Save your seat</h2>
-  <form id="signup" action="https://www.example.com/signup" method="post" data-form-id="form-1">
+  <form id="signup" action="https://www.steadystudio.com/signup" method="post" data-form-id="form-1">
     <label for="email">Email address</label>
     <input id="email" name="email" type="email">
     <button type="submit">Save my seat</button>
@@ -217,12 +217,12 @@ def audience_row(tag, name):
     return {
         "tag": tag, "page_key": page_key, "name": name, "angle": f"angle for {name}", "button": name,
         "for_whom": f"For {name}.", "reason": "Confirmed by the owner.", "sources": [],
-        "page_address": f"https://www.example.com/{page_key}",
+        "page_address": f"https://www.steadystudio.com/{page_key}",
         "visit_reference": {"field": "visit_ref", "value": f"visit:{tag}:angle", "audience_tag": tag, "angle": "angle"},
         "page_revisions": {"A": {"record_id": f"{RUN}:{page_key}:A", "revision": 1},
                            "B": {"record_id": f"{RUN}:{page_key}:B", "revision": 1}},
         "test": {"experiment_id": f"{RUN}:{page_key}:test"},
-        "question_link": f"https://www.example.com/{page_key}?aud={tag}&pick=1",
+        "question_link": f"https://www.steadystudio.com/{page_key}?aud={tag}&pick=1",
     }
 
 
@@ -231,7 +231,7 @@ def plan_body():
     return {
         "schema_version": "1.0", "run_id": RUN, "promise_id": "promise-1", "offer_revision": 1,
         "page_kind": "opt_in", "visitor_temperature": "cold",
-        "default_page": {"page_key": "main", "address": "https://www.example.com/",
+        "default_page": {"page_key": "main", "address": "https://www.steadystudio.com/",
                          "page_revision": {"record_id": f"{RUN}:main:A", "revision": 1,
                                            "html_file": f"runs/{CLIENT}/{RUN}/main/A/r1.html",
                                            "look_receipt": None, "needs_look": True}},
