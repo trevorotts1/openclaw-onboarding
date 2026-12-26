@@ -249,18 +249,30 @@ def _send(given, lane: str, files: List[Tuple[str, str]]) -> Tuple[List[Dict[str
     sent = _json(root / log).get("sent") or []
 
     def once(to: str, file: str, send) -> Dict[str, str]:
-        """Send this file to this place, unless it is written down that this very file already went there."""
+        """Send this file to this place, unless it is written down that this very file already went there.
+
+        The sender writes its own line the moment the file lands (see `_remember_sent`), so a send that
+        landed while the runner was stopped is in the log already.
+        """
         given.alive()
         mark = _sha(root / file)
         for old in sent:
             if (old["to"], old["file"], old["mark"]) == (to, file, mark):
                 return old
         got = send()
-        entry = {"to": to, "t": now().isoformat(timespec="seconds"), "id": got[0], "file": file,
-                 "url": got[1], "mark": mark}
-        sent.append(entry)
-        save(root, log, json.dumps({"sent": sent}, indent=1))
-        return entry
+        merged = list(sent)
+        for item in _json(root / log).get("sent") or []:
+            if item not in merged:
+                merged.append(item)
+        found = next((old for old in merged if (old["to"], old["file"], old["mark"]) == (to, file, mark)), None)
+        if found is None:
+            found = {"to": to, "t": now().isoformat(timespec="seconds"), "id": got[0], "file": file,
+                     "url": got[1], "mark": mark}
+            merged.append(found)
+        if merged != sent:
+            sent[:] = merged
+            save(root, log, json.dumps({"sent": sent}, indent=1))
+        return found
 
     library = library_is_connected()
     if lane == "video":   # U17 did this part, once: its entry is kept word for word
@@ -351,32 +363,66 @@ def _tell_page(given) -> None:
 
 # --- the outside: a test swaps these ---------------------------------------------------------------------------------
 
+def _lane_of(given: Any) -> str:
+    name = str(getattr(getattr(given, "unit", None), "name", "") or "")
+    return name.split("/", 1)[1] if name.startswith("receipt/") else ""
+
+
+def _remember_sent(run_dir: Any, lane: str, to: str, file: str, id_: str, url: str) -> None:
+    """Write one send down the moment it lands, in the process that made it: a stop cannot lose it."""
+    root = Path(run_dir).resolve()
+    log = "delivery/.sent-%s.json" % lane
+    try:
+        rel = Path(file).resolve().relative_to(root).as_posix()
+        mark = _sha(root / rel)
+    except (OSError, ValueError):
+        return
+    sent = _json(root / log).get("sent") or []
+    if any((old.get("to"), old.get("file"), old.get("mark")) == (to, rel, mark) for old in sent):
+        return
+    sent.append({"to": to, "t": now().isoformat(timespec="seconds"), "id": id_, "file": rel, "url": url,
+                 "mark": mark})
+    save(root, log, json.dumps({"sent": sent}, indent=1))
+
+
 def send_to_chat(given, path: Path, words: str) -> str:
     """One file to the person's own chat, through the department's gateway sender. Gives back the message id."""
     target = os.environ.get(ENV_TARGET, "").strip()
     if not target:
         raise RuntimeError("no chat is set up for this run")   # never anyone else's chat instead
-    return bundle.in_a_child(given, "deliver", "_chat", target, words, path)
+    return bundle.in_a_child(given, "deliver", "_chat", given.run_dir, _lane_of(given), target, words, path)
 
 
-def _chat(target: str, words: str, path: str) -> str:
-    """Runs in a child: presentation-notify.py reads its settings from the environment and prints the message id."""
+def _chat(run_dir: str, lane: str, target: str, words: str, path: str) -> str:
+    """Runs in a child: presentation-notify.py reads its settings from the environment and prints the message id.
+
+    A stop does not cut a file on its way to chat: this process finishes the send, writes the sent line
+    and only then exits. Nothing new is started after the stop.
+    """
     import contextlib
     import importlib.util
     import io
-    spec = importlib.util.spec_from_file_location("presentation_notify", SCRIPTS / "presentation-notify.py")
-    notify = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(notify)
-    os.environ.setdefault("PRESENTATION_NOTIFY_TIMEOUT_S", "600")   # its own 30 seconds is meant for words only
-    if os.environ.get(ENV_CHANNEL):
-        os.environ["PRESENTATION_NOTIFY_CHANNEL"] = os.environ[ENV_CHANNEL]
-    said = io.StringIO()
-    with contextlib.redirect_stdout(said):
-        code = notify._send_via_gateway(target, words, [path])
-    if code != 0:
-        sys.exit(code)
-    found = re.search(r"message_id=(\S+)", said.getvalue())
-    return found.group(1) if found and found.group(1) != "n/a" else ""
+    import signal
+    old_term = signal.signal(signal.SIGTERM, lambda *_: None)
+    try:
+        spec = importlib.util.spec_from_file_location("presentation_notify", SCRIPTS / "presentation-notify.py")
+        notify = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(notify)
+        os.environ.setdefault("PRESENTATION_NOTIFY_TIMEOUT_S", "600")   # its own 30 seconds is meant for words only
+        if os.environ.get(ENV_CHANNEL):
+            os.environ["PRESENTATION_NOTIFY_CHANNEL"] = os.environ[ENV_CHANNEL]
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            code = notify._send_via_gateway(target, words, [path])
+        if code != 0:
+            sys.exit(code)
+        found = re.search(r"message_id=(\S+)", said.getvalue())
+        message_id = found.group(1) if found and found.group(1) != "n/a" else ""
+        if lane:
+            _remember_sent(run_dir, lane, "chat", path, message_id, "")
+        return message_id
+    finally:
+        signal.signal(signal.SIGTERM, old_term)
 
 
 def library_is_connected() -> bool:
@@ -386,14 +432,23 @@ def library_is_connected() -> bool:
 
 def send_to_library(given, path: Path, words: str) -> Tuple[str, str]:
     """One file to the person's own media library. Gives back (file id, link)."""
-    return tuple(bundle.in_a_child(given, "deliver", "_upload", given.run_dir, path, words + path.suffix))
+    return tuple(bundle.in_a_child(given, "deliver", "_upload", given.run_dir, path, words + path.suffix,
+                                   _lane_of(given)))
 
 
-def _upload(run_dir: str, path: str, name: str) -> List[str]:
+def _upload(run_dir: str, path: str, name: str, lane: str = "") -> List[str]:
     import ghl_media
-    made = ghl_media.upload_media(path, ghl_media.resolve_location_id(), name, ghl_media.resolve_location_pit(),
-                                  require_png=False, run_dir=run_dir)
-    return [made["fileId"], made["url"]]
+    import signal
+    old_term = signal.signal(signal.SIGTERM, lambda *_: None)
+    try:
+        made = ghl_media.upload_media(path, ghl_media.resolve_location_id(), name, ghl_media.resolve_location_pit(),
+                                      require_png=False, run_dir=run_dir)
+        if lane:
+            _remember_sent(run_dir, lane, "media_library", path, str(made.get("fileId") or ""),
+                           str(made.get("url") or ""))
+        return [made["fileId"], made["url"]]
+    finally:
+        signal.signal(signal.SIGTERM, old_term)
 
 
 def this_is_a_mac() -> bool:
