@@ -1,5 +1,12 @@
 # Changelog — 32-command-center-setup
 
+## v13.1.121 - 2026-12-26 - fix(32): no automatic database copy; backfill-per-dept-healer.sh copies mission-control.db only when a person asks
+
+- Cause: `scripts/backfill-per-dept-healer.sh` copied the whole Command Center database (`mission-control-backup-<ts>-pre-backfill-healer.db`) on every real run. The copy was never restored from (only `openclaw.json` is restored on a failed validate), and clients ran out of disk from database copies.
+- Fix: no database copy by default. A copy is made only on a manual opt-in, `--db-backup` or `CC_DB_BACKUP=1` typed by hand. The `openclaw.json` backup is unchanged. No script in this repo passes the flag or sets the variable. `run-full-install.sh` passes no backup flag to `atomic-deploy.sh` (searched: both calls, tier 2 and fresh).
+- Test: `tests/unit/no-auto-db-backup.test.sh` (default none; flag or env makes one; dry-run none; repo-wide scan with a control proving the scan works).
+- Companion: blackceo-command-center v8.0.42 makes `atomic-deploy.sh` copy the database only on `--db-backup`.
+
 ## v13.1.120 - 2026-12-23 - fix(32): the phase 7z gate waits for the converter when only the board checks fail (U35)
 
 - Cause: on a box that was converted before, `run-full-install.sh --update-only` failed on `command_center_board` / `command_center_board_join`, which only the updater's converter can repair, so the converter never ran.

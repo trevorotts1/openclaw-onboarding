@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import os
 import re
 import time
+from urllib.error import HTTPError
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -112,10 +114,89 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
         require(route["prefix"] + "-" in event.get("body", "").upper())
     observed = read_snapshot(identity) if read_snapshot else snapshot(identity, route)
     observed = confirm_delivery(original, event, observed, route)
-    readback = {key: observed[key] for key in ("message", "contact", "line", "permission", "ownership")}
-    readback.update(schema="ats.ghl.inbound-readback.v1", providerWebhookVerified=True, webhookEvidenceRef=evidence)
     require(lookup_event(original, live_routes()) == event and select_route(event, campaign_id) == route)
-    payload = {key: route[key] for key in DEPLOYMENT}
-    payload.update(sentAt=int(time.time()), verified=True, provider="ghl", kind="inbound",
-                   evidenceRef=evidence, event=event, readback=readback, observationOnly=observe)
-    return receive(signed(payload), allow_inbound=True)
+    if observe:
+        # Observation-only never claims. Keep its old path: the new CC signed
+        # inbound route has no observationOnly flag (the joined event would
+        # otherwise be an ordinary claimable message).
+        readback = {key: observed[key] for key in ("message", "contact", "line", "permission", "ownership")}
+        readback.update(schema="ats.ghl.inbound-readback.v1", providerWebhookVerified=True,
+                        webhookEvidenceRef=evidence)
+        payload = {key: route[key] for key in DEPLOYMENT}
+        payload.update(sentAt=int(time.time()), verified=True, provider="ghl", kind="inbound",
+                       evidenceRef=evidence, event=event, readback=readback, observationOnly=True)
+        return receive(signed(payload), allow_inbound=True)
+    # Normal claim path: call the CC signed-inbound route with the exact raw
+    # callback and the exact independent observations. The route itself is NOT
+    # sent: CC resolves it from its current ats_routes report.
+    from webhook_bridge import capture_callback, capture_directory, join_handoff, signed_inbound_payload
+    capture = capture_callback(capture_directory(), raw, signature, kid)
+    handoff = join_handoff(capture, os.environ["AD_TO_TEXT_GHL_KEYRING"],
+                           api_key=os.environ.get("GOHIGHLEVEL_API_KEY"))
+    body = signed_inbound_payload(handoff, observed, now_ms=int(time.time() * 1000), original=original)
+    return submit_signed_inbound(body)
+
+
+def _signed_inbound_error_detail(error):
+    try:
+        body = error.read(65536)
+        if isinstance(body, bytes):
+            body = body.decode("utf-8", "replace")
+        parsed = json.loads(body)
+        if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
+            return parsed["error"]
+    except Exception:
+        pass
+    finally:
+        try:
+            error.close()
+        except Exception:
+            pass
+    return ""
+
+
+def submit_signed_inbound(payload, *, timeout=30, sleep=time.sleep, post=None):
+    """POST the EVENT-signed signed-inbound envelope, with bounded retry.
+
+    Mirrors crm.guard.claim_inbound's behavior: retry registration-pending
+    (each request gets a fresh nonce from connection.post_signed_inbound) and
+    wait briefly for the fresh ats_routes report after first key discovery.
+    A 403/other refusal is fail-closed. No caller-supplied route is sent.
+    """
+    if post is None:
+        from connection import post_signed_inbound as post
+    deadline = time.monotonic() + timeout
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise InstallationBlocked("Signed inbound eligibility window expired. Reconcile the claim before assignment.")
+        try:
+            result = post(payload, timeout=min(12, remaining))
+        except HTTPError as error:
+            detail = _signed_inbound_error_detail(error)
+            if error.code == 409 and "Waiting for a current private receiver" in detail:
+                sleeping = min(1.0, max(0.0, deadline - time.monotonic()))
+                if sleeping <= 0:
+                    raise InstallationBlocked("Signed inbound route is not current; no claim was made.") from None
+                sleep(sleeping)
+                continue
+            raise InstallationBlocked("Signed inbound request refused: " + (detail or str(error.code))) from None
+        except InstallationBlocked:
+            raise
+        except Exception:
+            raise InstallationBlocked("Signed inbound request unavailable. Leave the message unassigned.") from None
+        if not isinstance(result, dict):
+            raise InstallationBlocked("Signed inbound returned an unknown outcome")
+        if result.get("decision") == "review" and result.get("reason") == "registration-pending":
+            if time.monotonic() >= deadline:
+                break
+            retry = result.get("retryAfter", 5)
+            delay = min(max(retry, 1), 5) if type(retry) in (int, float) else 5
+            if deadline - time.monotonic() <= delay:
+                break
+            sleep(delay)
+            continue
+        break
+    if not isinstance(result, dict) or result.get("decision") not in ("claimed", "ignore", "review", "record-only"):
+        raise InstallationBlocked("Signed inbound returned an unknown decision")
+    return result

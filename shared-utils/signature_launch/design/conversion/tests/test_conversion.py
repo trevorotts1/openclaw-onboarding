@@ -226,6 +226,8 @@ class Plan(RunCase):
         """The first seven stood on real pages, the next say the same with another verb; the last ones are good and stay."""
         for line, why in (("No form; opens the checkout page.", "how the page is built.*two scraps"), ("Opens the checkout page.", "how the page is built"),
                           ("Opens the checkout page; no form here.", "how the page is built.*two scraps"), ("Opens checkout to pay and enroll.", "how the page is built"),
+                          ("Opens the checkout page to join and pay.", "how the page is built"), ("Opens the checkout page to save your place.", "how the page is built"),
+                          ("Opens checkout; enter your details.", "how the page is built.*two scraps"),
                           ("Missed it; recording yours.", "two scraps"), ("Two hours; workbook kept.", "two scraps"), ("One page; Friday checklist.", "two scraps"),
                           ("Two hours \u2014 workbook kept.", "two scraps"), ("This button opens a short form.", "how the page is built"),
                           *((line, "how the page is built") for line in (
@@ -710,6 +712,16 @@ class Rules(unittest.TestCase):
             self.skipTest("the list of block ids (D01) is not in this tree yet")
         known = {block["id"] for block in cp.read_json(ids)["blocks"]}
         self.assertLessEqual({*cp.RULES["part_blocks"].values(), *cp.RULES["unnumbered_blocks"]}, known)
+
+    def test_a_test_or_empty_address_is_told_from_a_real_one(self):
+        for url in ("https://www.example.com/", "https://example.org/x", "https://shop.example.test/x",
+                    "https://localhost/x", "https://127.0.0.1/x", "", "#", " / "):
+            with self.subTest(url=url):
+                self.assertTrue(cp.is_test_address(url))
+        for url in ("https://link.convertandflow.com/preview/abc", "https://www.steadystudio.com/checkout",
+                    "https://example.com.evil.net/x"):
+            with self.subTest(url=url):
+                self.assertFalse(cp.is_test_address(url))
 
 
 if __name__ == "__main__":
