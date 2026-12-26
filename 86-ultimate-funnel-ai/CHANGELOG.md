@@ -2,7 +2,7 @@
 
 ### Changed
 - `tests/PAGEWRITER/test_writing.py` gives the owner's `form_reassurance` answer in the test of a sign-up page whose look needs ten pictures, as PR 4921 made that answer required for a sign-up page; the test's picture questions, counts and limits are unchanged. Tests only: this skill's behaviour is unchanged.
-- `tests/F24/test_write_gate.py` patches the Skill 44 safety gate's opener (`safety_gate._open_keyed`, as Skill 44's own tests already do) in the field-create gate stand-in; the safety gate reads the approval record through that opener since PR 4919. Tests only: this skill's behaviour is unchanged.
+- `tests/F24/test_write_gate.py`, `tests/F26/test_skill44_real_gate.py` and `tests/F32/test_write_gate.py` patch the Skill 44 safety gate's opener (`safety_gate._open_keyed`, and `approval_record._open_keyed` in F26, as Skill 44's own tests already do) in their real-gate stand-ins; the gate reads the approval record through that opener since PR 4919. Tests only: this skill's behaviour is unchanged.
 - Version 1.0.17 is on main (PR 4936); 1.0.18 is this branch's number.
 
 ## [v1.0.17] - December 25, 2026

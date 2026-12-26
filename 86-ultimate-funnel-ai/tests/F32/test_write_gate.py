@@ -94,7 +94,8 @@ class GateWorld:
     def refusal(self, location_id, environment):
         env = {**environment, "GHL_LOCATION_ID": location_id, "CAF_ALLOWED_LOCATION_IDS": location_id,
                "MISSION_CONTROL_URL": f53.BASE, "MC_API_TOKEN": f53.TOKEN, "HOME": str(self.folder)}
-        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(urllib.request, "urlopen", self._urlopen):
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(urllib.request, "urlopen", self._urlopen), \
+                mock.patch.object(safety_gate, "_open_keyed", self._urlopen):
             try:
                 safety_gate.check_write("POST", "https://crm.test/opportunity/pipelines/", {}, location_id=location_id)
             except safety_gate.SafetyRefused as exc:
