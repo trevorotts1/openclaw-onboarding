@@ -164,9 +164,10 @@ class Writing(unittest.TestCase):
         rows = [{"pictures": {"photo": {}, "cards": {"per_entry": True}}}, {"pictures": {"portrait": {}}}, {"pictures": {}}]
         self.assertEqual(desk.Desk.picture_places(rows), 5)
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(desk.urllib.request, "urlopen", side_effect=AssertionError("opened")):
-            line = "https://storage.googleapis.com/msgsndr/here/media/%s.png Bread"
+            media = "https://storage.googleapis.com/msgsndr/here/media/%s.png"
+            words = ["Loaf one", "Loaf two", "Loaf three", "Loaf four", "Loaf five"]
             desk.write(Path(folder) / "writing/facts.json", {"location_id": "here", "fewest_pictures": 3, "answers": {
-                "page_pictures": "\n".join(line % n for n in "abcca")}})
+                "page_pictures": "\n".join(f"{media % n} {w}" for n, w in zip("abcca", words))}})
             with self.assertRaisesRegex(desk.Stop, "has 5 places for a picture and shows none twice, and you sent 3 different ones. Send 2 more"):
                 desk.Desk(SKILL_71, folder).pictures(5)
 
@@ -464,6 +465,34 @@ class Writing(unittest.TestCase):
             with self.assertRaisesRegex(desk.Stop, "Your logo is not in your own"):
                 desk.Desk(SKILL_71, folder).pictures()
 
+    def test_picture_captions_say_what_each_picture_really_shows_and_fit_the_offer(self):
+        """Each picture's words must be its own, true of it and about this offer; a placeholder or a file name is refused, and the review asks two questions."""
+        from unittest import mock
+
+        from PIL import Image
+        drawn = io.BytesIO()
+        Image.new("RGB", (600, 200)).save(drawn, "PNG")
+        media = "https://storage.googleapis.com/msgsndr/here/media/%s.png"
+
+        def pictures(*lines):
+            with tempfile.TemporaryDirectory() as folder, mock.patch.object(desk.urllib.request, "urlopen", lambda *_, **__: io.BytesIO(drawn.getvalue())):
+                desk.write(Path(folder) / "writing/facts.json", {"location_id": "here", "fewest_pictures": 2, "answers": {
+                    "page_pictures": "\n".join(lines), "business_name": "Walk Bakery", "offer_name": "Own Your Week"}})
+                return desk.Desk(SKILL_71, folder).pictures()
+
+        two = (f"{media % 'a'} A loaf on the cooling rack", f"{media % 'b'} Two bakers at the morning counter")
+        self.assertEqual([one["id"] for one in pictures(*two)], ["IMG-001", "IMG-002"], "two distinct true captions pass")
+        with self.assertRaisesRegex(desk.Stop, "Two different pictures are captioned the same: 'bread on the plate'"):
+            pictures(f"{media % 'a'} Bread on the plate", f"{media % 'b'}  bread on the   plate ")
+        for caption in ("photo", "istock-123.jpg", "123"):
+            with self.subTest(caption=caption), self.assertRaisesRegex(desk.Stop, "not a file name or a placeholder"):
+                pictures(two[0], f"{media % 'b'} {caption}")
+        with tempfile.TemporaryDirectory() as folder:
+            desk.write(Path(folder) / "writing/facts.json", {"answers": {"offer_name": "Bread Class"}})
+            criteria = desk.Desk(SKILL_71, folder).criteria("standard")
+        self.assertIn("- picture_captions_true_and_fit:", criteria)
+        self.assertIn("Are the words beside it true of the picture? Does the picture fit this offer (Bread Class)?", criteria)
+
     def test_a_picture_under_the_librarys_new_address_is_looked_up_in_the_accounts_own_library(self):
         """https://files.leadconnectorhq.com/file/<id>/<name> names no account, so only the library's own answer counts."""
         import http.server
@@ -586,7 +615,7 @@ class Writing(unittest.TestCase):
                     mock.patch.object(desk, "LIBRARY_LIST", f"http://127.0.0.1:{server.server_port}/medias/files"), \
                     mock.patch.object(desk.urllib.request, "urlopen", lambda address, **_: io.BytesIO(served[address])):
                 desk.write(Path(folder) / "writing/facts.json", {"location_id": "here", "fewest_pictures": 4, "answers": {
-                    "page_pictures": "\n".join(f"{address} Bread" for address in list(served)[:4]), "business_name": "Walk Bakery"}})
+                    "page_pictures": "\n".join(f"{address} {'Bread' if n == 0 else f'Bread {n}'}" for n, address in enumerate(list(served)[:4])), "business_name": "Walk Bakery"}})
                 return desk.Desk(SKILL_71, folder).pictures()
 
         first = pictures()
@@ -701,7 +730,7 @@ class Writing(unittest.TestCase):
                 line = said.splitlines()[-1]
                 self.assertEqual(line, desk.CRITERIA + "opening_promise, felt_recognition, matching_response, conviction_in_the_why, clarity_in_the_what, "
                                  "human_significance_in_benefits, founder_vulnerability_and_rise, reason_to_act, voice_and_continuity, section_writing_tests, steps_in_order, "
-                                 "line_under_button, letter_signature, owner_words, promises_agree, time_promises, finished_words")
+                                 "line_under_button, letter_signature, owner_words, promises_agree, time_promises, picture_captions_true_and_fit, finished_words")
                 self.assertIn("- human_significance_in_benefits: Three distinct payoffs", said)
 
     def test_the_letter_is_signed_with_the_founders_own_name_when_the_owner_gave_one(self):

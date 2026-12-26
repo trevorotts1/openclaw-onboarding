@@ -45,6 +45,7 @@ SMALL_TEXTS, SHORT_TEXT = f"{WRITING}/small-texts.md", 60  # what the reviewer r
 SHORT_TEXTS_RULE = Path(__file__).resolve().parents[4] / "71-blackceo-signature-page" / "references" / "short-texts-rule.md"  # one copy of the short texts rule, shared with Skill 71's own copy review
 CRITERIA = "Criteria the review must score: "  # the page worker reads the names behind these words (funnel-studio engine/host/pageworker/worker.py)
 NO_WORDS = ("page_pictures", "checkout_price", "brand_colors", "logo_colors", "logo_picture", "fonts", "form_fields")  # answers that no sentence of the page is made from
+PLACEHOLDER_CAPTIONS = frozenset({"image", "photo", "picture", "img", "screenshot", "stock photo", "stock image", "plant styling inspiration"})  # words that say nothing of what a picture shows
 PHONE_BODY_PX = 18
 # how wide a paragraph can be on a phone of 390 pixels: inside a caption, and on any card (blocks/story/story.css, blocks/offer/offer.css)
 PHONE_WIDTH, PHONE_WIDTHS = 308, {"pain-photo-caption": 278}
@@ -558,6 +559,14 @@ class Desk:
                 found.append((own, words[:200]))
         if stopped:
             raise Stop(*stopped)
+        seen = {}
+        for address, words in found:
+            key = re.sub(r"\s+", " ", words).strip().casefold()
+            if key in seen and seen[key] != address:
+                raise Stop("Two different pictures are captioned the same: %r. Say in a few words what each picture really shows." % key)
+            seen.setdefault(key, address)
+            if key in PLACEHOLDER_CAPTIONS or re.search(r"\b\w+\.(?:jpe?g|png|webp|gif)\b", words, re.I) or not any(one.isalpha() for one in words):
+                raise Stop("Say in a few words what this picture really shows, not a file name or a placeholder: %r" % words[:60])
         sent, wanted = len({address for address, _ in found}), max(places, self.facts["fewest_pictures"])
         if sent < wanted:
             raise Stop(f"This page has {wanted} places for a picture and shows none twice, and you sent {sent} different ones. Send {wanted - sent} more "
@@ -849,6 +858,7 @@ class Desk:
                 for one in checks]
         rows.append(("section_writing_tests", "Every section passes its own observable writing test; the note names the weakest section and quotes it"))
         founder = (self.facts.get("answers") or {}).get("founder_name")
+        offer = (self.facts.get("answers") or {}).get("offer_name")
         rows += [
             ("steps_in_order", "The steps of section 11 stand in the order in which they happen, and each names something the visitor does; one step that stands "
              "before what comes earlier in time, or that only says what is included, makes it 5 at most, and the note quotes it"),
@@ -866,7 +876,10 @@ class Desk:
              "owner's words"),
             ("time_promises", "Every time or duration the page promises (how long a step takes, how long anything lasts) comes from what the owner said and "
              "stands with the thing it promises: a line under a button answers the doubt of the button above it, never another. A time promise the owner never "
-             "told, or a line under a button about a different thing than its button, makes it 5 at most, and the note quotes it")]
+             "told, or a line under a button about a different thing than its button, makes it 5 at most, and the note quotes it"),
+            ("picture_captions_true_and_fit", "For each picture on the page, a reviewer who can see it answers two questions: Are the words beside it true of "
+             "the picture? Does the picture fit this offer" + (f" ({offer})" if offer else "") + "? One picture whose words are not true of it, or which does not "
+             "fit the offer, makes it 5 at most, and the note identifies the picture and quotes its words")]
         return "\n".join([
             "## What the review of the words scores", "The reviewer scores every one of these by exactly this name, and may add others. Where the owner gave nothing "
             "for a point, as with no founder story, it is scored on what the owner did give.",
