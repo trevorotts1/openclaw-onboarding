@@ -1,3 +1,8 @@
+## [v1.0.19] - December 25, 2026
+
+### Fixed
+- The vision review helper (`ufa/adapters/media/media_review.py`) and Skill 6's child helper (`ufa/adapters/skill06/bridge.py`) find `shared-utils/safe_http.py` only in their own parent folders, so the engine names no home folder or settings file outside the host (F60 a7).
+
 ## [v1.0.18] - December 25, 2026
 
 ### Changed
