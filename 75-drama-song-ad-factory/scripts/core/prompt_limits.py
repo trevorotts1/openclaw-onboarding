@@ -76,29 +76,20 @@ OVERRIDES = {
                   "VERIFIED but holds no i2v entry)",
         "confirm": "re-read the Kling 2.6 i2v page on docs.kie.ai (free); no paid probe",
     },
-    # S75-060: the two card-menu video models whose 67 catalog row publishes
-    # no prompt cap (NOT_PUBLISHED). Each row names the vendor page it was read
-    # from and the date. Seedance 2.0 Mini's page states the cap, so it is
-    # VERIFIED; the Veo 3 page states none, so the conservative Veo sibling cap
-    # is used and the row stays UNVERIFIED. Neither model declares a
+    # S75-060: the card-menu video model whose 67 catalog row publishes no
+    # prompt cap (NOT_PUBLISHED). The row names the vendor page it was read
+    # from and the date. The Veo 3 page states none, so the conservative Veo
+    # sibling cap is used and the row stays UNVERIFIED. It declares no
     # negative_prompt control field in the catalog, so no negative cap is
-    # claimed here.
-    "bytedance/seedance-2-mini": {
-        "cap": 20000, "status": "VERIFIED", "negative_prompt": None,
-        "source_url": "https://docs.kie.ai/market/bytedance/seedance-2-mini",
-        "source": "skill-75 override: docs.kie.ai/market/bytedance/seedance-2-mini "
-                  "read 2026-11-12: the input schema states 'Min length: 3, Max "
-                  "length: 20000 characters', maxLength 20000; the 67 catalog "
-                  "carries the row with no cap, NOT_PUBLISHED)",
-        "confirm": "re-read the seedance-2-mini page on docs.kie.ai (free); no paid probe",
-    },
-    "veo3_fast": {
+    # claimed here. (KIE retired veo3_fast/veo3 on 2026-12-09; veo3_lite is
+    # the tier the card sells now — same vendor page.)
+    "veo3_lite": {
         "cap": 5000, "status": "UNVERIFIED", "negative_prompt": None,
         "source_url": "https://docs.kie.ai/veo3-api/generate-veo-3-video",
         "source": "skill-75 override: docs.kie.ai/veo3-api/generate-veo-3-video "
                   "read 2026-11-12: the request schema states no prompt maxLength, "
                   "so the conservative Veo sibling cap 5,000 is used; the 67 "
-                  "catalog carries veo3_fast with no cap, NOT_PUBLISHED)",
+                  "catalog carries veo3_lite with no cap, NOT_PUBLISHED",
         "confirm": "re-read the veo3 generate page on docs.kie.ai (free); record the "
                    "prompt maxLength if one appears; no paid probe",
     },
@@ -136,8 +127,9 @@ SUNO_FALLBACK = {"lyrics": 5000, "style": 1000, "title": 80,
 
 
 #: The market createTask id for Veo 3.1 ("veo-3-1", tier in input.model) is
-#: the same model family as the dedicated catalog entry; hold it to that entry.
-MARKET_ALIASES = {"veo-3-1": "veo3_fast"}
+#: the same model family as the dedicated catalog entry; hold it to that entry
+#: (veo3_lite is the only Veo tier KIE still sells since 2026-12-09).
+MARKET_ALIASES = {"veo-3-1": "veo3_lite"}
 
 #: The card's own video price menu, beside this file. Every model it sells must
 #: come back with a measured cap (S75-060); a sold model the catalog leaves

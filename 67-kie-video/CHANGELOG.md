@@ -4,6 +4,24 @@ All notable changes to this skill are documented here.
 
 ---
 
+## [v2.1.21] - 2026-12-26 - Runway retired from the picker; veo3_lite carries the 5,000 owner prompt cap
+
+- `models.json`: removed the `runway` (Runway Dedicated) row (docs.kie.ai/runway-api/generate-ai-video says "Runway is no longer available on Kie.ai", deprecated: true). 36 -> 35 models. Added `"owner_prompt_cap_chars": 5000` to the `veo3_lite` row (same value the retired `veo3_fast` row carried; KIE says use veo3_lite, so the owner cap follows it). A live probe is no longer needed: no LIVE_PROBE_REQUIRED row remains.
+- `scripts/select_video_model.py`: removed the Runway family, its aliases, the dedicated-route branch and the `choose_answer` block; a Runway-named request is refused with one plain sentence (KIE no longer sells Runway; choose again, MiniMax H3 remains recommended), alternative null, never swapped silently. Self-test: 42 -> 43 cases (case 32 now refused, case 32b plain runway added), total 55 -> 56.
+- `scripts/normalize_alias.py`: removed the Runway aliases and `FAMILY_OF["runway"]`; self-test asserts "runway gen3" and "runway" now return None.
+- `scripts/validate_prompt.py`: the Runway probe now asserts the retired row is refused as not in registry (same 20 rows).
+- `scripts/validate_payload.py`: Runway dedicated payloads (with api_family, with named model) are asserted refused "not present in registry"; the two Runway-only duration fixtures are gone; a wrong-endpoint check now uses Wan 3.0. 34 -> 32 cases. The shared `api_family == "runway-dedicated"` branch in `validate()` stays (it routes to the registry lookup, which refuses it).
+- `skill-version.txt`: v2.1.20 -> v2.1.21.
+
+## [v2.1.20] - 2026-12-26 - Seedance and Veo Fast/Quality retired from the picker; Veo 3.1 Lite is the Veo default
+
+- `models.json`: removed the `bytedance/seedance-2-5` and `bytedance/seedance-2-mini` rows (KIE no longer sells any Seedance video model; absent from its live 282-model list) and the `veo3` (Veo 3.1 Quality) and `veo3_fast` (Veo 3.1 Fast) rows (KIE: unavailable since 2026-12-09, use veo3_lite). 40 -> 36 models; `veo3_lite` stays.
+- `scripts/select_video_model.py`: removed the ByteDance Seedance family (routes and its `seedance-2-5` default), its aliases, the long-form branch and the `choose_answer` block; a Seedance-named request is refused with one plain sentence (KIE no longer sells Seedance; choose again, MiniMax H3 remains recommended), never swapped silently. The Veo 3.1 family now routes only `veo3_lite` (default `lite`); a request naming Veo 3.1 Fast or Quality is refused with one plain sentence and `alternative: veo3_lite`, never swapped silently. Self-test: 41 -> 42 cases (total 54 -> 55).
+- `scripts/normalize_alias.py`: removed the Seedance/Bytedance aliases and `FAMILY_OF["bytedance"]`; `FAMILY_OF["veo3"]` now lists only `veo3_lite`; self-test asserts Seedance aliases now return None.
+- `scripts/validate_prompt.py`: removed 3 self-test rows probing the removed `bytedance/seedance-2-5` 30,000 cap (23 -> 20); the not-published Veo probe now uses `veo3_lite`.
+- `scripts/validate_payload.py`: default model for a veo3-dedicated payload with no `model` field is now `veo3_lite`; self-test Veo fixtures moved from the retired `veo3`/`veo3_fast` tiers to `veo3_lite`, and the retired Quality tier is asserted refused in the registry (34 -> 34).
+- `skill-version.txt`: v2.1.19 -> v2.1.20.
+
 ## [v2.1.19] - 2026-12-26 - an unknown explicit model id is a clear error, never a silent default (K7)
 
 - `scripts/select_video_model.py`: when a request names an explicit slash-form model id that is in neither `models.json` nor the Skill 74 catalog (`ghost/never-heard-9`), `select` now refuses with `valid: false`, `selected_model_id: null`, a reason naming the id and a "no model substituted" note, instead of falling through to the autonomous default (`wan/3-0-video`). `_explicit_unknown_id` only treats a lettered first segment with a model-like tail (digit or hyphen, e.g. `ghost/never-heard-9`) as an id, so ratios, domains and `1080p/720p` size pairs are untouched. A static canonical id or alias still wins; a catalog model named explicitly still wins; all 52 prior self-test cases are unchanged and the unknown-id case is added (now 54/54).

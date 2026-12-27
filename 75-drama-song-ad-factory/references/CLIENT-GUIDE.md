@@ -284,7 +284,7 @@ Each look is described the same way everywhere, so what you read here is what yo
 
 ## STEP 10: Question 7, Pick the Quality Level (Video Model)
 
-**What happens.** We ask: *Which video model?* This is the engine that films your shots. The options are Hailuo 02 Standard (recommended), Seedance 2.5, Seedance 2.0 Mini and Google Veo 3.1. Your card shows the cost for your length, so you can choose with your eyes open.
+**What happens.** We ask: *Which video model?* This is the engine that films your shots. The options are MiniMax H3 (recommended) and Veo 3.1 Lite. Your card shows the cost for your length, so you can choose with your eyes open.
 
 **Why it matters.** The model controls the quality and the cost of the video shots. Higher quality can cost more. The recommended option is a strong balance for most videos, so most people simply accept it.
 

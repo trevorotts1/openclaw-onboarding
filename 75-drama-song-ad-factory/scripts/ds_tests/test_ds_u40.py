@@ -1548,7 +1548,7 @@ def test_every_video_maker_on_the_card_is_one_the_engine_has_or_is_refused(studi
     refused = {name: why for name, why in made.items() if isinstance(why, str)}
     assert set(refused) == {"own-plan"}, refused                 # the shipped list has no whole entry for one
     assert all(order["longest_clip_s"] >= 4 for order in made.values() if isinstance(order, dict))
-    assert made["veo-3-1"]["video_model"] != made["seedance-2-5"]["video_model"]
+    assert made["veo-3-1"]["video_model"] == "veo3_lite" != "happywan/video"
     assert "kling" not in json.dumps(made).lower()
 
 

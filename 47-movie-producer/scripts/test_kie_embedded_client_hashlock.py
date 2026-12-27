@@ -130,8 +130,9 @@ def main() -> int:
         path_img = img._kie_client()[1]
         ft2 = base.FakeKieTransport()
         ft2.prompt_max = len("a calm lake")
+        # Seedance is retired (KIE no longer sells it), so the video parity request uses the live default model.
         r2 = base.fresh_tool(vid, "KieVideo", ft2, skill74_dir).execute({
-            "prompt": "a calm lake", "model": "bytedance/seedance-1.5-pro", "output_path": str(tmp / f"{label}.mp4")})
+            "prompt": "a calm lake", "model": "gemini-omni-video", "output_path": str(tmp / f"{label}.mp4")})
         path_vid = vid._kie_client()[1]
         check(f"[{label}] image and video both ran on the {label} path", path_img == label and path_vid == label and r1.success and r2.success,
               detail=f"{path_img}/{path_vid} {getattr(r1, 'error', '')} {getattr(r2, 'error', '')}")

@@ -375,9 +375,12 @@ def price_fn_default(adapter_path=None):
         return None
 
     def run(model, units):
-        proc = _sp.run([sys.executable, script, "price", "--model", model,
-                        "--units", str(units)],
-                       capture_output=True, text=True, timeout=60)
+        argv = [sys.executable, script, "price", "--model", model, "--units", str(units)]
+        if str(model).startswith("ai-music-api/"):
+            # our song never uses Max Mode (suno-v6.json max_mode false; song.py refuses others):
+            # quote the plain request (12 credits), not the Max Mode tier
+            argv.append("--no-max-mode")
+        proc = _sp.run(argv, capture_output=True, text=True, timeout=60)
         try:
             resp = json.loads(proc.stdout)
         except ValueError:

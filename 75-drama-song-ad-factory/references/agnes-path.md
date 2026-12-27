@@ -262,7 +262,7 @@ live KIE registry, Skill 67 `models.json` and the Agnes vendor page.
 | Takes both pictures | Request fields |
 |---|---|
 | Agnes `agnes-video-2.5-flash` | `first_frame` + `last_frame` |
-| `bytedance/seedance-2-5`, `bytedance/seedance-2-mini`, `wan/2-7-image-to-video`, `wan/3-0-video`, `wan/3-0-video-prime`, `google/gemini-omni-flash-1-1` | `first_frame_url` + `last_frame_url` |
+| `wan/2-7-image-to-video`, `wan/3-0-video`, `wan/3-0-video-prime`, `google/gemini-omni-flash-1-1` | `first_frame_url` + `last_frame_url` |
 | `veo-3-1` | `image_urls=[start, end]`, `generation_type=FIRST_AND_LAST_FRAMES_2_VIDEO` |
 | `kling-3.0/video` | `image_urls=[start, end]` |
 | `kling/v2-5-turbo-image-to-video-pro` | `image_url` + `tail_image_url` |
@@ -272,7 +272,7 @@ live KIE registry, Skill 67 `models.json` and the Agnes vendor page.
 | Start picture only | Why |
 |---|---|
 | `minimax-h3/image-to-video` | approved `first_frame_url` AND `last_frame_url` together; never mix with reference-to-video |
-| `happyhorse-1-1/image-to-video`, `happyhorse/image-to-video`, `runway`, `hailuo/2-3-image-to-video-*` | one image only |
+| `happyhorse-1-1/image-to-video`, `happyhorse/image-to-video`, `hailuo/2-3-image-to-video-*` | one image only |
 | `omnihuman-2-0` (lip-sync) | audio-driven from one picture |
 | `kling-3.0-omni/image-to-video`, `pixverse-v6/image-to-video`, `gemini-omni-video` | UNDETERMINED: the catalogs disagree; one picture until settled (`END_FRAME_UNDETERMINED`) |
 

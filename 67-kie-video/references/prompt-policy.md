@@ -22,7 +22,7 @@ When legal under vendor model limits, the system operates in the following stand
 The runtime selects the model first, evaluates its hard constraints, and enforces the appropriate operational band:
 
 - **Rule A: Verified Character Cap ≥ 20,000**
-  - Models: `wan/3-0-video`, `wan/3-0-video-prime`, `gemini-omni-video`, `bytedance/seedance-2-5`.
+  - Models: `wan/3-0-video`, `wan/3-0-video-prime`, `gemini-omni-video`.
   - Rule 12 budget applies (95-100% of the verified maximum, floor 80%). Full descriptive detail, beat-by-beat timing, lighting, camera choreography, and soundscapes are mandatory.
 - **Rule B: Verified Character Cap Between 5,000 and 19,999**
   - Models: `minimax-h3/*` (7,000 cap), `pixverse-v6/*` (5,000 cap), `wan/2-7-*` (5,000 cap), `happyhorse-1-1/*` (5,000 non-CN cap), `happyhorse/*` (5,000 non-CN cap).
@@ -31,15 +31,14 @@ The runtime selects the model first, evaluates its hard constraints, and enforce
     - PixVerse V6 / Wan 2.7 / HappyHorse: ~4,500–4,900 chars (safe below 5,000). Never force 5,000 as a minimum.
     - HappyHorse Chinese: ~2,200–2,400 chars (safe below 2,500).
 - **Rule C: Verified Hard Cap Below 5,000**
-  - Models: `kling-3.0-omni/*` (3,072 cap), `kling-3.0/motion-control` (2,500 cap), `kling-2.6/motion-control` (2,500 cap), `kling/v2-5-turbo-*` (2,500 cap), Runway (~1,800–2,048 cap).
+  - Models: `kling-3.0-omni/*` (3,072 cap), `kling-3.0/motion-control` (2,500 cap), `kling-2.6/motion-control` (2,500 cap), `kling/v2-5-turbo-*` (2,500 cap).
   - House 5,000-character minimum is impossible. Do NOT attempt to force it. Enforce safe high-density ceilings:
     - Kling 3.0 Omni: ~2,700–2,950 chars (safe below 3,072; per-shot max 512 chars).
     - Kling 2.5 Turbo / Motion Control: ~2,200–2,400 chars (safe below 2,500).
-    - Runway: ~1,600–1,750 chars (safe below 1,800).
 - **Rule D: Token Caps**
   - When a model publishes a token limit (e.g. Qwen Image), do not convert it to an arbitrary character figure. Use token-aware estimation.
 - **Rule E: Unverified / Not Published Limits**
-  - Models: `kling-3.0/video` (single-shot), `bytedance/seedance-2-mini`, `veo3/*`.
+  - Models: `kling-3.0/video` (single-shot), `veo3_lite`.
   - Cap status remains `NOT_PUBLISHED` (stored as `null`). Use standard operating bands only after authorized acceptance smoke tests.
 
 ---
@@ -79,7 +78,7 @@ A short user prompt (e.g. *"futuristic Black CEO woman in glass boardroom lookin
 
 When routing to small-cap models (e.g. Kling Omni 3,072 cap or Motion Control 2,500 cap), **never delete core control domains**. Compress syntax by eliminating explanatory connective words while preserving density across Subject, Environment, Timeline, Motion, Camera, Lighting, and Physics.
 
-### A. Full ~9,000-Character Master Production Prompt (Wan 3.0 / Seedance 2.5 Band)
+### A. Full ~9,000-Character Master Production Prompt (Wan 3.0 Band)
 ```text
 OBJECTIVE: Premium cinematic science-fiction narrative sequence portraying an authoritative Black woman executive in a high-altitude boardroom, overlooking a futuristic metropolitan skyline. Tone: commanding, sophisticated, photorealistic, 8K RED Monstro cinema camera aesthetic.
 

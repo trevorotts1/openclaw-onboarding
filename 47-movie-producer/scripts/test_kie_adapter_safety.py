@@ -3,7 +3,7 @@
 no network, no real key):
 
   1. NO FALLBACK ON AN UNKNOWN OUTCOME. When gemini-omni-video times out (the task may still finish) or its
-     createTask answer is lost to a network error, execute() does NOT start a second paid job on veo3_fast and does
+     createTask answer is lost to a network error, execute() does NOT start a second paid job on veo3_lite and does
      NOT resubmit: it fails with data.needs_repoll and the task id for the Dispatcher to re-poll. A definite
      failure (KIE reported the task failed) still falls back, and a prompt refusal never falls back.
   2. THE KEY GATE WORKS IN A BARE CLONE. With an empty HOME and no shared-utils anywhere (the Docker image and a
@@ -62,7 +62,7 @@ def main() -> int:
     tool = base.fresh_tool(vid, "KieVideo", ft)
     res = tool.execute(dict(GEM))
     check("gemini timeout: success=False", res.success is False)
-    check("gemini timeout: NO veo3_fast fallback job was started", ft.veo_calls == [])
+    check("gemini timeout: NO veo3_lite fallback job was started", ft.veo_calls == [])
     check("gemini timeout: createTask was sent exactly once (no resubmit)", len(ft.create_calls) == 1)
     check("gemini timeout: the task id is recorded for the Dispatcher to re-poll",
           res.data.get("kie_task_id") == "task-1" and res.data.get("needs_repoll") is True and res.data.get("kie_task_state") == "unresolved",
@@ -83,8 +83,9 @@ def main() -> int:
     ft = transport()
     ft.record_queue = [{"code": 200, "data": {"taskId": "a", "state": "fail", "failMsg": "content policy violation"}}]
     res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(GEM))
-    check("a DEFINITE failure (KIE reported the task failed) still falls back to veo3_fast",
-          res.success and res.data["model"] == "veo3_fast" and len(ft.create_calls) == 1 and len(ft.veo_calls) == 1, detail=str(getattr(res, "error", "")))
+    check("a DEFINITE failure (KIE reported the task failed) still falls back to veo3_lite",
+          res.success and res.data["model"] == "veo3_lite" and ft.veo_calls[0].get("model") == "veo3_lite"
+          and len(ft.create_calls) == 1 and len(ft.veo_calls) == 1, detail=str(getattr(res, "error", "")))
 
     ft = transport()
     ft.record_queue = [{"code": 200, "data": {"taskId": "a", "state": "fail", "failMsg": "content policy violation"}}]
@@ -103,8 +104,10 @@ def main() -> int:
     ft = transport()
     ft.record_queue = [RUNNING] * 400
     res = base.fresh_tool(vid, "KieVideo", ft).execute({"prompt": "a calm lake", "model": "bytedance/seedance-1.5-pro", "output_path": str(tmp / "s.mp4")})
-    check("seedance timeout: unresolved with the task id, no second job",
-          res.success is False and res.data.get("kie_task_id") == "task-1" and len(ft.create_calls) == 1, detail=str(res.data))
+    check("seedance is refused before any call: exact retirement sentence, no createTask, no task id",
+          res.success is False
+          and res.error == "kie_video: bytedance/seedance-1.5-pro is no longer offered by KIE; choose veo3_lite or gemini-omni-video instead."
+          and ft.create_calls == [] and ft.calls == [] and res.data.get("kie_task_id") is None, detail=repr(res.error))
 
     print("== 1b. a LOST createTask answer that is not a socket error is unknown too (gateway 502 page, any 5xx) ==")
     ft = transport()
@@ -121,7 +124,10 @@ def main() -> int:
     ft2 = transport()
     ft2.create_raw = (502, b"Bad Gateway")
     res2 = base.fresh_tool(vid, "KieVideo", ft2).execute({"prompt": "a calm lake", "model": "bytedance/seedance-1.5-pro", "output_path": str(tmp / "s2.mp4")})
-    check("seedance createTask HTTP 502: unresolved, sent once", res2.success is False and len(ft2.create_calls) == 1 and res2.data.get("needs_repoll") is True)
+    check("seedance request with an armed 502 gateway: refused before any call, sent zero times, no repoll flag",
+          res2.success is False and ft2.create_calls == [] and ft2.calls == []
+          and "is no longer offered by KIE" in (res2.error or "") and not res2.data.get("needs_repoll"),
+          detail=repr(res2.error))
     ft = transport()
     ft.veo_raw = (502, b"Bad Gateway")
     res = base.fresh_tool(vid, "KieVideo", ft).execute({"prompt": "a calm lake", "model": "veo3_fast", "output_path": str(tmp / "v2.mp4")})
@@ -189,8 +195,7 @@ def main() -> int:
                 os.environ[k] = v
 
     print("== 3. owner rule 12: below 80 percent rejected, 80-95 percent warns and expands, 95 passes, 101 refused ==")
-    for name, mod, cls, extra in (("image", img, "KieImage", {}), ("video gemini", vid, "KieVideo", {}),
-                                  ("video seedance", vid, "KieVideo", {"model": "bytedance/seedance-1.5-pro"})):
+    for name, mod, cls, extra in (("image", img, "KieImage", {}), ("video gemini", vid, "KieVideo", {})):
         def run(n):
             ft = transport()
             ft.prompt_max = 1000   # hard floor 800, 95 percent target 950
@@ -208,11 +213,71 @@ def main() -> int:
         check(f"{name}: 95 percent passes and is submitted", res.success is True and len(ft.create_calls) == 1, detail=str(getattr(res, "error", "")))
         res, ft = run(1010)
         check(f"{name}: 101 percent is refused with the characters to cut", res.success is False and "CUT exactly 10" in (res.error or "") and ft.create_calls == [])
+    for n in (790, 800, 950, 1010):
+        ft = transport()
+        ft.prompt_max = 1000
+        res = base.fresh_tool(vid, "KieVideo", ft).execute({
+            "prompt": "x" * n, "model": "bytedance/seedance-1.5-pro", "output_path": str(tmp / f"sd{n}.mp4")})
+        check(f"video seedance: {n} chars -> retirement sentence, no prompt-band text, nothing sent",
+              res.success is False
+              and res.error == "kie_video: bytedance/seedance-1.5-pro is no longer offered by KIE; choose veo3_lite or gemini-omni-video instead."
+              and ft.calls == [], detail=repr(res.error))
     ft = transport()
     ft.prompt_max = 1000
     res = base.fresh_tool(vid, "KieVideo", ft).execute({"prompt": "x" * 100, "output_path": str(tmp / "gf.mp4")})
-    check("a gemini prompt refused for the floor does NOT fall back to veo3_fast (no way around the rule)",
+    check("a gemini prompt refused for the floor does NOT fall back to veo3_lite (no way around the rule)",
           res.success is False and ft.veo_calls == [] and ft.create_calls == [], detail=str(ft.veo_calls))
+
+    print("== 4. a per-1M-tokens image model shows price unavailable, never a token price as one picture's price ==")
+    # The live registry prices gpt-image-2-6/sunburst-* per 1M tokens (image output 5400 credits / 1M).
+    # The manager ruling (2026-12-26 5:28 PM): Skill 47's picture price is "price unavailable" instead of
+    # a token-derived number (the old plain preflight quoted 900 credits -> $4.50 per picture).
+    ft = base.FakeKieTransport()
+    ft.prompt_max = len("a barn")
+    tool = base.fresh_tool(img, "KieImage", ft)
+    ad = img._new_adapter(os.environ["KIE_API_KEY"], ft, None, None)
+    raw_price = ad.cmd_price("gpt-image-2-6/sunburst-text-to-image")
+    check("fixture: the live-registry price text is per-1m-tokens (the unit-change trap is live)",
+          raw_price.get("state") != "fail" and (raw_price.get("data") or {}).get("unit") == "per-1m-tokens",
+          detail=str(raw_price.get("data") or raw_price.get("error")))
+    res = tool.execute({"prompt": "a barn", "output_path": str(tmp / "price.png")})
+    check("image run succeeds (price unavailable is reported, the run proceeds)", res.success is True,
+          detail=str(getattr(res, "error", "")))
+    check("no token-derived number is quoted as the price of one picture (900cr/$4.50 and 5400cr/$27 both absent)",
+          getattr(res, "cost_usd", "missing") is None
+          and "900" not in str(res.data.get("warnings")) and "5400" not in str(res.data.get("warnings"))
+          and "4.5" not in str(res.data.get("warnings")), detail=f"cost_usd={getattr(res, 'cost_usd', None)!r}")
+    check("the result says price unavailable for this model and its unit",
+          any("price unavailable" in w and "per-1m-tokens" in w and "not per picture" in w
+              for w in (res.data.get("warnings") or [])), detail=str(res.data.get("warnings")))
+    ft2 = base.FakeKieTransport()
+    ft2.prompt_max = len("a barn")
+    ft2.balance = 500   # far below the 7020-credit token demand, above any per-picture price
+    res2 = base.fresh_tool(img, "KieImage", ft2).execute({"prompt": "a barn", "output_path": str(tmp / "price2.png")})
+    check("a 500-credit balance is not blocked by a token-derived preflight demand",
+          res2.success is True and len(ft2.create_calls) == 1, detail=str(getattr(res2, "error", "")))
+
+    print("== 5. veo3 / veo3_fast are retired: they run as veo3_lite and the output says so ==")
+    enum = vid.KieVideo.input_schema["properties"]["model"]["enum"]
+    check("model option list offers veo3_lite, not the retired veo3 / veo3_fast",
+          "veo3_lite" in enum and "veo3" not in enum and "veo3_fast" not in enum, detail=str(enum))
+    for retired in ("veo3_fast", "veo3"):
+        ft = transport()
+        res = base.fresh_tool(vid, "KieVideo", ft).execute({"prompt": "a calm lake", "model": retired,
+                                                            "output_path": str(tmp / ("r-%s.mp4" % retired))})
+        notice = " ".join(res.data.get("warnings") or [])
+        check(f"{retired}: runs as veo3_lite (request body and result model)",
+              res.success and res.data.get("model") == "veo3_lite" and ft.veo_calls and ft.veo_calls[0].get("model") == "veo3_lite",
+              detail=str(getattr(res, "error", "")))
+        check(f"{retired}: output carries a plain-sentence notice of the swap",
+              retired in notice and "no longer available" in notice and "veo3_lite" in notice, detail=notice)
+    ft = transport()
+    ft.record_queue = [{"code": 200, "data": {"taskId": "a", "state": "fail", "failMsg": "content policy violation"}}]
+    res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(GEM))
+    check("gemini fallback runs veo3_lite and says so in the output",
+          res.success and res.data.get("model") == "veo3_lite" and ft.veo_calls[0].get("model") == "veo3_lite"
+          and any("falling back to veo3_lite" in w for w in (res.data.get("warnings") or [])),
+          detail=str(res.data.get("warnings")))
 
     print(f"\n{_PASS} passed, {_FAIL} failed")
     return 1 if _FAIL else 0

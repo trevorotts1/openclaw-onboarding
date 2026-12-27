@@ -397,11 +397,12 @@ class WhatChanged(Base):
 
     def test_what_changed_on_the_committed_registry_and_cli(self):
         reg = os.path.join(HERE, "..", "references", "kie-model-registry.json")
+        count = len(json.loads(slurp(reg))["models"])
         a, tr, c = self.adapter([])
         out = io.StringIO()
         rc = K.main(["what-changed", "--old", reg, "--new", reg, "--json"], adapter=a, out=out)
         r = json.loads(out.getvalue())
-        self.assertEqual((rc, r["state"], r["data"]["changed"], r["data"]["old_count"]), (0, "success", False, 222))
+        self.assertEqual((rc, r["state"], r["data"]["changed"], r["data"]["old_count"]), (0, "success", False, count))
         self.assertEqual(tr.calls, [])
         bad = a.cmd_what_changed(os.path.join(self.tmp, "missing.json"), reg)
         self.assertEqual(bad["error"]["code"], "bad_snapshot")

@@ -69,9 +69,12 @@ def _maker():
         return None
     fields, pricing = row["input_fields"], row.get("pricing") or {}
     price = pricing.get("credits_estimate") if pricing.get("unit") == "per-second" else None
+    template = timings._json(song.SKILL_ROOT / "references" / "prompt-templates" / "models"
+                             / (model + ".json")) or {}
 
     def said(field, words):
-        return [float(n) for n in re.search(words, fields[field]["description"]).groups()]
+        words_of = fields[field].get("description") or (template.get("inputs") or {}).get(field) or ""
+        return [float(n) for n in re.search(words, words_of).groups()]
 
     number = r"(\d+(?:\.\d+)?)"
     return {"model": model, "fields": fields, "price": price if ladder._number(price) else None,

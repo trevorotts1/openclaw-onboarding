@@ -49,14 +49,6 @@ ALIAS_MAP = {
     "wan 3 prime": "wan-3-0",
     "wan 3.0 prime": "wan-3-0",
     "wan 3.0 video prime": "wan-3-0",
-    # Seedance / Bytedance variations
-    "seedance": "bytedance",
-    "seed dance": "bytedance",
-    "sea dance": "bytedance",
-    "bytedance video": "bytedance",
-    "seedance 2.5": "bytedance",
-    "seedance 2 mini": "bytedance",
-    "seedance mini": "bytedance",
     # PixVerse variations
     "pixverse": "pixverse-v6",
     "pix verse": "pixverse-v6",
@@ -77,11 +69,6 @@ ALIAS_MAP = {
     "gemini omni": "gemini-omni-video",
     "gemini video": "gemini-omni-video",
     "gemini omni video": "gemini-omni-video",
-    # Runway variations
-    "runway": "runway",
-    "runway gen3": "runway",
-    "runway gen 3": "runway",
-    "runway video": "runway",
     # Veo variations
     "veo": "veo3",
     "veo3": "veo3",
@@ -116,10 +103,6 @@ FAMILY_OF = {
         "kling/v2-5-turbo-text-to-video-pro",
         "kling/v2-5-turbo-image-to-video-pro",
     ],
-    "bytedance": [
-        "bytedance/seedance-2-5",
-        "bytedance/seedance-2-mini",
-    ],
     "pixverse-v6": [
         "pixverse-v6/text-to-video",
         "pixverse-v6/image-to-video",
@@ -152,12 +135,7 @@ FAMILY_OF = {
     "gemini-omni-video": [
         "gemini-omni-video",
     ],
-    "runway": [
-        "runway",
-    ],
     "veo3": [
-        "veo3",
-        "veo3_fast",
         "veo3_lite",
     ],
 }
@@ -190,14 +168,17 @@ def main(argv=None) -> int:
         assert normalize_alias("kling 3.0 omni") == "kling-3.0-omni"
         assert normalize_alias("wan 3.0 video") == "wan-3-0"
         assert normalize_alias("Wan 3 Prime") == "wan-3-0"
-        assert normalize_alias("seed dance") == "bytedance"
-        assert normalize_alias("Seedance 2.5") == "bytedance"
+        # Seedance left KIE's live list: no family, no fabricated model
+        assert normalize_alias("seed dance") is None
+        assert normalize_alias("Seedance 2.5") is None
         assert normalize_alias("pix verse") == "pixverse-v6"
         assert normalize_alias("mini max") == "minimax-h3"
         assert normalize_alias("hailuo") == "minimax-h3"
         assert normalize_alias("happy horse 1.1") == "happyhorse-1-1"
         assert normalize_alias("gemini omni") == "gemini-omni-video"
-        assert normalize_alias("runway gen3") == "runway"
+        # Runway left KIE (deprecated): no family, no fabricated model
+        assert normalize_alias("runway gen3") is None
+        assert normalize_alias("runway") is None
         assert normalize_alias("veo 3.1") == "veo3"
         # every family maps to at least one real canonical id
         for fam, ids in FAMILY_OF.items():

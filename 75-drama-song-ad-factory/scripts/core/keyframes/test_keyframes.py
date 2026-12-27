@@ -228,7 +228,7 @@ def test_manifest_records_a_start_only_model_plainly():
     row = m["keyframes"][0]
     assert row["frames_per_clip"] == 1 and row["end_frame_supported"] is False
     assert row["end_frame_reason"].startswith("END_FRAME_UNSUPPORTED:happyhorse")
-    two = K.build_manifest(_two_shots()[:1], model_id="bytedance/seedance-2-5")
+    two = K.build_manifest(_two_shots()[:1], model_id="wan/3-0-video")
     assert two["keyframes"][0]["frames_per_clip"] == 2
 
 
