@@ -353,7 +353,7 @@ def test_u33_a1_r_vid_2_every_field_of_the_request(studio, tmp_path):
             "return_last_frame": True}
     # the lists can say no
     asks = sent["clip-01"][0]["input"]
-    for wrong in ({"resolution": "720p"}, {"duration": 46}, {"aspect_ratio": "tall"}):
+    for wrong in ({"resolution": "144p"}, {"duration": 46}, {"aspect_ratio": "tall"}):
         assert list_problems(STANDARD, dict(asks, **wrong), tmp_path), wrong
 
 

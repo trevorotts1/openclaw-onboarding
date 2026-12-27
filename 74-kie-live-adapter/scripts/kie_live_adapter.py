@@ -29,6 +29,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from pathlib import Path
 
 ADAPTER = "74-kie-live-adapter"
 API = "https://api.kie.ai"
@@ -262,6 +263,16 @@ def check(s, v, p="input"):
             for i, x in enumerate(v):
                 errs += check(s["items"], x, "%s[%d]" % (p, i))
     return errs
+
+
+def canon_resolution(schema, payload):
+    """Rewrite payload['resolution'] to the model's own enum spelling ('4K' <-> '4k'), in place."""
+    enum = ((schema.get("properties") or {}).get("resolution") or {}).get("enum") or []
+    v = payload.get("resolution") if isinstance(payload, dict) else None
+    if isinstance(v, str) and v not in enum:
+        for e in enum:
+            if str(e).lower() == v.lower():
+                payload["resolution"] = e
 
 
 def modality_of(task_types):
@@ -1281,11 +1292,12 @@ def catalog_diff(old_doc, new_doc):
 
 def _shared_module(name):
     """Import shared-utils/<name>.py (repo checkout or installed skills tree); None when it is not installed."""
-    here = os.path.dirname(os.path.abspath(__file__))
-    roots = [os.path.join(here, "..", "..", "shared-utils"),
-             os.path.join(os.environ.get("OPENCLAW_SKILLS_DIR", ""), "shared-utils"),
-             os.path.join(os.path.expanduser("~"), ".openclaw", "skills", "shared-utils"),
-             "/data/.openclaw/skills/shared-utils"]
+    roots = [str(p / "shared-utils") for p in Path(__file__).resolve().parents]
+    envd = os.environ.get("OPENCLAW_SKILLS_DIR")
+    if envd:
+        roots.append(os.path.join(envd, "shared-utils"))
+    roots += [os.path.join(os.path.expanduser("~"), ".openclaw", "skills", "shared-utils"),
+              "/data/.openclaw/skills/shared-utils"]
     for d in roots:
         if os.path.isfile(os.path.join(d, name + ".py")):
             if os.path.abspath(d) not in sys.path:
@@ -1603,10 +1615,12 @@ def resolve_durable_layout(env=None, scope=DURABLE_SCOPE):
 
 def _repo_resolver():
     """Locate shared-utils/key_resolver.py (repo checkout or installed skills tree)."""
-    here = os.path.dirname(os.path.abspath(__file__))
-    for d in (os.path.join(here, "..", "..", "shared-utils"),
-              os.path.join(os.environ.get("OPENCLAW_SKILLS_DIR", ""), "shared-utils"),
-              os.path.join(os.path.expanduser("~"), ".openclaw", "skills", "shared-utils")):
+    roots = [str(p / "shared-utils") for p in Path(__file__).resolve().parents]
+    envd = os.environ.get("OPENCLAW_SKILLS_DIR")
+    if envd:
+        roots.append(os.path.join(envd, "shared-utils"))
+    roots.append(os.path.join(os.path.expanduser("~"), ".openclaw", "skills", "shared-utils"))
+    for d in roots:
         if os.path.isfile(os.path.join(d, "key_resolver.py")):
             sys.path.insert(0, os.path.abspath(d))
             try:
@@ -2222,6 +2236,7 @@ class Adapter:
         rec = self._request_record(model, base.get("schema_fetched_at"))
         ep = rec.get("endpoint") or {}
         path, method = ep.get("path") or path, ep.get("method") or method  # special endpoints as the catalog names them
+        canon_resolution(record_input_schema(rec), payload)
         if path != JOB_PATH and isinstance(payload, dict):
             payload = dict(payload, **{"model": payload.get("model", model)})  # sync bodies carry model inside
         label = "input" if path == JOB_PATH else "body"
@@ -2261,6 +2276,7 @@ class Adapter:
             return self.fail(live_err, model_id=model)
         ep = rec.get("endpoint") or {}
         is_sync = ep.get("envelope") == "sync" or (ep.get("path") not in (None, JOB_PATH))
+        canon_resolution(record_input_schema(rec), payload)
         if is_sync and isinstance(payload, dict):
             payload = dict(payload, **{"model": payload.get("model", model)})
         label = "body" if is_sync else "input"

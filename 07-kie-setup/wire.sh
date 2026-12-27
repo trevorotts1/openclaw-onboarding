@@ -108,7 +108,7 @@ TOOLS_BODY="## KIE.ai API
 - Base URL: https://api.kie.ai
 - Auth: Bearer <KIE_API_KEY> (referenced, never printed)
 - Generic Market: POST /api/v1/jobs/createTask, GET /api/v1/jobs/recordInfo?taskId=<id>
-- Dedicated APIs: Runway (/api/v1/runway/*), Veo (/api/v1/veo/*), Suno (/api/v1/*)
+- Dedicated APIs: Veo (/api/v1/veo/*), Suno (/api/v1/*)
 - Models: consult per-modality registries in 66-kie-image, 67-kie-video, 68-kie-audio (catalog changes frequently)
 - Rate limits: 20 requests per 10s per account, 100+ concurrent tasks
 - Generated media: KIE documents 14 days, but result URLs typically expire after 24 hours; download/persist immediately
@@ -118,7 +118,7 @@ TOOLS_BODY="## KIE.ai API
 
 MEMORY_BODY="## KIE.ai API Setup — installed
 - API key in ~/.openclaw/secrets/.env as KIE_API_KEY (canonical credential, never printed)
-- Generic Market create/query endpoints and dedicated API families (Runway, Veo, Suno)
+- Generic Market create/query endpoints and dedicated API families (Veo, Suno)
 - Modality dispatch to dedicated skills 66-kie-image, 67-kie-video, 68-kie-audio
 - Full reference: $REF_DEST"
 

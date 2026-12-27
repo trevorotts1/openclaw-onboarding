@@ -642,7 +642,7 @@ def self_test() -> int:
             "conversion_purpose": "x", "visual_motif": "x", "anchor_inputs": [],
             "camera": {"start_state": "wide", "end_state": "medium", "motion_direction": "push-in", "motion_speed": "slow"},
             "duration_seconds": 8, "crop_rules": {"desktop": "16:9 full-bleed", "mobile": "9:16 crop-safe"},
-            "copy_overlay_timing": [], "cta_relationship": "none", "generation_model": "kie-bytedance-seedance-1.5-pro",
+            "copy_overlay_timing": [], "cta_relationship": "none", "generation_model": "kie-veo3-lite",
             "generation_tier": "final-motion", "connector_required": False, "expected_generation_count": 1,
             "estimated_cost_usd": 0.4, "approval_status": "proposed", "anchor_asset_hash": None,
         }
@@ -748,7 +748,7 @@ def self_test() -> int:
 
             asset = _fixture_asset(
                 local_path=raw_path, content=raw_path.read_bytes(),
-                model_id="kie-bytedance-seedance-1.5-pro", provider_task_id=f"fixture-{label}-task",
+                model_id="kie-veo3-lite", provider_task_id=f"fixture-{label}-task",
             )
             asset.update(
                 asset_id=f"{label}:final", kind="scene_final", scene_id=label,
@@ -784,7 +784,7 @@ def self_test() -> int:
         drafts_dir = tmp / "media" / "video" / "drafts"
         draft_asset = _fixture_asset(
             local_path=drafts_dir / "scene-01-hero.mp4", content=b"FIXTURE-DRAFT-CLIP",
-            model_id="kie-bytedance-seedance-1.5-pro", provider_task_id="fixture-draft-task-01",
+            model_id="kie-veo3-lite", provider_task_id="fixture-draft-task-01",
         )
         draft_asset.update(
             scene_id="scene-01-hero", duration_seconds=8.0,

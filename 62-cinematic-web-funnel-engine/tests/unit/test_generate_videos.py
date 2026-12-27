@@ -241,16 +241,17 @@ class GateOrderingTestCase(unittest.TestCase):
 
 
 class PaidGateFailClosedTests(GateOrderingTestCase):
-    def test_draft_clips_fail_closed_against_real_unverified_seedance_pricing(self) -> None:
+    def test_draft_clips_fail_closed_against_unverified_video_pricing(self) -> None:
         pvj.build_fixture_project_and_content_manifest(self.tmp, project_id="proj-gate-tests")
         state = se.ProjectState(self.tmp)
         state.transition_project_status("journey", reason="test")
         pvj.plan_visual_journey(self.tmp)
         apr.approve(self.tmp, cap_usd=50.0, approved_by="test-operator")
         _drive_p6_p7(self.tmp, self.provider.transport, gv.build_verified_media_registry_copy(self.tmp))
-        # NOTE: no registry_path override here -- the REAL registry's Seedance
-        # entry is unpriced/unverified and must fail AF-CWFE-PAID-GATE.
-        passed, detail = gv.generate_draft_clips(self.tmp, provider=self.provider)
+        # An unverified video price must fail AF-CWFE-PAID-GATE.
+        passed, detail = gv.generate_draft_clips(
+            self.tmp, provider=self.provider, registry_path=str(gv.build_unverified_video_registry_copy(self.tmp))
+        )
         self.assertFalse(passed)
         self.assertIn("AF-CWFE-PAID-GATE", detail)
 

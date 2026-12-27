@@ -3550,7 +3550,8 @@ if [ -f "$INSTALL_FLAG" ]; then
 fi
 
 touch "$INSTALL_FLAG"
-trap 'rm -f "$INSTALL_FLAG"' EXIT
+_OC_DL_DIR=""
+trap 'rm -f "$INSTALL_FLAG"; if [ -n "$_OC_DL_DIR" ]; then rm -rf "$_OC_DL_DIR"; fi' EXIT
 
 # ----------------------------------------------------------
 # Main Header
@@ -4184,13 +4185,31 @@ export SKILLS_DIR
 note "Source: $ONBOARDING_DIR"
 note "Destination: $SKILLS_DIR/"
 
-TEMP_ZIP="/tmp/openclaw-onboarding-pkg.zip"
-TEMP_EXTRACT="/tmp/openclaw-onboarding-extract"
+_OC_DL_DIR="$(mktemp -d "${TMPDIR:-/tmp}/openclaw-onboarding-pkg.XXXXXX")" || {
+    error "Could not create a temporary download folder"
+    exit 1
+}
+TEMP_ZIP="$_OC_DL_DIR/openclaw-onboarding-pkg.zip"
+TEMP_EXTRACT="$_OC_DL_DIR/openclaw-onboarding-extract"
 
-curl -fSL --progress-bar "https://github.com/trevorotts1/openclaw-onboarding/archive/refs/heads/main.zip" -o "$TEMP_ZIP"
-if [ ! -f "$TEMP_ZIP" ]; then
-    error "Failed to download onboarding package"
-    send_telegram_progress "ERROR: Download failed. Install aborted."
+_ONBOARDING_ZIP_URL="https://github.com/trevorotts1/openclaw-onboarding/archive/refs/heads/main.zip"
+_dl_ok=0
+for _attempt in 1 2 3; do
+    rm -f "$TEMP_ZIP"
+    if curl -fSL --progress-bar --connect-timeout 15 --speed-limit 1 --speed-time 30 "$_ONBOARDING_ZIP_URL" -o "$TEMP_ZIP" \
+       && python3 -I -c 'import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    sys.exit(not archive.infolist() or archive.testzip() is not None)' "$TEMP_ZIP" 2>/dev/null; then
+        _dl_ok=1
+        break
+    fi
+    warn "Download attempt $_attempt/3 failed (curl or incomplete/corrupt zip): $_ONBOARDING_ZIP_URL"
+    [ "$_attempt" -lt 3 ] && sleep 2
+done
+if [ "$_dl_ok" -ne 1 ] || [ ! -f "$TEMP_ZIP" ]; then
+    error "Failed to download onboarding package after 3 attempts: $_ONBOARDING_ZIP_URL"
+    send_telegram_progress "ERROR: Download failed after 3 attempts: $_ONBOARDING_ZIP_URL"
+    rm -rf "$_OC_DL_DIR"
     exit 1
 fi
 
@@ -4202,7 +4221,6 @@ send_telegram_progress "Downloaded onboarding package ${ONBOARDING_VERSION}"
 # ----------------------------------------------------------
 step "Step 4: Extracting Package"
 
-rm -rf "$TEMP_EXTRACT"
 mkdir -p "$TEMP_EXTRACT"
 
 # OS-AWARE EXTRACTION (v14.1.3).
@@ -4320,11 +4338,9 @@ _oc_prepare_overlay_links() {
         rm -rf "$_dst/$_rel"
     done
 }
-_extract_zip "$TEMP_ZIP" "$TEMP_EXTRACT" || warn "All extraction methods failed — the structure check below will catch it."
-
-if [ ! -d "$TEMP_EXTRACT/openclaw-onboarding-main" ]; then
-    error "Unexpected archive structure"
-    rm -rf "$TEMP_EXTRACT" "$TEMP_ZIP"
+if ! _extract_zip "$TEMP_ZIP" "$TEMP_EXTRACT" || [ ! -d "$TEMP_EXTRACT/openclaw-onboarding-main" ]; then
+    error "Could not extract expected archive from $_ONBOARDING_ZIP_URL"
+    rm -rf "$_OC_DL_DIR"
     send_telegram_progress "ERROR: Extract failed. Archive structure unexpected."
     exit 1
 fi
@@ -4338,7 +4354,8 @@ fi
 mkdir -p "$ONBOARDING_DIR"
 _oc_prepare_overlay_links "$TEMP_EXTRACT/openclaw-onboarding-main" "$ONBOARDING_DIR"
 cp -R "$TEMP_EXTRACT/openclaw-onboarding-main/"* "$ONBOARDING_DIR/"
-rm -rf "$TEMP_EXTRACT" "$TEMP_ZIP"
+rm -rf "$_OC_DL_DIR"
+_OC_DL_DIR=""
 
 success "Extracted to $ONBOARDING_DIR"
 

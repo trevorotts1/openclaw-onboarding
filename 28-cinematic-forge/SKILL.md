@@ -1,6 +1,6 @@
 ---
 name: cinematic-forge
-description: End-to-end AI video production from concept to finished upload — structured intake, VEO 3.1 Fast video generation via KIE.ai, voice and music (via Skill 68) audio production, image generation, FFmpeg assembly, and media library upload.
+description: End-to-end AI video production from concept to finished upload — structured intake, Veo 3.1 Lite video generation via KIE.ai, voice and music (via Skill 68) audio production, image generation, FFmpeg assembly, and media library upload.
 ---
 
 # Cinematic Forge
@@ -13,7 +13,7 @@ description: End-to-end AI video production from concept to finished upload — 
 > **Version:** 1.0
 > **Author:** (redacted for client-generic distribution)
 > **Priority:** HIGH
-> **Description:** An AI-powered video production skill that takes a user from concept to finished, uploaded video through a structured intake process, AI video generation (VEO 3.1 Fast via KIE.ai), AI audio production (voice and music via Skill 68), image generation (image via Skill 66), FFmpeg assembly, and media library upload.
+> **Description:** An AI-powered video production skill that takes a user from concept to finished, uploaded video through a structured intake process, AI video generation (Veo 3.1 Lite via KIE.ai), AI audio production (voice and music via Skill 68), image generation (image via Skill 66), FFmpeg assembly, and media library upload.
 
 ## Prerequisites
 
@@ -30,7 +30,7 @@ If the agent does not know the Teach Yourself Protocol:
 - GHL/Convert and Flow Private Integration Token (PIT) for media library upload (the canonical env vars are `GOHIGHLEVEL_API_KEY` + `GOHIGHLEVEL_LOCATION_ID`). An imgBB API key is an optional fallback for reference **images** only — imgBB cannot host the final MP4.
 - Skill 68 (`68-kie-audio`) installed (owns all voice, sound-effect and music generation via KIE.ai)
 - Skill 66 (`66-kie-image`) installed (owns image model choice and generation via KIE.ai)
-- VEO 3.1 Fast access via KIE.ai (for video generation)
+- Veo 3.1 Lite access via KIE.ai (for video generation)
 
 **Optional but recommended (for Q12 reference video analysis):**
 - `video-frames` skill (ships with OpenClaw, requires FFmpeg) - extracts frames from videos
@@ -45,7 +45,7 @@ Cinematic Forge is a complete AI video production pipeline. It:
 
 1. Walks the user through 14 structured intake questions (one at a time)
 2. Generates reference images for all characters and settings
-3. Produces video segments using VEO 3.1 Fast (8-second segments)
+3. Produces video segments using Veo 3.1 Lite (8-second segments)
 4. Creates all audio layers separately (dialogue, narration, sound effects, music)
 5. Assembles everything with FFmpeg (video + audio sync)
 6. Uploads the final video to the user's media library
@@ -114,7 +114,7 @@ When a user triggers this skill, the agent says:
 
 **What you're looking for:** Duration in seconds. This determines how many 8-second segments you'll need. Formula: ceil(duration / 8) segments. The last segment gets trimmed in FFmpeg to hit the exact target length.
 
-**Math note:** VEO 3.1 Fast produces 8-second segments. If someone wants 90 seconds: 11 full segments (88 seconds) + 1 segment trimmed to 2 seconds = 90 seconds exactly. Cost = number of segments x [price per segment from the price command for the video model id].
+**Math note:** Veo 3.1 Lite produces 8-second segments. If someone wants 90 seconds: 11 full segments (88 seconds) + 1 segment trimmed to 2 seconds = 90 seconds exactly. Cost = number of segments x [price per segment from the price command for the video model id].
 
 ### Question 5: Characters
 
@@ -423,7 +423,7 @@ After all 14 questions are answered, the agent proceeds through these phases:
 
    > "Based on what you've described, here's the approximate cost and timeline:
    >
-   > **Video:** [X] segments x [price from `python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model <id chosen by Skill 67>`] = $[Y] (VEO 3.1 Fast)
+   > **Video:** [X] segments x [price from `python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model veo-3-1`, tier for your resolution] = $[Y] (Veo 3.1 Lite)
    > **Reference Images:** ~[X] images x [price from `python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model <id chosen by Skill 66>`] = $[Y] (image via Skill 66)
    > **Voice/Dialogue:** ~[X] clips x [price from `python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model <id chosen by Skill 68>`] = $[Y] (via Skill 68)
    > **Sound Effects:** ~[X] clips x [price from `python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model <id chosen by Skill 68>`] = $[Y] (via Skill 68)
@@ -526,16 +526,17 @@ After all 14 questions are answered, the agent proceeds through these phases:
 
 ### Phase 2: Video Generation
 
-**Model:** VEO 3.1 Fast via KIE.ai (`veo3_fast`)
-**Cost:** segments x [price per 8-second segment from `python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model <id>`]
+**Model:** Veo 3.1 Lite via KIE.ai (`veo3_lite`), the only Veo tier KIE sells
+**Cost:** segments x [price per 8-second segment from `python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model veo-3-1`; use the tier in `pricing_desc` for your resolution]
 **Aspect ratio:** 9:16 vertical (primary). 16:9 horizontal created ONLY after 9:16 is approved.
 
-1. **Segment 1:** VEO 3.1 Fast Image-to-Video using a start image generated via Skill 66
-   - `generationType: "FIRST_AND_LAST_FRAMES_2_VIDEO"` with one imageUrl (start image only)
+1. **Segment 1:** Veo 3.1 Lite Image-to-Video using a start image generated via Skill 66
+   - `model: "veo3_lite"`
+   - `generationType: "TEXT_2_VIDEO"` with `image_urls: ["<start image URL>"]` (one image: a single reference frame; two would be start + end)
    - Establishes characters and initial scene
-2. **Segments 2+:** VEO 3.1 Fast Extend from previous segment's taskId
+2. **Segments 2+:** Veo 3.1 Lite Extend from previous segment's taskId
    - `POST https://api.kie.ai/api/v1/veo/extend`
-   - Requires: taskId (from previous segment), prompt (scene description), model: "fast"
+   - Requires: taskId (from previous segment), prompt (scene description), model: "lite"
    - Scene changes driven by prompt cues ("dissolve to beach scene", "transition to home setting")
    - No start or end images needed - VEO maintains internal state
 3. **Final segment:** Generate full 8 seconds, but will be trimmed in FFmpeg to hit exact target duration
@@ -919,7 +920,7 @@ cc_return_to_orchestrator() {     # cc_return_to_orchestrator <task_id> <reason>
 
 1. **Narrator and character dialogue NEVER overlap** in the same segment. Period.
 2. **Character consistency is non-negotiable.** Every segment must match the anchor reference images. If a character's face, hair, or skin tone shifts - regenerate.
-3. **VEO 3.1 Fast only.** Do not use VEO 3.1 Quality (several times the Fast price) unless the user explicitly requests it.
+3. **Veo 3.1 Lite (`veo3_lite`) only.** KIE sells no other Veo tier.
 4. **9:16 vertical is primary.** Never create 16:9 first.
 5. **All VEO audio is discarded.** Replace entirely with voice and music (via Skill 68) layers.
 6. **Only provide START image to VEO for Segment 1.** End images constrain generation and produce stiff video.
@@ -950,8 +951,8 @@ If the agent starts a new session and finds an existing project-state.json in a 
 
 | Item | Cost | Notes |
 |------|------|-------|
-| VEO 3.1 Fast (per segment) | [price from `python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model <id>`] | 8 seconds per segment; use the model id Skill 67 chose |
-| VEO 3.1 Fast Extend (per segment) | [same price command, extend mode] | Quote what the command returns for extend |
+| Veo 3.1 Lite (per segment) | [price from `python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model veo-3-1`] | 8 seconds per segment; model `veo3_lite`; quote the `pricing_desc` tier for your resolution (the estimate field is the 4K tier) |
+| Veo 3.1 Lite Extend (per segment) | [price from `python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model veo/extend`] | Quote what the command returns for extend |
 | Image (per image, via Skill 66) | [price from `python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model <id>`] | Reference images, start images; id chosen by Skill 66 |
 | Voice / text-to-speech (per clip, via Skill 68) | [price from `python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model <id>`] | Varies by length; id chosen by Skill 68 |
 | Sound effects (per clip, via Skill 68) | [price from `python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model <id>`] | id chosen by Skill 68 |

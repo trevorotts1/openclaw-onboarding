@@ -822,7 +822,7 @@ def self_test() -> int:
         try:
             state.begin_task(
                 provider="kie",
-                model="bytedance/seedance-1.5-pro",
+                model="kie-veo3-lite",
                 operation="generate_video",
                 params={"scene": "way-too-expensive"},
                 estimated_cost_usd=999.0,
@@ -852,7 +852,7 @@ def self_test() -> int:
 
         entry2 = state.begin_task(
             provider="kie",
-            model="bytedance/seedance-1.5-pro",
+            model="kie-veo3-lite",
             operation="generate_video",
             params={"scene": "scene-02-draft"},
             estimated_cost_usd=0.05,

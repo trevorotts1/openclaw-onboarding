@@ -210,7 +210,7 @@ class IdempotencyTests(unittest.TestCase):
             state = se.ProjectState(run_dir)
             _mk_project(run_dir)
             entry = state.begin_task(
-                provider="kie", model="bytedance/seedance-1.5-pro", operation="generate_video",
+                provider="kie", model="kie-veo3-lite", operation="generate_video",
                 params={"scene": "s1"}, estimated_cost_usd=0.5,
             )
             state.transition_task(entry["task_id"], "submitted", provider_task_id="pt-1")
@@ -219,7 +219,7 @@ class IdempotencyTests(unittest.TestCase):
 
             with self.assertRaises(se.IdempotencyViolation):
                 state.begin_task(
-                    provider="kie", model="bytedance/seedance-1.5-pro", operation="generate_video",
+                    provider="kie", model="kie-veo3-lite", operation="generate_video",
                     params={"scene": "s1"}, estimated_cost_usd=0.5,
                 )
             ledger = state.load("cost-ledger")

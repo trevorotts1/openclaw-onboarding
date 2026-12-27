@@ -3,7 +3,7 @@
 
 Rule: the video model is locked to the card's choice (default MiniMax H3
 768P, decision 5). The allowed list is exactly the models in
-references/price-menu.md - anything else (seedance-1.5-pro included) is
+references/price-menu.md - anything else is
 refused even if KIE offers it. No automatic fallback: if the chosen model
 is down, stop and ask the owner with the next approved option and its price.
 
@@ -39,9 +39,7 @@ LOCK_TABLE = "video_model_lock"
 # audio)" rows (first column, parenthesized KIE ids, in table order). parse
 # must return exactly this or the drift test fails.
 ALLOWED_VIDEO_MODELS = (
-    "veo3_fast",
     "veo-3-1",
-    "veo3",
     "happyhorse-1-1/*",
     "hailuo/02-image-to-video-standard",
     "hailuo/02-image-to-video-*",
@@ -203,7 +201,7 @@ def _hit(model):
 
 
 def assert_allowed(model):
-    """Refuse anything not on price-menu.md (seedance-1.5-pro included), and
+    """Refuse anything not on price-menu.md, and
     every Kling id, even while the menu still lists one.
 
     Raises ModelLockError(reason='MODEL_NOT_ON_MENU' or 'KLING_NOT_USED');
@@ -217,7 +215,7 @@ def assert_allowed(model):
     raise ModelLockError(
         "MODEL_NOT_ON_MENU",
         "video model %r is not on price-menu.md; the allowed list is exactly "
-        "the menu (seedance-1.5-pro included). Never call KIE directly; take "
+        "the menu. Never call KIE directly; take "
         "the refusal to the owner." % (model,),
         model=model or "")
 

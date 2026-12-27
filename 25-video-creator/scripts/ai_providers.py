@@ -8,6 +8,7 @@ import os
 import time
 import json
 import math
+import re
 import subprocess
 import sys
 import tempfile
@@ -33,8 +34,6 @@ KIE_ADAPTER_SKILL = '74-kie-live-adapter'
 #   wan/3-0-video                         | first_frame_url  | str  | wan/3-0-video
 #   wan/3-0-video-prime                   | first_frame_url  | str  | wan/3-0-video-prime
 #   wan/2-7-image-to-video                | first_frame_url  | str  | wan/2-7-image-to-video
-#   bytedance/seedance-2-5                | first_frame_url  | str  | bytedance/seedance-2-5
-#   bytedance/seedance-2-mini             | first_frame_url  | str  | bytedance/seedance-2-mini
 #   minimax-h3/image-to-video             | first_frame_url  | str  | minimax-h3/image-to-video
 #   kling/v2-5-turbo-image-to-video-pro   | image_url        | str  | kling/v25-turbo-image-to-video-pro
 #       (page text: "Must be kling/v2-5-turbo-image-to-video-pro"; its enum shows v2-1-master, a docs copy error)
@@ -44,19 +43,13 @@ KIE_ADAPTER_SKILL = '74-kie-live-adapter'
 #   happyhorse-1-1/image-to-video         | image_urls       | list | happyhorse-1-1/image-to-video
 #   happyhorse/image-to-video             | image_urls       | list | happyhorse/image-to-video
 #   gemini-omni-video                     | image_urls       | list | gemini-omni-video
-#   runway                                | image_url        | str  | runway (live registry in Skill 74: createTask)
-#   veo-3-1                               | image_urls       | list | veo-3-1 (live registry in Skill 74: createTask)
-#   veo3, veo3_fast, veo3_lite            | image_urls       | list | same Veo family field as veo-3-1; Skill 74 checks
-#       the input against the schema the model declares BEFORE any paid call, so a wrong name fails closed.
-# Runway and Veo are no longer refused here: Skill 74 submits to the path each model's schema declares.
+#   veo-3-1, veo3_lite (Veo 3.1 Lite)     | image_urls       | list | veo-3-1 (live registry in Skill 74: createTask)
 # Required fields other than the image (for example mode/sound, quality, string durations) are the
 # caller's to supply through input_extra; KIE answers a missing one with a body code, surfaced as an error.
 KIE_I2V_IMAGE_FIELD = {
     'wan/3-0-video': ('first_frame_url', 'str'),
     'wan/3-0-video-prime': ('first_frame_url', 'str'),
     'wan/2-7-image-to-video': ('first_frame_url', 'str'),
-    'bytedance/seedance-2-5': ('first_frame_url', 'str'),
-    'bytedance/seedance-2-mini': ('first_frame_url', 'str'),
     'minimax-h3/image-to-video': ('first_frame_url', 'str'),
     'kling/v2-5-turbo-image-to-video-pro': ('image_url', 'str'),
     'kling-3.0-omni/image-to-video': ('image_urls', 'list'),
@@ -65,10 +58,7 @@ KIE_I2V_IMAGE_FIELD = {
     'happyhorse-1-1/image-to-video': ('image_urls', 'list'),
     'happyhorse/image-to-video': ('image_urls', 'list'),
     'gemini-omni-video': ('image_urls', 'list'),
-    'runway': ('image_url', 'str'),
     'veo-3-1': ('image_urls', 'list'),
-    'veo3': ('image_urls', 'list'),
-    'veo3_fast': ('image_urls', 'list'),
     'veo3_lite': ('image_urls', 'list'),
 }
 
@@ -89,7 +79,6 @@ class KieAPIError(RuntimeError):
 # documented required inputs other than prompt/duration/the image field; supply them with input_extra.
 _DUR_30 = {'kind': 'int', 'min': 2, 'max': 30, 'also': (-1,)}
 _SEED = {'kind': 'int', 'min': 0, 'max': 2147483647}
-_ASPECT_SEEDANCE = ['1:1', '4:3', '3:4', '16:9', '9:16', '21:9', 'adaptive']
 _VEO = {'fields': {
     'duration': {'kind': 'intenum', 'values': [4, 6, 8]},
     'resolution': {'kind': 'enum', 'values': ['720p', '1080p', '4k']},
@@ -103,14 +92,6 @@ KIE_INPUT_SPECS = {
     'wan/2-7-image-to-video': {'fields': {
         'duration': {'kind': 'int', 'min': 2, 'max': 15},
         'resolution': {'kind': 'enum', 'values': ['720p', '1080p']}, 'seed': _SEED}},
-    'bytedance/seedance-2-5': {'fields': {
-        'duration': {'kind': 'int', 'min': 4, 'max': 30, 'also': (-1,)},
-        'resolution': {'kind': 'enum', 'values': ['480p', '720p', '1080p']},
-        'aspect_ratio': {'kind': 'enum', 'values': _ASPECT_SEEDANCE}}},
-    'bytedance/seedance-2-mini': {'fields': {
-        'duration': {'kind': 'int', 'min': 4, 'max': 15, 'also': (-1,)},
-        'resolution': {'kind': 'enum', 'values': ['480p', '720p']},
-        'aspect_ratio': {'kind': 'enum', 'values': _ASPECT_SEEDANCE}}},
     'minimax-h3/image-to-video': {'fields': {
         'duration': {'kind': 'int', 'min': 4, 'max': 15},
         'resolution': {'kind': 'enum', 'values': ['768P', '2K']}}},
@@ -139,13 +120,18 @@ KIE_INPUT_SPECS = {
         'duration': {'kind': 'numstr', 'values': ['4', '6', '8', '10']},
         'aspect_ratio': {'kind': 'enum', 'values': ['16:9', '9:16']},
         'resolution': {'kind': 'enum', 'values': ['720p', '1080p', '4k']}, 'seed': _SEED}},
-    'runway': {'fields': {
-        'duration': {'kind': 'num', 'min': 5, 'max': 10},
-        'quality': {'kind': 'enum', 'values': ['720p', '1080p']},
-        'aspect_ratio': {'kind': 'enum', 'values': ['16:9', '4:3', '1:1', '3:4', '9:16']}},
-        'rename': {'resolution': 'quality'}, 'required': ['quality']},
-    'veo-3-1': _VEO, 'veo3': _VEO, 'veo3_fast': _VEO, 'veo3_lite': _VEO,
+    'veo-3-1': _VEO, 'veo3_lite': _VEO,
 }
+
+
+# Video ids KIE no longer sells (Seedance, Runway, Veo 3.1 Quality and Fast). Seedream is an image model.
+_KIE_RETIRED = re.compile(r'(bytedance/(seedance|v\d).*|seedance.*|runway.*|veo-?3([_-]fast)?)', re.I)
+
+
+def _kie_refuse_retired(model):
+    if _KIE_RETIRED.fullmatch(str(model).strip()):
+        raise ValueError(f"KIE no longer sells model '{model}', so nothing was sent. Use a model KIE still sells, "
+                         "for example veo-3-1 (Veo 3.1 Lite), minimax-h3/image-to-video or wan/3-0-video, or omit --model.")
 
 
 def _kie_number(value):
@@ -466,6 +452,7 @@ class AIProvider:
         self._require_kie_key()
         image_path = Path(image_path)
         model = kwargs.get('model') or select_kie_video_model('image to video', duration)
+        _kie_refuse_retired(model)
         override = kwargs.get('image_field')
         if override:
             kind = {'string': 'str', 'array': 'list'}.get(kwargs.get('image_field_type'))
@@ -508,6 +495,8 @@ class AIProvider:
             if kwargs.get(key) is not None:
                 payload[key] = kwargs[key]
         payload.update(kwargs.get('input_extra') or {})  # model-specific fields (validated if the model is mapped)
+        _kie_refuse_retired(model)
+        _kie_refuse_retired(payload.get('model', ''))  # veo-3-1 takes a tier in input.model
         kie_validate_input(model, payload, provided_by_caller=(image_field,) if image_field else ())
 
     def _kie_check(self, result, deadline=None):

@@ -3,9 +3,9 @@
 """generate_videos.py — draft + final scene/connector video generator (Skill 62, U12).
 
 Implements spec Section 9.2/9.5's draft-then-final motion pipeline (P8-DRAFT /
-P9-FINAL-MEDIA) via the U5 Kie ``bytedance/seedance-1.5-pro`` adapter
+P9-FINAL-MEDIA) via the U5 Kie ``kie-veo3-lite`` (Veo 3.1 Lite) adapter
 (``providers/kie.py``), with TWO-IMAGE first/last frame pinning throughout
-(ADR-8's ``input_urls`` contract) and ADR-9's "real encoded boundary frames
+(ADR-8's frame-pinning contract) and ADR-9's "real encoded boundary frames
 are authoritative" rule:
 
   P8-DRAFT (``generate_draft_clips`` / ``approve_draft_clips``):
@@ -122,7 +122,7 @@ EXIT_USAGE = 3
 # plan_visual_journey.py already locked onto that scene via the
 # 'final_connected_motion'/'premium_photoreal_override' tier (ADR-8).
 _DRAFT_TIER = "draft_motion"
-_DEFAULT_DRAFT_RESOLUTION = "480p"
+_DEFAULT_DRAFT_RESOLUTION = "720p"
 _FINAL_RESOLUTION_PREFERENCE: Tuple[str, ...] = ("1080p", "720p", "480p")
 _CONNECTOR_TARGET_DURATION_SECONDS = 4.0
 _REQUIRED_STILL_PURPOSES = ("first_frame_still", "last_frame_still")
@@ -1023,18 +1023,10 @@ class FixtureKieTransport:
 def build_verified_media_registry_copy(dest_dir: Path, *, source_registry_path: Optional[str] = None) -> Path:
     """TEST-SUPPORT ONLY. Writes a copy of providers/model-registry.json to
     dest_dir/model-registry-verified-media.json with price.verified flipped
-    true (and, for Seedance, a concrete test amount set) on every model this
-    module's own pipeline touches: the two gpt-image-2-6 image models (needed
-    to drive the real P6/P7 pipeline that must precede P8/P9 in an end-to-end
-    self-test) plus kie-bytedance-seedance-1.5-pro (the draft_motion /
-    final_connected_motion tier this module itself calls) -- all three are
-    genuinely unverified/unpriced in the real registry as of this snapshot
-    (see model-registry.json's own price.note fields), so no real
-    end-to-end happy-path exercise of the paid-call chain is otherwise
-    possible without a live Kie.ai pricing confirmation. NEVER touches
-    providers/model-registry.json itself. Mirrors
-    generate_images.py's build_verified_image_registry_copy, extended to
-    cover this module's own unverified model too."""
+    true on the two gpt-image-2-6 image models (unverified in the real
+    registry), needed to drive the real P6/P7 pipeline that precedes P8/P9 in
+    an offline end-to-end test. NEVER touches providers/model-registry.json.
+    Mirrors generate_images.py's build_verified_image_registry_copy."""
     source_path = Path(source_registry_path or providers_base.DEFAULT_REGISTRY_PATH)
     data = json.loads(source_path.read_text(encoding="utf-8"))
     for entry in data["models"]:
@@ -1044,17 +1036,22 @@ def build_verified_media_registry_copy(dest_dir: Path, *, source_registry_path: 
                 "TEST FIXTURE ONLY — verified flipped true for an offline self-test; NOT a real "
                 "Kie.ai pricing confirmation."
             )
-        if entry["model_id"] == "kie-bytedance-seedance-1.5-pro":
-            entry["price"]["verified"] = True
-            entry["price"]["amount"] = 0.05
-            entry["price"]["note"] = (
-                "TEST FIXTURE ONLY — verified/amount set for an offline self-test; NOT a real Kie.ai "
-                "pricing confirmation (the real registry entry correctly has amount=null, verified=false "
-                "per 07-kie-setup/kie-setup-full.md, which states pricing is not listed)."
-            )
     dest_path = dest_dir / "model-registry-verified-media.json"
     dest_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     return dest_path
+
+
+def build_unverified_video_registry_copy(dest_dir: Path) -> Path:
+    """TEST-SUPPORT ONLY: verified image models, but the video model's price
+    marked unverified, so the paid gate's fail-closed path stays exercised."""
+    path = build_verified_media_registry_copy(dest_dir)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for entry in data["models"]:
+        if entry["model_id"] == "kie-veo3-lite":
+            entry["price"]["verified"] = False
+    unverified = dest_dir / "model-registry-unverified-video.json"
+    unverified.write_text(json.dumps(data), encoding="utf-8")
+    return unverified
 
 
 # ---------------------------------------------------------------------------
@@ -1129,8 +1126,8 @@ def self_test() -> int:
             run_full_p6_p7_pipeline(tmp, transport, verified_registry)
 
             # ---- break-it: the REAL (unverified) registry fails closed ----
-            passed, detail = generate_draft_clips(tmp, provider=provider)
-            check(f"generate_draft_clips fails-closed against the REAL registry's unverified Seedance pricing ({detail})", not passed)
+            passed, detail = generate_draft_clips(tmp, provider=provider, registry_path=str(build_unverified_video_registry_copy(tmp)))
+            check(f"generate_draft_clips fails-closed against an unverified video price ({detail})", not passed)
             check(
                 "no draft-media-receipt.json was left half-written by the first AF-CWFE-PAID-GATE refusal",
                 not state.exists("draft-media-receipt") or state.load("draft-media-receipt")["drafts"] == [],

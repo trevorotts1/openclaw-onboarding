@@ -38,8 +38,7 @@ bar `providers/base.py`'s `ModelRegistry.price_for()` docstring explicitly
 names this gate as the owner of (see base.py `_is_priced()`'s comment: "that
 stricter bar belongs to the budget gate (U7, AF-CWFE-PAID-GATE)"). A model
 whose registry entry is unpriced or merely unverified — for example
-`kie-bytedance-seedance-1.5-pro`, whose registry note states Kie.ai has no
-published price for it as of this snapshot — correctly, deliberately FAILS
+`kie-gemini-omni-video`, whose price is an internal estimate — correctly, deliberately FAILS
 this gate until a live price is confirmed and the registry is updated. This
 is fail-closed behavior working as designed, not a defect.
 
@@ -544,7 +543,7 @@ def _self_test_scene_plan(project_id: str) -> Dict[str, Any]:
                 "crop_rules": {"desktop": "16:9 full-bleed", "mobile": "9:16 crop-safe"},
                 "copy_overlay_timing": [],
                 "cta_relationship": "none",
-                "generation_model": "kie-veo3-fast",
+                "generation_model": "kie-veo3-lite",
                 "generation_tier": "final-motion",
                 "connector_required": False,
                 "expected_generation_count": 1,
@@ -588,7 +587,7 @@ def self_test() -> int:
         result = evaluate_paid_call_preconditions(
             tmp,
             provider="kie",
-            model_id="kie-veo3-fast",
+            model_id="kie-veo3-lite",
             operation="generate_video",
             params={"scene": "scene-01"},
             duration_seconds=8,
@@ -626,7 +625,7 @@ def self_test() -> int:
         result = evaluate_paid_call_preconditions(
             tmp,
             provider="kie",
-            model_id="kie-veo3-fast",
+            model_id="kie-veo3-lite",
             operation="generate_video",
             params={"scene": "scene-01"},
             duration_seconds=8,
@@ -636,25 +635,25 @@ def self_test() -> int:
             "fully-locked project PASSES all 8 paid-call preconditions",
             result.passed and len(result.checks) == 8,
         )
-        check("passing result carries a verified estimated_cost_usd", result.estimated_cost_usd == 0.30)
+        check("passing result carries a verified estimated_cost_usd", result.estimated_cost_usd == 0.15)
         check("passing result carries a request_hash for idempotency", bool(result.request_hash))
 
-        # An unpriced/unverified model (Seedance — see model-registry.json's
+        # An unpriced/unverified model (see model-registry.json's
         # own disclaimer) must fail the gate at cost_estimate_exists even
         # though every other precondition is satisfied.
-        seedance_result = evaluate_paid_call_preconditions(
+        unverified_result = evaluate_paid_call_preconditions(
             tmp,
             provider="kie",
-            model_id="kie-bytedance-seedance-1.5-pro",
+            model_id="kie-gemini-omni-video",
             operation="generate_video",
-            params={"scene": "scene-01-seedance"},
+            params={"scene": "scene-01-unverified"},
             duration_seconds=8,
             generation_count=1,
         )
         check(
             "an unpriced/unverified registry model fails cost_estimate_exists, not silently priced at $0",
-            not seedance_result.passed
-            and any(c.name == "cost_estimate_exists" and not c.passed for c in seedance_result.checks),
+            not unverified_result.passed
+            and any(c.name == "cost_estimate_exists" and not c.passed for c in unverified_result.checks),
         )
 
         # ---- REQUIRED BREAK-IT CASE 1: overspend ----------------------------
@@ -664,7 +663,7 @@ def self_test() -> int:
         overspend_result = evaluate_paid_call_preconditions(
             tmp,
             provider="kie",
-            model_id="kie-veo3-fast",
+            model_id="kie-veo3-lite",
             operation="generate_video",
             params={"scene": "scene-01"},
             duration_seconds=8,
@@ -689,7 +688,7 @@ def self_test() -> int:
         try:
             state.begin_task(
                 provider="kie",
-                model="kie-veo3-fast",
+                model="kie-veo3-lite",
                 operation="generate_video",
                 params={"scene": "scene-01"},
                 estimated_cost_usd=0.40,
@@ -704,7 +703,7 @@ def self_test() -> int:
         clean_result = evaluate_paid_call_preconditions(
             tmp,
             provider="kie",
-            model_id="kie-veo3-fast",
+            model_id="kie-veo3-lite",
             operation="generate_video",
             params={"scene": "scene-01"},
             duration_seconds=8,
@@ -713,7 +712,7 @@ def self_test() -> int:
         check("gate passes cleanly once the cap is corrected", clean_result.passed)
         entry = state.begin_task(
             provider="kie",
-            model="kie-veo3-fast",
+            model="kie-veo3-lite",
             operation="generate_video",
             params={"scene": "scene-01"},
             estimated_cost_usd=clean_result.estimated_cost_usd,
@@ -727,7 +726,7 @@ def self_test() -> int:
         duplicate_result = evaluate_paid_call_preconditions(
             tmp,
             provider="kie",
-            model_id="kie-veo3-fast",
+            model_id="kie-veo3-lite",
             operation="generate_video",
             params={"scene": "scene-01"},
             duration_seconds=8,
@@ -747,7 +746,7 @@ def self_test() -> int:
         try:
             state.begin_task(
                 provider="kie",
-                model="kie-veo3-fast",
+                model="kie-veo3-lite",
                 operation="generate_video",
                 params={"scene": "scene-01"},
                 estimated_cost_usd=clean_result.estimated_cost_usd,

@@ -53,7 +53,7 @@ Nothing. The closeout is a one-shot operation per client — there is nothing th
 
 **Sub-scripts:**
 - `scripts/generate-infographics.sh structure|workflow "<prompt>"` — KIE.AI image generation
-- `scripts/generate-celebration-video.sh "<prompt>"` — KIE.AI Gemini Omni Video (default `gemini-omni-video`; fallback `veo3_fast`)
+- `scripts/generate-celebration-video.sh "<prompt>"` — KIE.AI MiniMax H3 (default `minimax-h3/reference-to-video`; fallbacks `minimax-h3/text-to-video`, then `gemini-omni-video`)
 - `scripts/create-notion-closeout.sh` — Notion page-tree creation
 - `scripts/send-telegram-celebration.sh` — 7-message Telegram delivery
 

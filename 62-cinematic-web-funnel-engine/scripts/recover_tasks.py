@@ -365,7 +365,7 @@ def self_test() -> int:
         # names explicitly: "the process died before the provider call was
         # actually sent").
         entry_a = state.begin_task(
-            provider="kie", model="kie-bytedance-seedance-1.5-pro", operation="generate_video",
+            provider="kie", model="kie-veo3-lite", operation="generate_video",
             params={"scene": "scene-a-never-submitted"}, estimated_cost_usd=0.20, seconds=4,
         )
         state.transition_task(entry_a["task_id"], "submitted")  # deliberately NO provider_task_id
@@ -373,7 +373,7 @@ def self_test() -> int:
         # ---- entry_b: process died AFTER the provider accepted it; the
         # provider will now report it succeeded ------------------------------
         entry_b = state.begin_task(
-            provider="kie", model="kie-bytedance-seedance-1.5-pro", operation="generate_video",
+            provider="kie", model="kie-veo3-lite", operation="generate_video",
             params={"scene": "scene-b-will-succeed"}, estimated_cost_usd=0.20, seconds=4,
         )
         state.transition_task(entry_b["task_id"], "submitted", provider_task_id="kie-task-success-1")
@@ -382,7 +382,7 @@ def self_test() -> int:
         # ---- entry_c: process died mid-flight; the provider will now
         # report it actually failed -------------------------------------------
         entry_c = state.begin_task(
-            provider="kie", model="kie-bytedance-seedance-1.5-pro", operation="generate_video",
+            provider="kie", model="kie-veo3-lite", operation="generate_video",
             params={"scene": "scene-c-will-fail"}, estimated_cost_usd=0.20, seconds=4,
         )
         state.transition_task(entry_c["task_id"], "submitted", provider_task_id="kie-task-failed-1")
@@ -391,7 +391,7 @@ def self_test() -> int:
         # ---- entry_d: process died mid-flight; the provider reports it is
         # still genuinely processing -------------------------------------------
         entry_d = state.begin_task(
-            provider="kie", model="kie-bytedance-seedance-1.5-pro", operation="generate_video",
+            provider="kie", model="kie-veo3-lite", operation="generate_video",
             params={"scene": "scene-d-still-running"}, estimated_cost_usd=0.20, seconds=4,
         )
         state.transition_task(entry_d["task_id"], "submitted", provider_task_id="kie-task-stillrunning-1")

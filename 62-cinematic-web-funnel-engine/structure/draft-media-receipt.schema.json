@@ -46,7 +46,7 @@
             "type": "array",
             "minItems": 2,
             "maxItems": 2,
-            "description": "[first_frame_still upload URL, last_frame_still upload URL] -- order-significant two-image frame pinning (spec 12.2 / ADR-8's bytedance/seedance-1.5-pro input_urls contract), seeded from this scene's OWN approved P7-STILLS boundary stills.",
+            "description": "[first_frame_still upload URL, last_frame_still upload URL] -- order-significant two-image frame pinning (spec 12.2 / ADR-8's first/last-frame contract), seeded from this scene's OWN approved P7-STILLS boundary stills.",
             "items": { "type": "string", "minLength": 1 }
           },
           "generated_at": { "type": "string", "minLength": 1 },

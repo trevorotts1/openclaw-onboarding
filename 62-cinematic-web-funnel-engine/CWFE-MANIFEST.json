@@ -55,12 +55,12 @@
      "af_code": "AF-CWFE-P7-STILLS"},
     {"id": "P8-DRAFT", "order": 8, "name": "Draft motion",
      "produces_artifact": "draft-media-receipt.json (draft clips + review receipt)",
-     "delegate": "47-movie-producer/kie-adapters :: kie_video.py (extended with bytedance/seedance-1.5-pro)",
+     "delegate": "62-cinematic-web-funnel-engine :: providers/kie.py (kie-veo3-lite, Veo 3.1 Lite)",
      "gate": "scripts/prove_media.py", "py_symbol": "prove_media.evaluate_draft",
      "af_code": "AF-CWFE-P8-DRAFT"},
     {"id": "P9-FINAL-MEDIA", "order": 9, "name": "Final media",
      "produces_artifact": "cost-ledger.json (final scene/connector clips, task ledger)",
-     "delegate": "47-movie-producer/kie-adapters :: kie_video.py (first/last-frame input_urls pinning)",
+     "delegate": "62-cinematic-web-funnel-engine :: providers/kie.py (kie-veo3-lite, first/last frame pinning)",
      "gate": "scripts/prove_media.py", "py_symbol": "prove_media.evaluate_final",
      "af_code": "AF-CWFE-P9-FINAL-MEDIA"},
     {"id": "P10-ENCODE-SEAM", "order": 10, "name": "Encode and seam QC",
@@ -106,7 +106,7 @@
 
   "delegation_seams": {
     "images": "47-movie-producer/kie-adapters :: kie_image.py",
-    "video": "47-movie-producer/kie-adapters :: kie_video.py (extended for bytedance/seedance-1.5-pro + input_urls frame pinning)",
+    "video": "62-cinematic-web-funnel-engine :: providers/kie.py (kie-veo3-lite, first/last frame pinning)",
     "callback_relay": "46-kie-callback-relay (HMAC-SHA256 webhook verification per 07-kie-setup)",
     "ghl": "06-ghl-install-pages + 44-convert-and-flow-operator (Skill 6 is the one GHL delivery rail; workflows ride Skill 44)",
     "vercel": "08-vercel-setup",

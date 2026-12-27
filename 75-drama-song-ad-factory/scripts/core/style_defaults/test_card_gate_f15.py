@@ -317,7 +317,7 @@ def test_price_menu_has_2minute_section():
           or "New (F15, owner order 2026-10-08)" in text, "")
     data = CG.parse_price_menu(text)
     rows = data.get("2 minutes") or []
-    check("2-minute table parsed with 14 model rows", len(rows) == 14,
+    check("2-minute table parsed with 12 model rows", len(rows) == 12,
           str(len(rows)))
 
 # ------------------------------------- 2-minute rows derive from 90 s rate --
@@ -340,8 +340,7 @@ def _recompute(kind, rate, res):
 
 def test_2min_rows_equal_90s_rate_derivation():
     text = PRICE_MENU.read_text(encoding="utf-8")
-    rates = {"Veo 3.1 Fast 720p": ("veo", 0.30), "Veo 3.1 Fast 1080p": ("veo", 0.325),
-             "Veo 3.1 Quality 720p": ("veo", 1.25), "Veo 3.1 Quality 1080p": ("veo", 1.275),
+    rates = {"Veo 3.1 Lite 720p": ("veo", 0.15), "Veo 3.1 Lite 1080p": ("veo", 0.175),
              "HappyHorse 1.1 720p": ("ps", 0.1125), "HappyHorse 1.1 1080p": ("ps", 0.145),
              "Hailuo 02 Standard 768P": ("ps", 0.025),
              "Kling 3.0 Omni 720p": ("ps", 0.07), "Kling 3.0 Omni 1080p": ("ps", 0.09),
@@ -350,8 +349,7 @@ def test_2min_rows_equal_90s_rate_derivation():
              "Kling 3.0 720p": ("ps", 0.07), "Kling 3.0 1080p": ("ps", 0.09)}
     resmap = {"Hailuo 02 Standard 768P": "768P (no 720p)",
               "Gemini Omni Flash 1.1": "720p and 1080p (same price)",
-              "Veo 3.1 Fast 720p": "720p", "Veo 3.1 Fast 1080p": "1080p",
-              "Veo 3.1 Quality 720p": "720p", "Veo 3.1 Quality 1080p": "1080p",
+              "Veo 3.1 Lite 720p": "720p", "Veo 3.1 Lite 1080p": "1080p",
               "HappyHorse 1.1 720p": "720p", "HappyHorse 1.1 1080p": "1080p",
               "Kling 3.0 Omni 720p": "720p", "Kling 3.0 Omni 1080p": "1080p",
               "Wan 3.0 720p": "720p", "Wan 3.0 1080p": "1080p",
@@ -416,7 +414,7 @@ def test_card_renders_plain_sentences_and_recommended():
           au[0].startswith("Soul Ballad (RECOMMENDED) = "), repr(au[0]))
     vm = card["video_model"]
     check("video-model menu lists every approved model for 60 seconds",
-          len(vm) == 14, repr(vm))
+          len(vm) == 12, repr(vm))
     check("Hailuo 02 Standard 768P present and NOT marked RECOMMENDED",
           any(l.startswith("Hailuo 02 Standard") and "768P" in l
               and "(RECOMMENDED)" not in l for l in vm), repr(vm[6]))

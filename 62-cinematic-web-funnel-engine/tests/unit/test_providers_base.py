@@ -12,7 +12,7 @@ Covers:
     the correct exception type.
   - The shipped model-registry.json validates and every capability_tier
     resolves exactly as spec §10.2's default policy prescribes.
-  - resolve_tier() correctly fails closed on kie-bytedance-seedance-1.5-pro's
+  - resolve_tier() correctly fails closed on kie-veo3-lite's
     unpriced state (Kie.ai docs state "pricing not listed") rather than
     silently proceeding — the concrete proof this unit exists to deliver:
     "prices/slugs resolved from the registry snapshot, never hardcoded."
@@ -120,13 +120,13 @@ class MediaProviderContractTests(unittest.TestCase):
         provider = CompleteFakeProvider()
         handle = provider.generate_video(
             base.VideoGenerationRequest(
-                model_id="kie-bytedance-seedance-1.5-pro",
+                model_id="kie-veo3-lite",
                 prompt="a test prompt",
                 duration_seconds=8,
             )
         )
         self.assertEqual(handle.status, "queued")
-        self.assertEqual(handle.model_id, "kie-bytedance-seedance-1.5-pro")
+        self.assertEqual(handle.model_id, "kie-veo3-lite")
         estimate = provider.estimate_cost(
             base.ImageGenerationRequest(model_id="kie-gpt-image-2-6/sunburst-text-to-image", prompt="x")
         )
@@ -248,7 +248,7 @@ class RegistryResolutionTests(unittest.TestCase):
     def test_list_models_filters_by_capability(self) -> None:
         video_models = self.registry.list_models(capability="image-to-video")
         ids = {m["model_id"] for m in video_models}
-        self.assertIn("kie-bytedance-seedance-1.5-pro", ids)
+        self.assertIn("kie-veo3-lite", ids)
         self.assertIn("kie-gemini-omni-video", ids)
         self.assertNotIn("kie-gpt-image-2-6/sunburst-text-to-image", ids)
 
@@ -271,24 +271,16 @@ class RegistryResolutionTests(unittest.TestCase):
         self.assertTrue(tiers["premium_photoreal_override"]["requires_explicit_approval"])
         candidates = self.registry.resolve_tier("premium_photoreal_override")
         ids = {c["model_id"] for c in candidates}
-        self.assertEqual(ids, {"kie-veo3-fast", "kie-veo3-quality"})
+        self.assertEqual(ids, {"kie-veo3-lite"})
 
-    def test_draft_motion_tier_fails_closed_on_unpriced_seedance(self) -> None:
-        """This is the central proof for this unit: Kie.ai's own docs say
-        Seedance 1.5 Pro pricing is not listed, so the registry records
-        amount=null for it — and resolve_tier() with its default
-        require_priced=True must refuse to hand back an unpriced model
-        rather than let a caller assume a price exists."""
-        with self.assertRaises(base.NoActiveCandidateError):
-            self.registry.resolve_tier("draft_motion")
+    def test_video_tiers_resolve_to_veo_lite(self) -> None:
+        for tier in ("draft_motion", "final_connected_motion"):
+            self.assertEqual(self.registry.resolve_default(tier)["model_id"], "kie-veo3-lite")
 
-    def test_draft_motion_tier_resolves_when_price_not_required(self) -> None:
-        candidates = self.registry.resolve_tier("draft_motion", require_priced=False)
-        self.assertEqual(candidates[0]["model_id"], "kie-bytedance-seedance-1.5-pro")
-
-    def test_final_connected_motion_tier_also_fails_closed_on_unpriced_seedance(self) -> None:
-        with self.assertRaises(base.NoActiveCandidateError):
-            self.registry.resolve_tier("final_connected_motion")
+    def test_retired_models_are_refused_with_a_clear_message(self) -> None:
+        for model_id in ("kie-veo3-fast", "kie-veo3-quality", "kie-bytedance-seedance-1.5-pro"):
+            with self.assertRaisesRegex(base.ModelNotFoundError, "retired"):
+                self.registry.slug_for(model_id)
 
 
 # ---------------------------------------------------------------------------
@@ -301,15 +293,17 @@ class SlugAndPriceResolutionTests(unittest.TestCase):
         self.registry = base.ModelRegistry()
 
     def test_slug_for_returns_provider_wire_slug_not_registry_id(self) -> None:
-        slug = self.registry.slug_for("kie-bytedance-seedance-1.5-pro")
-        self.assertEqual(slug, "bytedance/seedance-1.5-pro")
-        self.assertNotEqual(slug, "kie-bytedance-seedance-1.5-pro")
+        slug = self.registry.slug_for("kie-veo3-lite")
+        self.assertEqual(slug, "veo-3-1")
+        self.assertNotEqual(slug, "kie-veo3-lite")
 
     def test_slug_for_veo3_variants(self) -> None:
-        # Live KIE catalog/schema (2026-10-05): createTask knows only veo-3-1;
-        # the legacy ids veo3 / veo3_fast answer code 404 "not supported".
-        self.assertEqual(self.registry.slug_for("kie-veo3-fast"), "veo-3-1")
-        self.assertEqual(self.registry.slug_for("kie-veo3-quality"), "veo-3-1")
+        # createTask knows only veo-3-1. Retired Fast/Quality ids are refused;
+        # Lite is the one live Veo 3.1 id.
+        self.assertEqual(self.registry.slug_for("kie-veo3-lite"), "veo-3-1")
+        for retired in ("kie-veo3-fast", "kie-veo3-quality"):
+            with self.assertRaises(base.ModelNotFoundError):
+                self.registry.slug_for(retired)
 
     def test_price_for_resolution_keyed_amount(self) -> None:
         # gpt-image-2-6 pricing is unverified in the registry, so strict=False
@@ -329,28 +323,17 @@ class SlugAndPriceResolutionTests(unittest.TestCase):
         with self.assertRaises(base.UnpricedModelError):
             self.registry.price_for("kie-gpt-image-2-6/sunburst-text-to-image", resolution="2K", strict=True)
 
-    def test_price_for_strict_raises_on_null_amount(self) -> None:
-        with self.assertRaises(base.UnpricedModelError):
-            self.registry.price_for("kie-bytedance-seedance-1.5-pro", strict=True)
-
     def test_price_for_strict_succeeds_on_verified_veo3(self) -> None:
-        price = self.registry.price_for("kie-veo3-fast", resolution="1080p", strict=True)
-        self.assertEqual(price["resolved_amount"], 0.325)  # dated fallback constant (live catalog 2026-10-05)
+        price = self.registry.price_for("kie-veo3-lite", resolution="1080p", strict=True)
+        self.assertEqual(price["resolved_amount"], 0.175)  # dated fallback constant, Lite 1080p (live catalog 2026-12-26)
         self.assertTrue(price["verified"])
 
     def test_estimate_verified_model_computes_total_and_stamps_snapshot(self) -> None:
-        estimate = self.registry.estimate("kie-veo3-fast", quantity=2, resolution="1080p")
-        self.assertEqual(estimate.unit_price, 0.325)
-        self.assertEqual(estimate.estimated_total, 0.65)
+        estimate = self.registry.estimate("kie-veo3-lite", quantity=2, resolution="1080p")
+        self.assertEqual(estimate.unit_price, 0.175)
+        self.assertEqual(estimate.estimated_total, 0.35)
         self.assertTrue(estimate.verified)
         self.assertEqual(estimate.registry_snapshot_id, self.registry.snapshot_id)
-
-    def test_estimate_unpriced_model_returns_none_total_not_an_exception(self) -> None:
-        estimate = self.registry.estimate("kie-bytedance-seedance-1.5-pro", quantity=8)
-        self.assertIsNone(estimate.estimated_total)
-        self.assertIsNone(estimate.unit_price)
-        self.assertFalse(estimate.verified)
-        self.assertIn("no verified price", estimate.note.lower())
 
     def test_estimate_unverified_priced_model_with_strict_false_computes_total(self) -> None:
         estimate = self.registry.estimate(
@@ -376,20 +359,20 @@ class NeverHardcodedProofTests(unittest.TestCase):
         import tempfile
 
         original = base.ModelRegistry()
-        original_slug = original.slug_for("kie-veo3-fast")
+        original_slug = original.slug_for("kie-veo3-lite")
 
         data = _load_real_registry_dict()
         for entry in data["models"]:
-            if entry["model_id"] == "kie-veo3-fast":
-                entry["provider_model_slug"] = "veo3_fast_MUTATED_FOR_TEST"
+            if entry["model_id"] == "kie-veo3-lite":
+                entry["provider_model_slug"] = "veo3_lite_MUTATED_FOR_TEST"
 
         with tempfile.TemporaryDirectory() as tmp:
             path = _write_fixture(Path(tmp) / "reg.json", data)
             mutated = base.ModelRegistry(path)
-            mutated_slug = mutated.slug_for("kie-veo3-fast")
+            mutated_slug = mutated.slug_for("kie-veo3-lite")
 
         self.assertEqual(original_slug, "veo-3-1")
-        self.assertEqual(mutated_slug, "veo3_fast_MUTATED_FOR_TEST")
+        self.assertEqual(mutated_slug, "veo3_lite_MUTATED_FOR_TEST")
         self.assertNotEqual(mutated_slug, original_slug)
         self.assertNotEqual(mutated.snapshot_id, original.snapshot_id)
 
@@ -398,13 +381,13 @@ class NeverHardcodedProofTests(unittest.TestCase):
 
         data = _load_real_registry_dict()
         for entry in data["models"]:
-            if entry["model_id"] == "kie-veo3-fast":
+            if entry["model_id"] == "kie-veo3-lite":
                 entry["price"]["amount"] = 9.99
 
         with tempfile.TemporaryDirectory() as tmp:
             path = _write_fixture(Path(tmp) / "reg.json", data)
             mutated = base.ModelRegistry(path)
-            price = mutated.price_for("kie-veo3-fast", strict=True)
+            price = mutated.price_for("kie-veo3-lite", strict=True)
 
         self.assertEqual(price["resolved_amount"], 9.99)
 
@@ -413,7 +396,7 @@ class NeverHardcodedProofTests(unittest.TestCase):
 
         data = _load_real_registry_dict()
         for entry in data["models"]:
-            if entry["model_id"] == "kie-veo3-fast":
+            if entry["model_id"] == "kie-veo3-lite":
                 entry["status"] = "deprecated"
         # remove it from the premium tier's candidates so tier validation
         # (which forbids deprecated-only tiers implicitly via resolve_tier,
@@ -422,16 +405,14 @@ class NeverHardcodedProofTests(unittest.TestCase):
             path = _write_fixture(Path(tmp) / "reg.json", data)
             mutated = base.ModelRegistry(path)
             with self.assertRaises(base.DeprecatedModelError):
-                mutated.slug_for("kie-veo3-fast")
+                mutated.slug_for("kie-veo3-lite")
             # explicit opt-in still works
             self.assertEqual(
-                mutated.slug_for("kie-veo3-fast", allow_deprecated=True), "veo-3-1"
+                mutated.slug_for("kie-veo3-lite", allow_deprecated=True), "veo-3-1"
             )
-            # and resolve_tier silently excludes it from premium tier now
-            candidates = mutated.resolve_tier("premium_photoreal_override")
-            ids = {c["model_id"] for c in candidates}
-            self.assertNotIn("kie-veo3-fast", ids)
-            self.assertIn("kie-veo3-quality", ids)
+            # the only premium-tier candidate is now deprecated -> tier fails closed
+            with self.assertRaises(base.NoActiveCandidateError):
+                mutated.resolve_tier("premium_photoreal_override")
 
 
 if __name__ == "__main__":

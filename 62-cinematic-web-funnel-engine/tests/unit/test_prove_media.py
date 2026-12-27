@@ -126,7 +126,7 @@ class ProveMediaTestCase(unittest.TestCase):
                 "visual_motif": "x", "anchor_inputs": [],
                 "camera": {"start_state": "wide", "end_state": "medium", "motion_direction": "push-in", "motion_speed": "slow"},
                 "duration_seconds": 8, "crop_rules": {"desktop": "16:9 full-bleed", "mobile": "9:16 crop-safe"},
-                "copy_overlay_timing": [], "cta_relationship": "none", "generation_model": "kie-bytedance-seedance-1.5-pro",
+                "copy_overlay_timing": [], "cta_relationship": "none", "generation_model": "kie-veo3-lite",
                 "generation_tier": "final-motion", "connector_required": False, "expected_generation_count": 1,
                 "estimated_cost_usd": 0.4, "approval_status": "proposed", "anchor_asset_hash": None,
             })
@@ -180,7 +180,7 @@ class ProveMediaTestCase(unittest.TestCase):
         now = _now()
         draft = _asset(
             self.media_dir / "video" / "drafts" / f"{scene_id}.mp4", f"DRAFT-{scene_id}".encode("utf-8"),
-            model_id="kie-bytedance-seedance-1.5-pro",
+            model_id="kie-veo3-lite",
         )
         draft.update(
             scene_id=scene_id, duration_seconds=8.0,
@@ -226,7 +226,7 @@ class ProveMediaTestCase(unittest.TestCase):
         boundary_receipt = eb.extract_boundaries(variant_path, boundaries_out_dir)
         by_pos = {f["position"]: f for f in boundary_receipt["frames"]}
 
-        asset = _asset(raw_path, raw_path.read_bytes(), model_id="kie-bytedance-seedance-1.5-pro", provider_task_id=f"fixture-{label}-task")
+        asset = _asset(raw_path, raw_path.read_bytes(), model_id="kie-veo3-lite", provider_task_id=f"fixture-{label}-task")
         asset.update(
             asset_id=f"{label}:final", kind="scene_final", scene_id=label, from_scene_id=None, to_scene_id=None,
             duration_seconds=2.0, input_urls=["https://fixtures.example/first.png", "https://fixtures.example/last.png"],

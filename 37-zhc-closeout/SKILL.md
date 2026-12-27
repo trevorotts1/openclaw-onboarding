@@ -1,6 +1,6 @@
 ---
 name: zhc-closeout
-version: "v13.2.37"
+version: "v13.2.38"
 description: Delivers the full ZeroHumanWorkforce closeout experience — KIE.ai infographics, Veo celebration video, 9-section Notion page tree, 7-message Telegram sequence, Command Center fire, and n8n wire-up. Every deliverable must pass the 8.5 quality gate before delivery.
 ---
 
@@ -171,7 +171,7 @@ Every KIE call this skill makes (image job, video job, reference upload and re-h
 
 ## Video Model Selection
 
-**Default video model across OpenClaw:** Veo 3.1 via KIE.ai (model slug `veo3` or `veo3_fast`). Any video gen elsewhere in the codebase should default to Veo 3.1.
+**Default video model across OpenClaw:** Veo 3.1 Lite via KIE.ai (model id `veo-3-1`; `veo3_fast` and `veo3` are retired). Any video gen elsewhere in the codebase should default to Veo 3.1 Lite.
 
 **For Skill 37 (ZHC closeout) celebration video specifically:** MiniMax H3 via KIE.ai, in this order:
 
@@ -185,13 +185,12 @@ Three field rules that a name-only switch breaks, all handled in the script: H3 
 
 **Sound (decision 4).** The registry records no native audio for the H3 text and image routes and "audio input driving" for the reference route, so the film is silent unless a clip is supplied. Set `ZHC_CELEBRATION_AUDIO_URL` to one short celebration clip (15 seconds or less, public URL or on-disk path); it is uploaded like the images and passed through `reference_audio_urls`. An over-long or unusable clip is dropped with a warning rather than failing the video. **Supplied sound when the render is silent:** `scripts/ensure-celebration-sound.sh` measures the produced MP4 (no audio stream, or peak at/below -50 dB) and, only when it is silent, muxes the bundled `assets/celebration-clip.mp3` under the picture — video copied, never re-encoded. `run-closeout.sh` calls it before every send (stage one, stage two, `--redeliver`), so an old silent film is fixed at zero cost. An audible film is never touched; a silent film that cannot be given sound is logged as an error and never reported as having sound.
 
-Override via env var `ZHC_CELEBRATION_VIDEO_MODEL`. When it is set, attempts 1 and 2 use exactly that model and attempt 3 falls back to `veo3_fast` — the pre-DEC6 behaviour, unchanged:
+Override via env var `ZHC_CELEBRATION_VIDEO_MODEL`. When it is set, attempts 1 and 2 use exactly that model and attempt 3 falls back to the H3 primary (`minimax-h3/reference-to-video`, or `minimax-h3/text-to-video` when no reference picture is public):
 
 ```bash
 ZHC_CELEBRATION_VIDEO_MODEL=minimax-h3/reference-to-video  # default (this skill)
+ZHC_CELEBRATION_VIDEO_MODEL=minimax-h3/text-to-video       # prompt-only H3 route
 ZHC_CELEBRATION_VIDEO_MODEL=gemini-omni-video              # previous default
-ZHC_CELEBRATION_VIDEO_MODEL=veo3_fast                      # general-purpose fallback
-ZHC_CELEBRATION_VIDEO_MODEL=veo3                           # higher-quality Veo
 ```
 
 ## Workforce-Structure Infographic: HTML, not AI image gen

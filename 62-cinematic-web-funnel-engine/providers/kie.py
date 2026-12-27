@@ -11,7 +11,7 @@ API call (catalog, schema validation, prompt budget, upload, createTask,
 recordInfo, price, save) runs through Skill 74 (74-kie-live-adapter, the one
 fleet KIE transport), loaded from the sibling skill folder and called in
 ``active`` mode per call. This file keeps only Skill 62's own policy: the model
-registry, tier selection, the Veo 3.1 wire shape, the quality-tier refusal, the
+registry, tier selection, the Veo 3.1 Lite wire shape, the planned-model refusal, the
 per-resolution price-table parsing, and the 46-kie-callback-relay HMAC wiring.
 When Skill 74 is not installed the provider falls back to the quarantined
 ``providers/_kie_legacy.py`` client and logs ``path=legacy``; every other run
@@ -19,10 +19,8 @@ logs ``path=skill74``.
 
 This module is SKILL-LOCAL (62-cinematic-web-funnel-engine/providers/) and
 has NO dependency on OpenMontage's ``tools.base_tool``. Skill 47's OpenMontage
-adapters ride the same Skill 74 transport. NOT shared with 47: Veo. 47 uses
-the legacy ``POST /api/v1/veo/generate`` route (``veo3``/``veo3_fast``); this
-module uses the current Veo route on createTask with model ``veo-3-1`` (see
-``_veo_3_1_input``).
+adapters ride the same Skill 74 transport. Veo here is createTask model
+``veo-3-1``, Lite tier (see ``_veo_3_1_input``).
 
 Every model is addressed through ``providers.base.ModelRegistry`` by its
 registry ``model_id`` — this file NEVER hardcodes a provider wire slug or a
@@ -99,8 +97,8 @@ _KIE_HOSTS = ("api.kie.ai", "kieai.redpandaai.co")  # hosts that are the KIE API
 
 # Veo 3.1 on createTask (live KIE catalog/schema, verified 2026-10-05):
 # GET /api/v1/models?q=veo lists ``veo-3-1`` (and the veo/extend,
-# veo/get-1080p-video, veo/get-4k-video helpers); GET /api/v1/models/veo3 and
-# /veo3_fast answer code 404 "model name ... not supported". The registry flags
+# veo/get-1080p-video, veo/get-4k-video helpers). The Lite tier is the only
+# one KIE still sells; it is selected by input ``model``. The registry flags
 # such models with ``"wire_schema": "veo-3-1"``.
 _VEO_WIRE_SCHEMA = "veo-3-1"
 _VEO_RESOLUTIONS = ("720p", "1080p", "4k")
@@ -129,6 +127,7 @@ def _veo_3_1_input(request: VideoGenerationRequest) -> Dict[str, Any]:
             f"kie provider: veo-3-1 duration must be one of {_VEO_DURATIONS}, got {request.duration_seconds!r}"
         )
     task_input: Dict[str, Any] = {
+        "model": "veo3_lite",  # explicit: the schema enum still lists retired tiers
         "prompt": request.prompt,
         "aspect_ratio": request.aspect_ratio,
         "resolution": resolution,
@@ -330,7 +329,7 @@ class _Skill74Transport:
         self._t = transport
         self._err = kie_error
 
-    def request(self, method, url, headers=None, body=None, timeout=60):
+    def request(self, method, url, headers=None, body=None, timeout=60, guard=None):
         headers = dict(headers or {})
         if method == "POST":
             try:
@@ -820,18 +819,16 @@ class KieProvider(MediaProvider):
         self, request: "ImageGenerationRequest | VideoGenerationRequest"
     ) -> CostEstimate:
         """Resolved ENTIRELY through ``ModelRegistry.estimate()`` —
-        ``strict=False`` so an unpriced model (e.g.
-        ``kie-bytedance-seedance-1.5-pro``, whose Kie.ai docs state pricing
-        is not listed) returns an honest ``verified=False`` /
+        ``strict=False`` so an unpriced model returns an honest ``verified=False`` /
         ``estimated_total=None`` estimate instead of raising; the budget
         gate (a later unit, AF-CWFE-PAID-GATE) is what enforces
         ``strict=True`` before any actual paid call.
 
         The quantity multiplied against ``price.amount`` depends on the
         registry's own declared ``price.unit`` for this model — a
-        ``usd_per_second`` model (e.g. gemini-omni-video, Seedance) is
-        priced by ``duration_seconds``; a ``usd_per_clip`` model (veo3/
-        veo3_fast) or a ``usd_per_image`` model is priced per unit
+        ``usd_per_second`` model (e.g. gemini-omni-video) is
+        priced by ``duration_seconds``; a ``usd_per_clip`` model (Veo 3.1
+        Lite) or a ``usd_per_image`` model is priced per unit
         regardless of duration. Reading the unit from the registry (instead
         of assuming every video request is priced per-second) is itself an
         ADR-8 "never hardcode a price literal OR a pricing assumption"

@@ -207,10 +207,10 @@ first_model=$(head -1 "$WORK/requests.jsonl" | jq -r '.model // empty')
 if check_requests_against_registry > "$WORK/reg2.out" 2>&1; then pass "text route fields match the registry"
 else fail "text route fields did not match"; cat "$WORK/reg2.out"; fi
 
-echo "=== 3. operator override keeps the old order (2x named model, then veo3_fast) ==="
+echo "=== 3. operator override keeps the old order (2x named model, then H3_PRIMARY) ==="
 # Overriding to an H3 route must skip the reference route even when pictures exist,
-# and the ladder must still end on veo3_fast: with every job failing, the script walks
-# all three attempts (override, override, veo3_fast) and the log names the third.
+# and the ladder must still end on H3_PRIMARY: with every job failing, the script walks
+# all three attempts (override, override, H3_PRIMARY) and the log names the third.
 write_state override
 : > "$LOG"
 echo hard-fail > "$MODE_FILE"
@@ -221,9 +221,9 @@ echo success > "$MODE_FILE"
 first_model=$(head -1 "$WORK/requests.jsonl" | jq -r '.model // empty')
 [[ "$first_model" == "minimax-h3/text-to-video" ]] && pass "override is honoured on attempt 1 (reference route skipped)" \
   || fail "override ignored: '$first_model'"
-grep -q 'attempt 3: falling back to veo3_fast' "$LOG" \
-  && pass "override keeps veo3_fast as the last attempt" \
-  || fail "override no longer falls back to veo3_fast: $(grep -c 'attempt' "$LOG") attempt lines"
+grep -q 'attempt 3: falling back to minimax-h3/reference-to-video' "$LOG" \
+  && pass "override keeps H3_PRIMARY (minimax-h3/reference-to-video) as the last attempt" \
+  || fail "override no longer falls back to H3_PRIMARY: $(grep -c 'attempt' "$LOG") attempt lines"
 # Field TYPES per builder: the H3 builder passes a JSON number, the Gemini builder a JSON string
 # (Gemini Omni's schema enum is ["4","6","8","10"], and KIE answers 4xx to a number).
 h3_builder=$(sed -n '/^build_request_h3()/,/^}/p' "$TARGET")

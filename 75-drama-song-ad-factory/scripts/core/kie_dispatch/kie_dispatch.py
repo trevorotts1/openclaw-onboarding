@@ -2371,11 +2371,13 @@ def _dispatch_pipeline(*, model, request, save_dir, ledger_db, run_id, logical_k
         try:
             ML.assert_allowed(model)
         except ML.ModelLockError as e:
+            from choice_card.video_models import video_models as _VM
             return envelope("dispatch", "rejected", e.reason,
                             e.message if e.reason == ML.KLING_CODE else
+                            _VM.retired_lock_sentence(model)
+                            if model in _VM.RETIRED_MODEL_NAMES else
                             "the allowed video models are exactly the models "
-                            "on price-menu.md (seedance-1.5-pro included). "
-                            "Take the refusal to the owner.",
+                            "on price-menu.md. Take the refusal to the owner.",
                             run_id=run_id, logical_key=logical_key,
                             attempt_id=attempt_id)
         locked = ML.read_locked_model(state_store, run_id)
@@ -2388,6 +2390,13 @@ def _dispatch_pipeline(*, model, request, save_dir, ledger_db, run_id, logical_k
                 run_id=run_id, logical_key=logical_key,
                 attempt_id=attempt_id)
         from choice_card.video_models import video_models as _VM  # client's pick -> resolution/tier
+        if locked in _VM.RETIRED_MODEL_NAMES:
+            return envelope(
+                "dispatch", "rejected", "MODEL_RETIRED",
+                _VM.retired_lock_sentence(locked),
+                run_id=run_id, logical_key=logical_key,
+                attempt_id=attempt_id,
+                evidence={"locked_model": locked, "requested_model": model})
         request = _VM.apply_locked_choice(request, locked)
         if not ML.matches_family(model, locked):
             return envelope(

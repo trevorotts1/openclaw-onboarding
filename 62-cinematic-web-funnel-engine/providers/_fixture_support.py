@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 from .kie import HttpResponse
 
 _JOB = "/api/v1/jobs/createTask"
-FIXTURE_PROMPT_MAX = 20000  # the real image and Seedance prompt maximum: the floor (16000) is enforced in fixture runs too
+FIXTURE_PROMPT_MAX = 20000  # the real image prompt maximum: the floor (16000) is enforced in fixture runs too
 
 
 def kie_discovery_response(url: str) -> Optional[HttpResponse]:

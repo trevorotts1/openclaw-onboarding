@@ -318,7 +318,8 @@ def entry_for_lock(locked):
 #: KIE stopped selling these models (2026-12-26): the card no longer offers
 #: them, but a campaign already locked to one is told so and asked again.
 RETIRED_MODEL_NAMES = {"bytedance/seedance-2-5": "Seedance 2.5",
-                       "bytedance/seedance-2-mini": "Seedance 2.0 Mini"}
+                       "bytedance/seedance-2-mini": "Seedance 2.0 Mini",
+                       "veo3_fast": "Veo 3.1 Fast", "veo3": "Veo 3.1 Quality"}
 
 
 def retired_lock_sentence(locked):

@@ -198,8 +198,8 @@ KIE.ai supports several video models. The two main categories are:
 VEO Videos (Google's VEO 3.1):
 - Use the VEO-specific endpoint: POST https://api.kie.ai/api/v1/veo/generate
 - Check status at: GET https://api.kie.ai/api/v1/veo/record-info?taskId=XXX
-- Models: veo3 (Quality) and veo3_fast (Fast)
-- Cost: about $0.40 per clip (historical figure; check live pricing via GET /api/v1/models pricingDesc or `kie_live_adapter.py price`)
+- Model: veo3_lite (Veo 3.1 Lite). KIE retired the Fast and Quality tiers.
+- Cost: check live pricing via GET /api/v1/models pricingDesc or `kie_live_adapter.py price`
 
 Market Videos (Kling, Sora, Wan, etc.):
 - Use the general endpoint: POST https://api.kie.ai/api/v1/jobs/createTask
@@ -212,11 +212,11 @@ Market Videos (Kling, Sora, Wan, etc.):
   - wan-2.1 (Wan video generation)
 
 Key settings for VEO videos:
-- model: "veo3" or "veo3_fast"
+- model: "veo3_lite"
 - prompt: What you want the video to show
-- aspect_ratio: "16:9", "9:16", or "1:1"
-- duration: Length of video in seconds
-- generate_audio: true or false (whether to include AI-generated audio)
+- aspectRatio: "16:9", "9:16", or "Auto"
+- duration: 4, 6, or 8 seconds (default 8)
+- Audio: background audio is included by default (no toggle)
 
 Key settings for Kling 3.0 videos:
 - prompt: What you want the video to show
