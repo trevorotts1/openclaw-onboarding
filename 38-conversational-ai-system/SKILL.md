@@ -1,11 +1,20 @@
 ---
 name: conversational-ai-system
 description: Communication-driven funnel system (v5.14) that builds GHL conversation playbooks — appointment booking, brainstorm Q&A, and multi-phase qualification flows — using GHL Workflow AI nodes and OpenClaw playbooks. Differentiates from CloseBot with friendly proactive engagement over scripted pitching.
-version: v2.0.232
+version: v2.0.233
 ---
 
 # Skill 38: Conversational AI System
 
+
+## Ad to Text campaigns
+
+When a business chooses OpenClaw for Skill 87, use the registered Skill 38 playbook
+and the protected route in [the operator guide](references/ad-to-text.md).
+Convert and Flow Go High Level keeps its current messaging provider and receiving line.
+Each business supplies its own receiving number. Leave native Conversation AI and
+CRM Sender Pro conversations with their existing owner. Never start two responders.
+Preserve contact history, human takeovers and completed onboarding interviews.
 
 ## Two-strike gate (DEL-17)
 
