@@ -11,6 +11,25 @@ from .journal import InstallationBlocked, digest
 from .plan import GOALS, identity
 
 
+def _is_external(plan=None, bindings=None):
+    try:
+        from .plan import is_external
+    except ImportError:
+        is_external = None
+    if callable(is_external):
+        return bool(is_external(plan, bindings))
+    try:
+        from .plan import EXTERNAL_RESPONDERS
+    except ImportError:
+        responders = ("openclaw", "crm_sender_pro")
+    else:
+        responders = tuple(EXTERNAL_RESPONDERS)
+    for source in (plan, bindings):
+        if isinstance(source, dict) and source.get("conversationResponder") in responders:
+            return True
+    return False
+
+
 def managed_client(job):
     if (not job.get("permissionRevision") or os.environ.get("AD_TO_TEXT_CRM_PERMISSION_REVISION") != job["permissionRevision"]
             or not job.get("installationId") or job.get("locationId") != os.environ.get("AD_TO_TEXT_LOCATION_ID")):
@@ -97,6 +116,8 @@ def captured_working_hours(capture):
 
 
 def ensure_agent(api, state, plan, readiness, bridge):
+    if _is_external(plan):
+        raise InstallationBlocked("External conversations have no native agent")
     captured_working_hours(bridge.agent_action_capture(plan, None))
     if readiness.get("agentApi") != "v3":
         return bridge.ensure_agent(plan, state)
@@ -241,6 +262,8 @@ def attach_agent_actions(api, state, plan, agent_id, readiness, bridge):
 
 
 def compile_workflow(plan, bindings, capture, catalog):
+    if _is_external(plan, bindings):
+        raise InstallationBlocked("External conversations require the managed Skill 44 workflow driver")
     if plan.get("reentry") == "pilot-every-message" and (plan.get("pilot") is not True or plan.get("pilotEveryMessage") is not True):
         raise InstallationBlocked("Every-message restart is restricted to a private pilot")
     """Use a reviewed provider capture for every semantic node and branch."""
@@ -335,6 +358,8 @@ def workflow_digest(definition):
 def ensure_workflow(api, state, plan, bindings, readiness, bridge):
     if readiness.get("workflowApi") != "v3":
         return bridge.ensure_guarded_workflow(plan, bindings, state)
+    if _is_external(plan, bindings):
+        raise InstallationBlocked("External conversations require the managed Skill 44 workflow driver")
     catalog = api.workflow_catalog()
     capture = bridge.workflow_capture(plan, bindings)
     graph = compile_workflow(plan, bindings, capture, catalog)

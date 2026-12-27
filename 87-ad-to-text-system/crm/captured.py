@@ -14,6 +14,25 @@ from .plan import https
 _BROWSER_MUTATIONS = {"click", "fill", "check", "select", "press", "drag"}
 
 
+def _is_external(plan=None, bindings=None):
+    try:
+        from .plan import is_external
+    except ImportError:
+        is_external = None
+    if callable(is_external):
+        return bool(is_external(plan, bindings))
+    try:
+        from .plan import EXTERNAL_RESPONDERS
+    except ImportError:
+        responders = ("openclaw", "crm_sender_pro")
+    else:
+        responders = tuple(EXTERNAL_RESPONDERS)
+    for source in (plan, bindings):
+        if isinstance(source, dict) and source.get("conversationResponder") in responders:
+            return True
+    return False
+
+
 def _resolve(value, values, *, url=False):
     if isinstance(value, str):
         def substitute(match):
@@ -61,6 +80,8 @@ def run_capture(client, name, plan, bindings, *, mutate=False):
                      "deployment-rollback": "workflowId", "workflow-definition": "workflowId",
                      "workflow-draft": "workflowId", "workflow-published": "workflowId",
                      "prior-workflow-draft": "workflowId"}.get(name)
+    if _is_external(plan, bindings) and required_role == "agentId":
+        raise InstallationBlocked(f"{name}: external installations have no native agent capture")
     if role != required_role:
         raise InstallationBlocked(f"{name}: capture does not match its authorized resource role")
     expected = native_id(bindings.get(role)) if role else None
@@ -73,6 +94,11 @@ def run_capture(client, name, plan, bindings, *, mutate=False):
         raise InstallationBlocked(f"{name}: captured controls do not match the approved revision")
     data = {**{key: value for key, value in plan.items() if key not in ("fence", "runId")},
             **{k: v for k, v in bindings.items() if k.endswith(("Id", "Digest"))}}
+    for key in ("conversationResponder", "responderDigest"):
+        if key in bindings:
+            data[key] = bindings[key]
+        elif key in plan:
+            data[key] = plan[key]
     if name in ("workflow-create", "workflow-definition"):
         from .routes import workflow_values
         values = workflow_values(plan, bindings, client._section("guard"))

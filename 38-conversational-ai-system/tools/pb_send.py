@@ -66,6 +66,9 @@ def _compose(*evaluators):
             if verdict != "ALLOW":
                 return answer
         return {"verdict": "ALLOW", "evidence": {"composed": True}}
+    # Preserve the dispatcher's in-transaction recheck through nested gates.
+    if any(getattr(one, "consent_guard", False) for one in evaluators):
+        evaluator.consent_guard = True
     return evaluator
 
 

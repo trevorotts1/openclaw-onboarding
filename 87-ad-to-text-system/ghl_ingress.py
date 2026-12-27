@@ -82,7 +82,7 @@ def select_route(event, campaign_id):
 
 
 def classify(event, routes):
-    """Route prefix-free turns to observation only. Shared lines never choose a writer."""
+    """An unregistered thread needs a Priority Code. Never infer ownership from a shared line."""
     body = event.get("body", "")
     require(isinstance(body, str))
     lines = [r for r in routes if r["number"] == event["to"]]
@@ -92,13 +92,15 @@ def classify(event, routes):
         return "observe", lines[0]
     matched = [r for r in lines if r["prefix"] + "-" in body.upper()]
     if not matched:
-        return "observe", lines[0]
+        from skill38_dispatch import continuation_route
+        route = continuation_route(event, lines) if body.strip() else None
+        return ("continuation", route) if route else ("observe", lines[0])
     if len(matched) > 1:
         return "ambiguous", None
     return "waiting", matched[0]
 
 
-def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=None, observe=False):
+def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=None, observe=False, continuing=False):
     event, evidence = verified_event(raw, signature, kid)
     if not inbound_sms_event(event):
         return {"decision": "ignore"}
@@ -111,7 +113,9 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
         require(identity == {k: expected[k] for k in IDENTITY}
                 and expected["pilot"] is route["pilot"] and type(expected["revision"]) is int
                 and expected["revision"] == route["revision"])
-    if not observe:
+    if continuing:
+        require(not observe and classify(event, live_routes()) == ("continuation",route))
+    elif not observe:
         require(route["prefix"] + "-" in event.get("body", "").upper())
     observed = read_snapshot(identity) if read_snapshot else snapshot(identity, route)
     observed = confirm_delivery(original, event, observed, route)
@@ -136,8 +140,18 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
     handoff = join_handoff(capture, os.environ["AD_TO_TEXT_GHL_KEYRING"],
                            api_key=os.environ.get("GOHIGHLEVEL_API_KEY"))
     # Do NOT send nowMs: CC must use server time so queued/retried delivery cannot freeze freshness.
+    owner = observed["ownership"]
+    if owner.get("owner")=="none":
+        require(owner.get("activeAgentId") is None)
     body = signed_inbound_payload(handoff, observed, original=original)
-    return submit_signed_inbound(signed_inbound_envelope(body))
+    result = submit_signed_inbound(signed_inbound_envelope(body))
+    if result.get("decision") == "handoff":
+        # Only this verified route has seen the original callback, sender and managed line.
+        from skill38_dispatch import redeem
+        return redeem(result, event, route, continuing=continuing)
+    if continuing:
+        require(result.get("decision")!="claimed")
+    return result
 
 
 def _signed_inbound_error_detail(error):
@@ -200,6 +214,6 @@ def submit_signed_inbound(envelope, *, timeout=30, sleep=time.sleep, post=None):
             sleep(delay)
             continue
         break
-    if not isinstance(result, dict) or result.get("decision") not in ("claimed", "ignore", "review", "record-only"):
+    if not isinstance(result, dict) or result.get("decision") not in ("claimed", "handoff", "ignore", "review", "record-only"):
         raise InstallationBlocked("Signed inbound returned an unknown decision")
     return result

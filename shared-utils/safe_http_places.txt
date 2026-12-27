@@ -82,6 +82,7 @@
 87-ad-to-text-system/crm/workflow_inventory.py	return urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=context)).open(req, timeout=timeout)	ALREADY SAFE: NoRedirect() opener; Skill 87 left alone
 87-ad-to-text-system/owner_routes.py	client = build_opener(ProxyHandler({}), NoRedirect())	ALREADY SAFE: NoRedirect() opener; Skill 87 left alone
 87-ad-to-text-system/owner_service_access.py	with build_opener(ProxyHandler({}),NoRedirect()).open(req,timeout=25) as response:	ALREADY SAFE: NoRedirect() opener; Skill 87 left alone
+87-ad-to-text-system/skill38_dispatch.py	with build_opener(ProxyHandler({}),RefuseRedirect()).open(req,timeout=min(8,remaining)) as response:	ALREADY SAFE: RefuseRedirect blocks redirects, ProxyHandler({}) disables proxies and the scoped hook bearer uses add_unredirected_header on the verified HTTPS installation URL.
 87-ad-to-text-system/source_reader.py	with build_opener(ProxyHandler({}), RefuseRedirect()).open(request, timeout=12) as response:	ALREADY SAFE: RefuseRedirect() opener; Skill 87 left alone
 QUALITY-CONTROL/book-writer-review-20260824/backups/53-book-writer-pre-fix/scripts/mc_board.py	with urllib.request.urlopen(req, timeout=cfg["timeout"]) as resp:	NOT A LIVE SENDER: archived pre-fix backup copy (QUALITY-CONTROL)
 scripts/consolidation-proof.py	with urllib.request.urlopen(base + health, timeout=10) as resp:	NOT KEYED: loopback health check

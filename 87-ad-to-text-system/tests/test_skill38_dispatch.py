@@ -1,0 +1,361 @@
+"""Synthetic private receiver round trip with both HTTP transports intercepted."""
+from contextlib import closing
+from email.message import Message
+from pathlib import Path
+from unittest import TestCase
+from unittest.mock import patch
+import hashlib,hmac,json,os,tempfile,time
+import receiver
+import skill38_dispatch as d
+
+
+class Reply:
+    def __init__(self, url, payload):
+        self.url, self.payload, self.status = url,payload,200
+        self.headers = Message()
+        self.headers['Content-Type']='application/json'
+    def __enter__(self): return self
+    def __exit__(self,*args): return False
+    def read(self,n): return json.dumps(self.payload).encode()[:n]
+    def geturl(self):return self.url
+
+
+class DispatcherTests(TestCase):
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root=Path(temp.name)
+        env=dict(AD_TO_TEXT_LOCATION_ID='site-test', AD_TO_TEXT_CRM_STATE_DIR=str(root),
+                 AD_TO_TEXT_PILOT_ONLY='1',AD_TO_TEXT_PILOT_CONTACT_IDS='["person-test"]',
+                 AD_TO_TEXT_CRM_PERMISSION_REVISION='v1',AD_TO_TEXT_PROVIDER='ghl',
+                 AD_TO_TEXT_COMPANY_ID='company-test',AD_TO_TEXT_WORKSPACE_ID='workspace-test',
+                 AD_TO_TEXT_INSTALLATION_ID='installation-test',AD_TO_TEXT_TENANT_ID='tenant-test',
+                 CC_PUBLIC_URL='https://cc.example.invalid',AD_TO_TEXT_SOURCE_RETENTION_DAYS='7',
+                 AD_TO_TEXT_EVENT_SECRET='0'*64,AD_TO_TEXT_SOURCE_SECRET='1'*64)
+        p=patch.dict(os.environ,env,clear=True)
+        p.start();self.addCleanup(p.stop)
+        identity=d.installation()
+        identity.pop('permissionRevision')
+        (root/'identity.json').write_text(json.dumps(identity))
+        (root/'installation-responder.json').write_text(json.dumps(
+            dict(schema='ats.responder-binding.v1',scope=identity,conversationResponder='openclaw')))
+        receiver.initialize()
+        self.target=d.scope()
+        self.request=dict(locationId='site-test',contactId='person-test',conversationId='thread-test',
+                          messageId='message-test',campaignId='offer-test',revision=3,to='+12025550101',pilot=True)
+        self.event={**self.request,'from':'+12025550102','body':'EXAM-A-TEST234567','direction':'inbound'}
+        self.result=dict(decision='handoff',conversationResponder='openclaw',claimId='lease-test',
+                         campaignId='offer-test',revision=3,expiresAtUnix=int(time.time())+65)
+        self.hook='https://business.example.invalid/hooks/mock-route'
+        self.path='conversation-workflows/mock.md'
+        self.pin=hashlib.sha256(b'approved').hexdigest()
+        self.route=dict(self.target,contactId='person-test',conversationId='thread-test',campaignId='offer-test',
+              revision=3,releaseDigest='e'*64,receivingNumber=self.request['to'],phone=self.event['from'],
+              conversationResponder='openclaw',exclusiveOwner='openclaw_inbound',humanTakeover=False,
+              suppressed=False,permissionGranted=True,hookVerified=True,playbookActive=True,
+              playbookId='mock',activeWorkflow=None,playbookText='approved',approvedPlaybookSha256=self.pin,
+              registeredPlaybookPath=self.path,hookPlaybookPath=self.path,hookPath='mock-route',
+              mappedPath='mock-route',mappedId='mock-route',agentId='mock',mappedAgentId='mock',
+              resolvedModel='mock',name='Example',locationName='Example',registeredHookUrl=self.hook,
+              parallelIngress=False,observedAtMs=int(time.time()*1000))
+        site=dict(locationId='site-test',installationId='installation-test')
+        thread=dict(contactId='person-test',conversationId='thread-test')
+        self.route['responderEvidence']=dict(
+            schema='ats.responder.evidence.v1',observedAtMs=self.route['observedAtMs'],evidenceRef='mock-ref',
+            scope=dict(site,**thread,campaignId='offer-test',revision=3,receivingLine=self.request['to']),
+            installation=dict(site,conversationResponder='openclaw',evidenceRef='mock-install'),
+            ownership=dict(thread,locationId='site-test',receivingNumber=self.request['to'],owner='openclaw',
+                           activeAgentId='mock'),
+            permission=dict(replyPermitted=True,suppressed=False,optOut=False),
+            agents=[dict(site,id='mock',responder='openclaw',status='active',mode='auto-pilot')],
+            openclaw=dict(playbookRef=self.path,hook='mock-route',status='active'))
+        self.turns=[];self.calls=[];self.nonces=set()
+        self.mapped=d.MappedHook(self.target,'business.example.invalid','mock-route','mock',self.path,
+                                 self.pin,lambda *args:self.route,lambda url:'mock-token-for-test')
+        for name, action in [('connection.urllib.request.build_opener',self.cc),('skill38_dispatch.build_opener',self.hook_response)]:
+            p=patch(name); p.start().return_value.open.side_effect=action
+            self.addCleanup(p.stop)
+
+    def cc(self,req,timeout):
+        self.assertEqual(req.full_url,'https://cc.example.invalid/api/ad-to-text/events/inbound')
+        signed=b'ats.v2\nevents/inbound\n'+req.get_header('X-ats-time').encode()+b'\n'+req.data
+        self.assertEqual(req.get_header('X-ats-signature'),hmac.new(b'0'*64,signed,'sha256').hexdigest())
+        data=json.loads(req.data)
+        nonce=data.pop('requestNonce')
+        self.assertNotIn(nonce,self.nonces); self.nonces.add(nonce)
+        self.assertEqual(data.pop('serviceScope'),self.target)
+        self.assertEqual(data.pop('schema'),'ats.responder-handoff-request.v1')
+        self.calls.append(data.pop('operation'))
+        self.assertEqual(len(data),11)
+        return Reply(req.full_url,{**self.target,**self.result,**data,'schema':'ats.responder-handoff.v1',
+            'authenticated':True,'receivingLine':data['receivingNumber'],'channel':'sms','direction':'inbound',
+            'activeClaim':True,'permissionVerified':True,'priorityCodeMatched':True,'receivingNumberVerified':True,
+            'ownershipVerified':True,'releaseDigest':'e'*64,
+            **({'priorityCodeMatched':False,'continuationVerified':True}
+               if data['messageId']=='message-next' else {})})
+
+    def hook_response(self,req,timeout):
+        self.assertEqual(req.full_url,self.hook)
+        self.assertEqual(req.unredirected_hdrs.get('Authorization'),'Bearer mock-token-for-test')
+        self.turns.append(json.loads(req.data))
+        return Reply(req.full_url,{'ok':True})
+
+    def queue(self,continuing=False):
+        route={**self.request,'number':self.request['to']}
+        claim=d.redeem(self.result,self.event,route,continuing=continuing)
+        with closing(d.database()) as db,db:
+            db.execute("INSERT INTO webhook VALUES(?,?,?,?,?,?,?,?,?)",
+                       (receiver.event_key(self.request),'mock','continuation' if continuing else 'waiting',
+                        int(time.time()),int(time.time())+75,
+                        b'mock','key','sig',json.dumps(self.request)))
+        with patch.object(receiver,'process',return_value=claim):
+            if not continuing:
+                with patch.object(receiver,'live_routes',return_value=[route]):
+                    self.assertEqual(receiver.guard_response(self.request),{'decision':'record-only'})
+                    receiver.process.assert_not_called()
+            self.assertTrue(receiver.maintain())
+            receiver.process.assert_called_once()
+            self.assertEqual(receiver.dispatch(self.request)['decision'],'review')
+        with closing(d.database()) as db:
+            self.assertEqual(db.execute('SELECT state,raw,request FROM webhook WHERE key=?', (receiver.event_key(self.request),)).fetchone(),('handoff',None,None))
+            sealed=db.execute('SELECT sealed FROM skill87_skill38_queue WHERE id=?',(receiver.event_key(self.request),)).fetchone()[0]
+            for field in ('body','from','to','contactId','conversationId'):
+                self.assertNotIn(self.event[field].encode(),sealed)
+
+    def test_signed_queue_once(self):
+        self.queue()
+        receiver.initialize()
+        self.assertEqual(d.dispatch_one(self.mapped),'hook-accepted')
+        self.assertIsNone(d.dispatch_one(self.mapped))
+        self.assertEqual(self.calls,['handoff','handoff-check'])
+        self.assertEqual(len(self.turns),1)
+        self.assertEqual(len(self.turns[0]),24)
+        self.assertEqual(self.turns[0]['message_id'],'message-test')
+        self.assertEqual(self.turns[0]['to'],self.event['from'])
+
+    def test_other_scope_or_human(self):
+        self.queue()
+        self.route['humanTakeover']=True
+        self.assertEqual(d.dispatch_one(self.mapped),'blocked')
+        self.assertFalse(self.turns)
+
+    def test_resolver_conflict(self):
+        self.queue()
+        self.route['responderEvidence']['openclaw']['hook']='other'
+        self.assertEqual(d.dispatch_one(self.mapped),'blocked')
+        self.assertFalse(self.turns)
+
+    def test_unknown_cannot_replay(self):
+        self.queue()
+        with patch.object(self.mapped,'deliver',side_effect=TimeoutError):
+            self.assertEqual(d.dispatch_one(self.mapped),'uncertain')
+        receiver.initialize()
+        self.assertIsNone(d.dispatch_one(self.mapped))
+        self.assertFalse(self.turns)
+
+    def _fixture(self):
+        root=d.state_dir()
+        home=root/'.openclaw'
+        home.mkdir()
+        os.environ['HOME']=str(root)
+        def write(path,obj):
+            path.write_text(json.dumps(obj) if isinstance(obj,dict) else obj)
+            path.chmod(0o600)
+        template=('MANDATORY SEND pb_send.py admit --route mock-route --identity-db file '
+                  'pb_send.py reply --route mock-route --transport ghl --outbox file drafting NOT sending messageId SAME channel '
+                  'do NOT hardcode SMS conversational-logs read append {{contact_id}} {{location_id}} '
+                  '{{message_id}} {{message_body}}')
+        record=dict(schema='ats.skill38-route.v1',scope=self.target,locationName='Example',campaignId='offer-test',revision=3,
+                    releaseDigest='e'*64,receivingNumber=self.request['to'],hostname='business.example.invalid',
+                    hook='mock-route',agentId='mock',playbookId='mock',playbookSha256=self.pin,
+                    templateSha256=hashlib.sha256(template.encode()).hexdigest(),masterFilesDir=str(root),
+                    openclawConfig=str(home/'openclaw.json'),parallelIngress=False)
+        write(root/'skill38-route.json',record)
+        write(home/'.skill-38-master-files-dir',str(root))
+        playbooks=root/'conversation-workflows'
+        playbooks.mkdir()
+        (root/'conversational-logs').mkdir()
+        write(playbooks/'registry.md','| mock | Test | test | yes | mock.md | x | x | x |')
+        write(playbooks/'mock.md','approved')
+        item=dict(id='mock-route',match=dict(path='mock-route'),action='agent',agentId='mock',deliver=False,
+                  name='Example',messageTemplate=template,sessionKey='hook:ghl:sms:{{contact_id}}')
+        oc=dict(hooks=dict(enabled=True,mappings=[item],allowedAgentIds=['mock'],token='mock-token-for-test'),
+                agents=dict(list=[dict(id='mock',workspace=str(root),model='mock')]))
+        write(home/'openclaw.json',oc)
+        tunnel=dict(public_hostname=record['hostname'],tunnel_id='tunnel-test',
+                    hook_path_registry=[dict(hook_path='mock-route',channel='SMS',playbook_path=self.path)])
+        for filename in ('AGENTS.md','TOOLS.md'):
+            write(root/filename,'## Reusable Tunnel Values\n```json\n'+json.dumps(tunnel)+'\n```\n')
+        ids=dict(locationId='site-test',contactId='person-test',conversationId='thread-test',
+                 receivingNumber=self.request['to'],observedAtMs=int(time.time()*1000),evidenceRef='mock')
+        policy=dict(permission=dict(ids,replyPermitted=True,globalDnd=False,smsDnd=False,
+                                    locationSuppressed=False,smsOptOut=False),
+                    ownership=dict(ids,owner='openclaw',activeAgentId='mock'),
+                    contact=dict(ids,verifiedSender=self.event['from']),
+                    line=dict(ids,phoneNumber=self.request['to'],active=True,smsCapable=True))
+        routes=[dict(self.request,number=self.request['to'],prefix='EXAM')]
+        return root,home,record,write,playbooks,policy,routes
+
+    def test_installed_binding_and_scoped_read(self):
+        import socket, socketserver
+        import skill38_installation as host
+        root,home,record,write,playbooks,policy,routes=self._fixture()
+        # A short relative Unix socket path works even on long mounted worktrees.
+        previous=Path.cwd()
+        os.chdir(root)
+        self.addCleanup(os.chdir,previous)
+        real_server=socketserver.UnixStreamServer
+        def short_server(path,handler):
+            return real_server(os.path.relpath(path),handler)
+        def check(**overrides):
+            req=dict(schema='ats.skill38-sender-check.v1',locationId='site-test',contactId='person-test',
+                     messageId='message-test',agentId='mock')
+            with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as s:
+                s.settimeout(3)
+                s.connect('.openclaw/state/skill87/skill38.sock')
+                s.sendall(json.dumps({**req,**overrides}).encode()+b'\n')
+                with s.makefile('rb') as reader:
+                    return json.loads(reader.readline())
+        with patch.object(host,'live_routes',return_value=routes),patch.object(host,'snapshot',return_value=policy), \
+                patch.object(socketserver,'UnixStreamServer',side_effect=short_server):
+            with host.receiver_binding() as mapped:
+                self.assertIsNotNone(mapped)
+                following=dict(self.event,messageId='message-next',body='What time?')
+                self.assertEqual(receiver.classify(following,routes)[0],'observe')
+                self.queue()
+                self.assertEqual(check(),{'error':'unavailable'})
+                self.assertEqual(d.dispatch_one(mapped),'hook-accepted')
+                result=check()
+                self.assertEqual(result['playbookRef'],self.path)
+                self.assertEqual(result['hook'],'mock-route')
+                self.assertEqual(result['messageBody'],self.event['body'])
+                self.assertEqual(check(agentId='other'),{'error':'unavailable'})
+                self.assertEqual(check(contactId='other'),{'error':'unavailable'})
+                with patch.object(host,'_peer',return_value=os.getuid()+1):
+                    try:
+                        self.assertEqual(check(),{'error':'unavailable'})
+                    except (BrokenPipeError,ConnectionResetError):
+                        pass  # The server can close untrusted peers before reading their request.
+                policy['ownership']['owner']='human'
+                self.assertEqual(check(),{'error':'unavailable'})
+                policy['ownership']['owner']='openclaw'
+                self.assertEqual(receiver.classify(following,routes)[0],'continuation')
+                self.assertEqual(receiver.classify(dict(following,body='STOP'),routes)[0],'observe')
+                self.assertEqual(receiver.classify(dict(following,body=self.event['body']),routes)[0],'waiting')
+                for k,v in (('from','+12025550109'),('conversationId','other'),('contactId','other')):
+                    self.assertEqual(receiver.classify({**following,k:v},routes)[0],'observe')
+                self.event=following
+                self.request['messageId']='message-next'
+                self.result['claimId']='next-lease'
+                self.queue(continuing=True)
+                self.assertEqual(d.dispatch_one(mapped),'hook-accepted')
+                follow=check(messageId='message-next')
+                self.assertIs(follow['priorityCodeMatched'],False)
+                self.assertIs(follow['continuationVerified'],True)
+                write(playbooks/'mock.md','changed')
+                self.assertEqual(check(),{'error':'unavailable'})
+                self.assertEqual(len(self.turns),2)
+            self.assertTrue((home/'state/skill87/skill38-enrolled.json').is_file())
+            self.assertFalse((home/'state/skill87/skill38.sock').exists())
+            with host.receiver_binding() as missing:
+                self.assertIsNone(missing)
+
+    def test_native_cannot_be_redeemed(self):
+        with self.assertRaises(ValueError):
+            d.redeem(dict(self.result,decision='claimed'),self.event,self.request)
+        self.assertFalse(self.calls)
+
+    def test_signed_enrollment_checks_live_policy_before_exclusive_install(self):
+        import sqlite3
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat,PrivateFormat,NoEncryption
+        from crm.registered_lines import provision_lines,RECORD
+        import provider_feed as feed
+        from provision import encode,ACTIONS
+        from release_packet import prepare,fingerprint
+        from skill38_enroll import enroll
+        root,home,route,write,_,policy,routes=self._fixture()
+        dest=root/'skill38-route.json'
+        dest.unlink()
+        target=self.target
+        line=route['receivingNumber']
+        probe={k:self.request[k] for k in ('contactId','conversationId','messageId')}
+        source='https://source.example.invalid/read'
+        os.environ.update(AD_TO_TEXT_GHL_ROUTES=str(root/'routes'),AD_TO_TEXT_SYNC_SCOPES=str(root/'sync'),
+                          AD_TO_TEXT_READBACK_URL=source,GOHIGHLEVEL_LOCATION_ID=target['locationId'])
+        observed=int(time.time())
+        routes[0].update(messageRead='managed',enabled=True,observedAt=observed,expiresAt=observed+100,evidenceRef='mock')
+        write(root/'routes',dict(scope=target,campaigns=routes))
+        scope=feed.scope_of(dict(routes[0],provider='ghl'))
+        write(root/'sync',encode([scope]))
+        pin,key,os.environ[RECORD]=provision_lines(os.environ,target,[line],'EVENT',True,['person-test'])
+        write(pin,encode(key))
+        db=root/'cc.sqlite'
+        with closing(sqlite3.connect(db)) as c:
+            c.executescript("""
+            CREATE TABLE workspaces (id,company_id,archived_at);
+            INSERT INTO workspaces VALUES ('workspace-test','company-test',NULL);
+            CREATE TABLE companies (id);
+            INSERT INTO companies VALUES ('company-test');
+            CREATE TABLE company_ghl_bindings (company_id,ghl_location_id);
+            INSERT INTO company_ghl_bindings VALUES ('company-test','site-test');
+            """)
+        entry=dict(target,kind='self',subjects=['owner-test'])
+        env=dict(DATABASE_PATH=str(db),MC_TENANT_ID=target['tenantId'],MC_COMPANY_ID=target['companyId'],
+                 MC_INSTALLATION_ID=target['installationId'],CC_PUBLIC_URL=target['origin'],
+                 AD_TO_TEXT_PILOT_ONLY='1',OPENCLAW_OWNER_CHAT_ID='chat-test',
+                 MC_TENANT_REGISTRY_JSON=encode({'cc.example.invalid':entry}))
+        write(root/'host','\n'.join(k+'='+v for k,v in env.items()))
+        profile=dict(target,ownerSubject='owner-test',ownerChatId='chat-test',companyName='Example',
+                     locationName='Example',commandOrigin=target['origin'],pilotOnly=True,pilotContactIds=['person-test'],
+                     lines=[line],conversationResponder='openclaw',openclawAgentId='mock',enabled=False)
+        keys={k:'b'*64 for k in ACTIONS}
+        keys['EVENT']=os.environ['AD_TO_TEXT_EVENT_SECRET']
+        server=dict(AD_TO_TEXT_ENABLED='0',AD_TO_TEXT_STOP_BUILDS='1',AD_TO_TEXT_LOCATIONS=encode([profile]),
+                    AD_TO_TEXT_SERVICE_KEYS=encode([dict(scope=target,keys=keys)]),
+                    AD_TO_TEXT_CENTRAL_ORIGIN='https://central.example.invalid')
+        write(root/'server.json',server)
+        stage=fingerprint(encode(server))
+        write(root/'staged.json',dict(schema='ats.install.v2',scope=target,sha256=stage,pilot=True))
+        proposed={k:v for k,v in route.items() if k not in ('schema','releaseDigest','scope','locationName')}
+        record=dict(scope=target,channel='pilot',businessName='Example',authorized=True,stageSha256=stage,
+                    centralOrigin=server['AD_TO_TEXT_CENTRAL_ORIGIN'],ccRevision='a'*40,onboardingRevision='b'*40,
+                    skill38Enrollment=dict(schema='ats.skill38-enrollment.v1',route=proposed,probe=probe,readbackUrl=source))
+        for field in ('authorization','backup','rollback','ownerBinding','provider','retention','privateRoutes'):
+            record[field+'Ref']='test'
+        write(root/'record',record)
+        signing=Ed25519PrivateKey.generate()
+        write(root/'signer',signing.private_bytes(Encoding.PEM,PrivateFormat.PKCS8,NoEncryption()).decode())
+        write(root/'key',signing.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo).decode())
+        receipt=prepare(root,record,root/'signer',root/'packet',root/'key')
+        args=(root/'packet',root/'record',root/'key',root/'host')
+        policy['conversation']=dict(observedAtMs=observed*1000,evidenceRef='test',record=dict(
+            locationId='site-test',contactId='person-test',id=probe['conversationId']))
+        policy['message']=dict(record=dict(self.event,id=probe['messageId'],messageType='SMS',dateAdded=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(observed))),
+                               observedAtMs=observed*1000,evidenceRef='message')
+        def reply(req,timeout):
+            self.assertEqual(req.full_url,source)
+            data=json.loads(json.loads(req.data)['payload'])
+            self.assertEqual(data['operation'],'snapshot')
+            return Reply(source,feed.signed(dict(scope,kind='snapshot',requestNonce=data['nonce'],lookup=data['lookup'],
+                readback=policy,sentAt=observed,verified=True,evidenceRef='probe')))
+        with patch('source_reader.build_opener') as opener:
+            opener.return_value.open.side_effect=reply
+            self.assertEqual(enroll(*args)['status'],'checked')
+            self.assertFalse(dest.exists())
+            policy['ownership']['owner']='human'
+            with self.assertRaises(ValueError): enroll(*args,apply=True)
+            self.assertFalse(dest.exists())
+            policy['ownership']['owner']='openclaw'
+            labeled=policy['message']['record']
+            labeled.update(to='provider label',messageType='CUSTOM_SMS',conversationProviderId='custom')
+            policy['delivery']=dict(labeled,kind='inbound-sms-destination',channel='SMS',to=line,
+                                     observedAtMs=observed*1000,evidenceRef='destination',recipientLabel=labeled['to'])
+            self.assertEqual(enroll(*args,apply=True)['status'],'installed')
+            self.assertEqual(dest.stat().st_mode&0o777,0o600)
+            self.assertEqual(json.loads(dest.read_text()),dict(route,releaseDigest=receipt['releaseDigest']))
+            self.assertEqual(enroll(*args,apply=True)['status'],'unchanged')
+            write(root/'record',dict(record,businessName='other'))
+            with self.assertRaises(ValueError): enroll(*args,apply=True)
+            self.assertEqual(opener.return_value.open.call_count,4)
+        self.assertFalse(self.calls or self.turns)
