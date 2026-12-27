@@ -1457,8 +1457,10 @@ def _policy_rows(model_id, here=None, prefix=False):
     how a family-level owner ruling reaches its individual routes.
     """
     here = here or os.path.dirname(os.path.abspath(__file__))
-    roots = [os.path.join(here, "..", ".."), os.environ.get("OPENCLAW_SKILLS_DIR") or "",
-             os.path.join(os.path.expanduser("~"), ".openclaw", "skills"), "/data/.openclaw/skills"]
+    roots = [str(par) for par in Path(here).resolve().parents]
+    if os.environ.get("OPENCLAW_SKILLS_DIR"):
+        roots.append(os.environ["OPENCLAW_SKILLS_DIR"])
+    roots += [os.path.join(os.path.expanduser("~"), ".openclaw", "skills"), "/data/.openclaw/skills"]
     if os.environ.get("KIE_POLICY_ROOT") is not None:  # test hook: look only here (empty = no policy owners)
         roots = [os.environ["KIE_POLICY_ROOT"]]
     for owner, alt in (("66-kie-image", "kie-image"), ("67-kie-video", "kie-video"), ("68-kie-audio", "kie-audio")):
@@ -1567,7 +1569,7 @@ def _locate_durable_root_script(env):
     """
     here = os.path.dirname(os.path.abspath(__file__))
     home = env.get("HOME") or os.path.expanduser("~")
-    cands = [os.path.join(here, "..", "..", "shared-utils", DURABLE_ROOT_SCRIPT)]
+    cands = [os.path.join(par, "shared-utils", DURABLE_ROOT_SCRIPT) for par in Path(here).resolve().parents]
     skills = env.get("OPENCLAW_SKILLS_DIR")
     if skills:
         cands.append(os.path.join(skills, "shared-utils", DURABLE_ROOT_SCRIPT))

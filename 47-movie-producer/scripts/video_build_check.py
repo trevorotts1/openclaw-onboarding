@@ -649,7 +649,7 @@ def _kie_client():
         if sibling.is_file():
             text = sibling.read_text(encoding="utf-8")
             if begin in text and end in text:
-                _KIE_CLIENT = (load(text[text.index(begin):text.index(end)], "kie_image.py#embedded-skill-74-client"), "embedded")
+                _KIE_CLIENT = (load(text[text.index(begin):text.index(end)], str(sibling)), "embedded")
     return _KIE_CLIENT
 
 
