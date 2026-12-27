@@ -10,6 +10,13 @@ from .journal import InstallationBlocked, digest
 
 FOLDER = "ZHC Ad to Text"
 IDENTITY = ("companyId", "workspaceId", "locationId", "campaignId", "revision")
+EXTERNAL_RESPONDERS = ("openclaw", "crm_sender_pro")
+RESPONDER_SCOPE_FIELDS = ("origin", "tenantId", "companyId", "installationId", "workspaceId", "locationId")
+EXTERNAL_BINDING_ORDER = (
+    "funnelId", "funnelFolderId", "pageId", "stepId", "conversationResponder",
+    "responderDigest", "workflowId", "url", "pageContentDigest", "workflowDigest",
+    "skill44Receipt", "workflowApi", "workflowDriver",
+)
 GOALS = {
     "book": "Book a confirmed appointment on the approved calendar.",
     "qualify": "Record the answer and qualification according to the approved rule.",
@@ -22,6 +29,247 @@ GOAL_FIELDS = {
     "guide": ("nextStep",),
     "close": ("price", "terms", "paymentSource", "successEvent"),
 }
+
+
+def _nonempty(value):
+    return type(value) is str and len(value) > 0 and value.strip() != ""
+
+
+def _valid_hex_digest(value):
+    return type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def external_requested(job):
+    """True when the job asks for an external responder binding."""
+    if not isinstance(job, dict):
+        return False
+    if "conversationResponder" in job or "responderDigest" in job:
+        return True
+    bindings = job.get("bindings")
+    if isinstance(bindings, dict):
+        if "conversationResponder" in bindings:
+            return True
+        if "responderDigest" in bindings and "agentId" not in bindings:
+            return True
+    return False
+
+
+def is_external(plan=None, bindings=None):
+    """External plans/bindings are identified only by the responder binding key."""
+    for source in (plan, bindings):
+        if isinstance(source, dict) and "conversationResponder" in source:
+            return True
+    return False
+
+
+def responder_scope(source):
+    """Return the six identity fields present in source, validating each one."""
+    if not isinstance(source, dict):
+        raise InstallationBlocked("Verified installation scope must be a JSON object")
+    scope = {}
+    for key in ("companyId", "workspaceId", "locationId", "installationId"):
+        value = source.get(key)
+        if not _nonempty(value):
+            raise InstallationBlocked(f"Missing verified installation identity ({key})")
+        scope[key] = value
+    if "origin" in source or "commandOrigin" in source:
+        origin = source.get("origin", source.get("commandOrigin"))
+        if not _nonempty(origin):
+            raise InstallationBlocked("Missing verified installation identity (origin)")
+        scope["origin"] = origin
+    if "tenantId" in source:
+        tenant = source.get("tenantId")
+        if not _nonempty(tenant):
+            raise InstallationBlocked("Missing verified installation identity (tenantId)")
+        scope["tenantId"] = tenant
+    return {key: scope[key] for key in RESPONDER_SCOPE_FIELDS if key in scope}
+
+
+def _validate_responder_record(record, allowed_responders=EXTERNAL_RESPONDERS):
+    if not isinstance(record, dict) or set(record) != {
+            "schema", "scope", "conversationResponder"}:
+        raise InstallationBlocked("Verified installation responder binding record is incomplete")
+    if record.get("schema") != "ats.responder-binding.v1":
+        raise InstallationBlocked("Verified installation responder binding schema is invalid")
+    scope = record.get("scope")
+    if not isinstance(scope, dict) or set(scope) != set(RESPONDER_SCOPE_FIELDS):
+        raise InstallationBlocked("Verified installation responder binding scope fields differ")
+    if any(not _nonempty(scope[key]) for key in RESPONDER_SCOPE_FIELDS):
+        raise InstallationBlocked("Verified installation responder binding scope is malformed")
+    responder = record.get("conversationResponder")
+    if type(responder) is not str or responder not in allowed_responders:
+        raise InstallationBlocked("Verified installation responder binding names an unsupported responder")
+    return record
+
+
+def _validate_external_record(record):
+    return _validate_responder_record(record, EXTERNAL_RESPONDERS)
+
+
+def _require_plan_scope_agrees(plan, record_scope):
+    if not isinstance(plan, dict):
+        raise InstallationBlocked("Installation plan must be a JSON object")
+    for key in ("companyId", "workspaceId", "locationId", "installationId"):
+        if key in plan:
+            if not _nonempty(plan.get(key)) or plan.get(key) != record_scope[key]:
+                raise InstallationBlocked(f"Installation plan scope {key} conflicts with the verified binding")
+    if "origin" in plan or "commandOrigin" in plan:
+        origin = plan.get("origin", plan.get("commandOrigin"))
+        if not _nonempty(origin) or origin != record_scope["origin"]:
+            raise InstallationBlocked("Installation plan scope origin conflicts with the verified binding")
+    if "tenantId" in plan:
+        tenant = plan.get("tenantId")
+        if not _nonempty(tenant) or tenant != record_scope["tenantId"]:
+            raise InstallationBlocked("Installation plan scope tenantId conflicts with the verified binding")
+
+
+def verify_external_responder(job, plan=None):
+    """Load and verify the current operator binding for an external installation."""
+    state_dir = os.environ.get("AD_TO_TEXT_CRM_STATE_DIR", "")
+    if not isinstance(state_dir, str) or not state_dir.strip():
+        raise InstallationBlocked(
+            "Verified installation responder binding source is absent: "
+            "AD_TO_TEXT_CRM_STATE_DIR is not configured")
+    if not isinstance(job, dict):
+        raise InstallationBlocked("External installation job must be a JSON object")
+    expected_scope = responder_scope(job)
+    from .responder import load_installation_binding
+    record = load_installation_binding(state_dir, expected_scope)
+    _validate_external_record(record)
+    if plan is not None:
+        _require_plan_scope_agrees(plan, record["scope"])
+    job_responder = job.get("conversationResponder")
+    if type(job_responder) is not str or job_responder != record["conversationResponder"]:
+        raise InstallationBlocked(
+            "External installation conversation responder does not match the verified binding")
+    job_digest = job.get("responderDigest")
+    if not _valid_hex_digest(job_digest) or job_digest != digest(record):
+        raise InstallationBlocked(
+            "External installation responder digest does not match the verified binding")
+    if plan is not None:
+        if ("conversationResponder" in plan
+                and plan.get("conversationResponder") != record["conversationResponder"]):
+            raise InstallationBlocked(
+                "External installation plan conversation responder does not match the verified binding")
+        if "responderDigest" in plan and plan.get("responderDigest") != job_digest:
+            raise InstallationBlocked(
+                "External installation plan responder digest does not match the verified binding")
+        if "responderBinding" in plan and plan.get("responderBinding") != record:
+            raise InstallationBlocked(
+                "External installation plan responder binding does not match the verified binding")
+    return record
+
+
+def external_binding_digest(bindings):
+    """Digest the approved external deployment binding values in frozen order."""
+    if not isinstance(bindings, dict):
+        raise InstallationBlocked("External deployment bindings must be a JSON object")
+    ordered = []
+    for key in EXTERNAL_BINDING_ORDER:
+        if key not in bindings:
+            raise InstallationBlocked(f"External deployment bindings are missing {key}")
+        ordered.append(bindings[key])
+    return digest(ordered)
+
+
+def validate_external_bindings(bindings, plan=None, *, complete=True):
+    """Validate external deployment bindings against the verified external contract."""
+    if not isinstance(bindings, dict):
+        raise InstallationBlocked("External deployment bindings must be a JSON object")
+    for key in ("agentId", "agentName", "translationReceipt"):
+        if key in bindings:
+            raise InstallationBlocked(
+                "External deployment bindings must omit native agent and translation fields")
+    responder = bindings.get("conversationResponder")
+    if type(responder) is not str or responder not in EXTERNAL_RESPONDERS:
+        raise InstallationBlocked("External deployment bindings name an unsupported external responder")
+    responder_digest = bindings.get("responderDigest")
+    if not _valid_hex_digest(responder_digest):
+        raise InstallationBlocked("External deployment bindings require a valid responder digest")
+    if complete:
+        for key in EXTERNAL_BINDING_ORDER:
+            if not _nonempty(bindings.get(key)):
+                raise InstallationBlocked(f"External deployment bindings require {key}")
+        if bindings.get("workflowApi") != "managed":
+            raise InstallationBlocked("External deployment bindings require the managed workflow API")
+        if bindings.get("workflowDriver") != "skill44-draft":
+            raise InstallationBlocked("External deployment bindings require the skill44-draft workflow driver")
+    if plan is not None:
+        if not isinstance(plan, dict):
+            raise InstallationBlocked("External installation plan must be a JSON object")
+        if ("conversationResponder" not in plan
+                or plan.get("conversationResponder") != responder):
+            raise InstallationBlocked("External installation plan responder does not match the bindings")
+        if "responderDigest" not in plan or plan.get("responderDigest") != responder_digest:
+            raise InstallationBlocked("External installation plan responder digest does not match the bindings")
+        if "responderBinding" in plan:
+            record = plan.get("responderBinding")
+            _validate_external_record(record)
+            if record["conversationResponder"] != responder:
+                raise InstallationBlocked(
+                    "External installation plan responder binding names another responder")
+            if digest(record) != responder_digest:
+                raise InstallationBlocked(
+                    "External installation plan responder binding digest does not match")
+            _require_plan_scope_agrees(plan, record["scope"])
+    if "bindingDigest" in bindings:
+        if bindings.get("bindingDigest") != external_binding_digest(bindings):
+            raise InstallationBlocked("External binding digest does not match the frozen bindings")
+    return bindings
+
+
+def verify_external_job(job, bindings=None):
+    """Verify an external job and any deployment bindings, returning the binding record."""
+    if not (external_requested(job) or is_external(bindings=bindings)):
+        return None
+    if not isinstance(job, dict):
+        raise InstallationBlocked("External installation job must be a JSON object")
+    record = verify_external_responder(job)
+    if bindings is None and isinstance(job.get("bindings"), dict):
+        bindings = job.get("bindings")
+    if bindings is not None and not isinstance(bindings, dict):
+        raise InstallationBlocked("External deployment bindings must be a JSON object")
+    if isinstance(bindings, dict):
+        if "conversationResponder" in bindings:
+            validate_external_bindings(bindings, complete=True)
+            if bindings.get("conversationResponder") != record["conversationResponder"]:
+                raise InstallationBlocked(
+                    "External deployment bindings responder does not match the verified binding")
+            if bindings.get("responderDigest") != digest(record):
+                raise InstallationBlocked(
+                    "External deployment bindings digest does not match the verified binding")
+        elif any(key in bindings for key in ("agentId", "agentName", "translationReceipt")):
+            raise InstallationBlocked(
+                "External installation carries stale or mismatched native deployment bindings")
+    return record
+
+
+def verify_installation_responder_binding():
+    """Revalidate the operator binding at dispatch when a state volume is configured."""
+    state_dir = os.environ.get("AD_TO_TEXT_CRM_STATE_DIR", "")
+    if not isinstance(state_dir, str) or not state_dir.strip():
+        return None
+    binding_path = os.path.join(state_dir, "installation-responder.json")
+    try:
+        os.lstat(binding_path)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise InstallationBlocked(
+            "Verified installation responder binding source is unreadable") from None
+    try:
+        from isolation import FIELDS, scope as isolation_scope
+        env = dict(os.environ)
+        env[FIELDS["permissionRevision"]] = "scope-check"
+        full_scope = isolation_scope(env)
+    except (KeyError, ValueError, TypeError):
+        raise InstallationBlocked("Verified installation scope is unavailable") from None
+    expected = {key: full_scope[key] for key in RESPONDER_SCOPE_FIELDS}
+    from .responder import load_installation_binding
+    record = load_installation_binding(state_dir, expected)
+    if "conversationResponder" in record:
+        _validate_responder_record(record, ("native_ghl", *EXTERNAL_RESPONDERS))
+    return record
 
 
 def https(value):
@@ -92,6 +340,7 @@ def _conversation(answers, goal):
         "for the platform. Never assume which service an account uses or ask anyone to choose a provider.",
         "Use reliable existing contact details. Do not overwrite known fields or guess from a phone number. "
         "Ask for email or last name only when necessary. Record explicit corrections for review.",
+        "Never reply in parallel with the native agent or any other responder. If another responder owns the conversation, stay silent.",
         "Stop selling at clear refusal, opt-out or success. Pause and hand over on human request, "
         "complaint, uncertainty, missing availability, two declines or six unresolved turns. "
         "The owner must release the conversation before automation resumes.",
@@ -109,11 +358,49 @@ def _conversation(answers, goal):
 
 
 def install_plan(job, fragment):
-    scope = identity(job)
-    approvals = job.get("approvals", {})
-    if any(approvals.get(k) is not True for k in ("plan", "nativeTranslation", "crmWrites")):
-        raise InstallationBlocked("Missing frozen plan, native translation or CRM write approval")
     answers = job.get("answers", {})
+    prefill = answers.get("prefill", {}) if isinstance(answers, dict) else {}
+    if ((isinstance(answers, dict) and "conversationResponder" in answers)
+            or (isinstance(prefill, dict) and "conversationResponder" in prefill)):
+        raise InstallationBlocked(
+            "Conversation responder must come from verified operator installation configuration, "
+            "not campaign payload or prefill")
+    external = external_requested(job)
+    reference = None
+    external_responder = None
+    if external:
+        reference = verify_external_responder(job)
+        external_responder = reference["conversationResponder"]
+        approvals = job.get("approvals", {})
+        if (not isinstance(approvals, dict)
+                or approvals.get("plan") is not True
+                or approvals.get("crmWrites") is not True
+                or approvals.get("publish") is not True
+                or approvals.get("nativeTranslation") is not False):
+            raise InstallationBlocked(
+                "External installation requires frozen plan, CRM write, publish approval "
+                "and native translation disabled")
+        if (("runtime" in job and job.get("runtime") != external_responder)
+                or (isinstance(answers, dict) and "runtime" in answers
+                    and answers.get("runtime") != external_responder)):
+            raise InstallationBlocked(
+                "Runtime is fixed by verified installation configuration; "
+                "external setup requires the verified conversation responder")
+        scope = identity(job)
+    else:
+        if "conversationResponder" in job:
+            raise InstallationBlocked(
+                "Conversation responder must come from verified operator installation configuration, "
+                "not campaign payload or prefill")
+        if (("runtime" in job and job.get("runtime") != "native_ghl")
+                or (isinstance(answers, dict) and "runtime" in answers and answers.get("runtime") != "native_ghl")):
+            raise InstallationBlocked(
+                "Runtime is fixed by verified installation configuration; "
+                "native setup cannot pretend an external runtime is native")
+        scope = identity(job)
+        approvals = job.get("approvals", {})
+        if any(approvals.get(k) is not True for k in ("plan", "nativeTranslation", "crmWrites")):
+            raise InstallationBlocked("Missing frozen plan, native translation or CRM write approval")
     goal = job.get("goal") or answers.get("goal")
     if goal not in GOALS or answers.get("goal", goal) != goal:
         raise InstallationBlocked("Missing or inconsistent conversation goal")
@@ -151,14 +438,22 @@ def install_plan(job, fragment):
     stable = digest({k: scope[k] for k in ("companyId", "locationId", "campaignId")})[:10]
     name = f"ZHC Ad to Text {offer} {stable} R{scope['revision']}"
     goal_fields, prompt = _conversation(answers, goal)
-    return {
+    result = {
         **scope, "runId": job.get("runId"), "fence": job.get("fence"), "name": name, "folder": FOLDER, "prefix": prefix + "-", "number": number,
         "visitScope": visit_scope, "registration": base + "/visits", "guard": guard,
         "pilot": job["pilotOnly"], "pilotEveryMessage": job.get("pilotEveryMessage") is True, "installationId": job["installationId"], "permissionRevision": job["permissionRevision"],
         "url": f"https://{parsed.netloc}{path}", "formIds": [], "goal": goal, "goalFields": goal_fields,
-        "reentry": reentry, "repeatCooldownHours": 0 if reentry == "pilot-every-message" else 24, "runtime": "native_ghl",
+        "reentry": reentry, "repeatCooldownHours": 0 if reentry == "pilot-every-message" else 24,
+        "runtime": external_responder if external else "native_ghl",
         "owner": answers["owner"], "backupOwner": answers["backupOwner"], "handoffMinutes": 30,
         "founder": answers["founder"], "offer": answers["offer"], "personality": answers.get("custom") or answers["voice"],
         "prompt": prompt, "fragmentDigest": digest(fragment), "knowledgeVersion": digest(answers["facts"]),
-        "publish": approvals.get("publish") is True,
+        "publish": True if external else approvals.get("publish") is True,
     }
+    if external:
+        result.update(
+            conversationResponder=external_responder,
+            responderDigest=digest(reference),
+            responderBinding=reference,
+        )
+    return result
