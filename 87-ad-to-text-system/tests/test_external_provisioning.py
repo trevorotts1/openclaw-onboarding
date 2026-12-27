@@ -376,6 +376,21 @@ class FakeExternalClient:
         raise AssertionError("external path must not read agentActionCapture")
 
 
+class ReleaseIdentityTests(unittest.TestCase):
+    def test_profile_and_service_must_match_every_identity_field(self):
+        from release_packet import _bound_scope
+        scope = _responder_scope(permissionRevision=PERMISSION)
+        profile = dict(scope)
+        profile["commandOrigin"] = profile.pop("origin")
+        self.assertTrue(_bound_scope(profile, scope))
+        for key in scope:
+            with self.subTest(key=key):
+                self.assertFalse(_bound_scope(profile, {**scope, key: "other"}))
+                self.assertFalse(_bound_scope(profile, {k: v for k, v in scope.items() if k != key}))
+        self.assertFalse(_bound_scope(profile, {**scope, "extra": "unused"}))
+        self.assertFalse(_bound_scope({**profile, "locationId": None}, {**scope, "locationId": None}))
+
+
 class ExternalPlanTests(unittest.TestCase):
     def test_external_certification_refuses_native_agent_and_translation_evidence(self):
         from crm.ats_contract import _external_evidence_matches
@@ -1724,6 +1739,8 @@ class ExternalWorkerTests(unittest.TestCase):
                 patch.object(notices, "bind_page_task", return_value=None):
             self.assertIs(worker.install_one(), True)
 
+        self.assertEqual([data.get("namePolicyVersion") for action, data in post_calls
+                          if action == "claim"], ["2"])
         reported = []
         for action, data in post_calls:
             if isinstance(data, dict) and isinstance(data.get("bindings"), dict):

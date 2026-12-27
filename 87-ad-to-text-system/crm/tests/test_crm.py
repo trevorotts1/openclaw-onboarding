@@ -175,6 +175,31 @@ class RecoveryTests(unittest.TestCase):
 
 class PlanTests(unittest.TestCase):
     @patch.dict(os.environ, {"AD_TO_TEXT_GUARD_URL": "https://private.example.test/v1/guard"})
+    def test_reviewed_name_policy_is_shared_by_preview_and_install(self):
+        job = example_job()
+        answers = job["answers"]
+        answers["goal"] = job["goal"]
+        fragment = "<a>Text Me Now</a>"
+        legacy = plan.conversation_preview(answers)
+        self.assertEqual(legacy["promptDigest"],
+                         "80ab871e044dd0ecf132ef232e2ba214f80c5ea7e8bb34fbd1d79293a15894d8")
+        self.assertEqual(legacy["prompt"], plan.install_plan(job, fragment)["prompt"])
+        answers["namePolicyVersion"] = "2"
+        prompt = plan.conversation_preview(answers)["prompt"]
+        self.assertEqual(prompt, plan.install_plan(job, fragment)["prompt"])
+        self.assertIn("skip any name question", prompt)
+        self.assertIn("only after giving value", prompt)
+        self.assertIn("Continue without it", prompt)
+        self.assertIn("actual booking requires a name", prompt)
+        self.assertNotIn("unless the required action needs it", prompt)
+        for value in (None, 2, "1", "3", "", "2 ", True):
+            answers["namePolicyVersion"] = value
+            with self.subTest(version=value), self.assertRaises(crm.InstallationBlocked):
+                plan.conversation_preview(answers)
+            with self.subTest(version=value), self.assertRaises(crm.InstallationBlocked):
+                plan.install_plan(job, fragment)
+
+    @patch.dict(os.environ, {"AD_TO_TEXT_GUARD_URL": "https://private.example.test/v1/guard"})
     def test_only_goal_specific_fields_and_trusted_guard(self):
         chosen = plan.install_plan(example_job(), "<a>Text Me Now</a>")
         self.assertEqual(chosen["guard"], "https://private.example.test/v1/guard")
