@@ -1,5 +1,5 @@
 {
-  "onb_sha": "4104d9f0b63e2a26559e8528aeb34323523c868e",
+  "onb_sha": "f679871050ec6aab73427eb3e88532cf72bcec29",
   "cc_sha": "5e97c11d84c6a0989e2f628d2bc7ddaa91050c50",
   "onb_version": "v28.0.28",
   "cc_version": "v8.0.84",
@@ -7,7 +7,7 @@
   "sources": {
     "onboarding": {
       "version": "v28.0.28",
-      "sha": "4104d9f0b63e2a26559e8528aeb34323523c868e"
+      "sha": "f679871050ec6aab73427eb3e88532cf72bcec29"
     },
     "n999": {
       "version": "2.0.0",
