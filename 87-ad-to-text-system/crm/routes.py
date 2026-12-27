@@ -350,6 +350,10 @@ def verify_external_saved_graph(plan, bindings, capture, guard, definition, *, m
         raise InstallationBlocked("External workflow actions must be one custom_webhook guard and one end")
     guard_action, end_action = guards[0], ends[0]
     guard_id, end_id = guard_action["id"], end_action["id"]
+    if _action_metadata(guard_action) != _action_metadata(nodes["guard"]):
+        raise InstallationBlocked("The saved external guard changes the authorized action type")
+    if _action_metadata(end_action) != _action_metadata(end_node):
+        raise InstallationBlocked("The saved external end changes the authorized action type")
     for action in actions:
         if action.get("goto") or action.get("branches"):
             raise InstallationBlocked("External actions cannot branch")
@@ -407,6 +411,11 @@ def verify_external_saved_graph(plan, bindings, capture, guard, definition, *, m
         if expected_folders and any(definition.get("folderId") != folder for folder in expected_folders):
             raise InstallationBlocked("The saved external workflow folder changed")
     return root
+
+
+def _action_metadata(node):
+    """Bind the compiler's optional execution fields with their original JSON types."""
+    return digest({key: node[key] for key in ("workflowsActionType", "isMarketplaceAction") if key in node})
 
 
 def verify_saved_graph(plan, bindings, capture, guard, definition, *, managed):
@@ -480,6 +489,8 @@ def verify_saved_graph(plan, bindings, capture, guard, definition, *, managed):
         if (not expected.get("type") or row.get("type") != expected["type"]
                 or not isinstance(attributes, dict)):
             raise InstallationBlocked(f"The saved {role} step differs from the authorized native control")
+        if _action_metadata(row) != _action_metadata(expected):
+            raise InstallationBlocked(f"The saved {role} step changes the authorized action metadata")
         rendered = render(expected.get("attributes"), role)
         if role == "assignment" and isinstance(rendered, dict):
             if "assignedEmployeeId" in rendered and rendered["assignedEmployeeId"] != values["AGENT_ID"]:

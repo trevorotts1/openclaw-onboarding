@@ -7,7 +7,7 @@ import sys
 import time
 
 from connection import post
-from provider_feed import DAY, allowed_contact, check_page, parse, pilot_contacts, require, scope_of, scopes
+from provider_feed import DAY, allowed_contact, check_page, history_event, parse, pilot_contacts, require, scope_of, scopes
 
 
 def source_module():
@@ -18,7 +18,7 @@ def import_history(event):
     # Leave the whole live claim window, including registration grace, to
     # the real-time transaction. Never consume those provider IDs early.
     require(allowed_contact(event) and event["atMs"] <= int(time.time() * 1000) - 180000)
-    data = {**event, "historical": True, "recordOnly": True}
+    data = {**history_event(event), "historical": True, "recordOnly": True}
     if event["stream"] == "inbound":
         reply = post("events/inbound", {**data, "replyPermitted": False}, True)
         require(reply["decision"] in ("ignore", "review", "record-only"))

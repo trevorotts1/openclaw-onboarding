@@ -172,9 +172,11 @@ def _create_agent(api, state, plan, readiness, bridge, body, agent_name):
 def attach_agent_actions(api, state, plan, agent_id, readiness, bridge):
     capture = bridge.agent_action_capture(plan, agent_id)
     hours = captured_working_hours(capture)
+    receipt = capture.get("translationReceipt")
     if (capture.get("schema") != "ats.ghl.actions-capture.v1"
             or capture.get("locationId") != api.location or capture.get("revision") != plan["revision"]
-            or capture.get("goal") != plan["goal"] or not capture.get("translationReceipt")):
+            or capture.get("goal") != plan["goal"]
+            or type(receipt) is not str or not receipt.strip()):
         raise InstallationBlocked("The approved Skill 38 action capture is unavailable for this deployment")
     hours_endpoint = f"/conversation-ai/agents/{agent_id}/working-hours"
 

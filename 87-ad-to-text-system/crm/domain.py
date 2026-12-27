@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack
 from datetime import datetime
+import os
 import re
 import time
 
@@ -19,6 +20,12 @@ from .plan import FOLDER, https, identity
 
 _IDS = ("funnelFolderId", "funnelId", "stepId", "pageId")
 _OPERATION = "funnel-domain"
+
+
+def publication_permitted(plan):
+    """A connected domain exposes the saved page at its URL at once."""
+    draft_only = os.environ.get("GOHIGHLEVEL_DRAFT_ONLY", "").strip().lower() in ("1", "true", "yes", "on")
+    return isinstance(plan, dict) and plan.get("publish") is True and not draft_only
 
 
 def write_intent(capture):
@@ -148,6 +155,10 @@ def read_domain(client, page, ui, plan, bindings):
 
 
 def bind_domain(client, page, ui, plan, bindings, state):
+    if not publication_permitted(plan):
+        raise InstallationBlocked(
+            "Binding a connected domain exposes the saved page and CTA at its approved URL; "
+            "explicit publication approval is required")
     capture = domain_capture(client, plan, bindings)
     if plan.get("commandRevision") is not None or state.state.get("scope") != identity(plan):
         raise InstallationBlocked("Domain assignment requires the original campaign installation journal")
@@ -229,6 +240,14 @@ def _inventory(client, *, redirects=False):
         if len(seen) == count:
             return seen
     raise InstallationBlocked("The location route inventory exceeds the approved read limit")
+
+
+def require_unbound_funnel(client, plan, folder_id, funnel_id):
+    """A resumed funnel can have acquired a live host since its creation."""
+    row = _inventory(client).get(funnel_id)
+    if (not row or row.get("type") != "funnel" or row.get("parentId") != folder_id
+            or row.get("name") != plan["name"] or row.get("domainId") != ""):
+        raise InstallationBlocked("Draft writes require the exact campaign funnel with no connected domain")
 
 
 def _connected(client, capture, raw):

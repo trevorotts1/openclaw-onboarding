@@ -47,6 +47,9 @@ EOF
 cat > "$G/appointment-booking.md" <<'EOF'
 # Conversation Workflow: Appointment Booking
 
+declares
+calendars: default: CAL_ID_A
+
 ## What the agent does
 
 ### Phase 1 - Qualify

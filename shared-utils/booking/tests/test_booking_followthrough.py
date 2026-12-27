@@ -13,6 +13,7 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -387,6 +388,29 @@ class DeclineTests(BookingCase):
         offer = eng.offer_slots("consult", now=NOW)
         self.assertEqual((offer.stage, len(offer.slots)), ("beyond_window", 1))
 
+    def test_only_exact_next_fallback_is_bookable(self):
+        self.eng.policy = replace(self.policy, max_window_days=7,
+                                  offer_next_available_beyond_window=True)
+        first, last = slot(10, 9), slot(17, 8)
+        crossing, past = slot(10, 8, minutes=30), slot(17, 9)
+        self.avail.free = [past, last, crossing, first]
+        args = dict(purpose="consult", contact_id="c1", confirmed=True, now=NOW)
+        self.assertEqual(self.eng.offer_slots("consult", now=NOW).slots, (first,))
+        for candidate in (crossing, last, past):
+            self.assertRefused(R_OUTSIDE_POLICY, self.eng.book, slot=candidate, **args)
+        self.avail.free.append(slot(5))
+        self.assertRefused(R_OUTSIDE_POLICY, self.eng.book, slot=first, **args)
+        self.assertEqual(self.store.counts()["actions"], 0)
+        self.avail.free.remove(slot(5))
+        booked = self.eng.book(slot=first, **args)
+        self.assertTrue(booked.claimed)
+        self.avail.free.remove(first)
+        self.assertEqual(self.eng.book(slot=first, **args).action_id, booked.action_id)
+        self.assertRefused(R_OUTSIDE_POLICY, self.eng.reschedule,
+                           booking_action_id=booked.action_id, new_slot=last, now=NOW)
+        self.assertTrue(self.eng.book(slot=last, **args).claimed)
+        self.assertEqual((len(self.provider.creates), len(self.provider.moves)), (2, 0))
+
     def test_no_availability_waitlist_path(self):
         self.avail.free = []
         policy = BookingPolicy(
@@ -482,6 +506,59 @@ class ReceiptTests(BookingCase):
         self.assertFalse(booking.claimed)
         self.assertEqual(booking.state, "unknown")
         self.assertNotIn("completion", self.store.receipts(booking.action_id))
+
+    def test_resume_applied_after_timeout_on_full_day(self):
+        self.eng.policy = replace(self.policy, daily_cap=1)
+        args = dict(purpose="consult", contact_id="c1", slot=slot(),
+                    confirmed=True, now=NOW)
+        self.provider.raise_on_create = True
+        pending = self.eng.book(**args)
+        self.assertFalse(pending.claimed)
+        self.store.reconcile_applied(pending.action_id, receipt(
+            calendar_id=CAL_A, start=slot().start.isoformat(), end=slot().end.isoformat(),
+            booked_count_includes_self=True))
+        self.avail.free.clear()
+        self.avail.booked[(CAL_A, slot().start.date())] = 1
+        self.store.close()
+        self.store = DurableStore(str(Path(self.tmp.name) / "booking.sqlite"))
+        self.eng.store = self.store
+        resumed = self.eng.book(**args)
+        self.assertTrue(resumed.claimed)
+        self.assertEqual(set(self.store.receipts(pending.action_id)),
+                         {"dispatch", "ack", "completion"})
+        self.assertFalse(resumed.receipt["booked_count_includes_self"])
+        self.assertEqual(self.eng.book(**args).action_id, pending.action_id)
+        self.assertEqual(len(self.store.attempts(pending.action_id)), 1)
+
+    def test_resume_dispatch_after_interrupted_ack(self):
+        from unittest.mock import patch
+        args = dict(purpose="consult", contact_id="c1", slot=slot(),
+                    confirmed=True, now=NOW)
+        with patch.object(self.store, "record_ack", side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                self.eng.book(**args)
+        self.avail.fail = True
+        recovered = self.eng.book(**args)
+        self.assertTrue(recovered.claimed)
+        self.assertEqual(set(self.store.receipts(recovered.action_id)),
+                         {"dispatch", "ack", "completion"})
+        self.assertEqual(len(self.provider.creates), 1)
+
+    def test_recovery_refuses_unrelated_and_incomplete_receipts(self):
+        self.provider.raise_on_create = True
+        for index, data in enumerate((dict(calendar_id=CAL_B), dict(contact_id="other"),
+                                      dict(start=slot(6).start.isoformat()),
+                                      dict(provider_booking_id=None))):
+            args = dict(purpose="consult", contact_id=str(index), slot=slot(),
+                        confirmed=True, now=NOW)
+            pending = self.eng.book(**args)
+            self.store.reconcile_applied(pending.action_id, receipt(**data))
+            if data.get("provider_booking_id", True) is None:
+                self.assertFalse(self.eng.book(**args).claimed)
+            else:
+                self.assertRefused("CONTENT_MISMATCH", self.eng.book, **args)
+            self.assertNotIn("completion", self.store.receipts(pending.action_id))
+            self.assertEqual(len(self.store.attempts(pending.action_id)), 1)
 
     def test_same_intent_writes_once(self):
         first = self.eng.book(purpose="consult", slot=slot(5, 10),

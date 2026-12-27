@@ -427,9 +427,11 @@ def approval_intent(client, plan, bindings):
                 "conversationResponder": validated["conversationResponder"],
                 "responderDigest": validated["responderDigest"],
                 "line": plan["number"]}
+    receipt = bindings.get("translationReceipt")
+    require(type(receipt) is str and bool(receipt.strip()), "unbound agent translation")
     return {"scope": client.scope, "installationId": plan["installationId"],
             "permissionRevision": plan["permissionRevision"], "draft": compile_draft(client, plan, bindings),
-            "translationReceipt": bindings["translationReceipt"], "line": plan["number"]}
+            "translationReceipt": receipt, "line": plan["number"]}
 
 
 def operator_input(client, plan, bindings):
@@ -448,8 +450,10 @@ def operator_input(client, plan, bindings):
                 "operatorSettings": {"CAF_WRITE_ACTION": action, "CAF_OBJECT_KEY": obj,
                                      "CAF_PLAN_SHA256": expected, "CAF_DRAFT_ONLY": "true"}}
     native_id(bindings.get("agentId"))
-    require(bindings.get("translationReceipt") and
-            bindings["translationReceipt"] == client.agent_action_capture(plan, bindings["agentId"])["translationReceipt"],
+    receipt = bindings.get("translationReceipt")
+    require(type(receipt) is str and bool(receipt.strip()), "unbound agent translation")
+    observed = client.agent_action_capture(plan, bindings["agentId"])
+    require(isinstance(observed, dict) and observed.get("translationReceipt") == receipt,
             "unbound agent translation")
     intent = approval_intent(client, plan, bindings)
     action = "workflow-create"

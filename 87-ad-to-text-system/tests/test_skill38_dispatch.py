@@ -394,6 +394,28 @@ class DispatcherTests(TestCase):
         signing=Ed25519PrivateKey.generate()
         write(root/'signer',signing.private_bytes(Encoding.PEM,PrivateFormat.PKCS8,NoEncryption()).decode())
         write(root/'key',signing.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo).decode())
+        from release_packet import validate
+        def check(selected, approval):
+            staged=dict(server,AD_TO_TEXT_LOCATIONS=encode([selected]))
+            stamp=fingerprint(encode(staged))
+            write(root/'server.json',staged)
+            write(root/'staged.json',dict(schema='ats.install.v2',scope=target,sha256=stamp,pilot=True))
+            validate(root,dict(approval,stageSha256=stamp),root/'signer',root/'key')
+        bare={k:v for k,v in record.items() if k!='skill38Enrollment'}
+        for responder in ('native_ghl','crm_sender_pro'):
+            selected=dict(profile,conversationResponder=responder)
+            selected.pop('openclawAgentId')
+            check(selected,bare)
+            with self.assertRaisesRegex(ValueError,'Only an OpenClaw'):
+                check(selected,record)
+        with self.assertRaisesRegex(ValueError,'OpenClaw release'):
+            check(profile,bare)
+        for updates in (dict(probe=dict(probe,contactId='other')),dict(readbackUrl='http://example.invalid/read'),
+                        dict(route=dict(proposed,agentId='other')),dict(route=dict(proposed,parallelIngress=True)),
+                        dict(route=dict(proposed,masterFilesDir='relative')),dict(route=dict(proposed,receivingNumber='+12025550199'))):
+            altered=dict(record,skill38Enrollment=dict(record['skill38Enrollment'],**updates))
+            with self.subTest(fields=list(updates)), self.assertRaises(ValueError):
+                check(profile,altered)
         receipt=prepare(root,record,root/'signer',root/'packet',root/'key')
         args=(root/'packet',root/'record',root/'key',root/'host')
         policy['conversation']=dict(observedAtMs=observed*1000,evidenceRef='test',record=dict(
@@ -425,4 +447,11 @@ class DispatcherTests(TestCase):
             write(root/'record',dict(record,businessName='other'))
             with self.assertRaises(ValueError): enroll(*args,apply=True)
             self.assertEqual(opener.return_value.open.call_count,4)
+            write(root/'record',record)
+            policy['message']['record']['status']='opt_out'
+            with self.assertRaises(ValueError): enroll(*args)
+            policy['message']['record']['status']=None
+            policy['message']['record']['body']='STOP'
+            with self.assertRaises(ValueError): enroll(*args)
+            policy['message']['record']['body']=self.event['body']
         self.assertFalse(self.calls or self.turns)

@@ -37,6 +37,92 @@ def read_public_key(path):
     return key
 
 
+def _validate_responder_choice(profile, record=None):
+    """Bind the signed profile's native/OpenClaw choice to its release proof."""
+    if not isinstance(profile, dict):
+        raise ValueError("Release profile must be a JSON object")
+    from crm.responder import RESPONDERS
+    responder = profile.get("conversationResponder")
+    if "conversationResponder" in profile:
+        require(type(responder) is str and responder in RESPONDERS,
+                "Release profile names an unsupported conversation responder")
+    if "openclawAgentId" in profile:
+        agent_pin = profile.get("openclawAgentId")
+        require(responder == "openclaw" and isinstance(agent_pin, str)
+                and re.fullmatch(r"[a-zA-Z0-9_-]{1,160}", agent_pin),
+                "OpenClaw agent pin requires the OpenClaw responder")
+    if record is not None:
+        require(isinstance(record, dict), "Release record must be a JSON object")
+    if responder != "openclaw":
+        if record is not None:
+            require("skill38Enrollment" not in record,
+                    "Only an OpenClaw release may carry a Skill 38 enrollment record")
+        return
+    if record is None:
+        return
+    from crm.plan import https
+    from crm.journal import InstallationBlocked
+    from skill38_installation import ROUTE_KEYS
+    enrollment = record.get("skill38Enrollment")
+    require(isinstance(enrollment, dict)
+            and set(enrollment) == {"schema", "route", "probe", "readbackUrl"}
+            and enrollment.get("schema") == "ats.skill38-enrollment.v1",
+            "OpenClaw release requires an approved Skill 38 enrollment and readback")
+    try:
+        url = https(enrollment["readbackUrl"])
+    except InstallationBlocked:
+        raise ValueError("Use the approved HTTPS readback service") from None
+    require(url.path and not url.query and "@" not in url.netloc, "Invalid readback service")
+    route = enrollment.get("route")
+    require(isinstance(route, dict) and set(route) == ROUTE_KEYS - {"schema", "scope", "locationName", "releaseDigest"},
+            "Skill 38 enrollment route is incomplete or malformed")
+    require(isinstance(route["campaignId"], str) and bool(route["campaignId"].strip())
+            and type(route["revision"]) is int and route["revision"] > 0,
+            "Skill 38 enrollment campaign identity is invalid")
+    lines = profile.get("lines")
+    number = route["receivingNumber"]
+    require(isinstance(lines, list)
+            and isinstance(number, str)
+            and re.fullmatch(r"\+[1-9][0-9]{7,14}", number) is not None
+            and number in lines,
+            "Skill 38 enrollment receiving line is not in the signed profile")
+    require(isinstance(route["hostname"], str)
+            and re.fullmatch(
+                r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}",
+                route["hostname"]) is not None
+            and isinstance(route["hook"], str)
+            and re.fullmatch(r"[a-zA-Z0-9_-]+", route["hook"]) is not None
+            and route["hook"] not in ("agent", "wake"),
+            "Skill 38 enrollment host or hook is invalid")
+    agent = route["agentId"]
+    require(isinstance(agent, str)
+            and re.fullmatch(r"[a-zA-Z0-9_-]{1,160}", agent) is not None
+            and profile.get("openclawAgentId", agent) == agent,
+            "Skill 38 enrollment agent differs from the signed profile")
+    require(isinstance(route["playbookId"], str)
+            and re.fullmatch(r"[a-z0-9][a-z0-9-]*", route["playbookId"]) is not None
+            and all(isinstance(route[key], str)
+                    and re.fullmatch(r"[a-f0-9]{64}", route[key]) is not None
+                    for key in ("playbookSha256", "templateSha256"))
+            and route["parallelIngress"] is False
+            and all(isinstance(route[key], str) and "\x00" not in route[key]
+                    and Path(route[key]).is_absolute() and ".." not in Path(route[key]).parts
+                    for key in ("masterFilesDir", "openclawConfig"))
+            and Path(route["openclawConfig"]).name == "openclaw.json",
+            "Skill 38 enrollment playbook or mapping proof is invalid")
+    probe = enrollment.get("probe")
+    probe_keys = {"contactId", "conversationId", "messageId"}
+    require(isinstance(probe, dict) and set(probe) == probe_keys
+            and all(isinstance(probe[key], str)
+                    and re.fullmatch(r"[a-zA-Z0-9_-]{1,160}", probe[key]) is not None
+                    for key in probe_keys),
+            "Skill 38 enrollment buyer probe is incomplete or malformed")
+    if profile.get("pilotOnly") is True:
+        contacts = profile.get("pilotContactIds")
+        require(isinstance(contacts, list) and probe["contactId"] in contacts,
+                "The Skill 38 probe must use an approved pilot contact")
+
+
 def validate(directory, record, signer, public_key=None):
     """Check every local release precondition without writing or signing anything."""
     server = read(directory/"server.json")
@@ -45,6 +131,7 @@ def validate(directory, record, signer, public_key=None):
     require(server.get("AD_TO_TEXT_ENABLED")=="0" and server.get("AD_TO_TEXT_STOP_BUILDS")=="1")
     profiles=json.loads(server["AD_TO_TEXT_LOCATIONS"])
     p, = profiles
+    _validate_responder_choice(p, record)
     pilot=p["pilotOnly"]
     # The staged service keys are bound by the signed serviceHash. Refuse a
     # malformed or re-scoped key record rather than signing an unknown shape.
@@ -152,6 +239,7 @@ def verify(packet_path, public_key_path):
     grant = json.loads(raw)
     profiles = json.loads(packet.get("AD_TO_TEXT_LOCATIONS","null"))
     p, = profiles
+    _validate_responder_choice(p)
     require(grant.get("schema")=="ats.release.v1")
     require(grant.get("profileHash")==fingerprint(packet["AD_TO_TEXT_LOCATIONS"])
             and grant.get("serviceHash")==fingerprint(packet["AD_TO_TEXT_SERVICE_KEYS"]))
