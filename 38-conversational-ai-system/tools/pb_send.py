@@ -171,6 +171,7 @@ def _reply_scope(args, store):
     ats.require(binding and binding["digest"] == event["payload_sha256"])
     # The CRM contact ID is used by the transport. Consent and human takeover
     # must resolve to exactly one verified person in the tenant's own ledger.
+    ats.require(Path(args.handoff_db or args.identity_db).resolve() == Path(args.identity_db).resolve())
     identities = _load("tenant_identity").TenantIdentity(args.identity_db)
     try:
         people = {identities.resolve(args.tenant, kind, binding["phone"])

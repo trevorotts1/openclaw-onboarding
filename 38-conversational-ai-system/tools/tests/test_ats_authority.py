@@ -48,6 +48,8 @@ def run(ws, command, mid="first", use_route=True):
     else:
         argv += ["--inbound-message-id", mid, "--identity-db", ws["identity"], "--text", "Answer",
                  "--channel", "sms", "--transport", "journal", "--journal", ws["journal"]]
+    if command == "reply" and ws.get("handoff"):
+        argv += ["--handoff-db", ws["handoff"]]
     rc, out = base._run(argv)
     assert "private request" not in out and "+1555" not in out
     return rc
@@ -156,3 +158,10 @@ def test_ambiguous_authority(route):
     proof.update(continuationVerified=True)
     assert run(ws,"admit") == 4
     assert not base._sends(ws)
+
+
+def test_cannot_replace_handoff_ledger(route):
+    ws, _, _, _ = route
+    assert run(ws, "admit") == 0
+    ws["handoff"] = str(Path(ws["dir"]) / "other.sqlite")
+    assert run(ws, "reply") == 4 and not base._sends(ws)
