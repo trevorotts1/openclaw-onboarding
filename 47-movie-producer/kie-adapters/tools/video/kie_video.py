@@ -143,7 +143,7 @@ def _real_kie_key(raw):
     block = _embedded_block(_SECRET_BEGIN, _SECRET_END)
     if block is None:
         return None  # no gate available at all: fail closed
-    return raw if _exec_module(block, "kie_image.py#embedded-secret-helper").looks_like_real_key(raw, "KIE_API_KEY") else None
+    return raw if _exec_module(block, str(_embedded_sibling())).looks_like_real_key(raw, "KIE_API_KEY") else None
 
 
 # ---------------------------------------------------------------------------
@@ -186,6 +186,11 @@ def _embedded_block(begin: str, end: str) -> Any:
     return text[text.index(begin):text.index(end)]
 
 
+def _embedded_sibling() -> Path:
+    """The real sibling kie_image.py used as __file__ for embedded code so __file__-based lookups work."""
+    return Path(__file__).resolve().parents[1] / "graphics" / "kie_image.py"
+
+
 def _kie_client() -> Any:
     """-> (client module with Adapter / KieError, path label). Printed once per process."""
     global _CLIENT
@@ -200,7 +205,7 @@ def _kie_client() -> Any:
         else:
             block = _embedded_block(_EMBED_BEGIN, _EMBED_END)
             if block is not None:
-                _CLIENT = (_exec_module(block, "kie_image.py#embedded-skill-74-client"), "embedded")
+                _CLIENT = (_exec_module(block, str(_embedded_sibling())), "embedded")
                 print("[kie-47] path=embedded mode=active (Skill 74 not installed; generated copy from kie_image.py)", file=sys.stderr)
     return _CLIENT
 
