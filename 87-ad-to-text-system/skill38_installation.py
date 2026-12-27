@@ -171,7 +171,8 @@ def _route(rec, request):
             and request['revision']==rec['revision'] and all(request[k]==v for k,v in ids.items()),
             'out of scope')
     line=rec['receivingNumber']
-    current=snapshot(dict(thread,locationId=site['locationId'],messageId=request['messageId'],to=line),_campaign(rec))
+    current=snapshot(dict(thread,locationId=site['locationId'],messageId=request['messageId'],to=line),_campaign(rec),
+                     include_first_name=True)
     _validate_policy(rec,request,ids,current)
     permission,owner=current['permission'],current['ownership']
     item,model,playbook,_=_installed(rec)
@@ -197,6 +198,9 @@ def _route(rec, request):
         registeredPlaybookPath=ref,hookPlaybookPath=ref,hookPath=hook,mappedPath=hook,mappedId=hook,
         agentId=agent,mappedAgentId=agent,resolvedModel=model,name=name,locationName=rec['locationName'],
         registeredHookUrl='https://'+rec['hostname']+'/hooks/'+hook,parallelIngress=False,
+        firstName=(current['contact'].get('firstName') if current['contact'].get('evidenceRef')
+                   and type(current['contact'].get('observedAtMs')) is int
+                   and 0<=time.time()*1000-current['contact']['observedAtMs']<=15000 else None),
         observedAtMs=stamp,responderEvidence=evidence)
 
 

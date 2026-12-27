@@ -196,6 +196,53 @@ class DispatcherTests(TestCase):
         routes=[dict(self.request,number=self.request['to'],prefix='EXAM')]
         return root,home,record,write,playbooks,policy,routes
 
+    def _dispatch_contact(self, contact, *, continuing=False):
+        import skill38_installation as host
+        import source_reader as source
+        record, policy, routes = self.contact_fixture
+        self.queue(continuing=continuing)
+        def policy_read(scope, operation, lookup):
+            self.assertEqual(operation, 'policy')
+            return dict(lookup=lookup, readback=policy)
+        with patch.object(host, 'live_routes', return_value=routes), \
+                patch.object(source, 'registered_number', return_value=None), \
+                patch.object(source, 'message_read', return_value={}), \
+                patch.object(source, 'conversation_read', return_value={}), \
+                patch.object(source, 'request_read', side_effect=policy_read), \
+                patch.object(source, 'HighLevel') as api:
+            api.return_value.active_number.return_value = {'phoneNumber': self.request['to'], 'capabilities': {'sms': True}}
+            api.return_value.request.return_value = {'contact': contact}
+            result = d.dispatch_one(host._mapped_hook(record))
+            api.return_value.request.assert_called_once_with('GET', '/contacts/' + self.request['contactId'])
+            return result
+
+    def _contact(self):
+        _, _, record, _, _, policy, routes = self._fixture()
+        routes[0]['messageRead'] = 'message'
+        self.contact_fixture = record, policy, routes
+        return dict(id=self.event['contactId'], locationId=self.event['locationId'], phone=self.event['from'], dnd=False)
+
+    def test_verified_first_name_reaches_hook(self):
+        self.assertEqual(self._dispatch_contact(dict(self._contact(), firstName='Renée')), 'hook-accepted')
+        self.assertEqual(self.turns[0]['first_name'], 'Renée')
+
+    def test_missing_then_declined_first_name_preserves_reply(self):
+        contact = self._contact()
+        self.assertEqual(self._dispatch_contact(contact), 'hook-accepted')
+        self.assertEqual(self.turns[0]['first_name'], '')
+        self.request['messageId'] = 'message-next'
+        self.event.update(messageId='message-next', body='I prefer not to share a name. Which times are open?')
+        self.result['claimId'] = 'next-lease'
+        self.assertEqual(self._dispatch_contact(contact, continuing=True), 'hook-accepted')
+        self.assertEqual(self.turns[1]['session_key'], self.turns[0]['session_key'])
+        self.assertEqual(self.turns[1]['first_name'], '')
+        self.assertEqual(self.turns[1]['message_body'], self.event['body'])
+
+    def test_foreign_contact_name_never_reaches_hook(self):
+        other = dict(self._contact(), id='other-contact', firstName='Renée')
+        self.assertEqual(self._dispatch_contact(other), 'blocked')
+        self.assertEqual(self.turns, [])
+
     def test_installed_binding_and_scoped_read(self):
         import socket, socketserver
         import skill38_installation as host

@@ -80,12 +80,20 @@ def prepare_handoff(db, proof, *, verify_claim, resolve_route):
     hook = text(route,'hookPath')
     require(re.fullmatch('[a-zA-Z0-9_-]+',hook) and route.get('mappedPath') == route.get('mappedId') == hook
             and route.get('mappedAgentId') == text(route,'agentId'), 'invalid mapped route')
+    # Only use the verified contact on this fresh route. Untrusted text,
+    # sender IDs, placeholders and malformed names are never name sources.
+    value = route.get('firstName')
+    first = value.strip() if isinstance(value, str) else ''
+    if (len(first) > 80 or not first[:1].isalpha() or
+            not all(c.isalpha() or c in " -'’." for c in first) or
+            first.casefold() in ('null','none','unknown','undefined','n.a.')):
+        first = ''
     body = dict(id=hook, match=hook, action='agent', agent_id=route['agentId'],
                 model=text(route,'resolvedModel'), wakeMode='now', name=text(route,'name'),
                 session_key='hook:ghl:sms:' + e['contactId'],
                 messageTemplate='Respond as the Sales agent and reply to this contact via the GHL Conversations API per TOOLS.md',
                 deliver=False, timeoutSeconds=300, channel='sms', to=phone, thinking='medium',
-                contact_id=e['contactId'], message_id=e['messageId'], first_name=text(e,'firstName',True),
+                contact_id=e['contactId'], message_id=e['messageId'], first_name=first,
                 last_name=text(e,'lastName',True), email=text(e,'email',True), phone=phone,
                 subject=text(e,'subject',True), message_body=text(e,'messageBody'),
                 location_id=e['locationId'], location_name=text(route,'locationName'))
