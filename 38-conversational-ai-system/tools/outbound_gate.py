@@ -227,7 +227,27 @@ def dispatch(store: DurableStore,
         tenant = action.get("tenant_id")
         contact = action.get("canonical_contact_id")
         if tenant and contact:
-            epoch = ledger.expect(tenant, contact)
+            try:
+                token = ledger.expect(tenant, contact)
+                if not (isinstance(token, tuple) and len(token) == 3
+                        and token[0] == tenant and token[1] == contact
+                        and isinstance(token[2], int)
+                        and not isinstance(token[2], bool)):
+                    raise ValueError("malformed suppression epoch token")
+                epoch = token
+            except Exception as exc:
+                # A fence that cannot be read is a fence that cannot pass:
+                # block before the gate is trusted and before anything is sent.
+                reason = "suppression_ledger_unreadable:" + type(exc).__name__
+                try:
+                    store.apply_gate_block(action_id, STATE_SUPPRESSED,
+                                           "gate:" + reason, now=ts)
+                except DurableStoreError:
+                    pass
+                return DispatchOutcome(
+                    ST_BLOCKED, action_id, attempt_no=attempt_no,
+                    verdict="SUPPRESSED",
+                    note="suppression ledger read failed: " + reason)
 
     # 1. FRESH verdict for THIS attempt.
     verdict = evaluate_gate(evaluator, ctx, now=ts, fence=fence)

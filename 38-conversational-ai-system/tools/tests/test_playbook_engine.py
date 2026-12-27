@@ -794,5 +794,61 @@ class TestTagsUsed(unittest.TestCase):
         )
 
 
+class TestCalendarMapRegressions(unittest.TestCase):
+    def test_calendar_map_validation_and_contract(self):
+        conditional = GOOD.replace(
+            "calendars: default: CAL_ID_A, on-site estimate: CAL_ID_B",
+            "calendars: default: CAL_ID_A, on-site estimate: "
+            "if ZHC-service-area-confirmed then CAL_ID_B else CAL_ID_C",
+        )
+        parsed = engine.parse_playbook(conditional)
+        self.assertEqual(engine.validate_playbook(parsed), [])
+        contract = engine.write_build_contract(
+            parsed, "conditional-booking", "conditional-booking.md"
+        )
+        self.assertEqual(
+            contract["calendars"],
+            [
+                {"key": "default", "id": "CAL_ID_A"},
+                {"key": "on-site estimate", "id": "CAL_ID_B"},
+                {"key": "on-site estimate", "id": "CAL_ID_C"},
+            ],
+        )
+        no_map = GOOD.replace(
+            "calendars: default: CAL_ID_A, on-site estimate: CAL_ID_B\n", ""
+        )
+        self.assertTrue(
+            any(
+                "without a declares calendars map" in defect
+                for defect in engine.validate_playbook(engine.parse_playbook(no_map))
+            )
+        )
+        malformed = GOOD.replace(
+            "calendars: default: CAL_ID_A, on-site estimate: CAL_ID_B",
+            "calendars: default: CAL_ID_A, estimate: "
+            "if ZHC-service-area-confirmed then CAL_ID_B",
+        )
+        malformed_parsed = engine.parse_playbook(malformed)
+        self.assertTrue(
+            any(
+                "not a valid if ... then ... else ... rule" in defect
+                for defect in engine.validate_playbook(malformed_parsed)
+            )
+        )
+        malformed_contract = engine.write_build_contract(
+            malformed_parsed, "malformed-booking", "malformed-booking.md"
+        )
+        self.assertEqual(
+            malformed_contract["calendars"],
+            [{"key": "default", "id": "CAL_ID_A"}],
+        )
+        self.assertTrue(
+            any(
+                "unsupported conditional" in warning
+                for warning in malformed_contract["warnings"]
+            )
+        )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

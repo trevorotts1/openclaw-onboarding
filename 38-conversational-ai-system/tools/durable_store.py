@@ -238,16 +238,20 @@ class DurableStore:
         self.path = str(path)
         self._db = sqlite3.connect(self.path, timeout=30.0,
                                    isolation_level=None)  # explicit BEGIN only
-        self._db.row_factory = sqlite3.Row
-        # busy_timeout first: switching to WAL takes a database-wide lock, and
-        # two processes opening the same new file must wait rather than fail.
-        # SQLite does not always invoke the busy handler for the journal_mode
-        # change itself, so that one statement is retried explicitly.
-        self._db.execute("PRAGMA busy_timeout=30000")
-        self._retry(lambda: self._db.execute("PRAGMA journal_mode=WAL").fetchone(),
-                    what="journal_mode=WAL")
-        self._db.execute("PRAGMA synchronous=FULL")   # a committed effect survives a kill
-        self._retry(lambda: self._db.executescript(_SCHEMA), what="schema")
+        try:
+            self._db.row_factory = sqlite3.Row
+            # busy_timeout first: switching to WAL takes a database-wide lock, and
+            # two processes opening the same new file must wait rather than fail.
+            # SQLite does not always invoke the busy handler for the journal_mode
+            # change itself, so that one statement is retried explicitly.
+            self._db.execute("PRAGMA busy_timeout=30000")
+            self._retry(lambda: self._db.execute("PRAGMA journal_mode=WAL").fetchone(),
+                        what="journal_mode=WAL")
+            self._db.execute("PRAGMA synchronous=FULL")   # a committed effect survives a kill
+            self._retry(lambda: self._db.executescript(_SCHEMA), what="schema")
+        except BaseException:
+            self._db.close()
+            raise
 
     def _retry(self, fn, *, what: str, deadline_s: float = 30.0):
         """Retry a statement that can lose an opening race between processes."""

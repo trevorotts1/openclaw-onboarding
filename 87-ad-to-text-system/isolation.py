@@ -47,6 +47,30 @@ def state(env):
     return root
 
 
+def ensure_state_directory(directory):
+    """Create descendants only. Never recreate a missing installation root."""
+    directory = Path(directory)
+    configured = os.environ.get("AD_TO_TEXT_CRM_STATE_DIR")
+    if not configured or not directory.is_relative_to(configured):
+        # Separate operator paths and standalone callers keep their own roots.
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return
+    root = Path(configured)
+    if any(key in os.environ for key in FIELDS.values()) or (root / "identity.json").exists():
+        state(os.environ)
+    else:
+        # Standalone callers without an installation must supply an existing private root.
+        private(root, True)
+    current = root
+    for part in directory.relative_to(root).parts:
+        if part == "..":
+            raise ValueError("Invalid private state path")
+        current = current / part
+        current.mkdir(mode=0o700, exist_ok=True)
+        if current.is_symlink():
+            raise ValueError("Invalid private state path")
+
+
 EDGE_FILE = "AD_TO_TEXT_ACCESS_FILE"
 
 

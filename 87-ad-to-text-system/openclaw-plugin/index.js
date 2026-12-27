@@ -42,7 +42,8 @@ export default {
         ctx.channel!=='telegram'||!config.accountId||ctx.accountId!==config.accountId||
         !/^[1-9]\d{3,19}$/.test(sender)||sender!==config.senderId||peer!==config.privateFrom||
         ![sender,'telegram:'+sender,'telegram:direct:'+sender].includes(peer)||
-        ctx.messageThreadId!=null||ctx.threadParentId!=null||
+        ctx.messageThreadId!=null||ctx.threadParentId!=null||ctx.threadId!=null||ctx.parentConversationId!=null||
+        ctx.isGroup===true||
         (ctx.chatType&&ctx.chatType!=='direct')||!config.ownerChatId)return fallback;
      if((await ctx.assertOwnerCurrent())===false)return fallback;
      const origin=new URL(dispatchEnvironment(config).CC_PUBLIC_URL);
@@ -64,8 +65,10 @@ export default {
      if(launch.paired&&!launch.opened){
       await sleep(5500);
       if((await ctx.assertOwnerCurrent())===false)return fallback;
-      const ack=await dispatch('opened',metadata,id);
-      if(ack.opened===true&&launch.campaignId&&ack.campaignId===launch.campaignId)launch.opened=true;
+      try{
+       const ack=await dispatch('opened',metadata,id);
+       if(ack.opened===true&&launch.campaignId&&ack.campaignId===launch.campaignId)launch.opened=true;
+      }catch{/* Keep the one-use link when the acknowledgement lookup fails. */}
      }
      if((await ctx.assertOwnerCurrent())===false)return fallback;
      return launch.opened?{text:'Your campaign opened on your linked device.'}:

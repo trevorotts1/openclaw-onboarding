@@ -100,6 +100,38 @@ def _split_list(value):
     return [t.strip() for t in value.split(",") if t.strip()]
 
 
+_CALENDAR_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_CALENDAR_CONDITIONAL_RE = re.compile(
+    r"^if\s+(.+?)\s+then\s+([A-Za-z0-9_-]+)\s+else\s+([A-Za-z0-9_-]+)$",
+    re.IGNORECASE,
+)
+_CALENDAR_KEYWORDS = frozenset({"if", "then", "else", "and", "or", "not"})
+
+
+def parse_calendar_conditional(value):
+    """Return (condition, then_id, else_id) for a valid conditional, else None."""
+    match = _CALENDAR_CONDITIONAL_RE.match(value)
+    if not match:
+        return None
+    condition, then_id, else_id = match.groups()
+    if condition.strip().lower() in _CALENDAR_KEYWORDS:
+        return None
+    for calendar_id in (then_id, else_id):
+        if (
+            calendar_id.lower() in _CALENDAR_KEYWORDS
+            or not _CALENDAR_ID_RE.match(calendar_id)
+        ):
+            return None
+    return condition, then_id, else_id
+
+
+def _looks_like_conditional(value):
+    return bool(
+        re.match(r"^if(?:\s|$)", value, re.IGNORECASE)
+        or re.search(r"(?:^|\s)(?:then|else)(?:\s|$)", value, re.IGNORECASE)
+    )
+
+
 def _strip_fence(lines):
     """Drop markdown code-fence lines."""
     return [ln for ln in lines if not ln.lstrip().startswith("```")]
@@ -680,6 +712,66 @@ def validate_playbook(parsed, crm_fields=None, registry_targets=None):
                 "declares tags-used entry '%s' is not '<tag> (applies|reads)'" % entry
             )
 
+    declares = parsed["declares"]
+    has_declares_block = any(
+        line.strip().lower() == "declares"
+        for line in _strip_fence((parsed.get("_raw_text") or "").splitlines())
+    )
+    calendar_entries = declares.get("calendars", [])
+    if (
+        has_declares_block
+        and not calendar_entries
+        and (
+            "book_appointment" in phase_tool_union
+            or "book_appointment" in declares["tools-used"]
+        )
+    ):
+        defects.append(
+            "playbook grants book_appointment without a declares calendars map"
+        )
+    calendar_keys = []
+    for entry in calendar_entries:
+        if ":" not in entry:
+            defects.append("declares calendars entry '%s' has no key: value" % entry)
+            continue
+        key, calendar_id = (part.strip() for part in entry.split(":", 1))
+        if not key or not calendar_id:
+            defects.append(
+                "declares calendars entry '%s' needs a non-empty purpose and calendar id"
+                % entry
+            )
+            continue
+        if not key.islower():
+            defects.append(
+                "declares calendars purpose key '%s' must be lowercase" % key
+            )
+        calendar_keys.append(key)
+        if parse_calendar_conditional(calendar_id):
+            continue
+        if _looks_like_conditional(calendar_id):
+            defects.append(
+                "declares calendars entry '%s' is not a valid if ... then ... else ... rule"
+                % entry
+            )
+            continue
+        if (
+            calendar_id.lower() in _CALENDAR_KEYWORDS
+            or not _CALENDAR_ID_RE.match(calendar_id)
+        ):
+            defects.append(
+                "declares calendars entry '%s' has an invalid calendar id" % entry
+            )
+    duplicates = sorted(
+        {key for key in calendar_keys if calendar_keys.count(key) > 1}
+    )
+    if duplicates:
+        defects.append(
+            "declares calendars has duplicate purpose key(s): %s"
+            % ", ".join(duplicates)
+        )
+    if calendar_entries and "default" not in calendar_keys:
+        defects.append("declares calendars map requires a default fallback entry")
+
     if registry_targets is not None:
         for target in seen_route_targets:
             if target not in registry_targets:
@@ -823,14 +915,42 @@ def write_build_contract(parsed, playbook_id, playbook_path, *, ats_trigger=None
             "fields: type/create_if_missing are not declared by the playbook grammar"
         )
 
-    condition_keywords = frozenset({"if", "then", "else", "and", "or", "not"})
     calendars = []
     for entry in declares["calendars"]:
         if ":" not in entry:
             warnings.append("calendars entry %r has no colon; omitted" % entry)
             continue
         key, calendar_id = (part.strip() for part in entry.split(":", 1))
-        if key.lower() in condition_keywords or calendar_id.lower() in condition_keywords:
+        if not key or not calendar_id:
+            warnings.append(
+                "calendars entry %r has an empty purpose or calendar id; omitted"
+                % entry
+            )
+            continue
+        if key.lower() in _CALENDAR_KEYWORDS:
+            warnings.append(
+                "calendars entry %r uses a reserved condition keyword as purpose key; omitted"
+                % entry
+            )
+            continue
+        conditional = parse_calendar_conditional(calendar_id)
+        if conditional:
+            calendars.append({"key": key, "id": conditional[1]})
+            calendars.append({"key": key, "id": conditional[2]})
+            continue
+        if _looks_like_conditional(calendar_id):
+            warnings.append(
+                "calendars entry %r has an unsupported conditional form; omitted"
+                % entry
+            )
+            continue
+        if (
+            calendar_id.lower() in _CALENDAR_KEYWORDS
+            or not _CALENDAR_ID_RE.match(calendar_id)
+        ):
+            warnings.append(
+                "calendars entry %r has an invalid calendar id; omitted" % entry
+            )
             continue
         calendars.append({"key": key, "id": calendar_id})
 

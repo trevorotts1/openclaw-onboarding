@@ -200,8 +200,9 @@ def _verify_readiness(plan, readiness):
     if readiness.get("goalReady") is not True:
         raise InstallationBlocked(f"Verified CRM prerequisites are missing for {plan['goal']}")
     if plan["goal"] == "book":
-        calendar = readiness.get("calendar", {})
-        if (calendar.get("locationId") != plan["locationId"] or calendar.get("active") is not True
+        calendar = readiness.get("calendar")
+        if (not isinstance(calendar, dict)
+                or calendar.get("locationId") != plan["locationId"] or calendar.get("active") is not True
                 or calendar.get("timeZone") != plan["goalFields"]["timeZone"]
                 or ("calendarId" in plan["goalFields"] and calendar.get("id") != plan["goalFields"]["calendarId"])
                 or ("bookingLink" in plan["goalFields"] and calendar.get("url") != plan["goalFields"]["bookingLink"])):
@@ -528,10 +529,17 @@ def install(job: dict, fragment: str, journal: Path, emit) -> dict:
                      and readiness.get("agentActionsApi") == "v3")
             if reuse:
                 plan["agentName"] = prior["agentName"]
-                previous = {"agentId": native_id(prior["agentId"]),
+                prior_agent_id = native_id(prior["agentId"])
+                current = api.request("GET", "/conversation-ai/agents/" + prior_agent_id, version="v3")
+                mode = current.get("mode")
+                if (current.get("id") != prior_agent_id or current.get("locationId", api.location) != api.location
+                        or mode not in ("off", "auto-pilot")):
+                    raise InstallationBlocked("Prior native agent could not be read back as the bound responder")
+                previous = {"agentId": prior_agent_id,
                             "translationReceipt": action_settings["translationReceipt"]}
-                _monitor(emit, "agent", lambda: bridge.verify_agent(plan, previous, readiness, armed=True))
-                agent = {"id": previous["agentId"], "mode": "auto-pilot", "runtime": "native_ghl",
+                _monitor(emit, "agent", lambda: bridge.verify_agent(
+                    plan, previous, readiness, armed=mode == "auto-pilot"))
+                agent = {"id": prior_agent_id, "mode": mode, "runtime": "native_ghl",
                          "nonPrimary": True, "translationReceipt": previous["translationReceipt"]}
             else:
                 agent = _monitor(emit, "agent", lambda: ensure_agent(api, state, plan, readiness, bridge))

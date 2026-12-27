@@ -60,8 +60,12 @@ def inspect_contact(expected: ContactScope, snapshot: Snapshot, *, now_ms: int) 
     by_id = {}
     matches = []
     for a in snapshot.agents:
+        # An agent without a contact tag (for example the existing default AI)
+        # has an empty tag. Only agent_id identifies a row; a tag is required
+        # to be a trimmed string when present.
         if (not isinstance(a,Agent) or a.subaccount != expected.subaccount or not valid(a.agent_id)
-                or not valid(a.tag) or a.agent_id in by_id or a.status not in ('active','paused','draft')):
+                or not (type(a.tag) is str and a.tag.strip() == a.tag)
+                or a.agent_id in by_id or a.status not in ('active','paused','draft')):
             return hold('agent-data')
         by_id[a.agent_id] = a
         if a.tag.casefold() in tags: matches.append(a)

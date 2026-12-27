@@ -328,7 +328,14 @@ def _validate_answers(answers, goal):
     if answers["voice"].strip().lower() == "custom" and not _nonempty(answers.get("custom")):
         raise InstallationBlocked("Missing approved campaign detail (custom)")
     if goal == "book":
-        if not answers.get("calendarId") and not answers.get("bookingLink"):
+        for field in ("calendarId", "bookingLink"):
+            value = answers.get(field)
+            if value not in (None, "") and not _nonempty(value):
+                raise InstallationBlocked(f"Invalid approved campaign detail ({field})")
+        calendar_id = answers.get("calendarId")
+        if calendar_id and not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", calendar_id):
+            raise InstallationBlocked("The appointment calendar identifier is invalid")
+        if not calendar_id and not answers.get("bookingLink"):
             raise InstallationBlocked("A location calendar or its approved booking link is required")
         try:
             ZoneInfo(answers["timeZone"])

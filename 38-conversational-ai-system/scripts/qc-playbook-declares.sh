@@ -195,13 +195,18 @@ def calendar_ids_from_map(entries):
     for entry in entries:
         if ":" not in entry:
             continue
-        value = entry.split(":", 1)[1]
-        for tok in re.findall(r"[A-Za-z0-9_-]+", value):
-            if tok.lower() in RESERVED_COND:
-                continue
-            if tok.startswith("ZHC-") or tok.startswith("ZHC_"):
-                continue
-            ids.append(tok)
+        value = entry.split(":", 1)[1].strip()
+        conditional = engine.parse_calendar_conditional(value)
+        if conditional:
+            ids.extend([conditional[1], conditional[2]])
+            continue
+        if engine._looks_like_conditional(value):
+            continue
+        if value.lower() in RESERVED_COND:
+            continue
+        if not engine._CALENDAR_ID_RE.match(value):
+            continue
+        ids.append(value)
     seen = set()
     out = []
     for item in ids:

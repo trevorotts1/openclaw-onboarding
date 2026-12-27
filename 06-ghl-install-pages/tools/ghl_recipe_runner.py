@@ -137,6 +137,7 @@ def run_recipe(
         run.steps.append("validate_request")
         if payload is not None:
             ro.assert_no_publication(payload)
+            ro.assert_payload_scope(payload, contract)
             run.steps.append("assert_no_publication")
 
         # 2 — admission (host/resource budget, owned by the caller).
@@ -392,7 +393,7 @@ def _selftest() -> int:
         acquire_lease=_lease, release_lease=released.append,
         authenticate=lambda: loc,
         payload={"locationId": loc, "name": "ZHC Selftest", "type": "funnel",
-                 "pageType": "draft"},
+                 "parentId": "folder-1", "pageType": "draft"},
         recipe_id="selftest-funnel",
     )
 
@@ -418,12 +419,38 @@ def _selftest() -> int:
     # Wrong authenticated location refuses before any write.
     wrong = dict(kw)
     wrong["authenticate"] = lambda: "loc-other"
-    wrong["payload"] = {"locationId": loc, "name": "ZHC Other", "type": "funnel"}
+    wrong["payload"] = {"locationId": loc, "name": "ZHC Other", "type": "funnel",
+                        "parentId": "folder-1"}
     r = run_recipe(contract, **wrong)
     if r.outcome != REFUSED or "!= contract location" not in r.error:
         errors.append(f"wrong-location run must refuse, got {r.as_dict()}")
     if not r.released:
         errors.append("a refused run must still release the lease")
+
+    # A payload naming another location or an unparented funnel refuses before write.
+    for label, bad_payload, needle in (
+        ("wrong-location", {"locationId": "loc-other", "name": "ZHC Other",
+                            "type": "funnel", "parentId": "folder-1"},
+         "!= contract location"),
+        ("missing-location", {"name": "ZHC Other", "type": "funnel",
+                              "parentId": "folder-1"},
+         "must bind its location"),
+        ("unparented", {"locationId": loc, "name": "ZHC Other", "type": "funnel"},
+         "unparented object"),
+        ("parent-alias-only", {"locationId": loc, "name": "ZHC Other",
+                               "type": "funnel", "folderId": "folder-1"},
+         "unparented object"),
+        ("wrong-parent", {"locationId": loc, "name": "ZHC Other", "type": "funnel",
+                          "parentId": "folder-2"},
+         "!= contract parent"),
+    ):
+        bad = dict(kw)
+        bad["payload"] = bad_payload
+        r = run_recipe(contract, **bad)
+        if r.outcome != REFUSED or needle not in r.error:
+            errors.append(f"{label} payload must refuse before write, got {r.as_dict()}")
+        if len(created) != 1:
+            errors.append(f"{label} payload created an object ({len(created)} creates)")
 
     # ── Folder recipes: reuse without a capture, refuse a create without one ─
     import ghl_rest_canvas as canvas

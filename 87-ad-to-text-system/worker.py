@@ -162,11 +162,13 @@ def install_one():
             return True
         if job.get("adoptionOnly") and (not job["bindings"].get("imported") or job.get("adoptionId")!=job["bindings"].get("transferId")):
             raise RuntimeError("Adoption does not match the reviewed transfer")
-        def authorized_upload(meta,path,journal):
+        def authorized_upload(meta,path,journal,*,recover_digest=None):
             if job.get("adoptionOnly"):
                 raise RuntimeError("Adoption does not permit media changes")
             if not post("fence",{"runId":job["runId"],"fence":job["fence"]},True).get("ok"):
                 raise RuntimeError("Lease ended")
+            if recover_digest is not None:
+                return upload_media(meta,path,journal,recover_digest=recover_digest)
             return upload_media(meta,path,journal)
         from crm.plan import install_plan
         from crm.provider import managed_client

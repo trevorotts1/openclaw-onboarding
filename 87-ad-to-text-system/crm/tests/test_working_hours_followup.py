@@ -84,6 +84,29 @@ class State:
 
 
 class WorkingHoursTests(unittest.TestCase):
+    def test_recover_approved_agent_name_after_lost_create_response(self):
+        plan = {"name": "Campaign", "agentName": "Campaign assistant", "goal": "guide",
+                "personality": "warm", "prompt": "help"}
+        ready = {"agentApi": "v3", "smsPrimaryId": "primary"}
+        api, bridge = Mock(location="location"), Mock()
+        bridge.agent_action_capture.return_value = capture(hours())
+        bridge.sms_primary.return_value = "primary"
+        bridge.checked_responder.side_effect = lambda plan, identifier, agent, primary: agent
+        bridge.ensure_agent_actions.side_effect = lambda plan, identifier, state: identifier
+        row = dict(provider.native_agent_body(plan, ready), id="saved", locationId="location")
+        api.search_agents.return_value = []
+        api.request.side_effect = [TimeoutError(), row]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "agent.json"
+            with self.assertRaises(TimeoutError), open_journal(path, {}) as state:
+                provider.ensure_agent(api, state, plan, ready, bridge)
+            api.search_agents.return_value = [row]
+            with open_journal(path, {}) as state:
+                self.assertEqual(provider.ensure_agent(api, state, plan, ready, bridge), "saved")
+            with self.assertRaisesRegex(InstallationBlocked, "unbound"), open_journal(path.with_name("other.json"), {}) as state:
+                provider.ensure_agent(api, state, plan, ready, bridge)
+        self.assertEqual([call.args[0] for call in api.request.call_args_list], ["POST", "GET"])
+
     def test_full_v3_shape_and_disabled_followup(self):
         valid = hours(); self.assertIs(provider.validate_working_hours(valid), valid)
         contact_time = hours(); contact_time["timezoneMode"] = "contact"

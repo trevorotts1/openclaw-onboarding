@@ -67,19 +67,24 @@ def _image(file):
 
 
 @fenced
-def upload_media(job, file: Path, journal: Path) -> str:
+def upload_media(job, file: Path, journal: Path, *, recover_digest=None) -> str:
     scope = identity(job)
     if job.get("approvals", {}).get("crmWrites") is not True:
         raise InstallationBlocked("Media upload needs the frozen CRM write approval")
     data, mime, extension = _image(Path(file))
     checksum = hashlib.sha256(data).hexdigest()
+    if recover_digest is not None and checksum != recover_digest:
+        raise InstallationBlocked("Recover the exact original creative before resuming")
     api = HighLevel(scope["locationId"])
     campaign_scope = {key: value for key, value in scope.items() if key != "revision"}
     # One journal and lock for the location's shared media parent.
     location_state = Path(os_enforced_media_root(journal)) / digest({
         "company": scope["companyId"], "location": scope["locationId"]
     }) / "media.json"
-    with open_journal(location_state, {"companyId": scope["companyId"], "locationId": scope["locationId"]}) as state:
+    # After a lost response, read back the original journaled folders and file.
+    # A missing operation is never permission to repeat a provider write.
+    with open_journal(location_state, {"companyId": scope["companyId"], "locationId": scope["locationId"]},
+                      reconcile_only=recover_digest is not None) as state:
         parent = ensure_media_folder(api, state, campaign_scope)
         name = "ats-" + checksum + "." + extension
         body = {"name": name, "parentId": parent, "sha256": checksum}
