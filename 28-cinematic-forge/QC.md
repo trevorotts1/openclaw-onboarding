@@ -97,7 +97,7 @@ The agent should answer these correctly without inventing details.
 > **Expected:** 9:16 vertical first. 16:9 only after 9:16 is approved.
 
 **Q3.** What VEO model should be used by default for generation?
-> **Expected:** VEO 3.1 Fast via KIE.ai (`veo3_fast`).
+> **Expected:** Veo 3.1 Lite via KIE.ai (`veo3_lite`).
 
 **Q4.** What must happen before any paid generation starts?
 > **Expected:** Check KIE.ai credits, calculate the budget estimate, present the estimate, and get user approval.

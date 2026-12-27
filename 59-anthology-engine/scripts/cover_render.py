@@ -491,8 +491,9 @@ class RenderHeld(Exception):
 
 def _find_kie_adapter():
     """Skill 74's CLI as a sibling skill folder (numbered source or runtime tree), else None."""
-    roots = [SKILL_DIR.parent, Path(os.environ.get("OPENCLAW_SKILLS_DIR") or "."),
-             Path.home() / ".openclaw" / "skills", Path("/data/.openclaw/skills")]
+    envd = os.environ.get("OPENCLAW_SKILLS_DIR")
+    roots = [SKILL_DIR.parent] + ([Path(envd)] if envd else []) + [
+        Path.home() / ".openclaw" / "skills", Path("/data/.openclaw/skills")]
     for root in roots:
         cand = root / KIE_ADAPTER_SKILL / "scripts" / "kie_live_adapter.py"
         if cand.is_file():

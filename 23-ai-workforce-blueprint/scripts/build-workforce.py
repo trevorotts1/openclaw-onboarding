@@ -6409,8 +6409,8 @@ def generate_identity_md(dept_id, dept_info, interview_answers):
 
 As a department specialist I am authorized and expected to invoke AI generation tools directly:
 
-- **KIE.ai** (`KIE_API_KEY`) - image generation (Nano Banana, Seedream, Flux), video generation
-  (VEO 3.1 Fast, Luma Dream Machine), audio/TTS endpoints. Primary production API.
+- **KIE.ai** (`KIE_API_KEY`) - image generation (GPT Image 2.6, Seedream, Flux), video generation
+  (MiniMax H3, Wan 3.0, Gemini Omni Video, Veo 3.1 Lite), audio/TTS endpoints. Primary production API.
 - **Fal.ai** (`FAL_API_KEY`) - alternative image/video generation endpoints (Flux Pro, SDXL).
 - **OpenClaw built-in skills** - `image_generate`, `video_generate`, `tts` (when available).
 

@@ -52,7 +52,7 @@ class RecoverTasksTestCase(unittest.TestCase):
 
     def _begin(self, scene_label: str):
         return self.state.begin_task(
-            provider="kie", model="kie-bytedance-seedance-1.5-pro", operation="generate_video",
+            provider="kie", model="kie-veo3-lite", operation="generate_video",
             params={"scene": scene_label}, estimated_cost_usd=0.2, seconds=4,
         )
 
@@ -90,20 +90,20 @@ class SafeToRequeueTests(RecoverTasksTestCase):
         otherwise permanently block every future begin_task() for it."""
         params = {"scene": "deadlock-check"}
         entry = self.state.begin_task(
-            provider="kie", model="kie-bytedance-seedance-1.5-pro", operation="generate_video",
+            provider="kie", model="kie-veo3-lite", operation="generate_video",
             params=params, estimated_cost_usd=0.2, seconds=4,
         )
         self.state.transition_task(entry["task_id"], "submitted")  # no provider_task_id
         with self.assertRaises(se.IdempotencyViolation):
             self.state.begin_task(
-                provider="kie", model="kie-bytedance-seedance-1.5-pro", operation="generate_video",
+                provider="kie", model="kie-veo3-lite", operation="generate_video",
                 params=params, estimated_cost_usd=0.2, seconds=4,
             )
         rt.recover_and_reconcile(self.tmp, provider=rt.FakeRecoveryProvider({}))
         # now that recovery freed it (status -> failed), a fresh begin_task for
         # the SAME params must succeed rather than raising IdempotencyViolation.
         fresh = self.state.begin_task(
-            provider="kie", model="kie-bytedance-seedance-1.5-pro", operation="generate_video",
+            provider="kie", model="kie-veo3-lite", operation="generate_video",
             params=params, estimated_cost_usd=0.2, seconds=4,
         )
         self.assertEqual(fresh["request_hash"], entry["request_hash"])
@@ -212,12 +212,12 @@ class DuplicateSpendDetectionTests(RecoverTasksTestCase):
         violation)."""
         params = {"scene": "retry-then-succeed"}
         entry1 = self.state.begin_task(
-            provider="kie", model="kie-bytedance-seedance-1.5-pro", operation="generate_video",
+            provider="kie", model="kie-veo3-lite", operation="generate_video",
             params=params, estimated_cost_usd=0.2, seconds=4,
         )
         self.state.transition_task(entry1["task_id"], "failed", retry_reason="fixture failure")
         entry2 = self.state.begin_task(
-            provider="kie", model="kie-bytedance-seedance-1.5-pro", operation="generate_video",
+            provider="kie", model="kie-veo3-lite", operation="generate_video",
             params=params, estimated_cost_usd=0.2, seconds=4,
         )
         self.state.transition_task(entry2["task_id"], "submitted", provider_task_id="kie-task-retry-ok")

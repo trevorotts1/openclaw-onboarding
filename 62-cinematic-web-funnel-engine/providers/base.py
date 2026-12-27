@@ -17,7 +17,7 @@ Two things live here:
    It is the ONLY place in this skill allowed to know a provider wire slug or
    a price. Every other script, prompt, or manifest addresses a model by its
    registry ``model_id`` (a capability-oriented id such as
-   ``kie-bytedance-seedance-1.5-pro``) or by a named ``capability_tier``
+   ``kie-veo3-lite``) or by a named ``capability_tier``
    (such as ``draft_motion``) and asks the registry to resolve the current
    slug/price — it never embeds either value as a literal.
 
@@ -140,7 +140,7 @@ class ImageGenerationRequest:
 
 @dataclass(frozen=True)
 class VideoGenerationRequest:
-    model_id: str  # registry id, e.g. "kie-bytedance-seedance-1.5-pro"
+    model_id: str  # registry id, e.g. "kie-veo3-lite"
     prompt: str
     duration_seconds: int
     aspect_ratio: str = "16:9"
@@ -357,6 +357,12 @@ class ModelRegistry:
         for entry in self.data["models"]:
             if entry["model_id"] == model_id:
                 return entry
+        retired = (self.data.get("retired_models") or {}).get(model_id)
+        if retired:
+            raise ModelNotFoundError(
+                f"model_id {model_id!r} is retired: {retired}. Nothing was sent. "
+                "Use kie-veo3-lite (Veo 3.1 Lite); re-run plan_visual_journey.py for an old scene plan."
+            )
         raise ModelNotFoundError(
             f"model_id {model_id!r} not found in registry {self.registry_path} "
             f"(snapshot {self.snapshot_id[:12]})"
@@ -385,7 +391,7 @@ class ModelRegistry:
         best-effort estimate is enough to pass this check. This is
         deliberately weaker than `verified`: it only guards against
         resolving a tier to a model with literally no price data at all
-        (e.g. kie-bytedance-seedance-1.5-pro, whose Kie.ai doc page states
+        (e.g. an entry whose Kie.ai doc page states
         pricing is not listed). Whether an amount must additionally be
         `verified` before an actual paid call is `price_for(strict=True)`'s
         job, not this one's — that stricter bar belongs to the budget gate

@@ -496,7 +496,7 @@
         "string",
         "null"
       ],
-      "description": "The KIE model that actually produced the celebration video (gemini-omni-video | veo3 | veo3_fast)."
+      "description": "The KIE model that actually produced the celebration video (minimax-h3/reference-to-video | minimax-h3/text-to-video | gemini-omni-video)."
     },
     "infographic1LocalPath": {
       "type": [

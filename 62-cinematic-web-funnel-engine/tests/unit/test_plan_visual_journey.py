@@ -275,7 +275,7 @@ class BuildScenePlanTests(PlanVisualJourneyTestCase):
     def test_duration_clamped_to_veo3_valid_values(self) -> None:
         _, content_manifest = self._fixture(sections=["hero"])
         plan = pvj.build_scene_plan(content_manifest, None, registry=self.registry, generation_tier="premium-override")
-        # kie-veo3-fast's duration_limits.valid_values is [4, 6, 8]; the
+        # kie-veo3-lite's duration_limits.valid_values is [4, 6, 8]; the
         # planner's target (8) is already a member, so it must resolve exactly.
         self.assertEqual(plan["scenes"][0]["duration_seconds"], 8)
 
@@ -335,9 +335,11 @@ class DeterminismTests(PlanVisualJourneyTestCase):
 # and a real PASS.
 # ---------------------------------------------------------------------------
 class BudgetForecastReuseTests(PlanVisualJourneyTestCase):
-    def test_reused_forecast_fails_closed_on_unpriced_default_tier(self) -> None:
+    def test_reused_forecast_fails_closed_on_a_retired_model(self) -> None:
         self._fixture()
-        pvj.plan_visual_journey(self.tmp)  # default generation_tier='final-motion' -> unpriced Seedance
+        pvj.plan_visual_journey(self.tmp)
+        plan_path = self.tmp / "journey" / "scene-plan.json"  # an old plan still naming a retired model
+        plan_path.write_text(plan_path.read_text(encoding="utf-8").replace("kie-veo3-lite", "kie-veo3-fast"), encoding="utf-8")
         ok, detail = pvj.check_budget_forecast(self.tmp)
         self.assertFalse(ok)
         # Confirm this call is genuinely prove_budget's own evaluate_forecast,
@@ -389,10 +391,17 @@ class CliTests(PlanVisualJourneyTestCase):
         self.assertEqual(proc.returncode, 2)
         self.assertIn("[FAIL] scene planner", proc.stderr)
 
-    def test_cli_check_budget_fails_when_unpriced_tier(self) -> None:
+    def test_cli_check_budget_fails_when_unverified_price(self) -> None:
         self._fixture()
+        data = json.loads(providers_base.DEFAULT_REGISTRY_PATH.read_text(encoding="utf-8"))
+        for entry in data["models"]:
+            if entry["model_id"] == "kie-veo3-lite":
+                entry["price"]["verified"] = False
+        reg = self.tmp / "unverified-registry.json"
+        reg.write_text(json.dumps(data), encoding="utf-8")
         proc = subprocess.run(
-            [PY, str(SCRIPT), "--run-dir", str(self.tmp), "--check-budget"], capture_output=True, text=True
+            [PY, str(SCRIPT), "--run-dir", str(self.tmp), "--registry", str(reg), "--check-budget"],
+            capture_output=True, text=True,
         )
         self.assertEqual(proc.returncode, 2, msg=proc.stdout + proc.stderr)
         self.assertIn("P4-JOURNEY forecast", proc.stderr)

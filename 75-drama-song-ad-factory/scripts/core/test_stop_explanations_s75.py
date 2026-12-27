@@ -96,6 +96,7 @@ INVENTORY = {
     "MODEL_REQUIRED": "kie_dispatch", "KLING_NOT_USED": "kie_dispatch F14 model lock (a Kling model is not used any more)",
     "VIDEO_MODEL_LOCK_MISSING": "kie_dispatch",
     "VIDEO_MODEL_MISMATCH": "kie_dispatch", "VIDEO_MODEL_DOWN": "kie_dispatch",
+    "MODEL_RETIRED": "kie_dispatch F14 model lock (locked model no longer sold)",
     "kie-rate-limited-not-submitted": "kie_dispatch",
     "preflight-shortfall": "kie_dispatch", "preflight-failed": "kie_dispatch",
     "preflight-unreadable": "kie_dispatch", "adapter-not-found": "kie_dispatch",

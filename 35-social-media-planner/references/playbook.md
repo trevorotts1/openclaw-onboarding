@@ -1564,7 +1564,7 @@ The connection is held until the publish completes (download plus upload of a fu
 
 ## 16. Video Production Pipeline (kie.ai through Skill 67 + FFmpeg)
 
-**Model policy owner: Skill 67 (`67-kie-video`).** Which video model is used is decided by Skill 67's selector (`scripts/select_video_model.py`) and its registry (`models.json`), not by this playbook. An explicit pick by the client or a department manifest wins. This skill's default request is Veo 3.1 Lite, which Skill 67 names `veo3_lite` (dedicated route `POST /api/v1/veo/generate`). Note that an unqualified request to the selector resolves to `veo3_fast`, so name `veo3_lite` explicitly when you want it. OpenAI Sora is prohibited by the Video department and is never used. KIE rules (endpoints, rate limit of 20 createTask calls per 10 seconds, credit preflight of estimated cost x 1.30, saving each result immediately, the client's own key): `07-kie-setup/references/kie-common-rules.md`. Prices: `python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model <id>` (live `pricingDesc`; fallback snapshot `74-kie-live-adapter/references/kie-model-registry.json`).
+**Model policy owner: Skill 67 (`67-kie-video`).** Which video model is used is decided by Skill 67's selector (`scripts/select_video_model.py`) and its registry (`models.json`), not by this playbook. An explicit pick by the client or a department manifest wins. This skill's default request is Veo 3.1 Lite, which Skill 67 names `veo3_lite` (dedicated route `POST /api/v1/veo/generate`). A Veo request with no tier named resolves to `veo3_lite` in Skill 67's selector; Veo 3.1 Fast and Quality are retired and refused with `veo3_lite` offered, so a named Fast/Quality pick is never honored. A generic unqualified request routes to `wan/3-0-video`. OpenAI Sora is prohibited by the Video department and is never used. KIE rules (endpoints, rate limit of 20 createTask calls per 10 seconds, credit preflight of estimated cost x 1.30, saving each result immediately, the client's own key): `07-kie-setup/references/kie-common-rules.md`. Prices: `python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model <id>` (live `pricingDesc`; fallback snapshot `74-kie-live-adapter/references/kie-model-registry.json`).
 
 ### Video Standard
 - **Duration:** 55-60 seconds (target window; ffprobe must confirm)
@@ -1581,12 +1581,13 @@ The kie.ai Veo 3.1 family generates individual short clips (exact durations: `py
 
 | Model | Quality Notes |
 |-------|---------------|
-| Veo 3.1 Lite | Good for social. Fastest, lowest tier. Slightly less fine detail than Fast on complex textures; on phone screens most viewers cannot tell the difference. |
-| Veo 3.1 Fast | Strong for social. A step up from Lite. |
-| Veo 3.1 Quality | Cinematic, highest fidelity. Reserved for hero content or client deliverables only; not for weekly social content. |
+| Veo 3.1 Lite | Good for social. The only Veo tier KIE still sells (Fast and Quality are retired). |
+| MiniMax H3 | Strong all-round quality and best value; Skill 67's recommended replacement since Seedance and Runway left KIE. |
+| Gemini Omni Video | Character-consistent multimodal video with slot-based references; 4-10s clips. |
+| Wan 3.0 Video | Long-form narrative up to 30s per clip; Skill 67's autonomous default for generic requests. |
 | Grok Imagine | Fast generation with synchronized audio, text-to-video and image-to-video. Less cinematic control than Veo 3.1. See the routing note below. |
 
-**Default request: Veo 3.1 Lite** (`veo3_lite` in Skill 67; KIE's Veo docs state 9:16 is natively supported on the Veo 3.1 models) for weekly social video, unless the client, a department manifest, or Skill 67's selector says otherwise. Veo 3.1 Fast (`veo3_fast`) is the step up. Avoid Quality mode (`veo3`) for weekly social content.
+**Default request: Veo 3.1 Lite** (`veo3_lite` in Skill 67; KIE's Veo docs state 9:16 is natively supported on the Veo 3.1 models) for weekly social video, unless the client, a department manifest, or Skill 67's selector says otherwise. MiniMax H3 is Skill 67's recommended alternative. Veo 3.1 Fast (`veo3_fast`) and Quality (`veo3`) are retired since 2026-12-09: a request naming either is refused with `veo3_lite` offered.
 
 **Grok Imagine:** it is listed in KIE's live catalog (first-party docs index, docs.kie.ai/llms.txt, checked 2026-10-05) and named by the Video department as a Kie model, but it is not in Skill 67's curated video registry (verified 2026-08-26). It is DISCOVERED and not approved for automatic routing. Use it only when the client or a department manifest names it explicitly (Skill 67: an explicit pick wins), after `python3 74-kie-live-adapter/scripts/kie_live_adapter.py validate` and `price --model <id>` confirm it live.
 
@@ -1748,7 +1749,7 @@ Compute the estimate from live prices, not from memory: (scene images x image pr
 If image-to-video quality is insufficient, generate each scene from text prompts instead of source images:
 
 1. Write a detailed text-to-video prompt per scene (use the storyboard visual prompts from Step A directly).
-2. Generate each segment through Skill 67 using Veo 3.1 Fast text-to-video (`veo3_fast`).
+2. Generate each segment through Skill 67 using Veo 3.1 Lite text-to-video (`veo3_lite`); MiniMax H3 is the recommended alternative.
 3. Proceed through Steps D-G above (normalize, merge, VO overlay, QC) — identical process.
 4. Cost: price the text-to-video path and the image-to-video path with the Skill 74 price command and compare; do not assume either is cheaper.
 

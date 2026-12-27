@@ -11,19 +11,19 @@
 # STRING and H3 a whole NUMBER; H3's prompt floor is 5,000 characters (Skill 74 refuses a
 # shorter paid submit), so the H3 routes use templates/minimax-h3-prompt.txt; and a supplied
 # short celebration clip (<=15s) goes through reference_audio_urls (decision 4).
-#   OVERRIDE: ZHC_CELEBRATION_VIDEO_MODEL keeps the old order: that model twice, then veo3_fast.
+#   OVERRIDE: ZHC_CELEBRATION_VIDEO_MODEL keeps the old order: that model twice, then H3_PRIMARY.
 #
 # KIE transport: every call (upload, createTask, poll, download) is Skill 74's CLI via lib-kie74.sh; Skill 74
 # submits to the path each model's schema declares. If Skill 74 is not installed this script stops with a clear
-# error. The veo3 / veo3_fast fallback therefore needs a model whose schema Skill 74 can read.
+# error. The fallback therefore needs a model whose schema Skill 74 can read.
 #
 # Env overrides:
 #   ZHC_CELEBRATION_VIDEO_MODEL  default: minimax-h3/reference-to-video
 #                                accepts:  minimax-h3/reference-to-video | minimax-h3/text-to-video
-#                                          | gemini-omni-video | veo3 | veo3_fast
+#                                          | gemini-omni-video
 #   ZHC_VIDEO_DURATION           default: 8 (H3, Gemini Omni and Veo)
 #                                H3: whole number 4-15. Gemini Omni: 4/6/8/10 (sent as a string).
-#                                Veo3: 4, 6 or 8.
+#                                Other models: 4, 6 or 8.
 #   ZHC_CELEBRATION_VIDEO_ASPECT default: 16:9. Accepts 16:9 or 9:16.
 #   ZHC_CELEBRATION_AUDIO_URL    default: empty. One optional clip of 15s or less, public or
 #                                on disk, sent as reference_audio_urls. A real render came back
@@ -344,7 +344,7 @@ PROMPT="$(build_prompt "$TEMPLATE")"
 PROMPT_H3="$(build_prompt "$TEMPLATE_H3")"
 
 MODEL="${ZHC_CELEBRATION_VIDEO_MODEL:-${ZHC_VIDEO_MODEL:-minimax-h3/reference-to-video}}"
-# An operator override keeps the old attempt order: that model twice, then veo3_fast.
+# An operator override keeps the old attempt order: that model twice, then H3_PRIMARY.
 OVERRODE=0
 [[ -n "${ZHC_CELEBRATION_VIDEO_MODEL:-}${ZHC_VIDEO_MODEL:-}" ]] && OVERRODE=1
 
@@ -360,7 +360,7 @@ snap_duration() {
       *) DURATION="8"; log "WARN" "ZHC_VIDEO_DURATION='$i' is not a Gemini Omni duration (4/6/8/10); using 8" ;; esac
   else
     case "$i" in 4|6|8) DURATION="$i" ;; "") DURATION="8" ;;
-      *) DURATION="8"; log "WARN" "ZHC_VIDEO_DURATION='$i' is not a Veo duration (4/6/8); using 8" ;; esac
+      *) DURATION="8"; log "WARN" "ZHC_VIDEO_DURATION='$i' is not a 4/6/8 duration; using 8" ;; esac
   fi
 }
 
@@ -372,10 +372,9 @@ if [[ -z "$INFOGRAPHIC1_URL" && -z "$LOGO_URL" ]]; then
 fi
 (( OVERRODE == 0 )) && MODEL="$H3_PRIMARY"
 snap_duration "$MODEL"
-PRIMARY_MODEL="$MODEL"
 
 # ----------------------------------------------------------------------
-# Request: Gemini Omni Video (default) or Veo 3.x (general-purpose fallback). Skill 74 runs it:
+# Request builders: MiniMax H3 (two routes) or Gemini Omni Video. Skill 74 runs it:
 # validate against the model's live schema, submit to the path that schema declares, poll, save.
 # ----------------------------------------------------------------------
 # _ref_ok <url>: only a model-reachable http(s) URL is ever sent as a reference.
@@ -476,15 +475,6 @@ build_request_gemini_omni() {
   jq -n --arg model "$MODEL" --argjson input "$input_obj" '{model: $model, input: $input}'
 }
 
-build_request_veo() {
-  PROMPT="$(build_prompt "$TEMPLATE")"
-  jq -n \
-    --arg model "$MODEL" \
-    --arg prompt "$PROMPT" \
-    --argjson duration "$DURATION" \
-    '{model: $model, input: {prompt: $prompt, aspect_ratio: "9:16", duration: $duration, generate_audio: true}}'
-}
-
 # run_video_job <request_json>: Skill 74 `run` (submit, wait, save the MP4). Sets JOB_JSON and
 # result_url / task_id. Returns 0 on success, 2 on a transient "image fetch failed" (caller re-hosts and
 # re-submits), 1 otherwise.
@@ -509,13 +499,13 @@ run_video_job() {
 
 # ----------------------------------------------------------------------
 # Retry loop. Default order: H3 reference (or text), H3 text, Gemini Omni.
-# Override order: the named model twice, then veo3_fast.
+# Override order: the named model twice, then H3_PRIMARY.
 # ----------------------------------------------------------------------
 # next_model <attempt>: pick this attempt's model.
 next_model() {
   local a="$1"
   if (( OVERRODE == 1 )); then
-    (( a == 3 )) && { MODEL="veo3_fast"; log "INFO" "attempt $a: falling back to $MODEL"; }
+    (( a == 3 )) && { MODEL="$H3_PRIMARY"; log "INFO" "attempt $a: falling back to $MODEL"; }
     return 0
   fi
   case "$a" in
@@ -542,7 +532,6 @@ while (( attempt < 3 )); do
     minimax-h3/reference-to-video) build_request_h3 reference-to-video > "$REQ_FILE" || { rm -f "$REQ_FILE"; REQ_FILE=""; } ;;
     minimax-h3/text-to-video)      build_request_h3 text-to-video      > "$REQ_FILE" ;;
     gemini-omni-video)             build_request_gemini_omni           > "$REQ_FILE" ;;
-    veo3|veo3_fast)                build_request_veo                   > "$REQ_FILE" ;;
   esac
   if [[ -z "$REQ_FILE" ]]; then
     job_rc=1
@@ -615,6 +604,6 @@ if command -v file >/dev/null 2>&1; then
   esac
 fi
 
-state_set ".celebrationVideoUrl = \"$result_url\" | .celebrationVideoLocalPath = \"$LOCAL_MP4\" | .celebrationVideoModel = \"$PRIMARY_MODEL\""
+state_set ".celebrationVideoUrl = \"$result_url\" | .celebrationVideoLocalPath = \"$LOCAL_MP4\" | .celebrationVideoModel = \"$MODEL\""
 log "INFO" "wrote celebrationVideoUrl=$result_url + celebrationVideoLocalPath=$LOCAL_MP4 to state"
 exit 0

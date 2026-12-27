@@ -321,7 +321,7 @@ class BoundariesThroughARealProviderTests(unittest.TestCase):
         full = pd.fit_prompt(bare, pd.image_sections(STYLE, sc), self.provider.prompt_budget(self.mid))
         self.go_prompt(full)
         self.assertTrue(19000 <= len(self.bodies[-1]["input"]["prompt"]) <= 20000)
-        mid = "kie-bytedance-seedance-1.5-pro"
+        mid = "kie-veo3-lite"
         for text, secs in ((gv._final_scene_prompt(STYLE, sc), pd.video_sections(STYLE, sc)),
                            (gv._connector_prompt(STYLE, sc, nxt), pd.video_sections(STYLE, sc, nxt))):
             mk = lambda p: self.provider.generate_video(base.VideoGenerationRequest(model_id=mid, prompt=p, duration_seconds=8))

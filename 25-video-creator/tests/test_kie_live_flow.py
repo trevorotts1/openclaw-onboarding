@@ -408,16 +408,13 @@ def test_other_providers_reject_kie_only_model_option(provider, tmp_path):
 # models whose docs pin extra required inputs: supplied here so the happy path reaches HTTP
 EXTRA_FOR = {"kling-3.0/video": {"sound": False, "mode": "pro", "multi_shots": False, "multi_prompt": [],
                             "aspect_ratio": "16:9"},
-             "pixverse-v6/image-to-video": {"quality": "720p"},
-             "runway": {"quality": "720p"}}
+             "pixverse-v6/image-to-video": {"quality": "720p"}}
 
 
 EXPECTED_I2V_FIELDS = [
     ("wan/3-0-video", "first_frame_url", str),
     ("wan/3-0-video-prime", "first_frame_url", str),
     ("wan/2-7-image-to-video", "first_frame_url", str),
-    ("bytedance/seedance-2-5", "first_frame_url", str),
-    ("bytedance/seedance-2-mini", "first_frame_url", str),
     ("minimax-h3/image-to-video", "first_frame_url", str),
     ("kling/v2-5-turbo-image-to-video-pro", "image_url", str),
     ("kling-3.0-omni/image-to-video", "image_urls", list),
@@ -426,10 +423,7 @@ EXPECTED_I2V_FIELDS = [
     ("happyhorse-1-1/image-to-video", "image_urls", list),
     ("happyhorse/image-to-video", "image_urls", list),
     ("gemini-omni-video", "image_urls", list),
-    ("runway", "image_url", str),
     ("veo-3-1", "image_urls", list),
-    ("veo3", "image_urls", list),
-    ("veo3_fast", "image_urls", list),
     ("veo3_lite", "image_urls", list),
 ]
 
@@ -452,21 +446,27 @@ def test_mapping_table_has_exactly_the_documented_models():
     assert set(module.KIE_I2V_IMAGE_FIELD) == {m for m, _, _ in EXPECTED_I2V_FIELDS}
 
 
-@pytest.mark.parametrize("model", ["runway", "veo3", "veo3_fast", "veo3_lite", "veo-3-1"])
-def test_runway_and_veo_models_are_routed_through_skill_74_not_refused(env, model):
+@pytest.mark.parametrize("model", ["veo3_lite", "veo-3-1"])
+def test_veo_lite_is_routed_through_skill_74(env, model):
     fake = env.install(Fake74())
-    out = i2v(env, model, input_extra=EXTRA_FOR.get(model))
+    out = i2v(env, model)
     assert out == env.tmp / "i.mp4"
     assert [c[0] for c in fake.calls] == ["upload", "run"]
     assert fake.of(CREATE)[0][2]["json"]["model"] == model  # Skill 74 picks the path the schema declares
 
 
-@pytest.mark.parametrize("model", ["runway", "veo3_fast"])
-def test_runway_and_veo_text_to_video_goes_through_skill_74(env, model):
+@pytest.mark.parametrize("model,extra", [
+    ("bytedance/seedance-2-5", None), ("bytedance/v1-pro-image-to-video", None), ("runway", None),
+    ("veo3", None), ("veo3_fast", None), ("veo-3-1", {"model": "veo3_fast"})])
+def test_retired_models_are_refused_before_any_call(env, model, extra):
     fake = env.install(Fake74())
-    env.provider().generate_video("x", duration=6 if model != "runway" else 5, resolution="720p",
-                                  output=env.tmp / "t.mp4", model=model, input_extra=EXTRA_FOR.get(model))
-    assert fake.of(CREATE)[0][2]["json"]["model"] == model
+    with pytest.raises(ValueError, match="no longer sells"):
+        i2v(env, model, input_extra=extra, image_field="image_urls", image_field_type="array")
+    with pytest.raises(ValueError, match="no longer sells"):
+        i2v(env, model, input_extra=extra)  # no --image-field: still refused before the image-field error
+    with pytest.raises(ValueError, match="no longer sells"):
+        env.provider().generate_video("x", output=env.tmp / "t.mp4", model=model, input_extra=extra)
+    assert fake.calls == []
 
 
 def test_unknown_model_error_names_model_and_points_to_image_field_flag(env):
@@ -552,41 +552,37 @@ def sent_input(fake):
 # (model, duration given, expected sent duration)
 DURATION_OK = [
     ("wan/3-0-video", "7", 7), ("wan/3-0-video", -1, -1), ("wan/3-0-video-prime", 30.0, 30),
-    ("wan/2-7-image-to-video", 15, 15), ("bytedance/seedance-2-5", 30, 30),
-    ("bytedance/seedance-2-mini", -1, -1), ("minimax-h3/image-to-video", 4, 4),
+    ("wan/2-7-image-to-video", 15, 15), ("minimax-h3/image-to-video", 4, 4),
     ("kling/v2-5-turbo-image-to-video-pro", 5, "5"), ("kling/v2-5-turbo-image-to-video-pro", "10", "10"),
     ("kling-3.0-omni/image-to-video", 3, 3), ("kling-3.0/video", 6, "6"),
     ("pixverse-v6/image-to-video", 1, 1),
     ("happyhorse-1-1/image-to-video", 3, 3), ("happyhorse/image-to-video", 15, 15),
     ("gemini-omni-video", 8, "8"),
-    ("runway", 5, 5), ("runway", "10", 10), ("veo-3-1", 8, 8), ("veo3", "6", 6), ("veo3_lite", 4.0, 4),
+    ("veo-3-1", 8, 8), ("veo-3-1", "6", 6), ("veo3_lite", 4.0, 4),
 ]
 # (model, bad duration, text the error must contain)
 DURATION_BAD = [
     ("wan/3-0-video", 31, "2 to 30 or -1"), ("wan/3-0-video-prime", 1, "2 to 30 or -1"),
-    ("wan/2-7-image-to-video", 16, "2 to 15"), ("bytedance/seedance-2-5", 3, "4 to 30 or -1"),
-    ("bytedance/seedance-2-mini", 16, "4 to 15 or -1"), ("minimax-h3/image-to-video", 3, "4 to 15"),
+    ("wan/2-7-image-to-video", 16, "2 to 15"), ("minimax-h3/image-to-video", 3, "4 to 15"),
     ("kling/v2-5-turbo-image-to-video-pro", 7, "one of 5, 10"),
     ("kling-3.0-omni/image-to-video", 16, "3 to 15"), ("kling-3.0/video", 16, "one of 3, 4"),
     ("pixverse-v6/image-to-video", 0, "1 to 15"),
     ("happyhorse-1-1/image-to-video", 2, "3 to 15"), ("happyhorse-1-1/image-to-video", 5.5, "integer 3 to 15"),
     ("happyhorse/image-to-video", 2.5, "3 to 15"),
     ("gemini-omni-video", 5, "one of 4, 6, 8, 10"),
-    ("runway", 11, "5 to 10"), ("veo-3-1", 5, "one of 4, 6, 8"), ("veo3_fast", 10, "one of 4, 6, 8"),
+    ("veo-3-1", 5, "one of 4, 6, 8"), ("veo3_lite", 10, "one of 4, 6, 8"),
 ]
 # (model, resolution given, expected sent key, expected sent value)
 RES_OK = [
     ("wan/3-0-video", "1080p", "resolution", "1080P"), ("wan/3-0-video-prime", "720p", "resolution", "720P"),
     ("wan/2-7-image-to-video", "720P", "resolution", "720p"),
-    ("bytedance/seedance-2-5", "1080P", "resolution", "1080p"),
-    ("bytedance/seedance-2-mini", "480p", "resolution", "480p"),
     ("minimax-h3/image-to-video", "2k", "resolution", "2K"),
     ("kling-3.0-omni/image-to-video", "4K", "resolution", "4k"),
     ("pixverse-v6/image-to-video", "1080P", "quality", "1080p"),
     ("happyhorse-1-1/image-to-video", "1080P", "resolution", "1080p"),
     ("happyhorse/image-to-video", "720P", "resolution", "720p"),
     ("gemini-omni-video", "4K", "resolution", "4k"),
-    ("runway", "1080P", "quality", "1080p"), ("veo3", "4K", "resolution", "4k"),
+    ("veo3_lite", "4K", "resolution", "4k"),
 ]
 
 
@@ -618,12 +614,12 @@ def test_resolution_is_mapped_to_the_documented_enum_and_key(env, model, given, 
 
 @pytest.mark.parametrize("model,given,allowed", [
     ("wan/3-0-video", "4k", "480P, 720P, 1080P"), ("wan/2-7-image-to-video", "4k", "720p, 1080p"),
-    ("bytedance/seedance-2-mini", "1080p", "480p, 720p"), ("minimax-h3/image-to-video", "1080p", "768P, 2K"),
+    ("minimax-h3/image-to-video", "1080p", "768P, 2K"),
     ("kling-3.0-omni/image-to-video", "480p", "720p, 1080p, 4k"),
     ("pixverse-v6/image-to-video", "4k", "360p, 540p, 720p, 1080p"),
     ("happyhorse-1-1/image-to-video", "4k", "720p, 1080p"), ("happyhorse/image-to-video", "480p", "720p, 1080p"),
-    ("gemini-omni-video", "480p", "720p, 1080p, 4k"), ("bytedance/seedance-2-5", "4k", "480p, 720p, 1080p"),
-    ("runway", "4k", "720p, 1080p"), ("veo3_fast", "480p", "720p, 1080p, 4k")])
+    ("gemini-omni-video", "480p", "720p, 1080p, 4k"),
+    ("veo3_lite", "480p", "720p, 1080p, 4k")])
 def test_invalid_resolution_fails_before_any_http_naming_allowed_values(env, model, given, allowed):
     fake = env.install(Fake74())
     with pytest.raises(ValueError, match=f"{model}.*{allowed}"):
@@ -632,8 +628,7 @@ def test_invalid_resolution_fails_before_any_http_naming_allowed_values(env, mod
 
 
 @pytest.mark.parametrize("model,given,expected,bad", [
-    ("wan/3-0-video", "ADAPTIVE", "adaptive", "5:4"), ("bytedance/seedance-2-5", "21:9", "21:9", "2:1"),
-    ("kling-3.0-omni/image-to-video", "AUTO", "auto", "4:3"), ("gemini-omni-video", "9:16", "9:16", "1:1")])
+    ("wan/3-0-video", "ADAPTIVE", "adaptive", "5:4"), ("kling-3.0-omni/image-to-video", "AUTO", "auto", "4:3"), ("gemini-omni-video", "9:16", "9:16", "1:1")])
 def test_aspect_ratio_enum(env, model, given, expected, bad):
     fake = env.install(Fake74())
     i2v(env, model, aspect_ratio=given)

@@ -84,8 +84,8 @@
       "id": "C04",
       "file": "35-social-media-planner/references/playbook.md",
       "lines": [
-        1818,
-        1824
+        1819,
+        1825
       ],
       "evidence_pattern": "create_social_post|get_social_accounts|tools/call",
       "former": "Social Planner posting ladder, former Tier 2 rung",

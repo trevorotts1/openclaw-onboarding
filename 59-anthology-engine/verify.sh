@@ -252,6 +252,16 @@ if not cli_missing:
                 shutil.copy(p(_root_f), cli_copy)
         if os.path.isdir(p("fixtures")):
             shutil.copytree(p("fixtures"), os.path.join(cli_copy, "fixtures"))
+        # Shared-utils helpers the copied CLIs load by path: U23 SMS
+        # spintax resolver (ghl/spintax.py) and the fleet select_model.py.
+        # On a box they sit beside 59-anthology-engine; the tempdir copy has
+        # no such sibling, so mirror them where the ancestor search looks.
+        for _su_rel in ("ghl/spintax.py", "select_model.py"):
+            _su_src = os.path.join(os.path.dirname(root), "shared-utils", _su_rel)
+            if os.path.isfile(_su_src):
+                _su_dst = os.path.join(cli_copy, "shared-utils", _su_rel)
+                os.makedirs(os.path.dirname(_su_dst), exist_ok=True)
+                shutil.copy(_su_src, _su_dst)
         for f in cli_files:
             fp = os.path.join(cli_copy, "scripts", f)
             rc = subprocess.call([sys.executable, "-m", "py_compile", fp])

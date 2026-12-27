@@ -8,8 +8,8 @@ Covers:
     model-registry.json actually uses, plus its fail-closed rejection of an
     unrecognized unit.
   - estimate_scene() against the REAL shipped registry: a verified model
-    (kie-veo3-fast) resolves a real dollar figure; an unverified/unpriced
-    model (kie-bytedance-seedance-1.5-pro) resolves=False rather than
+    (kie-veo3-lite) resolves a real dollar figure; an unverified/unpriced
+    model (kie-gemini-omni-video) resolves=False rather than
     crashing or silently pricing at $0; a scene with
     expected_generation_count=0 short-circuits to a free, resolved forecast;
     an unknown generation_model fails closed with resolved=False.
@@ -64,7 +64,7 @@ def _scene(**overrides) -> dict:
         "crop_rules": {"desktop": "16:9", "mobile": "9:16"},
         "copy_overlay_timing": [],
         "cta_relationship": "none",
-        "generation_model": "kie-veo3-fast",
+        "generation_model": "kie-veo3-lite",
         "generation_tier": "final-motion",
         "connector_required": False,
         "expected_generation_count": 1,
@@ -116,15 +116,15 @@ class EstimateSceneRealRegistryTests(unittest.TestCase):
         self.registry = providers_base.ModelRegistry()
 
     def test_verified_model_resolves_a_real_dollar_figure(self) -> None:
-        forecast = ec.estimate_scene(_scene(generation_model="kie-veo3-fast"), self.registry)
+        forecast = ec.estimate_scene(_scene(generation_model="kie-veo3-lite"), self.registry)
         self.assertTrue(forecast.resolved)
         self.assertTrue(forecast.verified)
-        self.assertEqual(forecast.estimated_cost_usd, 0.30)
+        self.assertEqual(forecast.estimated_cost_usd, 0.15)
         self.assertEqual(forecast.provider_model_slug, "veo-3-1")
 
     def test_unverified_unpriced_model_fails_closed_not_free(self) -> None:
         forecast = ec.estimate_scene(
-            _scene(generation_model="kie-bytedance-seedance-1.5-pro"), self.registry
+            _scene(generation_model="kie-gemini-omni-video"), self.registry
         )
         self.assertFalse(forecast.resolved)
         self.assertIsNone(forecast.estimated_cost_usd)
@@ -144,10 +144,10 @@ class EstimateSceneRealRegistryTests(unittest.TestCase):
 
     def test_multiple_clips_multiplies_cost_linearly(self) -> None:
         forecast = ec.estimate_scene(
-            _scene(generation_model="kie-veo3-fast", expected_generation_count=3), self.registry
+            _scene(generation_model="kie-veo3-lite", expected_generation_count=3), self.registry
         )
         self.assertEqual(forecast.quantity, 3.0)
-        self.assertEqual(forecast.estimated_cost_usd, 0.90)
+        self.assertEqual(forecast.estimated_cost_usd, 0.45)
 
 
 class EstimateScenePlanAggregationTests(unittest.TestCase):
@@ -157,29 +157,29 @@ class EstimateScenePlanAggregationTests(unittest.TestCase):
     def test_all_resolved_scene_plan_is_complete_and_verified(self) -> None:
         plan = _scene_plan(
             [
-                _scene(scene_id="s1", generation_model="kie-veo3-fast"),
-                _scene(scene_id="s2", generation_model="kie-veo3-fast", expected_generation_count=2),
+                _scene(scene_id="s1", generation_model="kie-veo3-lite"),
+                _scene(scene_id="s2", generation_model="kie-veo3-lite", expected_generation_count=2),
             ]
         )
         forecast = ec.estimate_scene_plan(plan, self.registry)
         self.assertTrue(forecast.complete)
         self.assertTrue(forecast.all_verified)
         self.assertEqual(forecast.unresolved_scene_ids, [])
-        self.assertAlmostEqual(forecast.total_estimated_usd, 0.30 + 0.60)
+        self.assertAlmostEqual(forecast.total_estimated_usd, 0.15 + 0.30)
         self.assertEqual(forecast.registry_snapshot_id, self.registry.snapshot_id)
 
     def test_one_unresolved_scene_marks_the_whole_forecast_incomplete(self) -> None:
         plan = _scene_plan(
             [
-                _scene(scene_id="s1", generation_model="kie-veo3-fast"),
-                _scene(scene_id="s2", generation_model="kie-bytedance-seedance-1.5-pro"),
+                _scene(scene_id="s1", generation_model="kie-veo3-lite"),
+                _scene(scene_id="s2", generation_model="kie-gemini-omni-video"),
             ]
         )
         forecast = ec.estimate_scene_plan(plan, self.registry)
         self.assertFalse(forecast.complete)
         self.assertEqual(forecast.unresolved_scene_ids, ["s2"])
         # total still reflects the resolvable scene(s) for visibility.
-        self.assertAlmostEqual(forecast.total_estimated_usd, 0.30)
+        self.assertAlmostEqual(forecast.total_estimated_usd, 0.15)
 
     def test_unverified_but_resolved_scene_marks_all_verified_false(self) -> None:
         plan = _scene_plan(

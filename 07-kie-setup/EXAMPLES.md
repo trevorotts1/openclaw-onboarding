@@ -148,11 +148,11 @@ Note: You can include up to 8 reference images. Each one must be a URL
 Accepted formats: JPEG, PNG, WebP.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-EXAMPLE 4: GENERATE A VIDEO WITH VEO 3.1 FAST
+EXAMPLE 4: GENERATE A VIDEO WITH VEO 3.1 LITE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 What we are doing: Creating a short video clip using Google's VEO 3.1
-Fast model. Notice this uses a DIFFERENT endpoint than images.
+Lite model (KIE retired the older Veo 3.1 Fast and Quality tiers).
 
 Step 1: Submit the video job
 
@@ -160,13 +160,11 @@ curl -X POST "https://api.kie.ai/api/v1/veo/generate" \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "veo3_fast",
-    "input": {
-      "prompt": "A sunrise time-lapse over a mountain range, golden light spreading across snow-capped peaks, clouds moving slowly below",
-      "aspect_ratio": "16:9",
-      "duration": "8",
-      "generate_audio": true
-    }
+    "model": "veo3_lite",
+    "prompt": "A sunrise time-lapse over a mountain range, golden light spreading across snow-capped peaks, clouds moving slowly below",
+    "generationType": "TEXT_2_VIDEO",
+    "aspectRatio": "16:9",
+    "duration": 8
   }'
 
 Expected response:
@@ -349,5 +347,5 @@ MISTAKE 5: Sending image files directly instead of URLs
   or 8), then use the returned URL in your generation request.
 
 MISTAKE 6: Using VEO endpoint for non-VEO models
-  Only veo3 and veo3_fast use the /veo/generate endpoint. All other
-  models (Kling, Sora, Nano Banana, etc.) use /jobs/createTask.
+  Only veo3_lite can use the /veo/generate endpoint. All other
+  models (Kling, Nano Banana, etc.) use /jobs/createTask.

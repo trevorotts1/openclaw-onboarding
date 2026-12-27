@@ -914,19 +914,25 @@ def self_test() -> int:
                 check("build_scene_plan rejects a project_id mismatch across manifests", True)
 
             # ---- reuse (not re-implement) prove_budget.evaluate_forecast ---------
-            # Default generation_tier ('final-motion') resolves to the
-            # currently-UNPRICED bytedance/seedance-1.5-pro model — the
-            # forecast gate correctly, deliberately fails-closed (mirrors
-            # prove_budget.py's own documented Seedance case), never silently
-            # priced at $0.
-            budget_ok, budget_detail = check_budget_forecast(tmp2)
+            # Default generation_tier ('final-motion') resolves to kie-veo3-lite.
+            # Mark its price unverified in a registry copy: the forecast gate
+            # must fail-closed, never silently price an unverified model at $0.
+            unverified_data = json.loads(
+                providers_base.DEFAULT_REGISTRY_PATH.read_text(encoding="utf-8")
+            )
+            for entry in unverified_data["models"]:
+                if entry["model_id"] == "kie-veo3-lite":
+                    entry["price"]["verified"] = False
+            unverified_registry = tmp2 / "unverified-registry.json"
+            unverified_registry.write_text(json.dumps(unverified_data), encoding="utf-8")
+            budget_ok, budget_detail = check_budget_forecast(tmp2, registry_path=str(unverified_registry))
             check(
-                f"reused prove_budget.evaluate_forecast correctly fails-closed on an unpriced "
-                f"generation_tier ({budget_detail})",
+                f"reused prove_budget.evaluate_forecast correctly fails-closed on an unverified "
+                f"generation_tier price ({budget_detail})",
                 not budget_ok,
             )
 
-            # Rebuilding the SAME project against 'premium-override' (kie-veo3-fast,
+            # Rebuilding the SAME project against 'premium-override' (kie-veo3-lite,
             # a VERIFIED price) makes the reused forecast gate PASS end-to-end —
             # proving real integration, not a stub call.
             passed, detail = plan_visual_journey(tmp2, generation_tier="premium-override")

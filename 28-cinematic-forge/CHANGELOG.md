@@ -1,5 +1,11 @@
 # Changelog — Skill 28: Cinematic Forge
 
+## v7.0.8 - 2026-12-26 - Veo 3.1 Lite only; Segment 1 payload made valid for Skill 67
+
+- Video instructions move to Veo 3.1 Lite (`veo3_lite`), the only Veo tier KIE sells; price commands use `veo-3-1` and `veo/extend`; Extend mode is `"lite"` (SKILL.md, INSTALL.md, README.md, QC.md).
+- Segment 1 recipe no longer combines `generationType: "FIRST_AND_LAST_FRAMES_2_VIDEO"` with a single imageUrl: it is now `generationType: "TEXT_2_VIDEO"` with `image_urls: ["<start image URL>"]`, which Skill 67's `validate_payload.py` accepts (FIRST_AND_LAST requires exactly 2 image_urls; the default/TEXT_2_VIDEO path allows 1-2).
+- skill-version v7.0.7 -> v7.0.8.
+
 ## v7.0.5 - 2026-10-13 - model doctrine cleanup: client choice or configured default
 
 - SKILL.md and INSTALL.md no longer prescribe or ban named models. The agent model for this skill is the client's choice, or the client's configured default model. The tool-calling requirement survives as a recommendation with its reason: use a model that supports tool calls, because this skill executes through API calls.

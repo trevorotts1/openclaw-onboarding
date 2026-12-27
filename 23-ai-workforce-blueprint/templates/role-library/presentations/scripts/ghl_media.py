@@ -98,8 +98,9 @@ def _find_canonical_ghl_media() -> Path:
             return cand
     # 3. Deployed box: the OpenClaw skills tree (Skill-48 installs here) — last
     #    resort, because the installed copy can lag the repo's canonical module.
+    envd = os.environ.get("OPENCLAW_SKILLS_DIR")
     for skills_root in (
-        Path(os.environ.get("OPENCLAW_SKILLS_DIR", "")),
+        *([Path(envd)] if envd else []),
         Path.home() / ".openclaw" / "skills",
         Path("/data/.openclaw/skills"),
     ):

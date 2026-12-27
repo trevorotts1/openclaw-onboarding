@@ -99,7 +99,7 @@ FINGERPRINTS = {
 
 SKILL_VERSIONS = {
     "07-kie-setup": "7.2.15",
-    "74-kie-live-adapter": "1.1.34",
+    "74-kie-live-adapter": "1.1.36",
     "66-kie-image": "2.2.21",
     "68-kie-audio": "2.3.13",
 }
