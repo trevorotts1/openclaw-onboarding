@@ -492,12 +492,15 @@ class ProcessSignedInboundWiringTests(unittest.TestCase):
                 patch.object(bridge, "capture_directory", return_value=Path("/unused")), \
                 patch.object(bridge, "capture_callback", return_value=Path("/unused/capture.json")), \
                 patch.object(bridge, "join_handoff", return_value=handoff), \
+                patch("outcome_pending.enqueue") as enqueue, \
                 patch.object(ghl_ingress, "submit_signed_inbound",
                              side_effect=lambda body: got.append(body) or {
                                  "decision": "claimed", "campaignId": "camp-a", "revision": 4,
                                  "code": "ABCD-A-123", "variant": "A"}):
             out = ghl_ingress.process(raw, "sig", KID, "camp-a",
                                       read_snapshot=lambda unused_identity: observed)
+        enqueue.assert_called_once_with({"campaignId": "camp-a", "revision": 4,
+                                         "contactId": CONTACT, "conversationId": THREAD}, restart=False)
         self.assertEqual(out["decision"], "claimed")
         self.assertEqual(len(got), 1)
         envelope = got[0]

@@ -966,6 +966,25 @@ class NativeInstallGateTests(unittest.TestCase):
                                 lambda *args, **kwargs: None)
                 self.assertTrue(api.called or managed.called or journal.called)
 
+    def test_native_release_gate_requires_native_binding_and_approved_translation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            native = _state_dir(root, "native-gate", responder_value="native_ghl")
+            job = _example_job()
+            with patch.dict(os.environ, {"AD_TO_TEXT_CRM_STATE_DIR": str(native)}):
+                self.assertEqual(crm._require_native_install_responder(job, job), "native_ghl")
+                for change in ({"nativeTranslation": False},
+                               {"nativeTranslation": "true"},
+                               {"plan": False},
+                               {"crmWrites": False}):
+                    changed = {**job, "approvals": {**job["approvals"], **change}}
+                    with self.subTest(change=change), self.assertRaises(crm.InstallationBlocked):
+                        crm._require_native_install_responder(changed, job)
+            openclaw = _state_dir(root, "openclaw-gate", responder_value="openclaw")
+            with patch.dict(os.environ, {"AD_TO_TEXT_CRM_STATE_DIR": str(openclaw)}), \
+                    self.assertRaises(crm.InstallationBlocked):
+                crm._require_native_install_responder(job, job)
+
 
 if __name__ == "__main__":
     unittest.main()

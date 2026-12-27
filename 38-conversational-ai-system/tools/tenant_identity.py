@@ -699,8 +699,11 @@ class TenantIdentity:
             )
             return target_contact_id
 
-        source_rank = SUPPRESSION_RANK.get(source["suppression"], 0)
-        target_rank = SUPPRESSION_RANK.get(target["suppression"], 0)
+        try:
+            source_rank = SUPPRESSION_RANK[source["suppression"]]
+            target_rank = SUPPRESSION_RANK[target["suppression"]]
+        except KeyError:
+            raise ContactError("Cannot merge contacts with unknown suppression") from None
         suppression = (
             source["suppression"] if source_rank > target_rank
             else target["suppression"]

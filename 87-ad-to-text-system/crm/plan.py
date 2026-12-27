@@ -29,6 +29,8 @@ GOAL_FIELDS = {
     "guide": ("nextStep",),
     "close": ("price", "terms", "paymentSource", "successEvent"),
 }
+QUALIFY_EXACT_FIELDS = ("qualifyPositiveValues", "qualifyDisqualifyingValues")
+WILDCARD_VALUE = re.compile(r"^\*+$")
 
 
 def resolved_text(value):
@@ -50,6 +52,25 @@ def valid_page_fields(fields):
 
 def _nonempty(value):
     return type(value) is str and len(value) > 0 and value.strip() != ""
+
+
+def _exact_value_lines(value):
+    return [line.strip() for line in value.splitlines() if line.strip()]
+
+
+def _validate_exact_values(answers, field, *, required):
+    if field not in answers or answers[field] is None:
+        if required:
+            raise InstallationBlocked("Missing approved campaign detail (qualifyPositiveValues)")
+        return
+    value = answers[field]
+    if type(value) is not str:
+        raise InstallationBlocked(f"Invalid approved campaign detail ({field})")
+    lines = _exact_value_lines(value)
+    if required and not lines:
+        raise InstallationBlocked("Enter at least one exact value that counts as qualified")
+    if any(WILDCARD_VALUE.fullmatch(line) for line in lines):
+        raise InstallationBlocked("Exact CRM qualification values cannot use a wildcard")
 
 
 def _valid_hex_digest(value):
@@ -214,6 +235,10 @@ def validate_external_bindings(bindings, plan=None, *, complete=True):
     if plan is not None:
         if not isinstance(plan, dict):
             raise InstallationBlocked("External installation plan must be a JSON object")
+        for key in ("agentId", "agentName", "translationReceipt"):
+            if key in plan:
+                raise InstallationBlocked(
+                    "External installation plan must omit native agent and translation fields")
         if ("conversationResponder" not in plan
                 or plan.get("conversationResponder") != responder):
             raise InstallationBlocked("External installation plan responder does not match the bindings")
@@ -344,6 +369,9 @@ def _validate_answers(answers, goal):
     for field in (("bookingLink",) if goal == "book" else ("destination",) if goal in ("close", "guide") else ()):
         if answers.get(field):
             https(answers[field])
+    if goal == "qualify" and any(field in answers for field in QUALIFY_EXACT_FIELDS):
+        _validate_exact_values(answers, "qualifyPositiveValues", required=True)
+        _validate_exact_values(answers, "qualifyDisqualifyingValues", required=False)
 
 
 def _voice(answers):
@@ -358,6 +386,12 @@ def _conversation(answers, goal):
                   "guide": ("destination", "price"), "qualify": ("nextStep",)}[goal]:
         if answers.get(field):
             goal_fields[field] = answers[field]
+    if goal == "qualify":
+        for field in QUALIFY_EXACT_FIELDS:
+            value = answers.get(field)
+            if type(value) is str and value.strip():
+                goal_fields[field] = value
+    exact_values = goal == "qualify" and any(goal_fields.get(field) for field in QUALIFY_EXACT_FIELDS)
     prompt = "\n".join((
         f"Offer: {answers['offer']}", f"Approved facts: {answers['facts']}",
         f"Objective: {GOALS[goal]}", f"Voice: {_voice(answers)}",
@@ -382,7 +416,12 @@ def _conversation(answers, goal):
                      "Avoid duplicate confirmations when the calendar already sends them.",),
             "close": ("A click or promise is pending. Only the configured settled event confirms payment.",),
             "guide": ("Do not represent a recommendation or link as a sale.",),
-            "qualify": ("Save the actual answer and rule result on the scoped CRM contact.",),
+            "qualify": (
+                ("Only an exact approved positive value saved on the scoped CRM contact counts as qualified; "
+                 "a listed disqualifying value never qualifies. Track the human owner separately.",)
+                if exact_values else
+                ("Save the actual answer and rule result on the scoped CRM contact.",)
+            ),
         }[goal]),
     ))
     return goal_fields, prompt

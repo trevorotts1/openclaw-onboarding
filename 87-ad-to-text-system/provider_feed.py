@@ -15,6 +15,7 @@ from connection import post
 from isolation import private, scope as service_scope, state
 from crm.guard import claim_inbound
 from crm.inbound import highlevel_sms
+from crm.outcome_evidence import FRESH_MS, FUTURE_MS, validate_evidence
 
 SCOPE = ("campaignId", "locationId", "provider", "pilot")
 DAY = 86400
@@ -115,7 +116,34 @@ def verified(envelope):
     return data
 
 
-def check_event(scope, event, stream):
+def check_outcome_evidence(scope, event, *, live):
+    if event["kind"] not in ("qualified", "assisted"):
+        return
+    if not live:
+        # Preserve the page and cursor. Unknown new entries go to CC review.
+        return
+    try:
+        validate_evidence(
+            event["evidence"],
+            company_id=installation()["companyId"],
+            location_id=scope["locationId"],
+            campaign_id=scope["campaignId"],
+            revision=event.get("revision"),
+            conversation_id=event["conversationId"],
+            contact_id=event["contactId"],
+            event_id=event["eventId"],
+            source=scope["provider"],
+            kind=event["kind"],
+            at_ms=event["atMs"],
+        )
+    except ValueError:
+        raise ValueError("Source outcome evidence is missing or conflicting") from None
+    if live:
+        now = int(time.time() * 1000)
+        require(event["atMs"] >= now - FRESH_MS and event["atMs"] <= now + FUTURE_MS)
+
+
+def check_event(scope, event, stream, *, live_outcome=False):
     require(isinstance(event, dict) and allowed_contact(event)
             and scope_of(event) == scope and event["stream"] == stream)
     for field in ("contactId", "conversationId"):
@@ -140,20 +168,47 @@ def check_event(scope, event, stream):
                     and re.fullmatch("[A-Z]{3}", event["currency"]))
         if event["kind"] == "refunded":
             reference(event["relatedObjectId"])
+        check_outcome_evidence(scope, event, live=live_outcome)
 
 
 def receive(envelope, *, allow_inbound=False):
     data = verified(envelope)
     scope = scope_of(data)
+
+    def notify_changes():
+        # A wake-up hook must never alter an already verified source response.
+        try:
+            import outcome_changes
+            outcome_changes.on_source_record(data)
+        except Exception:
+            pass
+
     if data["kind"] in ("policy", "snapshot"):
-        return store_snapshot(scope, data, envelope)
+        result = store_snapshot(scope, data, envelope)
+        notify_changes()
+        return result
     if data["kind"] == "page":
-        return store_page(scope, data)
+        result = store_page(scope, data)
+        notify_changes()
+        return result
+    if data["kind"] == "outcome-read":
+        require(scope["provider"] == "ghl")
+        from outcome_bridge import handle_request
+        return handle_request({"campaignId":scope["campaignId"], "revision":data["revision"],
+                               "contactId":data["contactId"], "conversationId":data["conversationId"]})
     if data["kind"] == "outcome":
         event = {**scope, "stream": "outcome", **data["event"]}
-        check_event(scope, event, "outcome")
+        if event["kind"] in ("qualified", "assisted"):
+            # Legacy signed assertions are review-only. Never trust or post an
+            # asserted qualified/assisted outcome; only the authoritative read
+            # and owner-approved plan binding in outcome_bridge may produce it.
+            check_event(scope, event, "outcome", live_outcome=False)
+            return {"review": True}
+        check_event(scope, event, "outcome", live_outcome=True)
         result = post("events/outcomes", event, True)
         require(any(result.get(flag) is True for flag in ("accepted", "duplicate", "review")))
+        if result.get("accepted") is True:
+            notify_changes()
         return result
 
     # Only the original webhook verifier may enter the live branch.
@@ -186,12 +241,12 @@ def state_dir():
     return state(os.environ)
 
 
-def database():
+def database(*, timeout=5):
     path = state_dir() / "source.sqlite"
     require(not path.is_symlink())
     if path.exists():
         require(path.is_file() and path.stat().st_uid == os.getuid() and not path.stat().st_mode & 0o077)
-    db = sqlite3.connect(path, timeout=5)
+    db = sqlite3.connect(path, timeout=timeout)
     db.execute("PRAGMA synchronous=FULL")
     db.execute("PRAGMA secure_delete=ON")
     db.execute("""CREATE TABLE IF NOT EXISTS pages(
@@ -201,6 +256,8 @@ def database():
       scope TEXT, cursor TEXT, PRIMARY KEY(scope,cursor))""")
     db.execute("""CREATE TABLE IF NOT EXISTS snapshot(
       lookup TEXT PRIMARY KEY, envelope TEXT NOT NULL, sent INTEGER NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS qualification_baseline(
+      binding TEXT PRIMARY KEY, negative INTEGER NOT NULL, positive INTEGER NOT NULL, seen INTEGER NOT NULL)""")
     return db
 
 
@@ -276,18 +333,39 @@ def check_page(scope, data, cursor, overlap_seconds=DAY):
         check_event(scope, event, event["stream"])
 
 
+def history_event(event):
+    # Historical goal assertions are review-only. Keep the checked identity
+    # and cursor inputs, never copied field values, bodies or live evidence.
+    if event["stream"] != "outcome" or event["kind"] not in ("qualified", "assisted"):
+        return event
+    fields = (*SCOPE, "stream", "kind", "eventId", "objectId", "contactId",
+              "conversationId", "confirmed", "atMs")
+    clean = {key: event[key] for key in fields}
+    for key, minimum in (("revision", 1), ("eventVersion", 0)):
+        value = event.get(key)
+        if type(value) is int and minimum <= value < 2**53:
+            clean[key] = value
+    return clean
+
+
 def store_page(scope, data):
     check_page(scope, data, data["previous"])
     previous = data["previous"] or ""
     key = scope_id(scope)
     page = {**scope, "serviceScope": installation(), **{k: data[k] for k in ("previous", "next", "overlapSeconds", "events", "evidenceRef")},
             "complete": True, "hasMore": data.get("hasMore", False)}
+    page["events"] = [history_event(event) for event in page["events"]]
     body = json.dumps(page, sort_keys=True, ensure_ascii=False)
     with closing(database()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         saved = db.execute("SELECT body FROM pages WHERE scope=? AND previous=?", (key, previous)).fetchone()
         if saved:
-            require(saved[0] == body)
+            if saved[0] != body:
+                # A duplicate from before minimization may carry extra fields.
+                previous_page = parse(saved[0])
+                check_page(scope, previous_page, data["previous"])
+                previous_page["events"] = [history_event(e) for e in previous_page["events"]]
+                require(json.dumps(previous_page, sort_keys=True, ensure_ascii=False) == body)
         else:
             require(not db.execute("SELECT 1 FROM consumed WHERE scope=? AND cursor=?", (key, page["next"])).fetchone())
             # A new successor cannot point into an existing chain.
@@ -320,7 +398,8 @@ def read_changes(scope, cursor, overlap_seconds, *, contact_ids=None):
             require(page["serviceScope"] == installation())
             page["stale"] = row[1] < time.time() - DAY
         check_page(scope, page, cursor, overlap_seconds)
-        yield page
+        # Also minimize older rows and direct readback pages before replay.
+        yield {**page, "events": [history_event(event) for event in page["events"]]}
         cursor = page["next"]
         if not page.get("hasMore"):
             with closing(database()) as db:
@@ -341,6 +420,7 @@ def purge_pages():
     # cursor. Expiry can never manufacture an acknowledgement.
     with closing(database()) as db, db:
         db.execute("DELETE FROM pages WHERE received<?", (int(time.time()) - retention(),))
+        db.execute("DELETE FROM qualification_baseline WHERE seen<?", (int(time.time()) - retention(),))
 
 
 if __name__ == "__main__":

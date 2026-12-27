@@ -85,6 +85,10 @@ def _validate_responder_record(record, responder=None, responder_digest=None):
 def _validate_external_fields(plan, bindings=None, *, readiness=None):
     names = _responder_names()
     plan_dict = plan if isinstance(plan, dict) else {}
+    for key in _AGENT_BINDING_KEYS:
+        if key in plan_dict:
+            raise InstallationBlocked(
+                "External plan must omit native agent and translation fields")
     if "conversationResponder" in plan_dict:
         plan_responder = plan_dict.get("conversationResponder")
         if type(plan_responder) is not str or plan_responder not in names:
@@ -177,9 +181,11 @@ def check_actions(client, plan, readiness):
     capture = client.agent_action_capture(plan, None)
     captured_working_hours(capture)
     actions = capture.get("actions")
+    receipt = capture.get("translationReceipt")
     if (capture.get("schema") != "ats.ghl.actions-capture.v1"
             or capture.get("locationId") != client.location or capture.get("revision") != plan["revision"]
-            or capture.get("goal") != plan["goal"] or not capture.get("translationReceipt")
+            or capture.get("goal") != plan["goal"]
+            or type(receipt) is not str or not receipt.strip()
             or capture.get("promptDigest") != digest(plan["prompt"])
             or not capture.get("playbookRef") or not capture.get("buildPromptRef")
             or not isinstance(actions, list) or not all(isinstance(a, dict) for a in actions)

@@ -6,12 +6,13 @@ import os
 from pathlib import Path
 import re
 
+from .domain import publication_permitted
 from .fence import fenced, require_fence
 from .guard import claim_inbound
 from .highlevel import HighLevel, native_id
 from .journal import InstallationBlocked, open_journal, digest
 from .media import campaign_media_folder, upload_media
-from .native import draft_page, verify_domain
+from .native import attach_domain, draft_page, verify_domain
 from .plan import IDENTITY, identity, install_plan
 from .provider import ensure_agent, ensure_workflow, managed_client, workflow_digest, captured_working_hours
 
@@ -306,8 +307,7 @@ def _set_workflow(state, api, bridge, plan, bindings, active, api_route, *, prio
 
 
 def _require_publish(plan):
-    draft_only = os.environ.get("GOHIGHLEVEL_DRAFT_ONLY", "").lower() in ("1", "true", "yes", "on")
-    if not plan.get("publish") or draft_only:
+    if not publication_permitted(plan):
         raise InstallationBlocked("Campaign publication is unavailable under the current approval or draft-only setting")
 
 
@@ -345,6 +345,10 @@ def _require_native_install_responder(job, plan):
 
     from .responder import load_installation_binding, require_native_install
     binding = load_installation_binding(state_dir, expected)
+    approvals = job.get("approvals")
+    if not isinstance(approvals, dict) or any(
+            approvals.get(key) is not True for key in ("plan", "nativeTranslation", "crmWrites")):
+        raise InstallationBlocked("Native installation requires plan, translation and CRM write approval")
     return require_native_install(binding, scope=expected)
 
 
@@ -527,6 +531,8 @@ def install(job: dict, fragment: str, journal: Path, emit) -> dict:
             reuse = (prior.get("responderDigest") == responder_digest and prior.get("agentId")
                      and prior.get("agentName") and readiness.get("agentApi") == "v3"
                      and readiness.get("agentActionsApi") == "v3")
+            if "templateSourceRevision" in prior and not reuse:
+                raise InstallationBlocked("Reconcile the existing responder before changing the template")
             if reuse:
                 plan["agentName"] = prior["agentName"]
                 prior_agent_id = native_id(prior["agentId"])
@@ -545,14 +551,20 @@ def install(job: dict, fragment: str, journal: Path, emit) -> dict:
                 agent = _monitor(emit, "agent", lambda: ensure_agent(api, state, plan, readiness, bridge))
             bindings.update(responderDigest=responder_digest, agentName=plan.get("agentName", plan["name"]))
             modes = ("off", "auto-pilot") if reuse or "agent-arm" in state.state["operations"] else ("off",)
+            receipt = agent.get("translationReceipt") if isinstance(agent, dict) else None
             if (not isinstance(agent, dict) or agent.get("mode") not in modes or agent.get("nonPrimary") is not True
-                    or agent.get("runtime") != "native_ghl" or not agent.get("translationReceipt")):
+                    or agent.get("runtime") != "native_ghl"
+                    or type(receipt) is not str or not receipt.strip()):
                 raise InstallationBlocked("Agent installation lacks a scoped native translation and inactive action receipt")
             bindings.update(agentId=native_id(agent.get("id")), translationReceipt=agent["translationReceipt"])
             bridge.verify_agent(plan, bindings, readiness, armed=agent.get("mode") == "auto-pilot")
         if readiness.get("workflowApi") != "v3":
             require_fence()
-        workflow = _monitor(emit, "workflow", lambda: ensure_workflow(api, state, plan, bindings, readiness, bridge))
+        if "templateSourceRevision" in prior:
+            from .template_change import revise
+            workflow = _monitor(emit, "workflow", lambda: revise(api, state, plan, bindings, bridge, prior))
+        else:
+            workflow = _monitor(emit, "workflow", lambda: ensure_workflow(api, state, plan, bindings, readiness, bridge))
         bindings.update(workflowId=native_id(workflow.get("id")),
                         workflowFolderId=native_id(workflow.get("workflowFolderId")),
                         workflowDigest=workflow["workflowDigest"], workflowApi=readiness.get("workflowApi"))
@@ -568,14 +580,18 @@ def install(job: dict, fragment: str, journal: Path, emit) -> dict:
                              ("skill44Receipt",))
         bindings["skill44Receipt"] = receipt["skill44Receipt"]
         bindings["published"] = False
-        if not plan["publish"] or os.environ.get("GOHIGHLEVEL_DRAFT_ONLY", "").lower() in ("1", "true", "yes", "on"):
+        if not publication_permitted(plan):
             if external:
                 _validate_external_bindings(plan, bindings)
                 bindings["bindingDigest"] = _external_binding_digest(bindings)
                 _validate_external_bindings(plan, bindings)
             return bindings
-        from .publication import ready
-        ready(bridge, "page-publish", plan, bindings)
+        # Attaching a domain can make the page public before the Publish click.
+        if external:
+            _require_external_install_responder(job, plan)
+        else:
+            _require_native_install_responder(job, plan)
+        attach_domain(bridge, plan, bindings, state)
         verify_domain(bridge, plan, bindings)
         _operation(state, bridge, "deployment-prepare", plan, bindings,
                    {"eligibleRouteBound": True, "trafficHeld": True, "registrationReady": True}, ())
@@ -586,6 +602,7 @@ def install(job: dict, fragment: str, journal: Path, emit) -> dict:
         if external:
             _require_external_install_responder(job, plan)
         else:
+            _require_native_install_responder(job, plan)
             _operation(state, bridge, "agent-arm", plan, bindings, {"mode": "auto-pilot", "nonPrimary": True},
                        (), expected_id=bindings["agentId"])
             bridge.verify_agent(plan, bindings, readiness, armed=True)
@@ -695,6 +712,8 @@ def command(job: dict, journal: Path, emit) -> dict:
                     responderBinding=external_record,
                     runtime=external_record["conversationResponder"])
         _validate_external_bindings(plan, bindings)
+    elif action == "resume":
+        _require_native_install_responder(job, plan)
     if action == "resume":
         _require_publish(plan)
     api = HighLevel(plan["locationId"])
@@ -720,6 +739,7 @@ def command(job: dict, journal: Path, emit) -> dict:
             if external:
                 _require_external_install_responder(job, plan)
             else:
+                _require_native_install_responder(job, plan)
                 _operation(state, bridge, "agent-arm", plan, bindings, {"mode": "auto-pilot", "nonPrimary": True},
                            (), expected_id=bindings["agentId"])
                 bridge.verify_agent(plan, bindings, readiness, armed=True)
@@ -734,7 +754,12 @@ def command(job: dict, journal: Path, emit) -> dict:
             _operation(state, bridge, "deployment-hold", plan, bindings, {"enrollmentOpen": False}, ())
             if action == "rollback":
                 bridge.validate_restore(plan, bindings)
-            _set_workflow(state, api, bridge, plan, bindings, False, bindings.get("workflowApi"))
+            if action == "rollback" and "rollbackHeldDigest" in bindings:
+                # The old graph is verified by _set_workflow AFTER snapshot restoration.
+                from .template_change import verify_held
+                verify_held(api, bridge, plan, bindings)
+            else:
+                _set_workflow(state, api, bridge, plan, bindings, False, bindings.get("workflowApi"))
             try:
                 _operation(state, bridge, "page-pause", plan, bindings, {"pausedNotice": True}, (),
                            expected_id=bindings["pageId"])

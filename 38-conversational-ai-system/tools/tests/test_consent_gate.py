@@ -74,7 +74,7 @@ from consent_gate import (  # noqa: E402
 )
 from durable_store import DurableStore, STATE_SUPPRESSED  # noqa: E402
 from outbound_gate import ST_BLOCKED, ST_SENT, dispatch  # noqa: E402
-from tenant_identity import TenantIdentity, VerificationError  # noqa: E402
+from tenant_identity import ContactError, TenantIdentity, VerificationError  # noqa: E402
 
 TENANT = "t1"
 SEQ = "seq-1"
@@ -440,6 +440,33 @@ class TestGlobalStop(_Base):
         self.assertEqual(result["verdict"], "SUPPRESSED")
         self.assertEqual(result["sends"], [])
         self.assertEqual(self._sends(), [], "provider must never be called")
+
+    def test_unrecognized_identity_hold_blocks_a_queued_reply(self):
+        for reason in ("", "pending_review"):
+            with self.subTest(reason=reason):
+                action = self._new_queued("L-unknown-" + reason)
+                with self.identity.write_transaction() as conn:
+                    conn.execute("UPDATE contacts SET suppression=?"
+                                 " WHERE tenant_id=? AND canonical_contact_id=?",
+                                 (reason, TENANT, self.contact))
+                result, _ = self._dispatch(action, context={"channel": "sms"},
+                                           expect_sent=False)
+                self.assertEqual(result.status, ST_BLOCKED)
+                self.assertIn("legacy_suppression_unknown", result.note)
+
+    def test_unknown_identity_hold_cannot_disappear_in_a_merge(self):
+        other = self.identity.bind(
+            TENANT, [("sms_number", "+15550124", True)], source="test")
+        with self.identity.write_transaction() as conn:
+            conn.execute("UPDATE contacts SET suppression='pending_review'"
+                         " WHERE tenant_id=? AND canonical_contact_id=?",
+                         (TENANT, self.contact))
+        for source, target in [(self.contact, other), (other, self.contact)]:
+            with self.assertRaises(ContactError):
+                self.identity.merge(TENANT, source, target)
+        self.assertEqual(self.identity.verify(TENANT, self.contact)["suppression"],
+                         "pending_review")
+        self.assertEqual(self.identity.verify(TENANT, other)["suppression"], "none")
 
     def test_legacy_identity_suppression_is_honoured(self):
         with self.identity.write_transaction() as conn:

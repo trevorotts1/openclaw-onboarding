@@ -24,9 +24,12 @@ def decision(plan, intent, approval_id=None):
         if result.get("status") == "pending" and approval_id is None:
             return None
         row = result["approval"]
+        source = intent.get("revisionOf")
+        action = "workflow-update" if source else "workflow-create"
+        target = source["workflowId"] if source else plan["name"]
         if (result.get("status") == "approved" and row["active"] is True and row["revoked"] is False
-                and row["kind"] == "automation_write" and row["action"] == "workflow-create"
-                and row["object_key"] == plan["name"] and row["location_id"] == plan["locationId"]
+                and row["kind"] == "automation_write" and row["action"] == action
+                and row["object_key"] == target and row["location_id"] == plan["locationId"]
                 and row["tenant_id"] == os.environ["AD_TO_TEXT_TENANT_ID"]
                 and row["plan_sha256"] == digest(intent)
                 and re.fullmatch(r"[a-zA-Z0-9_-]{8,128}", row["approval_id"])
