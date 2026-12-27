@@ -8,7 +8,7 @@ import re
 import sys
 from urllib.parse import urlsplit
 
-from .domain import bind_domain, domain_capture, read_domain
+from .domain import bind_domain, domain_capture, publication_permitted, read_domain, require_unbound_funnel
 from .highlevel import native_id
 from .journal import InstallationBlocked, digest
 from .plan import https, identity, resolved_text
@@ -36,6 +36,15 @@ def managed_page(bridge, plan):
         raise
     except Exception as exc:
         raise InstallationBlocked(f"Skill 6 managed browser stopped ({type(exc).__name__}); reconcile the journal") from None
+
+
+def attach_domain(client, plan, bindings, state):
+    """The host can expose the CTA immediately, even before pressing Publish."""
+    from .publication import ready
+    ready(client, "page-publish", plan, bindings)
+    _, ui = _load_skill6()
+    with managed_page(client, plan) as page:
+        bind_domain(client, page, ui, plan, bindings, state)
 
 
 def verify_domain(client, plan, bindings):
@@ -173,6 +182,7 @@ def draft_page(bridge, plan, readiness, fragment, state):
             return {"id": match.group(1), "stepUrl": page.url}
 
         def step_write(_key):
+            require_unbound_funnel(bridge, plan, folder["id"], funnel_id)
             add = page.locator("#steps-tab #add-step").and_(
                 page.get_by_role("button", name="Add new step or import", exact=True))
             ui.click(add)
@@ -216,6 +226,7 @@ def draft_page(bridge, plan, readiness, fragment, state):
             return {"id": page_id, "editorUrl": page.url}
 
         def shell_write(_key):
+            require_unbound_funnel(bridge, plan, folder["id"], funnel_id)
             ui.click(page.locator("#funnel-step-details").get_by_role("button", name="Create from blank", exact=True))
             return current_page_id()
 
@@ -247,6 +258,7 @@ def draft_page(bridge, plan, readiness, fragment, state):
             return {"id": shell["id"], "contentDigest": content, "codeElementId": element_id}
 
         def content_write(_key):
+            require_unbound_funnel(bridge, plan, folder["id"], funnel_id)
             ui.install_html(page, {"id": "ats", "html": fragment, "marker": marker,
                                    "html_sha256": content, "width_policy": "full"})
             ui.seo(page, seo)
@@ -254,5 +266,6 @@ def draft_page(bridge, plan, readiness, fragment, state):
 
         stored = state.apply("page-content", {**bindings, "digest": digest([content, seo])},
                              content_write, content_read, ("contentDigest", "codeElementId"), known_id=shell["id"])
-        bind_domain(bridge, page, ui, plan, bindings, state)
+        if not publication_permitted(plan):
+            require_unbound_funnel(bridge, plan, folder["id"], funnel_id)
         return {**bindings, "pageContentDigest": stored["contentDigest"], "codeElementId": stored["codeElementId"]}

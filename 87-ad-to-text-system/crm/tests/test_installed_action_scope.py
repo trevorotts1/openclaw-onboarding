@@ -83,6 +83,29 @@ def install(api):
 
 
 class ActionScopeTests(unittest.TestCase):
+    def test_goal_action_missing_or_unbound_is_refused_before_activation(self):
+        client = ManagedClient.__new__(ManagedClient)
+        handoff = {"type": "humanHandOver", "details": {"owner": "primary"}}
+        for goal, kind, field, path in (("book", "appointmentBooking", "calendarId", "calendarPath"),
+                                        ("qualify", "updateContactField", "crmField", "fieldPath")):
+            plan = {"goal": goal, "owner": "primary", "backupOwner": "backup", "goalFields": {field: "target"}}
+            actions = [handoff, {"type": kind, "details": {field: "target"}}]
+            binding = {"owner": "primary", "backupOwner": "backup", "ownerPath": ["owner"],
+                       "goalFieldsDigest": digest(plan["goalFields"]), "evidenceRef": "verified",
+                       "calendarId": "target", path: [field]}
+            client.profile = {"agentActionCapture": {"actionBindings": binding}}
+            ready = {"calendar": {"id": "target"}} if goal == "book" else {}
+            with self.subTest(goal=goal):
+                binding["payloadDigest"] = digest(actions)
+                self.assertTrue(client.validate_agent_actions(plan, ready, actions))
+                if goal == "book":
+                    for missing in ({}, {"calendar": None}, {"calendar": {}}):
+                        self.assertFalse(client.validate_agent_actions(plan, missing, actions))
+            for incomplete in ([handoff], [handoff, {"type": kind}]):
+                with self.subTest(goal=goal, incomplete=incomplete):
+                    binding["payloadDigest"] = digest(incomplete)
+                    self.assertFalse(client.validate_agent_actions(plan, ready, incomplete))
+
     def test_action_readback_accepts_matching_scope_and_omitted_optional_fields(self):
         install(Api())
         install(Api({"locationId": "location"}))
@@ -95,6 +118,30 @@ class ActionScopeTests(unittest.TestCase):
                       {"agentId": "other-agent"}, {"agentId": None}):
             with self.subTest(extra=extra), self.assertRaises(InstallationBlocked):
                 install(Api(extra))
+
+    def test_unbound_operator_translation_stops_before_workflow_compilation(self):
+        from crm.skill44 import operator_input
+        client = bridge()
+        for observed in (None, {}, {"translationReceipt": "other"}):
+            client.agent_action_capture.return_value = observed
+            with self.subTest(observed=observed), self.assertRaisesRegex(InstallationBlocked, "unbound agent translation"):
+                operator_input(client, {}, {"agentId": "test-agent", "translationReceipt": "reviewed"})
+
+    def test_native_translation_receipt_must_be_a_nonblank_string(self):
+        b = bridge()
+        for bad in (" ", 7, None):
+            captured = capture()
+            captured["translationReceipt"] = bad
+            b.agent_action_capture.return_value = captured
+            with self.subTest(receipt=bad), self.assertRaises(InstallationBlocked):
+                provider.attach_agent_actions(
+                    Api(), State(), {"goal": "guide", "revision": 1}, "agent", {}, b)
+        captured = capture()
+        captured["translationReceipt"] = "reviewed"
+        b.agent_action_capture.return_value = captured
+        result = provider.attach_agent_actions(
+            Api(), State(), {"goal": "guide", "revision": 1}, "agent", {}, b)
+        self.assertEqual(result["translationReceipt"], "reviewed")
 
 
 class WorkflowScopeTests(unittest.TestCase):

@@ -58,7 +58,8 @@ def _external_evidence_matches(plan, capture, bindings):
         responders = tuple(EXTERNAL_RESPONDERS)
     if not isinstance(plan, dict) or not isinstance(capture, dict) or not isinstance(bindings, dict):
         return False
-    if "translationReceipt" in plan or "translationReceipt" in bindings:
+    if any(key in source for source in (plan, capture, bindings)
+           for key in ("agentId", "agentName", "translationReceipt")):
         return False
     responder = bindings.get("conversationResponder")
     responder_digest = bindings.get("responderDigest")
@@ -99,9 +100,13 @@ def produce_contract(plan, proof, capture, bindings):
     if external:
         evidence_ok = _external_evidence_matches(plan, capture, bindings)
     else:
-        evidence_ok = (isinstance(capture.get('translationReceipt'), str)
-                       and bool(capture['translationReceipt'].strip())
-                       and capture['translationReceipt'] == bindings.get('translationReceipt'))
+        if any(key in capture for key in
+               ("conversationResponder", "responderDigest", "responderBinding")):
+            evidence_ok = False
+        else:
+            evidence_ok = (isinstance(capture.get('translationReceipt'), str)
+                           and bool(capture['translationReceipt'].strip())
+                           and capture['translationReceipt'] == bindings.get('translationReceipt'))
     if (not isinstance(plan.get('prompt'), str) or not plan['prompt'].strip()
             or not isinstance(plan.get('knowledgeVersion'), str) or not plan['knowledgeVersion'].strip()
             or set(source) != {'scope', 'content', 'ref', 'id', 'sha256', 'evidenceRef'}

@@ -713,14 +713,9 @@ def validate_playbook(parsed, crm_fields=None, registry_targets=None):
             )
 
     declares = parsed["declares"]
-    has_declares_block = any(
-        line.strip().lower() == "declares"
-        for line in _strip_fence((parsed.get("_raw_text") or "").splitlines())
-    )
     calendar_entries = declares.get("calendars", [])
     if (
-        has_declares_block
-        and not calendar_entries
+        not calendar_entries
         and (
             "book_appointment" in phase_tool_union
             or "book_appointment" in declares["tools-used"]

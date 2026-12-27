@@ -1,3 +1,9 @@
+## [2.0.237] - 2026-12-27 - Guard booking permissions and respect unresolved messaging restrictions
+
+- Require playbooks that grant appointment booking to declare a calendar map. Keep legacy notes and playbooks without booking permissions unchanged.
+
+- Hold replies and contact merges when an existing messaging restriction cannot be interpreted.
+
 ## [2.0.236] - 2026-12-27 - Check suppression before sending and validate calendar choices
 
 - Stop a reply if the suppression record cannot be verified. Validate declared booking calendars and conditional branches before use.

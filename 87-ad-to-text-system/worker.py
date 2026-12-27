@@ -292,14 +292,32 @@ def main():
     else:
         if action in ("launch","opened"):
             _verify_installation_binding()
+        if action == "outcome":
+            from outcome_bridge import handle_request
+            from provider_feed import parse, MAX_PAYLOAD
+            raw = sys.stdin.buffer.read(MAX_PAYLOAD+1)
+            if len(raw)>MAX_PAYLOAD:
+                raise ValueError("Oversized outcome request")
+            request = parse(raw)
+            if "kind" in request and request["kind"] in ("qualified", "assisted"):
+                # Old signed qualified/assisted events are review-only. Never
+                # trust the assertion or pass its extra keys as a read request.
+                result = {"review": True}
+            elif "kind" in request:
+                if "schema" in request:
+                    raise ValueError("Unexpected outcome request")
+                result = post("events/outcomes", request, True)
+            else:
+                result = handle_request(request)
+            print(json.dumps(result or {"submitted": False}))
+            return
         request = json.load(sys.stdin)
         if action in ("launch","opened"):
             # Trusted OpenClaw dispatch supplies transport metadata separately.
             request = {"eventId":os.environ["OPENCLAW_EVENT_ID"],"chatId":os.environ["OPENCLAW_CHAT_ID"],
                        "private":os.environ["OPENCLAW_CHAT_KIND"]=="direct","campaignId":request.get("campaignId"),
                        "resumeLatest":request.get("resumeLatest") is True}
-        print(json.dumps(post("events/outcomes" if action=="outcome" else action,request,
-                              signed=action in ("certify","reconcile","outcome"))))
+        print(json.dumps(post(action,request,signed=action in ("certify","reconcile"))))
 
 
 if __name__=="__main__":

@@ -79,7 +79,7 @@ def run_capture(client, name, plan, bindings, *, mutate=False):
     required_role = {"agent-actions": "agentId", "agent-arm": "agentId", "handoff-active": "agentId",
                      "deployment-rollback": "workflowId", "workflow-definition": "workflowId",
                      "workflow-draft": "workflowId", "workflow-published": "workflowId",
-                     "prior-workflow-draft": "workflowId"}.get(name)
+                     "prior-workflow-draft": "workflowId", "workflow-revise": "workflowId"}.get(name)
     if _is_external(plan, bindings) and required_role == "agentId":
         raise InstallationBlocked(f"{name}: external installations have no native agent capture")
     if role != required_role:
@@ -90,6 +90,12 @@ def run_capture(client, name, plan, bindings, *, mutate=False):
     )}
     capture_target = {"scope": client.scope, "operation": name, "approved": approved,
                       "bindingRole": role, "commandRevision": plan.get("commandRevision")}
+    if name == "workflow-revise":
+        capture_target["transition"] = capture.get("transition")
+        checks = capture.get("before")
+        if (not isinstance(checks, list) or not checks or any(
+                not step.get("action", "").startswith("expect_") for step in checks)):
+            raise InstallationBlocked("Workflow edit requires a positive paused-draft precondition")
     if digest(capture_target) != capture["targetDigest"]:
         raise InstallationBlocked(f"{name}: captured controls do not match the approved revision")
     data = {**{key: value for key, value in plan.items() if key not in ("fence", "runId")},
@@ -99,7 +105,7 @@ def run_capture(client, name, plan, bindings, *, mutate=False):
             data[key] = bindings[key]
         elif key in plan:
             data[key] = plan[key]
-    if name in ("workflow-create", "workflow-definition"):
+    if name in ("workflow-create", "workflow-definition", "workflow-revise"):
         from .routes import workflow_values
         values = workflow_values(plan, bindings, client._section("guard"))
         data.update({key: (json.dumps(value, separators=(",", ":")) if isinstance(value, dict) else value)
@@ -108,6 +114,8 @@ def run_capture(client, name, plan, bindings, *, mutate=False):
     if not isinstance(phase, dict) or not isinstance(phase.get("steps"), list) or not phase["steps"]:
         raise InstallationBlocked(f"{name}: missing captured {'write' if mutate else 'read'} controls")
     steps = _resolve(phase["steps"], data)
+    if name == "workflow-revise" and mutate:
+        steps = _resolve(capture["before"], data) + steps
     can_write = any(step.get("action") in _BROWSER_MUTATIONS for step in steps)
     terminal = capture.get("terminal")
     if terminal and name != "workflow-published":

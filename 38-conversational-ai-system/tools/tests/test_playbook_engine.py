@@ -795,6 +795,16 @@ class TestTagsUsed(unittest.TestCase):
 
 
 class TestCalendarMapRegressions(unittest.TestCase):
+    def test_booking_requires_calendar_even_when_the_entire_declaration_is_missing(self):
+        phase = "### Phase 1 - Meet\ntools: book_appointment\n"
+        self.assertIn("playbook grants book_appointment without a declares calendars map",
+                      engine.validate_playbook(engine.parse_playbook(phase)))
+        legacy = engine.parse_playbook("# Legacy notes\ntools: book_appointment\n")
+        self.assertNotIn("playbook grants book_appointment without a declares calendars map",
+                         engine.validate_playbook(legacy))
+        other = engine.parse_playbook(phase.replace("book_appointment", "update_tags"))
+        self.assertEqual(engine.validate_playbook(other), [])
+
     def test_calendar_map_validation_and_contract(self):
         conditional = GOOD.replace(
             "calendars: default: CAL_ID_A, on-site estimate: CAL_ID_B",

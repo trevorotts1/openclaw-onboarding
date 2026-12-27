@@ -100,7 +100,9 @@ def classify(event, routes):
     return "waiting", matched[0]
 
 
-def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=None, observe=False, continuing=False):
+def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=None, observe=False, continuing=False,
+            defer_outcome=False):
+    require(not defer_outcome or expected is not None)
     event, evidence = verified_event(raw, signature, kid)
     if not inbound_sms_event(event):
         return {"decision": "ignore"}
@@ -151,6 +153,20 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
         return redeem(result, event, route, continuing=continuing)
     if continuing:
         require(result.get("decision")!="claimed")
+    elif (not defer_outcome and result.get("decision") == "claimed"
+          and not result.get("duplicate") and result.get("campaignId") == route["campaignId"]
+          and type(result.get("revision")) is int and result["revision"] == route["revision"]):
+        # Standalone callers own persistence. The receiver commits with its webhook instead.
+        import outcome_pending
+        import outcome_changes
+        request = {
+            "campaignId": reference(route["campaignId"]),
+            "revision": route["revision"],
+            "contactId": reference(event["contactId"]),
+            "conversationId": reference(event["conversationId"]),
+        }
+        if outcome_pending.enqueue(request, restart=result.get("pilotRestart") is True and route["pilot"] is True):
+            outcome_changes.wake()
     return result
 
 

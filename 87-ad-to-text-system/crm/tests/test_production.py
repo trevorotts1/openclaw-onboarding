@@ -85,6 +85,28 @@ class ClaimGraphTests(unittest.TestCase):
                                 {"from": "attribute", "to": "assignment"},
                                 {"from": "assignment", "to": "claimedEnd"}]}
 
+    def test_saved_assignment_preserves_execution_metadata(self):
+        capture = {**self.capture, "version": "v3"}
+        fields = {"workflowsActionType": "INTERNAL", "isMarketplaceAction": False}
+        capture["nodes"]["assignment"].update(fields)
+        step = self.graph["actions"][3]
+        step.update(fields)
+
+        def verify():
+            return verify_saved_graph(self.plan, self.bindings, capture, self.guard, self.graph, managed=False)
+
+        self.assertEqual(verify(), "guard")
+        for field, value in (("isMarketplaceAction", True), ("isMarketplaceAction", 0),
+                             ("workflowsActionType", "EXTERNAL"), ("workflowsActionType", None)):
+            with self.subTest(field=field, value=value):
+                step.update(fields)
+                if value is None:
+                    step.pop(field)
+                else:
+                    step[field] = value
+                with self.assertRaisesRegex(InstallationBlocked, "action metadata"):
+                    verify()
+
     def check_graph(self, graph):
         return verify_saved_graph(self.plan, self.bindings, self.capture, self.guard, graph, managed=True)
 

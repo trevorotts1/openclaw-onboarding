@@ -7,7 +7,7 @@ import re
 import sys
 import time
 
-from crm.inbound import E164, _delivery, _fresh, _timestamp, sms_kind
+from crm.inbound import E164, STOP, _delivery, _fresh, _timestamp, sms_kind
 from isolation import check_lane
 from owner_binding import verify_host
 from provider_feed import allowed_contact, parse, pilot_contacts, state_dir
@@ -70,7 +70,9 @@ def check_readback(route, probe, pinned_agent):
     require(message['id'] == probe['messageId'] and message['direction'] == 'inbound'
             and sms_kind(message, webhook=False) is not None
             and all(message[k] == identity[k] for k in ('locationId','contactId','conversationId'))
-            and E164.fullmatch(message['from']) and message['from'] != identity['to'],
+            and E164.fullmatch(message['from']) and message['from'] != identity['to']
+            and isinstance(message.get('body'), str) and bool(message['body'].strip())
+            and message.get('status') != 'opt_out' and not STOP.match(message['body']),
             'readback is not the approved inbound')
     ids = dict(locationId=identity['locationId'], receivingNumber=identity['to'],
                contactId=identity['contactId'], conversationId=identity['conversationId'])
