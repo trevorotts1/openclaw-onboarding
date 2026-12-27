@@ -1,7 +1,7 @@
 ---
 name: drama-song-ad-factory
 description: End-to-end drama-song advertisement factory on OpenClaw: a sung direct-response story (twelve-beat drama song) carried through intake, preflight, storyboard, shot planning, KIE music/lyric/vocal generation (Suno via Skill 68's createTask contract), timed film assembly (FFmpeg), independent music/timing/QC gates, Command Center ad-campaigns delivery, delivery variants and retake management. Standard-library Python control layer with transactional state, spend ledger with recorded ceilings, bounded worker leases and fail-closed recovery. Same canonical methodology and control CLI as the Claude-Nine / Claude Code distribution (999-setup .claude/skills/drama-song-ad-factory) — one skill folder per runtime, shared core, shared exit codes, no bypass of a failed shared guard. Use when asked to produce a drama song ad or song-driven video ad, or to run intake, preflight, resume or QC gates for an existing drama-song campaign run. Not for motion graphics (use motion-video-plus), plain AI video generation (use 67-kie-video), or landing pages (use blackceo-signature-page).
-version: v2.9.268
+version: v2.9.269
 priority: MEDIUM
 ---
 # Drama Song Ad Factory (Skill 75)
@@ -1037,7 +1037,7 @@ only while a key is present; a run without that answer behaves exactly as today.
   2026-12-01): 10 clips = 20 pictures, a 90 s ad = 9 clips = 18 pictures. A clip
   missing either picture is refused `AGNES_END_FRAME_MISSING` before anything is
   reserved. The same rule holds for every image-to-video model that takes an end frame
-  (MiniMax H3, Seedance, Veo, Wan, Kling 3.0 and 2.5, PixVerse transition, Hailuo 02);
+  (MiniMax H3, Veo, Wan, Kling 3.0 and 2.5, PixVerse transition, Hailuo 02);
   only a non-H3 model that cannot take both may keep the start picture, named
   `END_FRAME_UNSUPPORTED:<model>`. **Agnes runs are capped at 5 minutes** (Trevor 2026-10-13) - the
   10-minute long version is KIE-only - and no run is ever split across days.

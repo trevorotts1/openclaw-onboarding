@@ -259,7 +259,7 @@ def validate(payload, model_id_override=None):
         expected_endpoint = RUNWAY_CREATE_ENDPOINT
     elif model_name in ["veo3", "veo3_fast", "veo3_lite"] or create_endpoint == VEO_CREATE_ENDPOINT or api_family == "veo3-dedicated":
         if not model_name:
-            model_name = "veo3_fast"
+            model_name = "veo3_lite"
         api_family = "veo3-dedicated"
         expected_endpoint = VEO_CREATE_ENDPOINT
     else:
@@ -510,9 +510,9 @@ def selftest():
             False,
             "exceeds VERIFIED hard cap",
         ),
-        # 3. Valid Runway dedicated payload
+        # 3. Runway left KIE (deprecated): its dedicated payload is refused, never routed
         (
-            "Valid Runway dedicated",
+            "Runway retired: dedicated payload refused",
             {
                 "api_family": "runway-dedicated",
                 "create_endpoint": "/api/v1/runway/generate",
@@ -521,38 +521,36 @@ def selftest():
                 "quality": "1080p",
                 "aspectRatio": "16:9",
             },
-            True,
-            None,
-        ),
-        # 4. Runway 1080p + 10s rule violation -> must fail
-        (
-            "Runway 1080p 10s conflict",
-            {
-                "api_family": "runway-dedicated",
-                "create_endpoint": "/api/v1/runway/generate",
-                "prompt": "Cinematic sequence",
-                "duration": 10,
-                "quality": "1080p",
-            },
             False,
-            "restricted to 5 seconds",
+            "not present in registry",
         ),
-        # 5. Wrong family: Runway using createTask -> must fail
+        # 3b. Runway named as the model: refused the same way
         (
-            "Runway wrong endpoint",
+            "Runway retired: named model refused",
             {
                 "model": "runway",
                 "create_endpoint": "/api/v1/jobs/createTask",
                 "input": {"prompt": "test"},
             },
             False,
+            "not present in registry",
+        ),
+        # 3c. Wrong endpoint still caught for a live model
+        (
+            "Wan 3.0 wrong endpoint",
+            {
+                "model": "wan/3-0-video",
+                "create_endpoint": "/api/v1/veo/generate",
+                "input": {"prompt": "test"},
+            },
+            False,
             "create_endpoint mismatch",
         ),
-        # 6. Valid Veo3 fast payload
+        # 4. Valid Veo3 lite payload (the only Veo tier KIE still sells)
         (
-            "Valid Veo3 Fast",
+            "Valid Veo3 Lite",
             {
-                "model": "veo3_fast",
+                "model": "veo3_lite",
                 "api_family": "veo3-dedicated",
                 "create_endpoint": "/api/v1/veo/generate",
                 "prompt": "Aerial view of desert dunes",
@@ -618,11 +616,11 @@ def selftest():
             False,
             "outside supported range 3.0s-15.0s",
         ),
-        # 11. Discrete comma-list window: veo3 dur 8 (default) -> valid
+        # 11. Discrete comma-list window: veo3_lite dur 8 (default) -> valid
         (
-            "Veo3 discrete dur 8",
+            "Veo3 Lite discrete dur 8",
             {
-                "model": "veo3",
+                "model": "veo3_lite",
                 "api_family": "veo3-dedicated",
                 "create_endpoint": "/api/v1/veo/generate",
                 "prompt": "A",
@@ -631,11 +629,11 @@ def selftest():
             True,
             None,
         ),
-        # 12. Discrete comma-list window: veo3 dur 12 -> error (previously silent pass)
+        # 12. Discrete comma-list window: veo3_lite dur 12 -> error (previously silent pass)
         (
-            "Veo3 discrete dur 12",
+            "Veo3 Lite discrete dur 12",
             {
-                "model": "veo3",
+                "model": "veo3_lite",
                 "api_family": "veo3-dedicated",
                 "create_endpoint": "/api/v1/veo/generate",
                 "prompt": "A",
@@ -664,33 +662,7 @@ def selftest():
             False,
             "not in supported options",
         ),
-        # 15. Discrete or-list window: runway dur 7 -> error (previously warning-only)
-        (
-            "Runway discrete dur 7",
-            {
-                "api_family": "runway-dedicated",
-                "create_endpoint": "/api/v1/runway/generate",
-                "prompt": "A",
-                "duration": 7,
-                "quality": "720p",
-            },
-            False,
-            "not in supported options",
-        ),
-        # 16. Discrete or-list window: runway dur 10 at 720p -> valid
-        (
-            "Runway discrete dur 10 720p",
-            {
-                "api_family": "runway-dedicated",
-                "create_endpoint": "/api/v1/runway/generate",
-                "prompt": "A",
-                "duration": 10,
-                "quality": "720p",
-            },
-            True,
-            None,
-        ),
-        # 17. Kling 2.5 turbo discrete window dur 7 -> error (previously warning-only)
+        # 15. Kling 2.5 turbo discrete window dur 7 -> error (previously warning-only)
         (
             "Kling turbo discrete dur 7",
             {
@@ -700,9 +672,9 @@ def selftest():
             False,
             "not in supported options",
         ),
-        # 18. Veo REFERENCE_2_VIDEO on veo3 (quality tier) -> error
+        # 18. Retired Veo 3.1 Quality tier (veo3) is no longer in the registry -> refused
         (
-            "Veo3 REFERENCE_2_VIDEO rejected",
+            "Veo3 retired quality tier refused",
             {
                 "model": "veo3",
                 "api_family": "veo3-dedicated",
@@ -713,13 +685,13 @@ def selftest():
                 "image_urls": ["u1", "u2"],
             },
             False,
-            "restricted to veo3_fast / veo3_lite",
+            "not present in registry",
         ),
-        # 19. Veo fast REFERENCE_2_VIDEO with 5 images -> error (1-3 allowed)
+        # 19. Veo lite REFERENCE_2_VIDEO with 5 images -> error (1-3 allowed)
         (
-            "Veo fast R2V 5 images",
+            "Veo lite R2V 5 images",
             {
-                "model": "veo3_fast",
+                "model": "veo3_lite",
                 "api_family": "veo3-dedicated",
                 "create_endpoint": "/api/v1/veo/generate",
                 "prompt": "A",
@@ -730,11 +702,11 @@ def selftest():
             False,
             "requires 1-3 image_urls",
         ),
-        # 20. Veo fast REFERENCE_2_VIDEO with 3 images at 8s -> valid
+        # 20. Veo lite REFERENCE_2_VIDEO with 3 images at 8s -> valid
         (
-            "Veo fast R2V 3 images 8s valid",
+            "Veo lite R2V 3 images 8s valid",
             {
-                "model": "veo3_fast",
+                "model": "veo3_lite",
                 "api_family": "veo3-dedicated",
                 "create_endpoint": "/api/v1/veo/generate",
                 "prompt": "A",
@@ -745,11 +717,11 @@ def selftest():
             True,
             None,
         ),
-        # 21. Veo FIRST_AND_LAST_FRAMES with 3 images -> error (exactly 2 required)
+        # 21. Veo lite FIRST_AND_LAST_FRAMES with 3 images -> error (exactly 2 required)
         (
-            "Veo first-last 3 images",
+            "Veo lite first-last 3 images",
             {
-                "model": "veo3_fast",
+                "model": "veo3_lite",
                 "api_family": "veo3-dedicated",
                 "create_endpoint": "/api/v1/veo/generate",
                 "prompt": "A",

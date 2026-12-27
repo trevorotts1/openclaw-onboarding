@@ -519,10 +519,7 @@ def test_u51_a1_no_limit_is_typed_into_the_code(install):
 # the other video makers of today's card
 
 @pytest.mark.parametrize("choice, model, sent_as, seconds, most, sound, picked, size", [
-    ("seedance-2-5", "bytedance/seedance-2-5", "bytedance/seedance-2-5", [30, 30], 30, True, "1080P", "1080p"),
-    ("seedance-2-0-mini", "bytedance/seedance-2-mini", "bytedance/seedance-2-mini", [15] * 4, 9, True,
-     "1080P", "720p"),                                     # the biggest it makes
-    ("veo-3-1", "veo3_fast", "veo-3-1", [6] * 12, 3, False, "4K", "4k")])
+    ("veo-3-1", "veo3_lite", "veo-3-1", [6] * 12, 3, False, "4K", "4k")])
 def test_u51_a1_r_vid_9_the_other_makers_of_the_card_go_the_same_way(
         studio, choice, model, sent_as, seconds, most, sound, picked, size):
     facts = studio.at.road.order_facts(choice, env={})
@@ -542,7 +539,7 @@ def test_u51_a1_r_vid_9_the_other_makers_of_the_card_go_the_same_way(
         assert names(given) == [Path(p["file"]).name for p in run.items[clip_of(send)]["reference_pictures"]]
         assert bool(asks.get("reference_audio_urls")) == sound == ("Audio1" in asks["prompt"])
         if choice == "veo-3-1":
-            assert (asks["model"], asks["generation_type"]) == ("veo3_fast", "REFERENCE_2_VIDEO")
+            assert (asks["model"], asks["generation_type"]) == ("veo3_lite", "REFERENCE_2_VIDEO")
     assert check(form, dict(sends[0]["input"], resolution="720P", duration=7.5))   # the form can say no
     assert studio.at.road.plan_line(choice, env={}) is None        # nobody said that these are slower
 
@@ -575,7 +572,7 @@ def test_u51_a1_no_kling_behind_the_name_of_a_family(install, monkeypatch):
     monkeypatch.setattr(video_models, "MODELS", [
         dict(m, kie_model="kling-9/video") if m.get("kie_tier") else m for m in video_models.MODELS])
     assert install.road.order_facts("veo-3-1", env={}) is None
-    assert install.road.order_facts("seedance-2-5", env={})
+    assert install.road.problem(install.ladder._row(install.ladder._catalogs(), "video", "minimax-h3/image-to-video")) is None
 
 
 @pytest.mark.parametrize("hole, left", [
@@ -583,9 +580,9 @@ def test_u51_a1_no_kling_behind_the_name_of_a_family(install, monkeypatch):
 def test_u51_a1_a_maker_of_the_card_without_a_length_or_a_size_is_not_used(
         install, tmp_path, monkeypatch, hole, left):
     with_entry(install, tmp_path, monkeypatch, entry=None, edit=lambda rows: rows[
-        "bytedance/seedance-2-5"].update(hole))
-    assert install.road.order_facts("seedance-2-5", env={}) is None
-    row = install.ladder._row(install.ladder._catalogs(), "video", "bytedance/seedance-2-5")
+        "veo3_lite"].update(hole))
+    assert install.road.order_facts("veo-3-1", env={}) is None
+    row = install.ladder._row(install.ladder._catalogs(), "video", "veo3_lite")
     assert install.road.problem(row).endswith("does not hold: " + left)
 
 
@@ -1236,7 +1233,7 @@ def check_best_no_line(app):
       await next();
       const lower = { plan: look().text, lines: look().planLines };
       await tapPlan('quality');
-      await choose('Seedance 2.5');
+      await choose('Veo 3.1 Lite');
       await next();
       const other = { plan: look().text, lines: look().planLines };
       return { offered, picked, first, lower, other };""")

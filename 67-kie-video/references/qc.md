@@ -23,7 +23,7 @@ A successful API response code (`state: "success"`) indicates that rendering fin
 1. **Container & Stream Inspection:** Verify video container (`mp4`/`mov`), video codec (`h264`/`h265`), and audio codec (`aac`/`mp3` when audio was requested).
 2. **Duration Normalization:**
    - Verify returned duration against requested seconds.
-   - *Vendor Normalization Rule:* Certain providers (e.g. Seedance, PixVerse) normalize clip durations to internal GOP boundaries. Treat the returned metadata as the source of truth, but flag deviations > 1.0s.
+   - *Vendor Normalization Rule:* Certain providers (e.g. PixVerse) normalize clip durations to internal GOP boundaries. Treat the returned metadata as the source of truth, but flag deviations > 1.0s.
 3. **Resolution & Aspect Ratio:**
    - Confirm pixel dimensions match the requested resolution tier (e.g., 1080P 16:9 = `1920x1080`, 9:16 = `1080x1920`, 1:1 = `1080x1080`; 720P 16:9 = `1280x720`).
    - Flag unauthorized center-cropping or aspect ratio deformation.
@@ -58,7 +58,7 @@ Step 1: Same Model, Parameter Correction (prompt tweak, aspect ratio adjust, see
 Step 2: Same Model, Alternate Mode (e.g. switch from text-to-video to first-frame I2V)
   │
   ▼ (If Step 2 fails)
-Step 3: Compatible Peer Model (Within KIE, e.g. Wan 3.0 -> Seedance 2.5, if permitted)
+Step 3: Compatible Peer Model (Within KIE, e.g. Wan 3.0 -> Kling 3.0, if permitted)
   │
   ▼ (If Step 3 fails)
 Step 4: Alternate Provider (e.g. KIE -> Agnes Video, only if explicitly authorized)
@@ -79,7 +79,7 @@ Step 5: Hard Stop & Comprehensive Diagnostic Report (Halt and escalate to operat
 3. **Step 3 — Compatible In-Provider Peer Model:**
    - Permissible ONLY if model selection was automatic (unpinned) or user explicitly authorized model fallback.
    - Example Fallbacks:
-     - `wan/3-0-video` (quality failure) ➔ `bytedance/seedance-2-5` (alternate long-form multimodal).
+     - `kling-3.0/video` (quality failure) ➔ `wan/3-0-video` (alternate long-form multimodal).
      - `kling-3.0-omni/text-to-video` (motion artifact) ➔ `wan/3-0-video` (higher motion coherence).
      - `pixverse-v6/text-to-video` ➔ `minimax-h3/text-to-video`.
 4. **Step 4 — Cross-Provider Fallback:**

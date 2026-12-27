@@ -6,7 +6,7 @@ Authoritative Source: First-party research dated 2026-08-26 (`docs.kie.ai`, curl
 
 ## 1. Unified Market API (`api_family: "kie-market"`)
 
-All generic KIE video models (Wan, Kling, Seedance, PixVerse, MiniMax, HappyHorse, Gemini Omni) share a standardized asynchronous job protocol.
+All generic KIE video models (Wan, Kling, PixVerse, MiniMax, HappyHorse, Gemini Omni) share a standardized asynchronous job protocol.
 
 ### A. Create Task: `POST https://api.kie.ai/api/v1/jobs/createTask`
 - **Headers:**
@@ -73,27 +73,7 @@ All generic KIE video models (Wan, Kling, Seedance, PixVerse, MiniMax, HappyHors
 
 Dedicated families **must never be routed through `createTask`**. They employ dedicated endpoint paths, distinct request shapes, and custom status methods.
 
-### A. Runway API (`api_family: "runway-dedicated"`)
-- **Endpoints:**
-  - Create: `POST https://api.kie.ai/api/v1/runway/generate`
-  - Query: `GET https://api.kie.ai/api/v1/runway/record-detail?taskId={taskId}`
-  - Extend: `POST https://api.kie.ai/api/v1/runway/extend`
-- **Create Payload:**
-  ```json
-  {
-    "prompt": "Cinematic sequence...",
-    "imageUrl": "https://domain.com/start_frame.jpg",
-    "duration": 5,
-    "quality": "1080p",
-    "aspectRatio": "16:9",
-    "waterMark": "",
-    "callBackUrl": "https://callback.blackceo.com/api/runway"
-  }
-  ```
-- **Rules & Constraints:**
-  - `duration`: `5` or `10`. `1080p` only supports `5` seconds (`10` seconds is restricted to `720p`).
-  - `aspectRatio`: Invalid when `imageUrl` is provided (image aspect ratio takes precedence).
-  - `model`: No model field in request payload.
+> **Runway is no longer available on KIE** (retired; the runway route and `runway` model are refused).
 
 ### B. Veo 3.1 API (`api_family: "veo3-dedicated"`)
 - **Endpoints:**
@@ -105,7 +85,7 @@ Dedicated families **must never be routed through `createTask`**. They employ de
 - **Create Payload:**
   ```json
   {
-    "model": "veo3_fast",
+    "model": "veo3_lite",
     "prompt": "Documentary aerial...",
     "generationType": "TEXT_2_VIDEO",
     "duration": 8,
@@ -113,8 +93,8 @@ Dedicated families **must never be routed through `createTask`**. They employ de
     "callBackUrl": "https://callback.blackceo.com/api/veo"
   }
   ```
-- **Model Enums:** `veo3` (Quality), `veo3_fast` (Fast, default), `veo3_lite` (Lite).
-- **Generation Types:** `TEXT_2_VIDEO`, `FIRST_AND_LAST_FRAMES_2_VIDEO`, `REFERENCE_2_VIDEO` (1–3 images, `veo3_fast`/`veo3_lite` only, 8s only).
+- **Model Enum:** `veo3_lite` (Lite; the only Veo tier KIE sells since 2026-12-09 — `veo3` and `veo3_fast` are retired).
+- **Generation Types:** `TEXT_2_VIDEO`, `FIRST_AND_LAST_FRAMES_2_VIDEO`, `REFERENCE_2_VIDEO` (1–3 images, `veo3_lite` only, 8s only).
 - **Audio:** Always-on background audio; no toggle parameter.
 - **Credit Upgrade Notice:** 4K generation requires dedicated post-processing via `POST /api/v1/veo/get-4k-video` and consumes ~2x Fast mode credits.
 
@@ -152,7 +132,6 @@ When webhooks are unavailable, poll using stepped exponential backoff:
 ```
 
 - **Generic Market Video:** Initial delay 3.0s; backoff: 5s, 10s, 15s; max wait: 15 minutes.
-- **Runway Dedicated:** Recommended polling interval: ~30s.
 - **Veo 1080P / 4K Upgrades:** Recommended interval: 20–30s for 1080P (1–3 min total); 30–60s for 4K (5–10 min total).
 - **429 Handling:** HTTP 429 means rate-limited at the account level (limit: 20 requests per 10s). Sleep minimum 5 seconds before retrying. Never hammer endpoints sub-second.
 

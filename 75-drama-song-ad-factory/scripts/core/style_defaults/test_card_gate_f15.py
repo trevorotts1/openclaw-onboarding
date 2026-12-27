@@ -317,7 +317,7 @@ def test_price_menu_has_2minute_section():
           or "New (F15, owner order 2026-10-08)" in text, "")
     data = CG.parse_price_menu(text)
     rows = data.get("2 minutes") or []
-    check("2-minute table parsed with 17 model rows", len(rows) == 17,
+    check("2-minute table parsed with 14 model rows", len(rows) == 14,
           str(len(rows)))
 
 # ------------------------------------- 2-minute rows derive from 90 s rate --
@@ -346,20 +346,16 @@ def test_2min_rows_equal_90s_rate_derivation():
              "Hailuo 02 Standard 768P": ("ps", 0.025),
              "Kling 3.0 Omni 720p": ("ps", 0.07), "Kling 3.0 Omni 1080p": ("ps", 0.09),
              "Gemini Omni Flash 1.1": ("gemi", 0.63),
-             "Seedance 2.5 720p": ("ps", 0.315), "Seedance 2.5 1080p": ("ps", 0.79),
              "Wan 3.0 720p": ("ps", 0.08), "Wan 3.0 1080p": ("ps", 0.16),
-             "Kling 3.0 720p": ("ps", 0.07), "Kling 3.0 1080p": ("ps", 0.09),
-             "Seedance 2.0 Mini 720p": ("ps", 0.041)}
+             "Kling 3.0 720p": ("ps", 0.07), "Kling 3.0 1080p": ("ps", 0.09)}
     resmap = {"Hailuo 02 Standard 768P": "768P (no 720p)",
               "Gemini Omni Flash 1.1": "720p and 1080p (same price)",
-              "Seedance 2.5 720p": "720p", "Seedance 2.5 1080p": "1080p",
               "Veo 3.1 Fast 720p": "720p", "Veo 3.1 Fast 1080p": "1080p",
               "Veo 3.1 Quality 720p": "720p", "Veo 3.1 Quality 1080p": "1080p",
               "HappyHorse 1.1 720p": "720p", "HappyHorse 1.1 1080p": "1080p",
               "Kling 3.0 Omni 720p": "720p", "Kling 3.0 Omni 1080p": "1080p",
               "Wan 3.0 720p": "720p", "Wan 3.0 1080p": "1080p",
-              "Kling 3.0 720p": "720p (std)", "Kling 3.0 1080p": "1080p (pro)",
-              "Seedance 2.0 Mini 720p": "720p (no 1080p)"}
+              "Kling 3.0 720p": "720p (std)", "Kling 3.0 1080p": "1080p (pro)"}
     data = CG.parse_price_menu(text)
     got2 = {((r["model"]) + " " + r["resolution"].split(" (")[0] if r["model"] != "Gemini Omni Flash 1.1"
              else r["model"]): r for r in data["2 minutes"]}
@@ -420,7 +416,7 @@ def test_card_renders_plain_sentences_and_recommended():
           au[0].startswith("Soul Ballad (RECOMMENDED) = "), repr(au[0]))
     vm = card["video_model"]
     check("video-model menu lists every approved model for 60 seconds",
-          len(vm) == 17, repr(vm))
+          len(vm) == 14, repr(vm))
     check("Hailuo 02 Standard 768P present and NOT marked RECOMMENDED",
           any(l.startswith("Hailuo 02 Standard") and "768P" in l
               and "(RECOMMENDED)" not in l for l in vm), repr(vm[6]))
@@ -434,9 +430,8 @@ def test_card_renders_plain_sentences_and_recommended():
           not any("(RECOMMENDED)" in l for l in vm), repr(vm))
     check("every model line carries a price and one plain sentence",
           all("$" in l and l.rstrip().endswith(".") for l in vm), repr(vm[:2]))
-    check("Seedance 2.5 1080p PREMIUM marker travels with its line",
-          any("Seedance 2.5 (PREMIUM)" in l and "1080p" in l for l in vm),
-          repr(vm))
+    check("no retired Seedance row is on the video-model menu",
+          not any("Seedance" in l for l in vm), repr(vm))
     check("card note records the 24.3 ruling",
           "three-question cap applies to the story questions only"
           in card["note"], repr(card["note"]))

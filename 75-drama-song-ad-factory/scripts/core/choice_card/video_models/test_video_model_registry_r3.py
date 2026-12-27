@@ -118,8 +118,7 @@ def test_live_repo_registry_resolves_all_four():
         check("live repo: all four card models resolve, no reason",
               rows is not None and reason is None
               and [r["name"] for r in rows]
-              == ["MiniMax H3", "Seedance 2.5", "Seedance 2.0 Mini",
-                  "Google Veo 3.1"], repr(reason))
+              == ["MiniMax H3", "Veo 3.1 Lite"], repr(reason))
         ok_ids = set(VM.registry_ids())
         check("every row's kie_model carried by the registry",
               rows is not None
@@ -139,9 +138,9 @@ def test_resolvable_registry_yields_only_listed_models():
     # model the catalog does not carry)
     stripped = {"models": [m for m in reg.get("models", [])
                            if m.get("id") != "minimax-h3/image-to-video"]}
-    check("stripped registry still carries the other three",
-          {"bytedance/seedance-2-5", "bytedance/seedance-2-mini", "veo-3-1"}
-          <= {m.get("id") for m in stripped["models"]}, repr(stripped)[:80])
+    check("stripped registry still carries the other row",
+          {"veo-3-1"} <= {m.get("id") for m in stripped["models"]},
+          repr(stripped)[:80])
     p = _write_registry(stripped["models"])
     old = _reg_env(p)
     try:
@@ -226,7 +225,7 @@ def test_card_gate_menu_refuses_off_registry_rows():
     try:
         lines = CG.video_model_picks()
         check("live repo: card menu renders (%d rows)" % len(lines),
-              len(lines) == 17, repr(lines[:1]))
+              len(lines) == 14, repr(lines[:1]))
         rec = [m for m in VM.MODELS if m.get("recommended")]
         check("the recommended row is a model the registry carries",
               len(rec) == 1

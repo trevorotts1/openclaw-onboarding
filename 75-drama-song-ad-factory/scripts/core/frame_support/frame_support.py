@@ -135,8 +135,6 @@ def h3_reference_cost_credits(duration, resolution, count):
 TWO_FRAME = {
     H3_IMAGE_TO_VIDEO: ("first_frame_url", "last_frame_url"),
     "agnes-video-2.5-flash": ("first_frame", "last_frame"),
-    "bytedance/seedance-2-5": ("first_frame_url", "last_frame_url"),
-    "bytedance/seedance-2-mini": ("first_frame_url", "last_frame_url"),
     "veo-3-1": ("image_urls[0]", "image_urls[1]"),
     "wan/2-7-image-to-video": ("first_frame_url", "last_frame_url"),
     "wan/3-0-video": ("first_frame_url", "last_frame_url"),

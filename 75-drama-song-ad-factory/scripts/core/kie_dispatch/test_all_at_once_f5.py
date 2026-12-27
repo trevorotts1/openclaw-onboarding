@@ -113,7 +113,7 @@ class Fake74:
 def _lock_state():
     import kie_dispatch.model_lock as ML
     db = os.path.join(tempfile.mkdtemp(prefix="f5-state-"), "state.db")
-    ML.lock_run_model(db, "run-all-ready", "bytedance/seedance-2-mini")
+    ML.lock_run_model(db, "run-all-ready", "wan/3-0-video")
     return db
 
 
@@ -128,7 +128,7 @@ def _approved_storyboard():
         "review": {"outcome": "pass", "reason_code": "storyboard-accepted"},
     }}
 
-def make_jobs(n, inputs=None, model="bytedance/seedance-2-mini"):
+def make_jobs(n, inputs=None, model="wan/3-0-video"):
     # F15: every paid dispatch carries the recorded choice-card receipt.
     req = {"model": model, "input": {"prompt": "p" * 200},
            "card_receipt": {"answers": {"video_style": "Lifelike 3D",

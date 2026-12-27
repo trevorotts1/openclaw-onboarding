@@ -92,10 +92,12 @@ def test_nano_banana_3_takes_14_pictures_and_not_15():
 # ---------------------------------------------------------------- the lists
 @pytest.mark.parametrize("model", [m for m in SNAP if m.startswith("gpt-image-2-6/")])
 def test_gpt_image_2_6_vendor_32000_owner_20000(model):
-    assert SNAP[model]["prompt_field"]["maxLength"] == 32000
+    # Live registry adds economy-image-to-image / economy-text-to-image at a 20000 vendor cap.
+    vendor_cap = 20000 if "/economy-" in model else 32000
+    assert SNAP[model]["prompt_field"]["maxLength"] == vendor_cap
     assert K.policy_owner_cap_family(model)[0] == SNAP[model]["owner_prompt_cap_chars"] == OWNER_MAX
-    if "sunburst" in model:
-        assert (IMAGE[model]["vendor_hard_cap_chars"], IMAGE[model]["owner_prompt_cap_chars"]) == (32000, OWNER_MAX)
+    if model in IMAGE:
+        assert (IMAGE[model]["vendor_hard_cap_chars"], IMAGE[model]["owner_prompt_cap_chars"]) == (vendor_cap, OWNER_MAX)
 
 
 def test_flare_and_sunburst_are_described_in_the_vendors_words():
@@ -132,19 +134,22 @@ def test_happywan_clip_length(model, seconds, size, good):
 
 def test_happywan_prime_snapshot_read_live_and_67_list_priced_from_page(tmp_path):
     price = SNAP[PRIME]["pricing"]
-    assert price["note"] == "read live"
-    assert [price[k] for k in ("raw", "credits_min", "credits_max", "credits_estimate")] == [None] * 4
+    # Live-parsed pricing replaced the old "read live" all-null placeholder; no note key is emitted.
+    assert "note" not in price and price["status"] == "ok"
+    assert (price["unit"], price["credits_min"], price["credits_max"], price["credits_estimate"]) == ("per-second", 8.16, 118.0, 118.0)
+    assert price["raw"].startswith("HappyWan Video Prime is billed per second:")
     row = VIDEO[PRIME]
     assert row["price_note"] == "read live"
     # Merge update (main DS U56): the Skill 67 list now carries the real Prime
     # prices read 2026-12-24 from https://kie.ai/happywan, so the old all-null
     # assertion on the 67 row is objectively wrong. Assert the exact prices
-    # instead (same figures DS U56 checks); the 74 snapshot stays read-live.
+    # instead (same figures DS U56 checks); the 74 snapshot is now live-parsed (asserted above).
     assert row["pricing"]["source_url"] == "https://kie.ai/happywan"
     assert row["pricing"]["credits_per_second"] == {"480P": 13.6, "720P": 28, "1080P": 56, "4K": 102, "4K HDR": 118}
     assert row["pricing"]["usd_per_second"] == {"480P": 0.068, "720P": 0.14, "1080P": 0.28, "4K": 0.51, "4K HDR": 0.59}
-    adapter, _, _ = make(str(tmp_path / "down"), [])          # KIE cannot be reached: no guess
-    assert adapter.cmd_price(PRIME)["data"]["credits_estimate"] is None
+    adapter, _, _ = make(str(tmp_path / "down"), [])          # KIE cannot be reached: registry fallback, not catalog:live
+    down = adapter.cmd_price(PRIME)["data"]
+    assert (down["price_source"], down["credits_estimate"]) == ("registry", 118.0)
     adapter, _, _ = make(str(tmp_path / "up"), [["GET", "/api/v1/models", [(200, {"code": 200, "data": {
         "total": 1, "models": [{"model": PRIME, "taskType": [], "pricingDesc": "7 credits per second"}]}})]]])
     live = adapter.cmd_price(PRIME, units=3)["data"]

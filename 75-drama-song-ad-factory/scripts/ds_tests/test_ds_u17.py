@@ -534,7 +534,9 @@ def test_u17_a6_r_int_10_which_tools_own_plan_and_openrouter_tip(install, tmp_pa
     assert "ultra" in [c["id"] for c in priced["video_maker"]["choices"]]
     for names in (unpriced, priced):
         ids = [c["id"] for c in names["video_maker"]["choices"]]
-        assert {"seedance-2-5", "seedance-2-0-mini", "veo-3-1"} <= set(ids)
+        assert {"veo-3-1"} <= set(ids)
+        # KIE no longer sells Seedance: the card must not offer it
+        assert not ({"seedance-2-5", "seedance-2-0-mini"} & set(ids))
     # every item behind the link has a recommended pick; none is required
     for tools in (off, on, unpriced, priced):
         assert tools["video_maker"]["recommended"] == "best"

@@ -65,14 +65,14 @@ Notes: prompt hard cap 3,072 chars (max 512 chars/shot); up to 6 shots;
 supports multi-element consistency (<=7 multi-image subjects / <=3 video characters).
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-EXAMPLE 3: GOOGLE VEO 3.1 FAST (DEDICATED ENDPOINT, 8s, 16:9)
+EXAMPLE 3: GOOGLE VEO 3.1 LITE (DEDICATED ENDPOINT, 8s, 16:9)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 curl -sS https://api.kie.ai/api/v1/veo/generate \
   -H "Authorization: Bearer $KIE_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "veo3_fast",
+    "model": "veo3_lite",
     "prompt": "Documentary aerial footage sweeping across sand dunes in the Sahara desert at golden hour, sharp undulating ridges casting deep geometric shadows, warm amber twilight glow.",
     "generationType": "TEXT_2_VIDEO",
     "duration": 8,
@@ -80,29 +80,31 @@ curl -sS https://api.kie.ai/api/v1/veo/generate \
     "callBackUrl": "https://callback.blackceo.com/api/veo"
   }'
 
-Notes: Dedicated endpoint (`/api/v1/veo/generate`). Model enums: veo3, veo3_fast, veo3_lite.
+Notes: Dedicated endpoint (`/api/v1/veo/generate`). The tier KIE sells is `veo3_lite` (veo3_fast and veo3 were retired 2026-12-09).
 Duration: 4, 6, 8s (default 8). Native background audio is always-on.
 Query status: `GET /api/v1/veo/record-info?taskId=<TASK_ID>`.
 Post-generation 1080P/4K upgrade: `GET /api/v1/veo/get-1080p-video` / `POST /api/v1/veo/get-4k-video`.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-EXAMPLE 4: RUNWAY DEDICATED (GEN-3, 5s, 1080P)
+EXAMPLE 4: MINIMAX H3 TEXT-TO-VIDEO (MARKET, 8s, 16:9)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-curl -sS https://api.kie.ai/api/v1/runway/generate \
+curl -sS https://api.kie.ai/api/v1/jobs/createTask \
   -H "Authorization: Bearer $KIE_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "prompt": "Cinematic low-angle tracking shot through a neon-lit Tokyo alleyway in the rain, vibrant reflections on wet asphalt, steam rising from street vents.",
-    "duration": 5,
-    "quality": "1080p",
-    "aspectRatio": "16:9",
-    "callBackUrl": "https://callback.blackceo.com/api/runway"
+    "model": "minimax-h3/text-to-video",
+    "input": {
+      "prompt": "Cinematic low-angle tracking shot through a neon-lit Tokyo alleyway in the rain, vibrant reflections on wet asphalt, steam rising from street vents.",
+      "duration": 8,
+      "aspect_ratio": "16:9",
+      "resolution": "768P"
+    },
+    "callBackUrl": "https://callback.blackceo.com/api/kie"
   }'
 
-Notes: Dedicated endpoint (`/api/v1/runway/generate`). No `model` field in request body.
-Duration: 5 or 10. 1080p is STRICTLY limited to 5s (10s restricted to 720p).
-Query status: `GET /api/v1/runway/record-detail?taskId=<TASK_ID>`.
+Notes: Market endpoint (`/api/v1/jobs/createTask`). Runway is no longer available on KIE (retired); requests naming it are refused.
+Query status: `GET https://api.kie.ai/api/v1/jobs/recordInfo?taskId=<TASK_ID>`.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 EXAMPLE 5: PIXVERSE V6 TRANSITION (START & END KEYFRAME INTERPOLATION)

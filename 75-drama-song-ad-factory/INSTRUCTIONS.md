@@ -611,7 +611,7 @@ card. The answers and the time answered go into the receipt
 | Music | the eighteen canonical styles from `music_styles.catalog.choice_rows()` | Soul Ballad (recommended, listed first) |
 | Voice | All Suno, Velvet Voiceover | All Suno |
 | Clips | 60-second and 90-second clips | come with the 3-minute, 5-minute and 10-minute lengths, included in the price |
-| Video model | MiniMax H3 768P (RECOMMENDED), Seedance 2.5, Seedance 2.0 Mini, Google Veo 3.1 - each priced for the chosen length from `core/choice_card/video_models/video_model_rates.json` | MiniMax H3 at 768P |
+| Video model | MiniMax H3 768P (RECOMMENDED) and Veo 3.1 Lite - each priced for the chosen length from `core/choice_card/video_models/video_model_rates.json` | MiniMax H3 at 768P |
 
 - **Lengths** 60 s / 90 s / **2 minutes (new, added by F15)** / 3 min /
   5 min / **10-minute long version**; each is its own song and timing map,

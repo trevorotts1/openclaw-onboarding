@@ -214,6 +214,21 @@ def build(ad=None, source="auto", out=DEFAULT_OUT, limit=None, ids=None, now=tim
         rows, extra = build_docs(transport or ad.t, limit, log=log)
         src = "public-docs"
     rows.sort(key=lambda r: r["id"])
+    # A live/schema rebuild has no documentation description or source URLs; keep
+    # the previously-recorded metadata for rows that still exist.
+    try:
+        with open(out) as f:
+            old = {m["id"]: m for m in json.load(f).get("models", [])}
+    except (OSError, ValueError):
+        old = {}
+    for r in rows:
+        o = old.get(r.get("id")) or {}
+        for k in ("schema", "pricing"):
+            if isinstance(r.get(k), dict) and isinstance(o.get(k), dict) and o[k].get("source_url") and not r[k].get("source_url"):
+                r[k]["source_url"] = o[k]["source_url"]
+        for name, fv in (o.get("input_fields") or {}).items():
+            if isinstance(fv, dict) and fv.get("description") and isinstance((r.get("input_fields") or {}).get(name), dict) and not r["input_fields"][name].get("description"):
+                r["input_fields"][name]["description"] = fv["description"]
     generated_at = iso(now())
     reg = {"schema_version": SCHEMA_VERSION, "generated_at": generated_at, "source": src, "adapter": K.ADAPTER,
            "price_note": "pricing.raw is KIE's pricingDesc prose; credits are parsed numbers (never USD)." if src == "live-api"

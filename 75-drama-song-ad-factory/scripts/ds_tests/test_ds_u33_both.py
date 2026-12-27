@@ -526,7 +526,7 @@ def test_both_1_two_takes_in_two_shapes_are_two_choices_for_the_mouths(tmp_path,
     assert [[clip["id"] for clip in some] for some in kept] == [["clip-01"], ["clip-01-wide-take-2"]]
 
 
-@pytest.mark.parametrize("maker", ["seedance-2-5", "veo-3-1"])
+@pytest.mark.parametrize("maker", ["veo-3-1"])
 def test_both_1_the_road_of_the_model_list_makes_both_shapes_too(studio, monkeypatch, maker):
     monkeypatch.setattr(u33, "PARTS", tuple(sorted(u33.PARTS + ("video_generic",))))
     facts = video_generic.order_facts(maker)

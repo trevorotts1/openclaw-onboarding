@@ -59,7 +59,7 @@ from test_production_process import approve_script, seal_stage
 
 STAGES = [s for s, _ in BATCH.STAGES]
 VIDEO_MODEL_ROW = "video-generation"
-VIDEO_MODEL = "kling-3.0/video"
+VIDEO_MODEL = "minimax-h3/*"
 #: The card's first length option, and the master length it plans to
 #: (master_length.END_EARLY_S: a 60 s ad ends at 58 s).
 CHOSEN_LENGTH_S = 60
@@ -286,7 +286,7 @@ def make_run(up_to=None, storyboard_files=True):
     with open(answers_path, encoding="utf-8") as fh:
         answers = json.load(fh)
     model_row = next(row for row in answers["answers"] if row["id"] == "model")
-    model_row.update(n=None, text="Kling 3.0", value=VIDEO_MODEL,
+    model_row.update(n=None, text="MiniMax H3", value=VIDEO_MODEL,
                      legacy_explicit_provider=VIDEO_MODEL)
     with open(answers_path, "w", encoding="utf-8") as fh:
         json.dump(answers, fh)

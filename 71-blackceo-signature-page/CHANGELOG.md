@@ -1,3 +1,9 @@
+## [1.3.65] - 2026-12-26 - external authorities re-pinned again after the 74 live price snapshot refresh, the max_mode request field and the veo3_lite family mapping
+
+- `references/external-authorities.json`: `kie-prompt-enforcer` (`shared-utils/kie_prompt_enforcer.py`) re-stamped to blob e4feb4e3824d83851cc9c33f22e0b1ac9075f01a (checked_on 2026-12-26). The regenerated enforcer table now carries `veo-3-1`: 5000, read from the Skill 67 `veo3_lite` owner prompt cap.
+- `references/external-authorities.json`: `skill-74-kie-live-adapter` (`74-kie-live-adapter/scripts/kie_live_adapter.py`) re-stamped to blob b8233a0055517606184bf8d68ad670671a359185 (checked_on 2026-12-26). The adapter changed after the KIE live price snapshot refresh and the `max_mode` request field (031903b6, 728fe309) and the `veo-3-1` -> `veo3_lite` owner-cap family mapping.
+- Version bump 1.3.64 -> 1.3.65: `VERSION`, `skill-version.txt`, `SKILL.md` frontmatter. No code change.
+
 ## [1.3.64] - 2026-12-26 - external authorities re-pinned to the current blobs (Skill 74 adapter and the shared prompt enforcer)
 
 - `references/external-authorities.json`: `kie-prompt-enforcer` (`shared-utils/kie_prompt_enforcer.py`) re-stamped to blob 67c661859f9d01b443f0b8aba029297959099129 (checked_on 2026-12-26).
