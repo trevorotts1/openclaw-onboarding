@@ -32,6 +32,62 @@ def _scope_matches(value, scope):
         return False
 
 
+def _is_external(plan, bindings):
+    try:
+        from .plan import EXTERNAL_RESPONDERS
+    except ImportError:
+        responders = ("openclaw", "crm_sender_pro")
+    else:
+        responders = tuple(EXTERNAL_RESPONDERS)
+    for source in (plan, bindings):
+        if isinstance(source, dict):
+            if "conversationResponder" in source or "responderBinding" in source:
+                return True
+            if source.get("runtime") in responders:
+                return True
+    return False
+
+
+def _external_evidence_matches(plan, capture, bindings):
+    """Certification evidence uses responderBinding instead of nativeTranslation."""
+    try:
+        from .plan import EXTERNAL_RESPONDERS
+    except ImportError:
+        responders = ("openclaw", "crm_sender_pro")
+    else:
+        responders = tuple(EXTERNAL_RESPONDERS)
+    if not isinstance(plan, dict) or not isinstance(capture, dict) or not isinstance(bindings, dict):
+        return False
+    if "translationReceipt" in plan or "translationReceipt" in bindings:
+        return False
+    responder = bindings.get("conversationResponder")
+    responder_digest = bindings.get("responderDigest")
+    if (type(responder) is not str or responder not in responders
+            or type(responder_digest) is not str
+            or not re.fullmatch(r"[0-9a-f]{64}", responder_digest)
+            or plan.get("conversationResponder") != responder
+            or plan.get("responderDigest") != responder_digest):
+        return False
+    if "conversationResponder" in capture and capture.get("conversationResponder") != responder:
+        return False
+    if "responderDigest" in capture and capture.get("responderDigest") != responder_digest:
+        return False
+    for source in (plan, bindings, capture):
+        record = source.get("responderBinding") if isinstance(source, dict) else None
+        if record is None:
+            continue
+        if (not isinstance(record, dict)
+                or record.get("schema") != "ats.responder-binding.v1"
+                or record.get("conversationResponder") != responder
+                or not isinstance(record.get("scope"), dict)
+                or any(record["scope"].get(key) != plan.get(key)
+                       for key in ("companyId", "workspaceId", "locationId", "installationId")
+                       if key in plan)
+                or digest(record) != responder_digest):
+            return False
+    return True
+
+
 def produce_contract(plan, proof, capture, bindings):
     """Compile only content bound by both existing reviewed capability sections."""
     scope = identity(plan)
@@ -39,6 +95,13 @@ def produce_contract(plan, proof, capture, bindings):
     if not isinstance(source, dict) or not isinstance(capture, dict) or not isinstance(bindings, dict):
         raise InstallationBlocked('A reviewed and content-bound Skill 38 playbook is required')
     text, ref, playbook_id, sha = (source.get(k) for k in ('content', 'ref', 'id', 'sha256'))
+    external = _is_external(plan, bindings)
+    if external:
+        evidence_ok = _external_evidence_matches(plan, capture, bindings)
+    else:
+        evidence_ok = (isinstance(capture.get('translationReceipt'), str)
+                       and bool(capture['translationReceipt'].strip())
+                       and capture['translationReceipt'] == bindings.get('translationReceipt'))
     if (not isinstance(plan.get('prompt'), str) or not plan['prompt'].strip()
             or not isinstance(plan.get('knowledgeVersion'), str) or not plan['knowledgeVersion'].strip()
             or set(source) != {'scope', 'content', 'ref', 'id', 'sha256', 'evidenceRef'}
@@ -50,8 +113,7 @@ def produce_contract(plan, proof, capture, bindings):
             or capture.get('goal') != plan.get('goal')
             or capture.get('knowledgeVersion') != plan.get('knowledgeVersion')
             or capture.get('promptDigest') != digest(plan.get('prompt'))
-            or not isinstance(capture.get('translationReceipt'), str) or not capture['translationReceipt'].strip()
-            or capture['translationReceipt'] != bindings.get('translationReceipt')
+            or not evidence_ok
             or not isinstance(capture.get('buildPromptRef'), str) or not capture['buildPromptRef'].strip()
             or not isinstance(ref, str) or not ref.strip() or len(ref) > 512
             or capture.get('playbookRef') != ref

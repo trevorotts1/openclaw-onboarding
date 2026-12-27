@@ -457,7 +457,7 @@ def signed_inbound_payload(handoff, observed, *, now_ms=None, original=None):
         "ownership": _pick(observed["ownership"], OWNERSHIP_FIELDS, "signed-inbound-ownership"),
     }
     ownership = observed["ownership"]
-    if (ownership.get("owner") == "native_ghl"
+    if (ownership.get("owner") in ("native_ghl","openclaw")
             and ownership.get("activeAgentId") is not None):
         body["ownership"]["activeAgentId"] = ownership["activeAgentId"]
     if delivery is not None:

@@ -1,6 +1,6 @@
 ---
 name: ad-to-text-system
-version: 1.0.7
+version: 1.0.8
 description: Use for Skill 87, skill eighty-seven, Ad to Text, a Text Me Now page, a Priority Code campaign or a request to let people text the business from an ad. Open, resume, start a draft or explain.
 ---
 
@@ -26,7 +26,7 @@ Call the platform “Convert and Flow Go High Level” in every client-facing ex
 
 The customer opens a message on their phone. They can change it or cancel. Only the customer taps Send. A matching incoming message can start one conversation. The business can count replies, leads and confirmed results.
 
-Read [INSTRUCTIONS.md](INSTRUCTIONS.md) before handling a campaign. Use the registered owner's private chat and their own Command Center. Open the shared Ad to Text app through the registered Command Center. Use its signed owner handoff. Do not ask for credentials or accept a name as proof of identity. The app must show the right business and location. Keep every lead in that business. Never send a reply in parallel with the native agent. Never display a secret or a private installation record in a group.
+Read [INSTRUCTIONS.md](INSTRUCTIONS.md) before handling a campaign. Use the registered owner's private chat and their own Command Center. Open the shared Ad to Text app through the registered Command Center. Use its signed owner handoff. Do not ask for credentials or accept a name as proof of identity. The app must show the right business and location. Keep every lead in that business. Preserve the business’s existing conversation responder. Never start a second agent or send a parallel reply. Never display a secret or a private installation record in a group.
 
 When the owner asks to start, use the private launch entry. When they ask to resume, use their saved campaign. A draft never authorizes a purchase or publication. Only the approval screen can start a build. A board card shows progress. It cannot grant approval. Offer the instructions download for another assistant. An installation transfer needs its own owner action.
 

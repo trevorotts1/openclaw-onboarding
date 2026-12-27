@@ -5,8 +5,10 @@ The example is a schema reference, never an installation or a bot selection.
 """
 from __future__ import annotations
 
+import copy
 import os
 import json
+import re
 from pathlib import Path
 import sys
 import time
@@ -16,7 +18,8 @@ from uuid import NAMESPACE_URL, uuid5
 from .fence import require_fence
 from .highlevel import native_id
 from .journal import InstallationBlocked, digest
-from .routes import verify_saved_graph, workflow_values
+from .routes import (reject_external_credentials, validate_external_guard_attributes,
+                     verify_saved_graph, workflow_values)
 
 DRIVER = "skill44-draft"
 ROLES = ("guard", "eligible", "attribute", "assignment", "claimedEnd", "declinedEnd")
@@ -33,6 +36,119 @@ ASSIGNMENT = {"type": "update_conversation_ai_status", "workflowsActionType": "I
 def require(condition, reason):
     if not condition:
         raise InstallationBlocked("Skill 44: " + reason)
+
+
+EXTERNAL_RESPONDER_FALLBACK = ("openclaw", "crm_sender_pro")
+_EXTERNAL_DIGEST = re.compile(r"[0-9a-f]{64}")
+_EXTERNAL_NODE_KEYS = {"type", "attributes", "name", "workflowsActionType"}
+_EXTERNAL_TEMPLATE_KEYS = {"id", "name", "type", "attributes", "workflowsActionType", "order",
+                           "parentKey", "next", "branches", "advanceCanvasMeta", "cat"}
+
+
+def _is_external(plan=None, bindings=None):
+    try:
+        from .plan import is_external
+    except (ImportError, AttributeError):
+        is_external = None
+    if callable(is_external):
+        return bool(is_external(plan=plan, bindings=bindings))
+    return ((isinstance(plan, dict) and "conversationResponder" in plan)
+            or (isinstance(bindings, dict) and "conversationResponder" in bindings))
+
+
+def _external_responders():
+    try:
+        from .plan import EXTERNAL_RESPONDERS
+    except (ImportError, AttributeError):
+        return EXTERNAL_RESPONDER_FALLBACK
+    return tuple(EXTERNAL_RESPONDERS)
+
+
+def _validate_external_bindings(bindings, plan=None):
+    """Minimal external binding validation; never requires agentId/translationReceipt."""
+    try:
+        from .plan import validate_external_bindings
+    except (ImportError, AttributeError):
+        validate_external_bindings = None
+    if callable(validate_external_bindings):
+        if (isinstance(plan, dict) and "conversationResponder" in plan
+                and "responderDigest" in plan):
+            validate_external_bindings(bindings, plan=plan, complete=False)
+        else:
+            validate_external_bindings(bindings, complete=False)
+    require(isinstance(bindings, dict), "external responder bindings are missing")
+    responder = bindings.get("conversationResponder")
+    require(isinstance(responder, str) and responder in _external_responders(),
+            "unsupported external conversation responder")
+    responder_digest = bindings.get("responderDigest")
+    require(isinstance(responder_digest, str)
+            and _EXTERNAL_DIGEST.fullmatch(responder_digest) is not None,
+            "invalid external responder digest")
+    if isinstance(plan, dict):
+        if "conversationResponder" in plan:
+            require(plan["conversationResponder"] == responder,
+                    "external responder conflicts with the frozen plan")
+        if "responderDigest" in plan:
+            require(plan["responderDigest"] == responder_digest,
+                    "external responder digest conflicts with the frozen plan")
+        if plan.get("responderBinding") is not None:
+            binding = plan["responderBinding"]
+            require(isinstance(binding, dict)
+                    and binding.get("schema") == "ats.responder-binding.v1"
+                    and binding.get("conversationResponder") == responder
+                    and digest(binding) == responder_digest,
+                    "stale or mismatched external responder binding")
+    return {"conversationResponder": responder, "responderDigest": responder_digest}
+
+
+def _external_values(plan, guard, bindings=None):
+    bindings = dict(bindings) if isinstance(bindings, dict) else {}
+    if "conversationResponder" not in bindings and "conversationResponder" not in plan:
+        bindings["conversationResponder"] = "openclaw"
+    return workflow_values(plan, bindings, guard)
+
+
+def _check_external_trigger(trigger, plan):
+    if trigger is None:
+        return TRIGGER
+    rendered = render(TRIGGER, {"PREFIX": plan["prefix"]})
+    require(trigger == TRIGGER or trigger == rendered,
+            "external trigger conflicts with the frozen SMS prefix")
+    return TRIGGER
+
+
+def validate_external_saved_templates(templates):
+    """Validate the strict two-template external guard -> end saved shape."""
+    require(isinstance(templates, list) and len(templates) == 2,
+            "expected one external guard and one end template")
+    guard, end = templates
+    require(isinstance(guard, dict) and isinstance(end, dict),
+            "malformed external workflow templates")
+    for index, item in enumerate((guard, end)):
+        require(set(item) <= _EXTERNAL_TEMPLATE_KEYS and item.get("order") == index
+                and not item.get("goto"), "unexpected external action metadata")
+    guard_id, end_id = guard.get("id"), end.get("id")
+    require(isinstance(guard_id, str) and guard_id.strip() and isinstance(end_id, str)
+            and end_id.strip() and guard_id != end_id, "external actions need unique IDs")
+    require(guard.get("type") == "custom_webhook" and guard.get("parentKey") is None
+            and guard.get("next") == end_id and not guard.get("branches")
+            and isinstance(guard.get("attributes"), dict),
+            "changed external guard ownership or order")
+    require(end.get("type") == "end" and end.get("parentKey") == guard_id
+            and not end.get("next") and not end.get("branches")
+            and isinstance(end.get("attributes", {}), dict),
+            "changed external end ownership or order")
+    reject_external_credentials(guard.get("attributes"))
+    reject_external_credentials(end.get("attributes", {}))
+    return guard, end
+
+
+def normalize_external_templates(templates):
+    """Validate the strict external shape and normalize a missing empty end attribute."""
+    guard, end = validate_external_saved_templates(templates)
+    if "attributes" not in end:
+        end = {**end, "attributes": {}}
+    return [guard, end]
 
 
 def load_engine():
@@ -135,6 +251,58 @@ def bind_reference(client, plan, capture):
     return dict(capture, nodes=nodes, trigger=TRIGGER, driver=DRIVER)
 
 
+def bind_external_capture(client, plan, capture):
+    """Validate and normalize the external managed capture without native references."""
+    proof = client._section("skill44")
+    guard = client._section("guard")
+    require(proof.get("scope") == client.scope and proof.get("line") == plan["number"]
+            and proof.get("prefix") == plan["prefix"] and proof.get("formIds") == []
+            and proof.get("captureEvidenceRef") and proof.get("folderEvidenceRef")
+            and proof.get("workflowFolderName") == plan["folder"],
+            "missing scoped folder or guard evidence")
+    folder_id = native_id(proof.get("workflowFolderId"))
+    require(isinstance(capture, dict)
+            and capture.get("schema") == "ats.ghl.workflow-capture.v1"
+            and capture.get("locationId") == plan["locationId"]
+            and capture.get("version") == "managed"
+            and capture.get("offer") == plan["offer"]
+            and capture.get("scope") == client.scope,
+            "guarded workflow capture does not bind this approved offer")
+    raw_nodes = capture.get("nodes")
+    require(isinstance(raw_nodes, dict) and "guard" in raw_nodes
+            and set(raw_nodes) <= {"guard", "end"}
+            and not (set(raw_nodes) & {"eligible", "attribute", "assignment",
+                                       "claimedEnd", "declinedEnd"}),
+            "external workflow capture requires one guard and optional end only")
+    guard_node = raw_nodes["guard"]
+    require(isinstance(guard_node, dict) and guard_node.get("type") == "custom_webhook"
+            and isinstance(guard_node.get("attributes"), dict),
+            "external workflow capture requires a custom_webhook guard")
+    if "end" in raw_nodes:
+        end_node = raw_nodes["end"]
+        require(isinstance(end_node, dict) and end_node.get("type") == "end"
+                and isinstance(end_node.get("attributes", {}), dict),
+                "external workflow capture end is malformed")
+        end_out = dict(end_node)
+        end_out.setdefault("attributes", {})
+    else:
+        end_out = {"type": "end", "attributes": {}}
+    if "terminalType" in capture:
+        require(capture.get("terminalType") == "end", "external workflow terminal type changed")
+    trigger = _check_external_trigger(capture.get("trigger"), plan)
+    values = _external_values(plan, guard)
+    rendered_guard = render(guard_node["attributes"], values)
+    validate_external_guard_attributes(plan, guard, rendered_guard)
+    guard_out = dict(guard_node)
+    guard_out["type"] = "custom_webhook"
+    guard_out["attributes"] = copy.deepcopy(guard_node["attributes"])
+    end_out["attributes"] = copy.deepcopy(end_out.get("attributes", {}))
+    reject_external_credentials(end_out["attributes"])
+    return {**capture, "nodes": {"guard": guard_out, "end": end_out}, "trigger": trigger,
+            "driver": DRIVER, "terminalType": "end", "guardBinding": guard,
+            "workflowFolderId": folder_id}
+
+
 def render(item, values):
     if isinstance(item, str) and item.startswith("$ATS."):
         require(item[5:] in values, "unbound template input")
@@ -160,6 +328,8 @@ def definition(templates, trigger, allow):
 def compile_draft(client, plan, bindings):
     if plan.get("reentry") == "pilot-every-message" and (plan.get("pilot") is not True or plan.get("pilotEveryMessage") is not True):
         raise InstallationBlocked("Every-message restart is restricted to a private pilot")
+    if _is_external(plan, bindings):
+        return _compile_external_draft(client, plan, bindings)
     capture = client.workflow_capture(plan, bindings)
     values = workflow_values(plan, bindings, capture["guardBinding"])
     values["ACTIVE"] = "active"
@@ -187,8 +357,76 @@ def compile_draft(client, plan, bindings):
             "templates": templates, "trigger": trigger, "allowMultiple": plan["reentry"] in ("repeat", "pilot-every-message")}
 
 
+def _compile_external_draft(client, plan, bindings):
+    _validate_external_bindings(bindings, plan)
+    capture = client.workflow_capture(plan, bindings)
+    require(isinstance(capture, dict), "external workflow capture is unavailable")
+    guard = capture.get("guardBinding") or client._section("guard")
+    values = workflow_values(plan, bindings, guard)
+    raw_nodes = capture.get("nodes")
+    require(isinstance(raw_nodes, dict) and "guard" in raw_nodes
+            and set(raw_nodes) <= {"guard", "end"},
+            "external workflow capture requires one guard and optional end only")
+    guard_node = raw_nodes["guard"]
+    require(isinstance(guard_node, dict) and guard_node.get("type") == "custom_webhook",
+            "external workflow capture requires a custom_webhook guard")
+    if "end" in raw_nodes:
+        end_node = raw_nodes["end"]
+        require(isinstance(end_node, dict) and end_node.get("type") == "end"
+                and isinstance(end_node.get("attributes", {}), dict),
+                "external workflow capture end is malformed")
+        end_attrs = end_node.get("attributes", {})
+    else:
+        end_node = {"type": "end", "attributes": {}}
+        end_attrs = {}
+    for node in (guard_node, end_node):
+        require(isinstance(node, dict) and set(node) <= _EXTERNAL_NODE_KEYS
+                and isinstance(node.get("attributes", {}), dict),
+                "unsupported external action settings")
+    guard_attrs = guard_node.get("attributes")
+    require(isinstance(guard_attrs, dict), "the external guard attributes are malformed")
+    rendered_guard = render(guard_attrs, values)
+    validate_external_guard_attributes(plan, guard, rendered_guard)
+    rendered_end = render(end_attrs, values)
+    reject_external_credentials(rendered_end)
+    _check_external_trigger(capture.get("trigger"), plan)
+    if "driver" in capture:
+        require(capture.get("driver") == DRIVER, "external capture uses an unsupported driver")
+    if "terminalType" in capture:
+        require(capture.get("terminalType") == "end", "external capture terminal type changed")
+    guard_id = str(uuid5(NAMESPACE_URL, digest([client.scope, "external", "guard"])))
+    end_id = str(uuid5(NAMESPACE_URL, digest([client.scope, "external", "end"])))
+    guard_step = {key: guard_node[key] for key in ("type", "name", "workflowsActionType")
+                  if key in guard_node}
+    guard_step.update(id=guard_id, order=0, parentKey=None,
+                      attributes=rendered_guard, next=end_id)
+    end_step = {key: end_node[key] for key in ("type", "name", "workflowsActionType")
+                if key in end_node}
+    end_step.update(id=end_id, order=1, parentKey=guard_id, attributes=rendered_end)
+    templates = [guard_step, end_step]
+    trigger = render(TRIGGER, values)
+    allow = plan["reentry"] in ("repeat", "pilot-every-message")
+    graph = definition(templates, trigger, allow)
+    normalized_capture = {**capture, "nodes": {"guard": guard_node, "end": end_node},
+                          "trigger": TRIGGER, "driver": DRIVER, "terminalType": "end",
+                          "guardBinding": guard}
+    root = verify_saved_graph(plan, bindings, normalized_capture, guard, graph, managed=True)
+    require(root == guard_id, "the trigger must target the guard")
+    client.check_workflow_graph(plan, bindings, graph, draft=True)
+    return {"name": plan["name"], "folderId": client._section("skill44")["workflowFolderId"],
+            "templates": templates, "trigger": trigger, "allowMultiple": allow}
+
+
 def approval_intent(client, plan, bindings):
     """Return exactly what the local Command Center automation_write record must cover."""
+    if _is_external(plan, bindings):
+        validated = _validate_external_bindings(bindings, plan)
+        return {"scope": client.scope, "installationId": plan["installationId"],
+                "permissionRevision": plan["permissionRevision"],
+                "draft": compile_draft(client, plan, bindings),
+                "conversationResponder": validated["conversationResponder"],
+                "responderDigest": validated["responderDigest"],
+                "line": plan["number"]}
     return {"scope": client.scope, "installationId": plan["installationId"],
             "permissionRevision": plan["permissionRevision"], "draft": compile_draft(client, plan, bindings),
             "translationReceipt": bindings["translationReceipt"], "line": plan["number"]}
@@ -196,6 +434,19 @@ def approval_intent(client, plan, bindings):
 
 def operator_input(client, plan, bindings):
     """Assemble the exact approval and Skill 44 inputs from the leased, frozen plan."""
+    if _is_external(plan, bindings):
+        _validate_external_bindings(bindings, plan)
+        intent = approval_intent(client, plan, bindings)
+        action = "workflow-create"
+        obj = intent["draft"]["name"]
+        expected = digest(intent)
+        scope = {"location_id": client.location, "action": action, "object_key": obj}
+        return {"schema": "ats.skill44.operator.v1", "enabled": False,
+                "intent": intent, "approval": {"kind": "automation_write",
+                                               "plan_hash": "sha256:" + expected,
+                                               "scope": json.dumps(scope, separators=(",", ":"))},
+                "operatorSettings": {"CAF_WRITE_ACTION": action, "CAF_OBJECT_KEY": obj,
+                                     "CAF_PLAN_SHA256": expected, "CAF_DRAFT_ONLY": "true"}}
     native_id(bindings.get("agentId"))
     require(bindings.get("translationReceipt") and
             bindings["translationReceipt"] == client.agent_action_capture(plan, bindings["agentId"])["translationReceipt"],
@@ -217,7 +468,9 @@ class Workflow:
         self.client = client
         self.location = client.location
         self.company = client._section("target")["providerCompanyId"]
-        self.reference = client._section("skill44")["reference"]["workflowId"]
+        proof = client._section("skill44")
+        reference = proof.get("reference")
+        self.reference = reference["workflowId"] if reference is not None else None
         adapter, self.paths, self.contract, self.locks, self.snapshots, self.gate, self.degrade = load_engine()
         self.op = adapter.InternalAdapter(self.location)
         from .principal_binding import bind_transport
@@ -244,8 +497,93 @@ class Workflow:
         require(isinstance(triggers, list), "trigger inventory unavailable")
         return row, triggers
 
-    def observed(self, identifier):
+    def _external_inventory(self):
+        """Bounded, stable workflow inventory when an external proof has no reference workflow."""
+        loc, company = self.location, self.company
+
+        def scan():
+            seen, total, offset = {}, None, 0
+            while offset < 10000:
+                query = urlencode(dict(type="workflow", limit=100, offset=offset, sortBy="name",
+                                       sortOrder="asc", includeCustomObjects="true",
+                                       includeObjectiveBuilder="true"))
+                page = self.op.transport.request("GET", self.paths.folder(loc) + "/list?" + query)
+                require(isinstance(page, dict) and not page.get("_error")
+                        and type(page.get("count")) is int and 0 <= page["count"] <= 10000
+                        and isinstance(page.get("rows"), list)
+                        and page.get("locationId", loc) == loc
+                        and page.get("companyId", company) == company
+                        and page.get("offset", offset) == offset
+                        and (total is None or total == page["count"])
+                        and len(page["rows"]) == min(100, page["count"] - offset),
+                        "incomplete external workflow inventory")
+                total = page["count"]
+                for row in page["rows"]:
+                    require(isinstance(row, dict) and row.get("locationId") == loc
+                            and row.get("companyId", company) == company
+                            and row.get("type") == "workflow" and row.get("deleted") is False
+                            and isinstance(row.get("name"), str) and row["name"].strip(),
+                            "unverified external workflow inventory")
+                    identifier = native_id(row.get("id"))
+                    require(identifier not in seen, "duplicate external workflow identity")
+                    seen[identifier] = row["name"]
+                if len(seen) == total:
+                    return seen
+                offset += 100
+            raise InstallationBlocked("Skill 44: external workflow inventory limit reached")
+
+        first = scan()
+        require(first == scan(), "external workflow inventory changed during verification")
+        return [{"id": identifier, "name": name} for identifier, name in first.items()]
+
+    def _observed_external(self, identifier, row, triggers, templates):
+        require(isinstance(triggers, list) and len(triggers) == 1,
+                "expected one external trigger")
+        tr = triggers[0]
+        require(isinstance(tr, dict), "external trigger is malformed")
+        require(isinstance(templates, list), "external workflow templates are missing")
+        normalized_templates = normalize_external_templates(templates)
+        guard = normalized_templates[0]
+        guard_id = guard["id"]
+        require(row.get("stopOnResponse") is False and row.get("autoMarkAsRead") is False
+                and type(row.get("allowMultiple")) is bool,
+                "unknown external execution order or workflow settings")
+        require(tr.get("workflow_id") == identifier and tr.get("location_id") == self.location
+                and tr.get("deleted") is False and tr.get("masterType") == "highlevel"
+                and tr.get("active") is (row["status"] == "published")
+                and tr.get("actions") == [{"workflow_id": identifier, "type": "add_to_workflow"}]
+                and tr.get("name") == TRIGGER["name"] and tr.get("type") == TRIGGER["type"]
+                and tr.get("schedule_config") == {}
+                and tr.get("targetActionId") == guard_id,
+                "incorrect external trigger routing or status")
+        conditions = tr.get("conditions")
+        require(isinstance(conditions, list) and len(conditions) == 2
+                and conditions[0] == TRIGGER["conditions"][0]
+                and isinstance(conditions[1], dict)
+                and isinstance(conditions[1].get("value"), list)
+                and len(conditions[1]["value"]) == 1
+                and isinstance(conditions[1]["value"][0], str)
+                and conditions[1]["value"][0].strip()
+                and [conditions[0], dict(conditions[1], value=["$ATS.PREFIX"])]
+                == TRIGGER["conditions"],
+                "external trigger no longer uses the SMS contains filter")
+        graph = definition(normalized_templates, {k: tr[k] for k in TRIGGER},
+                           row["allowMultiple"])
+        graph.update(name=row["name"], folderId=native_id(row["parentId"]),
+                     targetActionId=tr["targetActionId"])
+        return {"id": identifier, "status": row["status"], "workflowFolderId": graph["folderId"],
+                "definition": graph}
+
+    def observed(self, identifier, external=None):
         row, triggers = self.read(identifier)
+        templates = row.get("workflowData", {}).get("templates")
+        if external is None:
+            external = (isinstance(templates, list) and len(templates) == 2
+                        and all(isinstance(item, dict) for item in templates)
+                        and templates[0].get("type") == "custom_webhook"
+                        and templates[1].get("type") == "end")
+        if external:
+            return self._observed_external(identifier, row, triggers, templates)
         require(len(triggers) == 1, "expected one native trigger")
         tr = triggers[0]
         require(tr.get("workflow_id") == identifier and tr.get("location_id") == self.location
@@ -278,6 +616,7 @@ class Workflow:
         intent = packet["intent"]
         draft = intent["draft"]
         expected = digest(intent)
+        external_mode = _is_external(plan, bindings)
         root = draft["templates"][0]["id"]
         wanted = dict(definition(draft["templates"], draft["trigger"], draft["allowMultiple"]),
                       name=draft["name"], folderId=draft["folderId"], targetActionId=root)
@@ -285,13 +624,21 @@ class Workflow:
         def observe(identifier, key):
             self.client.check_location()
             from .workflow_inventory import bounded_inventory
-            rows = bounded_inventory(self.location, self.company, self.reference, self.principal_binding)
+            if self.reference is not None:
+                rows = bounded_inventory(self.location, self.company, self.reference,
+                                         self.principal_binding)
+            else:
+                try:
+                    rows = bounded_inventory(self.location, self.company, self.reference,
+                                             self.principal_binding)
+                except InstallationBlocked:
+                    rows = self._external_inventory()
             matches = [row for row in rows if row.get("name") == draft["name"]]
             if not matches:
                 return None
             require(len(matches) == 1 and identifier and matches[0].get("id") == identifier,
                     "unbound or duplicate workflow, reconcile before continuing")
-            current = self.observed(identifier)
+            current = self.observed(identifier, external=True) if external_mode else self.observed(identifier)
             require(current["status"] == "draft" or "workflow-published" in journal.state["operations"],
                     "unexpected active campaign")
             require(digest(current["definition"]) == digest(wanted), "saved draft differs from the approved graph")
@@ -308,9 +655,10 @@ class Workflow:
                                       location_id=self.location, workflow_name=draft["name"])
             except self.gate.SafetyRefused:
                 raise InstallationBlocked("Skill 44 needs the matching automation_write approval and location grant") from None
-            reference = read_reference(self.client, self.reference, operator=self.op)
-            require(reference["version"] == self.client._section("skill44")["reference"]["version"],
-                    "reference changed after approval")
+            if not external_mode:
+                reference = read_reference(self.client, self.reference, operator=self.op)
+                require(reference["version"] == self.client._section("skill44")["reference"]["version"],
+                        "reference changed after approval")
 
         def snapshot(identifier, row, label):
             # Avoid persisting provider-signed storage URLs or user profile data.
@@ -324,12 +672,21 @@ class Workflow:
             require_fence()
             require(self.op.put_workflow(identifier, body).ok, "could not confirm guarded draft save")
             saved, triggers = self.read(identifier)
-            require(saved["status"] == "draft" and saved["name"] == draft["name"] and not triggers
-                    and saved.get("allowMultiple") is draft["allowMultiple"]
-                    and saved.get("parentId") == draft["folderId"]
-                    and digest(definition(saved["workflowData"]["templates"], draft["trigger"], saved["allowMultiple"]))
-                    == digest(definition(draft["templates"], draft["trigger"], draft["allowMultiple"])),
-                    "saved steps changed, trigger withheld")
+            if external_mode:
+                normalized_saved = normalize_external_templates(saved["workflowData"]["templates"])
+                require(saved["status"] == "draft" and saved["name"] == draft["name"] and not triggers
+                        and saved.get("allowMultiple") is draft["allowMultiple"]
+                        and saved.get("parentId") == draft["folderId"]
+                        and digest(definition(normalized_saved, draft["trigger"], saved["allowMultiple"]))
+                        == digest(definition(draft["templates"], draft["trigger"], draft["allowMultiple"])),
+                        "saved steps changed, trigger withheld")
+            else:
+                require(saved["status"] == "draft" and saved["name"] == draft["name"] and not triggers
+                        and saved.get("allowMultiple") is draft["allowMultiple"]
+                        and saved.get("parentId") == draft["folderId"]
+                        and digest(definition(saved["workflowData"]["templates"], draft["trigger"], saved["allowMultiple"]))
+                        == digest(definition(draft["templates"], draft["trigger"], draft["allowMultiple"])),
+                        "saved steps changed, trigger withheld")
             snapshot(identifier, saved, "before-trigger")
             return saved
 
@@ -374,17 +731,25 @@ class Workflow:
             if not templates:
                 require(not triggers, "trigger exists without saved steps")
                 return "empty"
-            require(row.get("stopOnResponse") is False and row.get("autoMarkAsRead") is False
-                    and row.get("allowMultiple") is draft["allowMultiple"]
-                    and isinstance(templates, list) and len(templates) == 6
-                    and digest(definition(templates, draft["trigger"], row["allowMultiple"]))
-                    == digest(definition(draft["templates"], draft["trigger"], draft["allowMultiple"])),
-                    "saved draft steps differ from the approved graph")
+            if external_mode:
+                normalized = normalize_external_templates(templates)
+                require(row.get("stopOnResponse") is False and row.get("autoMarkAsRead") is False
+                        and row.get("allowMultiple") is draft["allowMultiple"]
+                        and digest(definition(normalized, draft["trigger"], row["allowMultiple"]))
+                        == digest(definition(draft["templates"], draft["trigger"], draft["allowMultiple"])),
+                        "saved draft steps differ from the approved graph")
+            else:
+                require(row.get("stopOnResponse") is False and row.get("autoMarkAsRead") is False
+                        and row.get("allowMultiple") is draft["allowMultiple"]
+                        and isinstance(templates, list) and len(templates) == 6
+                        and digest(definition(templates, draft["trigger"], row["allowMultiple"]))
+                        == digest(definition(draft["templates"], draft["trigger"], draft["allowMultiple"])),
+                        "saved draft steps differ from the approved graph")
             if not triggers:
                 return "steps"
             require(len(triggers) == 1 and triggers[0].get("active") is False,
                     "unexpected saved trigger for a draft")
-            current = self.observed(identifier)
+            current = self.observed(identifier, external=True) if external_mode else self.observed(identifier)
             require(digest(current["definition"]) == digest(wanted), "saved draft differs from the approved graph")
             return None
 

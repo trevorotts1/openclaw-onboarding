@@ -1,6 +1,10 @@
 """Resolve the authenticated deployment route and compile its private guard request."""
 from __future__ import annotations
 
+import json
+import re
+from urllib.parse import urlsplit
+
 from .guard_credential import saved_bearer_authorization_delta
 from .journal import InstallationBlocked, digest
 
@@ -65,6 +69,17 @@ def guard_contract(plan, guard):
 
 
 def workflow_values(plan, bindings, guard):
+    if _is_external(plan, bindings):
+        values = {"PREFIX": plan["prefix"], "LINE": plan["number"], "GUARD_URL": plan["guard"],
+                  "REVISION": plan["revision"], "LOCATION_ID": plan["locationId"],
+                  "CAMPAIGN_ID": plan["campaignId"],
+                  "GUARD_BODY": guard_contract(plan, guard), "CONNECTION_REF": guard["connectionRef"],
+                  "RESPONSE_CAMPAIGN_FIELD": guard["responseCampaignField"],
+                  "RESPONSE_REVISION_FIELD": guard["responseRevisionField"],
+                  "DECISION_FIELD": guard["decisionField"], "CLAIMED": "claimed", "ACTIVE": "Active"}
+        if isinstance(bindings, dict) and "agentId" in bindings:
+            values["AGENT_ID"] = bindings["agentId"]
+        return values
     return {"PREFIX": plan["prefix"], "LINE": plan["number"], "GUARD_URL": plan["guard"],
             "REVISION": plan["revision"], "LOCATION_ID": plan["locationId"],
             "CAMPAIGN_ID": plan["campaignId"], "AGENT_ID": bindings["agentId"],
@@ -74,9 +89,333 @@ def workflow_values(plan, bindings, guard):
             "DECISION_FIELD": guard["decisionField"], "CLAIMED": "claimed", "ACTIVE": "Active"}
 
 
+def _is_external(plan=None, bindings=None):
+    """Lazy plan helper with a key-presence fallback before plan.py lands."""
+    try:
+        from .plan import is_external
+    except (ImportError, AttributeError):
+        is_external = None
+    if callable(is_external):
+        return bool(is_external(plan=plan, bindings=bindings))
+    return ((isinstance(plan, dict) and "conversationResponder" in plan)
+            or (isinstance(bindings, dict) and "conversationResponder" in bindings))
+
+
+_FORBIDDEN_KEY_PARTS = (
+    "authtoken", "accesstoken", "refreshtoken", "bearertoken", "idtoken",
+    "apikey", "secret", "password", "credential", "privatekey",
+)
+_BEARER = re.compile(r"(?i)\bbearer\s+\S+")
+
+
+def _empty_value(value):
+    return value in (None, "", {}, [])
+
+
+def _normalized_name(name):
+    return re.sub(r"[^a-z0-9]", "", name.lower()) if isinstance(name, str) else ""
+
+
+def _secret_key(name):
+    normalized = _normalized_name(name)
+    return normalized == "token" or any(part in normalized for part in _FORBIDDEN_KEY_PARTS)
+
+
+def _authorization_is_none(value):
+    return (isinstance(value, dict) and set(value) == {"type", "data"}
+            and isinstance(value.get("type"), str)
+            and value["type"].strip().upper() == "NONE"
+            and value.get("data") is None)
+
+
+def _reject_header_secret(container):
+    entries = []
+    if isinstance(container, list):
+        entries = container
+    elif isinstance(container, dict):
+        for name, value in container.items():
+            if _normalized_name(name) == "authorization" or _secret_key(name):
+                raise InstallationBlocked("External graph contains a credential header or parameter")
+        entries = [{"key": name, "value": value} for name, value in container.items()]
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("key", entry.get("name", entry.get("header")))
+        if not isinstance(name, str):
+            continue
+        if (_normalized_name(name) == "authorization" or _secret_key(name)) \
+                and not _empty_value(entry.get("value")):
+            raise InstallationBlocked("External graph contains a credential header or parameter")
+
+
+def reject_external_credentials(value):
+    """Fail closed on any credential-shaped field or literal in an external graph."""
+    if isinstance(value, str):
+        if _BEARER.search(value):
+            raise InstallationBlocked("External graph contains a literal bearer credential")
+        return
+    if isinstance(value, list):
+        for item in value:
+            reject_external_credentials(item)
+        return
+    if not isinstance(value, dict):
+        return
+    for key, item in value.items():
+        normalized = _normalized_name(key)
+        if normalized == "authorization":
+            if not _authorization_is_none(item):
+                raise InstallationBlocked("External graph contains a non-NONE credential authorization")
+            continue
+        if _secret_key(key):
+            raise InstallationBlocked("External graph contains a credential field")
+        if normalized in ("headers", "parameters"):
+            _reject_header_secret(item)
+        reject_external_credentials(item)
+
+
+def _render_external(value, values):
+    if isinstance(value, str) and value.startswith("$ATS."):
+        key = value[5:]
+        if key not in values:
+            raise InstallationBlocked("Unknown value in the frozen external workflow graph")
+        return values[key]
+    if isinstance(value, dict):
+        return {key: _render_external(item, values) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_render_external(item, values) for item in value]
+    return value
+
+
+def _guard_body_matches(body, expected):
+    if isinstance(body, str):
+        try:
+            return json.loads(body) == expected
+        except (TypeError, ValueError):
+            return False
+    if not isinstance(body, dict):
+        return False
+    if body == expected:
+        return True
+    if not set(body) <= {"contentType", "rawData", "keyValueData"} or "rawData" not in body:
+        return False
+    if "contentType" in body and body.get("contentType") != "application/json":
+        return False
+    if "keyValueData" in body and body.get("keyValueData") not in ([], {}, None):
+        return False
+    raw = body.get("rawData")
+    if isinstance(raw, dict):
+        return raw == expected
+    if isinstance(raw, str):
+        try:
+            return json.loads(raw) == expected
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
+def _contains_leaf(value, needle):
+    if isinstance(value, str):
+        return value == needle
+    if isinstance(value, dict):
+        return any(_contains_leaf(item, needle) for item in value.values())
+    if isinstance(value, list):
+        return any(_contains_leaf(item, needle) for item in value)
+    return False
+
+
+def _contains_leaf_excluding(value, needle, skipped=()):
+    if isinstance(value, str):
+        return value == needle
+    if isinstance(value, dict):
+        return any(key not in skipped and _contains_leaf_excluding(item, needle, skipped)
+                   for key, item in value.items())
+    if isinstance(value, list):
+        return any(_contains_leaf_excluding(item, needle, skipped) for item in value)
+    return False
+
+
+def validate_external_guard_attributes(plan, guard, attributes):
+    """Validate one rendered external guard action against the frozen contract."""
+    if not isinstance(attributes, dict):
+        raise InstallationBlocked("The external guard attributes are malformed")
+    expected_body = guard_contract(plan, guard)
+    url = plan.get("guard")
+    try:
+        parsed = urlsplit(url)
+    except (TypeError, ValueError, AttributeError):
+        raise InstallationBlocked("The external guard receiver URL is malformed") from None
+    if (not isinstance(url, str) or parsed.scheme != "https" or not parsed.hostname
+            or parsed.path != "/v1/guard" or parsed.query or parsed.fragment
+            or parsed.username or parsed.password):
+        raise InstallationBlocked("The external guard must use the approved /v1/guard receiver")
+    if "method" in attributes and attributes.get("method") != "POST":
+        raise InstallationBlocked("The external guard must use POST")
+    url_present = False
+    for key in ("url", "GUARD_URL"):
+        if key in attributes:
+            if attributes[key] != url:
+                raise InstallationBlocked("The external guard receiver URL differs from the approved route")
+            url_present = True
+    if not url_present:
+        raise InstallationBlocked("The external guard is missing the approved receiver URL")
+    body_present = False
+    if "GUARD_BODY" in attributes:
+        if attributes["GUARD_BODY"] != expected_body:
+            raise InstallationBlocked("The external guard claim body differs from the approved contract")
+        body_present = True
+    if "body" in attributes:
+        if not _guard_body_matches(attributes["body"], expected_body):
+            raise InstallationBlocked("The external guard claim body differs from the approved contract")
+        body_present = True
+    if not body_present:
+        raise InstallationBlocked("The external guard is missing the exact guard contract body")
+    connection_ref = guard.get("connectionRef")
+    if "CONNECTION_REF" in attributes and attributes["CONNECTION_REF"] != connection_ref:
+        raise InstallationBlocked("The external guard connection reference changed")
+    if not isinstance(connection_ref, str) or not connection_ref.strip():
+        raise InstallationBlocked("The external guard lacks its managed connection reference")
+    if not _contains_leaf_excluding(attributes, connection_ref,
+                                    ("body", "GUARD_BODY", "rawData")):
+        raise InstallationBlocked("The external guard lacks its managed connection reference")
+    reject_external_credentials(attributes)
+    return attributes
+
+
+def verify_external_saved_graph(plan, bindings, capture, guard, definition, *, managed=True):
+    """Validate the one external managed webhook guard and its direct end terminal."""
+    from .plan import identity
+    from .skill44 import DRIVER, TRIGGER
+
+    if managed is not True:
+        raise InstallationBlocked("External Skill 44 requires the managed workflow graph")
+    if plan.get("reentry") == "pilot-every-message" and (
+            plan.get("pilot") is not True or plan.get("pilotEveryMessage") is not True):
+        raise InstallationBlocked("Every-message restart is restricted to a private pilot")
+    if not all(isinstance(item, dict) for item in (plan, bindings, capture, guard, definition)):
+        raise InstallationBlocked("The external saved graph evidence is malformed")
+    if (bindings.get("workflowApi", "managed") != "managed"
+            or bindings.get("workflowDriver", DRIVER) != DRIVER):
+        raise InstallationBlocked("External Skill 44 requires workflowApi=managed and workflowDriver=skill44-draft")
+    scope = identity(plan)
+    if capture.get("scope") != scope or guard.get("scope") != scope:
+        raise InstallationBlocked("The external capture and guard must bind the approved scope")
+    if capture.get("version") != "managed":
+        raise InstallationBlocked("The external capture must come from the managed workflow capture")
+    if capture.get("locationId") != scope["locationId"] or capture.get("locationId") != plan.get("locationId"):
+        raise InstallationBlocked("The external capture belongs to another location")
+    if "schema" in capture and capture.get("schema") != "ats.ghl.workflow-capture.v1":
+        raise InstallationBlocked("The external capture schema is unsupported")
+    if "offer" in capture and capture.get("offer") != plan.get("offer"):
+        raise InstallationBlocked("The external capture does not bind the approved offer")
+    if "driver" in capture and capture.get("driver") != DRIVER:
+        raise InstallationBlocked("The external capture uses an unsupported workflow driver")
+    if "terminalType" in capture and capture.get("terminalType") != "end":
+        raise InstallationBlocked("The external capture terminal type is unsupported")
+    nodes = capture.get("nodes")
+    if (not isinstance(nodes, dict) or set(nodes) - {"guard", "end"}
+            or not isinstance(nodes.get("guard"), dict)
+            or ("end" in nodes and not isinstance(nodes.get("end"), dict))
+            or nodes["guard"].get("type") != "custom_webhook"
+            or ("end" in nodes and nodes["end"].get("type") != "end")):
+        raise InstallationBlocked("External workflow requires exactly one custom_webhook guard and one end")
+    guard_node_attrs = nodes["guard"].get("attributes")
+    if not isinstance(guard_node_attrs, dict):
+        raise InstallationBlocked("The external guard attributes are malformed")
+    end_node = nodes.get("end", {"type": "end", "attributes": {}})
+    end_node_attrs = end_node.get("attributes", {})
+    if end_node_attrs is None:
+        end_node_attrs = {}
+    if not isinstance(end_node_attrs, dict):
+        raise InstallationBlocked("The external end attributes are malformed")
+    values = workflow_values(plan, bindings, guard)
+    rendered_guard = _render_external(guard_node_attrs, values)
+    validate_external_guard_attributes(plan, guard, rendered_guard)
+    rendered_end = _render_external(end_node_attrs, values)
+    reject_external_credentials(rendered_end)
+    reject_external_credentials(definition)
+
+    actions = definition.get("actions")
+    edges = definition.get("edges")
+    if not isinstance(actions, list) or len(actions) != 2 or not isinstance(edges, list):
+        raise InstallationBlocked("Expected exactly one external guard and one end action")
+    if any(not isinstance(action, dict) for action in actions):
+        raise InstallationBlocked("Malformed external workflow action")
+    ids = [action.get("id") for action in actions]
+    if (any(not isinstance(item, str) or not item.strip() for item in ids)
+            or any(item != item.strip() for item in ids) or len(set(ids)) != 2):
+        raise InstallationBlocked("External workflow actions need unique nonempty IDs")
+    guards = [action for action in actions if action.get("type") == "custom_webhook"]
+    ends = [action for action in actions if action.get("type") == "end"]
+    if len(guards) != 1 or len(ends) != 1:
+        raise InstallationBlocked("External workflow actions must be one custom_webhook guard and one end")
+    guard_action, end_action = guards[0], ends[0]
+    guard_id, end_id = guard_action["id"], end_action["id"]
+    for action in actions:
+        if action.get("goto") or action.get("branches"):
+            raise InstallationBlocked("External actions cannot branch")
+    if "next" in guard_action and guard_action.get("next") != end_id:
+        raise InstallationBlocked("The external guard must link directly to the end")
+    if "parentKey" in guard_action and guard_action.get("parentKey") is not None:
+        raise InstallationBlocked("The external guard cannot have a parent")
+    if "next" in end_action and end_action.get("next") not in (None, "", []):
+        raise InstallationBlocked("The external end cannot have a successor")
+    if "parentKey" in end_action and end_action.get("parentKey") != guard_id:
+        raise InstallationBlocked("The external end must belong to the guard")
+    if not isinstance(edges, list) or len(edges) != 1:
+        raise InstallationBlocked("Expected exactly one saved external edge")
+    edge = edges[0]
+    if (not isinstance(edge, dict) or not set(edge) <= {"from", "to", "branch"}
+            or edge.get("goto") or edge.get("branch")
+            or edge.get("from") != guard_id or edge.get("to") != end_id):
+        raise InstallationBlocked("The saved external guard-to-end edge is invalid")
+    incoming = {edge["to"]}
+    roots = [item for item in ids if item not in incoming]
+    if roots != [guard_id]:
+        raise InstallationBlocked("The external workflow must have the guard as its only root")
+    root = guard_id
+    if "targetActionId" in definition and definition.get("targetActionId") != root:
+        raise InstallationBlocked("The saved trigger bypasses the external guard")
+    guard_saved = guard_action.get("attributes")
+    if not isinstance(guard_saved, dict) or digest(guard_saved) != digest(rendered_guard):
+        raise InstallationBlocked("The saved external guard differs from the authorized capture")
+    end_saved = end_action.get("attributes", {})
+    if end_saved is None:
+        end_saved = {}
+    if not isinstance(end_saved, dict) or digest(end_saved) != digest(rendered_end):
+        raise InstallationBlocked("The saved external end differs from the authorized capture")
+
+    rendered_trigger = _render_external(TRIGGER, values)
+    triggers = definition.get("triggers")
+    if not isinstance(triggers, list) or len(triggers) != 1 or not isinstance(triggers[0], dict):
+        raise InstallationBlocked("Expected exactly one external Customer Replied trigger")
+    trigger = triggers[0]
+    if (trigger.get("name") != rendered_trigger["name"]
+            or trigger.get("type") != rendered_trigger["type"]
+            or digest(trigger.get("conditions")) != digest(rendered_trigger["conditions"])):
+        raise InstallationBlocked("The saved external trigger or exact prefix changed")
+    if "targetActionId" in trigger and trigger.get("targetActionId") != root:
+        raise InstallationBlocked("The saved trigger does not target the external guard")
+    settings = definition.get("settings")
+    if (not isinstance(settings, dict)
+            or settings.get("allowReEntry") is not (plan.get("reentry") in ("repeat", "pilot-every-message"))):
+        raise InstallationBlocked("The saved external re-entry rule changed")
+    if "name" in definition and definition.get("name") != plan.get("name"):
+        raise InstallationBlocked("The saved external workflow name changed")
+    if "folderId" in definition:
+        expected_folders = [source.get("workflowFolderId") for source in (capture, bindings, plan)
+                            if isinstance(source, dict) and source.get("workflowFolderId") is not None]
+        if expected_folders and any(definition.get("folderId") != folder for folder in expected_folders):
+            raise InstallationBlocked("The saved external workflow folder changed")
+    return root
+
+
 def verify_saved_graph(plan, bindings, capture, guard, definition, *, managed):
     if plan.get("reentry") == "pilot-every-message" and (plan.get("pilot") is not True or plan.get("pilotEveryMessage") is not True):
         raise InstallationBlocked("Every-message restart is restricted to a private pilot")
+    if _is_external(plan, bindings):
+        if not managed:
+            raise InstallationBlocked("External Skill 44 requires the managed workflow graph")
+        return verify_external_saved_graph(plan, bindings, capture, guard, definition, managed=managed)
     """Walk the actual saved graph from its only root. Never infer order from node names."""
     if (capture.get("openingMode") != "assignment-owned"
             or capture.get("authorizationBoundary") != "trusted-atomic-claim"

@@ -33,6 +33,11 @@ def read_db(path):
     return db
 
 
+def require_responder(value):
+    from crm.responder import RESPONDERS
+    require(type(value) is str and value in RESPONDERS)
+
+
 def collect(folder, *, owner_only=False):
     plan = read(folder/"install-plan.json")
     require(plan["schema"] == "ats.owner-plan.v1" and plan["enabled"] is False)
@@ -52,6 +57,8 @@ def collect(folder, *, owner_only=False):
     require(re.fullmatch(r"[a-z0-9-]{8,100}", plan["tenantId"]))
     require(re.fullmatch(r"[a-f0-9-]{36}", plan["installationId"]))
     who = read(folder/"identity.json")
+    if "conversationResponder" in who:
+        require_responder(who["conversationResponder"])
     transport = read(folder/"transport.json")
     agent = Path(plan["sourceAgent"])
     config = read(agent/"openclaw.json")
@@ -312,12 +319,18 @@ def stage_host(folder, target):
 def service_roster(plan, who, services):
     """Bind reviewed pilot options without changing the frozen owner identity."""
     required = {"domain", "publicBase", "calendars", "permissionRevision"}
-    require(required <= set(services) <= required | {"prefill", "pilotEveryMessage"})
+    require(required <= set(services) <= required | {"prefill", "pilotEveryMessage", "conversationResponder"})
     if "pilotEveryMessage" in services:
         require(not services["permissionRevision"].startswith("setup-"))
         require(who.get("pilotOnly") is True and len(who.get("pilotContactIds", [])) == 1)
         require(type(services["pilotEveryMessage"]) is bool)
         require("pilotEveryMessage" not in who or who["pilotEveryMessage"] is services["pilotEveryMessage"])
+    if "conversationResponder" in services:
+        require_responder(services["conversationResponder"])
+    if "conversationResponder" in who:
+        require_responder(who["conversationResponder"])
+        if "conversationResponder" in services:
+            require(who["conversationResponder"] == services["conversationResponder"])
     profile = {k:v for k,v in who.items() if k not in ("ownerName","workspaceName")}
     profile.update(tenantId=plan["tenantId"], installationId=plan["installationId"],
                    commandOrigin="https://" + plan["requestedHost"], **services)

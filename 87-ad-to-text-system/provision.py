@@ -24,17 +24,27 @@ def require(value):
         raise ValueError("Incomplete or conflicting installation input")
 
 
+def require_responder(value):
+    from crm.responder import RESPONDERS
+    require(type(value) is str and value in RESPONDERS)
+
+
 def secure(url):
     u = urlsplit(url)
     return u.scheme=="https" and u.hostname and not (u.username or u.password or u.fragment)
 
 
 def identity(p):
-    require(PROFILE<=set(p)<=PROFILE|{"prefill","pilotContactIds","pilotEveryMessage"})
+    require(PROFILE<=set(p)<=PROFILE|{"prefill","pilotContactIds","pilotEveryMessage","conversationResponder","openclawAgentId"})
     env = {v:p["commandOrigin" if k=="origin" else k] for k,v in FIELDS.items()}
     target = scope(env)
     require(type(p["pilotOnly"]) is bool and p["ownerSubject"]!="operator:api")
     require(type(p.get("pilotEveryMessage", False)) is bool and (not p.get("pilotEveryMessage", False) or p["pilotOnly"] is True))
+    if "conversationResponder" in p:
+        require_responder(p["conversationResponder"])
+    if "openclawAgentId" in p:
+        require(p.get("conversationResponder")=="openclaw"
+                and re.fullmatch("[a-zA-Z0-9_-]{1,160}",p["openclawAgentId"]))
     contacts = p.get("pilotContactIds",[])
     require(isinstance(contacts,list) and bool(contacts)==p["pilotOnly"] and len(set(contacts))==len(contacts))
     require(not p.get("pilotEveryMessage", False) or len(contacts)==1)
@@ -94,6 +104,45 @@ def save(path,data):
 
 def read(path):
     return json.loads(private(path).read_text(encoding="utf-8"), object_pairs_hook=unique)
+
+
+def responder_binding(profile, bound):
+    record = {"schema":"ats.responder-binding.v1","scope":dict(bound)}
+    if "conversationResponder" in profile:
+        record["conversationResponder"] = profile["conversationResponder"]
+    return record
+
+
+def write_responder_binding(state, profile, bound):
+    state = private(state, True)
+    record = responder_binding(profile, bound)
+    path = state / "installation-responder.json"
+    payload = (encode(record) + "\n").encode("utf-8")
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        require(read(path) == record and private(path).stat().st_nlink == 1)
+        return path
+    try:
+        os.fchmod(fd, 0o600)
+        view = memoryview(payload)
+        while view:
+            written = os.write(fd, view)
+            require(written > 0)
+            view = view[written:]
+        os.fsync(fd)
+        os.close(fd)
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        raise
+    return path
 
 
 def state_path(path, target, socket_path):
@@ -193,6 +242,7 @@ def stage(config,root,*,check_only=False):
                 "releasableRevision":not p["permissionRevision"].startswith("setup-")}
     if not marker.exists():
         save(marker,bound)
+    write_responder_binding(state,p,bound)
     keys = {role:secrets.token_hex(32) for role in ACTIONS}
     settings = {}
     reserved = {RECORD,"AD_TO_TEXT_LINE_VERIFY_KEY","AD_TO_TEXT_PILOT_ONLY","AD_TO_TEXT_PILOT_CONTACT_IDS",
