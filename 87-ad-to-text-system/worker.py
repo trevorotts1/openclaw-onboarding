@@ -105,7 +105,13 @@ def install_one():
     from creative import produce
     _verify_installation_binding()
     root = state()
-    lease = post("claim", {"contract":"ad-to-text.v1","locationId":os.environ["AD_TO_TEXT_LOCATION_ID"]})
+    # Advertise the installed renderer in the signed claim. Legacy jobs retain
+    # their original prompt even when claimed by an upgraded worker.
+    lease = post("claim", {
+        "contract": "ad-to-text.v1",
+        "locationId": os.environ["AD_TO_TEXT_LOCATION_ID"],
+        "namePolicyVersion": plan_mod.NAME_POLICY_VERSION,
+    })
     job = lease.get("job")
     if not job:
         return False

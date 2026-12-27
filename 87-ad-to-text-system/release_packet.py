@@ -11,7 +11,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from provision import read, save, encode, require, CASES
-from isolation import ACTIONS, private
+from isolation import ACTIONS, FIELDS, private, scope as installation_scope
 
 CHECK_SCHEMA = "ats.release-check.v1"
 
@@ -29,6 +29,17 @@ def key_fingerprint(public_key):
     """SHA-256 of the DER SubjectPublicKeyInfo the operator pinned independently."""
     der = public_key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
     return sha256(der).hexdigest()
+
+
+def _bound_scope(profile, scope):
+    """True only when every provisioned identity field matches its exact scope."""
+    if not isinstance(profile, dict) or not isinstance(scope, dict) or set(scope) != set(FIELDS):
+        return False
+    env = {v: profile.get("commandOrigin" if k == "origin" else k) for k, v in FIELDS.items()}
+    if not all(isinstance(v, str) for v in env.values()):
+        return False
+    return installation_scope(env) == scope
+
 
 
 def read_public_key(path):
@@ -141,7 +152,8 @@ def validate(directory, record, signer, public_key=None):
             and set(service["keys"])==set(ACTIONS)
             and all(isinstance(v,str) and re.fullmatch("[a-f0-9]{64}",v) for v in service["keys"].values()))
     # An operator can prepare the site without granting client or CRM access.
-    require(p["permissionRevision"] == receipt["scope"]["permissionRevision"])
+    require(_bound_scope(p, receipt["scope"]),
+            "Staged profile does not match the staged installation scope")
     require(not p["permissionRevision"].startswith("setup-"))
     require(receipt["pilot"] is pilot and p["enabled"] is False)
     require(record["scope"]==receipt["scope"] and record["stageSha256"]==receipt["sha256"])
@@ -240,6 +252,11 @@ def verify(packet_path, public_key_path):
     profiles = json.loads(packet.get("AD_TO_TEXT_LOCATIONS","null"))
     p, = profiles
     _validate_responder_choice(p)
+    services = json.loads(packet.get("AD_TO_TEXT_SERVICE_KEYS","null"))
+    require(isinstance(services, list) and len(services) == 1
+            and isinstance(services[0], dict)
+            and _bound_scope(p, services[0].get("scope")),
+            "Release profile does not match the signed service scope")
     require(grant.get("schema")=="ats.release.v1")
     require(grant.get("profileHash")==fingerprint(packet["AD_TO_TEXT_LOCATIONS"])
             and grant.get("serviceHash")==fingerprint(packet["AD_TO_TEXT_SERVICE_KEYS"]))

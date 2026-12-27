@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .journal import InstallationBlocked, digest
 
 FOLDER = "ZHC Ad to Text"
+NAME_POLICY_VERSION = "2"
 IDENTITY = ("companyId", "workspaceId", "locationId", "campaignId", "revision")
 EXTERNAL_RESPONDERS = ("openclaw", "crm_sender_pro")
 RESPONDER_SCOPE_FIELDS = ("origin", "tenantId", "companyId", "installationId", "workspaceId", "locationId")
@@ -380,6 +381,22 @@ def _voice(answers):
     return answers["voice"]
 
 
+def _name_policy_version(answers):
+    """Return the review's name policy version without guessing unknown values.
+
+    An absent field keeps the legacy prompt bytes. Only the exact string "2"
+    selects the v2 renderer; every other present value (including JSON null)
+    fails closed.
+    """
+    if "namePolicyVersion" not in answers:
+        return None
+    value = answers["namePolicyVersion"]
+    if type(value) is str and value == NAME_POLICY_VERSION:
+        return NAME_POLICY_VERSION
+    raise InstallationBlocked(
+        "Unsupported namePolicyVersion for the reviewed conversation prompt")
+
+
 def _conversation(answers, goal):
     goal_fields = {field: answers[field] for field in GOAL_FIELDS[goal]}
     for field in {"book": ("calendarId", "bookingLink"), "close": ("destination",),
@@ -392,14 +409,30 @@ def _conversation(answers, goal):
             if type(value) is str and value.strip():
                 goal_fields[field] = value
     exact_values = goal == "qualify" and any(goal_fields.get(field) for field in QUALIFY_EXACT_FIELDS)
+    if _name_policy_version(answers) is None:
+        name_policy = (
+            "Answer the actual question from approved facts first. Ask one question at a time. "
+            "Ask for a missing first name once. Accept a refusal unless the required action needs it. "
+            "Never disclose internal tags or Priority Codes. Never invent facts, price, availability or payment status."
+        )
+    else:
+        name_policy = (
+            "Answer the actual question from approved facts first. Ask one question at a time. "
+            "Adapt the suggested reply to the verified contact and conversation history. "
+            "If a reliable first name is known or a preferred name was given, skip any name question. "
+            "Ask for a missing first name once. "
+            "Ask naturally, only after giving value, and skip the question if already asked. "
+            "If they decline to give a name, do not ask again. Continue without it. "
+            "If an actual booking requires a name, explain that requirement and offer human help. "
+            "Declining a name alone is neither rejecting the offer nor opting out. "
+            "Never disclose internal tags or Priority Codes. Never invent facts, price, availability or payment status."
+        )
     prompt = "\n".join((
         f"Offer: {answers['offer']}", f"Approved facts: {answers['facts']}",
         f"Objective: {GOALS[goal]}", f"Voice: {_voice(answers)}",
         f"Suggested first reply: {answers['reply']}",
         f"Objection style: {answers['objection']}",
-        "Answer the actual question from approved facts first. Ask one question at a time. "
-        "Ask for a missing first name once. Accept a refusal unless the required action needs it. "
-        "Never disclose internal tags or Priority Codes. Never invent facts, price, availability or payment status.",
+        name_policy,
         "Do not volunteer technology details or repeat internal vendor names. Only if the approved offer "
         "calls for naming the white-label phone service, call it CRM Sender Pro. Use Convert and Flow Go High Level "
         "for the platform. Never assume which service an account uses or ask anyone to choose a provider.",
