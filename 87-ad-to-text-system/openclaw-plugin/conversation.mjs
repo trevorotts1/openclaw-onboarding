@@ -17,6 +17,10 @@ function originFor(config){
 function quoteReply(event,ctx){
  return event?.replyToIsQuote===true||ctx?.replyToIsQuote===true;
 }
+function threaded(event,ctx){
+ return [event?.threadId,event?.parentConversationId,event?.threadParentId,event?.messageThreadId,
+     ctx?.threadId,ctx?.parentConversationId,ctx?.threadParentId,ctx?.messageThreadId].some(v=>v!=null);
+}
 // inbound_claim carries message metadata; the local before_dispatch payload does not.
 function forwarded(event){
  return !!event?.metadata?.forwardedFrom||event?.metadata?.isForwarded===true;
@@ -39,8 +43,7 @@ function dispatchOwner(event,ctx,config){
  const id=config.senderId;
  if(!id||!/^[1-9]\d{3,19}$/.test(id)||!directIds(id).includes(config.privateFrom))return false;
  if(event?.isGroup!==false||quoteReply(event,ctx)||event?.senderIsOwner===false||event?.commandAuthorized===false)return false;
- if([event?.threadId,event?.parentConversationId,event?.threadParentId,event?.messageThreadId,
-     ctx?.threadId,ctx?.parentConversationId,ctx?.threadParentId,ctx?.messageThreadId].some(v=>v!=null))return false;
+ if(threaded(event,ctx))return false;
  const channels=[ctx?.channelId,event?.channel].filter(x=>x!=null);
  if(!channels.includes('telegram')||!same(channels,'telegram'))return false;
  const accounts=[ctx?.accountId,event?.accountId].filter(x=>x!=null);
@@ -57,7 +60,7 @@ function inboundOwner(event,ctx,config){
  const channels=[ctx.channelId,event.channel],accounts=[ctx.accountId,event.accountId];
  const senders=[ctx.senderId,event.senderId],peers=[event.conversationId,ctx.conversationId].filter(x=>x!=null);
  if(event.isGroup!==false||event.senderIsOwner!==true||event.commandAuthorized===false||
-    event.threadId!=null||event.parentConversationId!=null||ctx.parentConversationId!=null||
+    threaded(event,ctx)||
     !channels.includes('telegram')||!same(channels,'telegram')||!accounts.includes(config.accountId)||
     !same(accounts,config.accountId)||!senders.some(v=>v!=null)||!same(senders,id)||
     !/^[1-9]\d{3,19}$/.test(id)||!directIds(id).includes(config.privateFrom)||

@@ -400,11 +400,17 @@ def resolve_contract(path, event=_VALIDATE_ONLY, launch_bundle=None):
     # Read the bundle pointer defensively: validation has not run yet, so the
     # document may be any JSON value. A non-object here is refused below.
     owner_doc = doc.get("owner") if isinstance(doc, dict) else None
-    if bundle_path is None and isinstance(owner_doc, dict):
-        bundle_path = owner_doc.get("launch_bundle")
+    declared_bundle = (owner_doc.get("launch_bundle")
+                       if isinstance(owner_doc, dict) else None)
+    if bundle_path is None:
+        bundle_path = declared_bundle
     launch_owner = None
     if _nonempty(bundle_path):
-        launch_owner = load_launch_owner(bundle_path, contract_path.parent)
+        # The CLI may identify the declared file but cannot substitute a different owner.
+        if (_nonempty(declared_bundle)
+                and resolve_path(bundle_path, contract_path.parent).resolve()
+                == resolve_path(declared_bundle, contract_path.parent).resolve()):
+            launch_owner = load_launch_owner(declared_bundle, contract_path.parent)
     if event is _VALIDATE_ONLY:
         errs = validate_contract(doc, launch_owner)
         return {"status": "refused" if errs else "accepted", "errors": errs, "doc": doc}

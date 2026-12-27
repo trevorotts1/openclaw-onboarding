@@ -140,6 +140,8 @@ class ManagedClient:
             raise InstallationBlocked("Native calendar, required fields, deposits or routing are unconfirmed")
         link = evidence.get("url")
         if (https(link).path.rstrip("/") != "/widget/bookings/" + str(raw.get("widgetSlug"))
+                or not location.get("timezone")
+                or any(raw[key] != goal["timeZone"] for key in ("timezone", "timeZone") if key in raw)
                 or location.get("timezone") != goal["timeZone"]):
             raise InstallationBlocked("Calendar widget or timezone differs from the scoped binding")
         return {"id": identifier, "locationId": self.location, "active": True,

@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from .domain import bind_domain, domain_capture, read_domain
 from .highlevel import native_id
 from .journal import InstallationBlocked, digest
-from .plan import https
+from .plan import https, identity, resolved_text
 
 
 def _load_skill6():
@@ -90,6 +90,15 @@ def _verify_mobile_copy(page, fragment, keywords):
 
 def draft_page(bridge, plan, readiness, fragment, state):
     folders, ui = _load_skill6()
+    journal_state = getattr(state, "state", None)
+    if isinstance(journal_state, dict):
+        stored_scope = journal_state.get("scope")
+        if stored_scope is not None and stored_scope != identity(plan):
+            raise InstallationBlocked("The Skill 6 page install journal belongs to another campaign")
+    if not isinstance(fragment, str) or not fragment:
+        raise InstallationBlocked("The approved page fragment is required")
+    if "fragmentDigest" in plan and digest(fragment) != plan.get("fragmentDigest"):
+        raise InstallationBlocked("The approved page fragment differs from the frozen plan digest")
     location = native_id(plan["locationId"])
     host = https(readiness["appOrigin"])
     if host.path not in ("", "/") or host.query:
@@ -104,10 +113,15 @@ def draft_page(bridge, plan, readiness, fragment, state):
     marker = "Text Me Now"
     if marker not in fragment:
         raise InstallationBlocked("Approved page fragment is missing the text-message CTA")
-    seo = readiness["seo"]
-    if (seo.get("author") != plan["founder"] or seo.get("canonical") != plan["url"]
+    seo = readiness.get("seo") if isinstance(readiness, dict) else None
+    if (not isinstance(seo, dict)
+            or seo.get("author") != plan["founder"] or seo.get("canonical") != plan["url"]
+            or seo.get("canonical_host") != page_target.hostname
+            or any(not resolved_text(seo.get(key)) for key in (
+                "title", "description", "author", "canonical", "canonical_host",
+                "page_copy"))
             or not isinstance(seo.get("keywords"), list)
-            or any(not isinstance(term, str) or not term.strip() for term in seo["keywords"])
+            or any(not resolved_text(term) for term in seo["keywords"])
             or len({term.strip().casefold() for term in seo["keywords"]}) < 3
             or not 1 <= len(seo.get("title", "")) <= 70
             or not 1 <= len(seo.get("description", "")) <= 155):

@@ -159,6 +159,37 @@ m["reply_owner"] = {"kind": "native_ghl"}
 ')"
 run_gate "$p"; assert_verdict FAIL "native-unapproved"; assert_code REPLY_OWNER_TRANSLATION "native-unapproved"
 
+# Only a playbook and knowledge version from this launch may be approved.
+native='
+m["reply_owner"] = {"kind": "native_ghl", "translation_approved": True,
+                    "prompt_binding": {"playbook": "booking-playbook.md",
+                                       "offer_knowledge_version": m["knowledge"][0]["version"]}}
+binding = m["reply_owner"]["prompt_binding"]
+'
+run_gate "$(mutant native-approved "$native")"
+assert_verdict PASS "native-approved"
+for bad in 'binding["playbook"]="unknown.md"' 'binding["offer_knowledge_version"]="stale"' \
+           'binding["offer_knowledge_version"]=["3.0.0"]'; do
+  run_gate "$(mutant native-mismatch "$native$bad")"
+  assert_verdict FAIL "native-mismatch"; assert_code REPLY_OWNER_TRANSLATION "native-mismatch"
+done
+
+p="$(mutant invalid-kind '
+m["evidence"].append(dict(m["evidence"][2], kind="note", digest="untrusted-note"))
+m["scenarios"]["booking_success"]["evidence_ref"] = "untrusted-note"
+')"
+run_gate "$p"; assert_verdict FAIL "invalid-kind"; assert_code SCENARIO_EVIDENCE "invalid-kind"
+
+p="$(mutant invalid-digest '
+m["evidence"][1]["digest"] = ["invalid"]
+')"
+run_gate "$p"; assert_verdict FAIL "invalid-digest"; assert_code EVIDENCE_RECEIPT "invalid-digest"
+
+p="$(mutant invalid-reference '
+m["scenarios"]["booking_success"]["evidence_ref"] = ["invalid"]
+')"
+run_gate "$p"; assert_verdict FAIL "invalid-reference"; assert_code SCENARIO_EVIDENCE "invalid-reference"
+
 # 12. Mode-specific adapters are required (full needs faq+booking+checkout).
 p="$(mutant adapter-missing '
 del m["adapters"]["booking"]

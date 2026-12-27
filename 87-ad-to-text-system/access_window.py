@@ -65,8 +65,8 @@ def _snapshot(provider, old) -> list[dict]:
     """Normalised snapshot without ever retaining a client secret."""
     try:
         raw = provider.snapshot()
-    except Exception as exc:  # provider read failures are fail-closed
-        raise WindowStop("provider-error", "token snapshot refused: " + type(exc).__name__ + ": " + str(exc)[:200])
+    except Exception:  # never serialize provider errors
+        raise WindowStop("provider-error", "token snapshot refused") from None
     if not isinstance(raw, list):
         raise WindowStop("provider-error", "provider snapshot is not a list")
     rows = []
@@ -160,15 +160,15 @@ def run_access_window(folder, target, operator, provider, *, gate=None, revalida
     names = None
     selected = None
     changed = set()
+    pending_restore = set()
 
     def plan_now(initial=False):
         nonlocal digest
         try:
             inputs = gate.plan_inputs(folder, target, operator, True)
-        except Exception as exc:
-            detail = type(exc).__name__ + ": " + str(exc)[:300]
+        except Exception:
             kind = "stale-grant" if not initial else "precondition"
-            raise WindowStop(kind, "stock plan/grant validation refused: " + detail)
+            raise WindowStop(kind, "stock plan/grant validation refused") from None
         new_digest = inputs[-1]
         if digest is not None and new_digest != digest:
             raise WindowStop("stale-grant", "stock plan digest changed during window")
@@ -182,8 +182,8 @@ def run_access_window(folder, target, operator, provider, *, gate=None, revalida
         if revalidate is not None:
             try:
                 new_digest = revalidate()
-            except Exception as exc:
-                raise WindowStop("stale-grant", "revalidation refused: " + type(exc).__name__ + ": " + str(exc)[:200])
+            except Exception:
+                raise WindowStop("stale-grant", "revalidation refused") from None
             if new_digest != digest:
                 raise WindowStop("stale-grant", "revalidation supplied a changed plan digest")
         else:
@@ -198,12 +198,16 @@ def run_access_window(folder, target, operator, provider, *, gate=None, revalida
 
     def set_one(lane, want):
         tok = selected[lane]
-        before = tok["enabled"]
+        # A write can succeed even if the immediate readback fails. Never
+        # lose a pending restore when an enable request is refused.
+        if not want:
+            changed.add(tok["id"])
+            pending_restore.add(tok["id"])
         error = None
         try:
             provider.set_enabled(tok["id"], tok["name"], want)
-        except Exception as exc:
-            error = type(exc).__name__ + ": " + str(exc)[:200]
+        except Exception:
+            error = "provider update failed"
         rows = readback()
         row2 = [r for r in rows if r["id"] == tok["id"]]
         if len(row2) != 1:
@@ -211,12 +215,14 @@ def run_access_window(folder, target, operator, provider, *, gate=None, revalida
         confirmed = row2[0]["enabled"] is want
         report["attempts"].append({"lane": lane, "tokenId": tok["id"], "wanted": want,
                                    "confirmed": confirmed, "providerError": error})
-        if not confirmed:
-            raise WindowStop("provider-error", "token state was not confirmed after update: " + str(error))
-        selected[lane] = row2[0]
-        if before is not want:
-            changed.add(tok["id"])
         verify_shape(rows)
+        if row2[0]["enabled"]:
+            pending_restore.discard(tok["id"])
+            if not want:
+                changed.discard(tok["id"])
+        if not confirmed:
+            raise WindowStop("provider-error", "token state was not confirmed after update")
+        selected[lane] = row2[0]
         return confirmed
 
     try:
@@ -253,7 +259,7 @@ def run_access_window(folder, target, operator, provider, *, gate=None, revalida
         freshness()
         pre = gate.readiness(folder, target, operator)
         if not isinstance(pre, dict) or not pre.get("ready"):
-            raise WindowStop("readiness-gate", "stock readiness is not ready: " + "; ".join((pre or {}).get("blockers", []))[:400])
+            raise WindowStop("readiness-gate", "stock readiness is not ready")
         if pre.get("planDigest") != digest:
             raise WindowStop("readiness-gate", "stock readiness returned a different plan digest")
         report["phases"].append({"name": "readiness", "ok": True, "gate": "readiness",
@@ -271,7 +277,7 @@ def run_access_window(folder, target, operator, provider, *, gate=None, revalida
         freshness()
         post = gate.verify_enabled(folder, target, operator)
         if not isinstance(post, dict) or not post.get("ready"):
-            raise WindowStop("verify-gate", "stock verify-enabled is not ready: " + "; ".join((post or {}).get("blockers", []))[:400])
+            raise WindowStop("verify-gate", "stock verify-enabled is not ready")
         if post.get("planDigest") != digest:
             raise WindowStop("verify-gate", "stock verify-enabled returned a different plan digest")
         report["phases"].append({"name": "verify", "ok": True, "gate": "verify_enabled",
@@ -283,14 +289,16 @@ def run_access_window(folder, target, operator, provider, *, gate=None, revalida
         return report
 
     except Exception as exc:
-        stop = exc if isinstance(exc, WindowStop) else WindowStop("exception", type(exc).__name__ + ": " + str(exc)[:300])
+        stop = exc if isinstance(exc, WindowStop) else WindowStop("exception", "access check failed")
         report["stop"] = {"kind": stop.kind, "detail": stop.detail}
-        # State-changing rollback is only for changes we positively caused.
+        # Restore only attempted pauses that have not been confirmed reversed.
         if changed and baseline is not None:
             rb = {"attempted": True, "restored": [], "errors": [], "verified": False}
             # Re-enable in lane order.  A restore failure leaves the true state recorded.
             for lane in names:
                 tok = selected[lane]
+                if tok["id"] not in pending_restore:
+                    continue
                 try:
                     rows = readback(); verify_shape(rows)
                     cur = [r for r in rows if r["id"] == tok["id"]][0]["enabled"]
@@ -298,25 +306,31 @@ def run_access_window(folder, target, operator, provider, *, gate=None, revalida
                         continue
                     try:
                         provider.set_enabled(tok["id"], tok["name"], True)
-                    except Exception as e:
-                        rb["errors"].append({"lane": lane, "providerError": type(e).__name__ + ": " + str(e)[:200]})
+                    except Exception:
+                        rb["errors"].append({"lane": lane, "providerError": "provider operation failed"})
                     rows = readback(); verify_shape(rows)
                     cur = [r for r in rows if r["id"] == tok["id"]][0]["enabled"]
                     rb["restored"].append({"lane": lane, "enabled": cur})
-                except Exception as e:
-                    rb["errors"].append({"lane": lane, "error": type(e).__name__ + ": " + str(e)[:200]})
+                except Exception:
+                    rb["errors"].append({"lane": lane, "error": "provider operation failed"})
             try:
                 final_rows = readback()
                 rb["stateMatchesBaseline"] = (_state(final_rows) == baseline_state and _identity(final_rows) == baseline_identity)
                 rb["finalEnabled"] = sum(1 for r in final_rows if r.get("enabled") is True and r.get("name") in set(names.values()))
-            except Exception as e:
+            except Exception:
                 rb["stateMatchesBaseline"] = False
-                rb["errors"].append({"readback": type(e).__name__ + ": " + str(e)[:200]})
+                rb["errors"].append({"readback": "provider operation failed"})
             rb["verified"] = bool(rb.get("stateMatchesBaseline"))
             report["rollback"] = rb
             report["outcome"] = "rolled-back" if rb["verified"] else "rollback-unverified"
-        elif baseline is not None and baseline_state == _state(readback()):
-            report["outcome"] = "blocked-before-change"
+        elif baseline is not None:
+            try:
+                same = baseline_state == _state(readback())
+            except Exception:
+                same = False
+                report["rollback"] = {"attempted": False, "restored": [],
+                                      "errors": [{"readback": "baseline unavailable"}], "verified": False}
+            report["outcome"] = "blocked-before-change" if same else "rollback-unverified"
         else:
             report["outcome"] = "blocked-before-change" if changed == set() else "rollback-unverified"
         return report

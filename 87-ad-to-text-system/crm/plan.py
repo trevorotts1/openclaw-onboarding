@@ -31,6 +31,23 @@ GOAL_FIELDS = {
 }
 
 
+def resolved_text(value):
+    if not isinstance(value, str) or not value.strip():
+        return False
+    if re.search(r"\{\{|\}\}|\$\{|<%=|%>|\$ATS\.", value):
+        return False
+    return value.strip().casefold() not in (
+        "undefined", "null", "pending", "unresolved", "tbd", "todo")
+
+
+def valid_page_fields(fields):
+    required = ("page_id", "location_id", "page_version", "page_type", "url", "fragment")
+    return (isinstance(fields, dict) and all(name in fields for name in required)
+            and all(resolved_text(key) and isinstance(path, list) and 0 < len(path) <= 32
+                    and all(resolved_text(k) or (type(k) is int and k >= 0) for k in path)
+                    for key, path in fields.items()))
+
+
 def _nonempty(value):
     return type(value) is str and len(value) > 0 and value.strip() != ""
 
@@ -308,6 +325,8 @@ def _validate_answers(answers, goal):
     for field in ("offer", "reply", "voice", "objection", "owner", "backupOwner", "founder", "facts", *GOAL_FIELDS[goal]):
         if not isinstance(answers.get(field), str) or not answers[field].strip():
             raise InstallationBlocked(f"Missing approved campaign detail ({field})")
+    if answers["voice"].strip().lower() == "custom" and not _nonempty(answers.get("custom")):
+        raise InstallationBlocked("Missing approved campaign detail (custom)")
     if goal == "book":
         if not answers.get("calendarId") and not answers.get("bookingLink"):
             raise InstallationBlocked("A location calendar or its approved booking link is required")
@@ -320,6 +339,11 @@ def _validate_answers(answers, goal):
             https(answers[field])
 
 
+def _voice(answers):
+    if answers["voice"].strip().lower() == "custom":
+        return answers["custom"]
+    return answers["voice"]
+
 
 def _conversation(answers, goal):
     goal_fields = {field: answers[field] for field in GOAL_FIELDS[goal]}
@@ -329,7 +353,7 @@ def _conversation(answers, goal):
             goal_fields[field] = answers[field]
     prompt = "\n".join((
         f"Offer: {answers['offer']}", f"Approved facts: {answers['facts']}",
-        f"Objective: {GOALS[goal]}", f"Voice: {answers.get('custom') or answers['voice']}",
+        f"Objective: {GOALS[goal]}", f"Voice: {_voice(answers)}",
         f"Suggested first reply: {answers['reply']}",
         f"Objection style: {answers['objection']}",
         "Answer the actual question from approved facts first. Ask one question at a time. "
@@ -446,7 +470,7 @@ def install_plan(job, fragment):
         "reentry": reentry, "repeatCooldownHours": 0 if reentry == "pilot-every-message" else 24,
         "runtime": external_responder if external else "native_ghl",
         "owner": answers["owner"], "backupOwner": answers["backupOwner"], "handoffMinutes": 30,
-        "founder": answers["founder"], "offer": answers["offer"], "personality": answers.get("custom") or answers["voice"],
+        "founder": answers["founder"], "offer": answers["offer"], "personality": _voice(answers),
         "prompt": prompt, "fragmentDigest": digest(fragment), "knowledgeVersion": digest(answers["facts"]),
         "publish": True if external else approvals.get("publish") is True,
     }

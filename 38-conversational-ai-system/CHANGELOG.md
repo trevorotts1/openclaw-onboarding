@@ -1,3 +1,7 @@
+## [2.0.235] - 2026-12-27 - Verify the native conversation handoff
+
+- Validate the reply owner and the selected playbook and offer knowledge version against the launch bundle.
+
 ## [2.0.234] - 2026-12-26 - Recheck consent before dispatch
 
 - Block an Ad to Text reply when the contact opts out, a human takes over, or the campaign claim changes after the first check.

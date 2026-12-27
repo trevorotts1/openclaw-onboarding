@@ -1035,6 +1035,23 @@ def resolve(job, event, evidence, claim=None, *, now_ms=None, callback=None,
         if key in installation:
             _require_nonempty(installation[key],
                               f"responder installation {key} must be a nonempty string")
+    # Optional company/workspace identity must agree everywhere it is present.
+    # A native route decision cannot mix one tenant's job/event with another
+    # tenant's evidence scope or installation record.
+    for key in ("companyId", "workspaceId"):
+        found = []
+        for source_name, source in (("job", job), ("event", event),
+                                    ("scope", scope), ("installation", installation)):
+            if key in source:
+                value = source[key]
+                _require(_nonempty(value),
+                         f"responder {key} in {source_name} must be a nonempty string")
+                found.append((source_name, value))
+        if found:
+            first_site, first = found[0]
+            for source_name, value in found[1:]:
+                _require(value == first,
+                         f"responder {key} conflicts between {first_site} and {source_name}")
     responder = validate_responder(installation.get("conversationResponder"))
     if any(key in evidence and key != responder for key in _EVIDENCE_SECTIONS):
         raise InstallationBlocked("Conflicting responder configuration in installation evidence")
@@ -1189,13 +1206,16 @@ def resolve(job, event, evidence, claim=None, *, now_ms=None, callback=None,
                 raise InstallationBlocked("Active agent responder conflicts with configured openclaw")
             if _paused(record):
                 return review("agent-paused")
-        if owner == "none":
+        if owner == "none" or "activeAgentId" not in ownership:
             openclaw_agents = [a for a in agents if a["responder"] == "openclaw"]
             active_agents = [a for a in openclaw_agents if not _paused(a)]
             if len(active_agents) > 1:
                 raise InstallationBlocked("Multiple active OpenClaw agent identities conflict")
-            if not active_agents and openclaw_agents:
-                return review("agent-paused")
+            if not active_agents:
+                if openclaw_agents:
+                    return review("agent-paused")
+                raise InstallationBlocked(
+                    "Verified OpenClaw configuration has no available active agent identity")
         target = {"type": "openclaw_skill38_playbook",
                   "playbookRef": section["playbookRef"], "hook": section["hook"]}
 

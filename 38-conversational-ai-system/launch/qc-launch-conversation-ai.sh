@@ -148,7 +148,9 @@ def validate(bundle):
             if channel not in CHANNELS:
                 add("CHANNELS", "unsupported channel %r" % (channel,))
 
-    owner = bundle.get("reply_owner") or {}
+    owner = bundle.get("reply_owner")
+    if not isinstance(owner, dict):
+        owner = {}
     owner_kind = owner.get("kind")
     if owner_kind == "openclaw_inbound":
         if not nonempty(owner.get("inbound_path")):
@@ -157,12 +159,30 @@ def validate(bundle):
         if owner.get("translation_approved") is not True:
             add("REPLY_OWNER_TRANSLATION",
                 "native_ghl requires translation_approved=true from the operator")
-        binding = owner.get("prompt_binding") or {}
+        binding = owner.get("prompt_binding")
+        if not isinstance(binding, dict):
+            binding = {}
+        launch_playbooks = [PLAYBOOK[name] for name in REQUIRED_MODES[mode]]
         if not nonempty(binding.get("playbook")):
             add("REPLY_OWNER_TRANSLATION", "native_ghl requires prompt_binding.playbook")
-        if not nonempty(binding.get("offer_knowledge_version")):
+        elif binding.get("playbook") not in launch_playbooks:
+            add("REPLY_OWNER_TRANSLATION",
+                "native_ghl prompt_binding.playbook must name one of the launch playbooks")
+        knowledge_records = bundle.get("knowledge")
+        knowledge_versions = {
+            offer.get("version") for offer in knowledge_records
+            if isinstance(offer, dict) and isinstance(offer.get("version"), str)
+            and offer["version"].strip()
+        } if isinstance(knowledge_records, list) else set()
+        offer_version = binding.get("offer_knowledge_version")
+        if not nonempty(offer_version):
             add("REPLY_OWNER_TRANSLATION",
                 "native_ghl requires prompt_binding.offer_knowledge_version")
+        elif (not isinstance(offer_version, str)
+              or offer_version not in knowledge_versions):
+            add("REPLY_OWNER_TRANSLATION",
+                "native_ghl prompt_binding.offer_knowledge_version must name an exact "
+                "knowledge version in this bundle")
     else:
         add("REPLY_OWNER", "exactly one reply owner: kind must be openclaw_inbound or native_ghl")
 
@@ -276,6 +296,8 @@ def validate(bundle):
         for entry in candidates:
             if entry in global_only:
                 continue
+            if entry.get("kind") not in EVIDENCE_KINDS:
+                continue
             if entry.get("tenant_id") != tenant_id:
                 continue
             if entry.get("location_id") != location_id:
@@ -284,15 +306,14 @@ def validate(bundle):
                 continue
             if entry.get("launch_id") != launch_id:
                 continue
-            if entry.get("launch_revision") != launch_revision:
+            if not is_int(entry.get("launch_revision")) or entry["launch_revision"] != launch_revision:
                 continue
             if not is_int(entry.get("records")) or entry.get("records") < 1:
                 continue
-            if not nonempty(entry.get("digest")):
+            if not isinstance(entry.get("digest"), str) or not entry["digest"].strip():
                 continue
             targeted.append(entry)
-            if isinstance(entry.get("digest"), str) and entry["digest"].strip():
-                targeted_digests.add(entry["digest"])
+            targeted_digests.add(entry["digest"])
         if not targeted:
             if global_only:
                 add("EVIDENCE_GLOBAL",
@@ -328,7 +349,7 @@ def validate(bundle):
                 % (name, " or ".join(repr(v) for v in expected),
                    scenario.get("outcome")))
         ref = scenario.get("evidence_ref")
-        if nonempty(ref) and ref not in targeted_digests:
+        if nonempty(ref) and (not isinstance(ref, str) or ref not in targeted_digests):
             add("SCENARIO_EVIDENCE",
                 "scenarios.%s.evidence_ref must equal the digest of this "
                 "bundle's targeted %s evidence" % (name, name))
