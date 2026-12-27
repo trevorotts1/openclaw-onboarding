@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 import time
 import uuid
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -363,6 +364,11 @@ class DurableStore:
 
     def inbox_row(self, *, provider: str, tenant_id: str,
                   provider_event_id: str) -> Dict[str, Any]:
+        # The dispatch guard may already hold the attempt transaction.
+        # Read its snapshot without opening or committing a nested transaction.
+        if self._db.in_transaction:
+            with closing(self._db.cursor()) as cur:
+                return self._inbox_row(cur, provider, tenant_id, provider_event_id)
         with _Tx(self._db) as cur:
             return self._inbox_row(cur, provider, tenant_id, provider_event_id)
 
