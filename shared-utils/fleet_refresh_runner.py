@@ -4382,6 +4382,7 @@ def run_box(
     host_restart: bool = False,
     continue_heal: Optional[Path] = None,
     host_restart_result: str = "",
+    preserve_owner_session: bool = False,
 ) -> BoxResult:
     """
     Execute all 8 steps for a single box.  Returns a BoxResult regardless of
@@ -4431,7 +4432,10 @@ def run_box(
     try:
         if continue_heal:
             return _continue_heal(Path(continue_heal), host_restart_result, compat, paths,
-                                  shared_utils, repo_root)
+                                  shared_utils, repo_root, preserve_owner_session)
+        # Decide before a host restart can serialize the pending run.
+        if preserve_owner_session and not verify_only:
+            res.step_skip("sessions-reset-CEO", "preserve-owner-session")
         return _run_box_body(res, compat, pinned_onboarding_tag, paths, shared_utils,
                              repo_root, dry_run, verify_only, local, force_cc, host_restart)
     finally:
@@ -4439,10 +4443,22 @@ def run_box(
             lock.release()
 
 
+def _finish_owner_session(paths: dict, res: BoxResult, dry_run: bool) -> None:
+    if "sessions-reset-CEO" in res.steps:
+        return  # already decided, including a saved preserve request
+    try:
+        reset_ceo_once(paths, res, dry_run)
+    except Exception as e:
+        res.step_fail("sessions-reset-CEO", str(e))
+
+
 def _continue_heal(state: Path, host_result: str, compat: dict, paths: dict,
-                   shared_utils: Path, repo_root: Path) -> BoxResult:
+                   shared_utils: Path, repo_root: Path,
+                   preserve_owner_session: bool = False) -> BoxResult:
     """Resume after fleet-refresh.sh restarted this box's container from the host."""
     res, baseline, ctx = load_heal_state(state)
+    if preserve_owner_session and "sessions-reset-CEO" not in res.steps:
+        res.step_skip("sessions-reset-CEO", "preserve-owner-session")
     heal = res.heal
     heal.pop("pending_host_restart", None)
     last = (heal.get("attempts") or [{}])[-1]
@@ -4455,10 +4471,7 @@ def _continue_heal(state: Path, host_result: str, compat: dict, paths: dict,
         + ("" if cc_ok is None else f"; Command Center {'healthy' if cc_ok else 'NOT healthy after 240s'}"))
     if heal_and_gate(paths, repo_root, res, baseline, ctx) == "needs-host-restart":
         return _pending(res)
-    try:
-        reset_ceo_once(paths, res, False)
-    except Exception as e:
-        res.step_fail("sessions-reset-CEO", str(e))
+    _finish_owner_session(paths, res, False)
     return _finish_run(res, compat, ctx["pinned"], paths, shared_utils, repo_root,
                        False, False, ctx["cc_tag"], _resolve_ceo_session_key(paths))
 
@@ -4634,11 +4647,8 @@ def _run_box_body(res: BoxResult, compat: dict, pinned_onboarding_tag: str, path
                 return _pending(res)
             pinned_onboarding_tag = ctx["pinned"]
 
-        # Step 6b: reset the CEO session ONCE, on the files the box ends up with.
-        try:
-            reset_ceo_once(paths, res, dry_run)
-        except Exception as e:
-            res.step_fail("sessions-reset-CEO", str(e))
+        # Step 6b: honor the session policy on the files the box ends up with.
+        _finish_owner_session(paths, res, dry_run)
         ceo_session_key = _resolve_ceo_session_key(paths)
     else:
         ceo_session_key = _resolve_ceo_session_key(paths)
@@ -4775,6 +4785,8 @@ def main() -> None:
     parser.add_argument("--apply",          action="store_true", help="Perform mutations (default: dry-run)")
     parser.add_argument("--verify-only",    action="store_true", help="Read-only verify only")
     parser.add_argument("--local",          action="store_true", help="Local mode (no SSH, sync build)")
+    parser.add_argument("--preserve-owner-session", action="store_true",
+                        help="Skip the CEO session reset. New skills may require a fresh session.")
     parser.add_argument("--force-cc",       action="store_true", help="Stash CC dirty tree instead of aborting")
     parser.add_argument("--expected-sha",   default=None,    help="Expected onboarding main SHA (informational)")
     parser.add_argument("--host-restart",   action="store_true",
@@ -4802,6 +4814,7 @@ def main() -> None:
         verify_only=args.verify_only,
         local=args.local,
         force_cc=args.force_cc,
+        preserve_owner_session=args.preserve_owner_session,
         expected_sha=args.expected_sha,
         host_restart=args.host_restart,
         continue_heal=Path(args.continue_heal) if args.continue_heal else None,
