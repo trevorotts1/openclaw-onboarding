@@ -19,7 +19,7 @@ Covers:
   - Skill 74 schema validation refuses an out-of-schema body before createTask;
     prompt length comes from Skill 74 prompt-budget (over the maximum is
     refused, under the floor is reported).
-  - Seedance two-image frame pinning, Veo 3.1 wire shape, quality-tier refusal.
+  - Veo 3.1 Lite wire shape, retired-model refusal.
   - get_task / download_results / upload_asset through Skill 74.
   - estimate_cost: live catalog price through Skill 74 first, labeled
     fallback constants otherwise.
@@ -329,58 +329,26 @@ class GenerateImageTests(_ProviderCase):
             self.assertEqual(len(self.transport.post_calls), 0)  # refused before any HTTP call
 
 
-class GenerateVideoSeedanceFramePinningTests(_ProviderCase):
-    """The central proof for this unit: two-image input_urls frame pinning,
-    order preserved, registry-enforced cap."""
+class RetiredModelRefusalTests(_ProviderCase):
+    def test_retired_models_are_refused_and_nothing_is_sent(self) -> None:
+        for model_id in ("kie-veo3-fast", "kie-veo3-quality", "kie-bytedance-seedance-1.5-pro"):
+            with self.assertRaisesRegex(base.ModelNotFoundError, "retired"):
+                self.provider.generate_video(
+                    base.VideoGenerationRequest(model_id=model_id, prompt="x", duration_seconds=8)
+                )
+        self.assertEqual(len(self.transport.post_calls), 0)
+        self.assertEqual(self.transport.discovery_paths, [])
 
-    def setUp(self) -> None:
-        super().setUp()
-        self.first_frame = "https://fixtures.example/scene-04-last-frame.png"
-        self.last_frame = "https://fixtures.example/scene-05-first-frame.png"
-
-    def test_two_image_input_urls_pins_first_and_last_frame_in_order(self) -> None:
-        handle = self.provider.generate_video(
-            base.VideoGenerationRequest(
-                model_id="kie-bytedance-seedance-1.5-pro",
-                prompt="camera glides between two scenes",
-                duration_seconds=8,
-                aspect_ratio="21:9",
-                resolution="1080p",
-                input_urls=(self.first_frame, self.last_frame),
-            )
-        )
-        body = self.transport.post_calls[0]["body"]
-        self.assertEqual(body["model"], "bytedance/seedance-1.5-pro")
-        self.assertEqual(body["input"]["input_urls"], [self.first_frame, self.last_frame])
-        self.assertEqual(body["input"]["aspect_ratio"], "21:9")
-        self.assertEqual(body["input"]["resolution"], "1080p")
-        self.assertEqual(body["input"]["duration"], "8")
-        self.assertIsInstance(body["input"]["duration"], str)
-        self.assertEqual(handle.model_id, "kie-bytedance-seedance-1.5-pro")
-
-    def test_text_to_video_omits_input_urls_key_entirely(self) -> None:
-        self.provider.generate_video(
-            base.VideoGenerationRequest(
-                model_id="kie-bytedance-seedance-1.5-pro", prompt="a boy rides a bike at sunset", duration_seconds=8
-            )
-        )
-        self.assertNotIn("input_urls", self.transport.post_calls[0]["body"]["input"])
-
-    def test_exceeding_registry_max_images_raises_before_any_http_call(self) -> None:
-        entry = self.provider.registry.get_model("kie-bytedance-seedance-1.5-pro")
-        max_images = entry["reference_image_support"]["max_images"]
-        self.assertEqual(max_images, 2)  # sanity: this test's premise
+    def test_more_than_two_frames_raises_before_any_http_call(self) -> None:
         with self.assertRaises(base.ProviderTaskError):
             self.provider.generate_video(
                 base.VideoGenerationRequest(
-                    model_id="kie-bytedance-seedance-1.5-pro",
-                    prompt="too many frames",
-                    duration_seconds=8,
-                    input_urls=(self.first_frame, self.last_frame, "https://fixtures.example/extra.png"),
+                    model_id="kie-veo3-lite", prompt="too many frames", duration_seconds=8,
+                    input_urls=("https://fixtures.example/a.png",) * 3,
                 )
             )
         self.assertEqual(len(self.transport.post_calls), 0)
-        self.assertEqual(self.transport.discovery_paths, [])  # refused before Skill 74 was even called
+        self.assertEqual(self.transport.discovery_paths, [])
 
 
 # ---------------------------------------------------------------------------
@@ -391,7 +359,7 @@ class GenerateVideoSeedanceFramePinningTests(_ProviderCase):
 
 
 class GenerateVideoVeoCreateTaskTests(_ProviderCase):
-    def _submit(self, model_id: str = "kie-veo3-fast", **kw: Any) -> Dict[str, Any]:
+    def _submit(self, model_id: str = "kie-veo3-lite", **kw: Any) -> Dict[str, Any]:
         self.provider.generate_video(
             base.VideoGenerationRequest(model_id=model_id, prompt="a dog in a park", **kw),
             use_callback=False,
@@ -400,27 +368,13 @@ class GenerateVideoVeoCreateTaskTests(_ProviderCase):
         self.assertTrue(call["url"].endswith("/api/v1/jobs/createTask"))
         return call["body"]
 
-    def test_registry_never_resolves_legacy_veo_ids_for_createtask(self) -> None:
-        for model_id in ("kie-veo3-fast", "kie-veo3-quality"):
-            self.assertEqual(self.provider.registry.slug_for(model_id), "veo-3-1")
-
-    def test_quality_id_is_refused_instead_of_silently_sending_the_fast_request(self) -> None:
-        # createTask veo-3-1 documents no tier selector, so Quality would be
-        # byte-identical to Fast. It is status=planned and must not submit.
-        with self.assertRaises(base.ProviderTaskError) as ctx:
-            self.provider.generate_video(
-                base.VideoGenerationRequest(model_id="kie-veo3-quality", prompt="x", duration_seconds=8)
-            )
-        self.assertIn("planned", str(ctx.exception))
-        self.assertEqual(len(self.transport.post_calls), 0)
-        self.assertEqual(self.transport.discovery_paths, [])
-
     def test_text_to_video_body_matches_live_schema(self) -> None:
         body = self._submit(duration_seconds=8, aspect_ratio="9:16", resolution="1080p")
         self.assertEqual(body["model"], "veo-3-1")
         self.assertEqual(
             body["input"],
             {
+                "model": "veo3_lite",
                 "prompt": "a dog in a park",
                 "aspect_ratio": "9:16",
                 "resolution": "1080p",
@@ -440,7 +394,7 @@ class GenerateVideoVeoCreateTaskTests(_ProviderCase):
         self.assertEqual(body["input"]["generation_type"], "FIRST_AND_LAST_FRAMES_2_VIDEO")
 
     def test_resolution_is_lowercased_for_4k(self) -> None:
-        body = self._submit(model_id="kie-veo3-fast", duration_seconds=4, resolution="4K")
+        body = self._submit(model_id="kie-veo3-lite", duration_seconds=4, resolution="4K")
         self.assertEqual(body["input"]["resolution"], "4k")
 
     def test_out_of_schema_values_raise_before_any_http_call(self) -> None:
@@ -451,7 +405,7 @@ class GenerateVideoVeoCreateTaskTests(_ProviderCase):
         ):
             with self.assertRaises(base.ProviderTaskError):
                 self.provider.generate_video(
-                    base.VideoGenerationRequest(model_id="kie-veo3-fast", prompt="x", **kw)
+                    base.VideoGenerationRequest(model_id="kie-veo3-lite", prompt="x", **kw)
                 )
         self.assertEqual(len(self.transport.post_calls), 0)
 
@@ -480,7 +434,7 @@ class GenerateVideoVeoCreateTaskTests(_ProviderCase):
 class TaskLifecycleTests(_ProviderCase):
     def test_get_task_maps_success_state(self) -> None:
         self.transport.queue_get(_resp(200, _load_fixture("record_info_success_video.json")))
-        handle = self.provider.get_task("fixture-task-seedance-frame-pin-0001")
+        handle = self.provider.get_task("fixture-task-veo-frame-pin-0001")
         self.assertEqual(handle.status, "success")
         self.assertIsNone(handle.detail)
 
@@ -511,14 +465,14 @@ class TaskLifecycleTests(_ProviderCase):
         for _ in range(2):  # Skill 74 wait, then save
             self.transport.queue_get(_resp(200, _load_fixture("record_info_success_video.json")))
         with tempfile.TemporaryDirectory() as tmp:
-            paths = self.provider.download_results("fixture-task-seedance-frame-pin-0001", str(Path(tmp) / "sub" / "clip.mp4"))
+            paths = self.provider.download_results("fixture-task-veo-frame-pin-0001", str(Path(tmp) / "sub" / "clip.mp4"))
             self.assertEqual(len(paths), 1)
             written = Path(paths[0])
             self.assertEqual(written.name, "clip.mp4")
             self.assertEqual(written.read_bytes(), b"FIXTURE-DOWNLOAD-BYTES")
             self.assertEqual(
                 self.transport.download_calls,
-                ["https://tempfile.aiquickdraw.com/s/fixture-seedance-connector-clip.mp4"],
+                ["https://tempfile.aiquickdraw.com/s/fixture-veo-connector-clip.mp4"],
             )
 
     def test_download_results_into_a_directory_names_the_file_after_the_task(self) -> None:
@@ -537,36 +491,29 @@ class TaskLifecycleTests(_ProviderCase):
 
 
 # ---------------------------------------------------------------------------
-# estimate_cost: registry-resolved, honest about unpriced Seedance; live
+# estimate_cost: registry-resolved, dated fallback; live
 # catalog price through Skill 74 first
 # ---------------------------------------------------------------------------
 
 
 class EstimateCostTests(_ProviderCase):
-    def test_seedance_estimate_is_honestly_unverified(self) -> None:
-        estimate = self.provider.estimate_cost(
-            base.VideoGenerationRequest(model_id="kie-bytedance-seedance-1.5-pro", prompt="x", duration_seconds=8)
-        )
-        self.assertFalse(estimate.verified)
-        self.assertIsNone(estimate.estimated_total)
-
-    def test_veo3_fast_estimate_falls_back_to_labeled_dated_constants_when_live_unavailable(self) -> None:
+    def test_veo_lite_estimate_falls_back_to_labeled_dated_constants_when_live_unavailable(self) -> None:
         self.transport.catalog_code = 401  # live catalog unreadable -> Skill 74 only has its snapshot -> not a live read
         estimate = self.provider.estimate_cost(
-            base.VideoGenerationRequest(model_id="kie-veo3-fast", prompt="x", duration_seconds=8, resolution="1080p")
+            base.VideoGenerationRequest(model_id="kie-veo3-lite", prompt="x", duration_seconds=8, resolution="1080p")
         )
         # usd_per_clip: an 8s request must NOT be multiplied by 8.
         self.assertEqual(estimate.unit, "usd_per_clip")
-        self.assertEqual(estimate.unit_price, 0.325)
-        self.assertEqual(estimate.estimated_total, 0.325)
+        self.assertEqual(estimate.unit_price, 0.175)
+        self.assertEqual(estimate.estimated_total, 0.175)
         self.assertIn("FALLBACK", estimate.note)
 
     def test_veo_live_price_is_read_first_through_skill74_and_wins_over_registry_constants(self) -> None:
         self.transport.catalog_models = [
-            {"model": "veo-3-1", "taskType": ["Text to Video"], "pricingDesc": _VEO_PRICING_DESC.replace("$0.325", "$0.500")}
+            {"model": "veo-3-1", "taskType": ["Text to Video"], "pricingDesc": _VEO_PRICING_DESC.replace("$0.175", "$0.500")}
         ]
         estimate = self.provider.estimate_cost(
-            base.VideoGenerationRequest(model_id="kie-veo3-fast", prompt="x", duration_seconds=8, resolution="1080p")
+            base.VideoGenerationRequest(model_id="kie-veo3-lite", prompt="x", duration_seconds=8, resolution="1080p")
         )
         self.assertEqual(estimate.unit_price, 0.5)
         self.assertTrue(estimate.verified)
@@ -576,9 +523,9 @@ class EstimateCostTests(_ProviderCase):
     def test_veo_live_price_non_200_body_code_falls_back(self) -> None:
         self.transport.catalog_code = 401
         estimate = self.provider.estimate_cost(
-            base.VideoGenerationRequest(model_id="kie-veo3-fast", prompt="x", duration_seconds=8, resolution="720p")
+            base.VideoGenerationRequest(model_id="kie-veo3-lite", prompt="x", duration_seconds=8, resolution="720p")
         )
-        self.assertEqual(estimate.unit_price, 0.30)
+        self.assertEqual(estimate.unit_price, 0.15)
         self.assertIn("FALLBACK", estimate.note)
 
     def test_parse_pricing_desc_matches_live_numbers(self) -> None:
@@ -589,13 +536,12 @@ class EstimateCostTests(_ProviderCase):
 
     def test_registry_fallback_constants_equal_live_catalog_numbers(self) -> None:
         table = kie.parse_pricing_desc(_VEO_PRICING_DESC)
-        for model_id, mode in (("kie-veo3-fast", "fast"), ("kie-veo3-quality", "quality")):
-            self.assertEqual(self.provider.registry.get_model(model_id)["price"]["amount_by_resolution"], table[mode])
+        self.assertEqual(self.provider.registry.get_model("kie-veo3-lite")["price"]["amount_by_resolution"], table["lite"])
 
     def test_gemini_omni_video_estimate_is_priced_per_second(self) -> None:
         # gemini-omni-video IS usd_per_second, so duration_seconds must
         # actually multiply the unit price here (the opposite case from
-        # veo3_fast above -- proves the unit-aware branch both ways).
+        # Veo above -- proves the unit-aware branch both ways).
         estimate = self.provider.estimate_cost(
             base.VideoGenerationRequest(model_id="kie-gemini-omni-video", prompt="x", duration_seconds=8)
         )
@@ -794,7 +740,7 @@ class KieProviderCallbackIntegrationTests(unittest.TestCase):
         self.transport.queue_post(_resp(200, _load_fixture("create_task_success.json")))
         handle = self.provider.generate_video(
             base.VideoGenerationRequest(
-                model_id="kie-bytedance-seedance-1.5-pro", prompt="x", duration_seconds=8
+                model_id="kie-veo3-lite", prompt="x", duration_seconds=8
             ),
             use_callback=True,
         )
@@ -810,7 +756,7 @@ class KieProviderCallbackIntegrationTests(unittest.TestCase):
         # default. Explicitly passing False must override that.
         self.transport.queue_post(_resp(200, _load_fixture("create_task_success.json")))
         self.provider.generate_video(
-            base.VideoGenerationRequest(model_id="kie-bytedance-seedance-1.5-pro", prompt="x", duration_seconds=8),
+            base.VideoGenerationRequest(model_id="kie-veo3-lite", prompt="x", duration_seconds=8),
             use_callback=False,
         )
         body = self.transport.post_calls[0]["body"]
@@ -819,7 +765,7 @@ class KieProviderCallbackIntegrationTests(unittest.TestCase):
     def test_poll_callback_result_round_trips_through_kv_read(self) -> None:
         self.transport.queue_post(_resp(200, _load_fixture("create_task_success.json")))
         handle = self.provider.generate_video(
-            base.VideoGenerationRequest(model_id="kie-bytedance-seedance-1.5-pro", prompt="x", duration_seconds=8),
+            base.VideoGenerationRequest(model_id="kie-veo3-lite", prompt="x", duration_seconds=8),
             use_callback=True,
         )
         ticket = self.provider._callback_tickets[handle.task_id]

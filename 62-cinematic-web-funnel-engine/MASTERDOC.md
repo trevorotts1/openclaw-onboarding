@@ -35,10 +35,9 @@ website or funnel — not a video, not a demo.
 - **ADR-7** — Kie.ai is the default provider, not a hard dependency in business logic. A
   provider interface is implemented; the engine must not scatter direct Kie HTTP calls
   throughout unrelated files.
-- **ADR-8** — Seedance (`bytedance/seedance-1.5-pro`) is the default continuity model for
-  final scene/connector renders (image-to-video with `input_urls` of 1-2 images pins the
-  opening/closing frame); Veo (`veo3`/`veo3_fast`) is the premium optional override. Model
-  slugs and prices resolve from the live Kie registry at build time — never hardcoded.
+- **ADR-8** — Veo 3.1 Lite (`kie-veo3-lite`) is the default continuity model for final
+  scene/connector renders (first/last frame pinning with 1-2 images). Seedance and Veo
+  Fast/Quality are retired. Model slugs and prices resolve from the registry — never hardcoded.
 - **ADR-9** — Real encoded boundary frames are authoritative. The next clip or connector
   starts from the actual final frame extracted from the encoded preceding clip, never
   from the original still alone.

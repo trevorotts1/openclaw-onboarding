@@ -4,7 +4,7 @@ description: >
   Complete setup, credential management, and API router reference for KIE.ai, a
   unified API platform for generating images, videos, and audio through one API
   key and consistent async job conventions.
-version: v7.2.15
+version: v7.2.16
 metadata:
   version: "7.2.3"
   priority: CRITICAL
@@ -55,7 +55,6 @@ When dispatching media generation requests, use this routing architecture:
    - Query task: `GET https://api.kie.ai/api/v1/jobs/recordInfo?taskId=<TASK_ID>` (Skill 74 `catalog` / `wait`)
    - States: `waiting`, `queuing`, `generating`, `success`, `fail` (HTTP 200 means accepted, not complete).
 3. **Dedicated API families** — Dedicated endpoints that bypass generic `createTask`:
-   - Runway: `POST /api/v1/runway/generate`, `GET /api/v1/runway/record-detail`
    - Veo: `POST /api/v1/veo/generate`, `GET /api/v1/veo/record-info?taskId=XXX`
    - Suno / Music: `POST /api/v1/jobs/createTask` with `ai-music-api/*` (current); the legacy `/api/v1/generate*` family is retired and refused by Skill 68
 4. **Callback vs polling policy**: Production batches dispatched through the Skill 74 route prefer Skill 46 (`callBackUrl`); stepped/exponential backoff for polling (initial 2-3s delay, respect 429, never hammer). Department exception: Presentations deck runs never use Skill 46 callbacks; they poll through the department's canonical engine (see `references/kie-common-rules.md` rule 4).

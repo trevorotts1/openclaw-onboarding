@@ -13,6 +13,33 @@ import receiver
 import reconcile
 
 
+class CallbackStatusTests(unittest.TestCase):
+    def test_transient_lookup_or_storage_outage_requests_redelivery(self):
+        from http.client import HTTPMessage
+        from io import BytesIO
+        from webhook_bridge import BridgeRefused
+
+        handler = receiver.Handler.__new__(receiver.Handler)
+        handler.path = "/v1/webhook"
+        handler.requestline = "POST /v1/webhook HTTP/1.1"
+        handler.headers = HTTPMessage()
+        handler.headers["Content-Type"] = "application/json"
+        handler.headers["Content-Length"] = "2"
+        handler.headers["X-GHL-Signature"] = "fixture"
+        handler.headers["X-GHL-Signature-Kid"] = "fixture"
+        cases = {"private-state-volume-unavailable": 503, "verification-key-lookup-unavailable": 503,
+                 "webhook-signature-invalid": 400, "verification-key-inactive": 400}
+        for code in (403, 404, 408, 425, 429, 500, 503, 599):
+            cases["verification-key-lookup-http-" + str(code)] = 400 if code in (403, 404) else 503
+        for reason, status in cases.items():
+            handler.rfile = BytesIO(b"{}")
+            with self.subTest(reason=reason), patch.object(handler, "reply") as reply, \
+                    patch.object(receiver, "accept_webhook", side_effect=BridgeRefused(reason)):
+                handler.do_POST()
+                reply.assert_called_once_with(status, {"decision": "review",
+                    "reason": "source-unavailable" if status == 503 else "invalid-proof"})
+
+
 class ReceiverTests(unittest.TestCase):
     def setUp(self):
         volume = tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"])

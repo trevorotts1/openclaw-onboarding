@@ -1,9 +1,5 @@
 # Client price menu — drama song ad factory (version 2)
 
-> **Veo note (2026-12-26).** KIE stopped selling Veo 3.1 Fast and Veo 3.1
-> Quality on December 9, 2026. Don't quote or offer those rows. The current
-> Veo is Veo 3.1 Lite, $0.15 per 720p clip.
-
 Snapshot for humans, seen 2026-10-07. KIE list prices, 1 credit = $0.005,
 before any top-up bonus.
 
@@ -35,13 +31,11 @@ in each table.
 
 | Model | Resolution | Shots per shape | One shape | Both shapes | +20% retakes (one shape) |
 |---|---|---|---|---|---|
-| Veo 3.1 Fast | 720p | 8 | $2.62 | $5.18 | +$0.51 |
-| Veo 3.1 Fast | 1080p | 8 | $2.82 | $5.58 | +$0.55 |
-| Veo 3.1 Quality | 720p | 8 | $10.22 | $20.38 | +$2.03 |
-| Veo 3.1 Quality | 1080p | 8 | $10.42 | $20.78 | +$2.07 |
+| Veo 3.1 Lite **(CHEAPEST)** | 720p | 8 | $1.42 | $2.78 | +$0.27 |
+| Veo 3.1 Lite | 1080p | 8 | $1.62 | $3.18 | +$0.31 |
 | HappyHorse 1.1 | 720p | 4 | $6.89 | $13.72 | +$1.37 |
 | HappyHorse 1.1 | 1080p | 4 | $8.84 | $17.62 | +$1.76 |
-| Hailuo 02 Standard **(CHEAPEST)** | 768P (no 720p) | 4 | $1.64 | $3.22 | +$0.32 |
+| Hailuo 02 Standard | 768P (no 720p) | 4 | $1.64 | $3.22 | +$0.32 |
 | Kling 3.0 Omni | 720p | 4 | $4.34 | $8.62 | +$0.86 |
 | Kling 3.0 Omni | 1080p | 4 | $5.54 | $11.02 | +$1.10 |
 | Gemini Omni Flash 1.1 | 720p and 1080p (same price) | 6 | $3.96 | $7.86 | +$0.78 |
@@ -54,13 +48,11 @@ in each table.
 
 | Model | Resolution | Shots per shape | One shape | Both shapes | +20% retakes (one shape) |
 |---|---|---|---|---|---|
-| Veo 3.1 Fast | 720p | 12 | $3.90 | $7.74 | +$0.77 |
-| Veo 3.1 Fast | 1080p | 12 | $4.20 | $8.34 | +$0.83 |
-| Veo 3.1 Quality | 720p | 12 | $15.30 | $30.54 | +$3.05 |
-| Veo 3.1 Quality | 1080p | 12 | $15.60 | $31.14 | +$3.11 |
+| Veo 3.1 Lite **(CHEAPEST)** | 720p | 12 | $2.10 | $4.14 | +$0.41 |
+| Veo 3.1 Lite | 1080p | 12 | $2.40 | $4.74 | +$0.47 |
 | HappyHorse 1.1 | 720p | 6 | $10.30 | $20.55 | +$2.05 |
 | HappyHorse 1.1 | 1080p | 6 | $13.23 | $26.40 | +$2.63 |
-| Hailuo 02 Standard **(CHEAPEST)** | 768P (no 720p) | 6 | $2.43 | $4.80 | +$0.47 |
+| Hailuo 02 Standard | 768P (no 720p) | 6 | $2.43 | $4.80 | +$0.47 |
 | Kling 3.0 Omni | 720p | 6 | $6.48 | $12.90 | +$1.28 |
 | Kling 3.0 Omni | 1080p | 6 | $8.28 | $16.50 | +$1.64 |
 | Gemini Omni Flash 1.1 | 720p and 1080p (same price) | 9 | $5.91 | $11.76 | +$1.17 |
@@ -80,13 +72,11 @@ rows prices these; the live card still reads Skill 74.
 
 | Model | Resolution | Shots per shape | One shape | Both shapes | +20% retakes (one shape) |
 |---|---|---|---|---|---|
-| Veo 3.1 Fast | 720p | 15 | $4.86 | $9.66 | +$0.96 |
-| Veo 3.1 Fast | 1080p | 15 | $5.23 | $10.41 | +$1.03 |
-| Veo 3.1 Quality | 720p | 15 | $19.11 | $38.16 | +$3.81 |
-| Veo 3.1 Quality | 1080p | 15 | $19.48 | $38.91 | +$3.89 |
+| Veo 3.1 Lite **(CHEAPEST)** | 720p | 15 | $2.61 | $5.16 | +$0.51 |
+| Veo 3.1 Lite | 1080p | 15 | $2.98 | $5.91 | +$0.58 |
 | HappyHorse 1.1 | 720p | 8 | $13.72 | $27.38 | +$2.73 |
 | HappyHorse 1.1 | 1080p | 8 | $17.62 | $35.18 | +$3.51 |
-| Hailuo 02 Standard **(CHEAPEST)** | 768P (no 720p) | 8 | $3.22 | $6.38 | +$0.63 |
+| Hailuo 02 Standard | 768P (no 720p) | 8 | $3.22 | $6.38 | +$0.63 |
 | Kling 3.0 Omni | 720p | 8 | $8.62 | $17.18 | +$1.71 |
 | Kling 3.0 Omni | 1080p | 8 | $11.02 | $21.98 | +$2.19 |
 | Gemini Omni Flash 1.1 | 720p and 1080p (same price) | 12 | $7.86 | $15.66 | +$1.56 |
@@ -99,13 +89,11 @@ rows prices these; the live card still reads Skill 74.
 
 | Model | Resolution | Shots per shape | One shape | Both shapes | +20% retakes (one shape) |
 |---|---|---|---|---|---|
-| Veo 3.1 Fast **(CHEAPEST)** | 720p | 23 | $7.42 | $14.78 | +$1.47 |
-| Veo 3.1 Fast | 1080p | 23 | $8.00 | $15.93 | +$1.59 |
-| Veo 3.1 Quality | 720p | 23 | $29.27 | $58.48 | +$5.84 |
-| Veo 3.1 Quality | 1080p | 23 | $29.84 | $59.63 | +$5.96 |
+| Veo 3.1 Lite **(CHEAPEST)** | 720p | 23 | $3.97 | $7.88 | +$0.78 |
+| Veo 3.1 Lite | 1080p | 23 | $4.54 | $9.03 | +$0.90 |
 | HappyHorse 1.1 | 720p | 12 | $20.55 | $41.04 | +$4.10 |
 | HappyHorse 1.1 | 1080p | 12 | $26.40 | $52.74 | +$5.27 |
-| Hailuo 02 Standard **(CHEAPEST)** | 768P (no 720p) | 12 | $4.80 | $9.54 | +$0.95 |
+| Hailuo 02 Standard | 768P (no 720p) | 12 | $4.80 | $9.54 | +$0.95 |
 | Kling 3.0 Omni | 720p | 12 | $12.90 | $25.74 | +$2.57 |
 | Kling 3.0 Omni | 1080p | 12 | $16.50 | $32.94 | +$3.29 |
 | Gemini Omni Flash 1.1 | 720p and 1080p (same price) | 18 | $11.76 | $23.46 | +$2.34 |
@@ -118,13 +106,11 @@ rows prices these; the live card still reads Skill 74.
 
 | Model | Resolution | Shots per shape | One shape | Both shapes | +20% retakes (one shape) |
 |---|---|---|---|---|---|
-| Veo 3.1 Fast **(CHEAPEST)** | 720p | 38 | $12.22 | $24.38 | +$2.43 |
-| Veo 3.1 Fast | 1080p | 38 | $13.17 | $26.28 | +$2.62 |
-| Veo 3.1 Quality | 720p | 38 | $48.32 | $96.58 | +$9.65 |
-| Veo 3.1 Quality | 1080p | 38 | $49.27 | $98.48 | +$9.84 |
+| Veo 3.1 Lite **(CHEAPEST)** | 720p | 38 | $6.52 | $12.98 | +$1.29 |
+| Veo 3.1 Lite | 1080p | 38 | $7.47 | $14.88 | +$1.48 |
 | HappyHorse 1.1 | 720p | 20 | $34.21 | $68.36 | +$6.83 |
 | HappyHorse 1.1 | 1080p | 20 | $43.96 | $87.86 | +$8.78 |
-| Hailuo 02 Standard **(CHEAPEST)** | 768P (no 720p) | 20 | $7.96 | $15.86 | +$1.58 |
+| Hailuo 02 Standard | 768P (no 720p) | 20 | $7.96 | $15.86 | +$1.58 |
 | Kling 3.0 Omni | 720p | 20 | $21.46 | $42.86 | +$4.28 |
 | Kling 3.0 Omni | 1080p | 20 | $27.46 | $54.86 | +$5.48 |
 | Gemini Omni Flash 1.1 | 720p and 1080p (same price) | 30 | $19.56 | $39.06 | +$3.90 |
@@ -142,13 +128,11 @@ the per-second models, 8-second clips for Veo, 10-second clips for Gemini.
 
 | Model | Resolution | Shots per shape | One shape | Both shapes | +20% retakes (one shape) |
 |---|---|---|---|---|---|
-| Veo 3.1 Fast **(CHEAPEST)** | 720p | 75 | $24.06 | $48.06 | +$4.80 |
-| Veo 3.1 Fast | 1080p | 75 | $25.94 | $51.81 | +$5.18 |
-| Veo 3.1 Quality | 720p | 75 | $95.31 | $190.56 | +$19.05 |
-| Veo 3.1 Quality | 1080p | 75 | $97.19 | $194.31 | +$19.43 |
+| Veo 3.1 Lite **(CHEAPEST)** | 720p | 75 | $12.81 | $25.56 | +$2.55 |
+| Veo 3.1 Lite | 1080p | 75 | $14.69 | $29.31 | +$2.93 |
 | HappyHorse 1.1 | 720p | 40 | $68.36 | $136.66 | +$13.66 |
 | HappyHorse 1.1 | 1080p | 40 | $87.86 | $175.66 | +$17.56 |
-| Hailuo 02 Standard **(CHEAPEST)** | 768P (no 720p) | 40 | $15.86 | $31.66 | +$3.16 |
+| Hailuo 02 Standard | 768P (no 720p) | 40 | $15.86 | $31.66 | +$3.16 |
 | Kling 3.0 Omni | 720p | 40 | $42.86 | $85.66 | +$8.56 |
 | Kling 3.0 Omni | 1080p | 40 | $54.86 | $109.66 | +$10.96 |
 | Gemini Omni Flash 1.1 | 720p and 1080p (same price) | 60 | $39.06 | $78.06 | +$7.80 |
@@ -161,8 +145,7 @@ the per-second models, 8-second clips for Veo, 10-second clips for Gemini.
 
 | Model (KIE id) | Low-res rate | High-res rate | Max clip | 9:16 and 16:9 native |
 |---|---|---|---|---|
-| Veo 3.1 Fast (veo3_fast; market id veo-3-1) | 720p $0.30 per clip (60 cr) | 1080p $0.325 per clip (65 cr) | 8 s | Yes, both |
-| Veo 3.1 Quality (veo3; market id veo-3-1) | 720p $1.25 per clip (250 cr) | 1080p $1.275 per clip (255 cr) | 8 s | Yes, both |
+| Veo 3.1 Lite (veo-3-1) | 720p $0.15 per clip (30 cr) | 1080p $0.175 per clip (35 cr) | 8 s | Yes, both |
 | HappyHorse 1.1 (happyhorse-1-1/*) | 720p $0.1125/s | 1080p $0.145/s | 15 s (3-15) | Yes, both |
 | Hailuo 02 Standard (hailuo/02-image-to-video-standard;hailuo/02-image-to-video-*) | 768P $0.025/s (720p not offered) | 1080p not offered (Hailuo 02 Pro is a separate model) | 6 s | Yes, both |
 | MiniMax H3 (minimax-h3/image-to-video; minimax-h3/*) | **image-to-video measured (N-55): 32/40/48/56/64 credits for 4/5/6/7/8 s**; 768P per KIE pricing (owner directive 2026-10-22) | **reference-to-video measured: 32/56/64/72/64 credits for 4/5/6/7/8 s** (the 8 s reading is lower than the 7 s reading exactly as measured - recorded, not smoothed); 2K per KIE pricing | 15 s (4-15) | Yes, both |
@@ -187,10 +170,10 @@ no price at all is (`PRICE_MISSING`).
 | MiniMax H3 reference-to-video (`minimax-h3/reference-to-video`) | **32/56/64/72/64 credits for 4/5/6/7/8 s** | $0.16-$0.36 per clip; the 8 s reading is lower than the 7 s reading exactly as measured, recorded, not smoothed |
 | OmniHuman 2.0 (`omnihuman-2-0`) | **14 credits per second of the rounded-up clip** = $0.07/s | the only lip-sync model (S-42, section 3C.1a); 56 for 4 s, 70 for 5, 84 for 6, 98 for 7, 112 for 8, 308 for 22 |
 | Sunburst picture (`gpt-image-2-6/sunburst`) | 12.4-13.1 credits per image | $0.062-$0.066 per picture; the two-cent storyboard picture above is `google/imagen4-fast`, a different model |
-| Veo 3.1 4K (`veo-3-1-4k`) | 150 credits (lite) / **180 credits (fast)** per clip | $0.75 / $0.90 per 8 s clip; the Ultra mode's own price |
+| Veo 3.1 4K (`veo-3-1-4k`) | 150 credits (lite) per clip | $0.75 per 8 s clip; the Ultra mode's own price |
 
-**Ultra (4K) is shown, never faked.** The Ultra row prices at the Veo 3.1 Fast
-4K tier (180 credits, $0.90 per 8 s clip) and is offered only while a live KIE
+**Ultra (4K) is shown, never faked.** The Ultra row prices at the Veo 3.1 Lite
+4K tier (150 credits, $0.75 per 8 s clip) and is offered only while a live KIE
 catalog model advertises 4K on an Image-to-Video task. With none, the row reads
 unavailable (`ULTRA_MODEL_UNAVAILABLE`) and no lower-resolution model is ever
 substituted.
@@ -317,19 +300,15 @@ total before approval. Books and authors are never mixed.
 
 ## 7. Which to pick
 
-- **Budget.** Seedance 2.0 Mini 720p, Hailuo 02 Standard 768P, or Veo 3.1 Fast 720p.
-  A 90-second single-shape ad is about $3.80 to $3.90; a 3-minute ad is $7.40
-  to $7.70; a 10-minute ad is $24.06 to $25.46. The picture is lower
-  resolution and quality has not been compared side by side for sung drama,
-  so equal quality is not promised. Veo Fast is cheapest at 3, 5 and 10
-  minutes because its clips are priced per clip, not per second.
+- **Budget.** Veo 3.1 Lite 720p or Hailuo 02 Standard 768P. A 90-second
+  single-shape ad is about $2.10 to $2.43; a 3-minute ad is $3.97 to $4.80;
+  a 10-minute ad is $12.81 to $15.86. The picture is lower resolution and
+  quality has not been compared side by side for sung drama, so equal quality
+  is not promised. Veo 3.1 Lite is cheapest because its clips are priced per
+  clip, not per second.
 - **Balanced.** Kling 3.0 or Kling 3.0 Omni at 1080p ($0.09/s), Wan 3.0 at
   720p, or Gemini Omni Flash 1.1. A 90-second single-shape ad is about $5.90
   to $8.30; a 3-minute ad is $11.80 to $16.50.
-- **Premium.** Veo 3.1 Quality or Seedance 2.5 at 1080p ($47.54 for 60
-  seconds, $237.46 for 5 minutes, $474.86 for 10 minutes, one shape).
-  Seedance 2.5 at 1080p costs about 4 to 5 times Veo Quality per second of
-  finished video; choose it only when the client specifically asks.
 - Whichever tier: do both shapes only when the client needs both, and treat
   the retake column as the realistic spare budget.
 

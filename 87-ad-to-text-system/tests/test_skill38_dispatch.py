@@ -196,6 +196,26 @@ class DispatcherTests(TestCase):
         routes=[dict(self.request,number=self.request['to'],prefix='EXAM')]
         return root,home,record,write,playbooks,policy,routes
 
+    def test_receiver_accepts_only_the_bound_keyed_agent(self):
+        import skill38_installation as host
+        from skill38_handoff import Refused
+        _,home,record,write,_,_,routes=self._fixture()
+        path=home/'openclaw.json'
+        config=json.loads(path.read_text())
+        entry=config['agents']['list'][0]
+        with patch.object(host,'live_routes',return_value=routes):
+            baseline=host._validate_installation(record)
+            keyed={k:v for k,v in entry.items() if k!='id'}
+            config['agents']={'entries':{'mock':keyed}}
+            write(path,config)
+            self.assertEqual(host._validate_installation(record),baseline)
+            for entries in ({'other':keyed},{'mock':dict(keyed,id='other')},
+                            {'mock':dict(keyed,enabled=False)}):
+                config['agents']={'entries':entries}
+                write(path,config)
+                with self.assertRaises(Refused):
+                    host._validate_installation(record)
+
     def _dispatch_contact(self, contact, *, continuing=False):
         import skill38_installation as host
         import source_reader as source

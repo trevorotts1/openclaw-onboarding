@@ -1035,13 +1035,10 @@ model must be kling/ai-avatar-standard
 image_url and audio_url must be file URLs, not file content
 Max file size for image and audio: 10.0MB each
 Accepted image and audio MIME types listed above
-ByteDance Seedance and V1 Pro video models
+Common video task endpoints
+(KIE retired its ByteDance Seedance video models, including V1 Pro.)
 Sources:
 
-https://docs.kie.ai/market/bytedance/seedance-1.5-pro.md
-https://docs.kie.ai/market/bytedance/v1-pro-text-to-video.md
-https://docs.kie.ai/market/bytedance/v1-pro-image-to-video.md
-https://docs.kie.ai/market/bytedance/v1-pro-fast-image-to-video.md
 Query endpoint: https://docs.kie.ai/market/common/get-task-detail
 Callback verification: https://docs.kie.ai/common-api/webhook-verification
 Common create task endpoint
@@ -1097,160 +1094,6 @@ Signature data: taskId + "." + timestampSeconds
 Base64 encode HMAC output
 Headers: X-Webhook-Timestamp, X-Webhook-Signature
 Webhook HMAC key from https://kie.ai/settings
-Seedance 1.5 Pro
-Model: bytedance/seedance-1.5-pro
-Modes
-Text to video if input_urls is omitted
-Image to video with 1 to 2 input images
-Input fields
-prompt string, min 3, max 2500 characters
-input_urls array of 0 to 2 image URLs
-Accepted types: image/jpeg, image/png, image/webp
-Max size per image: 10.0MB
-aspect_ratio required, one of: 1:1, 4:3, 3:4, 16:9, 9:16, 21:9
-resolution: 480p, 720p, 1080p
-duration: 4, 8, 12 seconds
-fixed_lens boolean, default false
-generate_audio boolean, default false
-Enabling audio increases cost
-Constraints and limits
-Prompt length max 2500 characters
-Input images max 2, 10.0MB each
-Resolutions limited to 480p, 720p, 1080p
-Duration limited to 4, 8, 12 seconds
-Curl example
-curl -X POST "https://api.kie.ai/api/v1/jobs/createTask" \
-  -H "Authorization: Bearer YOUR_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "bytedance/seedance-1.5-pro",
-    "callBackUrl": "https://your-domain.com/api/callback",
-    "input": {
-      "prompt": "A serene beach at sunset with waves gently crashing on the shore, palm trees swaying in the breeze, and seagulls flying across the orange sky",
-      "input_urls": ["https://file.aiquickdraw.com/custom-page/akr/section-images/example1.png"],
-      "aspect_ratio": "1:1",
-      "resolution": "720p",
-      "duration": "8",
-      "fixed_lens": false,
-      "generate_audio": false
-    }
-  }'
-Pricing and rate limits
-Pricing not listed on this page
-Create task rate limits not listed
-Query rate limit is 10 requests per second per API key
-V1 Pro Text to Video
-Model: bytedance/v1-pro-text-to-video
-Input fields
-prompt string, max 10000 characters
-aspect_ratio: 21:9, 16:9, 4:3, 1:1, 3:4, 9:16
-resolution: 480p, 720p, 1080p
-duration: 5 or 10 seconds
-camera_fixed boolean
-seed number, min -1, max 2147483647, default -1
-enable_safety_checker boolean
-Constraints and limits
-Prompt length max 10000 characters
-Duration limited to 5 or 10 seconds
-Resolutions limited to 480p, 720p, 1080p
-Curl example
-curl -X POST "https://api.kie.ai/api/v1/jobs/createTask" \
-  -H "Authorization: Bearer YOUR_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "bytedance/v1-pro-text-to-video",
-    "callBackUrl": "https://your-domain.com/api/callback",
-    "input": {
-      "prompt": "A boy with curly hair and a backpack rides a bike down a golden-lit rural road at sunset. [Cut to] He slows down and looks toward a field of tall grass. [Wide shot] His silhouette halts in the orange haze.",
-      "aspect_ratio": "16:9",
-      "resolution": "720p",
-      "duration": "5",
-      "camera_fixed": false,
-      "seed": -1,
-      "enable_safety_checker": true
-    }
-  }'
-Pricing and rate limits
-Pricing not listed on this page
-Create task rate limits not listed
-Query rate limit is 10 requests per second per API key
-V1 Pro Image to Video
-Model: bytedance/v1-pro-image-to-video
-Input fields
-prompt string, max 10000 characters
-image_url string
-Accepted types: image/jpeg, image/png, image/webp
-Max size: 10.0MB
-resolution: 480p, 720p, 1080p
-duration: 5 or 10 seconds
-camera_fixed boolean
-seed number, min -1, max 2147483647, default -1
-enable_safety_checker boolean
-Reference image rules
-Provide image_url as a file URL after upload, not raw file content
-Accepted types: image/jpeg, image/png, image/webp
-Max size: 10.0MB
-Constraints and limits
-Prompt length max 10000 characters
-Duration limited to 5 or 10 seconds
-Resolutions limited to 480p, 720p, 1080p
-Curl example
-curl -X POST "https://api.kie.ai/api/v1/jobs/createTask" \
-  -H "Authorization: Bearer YOUR_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "bytedance/v1-pro-image-to-video",
-    "callBackUrl": "https://your-domain.com/api/callback",
-    "input": {
-      "prompt": "A golden retriever dashing through shallow surf at the beach, back angle camera low near waterline, splashes frozen in time, blur trails in waves and paws, afternoon sun glinting off wet fur, overcast day, dramatic clouds",
-      "image_url": "https://file.aiquickdraw.com/custom-page/akr/section-images/1755179021328w1nhip18.webp",
-      "resolution": "720p",
-      "duration": "5",
-      "camera_fixed": false,
-      "seed": -1,
-      "enable_safety_checker": true
-    }
-  }'
-Pricing and rate limits
-Pricing not listed on this page
-Create task rate limits not listed
-Query rate limit is 10 requests per second per API key
-V1 Pro Fast Image to Video
-Model: bytedance/v1-pro-fast-image-to-video
-Input fields
-prompt string, max 10000 characters
-image_url string
-Accepted types: image/jpeg, image/png, image/webp
-Max size: 10.0MB
-resolution: 720p or 1080p
-duration: 5 or 10 seconds
-Reference image rules
-Provide image_url as a file URL after upload, not raw file content
-Accepted types: image/jpeg, image/png, image/webp
-Max size: 10.0MB
-Constraints and limits
-Prompt length max 10000 characters
-Duration limited to 5 or 10 seconds
-Resolutions limited to 720p or 1080p
-Curl example
-curl -X POST "https://api.kie.ai/api/v1/jobs/createTask" \
-  -H "Authorization: Bearer YOUR_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "bytedance/v1-pro-fast-image-to-video",
-    "callBackUrl": "https://your-domain.com/api/callback",
-    "input": {
-      "prompt": "A cinematic close-up sequence of a single elegant ceramic coffee cup with saucer on a rustic wooden table near a sunlit window, hot rich espresso poured in a thin golden stream from above, gradually filling the cup in distinct stages: empty with faint steam, 1/4 filled with dark crema, half-filled with swirling coffee and rising steam, 3/4 filled nearing the rim, perfectly full just below overflow with glossy surface and soft bokeh highlights; ultra-realistic, warm golden-hour light, shallow depth of field, photorealism, detailed textures, subtle steam wisps, serene inviting atmosphere",
-      "image_url": "https://file.aiquickdraw.com/custom-page/akr/section-images/1762340693669m6sey187.webp",
-      "resolution": "720p",
-      "duration": "5"
-    }
-  }'
-Pricing and rate limits
-Pricing not listed on this page
-User noted: Seedance 1.0 Pro Fast shown as $0.08 on market
-Create task rate limits not listed
-Query rate limit is 10 requests per second per API key
 Wan video models
 Source: KIE.ai docs listed below. If a field is not stated in the docs, it is marked as Not specified.
 Common endpoints
@@ -2428,9 +2271,8 @@ https://docs.kie.ai/veo3-api/quickstart.md
 
 Important pricing note (historical snapshot; confirm live pricing as described at the top of this reference)
 
-Veo 3.1 Fast tier: $0.40
-Veo 3.1 Quality tier: $2.00
-4K upgrade costs additional credits. Docs say 4K extra cost is about 2x a Fast generation. See https://kie.ai/pricing for latest.
+KIE retired the Veo 3.1 Fast and Quality tiers; the tier sold is Veo 3.1 Lite (veo3_lite).
+4K upgrade costs additional credits. See https://kie.ai/pricing for latest.
 
 Key platform notes
 
@@ -2451,7 +2293,7 @@ Reference image rules for Veo 3.1
 Image to video supports 1 or 2 images in imageUrls.
 1 image means the video unfolds around that image.
 2 images means first image is the start frame and second image is the end frame.
-REFERENCE_2_VIDEO supports 1 to 3 images and is only supported by the Fast model and 16:9 aspect ratio.
+REFERENCE_2_VIDEO supports 1 to 3 images with veo3_lite, 8 seconds only.
 Images must be valid URLs accessible to the API server.
 
 Constraints and limitations
@@ -2471,8 +2313,7 @@ Create a new Veo 3.1 generation task. Supports text to video and image to video.
 Capabilities
 
 Models
-Veo 3.1 Quality model: veo3
-Veo 3.1 Fast model: veo3_fast
+Veo 3.1 Lite model: veo3_lite
 Tasks
 Text to video
 Image to video with one reference frame or first and last frames
@@ -2499,13 +2340,12 @@ imageUrls array of string, optional
 1 image is a single reference frame
 2 images use the first image as start frame and second image as end frame
 model string
-veo3 for Veo 3.1 Quality
-veo3_fast for Veo 3.1 Fast
+veo3_lite for Veo 3.1 Lite
 generationType string
 TEXT_2_VIDEO
 FIRST_AND_LAST_FRAMES_2_VIDEO
 REFERENCE_2_VIDEO
-Note: REFERENCE_2_VIDEO only supports veo3_fast and 16:9 aspect ratio
+Note: REFERENCE_2_VIDEO uses veo3_lite, 8 seconds only
 aspect_ratio string
 16:9, 9:16, Auto
 seeds integer
@@ -2525,7 +2365,7 @@ Example curl
   -H "Content-Type: application/json" \
   -d '{
     "prompt": "A dog playing in a park",
-    "model": "veo3_fast",
+    "model": "veo3_lite",
     "aspect_ratio": "16:9",
     "generationType": "TEXT_2_VIDEO",
     "callBackUrl": "https://your-domain.com/veo-callback"
@@ -2553,12 +2393,12 @@ Reference image rules
 
 1 image: used as the reference frame
 2 images: first image is the start frame, second image is the end frame
-REFERENCE_2_VIDEO: 1 to 3 images, Fast only, 16:9 only
+REFERENCE_2_VIDEO: 1 to 3 images, veo3_lite, 8 seconds only
 
 Duration and pricing
 
 Veo 3.1 clips are limited to 8 seconds per Quickstart FAQ
-Pricing tiers: Fast $0.40, Quality $2.00
+Pricing: check live price
 
 Resolution
 
@@ -2599,7 +2439,7 @@ Callback formats Success
       "callBackUrl": "https://your-domain.com/callback",
       "enableFallback": false,
       "enableTranslation": true,
-      "model": "veo3_fast",
+      "model": "veo3_lite",
       "prompt": "A nostalgic song about childhood memories and growing up in a small town"
     },
     "fallbackFlag": false
@@ -2661,9 +2501,8 @@ prompt string, required
 seeds integer, optional, range 10000 to 99999
 watermark string, optional
 callBackUrl string, optional
-model string, optional, default fast
-fast
-quality
+model string, optional, default lite
+lite
 
 Example curl
 
@@ -2673,7 +2512,7 @@ Example curl
   -d '{
     "taskId": "veo_task_abcdef123456",
     "prompt": "The dog continues running through the park, jumping over obstacles",
-    "model": "fast",
+    "model": "lite",
     "callBackUrl": "https://your-domain.com/veo-extend-callback"
   }'
 
@@ -2709,7 +2548,6 @@ Not applicable for extend. Uses original video only.
 Duration and pricing
 
 Extension consumes credits, see pricing
-Fast $0.40, Quality $2.00
 
 Resolution
 
@@ -2840,7 +2678,7 @@ Usage notes
 
 4K takes about 5 to 10 minutes
 If not ready, returns non 200 code. Retry every 30 seconds or more
-Additional credits are required. About 2x the credits of a Fast generation
+Additional credits are required, see pricing
 
 Errors
 
@@ -2913,7 +2751,7 @@ Highlights
 
 Quickstart shows generation, polling, and callbacks
 16:9 tasks can be upgraded to 1080P via Get 1080P endpoint
-Use veo3 for Quality, veo3_fast for Fast
+Use veo3_lite
 Generation time in practice is 2 to 5 minutes
 
 FAQ constraints
@@ -2925,18 +2763,10 @@ Video URLs expire, download promptly
 Rate limits and max chars
 
 Not specified in docs.
-Runway video models and Grok Imagine video
+Grok Imagine video
+(KIE retired Runway, including Runway Aleph; do not call it.)
 Sources
 
-https://docs.kie.ai/runway-api/quickstart.md
-https://docs.kie.ai/runway-api/generate-ai-video.md
-https://docs.kie.ai/runway-api/generate-ai-video-callbacks.md
-https://docs.kie.ai/runway-api/extend-ai-video.md
-https://docs.kie.ai/runway-api/extend-ai-video-callbacks.md
-https://docs.kie.ai/runway-api/get-ai-video-details.md
-https://docs.kie.ai/runway-api/generate-aleph-video.md
-https://docs.kie.ai/runway-api/generate-aleph-video-callbacks.md
-https://docs.kie.ai/runway-api/get-aleph-video-details.md
 https://docs.kie.ai/market/grok-imagine/text-to-video.md
 https://docs.kie.ai/market/grok-imagine/image-to-video.md
 
@@ -2948,287 +2778,6 @@ Base URL and auth
 
 Base URL: https://api.kie.ai
 Auth: Authorization: Bearer YOUR_API_KEY
-
-Runway API
-
-Generate AI Video POST /api/v1/runway/generate
-
-Purpose
-
-Text to video or image to video generation
-
-Key inputs and constraints
-
-prompt: required, max 1800 characters
-imageUrl: optional. If provided, aspectRatio is invalid and is taken from the image
-aspectRatio: required for text only, options 16:9, 4:3, 1:1, 3:4, 9:16
-duration: 5 or 10 seconds
-quality: 720p or 1080p
-Constraint: duration 10 seconds cannot use 1080p, and 1080p implies 5 seconds only
-waterMark: empty string means no watermark
-callBackUrl: required for callback notifications
-Videos stored 14 days
-
-Reference image rules
-
-imageUrl is optional and sets aspect ratio. When imageUrl is set, aspectRatio is invalid and determined by the image
-If text only, aspectRatio must be provided
-
-Max char limits
-
-prompt max 1800 characters
-
-Rate limits
-
-Not specified in docs for this endpoint
-
-Duration, resolution, constraints
-
-Duration: 5 or 10 seconds
-Resolution: 720p or 1080p
-10 seconds only with 720p
-1080p only with 5 seconds
-
-Example curl
-
-curl -X POST "https://api.kie.ai/api/v1/runway/generate" \
-  -H "Authorization: Bearer YOUR_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "prompt": "A fluffy orange cat dancing energetically in a colorful room with disco lights",
-    "duration": 5,
-    "quality": "720p",
-    "aspectRatio": "16:9",
-    "waterMark": "",
-    "callBackUrl": "https://api.example.com/callback"
-  }'
-
-Query
-
-Use Get AI Video Details with taskId
-
-Errors
-
-200 success
-401 unauthorized
-404 not found
-422 validation error
-451 failed to fetch image
-455 service unavailable
-500 server error
-
-Callback
-
-POST to callBackUrl with code and data containing task_id, video_id, video_url, image_url
-Video URL valid 14 days
-Callback timeout 15 seconds, 3 retries then stop
-
-Callback errors and limits
-
-code 400 or 500 indicate failure
-Common error messages include content moderation, incorrect image format, concurrency limits, unsupported size, prompt too long over 2048 characters, NSFW
-Extend AI Video POST /api/v1/runway/extend
-
-Purpose
-
-Extend an existing Runway generated video
-
-Key inputs and constraints
-
-taskId: required original task
-prompt: required, continuation text
-quality: required, 720p or 1080p
-waterMark: optional
-callBackUrl: required for callback notifications
-Extension keeps original aspect ratio
-Videos stored 14 days
-
-Reference image rules
-
-Not applicable, extension uses existing video
-
-Max char limits
-
-Not specified for prompt in this endpoint
-
-Rate limits
-
-429 rate limited is listed
-
-Duration, resolution, constraints
-
-Duration extends video length, exact extension length not specified
-Resolution: 720p or 1080p
-
-Example curl
-
-curl -X POST "https://api.kie.ai/api/v1/runway/extend" \
-  -H "Authorization: Bearer YOUR_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "taskId": "ee603959-debb-48d1-98c4-a6d1c717eba6",
-    "prompt": "The cat continues dancing with more energy and excitement",
-    "quality": "720p",
-    "waterMark": "",
-    "callBackUrl": "https://api.example.com/callback"
-  }'
-
-Query
-
-Use Get AI Video Details with taskId
-
-Errors
-
-200 success
-401 unauthorized
-404 not found
-422 validation error
-429 rate limited
-451 failed to fetch image
-455 service unavailable
-500 server error
-
-Callback
-
-POST to callBackUrl with code and data containing task_id, video_id, video_url, image_url
-Video URL valid 14 days
-Callback timeout 15 seconds, 3 retries then stop
-
-Callback errors and limits
-
-code 400 or 500 indicate failure
-Common error messages include content moderation, incorrect image format, concurrency limits, unsupported size, prompt too long over 2048 characters, NSFW
-Get AI Video Details GET /api/v1/runway/record-detail?taskId=...
-
-Purpose
-
-Query generation or extension task status
-
-Status values
-
-wait, queueing, generating, success, fail
-
-Key fields
-
-taskId, parentTaskId for extensions, generateParam, state, generateTime
-videoInfo contains videoId, videoUrl, imageUrl
-expireFlag 0 or 1, URLs valid 14 days
-
-Example curl
-
-curl -X GET "https://api.kie.ai/api/v1/runway/record-detail?taskId=YOUR_TASK_ID" \
-  -H "Authorization: Bearer YOUR_API_KEY"
-
-Errors
-
-200 success
-401 unauthorized
-404 not found
-422 validation error
-429 rate limited
-451 failed to fetch image
-455 service unavailable
-500 server error
-
-Rate limits
-
-429 rate limited listed, no numeric limits published
-Generate Aleph Video POST /api/v1/aleph/generate
-
-Purpose
-
-Video to video transformation with Runway Aleph
-
-Key inputs and constraints
-
-prompt: required
-videoUrl: required, HTTPS, max file size 10MB
-callBackUrl: optional
-waterMark: optional
-uploadCn: optional, false default, true for China storage
-aspectRatio: optional 16:9, 9:16, 4:3, 3:4, 1:1, 21:9
-seed: optional
-referenceImage: optional
-Output capped at 5 seconds. If input exceeds 5 seconds, only first 5 seconds processed
-Videos stored 14 days
-
-Reference image rules
-
-referenceImage optional, influences style or content
-
-Max char limits
-
-prompt max length not specified
-
-Rate limits
-
-Not specified for Aleph endpoints
-
-Duration, resolution, constraints
-
-Output duration capped at 5 seconds
-Resolution not explicitly listed for Aleph in docs
-
-Example curl
-
-curl -X POST "https://api.kie.ai/api/v1/aleph/generate" \
-  -H "Authorization: Bearer YOUR_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "prompt": "A majestic eagle soaring through mountain clouds at sunset with cinematic camera movement",
-    "videoUrl": "https://example.com/input-video.mp4",
-    "callBackUrl": "https://api.example.com/callback",
-    "waterMark": "kie.ai",
-    "uploadCn": false
-  }'
-
-Query
-
-Use Get Aleph Video Details with taskId
-
-Errors
-
-200 success
-400 bad request
-401 unauthorized
-422 validation error
-451 failed to fetch image
-500 server error
-
-Callback
-
-POST to callBackUrl with code, msg, and data with image_url, task_id, video_id, video_url
-Video URL valid 14 days
-Callback error messages include content moderation, incorrect format, concurrency, prompt too long over 2048 characters, NSFW
-Get Aleph Video Details GET /api/v1/aleph/record-info?taskId=...
-
-Purpose
-
-Query Aleph task status and retrieve URLs
-
-Key fields
-
-successFlag 1 or 0
-response contains resultVideoUrl and resultImageUrl
-errorCode and errorMessage for failures
-URLs valid 14 days
-
-Example curl
-
-curl -X GET "https://api.kie.ai/api/v1/aleph/record-info?taskId=YOUR_TASK_ID" \
-  -H "Authorization: Bearer YOUR_API_KEY"
-
-Errors
-
-200 success
-401 unauthorized
-404 task not found
-422 invalid task id format
-500 server error
-
-Rate limits
-
-429 rate limited listed, no numeric limits published
 
 Grok Imagine video
 

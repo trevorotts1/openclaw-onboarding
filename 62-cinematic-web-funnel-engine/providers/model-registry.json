@@ -22,24 +22,24 @@
       "candidates": ["kie-gpt-image-2-6/sunburst-image-to-image", "kie-gpt-image-2-image-to-image"]
     },
     "draft_motion": {
-      "description": "Lowest-cost Seedance-class draft clip for creative review before final render (spec 10.2 default policy).",
+      "description": "Low-cost draft clip for creative review before final render (spec 10.2 default policy).",
       "capability": "image-to-video",
       "select": "lowest_cost_active",
-      "resolution_hint": "480p",
-      "candidates": ["kie-bytedance-seedance-1.5-pro"]
+      "resolution_hint": "720p",
+      "candidates": ["kie-veo3-lite"]
     },
     "final_connected_motion": {
-      "description": "Seedance-class model with two-image input_urls frame pinning for seam-continuous final scene/connector renders (ADR-8, ADR-9).",
+      "description": "First-and-last-frame pinned model for seam-continuous final scene/connector renders (ADR-8, ADR-9).",
       "capability": "first-and-last-frame-control",
       "select": "lowest_cost_active",
-      "candidates": ["kie-bytedance-seedance-1.5-pro"]
+      "candidates": ["kie-veo3-lite"]
     },
     "premium_photoreal_override": {
-      "description": "Veo-class premium override after explicit budget-cap approval and frame-control verification (spec 10.2 default policy; optional, never the default).",
+      "description": "Operator-chosen override after explicit budget-cap approval (spec 10.2; optional, never the default).",
       "capability": "text-to-video",
       "select": "operator_choice",
       "requires_explicit_approval": true,
-      "candidates": ["kie-veo3-fast", "kie-veo3-quality"]
+      "candidates": ["kie-veo3-lite"]
     }
   },
 
@@ -180,104 +180,82 @@
       "source": "47-movie-producer/kie-adapters/tools/video/kie_video.py"
     },
     {
-      "model_id": "kie-bytedance-seedance-1.5-pro",
-      "provider": "kie",
-      "provider_model_slug": "bytedance/seedance-1.5-pro",
-      "status": "active",
-      "integration_status": "not_yet_integrated",
-      "integration_note": "Not yet reachable through 47-movie-producer/kie-adapters/tools/video/kie_video.py as of this snapshot — kie_video.py's model enum is limited to gemini-omni-video/veo3/veo3_fast. Extending kie_video.py (or adding this capability through the provider interface in lockstep with it, never a divergent client) is U5's scope, not this unit's.",
-      "delegate": "47-movie-producer/kie-adapters/tools/video/kie_video.py (extension target, U5)",
-      "capabilities": ["text-to-video", "image-to-video", "first-frame-control", "first-and-last-frame-control"],
-      "reference_image_support": {"supported": true, "max_images": 2},
-      "first_frame_control": true,
-      "first_and_last_frame_control": true,
-      "first_and_last_frame_field": "input_urls",
-      "aspect_ratios": ["1:1", "4:3", "3:4", "16:9", "9:16", "21:9"],
-      "output_resolutions": ["480p", "720p", "1080p"],
-      "duration_limits": {"unit": "seconds", "min": 4, "max": 12, "valid_values": [4, 8, 12], "value_type": "string"},
-      "audio": {"supported": true, "default_enabled": false, "generate_audio_flag": true, "note": "enabling audio increases cost per Kie docs"},
-      "callback_support": true,
-      "input_constraints": {
-        "prompt_min_chars": 3,
-        "prompt_max_chars": 2500,
-        "input_image_types": ["image/jpeg", "image/png", "image/webp"],
-        "input_image_max_size_mb": 10.0,
-        "input_urls_min": 0,
-        "input_urls_max": 2
-      },
-      "price": {
-        "unit": "usd_per_second",
-        "amount": null,
-        "currency": "USD",
-        "verified": false,
-        "source": "07-kie-setup/kie-setup-full.md §\"Seedance 1.5 Pro\" — states explicitly \"Pricing not listed on this page.\"",
-        "note": "NO CONFIRMED PRICE EXISTS for this model as of snapshot_date. Spec §10.5's ~$0.057/video-second figure is a non-binding illustrative planning heuristic from a source analysis, NOT a Kie.ai published price, and must never be substituted here. The budget gate (U7, AF-CWFE-PAID-GATE) MUST resolve a live price (Kie.ai pricing page or account credit-debit observation) before any paid call against this model_id, and must hard-stop if none can be established."
-      },
-      "verified_date": "2026-07-15",
-      "source": "07-kie-setup/kie-setup-full.md §\"Seedance 1.5 Pro\"; CINEMATIC-AND-WEB-FUNNEL-ENGINE-SPEC.md §10.1, §10.2, §12.5"
-    },
-    {
-      "model_id": "kie-veo3-fast",
+      "model_id": "kie-veo3-lite",
       "provider": "kie",
       "provider_model_slug": "veo-3-1",
       "wire_schema": "veo-3-1",
       "status": "active",
       "integration_status": "implemented",
-      "delegate": "47-movie-producer/kie-adapters/tools/video/kie_video.py (KieVideo, _FALLBACK_MODEL) uses the legacy POST /api/v1/veo/generate route with veo3_fast; THIS skill's providers/kie.py uses createTask model veo-3-1 (own wire schema)",
-      "capabilities": ["text-to-video", "image-to-video"],
-      "reference_image_support": {"supported": true, "max_images": 2, "note": "1 image = single reference frame; 2 images = first/last frame (FIRST_AND_LAST_FRAMES_2_VIDEO generation type)"},
+      "delegate": "THIS skill's providers/kie.py (createTask model veo-3-1, input model veo3_lite)",
+      "capabilities": [
+        "text-to-video",
+        "image-to-video",
+        "first-frame-control",
+        "first-and-last-frame-control"
+      ],
+      "reference_image_support": {
+        "supported": true,
+        "max_images": 2,
+        "note": "1 image = single reference frame; 2 images = first/last frame (FIRST_AND_LAST_FRAMES_2_VIDEO), order significant"
+      },
       "first_frame_control": true,
       "first_and_last_frame_control": true,
-      "aspect_ratios": ["16:9", "9:16", "Auto"],
-      "output_resolutions": ["720p", "1080p", "4k"],
-      "duration_limits": {"unit": "seconds", "min": 4, "max": 8, "valid_values": [4, 6, 8], "value_type": "integer", "note": "Veo 3.1 clips are limited to 8 seconds; createTask veo-3-1 schema: duration is an INTEGER enum 4|6|8 (live schema 2026-10-05)"},
-      "audio": {"supported": true, "default_enabled": true, "note": "background audio included by default; upstream may suppress in sensitive cases"},
+      "first_and_last_frame_field": "image_urls",
+      "aspect_ratios": [
+        "16:9",
+        "9:16",
+        "Auto"
+      ],
+      "output_resolutions": [
+        "720p",
+        "1080p",
+        "4k"
+      ],
+      "duration_limits": {
+        "unit": "seconds",
+        "min": 4,
+        "max": 8,
+        "valid_values": [
+          4,
+          6,
+          8
+        ],
+        "value_type": "integer"
+      },
+      "audio": {
+        "supported": true,
+        "default_enabled": true,
+        "note": "background audio included; the media pipeline strips it by default"
+      },
       "callback_support": true,
       "price": {
         "unit": "usd_per_clip",
         "default_resolution": "720p",
-        "amount_by_resolution": {"720p": 0.30, "1080p": 0.325, "4k": 0.90},
+        "amount_by_resolution": {
+          "720p": 0.15,
+          "1080p": 0.175,
+          "4k": 0.75
+        },
         "currency": "USD",
         "verified": true,
-        "live": {"endpoint": "/api/v1/models/veo-3-1/price", "mode": "Fast", "note": "LIVE FIRST: providers/kie.py KieProvider.estimate_cost reads the same pricingDesc through Skill 74 `price` (live catalog; endpoint kept for provenance) and only falls back to amount_by_resolution below."},
-        "source": "DATED FALLBACK CONSTANTS, read live 2026-10-05 from GET /api/v1/models/veo-3-1/price and GET /api/v1/models?q=veo (pricingDesc, Fast mode: 720P 60 credits ($0.30), 1080P 65 ($0.325), 4K 180 ($0.90) per video). Supersedes the 2026-07-14 figures (Fast 0.40, Quality 2.00) from 07-kie-setup, which contradict the live catalog. Same figures via: python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model veo-3-1",
-        "note": "Lite mode (not wired here) is 720p 0.15, 1080p 0.175, 4k 0.75. KIE also lists a 10% bonus on high-tier top-ups, not applied. The createTask schema for veo-3-1 documents NO field that selects Lite/Fast/Quality, so the tier actually billed for a veo-3-1 request is unproven without a paid call; this entry is the single explicit tier this skill sends (Fast)."
+        "live": {
+          "endpoint": "/api/v1/models/veo-3-1/price",
+          "mode": "Lite",
+          "note": "LIVE FIRST: providers/kie.py KieProvider.estimate_cost reads pricingDesc through Skill 74 `price` and only falls back to amount_by_resolution."
+        },
+        "source": "DATED FALLBACK CONSTANTS from 74-kie-live-adapter/references/kie-model-registry.json veo-3-1 pricing (catalog read 2026-12-26).",
+        "note": "Veo 3.1 Lite on createTask model veo-3-1 (input model veo3_lite)."
       },
-      "verified_date": "2026-10-05",
-      "source": "Live KIE catalog + schema: GET /api/v1/models?q=veo, GET /api/v1/models/veo-3-1/schema (2026-10-05); GET /api/v1/models/veo3/schema and /veo3_fast/schema return code 404 model not supported"
-    },
-    {
-      "model_id": "kie-veo3-quality",
-      "provider": "kie",
-      "provider_model_slug": "veo-3-1",
-      "wire_schema": "veo-3-1",
-      "status": "planned",
-      "wire_blocked_reason": "createTask veo-3-1 has no documented field that selects Quality (only Fast-vs-Quality-vs-Lite pricing is documented); a Quality request would be byte-identical to kie-veo3-fast, so it is not submittable until KIE documents a selector or an operator-approved probe finds one",
-      "integration_status": "implemented",
-      "delegate": "47-movie-producer/kie-adapters/tools/video/kie_video.py (KieVideo, model=\"veo3\") uses the legacy POST /api/v1/veo/generate route; THIS skill's providers/kie.py uses createTask model veo-3-1 (own wire schema)",
-      "capabilities": ["text-to-video", "image-to-video"],
-      "reference_image_support": {"supported": true, "max_images": 2, "note": "1 image = single reference frame; 2 images = first/last frame (FIRST_AND_LAST_FRAMES_2_VIDEO generation type)"},
-      "first_frame_control": true,
-      "first_and_last_frame_control": true,
-      "aspect_ratios": ["16:9", "9:16", "Auto"],
-      "output_resolutions": ["720p", "1080p", "4k"],
-      "duration_limits": {"unit": "seconds", "min": 4, "max": 8, "valid_values": [4, 6, 8], "value_type": "integer", "note": "Veo 3.1 clips are limited to 8 seconds; createTask veo-3-1 schema: duration is an INTEGER enum 4|6|8 (live schema 2026-10-05)"},
-      "audio": {"supported": true, "default_enabled": true, "note": "background audio included by default; upstream may suppress in sensitive cases"},
-      "callback_support": true,
-      "price": {
-        "unit": "usd_per_clip",
-        "default_resolution": "720p",
-        "amount_by_resolution": {"720p": 1.25, "1080p": 1.275, "4k": 1.85},
-        "currency": "USD",
-        "verified": true,
-        "live": {"endpoint": "/api/v1/models/veo-3-1/price", "mode": "Quality", "note": "LIVE FIRST: providers/kie.py KieProvider.estimate_cost reads the same pricingDesc through Skill 74 `price` (live catalog; endpoint kept for provenance) and only falls back to amount_by_resolution below."},
-        "source": "DATED FALLBACK CONSTANTS, read live 2026-10-05 from GET /api/v1/models/veo-3-1/price and GET /api/v1/models?q=veo (pricingDesc, Quality mode: 720P 250 credits ($1.25), 1080P 255 ($1.275), 4K 370 ($1.85) per video). Supersedes the 2026-07-14 figures (Fast 0.40, Quality 2.00) from 07-kie-setup, which contradict the live catalog. Same figures via: python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model veo-3-1",
-        "note": "Lite mode (not wired here) is 720p 0.15, 1080p 0.175, 4k 0.75. KIE also lists a 10% bonus on high-tier top-ups, not applied. The createTask schema for veo-3-1 documents NO field that selects Lite/Fast/Quality, so the tier actually billed for a veo-3-1 request is unproven without a paid call; this entry is PLANNED, not sendable: it would be byte-identical to kie-veo3-fast on the wire."
-      },
-      "verified_date": "2026-10-05",
-      "source": "Live KIE catalog + schema: GET /api/v1/models?q=veo, GET /api/v1/models/veo-3-1/schema (2026-10-05); GET /api/v1/models/veo3/schema and /veo3_fast/schema return code 404 model not supported"
+      "verified_date": "2026-12-26",
+      "source": "74-kie-live-adapter/references/kie-model-registry.json (veo-3-1)"
     }
   ],
+
+  "retired_models": {
+    "kie-bytedance-seedance-1.5-pro": "KIE no longer sells Seedance",
+    "kie-veo3-fast": "KIE no longer sells Veo 3.1 Fast",
+    "kie-veo3-quality": "KIE no longer sells Veo 3.1 Quality"
+  },
 
   "deprecated_models": []
 }

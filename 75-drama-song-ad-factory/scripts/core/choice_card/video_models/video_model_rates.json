@@ -43,7 +43,7 @@
  "ultra": {
   "_doc": "F-QM-4: the Ultra row is its own entry, not a numbered vendor option, so the four numbered rows and their answer-index mapping never move. Ultra renders 4K and is shown only when a live registry model advertises 4K pricing; otherwise ultra_model() returns ULTRA_MODEL_UNAVAILABLE and the card shows it as unavailable -- never a lower-resolution substitute.",
   "name": "Ultra",
-  "resolution": "4K",
+  "resolution": "4k",
   "unit": "clip",
   "kie_model": "veo-3-1",
   "kie_tier": "veo3_lite",
@@ -95,10 +95,9 @@
   "veo-3-1-4k": {
    "unit": "clip",
    "credits": {
-    "lite": 150,
-    "fast": 180
+    "lite": 150
    },
-   "source": "KIE veo-3-1 pricing text, read 2026-11-23"
+   "source": "KIE veo-3-1 pricing text, read 2026-12-26 (Lite only)"
   }
  }
 }

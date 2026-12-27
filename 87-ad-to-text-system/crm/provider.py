@@ -121,9 +121,8 @@ def ensure_agent(api, state, plan, readiness, bridge):
     captured_working_hours(bridge.agent_action_capture(plan, None))
     if readiness.get("agentApi") != "v3":
         return bridge.ensure_agent(plan, state)
-    agent_name = plan["name"]
     body = native_agent_body(plan, readiness)
-    return _create_agent(api, state, plan, readiness, bridge, body, agent_name)
+    return _create_agent(api, state, plan, readiness, bridge, body, body["name"])
 
 
 def native_agent_body(plan, readiness):
@@ -230,7 +229,9 @@ def attach_agent_actions(api, state, plan, agent_id, readiness, bridge):
             action_id = native_id(rows[0].get("id"))
             raw = api.request("GET", f"{endpoint}/{action_id}")
             action = raw.get("data", {})
-            if (raw.get("success") is not True or action.get("agentId") not in (agent_id, None)
+            if (raw.get("success") is not True or not isinstance(action, dict)
+                    or action.get("agentId", agent_id) != agent_id
+                    or action.get("locationId", api.location) != api.location
                     or action.get("id") != action_id or not _matches(action, spec)):
                 raise InstallationBlocked("Native action configuration differs from the approved capture")
             return {"id": action_id}
@@ -384,7 +385,10 @@ def ensure_workflow(api, state, plan, bindings, readiness, bridge):
         definition = api.workflow_definition(workflow_id)
         if (definition["status"] != "draft" and "workflow-published" not in state.state["operations"]):
             raise InstallationBlocked("Unexpected active workflow before authorization")
-        if rows[0].get("name") != plan["name"] or definition.get("warnings"):
+        if (rows[0].get("name") != plan["name"]
+                or rows[0].get("locationId", api.location) != api.location
+                or definition.get("locationId", api.location) != api.location
+                or definition.get("warnings")):
             raise InstallationBlocked("Workflow readback has an unexpected name or provider warnings")
         expected = definition_for(operation_key)
         expected.pop("createFolderIfMissing")

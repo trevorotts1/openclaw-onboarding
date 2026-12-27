@@ -22,7 +22,7 @@ from ghl_ingress import IDENTITY, classify, identity_of, live_routes, lookup_eve
 from provider_feed import (MAX_PAYLOAD, allowed_contact, database, pilot_contacts, parse, receive, reference, require, retention,
                            source_key, state_dir)
 from isolation import private
-from webhook_bridge import bridge_capture, capture_callback, capture_directory, capture_document, MAX_BODY
+from webhook_bridge import BridgeRefused, bridge_capture, capture_callback, capture_directory, capture_document, MAX_BODY
 
 GUARD = set(IDENTITY) | {"campaignId", "revision", "pilot"}
 ROUTE_REPORT_WAKE = threading.Event()
@@ -362,7 +362,14 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 require(parse(raw) == {})
                 response = status()
-        except (ValueError, TypeError, KeyError):
+        except (ValueError, TypeError, KeyError) as error:
+            # A temporary storage or key lookup outage needs redelivery. Never
+            # acknowledge an unverified callback or disclose the upstream error.
+            if isinstance(error, BridgeRefused) and (
+                    str(error) in ("verification-key-lookup-unavailable", "private-state-volume-unavailable")
+                    or re.fullmatch(r"verification-key-lookup-http-(?:408|425|429|5[0-9]{2})", str(error))):
+                self.reply(503, {"decision": "review", "reason": "source-unavailable"})
+                return
             self.reply(400, {"decision": "review", "reason": "invalid-proof"})
             return
         except Exception:

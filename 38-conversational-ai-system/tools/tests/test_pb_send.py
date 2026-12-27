@@ -122,14 +122,59 @@ def test_human_fence_makes_zero_transport_calls():
     assert _sends(ws) == 0, "a human-fenced contact must reach no transport"
 
 
+def test_unreadable_suppression_ledger_blocks_send_at_outbox_path():
+    ws = _workspace()
+    contact = _bind(ws)
+    _admit(ws, contact)
+    conn = sqlite3.connect(ws["outbox"])
+    conn.execute("CREATE TABLE suppression_epochs (unexpected TEXT)")
+    conn.commit()
+    conn.close()
+    rc, out = _reply(ws, contact)
+    assert rc == 4, (rc, out)
+    assert "SUPPRESSED" in out, out
+    assert _sends(ws) == 0, "an unreadable suppression ledger must block the send"
+
+
+def test_suppression_fence_race_is_tenant_scoped():
+    for other_tenant, expected_rc, expected_sends in ((False, 4, 0),
+                                                       (True, 0, 1)):
+        ws = _workspace()
+        contact = _bind(ws)
+        _admit(ws, contact)
+        original = consent_gate.ConsentStore.decide
+        calls = []
+
+        def decide_with_fence(store, tenant, canonical_contact, **kwargs):
+            calls.append(tenant)
+            if len(calls) == 1:
+                ledger = pb_send._load("suppression_ledger").SuppressionLedger(
+                    ws["outbox"])
+                ledger.suppress(tenant + ("_other" if other_tenant else ""),
+                                canonical_contact, reason="global_stop",
+                                actor="proof")
+                ledger.close()
+            return original(store, tenant, canonical_contact, **kwargs)
+
+        consent_gate.ConsentStore.decide = decide_with_fence
+        try:
+            rc, out = _reply(ws, contact)
+        finally:
+            consent_gate.ConsentStore.decide = original
+        assert rc == expected_rc, (other_tenant, rc, out)
+        assert _sends(ws) == expected_sends, (other_tenant, out)
+
+
 def _main():
     checks = [test_duplicate_admit_is_one_admission_and_exit_3,
               test_suppressed_contact_makes_zero_sender_calls,
-              test_human_fence_makes_zero_transport_calls]
+              test_human_fence_makes_zero_transport_calls,
+              test_unreadable_suppression_ledger_blocks_send_at_outbox_path,
+              test_suppression_fence_race_is_tenant_scoped]
     for check in checks:
         check()
         print("PASS", check.__name__)
-    print("RESULT: PASS 3/3")
+    print("RESULT: PASS 5/5")
     return 0
 
 

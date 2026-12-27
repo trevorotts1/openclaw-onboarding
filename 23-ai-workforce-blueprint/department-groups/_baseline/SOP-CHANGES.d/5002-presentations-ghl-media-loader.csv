@@ -1,0 +1,2 @@
+key,path,old_sha256,new_sha256,ledger_row,reason
+onboarding:23-ai-workforce-blueprint/templates/role-library/presentations/scripts/ghl_media.py,23-ai-workforce-blueprint/templates/role-library/presentations/scripts/ghl_media.py,fb4ad9bfc118eebc55009096bbab25f75c0a95aa5ba7518d40b44ce656320f98,b9f3b3570b823403dab0d44f3ed3f51575f217d6d92e9575c06a461d0f167f92,5002,Keep the skill loader from consulting the working directory when OPENCLAW_SKILLS_DIR is unset. No SOP removed.

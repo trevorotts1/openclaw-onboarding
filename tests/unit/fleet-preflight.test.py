@@ -609,7 +609,7 @@ class Wiring(unittest.TestCase):
             match = standalone_call(name).search(sh)
             self.assertIsNotNone(match, f"Missing standalone {name} invocation")
             calls.append(match.start())
-        extraction = sh.find('TEMP_EXTRACT="/tmp/openclaw-onboarding-update"')
+        extraction = sh.find('TEMP_EXTRACT="$_OC_DL_DIR/source"')
         self.assertNotEqual(extraction, -1, "Missing update extraction boundary")
         self.assertLess(calls[0], calls[1])
         self.assertLess(calls[1], extraction)
@@ -618,13 +618,13 @@ class Wiring(unittest.TestCase):
         for indent in ("", "  ", "\t"):
             sh = "main() {\n" + "\n".join(indent + line for line in (
                 "fleet_standing_gate", "fleet_preflight_checks",
-                'TEMP_EXTRACT="/tmp/openclaw-onboarding-update"')) + "\n}\n"
+                'TEMP_EXTRACT="$_OC_DL_DIR/source"')) + "\n}\n"
             with self.subTest(indent=indent):
                 self.assert_preflight_order(sh)
 
     def test_wiring_still_refuses_missing_or_reordered_gate_preflight_and_extraction(self):
         lines = ["fleet_standing_gate", "fleet_preflight_checks",
-                 'TEMP_EXTRACT="/tmp/openclaw-onboarding-update"']
+                 'TEMP_EXTRACT="$_OC_DL_DIR/source"']
         invalid = [lines[:index] + lines[index + 1:] for index in range(3)]
         invalid.extend(([lines[1], lines[0], lines[2]],
                         [lines[0], lines[2], lines[1]],
@@ -637,7 +637,7 @@ class Wiring(unittest.TestCase):
         for invalid in ("# fleet_standing_gate", "fleet_standing_gate() { :; }",
                         "fleet_standing_gate_extra"):
             sh = "\n".join((invalid, "  fleet_preflight_checks",
-                            '  TEMP_EXTRACT="/tmp/openclaw-onboarding-update"'))
+                            '  TEMP_EXTRACT="$_OC_DL_DIR/source"'))
             with self.subTest(invalid=invalid), self.assertRaises(AssertionError):
                 self.assert_preflight_order(sh)
 

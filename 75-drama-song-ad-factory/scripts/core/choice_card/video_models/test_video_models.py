@@ -308,6 +308,33 @@ def test_client_pick_reaches_card_row_and_dispatch_payload_for_every_model():
         assert "Video model: %s" % row in " ".join(text.split()), text
 
 
+def test_a_veo_lock_runs_as_lite_and_old_veo_locks_are_retired():
+    import sqlite3
+    tmp = tempfile.mkdtemp(prefix="vm-")
+    state = os.path.join(tmp, "state.db")
+    ML.lock_run_model(state, "r", "veo-3-1")
+    assert VM.chosen(state, "r")["name"] == "Veo 3.1 Lite"
+    for old in ("veo3", "veo3_fast"):
+        try:
+            ML.assert_allowed(old)
+            raise AssertionError("%s is still choosable" % old)
+        except ML.ModelLockError as e:
+            assert e.reason == "MODEL_NOT_ON_MENU", e.reason
+        assert "no longer sells Veo" in VM.retired_lock_sentence(old)
+        con = sqlite3.connect(state)
+        con.execute("INSERT OR REPLACE INTO video_model_lock(run_id, model, "
+                    "locked_at, version) VALUES(?,?,datetime('now'),1)",
+                    ("old-" + old, old))
+        con.commit()
+        con.close()
+        try:
+            VM.chosen(state, "old-" + old)
+            raise AssertionError("old lock %s was swapped silently" % old)
+        except VM.ModelResolutionError as e:
+            assert e.reason == "MODEL_RETIRED", str(e)
+            assert "no longer sells Veo" in str(e), str(e)
+
+
 def test_dispatch_stamps_the_chosen_resolution_over_a_wrong_one():
     tmp = tempfile.mkdtemp(prefix="vm-")
     state = os.path.join(tmp, "state.db")

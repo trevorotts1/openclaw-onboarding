@@ -129,7 +129,7 @@ class ApprovePaidRunTests(unittest.TestCase):
         apr.approve(self.tmp, cap_usd=5.0, approved_by="operator")
         entry = self.state.begin_task(
             provider="kie",
-            model="veo3_fast",
+            model="veo3_lite",
             operation="generate_video",
             params={"scene": "s1"},
             estimated_cost_usd=1.0,

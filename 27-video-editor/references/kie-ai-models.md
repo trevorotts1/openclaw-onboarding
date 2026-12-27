@@ -15,8 +15,9 @@
 
 | Model | Best For |
 |-------|----------|
-| **Veo 3.1 Fast** | Rapid iteration, social media content, cost-effective B-roll |
-| **Veo 3.1 Quality** | Premium cinematic B-roll, professional visuals, smoother motion |
+| **Veo 3.1 Lite** | Social media content, cost-effective B-roll |
+
+KIE retired the Veo 3.1 Fast and Quality tiers.
 
 **Features:**
 - Native audio generation (ambient sound, effects)
@@ -68,36 +69,6 @@ The Video department prohibits Sora. Do not recommend, select, or generate with 
 - Versatile video generation
 - Good for experimentation
 - Alternative style outputs
-
----
-
-## Specialized Models
-
-### Seed Dance Models
-
-| Model | Best For |
-|-------|----------|
-| **Seed Dance** | Dance/movement-focused video generation, human motion |
-
-**Features:**
-- Specialized for human movement and dance
-- Better motion capture for figures in motion
-- Good for fitness, dance, or action content
-
----
-
-### Runway Aleph
-
-| Model | Best For |
-|-------|----------|
-| **Runway Aleph** | Video-to-video editing, object manipulation |
-
-**Features:**
-- In-context video model for multi-task editing
-- Object add/remove
-- Relighting
-- Style changes
-- Angle modifications
 
 ---
 

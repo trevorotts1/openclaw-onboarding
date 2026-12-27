@@ -7457,6 +7457,7 @@ oc_update_exit_trap() {
   oc_step_end || true
   oc_skill_box_state_on_exit || true
   oc_run_record_write finished "$_rc" || true
+  if [ -n "${_OC_DL_DIR:-}" ]; then rm -rf "$_OC_DL_DIR" || true; fi
   release_update_lock || true
   exit "$_rc"
 }
@@ -9128,6 +9129,7 @@ oc_assert_no_dangling_skill_links() {
   return 0
 }
 
+_OC_DL_DIR=""
 main() {
   # ----------------------------------------------------------
   # U001 — MUTEX (MUST stay the first action in main): take the global
@@ -9669,9 +9671,12 @@ main() {
   # `qc-specialist----sales.md` and `deep-research-role----openclaw-maintenance.md`)
   # and silently partial-writes them, so a zip-based update would drop or
   # corrupt those role docs. `git clone` preserves every filename byte-for-byte.
-  TEMP_ZIP="/tmp/openclaw-onboarding-update.zip"
-  TEMP_EXTRACT="/tmp/openclaw-onboarding-update"
-  rm -rf "$TEMP_EXTRACT" "$TEMP_ZIP"
+  _OC_DL_DIR="$(mktemp -d "${TMPDIR:-/tmp}/openclaw-onboarding-update.XXXXXX")" || {
+    echo "ERROR: could not create a temporary checkout folder" >&2
+    exit 1
+  }
+  TEMP_ZIP="$_OC_DL_DIR/archive.zip"
+  TEMP_EXTRACT="$_OC_DL_DIR/source"
   EXTRACTED_DIR=""
 
   if command -v git >/dev/null 2>&1; then
@@ -9702,12 +9707,33 @@ main() {
     elif [ "${RELEASE_REF:-main}" != "main" ]; then
       _release_zip_url="https://github.com/trevorotts1/openclaw-onboarding/archive/refs/tags/${RELEASE_REF}.zip"
     fi
-    curl -fSL --progress-bar "$_release_zip_url" -o "$TEMP_ZIP"
+    _dl_ok=0
+    for _attempt in 1 2 3; do
+      rm -f "$TEMP_ZIP"
+      if curl -fSL --progress-bar --connect-timeout 15 --speed-limit 1 --speed-time 30 "$_release_zip_url" -o "$TEMP_ZIP" \
+         && { ! python3 -c '' >/dev/null 2>&1 || python3 -I -c 'import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    sys.exit(not archive.infolist() or archive.testzip() is not None)' "$TEMP_ZIP" 2>/dev/null; }; then
+        _dl_ok=1
+        break
+      fi
+      echo "  download attempt $_attempt/3 failed (curl or incomplete/corrupt zip): $_release_zip_url" >&2
+      [ "$_attempt" -lt 3 ] && sleep 2
+    done
+    if [ "$_dl_ok" -ne 1 ]; then
+      echo "ERROR: download failed after 3 attempts: $_release_zip_url" >&2
+      rm -rf "$TEMP_EXTRACT" "$TEMP_ZIP"
+      exit 1
+    fi
     rm -rf "$TEMP_EXTRACT"; mkdir -p "$TEMP_EXTRACT"
     if command -v ditto >/dev/null 2>&1; then
-      ditto -x -k "$TEMP_ZIP" "$TEMP_EXTRACT" 2>/dev/null || true
+      ditto -x -k "$TEMP_ZIP" "$TEMP_EXTRACT" && _zip_extracted=1 || _zip_extracted=0
     else
-      unzip -qo "$TEMP_ZIP" -d "$TEMP_EXTRACT" 2>/dev/null || true
+      unzip -qo "$TEMP_ZIP" -d "$TEMP_EXTRACT" && _zip_extracted=1 || _zip_extracted=0
+    fi
+    if [ "$_zip_extracted" -ne 1 ]; then
+      echo "ERROR: could not extract archive from $_release_zip_url" >&2
+      exit 1
     fi
     if [ -d "$TEMP_EXTRACT/openclaw-onboarding-main" ]; then
       EXTRACTED_DIR="$TEMP_EXTRACT/openclaw-onboarding-main"

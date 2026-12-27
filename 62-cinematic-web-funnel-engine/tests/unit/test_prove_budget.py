@@ -53,7 +53,7 @@ def _now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _scene_plan(model_id: str = "kie-veo3-fast", duration_seconds: float = 8, count: int = 1) -> dict:
+def _scene_plan(model_id: str = "kie-veo3-lite", duration_seconds: float = 8, count: int = 1) -> dict:
     now = _now()
     return {
         "schema_version": "1.0.0",
@@ -131,10 +131,10 @@ class ForecastGateTests(ProveBudgetTestCase):
         self._write_scene_plan()
         passed, detail = pb.evaluate_forecast(self.tmp)
         self.assertTrue(passed)
-        self.assertIn("total_estimated_usd=0.3", detail)
+        self.assertIn("total_estimated_usd=0.15", detail)
 
     def test_fails_when_a_scene_targets_an_unpriced_model(self) -> None:
-        self._write_scene_plan(model_id="kie-bytedance-seedance-1.5-pro")
+        self._write_scene_plan(model_id="kie-gemini-omni-video")
         passed, detail = pb.evaluate_forecast(self.tmp)
         self.assertFalse(passed)
         self.assertIn("scene-01", detail)
@@ -205,7 +205,7 @@ class PaidCallGateEightPreconditionsTests(ProveBudgetTestCase):
     def _call(self, **overrides):
         kwargs = dict(
             provider="kie",
-            model_id="kie-veo3-fast",
+            model_id="kie-veo3-lite",
             operation="generate_video",
             params={"scene": "scene-01"},
             duration_seconds=8,
@@ -273,7 +273,7 @@ class PaidCallGateEightPreconditionsTests(ProveBudgetTestCase):
         real_path = providers_base.DEFAULT_REGISTRY_PATH
         data = json.loads(real_path.read_text(encoding="utf-8"))
         for entry in data["models"]:
-            if entry["model_id"] == "kie-veo3-fast":
+            if entry["model_id"] == "kie-veo3-lite":
                 entry["status"] = "deprecated"
         temp_registry = self.tmp / "temp-registry.json"
         temp_registry.write_text(json.dumps(data), encoding="utf-8")
@@ -287,9 +287,9 @@ class PaidCallGateEightPreconditionsTests(ProveBudgetTestCase):
 
     def test_cost_estimate_exists_precondition_rejects_unverified_price(self) -> None:
         self._lock_intake()
-        self._write_scene_plan(model_id="kie-bytedance-seedance-1.5-pro")
+        self._write_scene_plan(model_id="kie-gemini-omni-video")
         self._approve()
-        result = self._call(model_id="kie-bytedance-seedance-1.5-pro")
+        result = self._call(model_id="kie-gemini-omni-video")
         self.assertFalse(result.passed)
         self.assertFalse(self._names(result)["cost_estimate_exists"])
 
@@ -321,7 +321,7 @@ class PaidCallGateEightPreconditionsTests(ProveBudgetTestCase):
         result = self._call()
         self.assertTrue(result.passed)
         self.assertTrue(all(result_check.passed for result_check in result.checks))
-        self.assertEqual(result.estimated_cost_usd, 0.30)
+        self.assertEqual(result.estimated_cost_usd, 0.15)
         self.assertIsNotNone(result.request_hash)
 
     def test_paid_call_gate_log_is_append_only_evidence_trail(self) -> None:
@@ -343,12 +343,12 @@ class BreakItOverspendTests(ProveBudgetTestCase):
     def test_begin_task_hard_stops_when_estimated_cost_exceeds_cap(self) -> None:
         self._lock_intake()
         self._write_scene_plan()
-        self._approve(cap_usd=0.10)  # far below the $0.30 veo (Fast, default 720p) estimate
+        self._approve(cap_usd=0.10)  # far below the $0.15 Veo 3.1 Lite (default 720p) estimate
 
         result = pb.evaluate_paid_call_preconditions(
             self.tmp,
             provider="kie",
-            model_id="kie-veo3-fast",
+            model_id="kie-veo3-lite",
             operation="generate_video",
             params={"scene": "scene-01"},
             duration_seconds=8,
@@ -358,12 +358,12 @@ class BreakItOverspendTests(ProveBudgetTestCase):
         # against cap sufficiency (see prove_budget.py's design note) — the
         # actual hard-stop lives in state_engine.begin_task().
         self.assertTrue(result.passed)
-        self.assertEqual(result.estimated_cost_usd, 0.30)
+        self.assertEqual(result.estimated_cost_usd, 0.15)
 
         with self.assertRaises(se.BudgetExceeded):
             self.state.begin_task(
                 provider="kie",
-                model="kie-veo3-fast",
+                model="kie-veo3-lite",
                 operation="generate_video",
                 params={"scene": "scene-01"},
                 estimated_cost_usd=result.estimated_cost_usd,
@@ -377,7 +377,7 @@ class BreakItOverspendTests(ProveBudgetTestCase):
         try:
             self.state.begin_task(
                 provider="kie",
-                model="kie-veo3-fast",
+                model="kie-veo3-lite",
                 operation="generate_video",
                 params={"scene": "scene-01"},
                 estimated_cost_usd=0.40,
@@ -398,7 +398,7 @@ class BreakItOverspendTests(ProveBudgetTestCase):
         self._approve(cap_usd=0.50)
         self.state.begin_task(
             provider="kie",
-            model="kie-veo3-fast",
+            model="kie-veo3-lite",
             operation="generate_video",
             params={"scene": "scene-01"},
             estimated_cost_usd=0.40,
@@ -407,7 +407,7 @@ class BreakItOverspendTests(ProveBudgetTestCase):
         with self.assertRaises(se.BudgetExceeded):
             self.state.begin_task(
                 provider="kie",
-                model="kie-veo3-fast",
+                model="kie-veo3-lite",
                 operation="generate_video",
                 params={"scene": "scene-02-different"},
                 estimated_cost_usd=0.40,
@@ -431,7 +431,7 @@ class BreakItDuplicateCallTests(ProveBudgetTestCase):
         first = pb.evaluate_paid_call_preconditions(
             self.tmp,
             provider="kie",
-            model_id="kie-veo3-fast",
+            model_id="kie-veo3-lite",
             operation="generate_video",
             params={"scene": "scene-01"},
             duration_seconds=8,
@@ -440,7 +440,7 @@ class BreakItDuplicateCallTests(ProveBudgetTestCase):
         self.assertTrue(first.passed)
         self.state.begin_task(
             provider="kie",
-            model="kie-veo3-fast",
+            model="kie-veo3-lite",
             operation="generate_video",
             params={"scene": "scene-01"},
             estimated_cost_usd=first.estimated_cost_usd,
@@ -450,7 +450,7 @@ class BreakItDuplicateCallTests(ProveBudgetTestCase):
         duplicate = pb.evaluate_paid_call_preconditions(
             self.tmp,
             provider="kie",
-            model_id="kie-veo3-fast",
+            model_id="kie-veo3-lite",
             operation="generate_video",
             params={"scene": "scene-01"},
             duration_seconds=8,
@@ -464,7 +464,7 @@ class BreakItDuplicateCallTests(ProveBudgetTestCase):
     def test_gate_still_passes_for_a_genuinely_different_request(self) -> None:
         self.state.begin_task(
             provider="kie",
-            model="kie-veo3-fast",
+            model="kie-veo3-lite",
             operation="generate_video",
             params={"scene": "scene-01"},
             estimated_cost_usd=0.40,
@@ -473,7 +473,7 @@ class BreakItDuplicateCallTests(ProveBudgetTestCase):
         different = pb.evaluate_paid_call_preconditions(
             self.tmp,
             provider="kie",
-            model_id="kie-veo3-fast",
+            model_id="kie-veo3-lite",
             operation="generate_video",
             params={"scene": "scene-01", "variant": "retry-2"},  # different params -> different hash
             duration_seconds=8,
@@ -484,7 +484,7 @@ class BreakItDuplicateCallTests(ProveBudgetTestCase):
     def test_begin_task_itself_independently_rejects_the_duplicate(self) -> None:
         entry = self.state.begin_task(
             provider="kie",
-            model="kie-veo3-fast",
+            model="kie-veo3-lite",
             operation="generate_video",
             params={"scene": "scene-01"},
             estimated_cost_usd=0.40,
@@ -493,7 +493,7 @@ class BreakItDuplicateCallTests(ProveBudgetTestCase):
         with self.assertRaises(se.IdempotencyViolation):
             self.state.begin_task(
                 provider="kie",
-                model="kie-veo3-fast",
+                model="kie-veo3-lite",
                 operation="generate_video",
                 params={"scene": "scene-01"},
                 estimated_cost_usd=0.40,
@@ -503,7 +503,7 @@ class BreakItDuplicateCallTests(ProveBudgetTestCase):
         result = pb.evaluate_paid_call_preconditions(
             self.tmp,
             provider="kie",
-            model_id="kie-veo3-fast",
+            model_id="kie-veo3-lite",
             operation="generate_video",
             params={"scene": "scene-01"},
             duration_seconds=8,
@@ -515,7 +515,7 @@ class BreakItDuplicateCallTests(ProveBudgetTestCase):
     def test_completed_task_still_blocks_a_repeat_call_after_restart(self) -> None:
         entry = self.state.begin_task(
             provider="kie",
-            model="kie-veo3-fast",
+            model="kie-veo3-lite",
             operation="generate_video",
             params={"scene": "scene-01"},
             estimated_cost_usd=0.40,
@@ -530,7 +530,7 @@ class BreakItDuplicateCallTests(ProveBudgetTestCase):
         fresh_result = pb.evaluate_paid_call_preconditions(
             self.tmp,
             provider="kie",
-            model_id="kie-veo3-fast",
+            model_id="kie-veo3-lite",
             operation="generate_video",
             params={"scene": "scene-01"},
             duration_seconds=8,
@@ -613,7 +613,7 @@ class CliTests(ProveBudgetTestCase):
                 "--provider",
                 "kie",
                 "--model-id",
-                "kie-veo3-fast",
+                "kie-veo3-lite",
                 "--operation",
                 "generate_video",
                 "--params-json",
@@ -629,7 +629,7 @@ class CliTests(ProveBudgetTestCase):
         self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
         payload = json.loads(proc.stdout)
         self.assertTrue(payload["passed"])
-        self.assertEqual(payload["estimated_cost_usd"], 0.30)
+        self.assertEqual(payload["estimated_cost_usd"], 0.15)
 
 
 if __name__ == "__main__":

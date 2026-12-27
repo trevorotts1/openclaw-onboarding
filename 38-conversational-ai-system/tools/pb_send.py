@@ -188,8 +188,18 @@ def _reply_scope(args, store):
 def cmd_reply(args) -> int:
     ds = _load("durable_store")
     og = _load("outbound_gate")
+    sl = _load("suppression_ledger")
     store = ds.DurableStore(args.outbox)
+    ledger = None
     try:
+        try:
+            ledger = sl.SuppressionLedger(args.outbox)
+        except Exception as err:
+            _emit({"command": "reply", "status": "blocked",
+                   "action_id": None, "verdict": "SUPPRESSED",
+                   "note": "suppression_ledger_unavailable:" + type(err).__name__,
+                   "provider_receipt": None})
+            return 4
         binding, person = _reply_scope(args, store)
         intent = "reply:%s:%s:%s" % (args.tenant, args.contact,
                                      args.inbound_message_id)
@@ -226,10 +236,14 @@ def cmd_reply(args) -> int:
             evaluator = _compose(evaluator, fresh_authority)
         outcome = og.dispatch(
             store, evaluator, _sender(args, store, context),
-            row["action_id"], args.worker_id, context=context,
+            row["action_id"], args.worker_id, context=context, ledger=ledger,
         )
     finally:
-        store.close()
+        try:
+            if ledger is not None:
+                ledger.close()
+        finally:
+            store.close()
     payload = {"command": "reply", "status": outcome.status,
                "action_id": outcome.action_id, "verdict": outcome.verdict,
                "note": outcome.note,

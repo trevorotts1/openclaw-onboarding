@@ -184,6 +184,28 @@ def test_mismatch_refused():
           str(fake.order()))
 
 
+def test_retired_lock_refused_as_model_retired():
+    """An old lock to a model KIE no longer sells (veo3_fast/veo3, Seedance)
+    is refused MODEL_RETIRED with the plain sentence -- never a silent swap."""
+    tmp = tempfile.mkdtemp(prefix="f14-")
+    state_db = os.path.join(tmp, "state-retired.db")
+    con = sqlite3.connect(state_db)
+    con.execute(ML._LOCK_DDL)
+    con.execute("INSERT INTO video_model_lock(run_id, model, locked_at, version)"
+                " VALUES(?,?,datetime('now'),1)", ("run-f14", "veo3_fast"))
+    con.commit()
+    con.close()
+    env, fake, _ = disp(BASE_SCRIPT, "retired", "veo-3-1",
+                        lock=None, state_db=state_db, tmp=tmp)
+    check("f14: retired lock -> reason MODEL_RETIRED",
+          env["reason_code"] == "MODEL_RETIRED", str(env["reason_code"]))
+    check("f14: retired lock sentence names Veo Fast",
+          "no longer sells Veo 3.1 Fast" in env.get("next_action", ""),
+          env.get("next_action"))
+    check("f14: retired lock precedes Skill 74", fake.order() == [],
+          str(fake.order()))
+
+
 def test_locked_model_passes():
     tmp = tempfile.mkdtemp(prefix="f14-")
     script = dict(BASE_SCRIPT)
@@ -329,6 +351,7 @@ def test_qc_no_direct_kie():
 def main():
     test_seedance_refused()
     test_mismatch_refused()
+    test_retired_lock_refused_as_model_retired()
     test_locked_model_passes()
     test_drift()
     test_no_lock_fail_closed()
@@ -342,7 +365,7 @@ def main():
         for f in FAILS:
             print("  FAILED: %s" % f)
         return 1
-    print("all F14 model-lock tests passed (%s blocks)" % 9)
+    print("all F14 model-lock tests passed (%s blocks)" % 10)
     return 0
 
 

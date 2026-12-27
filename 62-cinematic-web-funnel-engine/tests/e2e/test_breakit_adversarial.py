@@ -237,7 +237,7 @@ class BudgetExceededBreakItTests(unittest.TestCase):
     def test_single_call_exceeding_the_cap_is_hard_stopped_with_no_ledger_leak(self) -> None:
         with self.assertRaises(state_engine.BudgetExceeded):
             self.state.begin_task(
-                provider="kie", model="kie-veo3-fast", operation="generate_video",
+                provider="kie", model="kie-veo3-lite", operation="generate_video",
                 params={"scene": "scene-01"}, estimated_cost_usd=5.01,
             )
         ledger = self.state.load("cost-ledger")
@@ -251,18 +251,18 @@ class BudgetExceededBreakItTests(unittest.TestCase):
         are each individually affordable but jointly blow the cap must not
         both be admitted."""
         first_request_hash = self.state.compute_request_hash(
-            provider="kie", model="kie-veo3-fast", operation="generate_video", params={"scene": "scene-01"}
+            provider="kie", model="kie-veo3-lite", operation="generate_video", params={"scene": "scene-01"}
         )
         second_request_hash = self.state.compute_request_hash(
-            provider="kie", model="kie-veo3-fast", operation="generate_video", params={"scene": "scene-02"}
+            provider="kie", model="kie-veo3-lite", operation="generate_video", params={"scene": "scene-02"}
         )
         self.state.begin_task(
-            provider="kie", model="kie-veo3-fast", operation="generate_video",
+            provider="kie", model="kie-veo3-lite", operation="generate_video",
             params={"scene": "scene-01"}, estimated_cost_usd=3.00,
         )
         with self.assertRaises(state_engine.BudgetExceeded):
             self.state.begin_task(
-                provider="kie", model="kie-veo3-fast", operation="generate_video",
+                provider="kie", model="kie-veo3-lite", operation="generate_video",
                 params={"scene": "scene-02"}, estimated_cost_usd=3.00,
             )
         ledger = self.state.load("cost-ledger")
@@ -275,7 +275,7 @@ class BudgetExceededBreakItTests(unittest.TestCase):
 
     def test_a_call_at_exactly_the_cap_is_admitted_no_off_by_one(self) -> None:
         self.state.begin_task(
-            provider="kie", model="kie-veo3-fast", operation="generate_video",
+            provider="kie", model="kie-veo3-lite", operation="generate_video",
             params={"scene": "scene-exact"}, estimated_cost_usd=5.00,
         )
         ledger = self.state.load("cost-ledger")

@@ -155,19 +155,19 @@ Stylized flow diagram. Less text-heavy than Step 2, so AI image gen is still app
 
 - **Default for THIS skill (Skill 37 celebration), in order:** `minimax-h3/reference-to-video`, then `minimax-h3/text-to-video`, then `gemini-omni-video`. All three go through `POST /api/v1/jobs/createTask` + `GET /api/v1/jobs/recordInfo`. The reference route takes up to 9 pictures, so the just-rendered workforce-chart PNG and the client logo still carry brand colour and the agent name into the film. With no reference picture that can be made public, the first attempt is the text route instead, because the reference route requires at least one picture.
 - **Previous default, kept as the last backstop:** `gemini-omni-video`.
-- **General-purpose default elsewhere in OpenClaw:** `veo3_fast` (or `veo3`). Endpoint: `POST /api/v1/veo/generate` + `GET /api/v1/veo/record-info`.
+- **General-purpose default elsewhere in OpenClaw:** Veo 3.1 Lite (`veo-3-1`; `veo3_fast` and `veo3` are retired).
 
-Override via env `ZHC_CELEBRATION_VIDEO_MODEL` (default `minimax-h3/reference-to-video`; also accepts `minimax-h3/text-to-video`, `gemini-omni-video`, `veo3`, `veo3_fast`). When it is set, attempts 1 and 2 use exactly that model and attempt 3 falls back to `veo3_fast`.
+Override via env `ZHC_CELEBRATION_VIDEO_MODEL` (default `minimax-h3/reference-to-video`; also accepts `minimax-h3/text-to-video`, `gemini-omni-video`). When it is set, attempts 1 and 2 use exactly that model and attempt 3 falls back to the H3 primary (`minimax-h3/reference-to-video`, or `minimax-h3/text-to-video` when no reference picture is public).
 
 1. If `celebrationVideoUrl` already set AND `celebrationVideoLocalPath` exists on disk, skip.
 2. Fill the template with `{{COMPANY_NAME}}`, `{{OWNER_NAME}}`, `{{AGENT_NAME}}`, `{{INDUSTRY}}`: `templates/minimax-h3-prompt.txt` for the H3 routes, `templates/veo-prompt.txt` for the Gemini and Veo routes. The H3 prompt is about 6,650 characters because Skill 74's adapter refuses any H3 submit below the 5,000-character owner floor; do not shrink it.
 3. Invoke `scripts/generate-celebration-video.sh`. The script:
    - Picks the model from the order above (`ZHC_CELEBRATION_VIDEO_MODEL` overrides it).
-   - Snaps `ZHC_VIDEO_DURATION` to a valid value for the chosen model (H3: whole number 4-15, default 8; Gemini Omni: 4/6/8/10, default 8, sent as a string; Veo: 4/6/8, default 8).
+   - Snaps `ZHC_VIDEO_DURATION` to a valid value for the chosen model (H3: whole number 4-15, default 8; Gemini Omni: 4/6/8/10, default 8, sent as a string; other models: 4/6/8, default 8).
    - H3 requests send `reference_image_urls` (org chart, then logo), `aspect_ratio` `16:9`, a whole-number `duration`, and `resolution` `768P`.
    - When `ZHC_CELEBRATION_AUDIO_URL` names one short clip (15 seconds or less), its public URL is passed through `reference_audio_urls`. H3 has no native sound of its own (decision 4), so without a clip the film is silent. After the MP4 is on disk, `scripts/ensure-celebration-sound.sh` measures it and — only when it is silent (no audio stream, or peak at/below -50 dB) — muxes the bundled `assets/celebration-clip.mp3` under the picture with the video stream copied. `run-closeout.sh` runs the same step before every send, including `--redeliver`, so an older silent film is fixed at zero cost. An audible film is never touched.
    - Submits the job, polls the appropriate endpoint until success.
-   - On attempt 2 uses `minimax-h3/text-to-video`; on attempt 3 uses `gemini-omni-video` (or `veo3_fast` when the model was overridden).
+   - On attempt 2 uses `minimax-h3/text-to-video`; on attempt 3 uses `gemini-omni-video` (or the H3 primary when the model was overridden).
 4. **Always downloads the MP4 bytes to disk** at `$OC_ROOT/workspace/.zhc-celebration-video.mp4` via `curl -fL --max-time 180`, verifies size > 0, and (if `file` is on PATH) sniff-checks for `ISO Media`. Writes both `celebrationVideoUrl` (remote) and `celebrationVideoLocalPath` (local) to state.
 5. The Telegram step ALWAYS prefers the local path and uploads bytes via `openclaw message send --media`, which produces an inline `sendVideo` upload rather than a download-card-style link preview.
 

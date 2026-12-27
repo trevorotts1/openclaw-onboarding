@@ -44,7 +44,7 @@ Add:
 ## KIE.ai API [PRIORITY: CRITICAL]
 - Base URL: https://api.kie.ai
 - Auth: Bearer <KIE_API_KEY> (referenced, never printed)
-- Endpoints: Generic Market (/api/v1/jobs/*), Runway (/api/v1/runway/*), Veo (/api/v1/veo/*), Suno (/api/v1/*)
+- Endpoints: Generic Market (/api/v1/jobs/*), Veo (/api/v1/veo/*), Suno (/api/v1/*)
 - Models: consult per-modality registries in 66-kie-image, 67-kie-video, 68-kie-audio (catalog updates frequently)
 - Pricing: Credit-based (historical $0.005/credit; live price via GET /api/v1/models pricingDesc or `kie_live_adapter.py price`)
 - Status states: waiting, queuing, generating, success, fail (HTTP 200 = accepted, not complete)
@@ -62,7 +62,7 @@ Add:
 ```
 ## KIE.ai API Setup - Installed [DATE]
 - API key in ~/.openclaw/secrets/.env as KIE_API_KEY (canonical credential, never printed)
-- Generic Market create/query endpoints and dedicated API families (Runway, Veo, Suno)
+- Generic Market create/query endpoints and dedicated API families (Veo, Suno)
 - Modality dispatch to dedicated skills 66-kie-image, 67-kie-video, 68-kie-audio
 - Full reference: [MASTER_FILES_FOLDER]/07-kie-setup/kie-setup-full.md
 ```

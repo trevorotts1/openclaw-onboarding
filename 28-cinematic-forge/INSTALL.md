@@ -77,7 +77,7 @@ These models must be available on the KIE.ai account:
 
 | Model | Purpose | Approx Cost |
 |-------|---------|-------------|
-| VEO 3.1 Fast (`veo3_fast`) | Video generation | price from the live adapter (see SKILL.md Phase 0) |
+| Veo 3.1 Lite (`veo3_lite`) | Video generation | price from the live adapter (see SKILL.md Phase 0) |
 | Image (via Skill 66) | Image generation | price from the live adapter |
 | Voice, sound effects and music | Delegated to Skill 68 (`68-kie-audio`), which owns the model ids, routes and validation. It must be installed. | price from the live adapter |
 
