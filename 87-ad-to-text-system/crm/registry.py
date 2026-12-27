@@ -13,7 +13,8 @@ import time
 
 from .domain import write_intent as domain_intent
 from .journal import InstallationBlocked, digest, write_json
-from .plan import identity
+from .highlevel import native_id
+from .plan import identity, resolved_text, valid_page_fields, _valid_hex_digest
 
 LIFETIME = 24 * 60 * 60
 LIMIT = 4 * 1024 * 1024
@@ -155,6 +156,27 @@ def _domain_entry(entry, scope, permission):
         raise InstallationBlocked("The native domain observation differs from its exact approval or page binding")
 
 
+def _page_entry(entry, scope, operation):
+    """A Skill 6 page operation observation must bind this campaign and digest."""
+    value = entry["value"]
+    revision = entry.get("commandRevision")
+    fields = value.get("fields") if isinstance(value, dict) else None
+    if (not isinstance(value, dict)
+            or digest(value.get("scope")) != digest(scope)
+            or digest(value.get("commandRevision")) != digest(revision)
+            or not resolved_text(value.get("pageId"))
+            or not all(resolved_text(value.get(key)) for key in
+                       ("url", "editorUrl", "evidenceRef", "approvalRef", "evidenceRoot"))
+            or not _valid_hex_digest(value.get("pageContentDigest"))
+            or not valid_page_fields(fields)):
+        raise InstallationBlocked("The native page observation differs from its exact approval, campaign or digest")
+    native_id(value["pageId"])
+    if operation == "page-pause":
+        paused = value.get("pausedContentDigest")
+        if not _valid_hex_digest(paused) or paused == value["pageContentDigest"]:
+            raise InstallationBlocked("The paused page observation requires a distinct approved content digest")
+
+
 def assemble(directory, packet, *, now=None):
     """Persist approved observations only. This function does not contact the CRM."""
     now = time.time() if now is None else now
@@ -192,6 +214,8 @@ def assemble(directory, packet, *, now=None):
                 raise InstallationBlocked("Observed capture belongs to another campaign")
             if operation == "funnel-domain":
                 _domain_entry(new, scope, permission)
+            elif section == "pageOperations" and operation in PAGE_OPERATIONS:
+                _page_entry(new, scope, operation)
             key = _key(section, operation, command)
             if key in seen:
                 raise InstallationBlocked("Multiple captures target the same registry key in one packet")
@@ -254,6 +278,8 @@ def profile(directory, scope, permission, command_revision=None, *, now=None, al
             if command != command_revision:
                 continue
             _domain_entry(entry, scope, permission)
+        elif section == "pageOperations" and operation in PAGE_OPERATIONS:
+            _page_entry(entry, scope, operation)
         if operation:
             value.setdefault(section, {})[operation] = entry["value"]
         else:

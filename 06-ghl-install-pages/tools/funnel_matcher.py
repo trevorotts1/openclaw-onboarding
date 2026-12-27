@@ -66,6 +66,12 @@ import sys
 import time
 from typing import Any, Callable, Iterable
 
+if __package__:
+    from .ad_to_text_intent import ad_to_text_candidate
+else:
+    from ad_to_text_intent import ad_to_text_candidate
+
+
 # --------------------------------------------------------------------------- #
 # Config
 # --------------------------------------------------------------------------- #
@@ -742,14 +748,22 @@ def match_funnel(request: dict | str, catalog: Catalog, *,
     if not explicit_id:
         explicit_id = _detect_funnel_explicit(request.get("text", ""), catalog) or ""
 
+    feats = classify(request)
+    template = catalog.get("ad-to-text")
+    allow_text = (not template or request.get("explicit_funnel") == "ad-to-text" or
+                  ad_to_text_candidate(feats["text"] + " " + feats["explicit_type"],
+                                       ["ad-to-text", *template["aliases"], *template["keywords"]]))
+    if explicit_id == "ad-to-text" and not allow_text:
+        explicit_id = ""
+
     # FLEXIBILITY: detect intent mode (honors legacy just_do_it / explicit_funnel fields)
     mode_info = detect_mode(request, override=(
         MODE_EXPLICIT if explicit_id else intent_mode))
     mode = mode_info["mode"]
 
     # Scoring path (always runs so we have a ranked list for reference / SUGGEST)
-    feats = classify(request)
-    scored = [score_template(t, feats) for t in catalog.templates]
+    scored = [score_template(t, feats) for t in catalog.templates
+              if t["id"] != "ad-to-text" or allow_text]
     for s in scored:
         s["confidence"] = round(_confidence(s["raw"]), 4)
     scored.sort(key=lambda s: (-s["confidence"], -s["raw"], s["id"]))

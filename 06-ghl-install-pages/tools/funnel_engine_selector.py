@@ -63,6 +63,12 @@ import sys
 import time
 from typing import Any
 
+if __package__:
+    from .ad_to_text_intent import ad_to_text_candidate
+else:
+    from ad_to_text_intent import ad_to_text_candidate
+
+
 # --------------------------------------------------------------------------- #
 # Paths / config
 # --------------------------------------------------------------------------- #
@@ -170,6 +176,10 @@ def score_engine(engine: dict, req_text: str, req_tokens: set[str],
                  launch_mode: str = "") -> dict:
     """Raw score + per-signal breakdown for one engine against the request."""
     match = engine.get("match", {}) or {}
+    if engine.get("id") == "ad-to-text-system" and not ad_to_text_candidate(
+            req_text, [*match.get("names", []), *match.get("keywords", [])]):
+        return {"id": engine["id"], "name": engine.get("name"),
+                "skill": engine.get("skill"), "raw": 0.0, "parts": {}}
     parts: dict[str, float] = {}
 
     # declared launch_mode == this engine's registered launch_mode.name: an explicit

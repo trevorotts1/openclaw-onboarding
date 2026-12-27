@@ -141,6 +141,12 @@ def run_capture(client, name, plan, bindings, *, mutate=False):
                 from .publication import terminal as publish
                 if not plan.get("publish") or not capture.get("approvalRef"):
                     raise InstallationBlocked("Workflow publication requires explicit scoped approval")
+                from ghl_publish_approval import PublishApprovalError, require_live_write
+                try:
+                    require_live_write(capture["approvalRef"], location_id=client.location)
+                except PublishApprovalError:
+                    raise InstallationBlocked(
+                        "Workflow publication approval is missing, revoked, expired or for another location") from None
                 publish(ui, page, scope, terminal)
             return
         try:

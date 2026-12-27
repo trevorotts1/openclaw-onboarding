@@ -61,6 +61,7 @@ export function parseAdToTextIntent(message, inContext = false) {
   if (id && isNew) return null;
   let name = match[2].replace(campaignId, '').replace(/^(?:my|our|the|an|a) /, '');
   if (isNew) name = name.replace(/^new /, '');
+  if (isNew && /^(?:ad (?:to|two|2) text|ad2text) funnel$/.test(name)) return { verb: 'new' };
   if (isExport) name = name.replace(/ for another ai$/, '').replace(/ (?:playbook|instructions)$/, '');
   if (!id && !isExport) name = name.replace(/ for (?:my|our|this) (?:offer|consultation|business|product|service|event|webinar|book|course)$/, '');
   // "add to text" and "add the text" are common spoken mishearings of "ad to text".

@@ -237,6 +237,8 @@ def highlevel_sms(job, webhook, capture, *, now_ms=None):
                  or native_message.get("status") == "opt_out" or bool(STOP.match(body)))
     suppressed = (permission["globalDnd"] or permission["smsDnd"] or permission["locationSuppressed"]
                   or owner == "suppressed" or opted_out)
+    if not suppressed and owner == "none" and ownership.get("activeAgentId") is not None:
+        raise InstallationBlocked("Inbound conversation ownership conflicts with an active agent")
     if not body and not suppressed:
         return None
     # A provider status opt-out can have an empty message body. Preserve its
