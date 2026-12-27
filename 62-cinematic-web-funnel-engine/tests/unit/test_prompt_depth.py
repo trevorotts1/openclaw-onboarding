@@ -292,7 +292,7 @@ class BoundariesThroughARealProviderTests(unittest.TestCase):
 
     def test_budget_numbers_come_from_skill74(self) -> None:
         b = self.provider.prompt_budget(self.mid)
-        self.assertEqual((b["max"], b["floor"], b["target_min"]), (20000, 16000, 19000))
+        self.assertEqual((b["max"], b["floor"], b["target_min"]), (20000, 19000, 19000))
 
     def test_79_percent_refused_with_the_characters_to_add(self) -> None:
         with self.assertRaises(base.ProviderTaskError) as ctx:
