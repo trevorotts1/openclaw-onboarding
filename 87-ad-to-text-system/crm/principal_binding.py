@@ -184,11 +184,27 @@ def bind_transport(transport, binding, *, scope, permission, company, tenant, in
         check_environment(frozen)
         require(hmac.compare_digest(transport_module._resolve_refresh_token(),original_refresh))
         return original_get()
+    def reset_guard():
+        transport._ats_write_uncertain=False
     def request_once(method, path, body=None):
-        # A 401/403 can follow an accepted mutation. Never replay it implicitly.
-        result=transport._do_request(method,path,body,get_token())
-        require(result is not None)
+        # Leave reconciliation reads available even after a failed provider write.
+        mutation=method.upper() not in ('GET','HEAD','OPTIONS')
+        if mutation and getattr(transport,'_ats_write_uncertain',False) is True:
+            raise InstallationBlocked('Reconcile the previous workflow write before retrying')
+        token=get_token()
+        if mutation:
+            transport._ats_write_uncertain=True
+        try:
+            result=transport._do_request(method,path,body,token)
+        except Exception:
+            raise InstallationBlocked('Managed workflow request could not be confirmed') from None
+        # The installed SDK returns None for auth failures and _error for timeouts.
+        if result is None or (mutation and (not isinstance(result,dict) or result.get('_error'))):
+            raise InstallationBlocked('Managed workflow request could not be confirmed')
+        if mutation:
+            reset_guard()
         return result
+    transport._ats_reset_mutation_guard=reset_guard
     transport._refresh_firebase=refresh
     transport.get_token=get_token
     transport.request=request_once
