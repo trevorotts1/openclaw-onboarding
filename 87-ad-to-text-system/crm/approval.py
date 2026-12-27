@@ -40,6 +40,30 @@ def decision(plan, intent, approval_id=None):
     raise InstallationBlocked("Check the owner's current draft approval in Command Center")
 
 
+def draft_packet(location, intent):
+    name = intent["draft"]["name"]
+    expected = digest(intent)
+    scope = {"location_id": location, "action": "workflow-create", "object_key": name}
+    return {"schema": "ats.skill44.operator.v1", "enabled": False, "intent": intent,
+            "approval": {"kind": "automation_write", "plan_hash": "sha256:" + expected,
+                         "scope": json.dumps(scope, separators=(",", ":"))},
+            "operatorSettings": {"CAF_WRITE_ACTION": "workflow-create", "CAF_OBJECT_KEY": name,
+                                 "CAF_PLAN_SHA256": expected, "CAF_DRAFT_ONLY": "true"}}
+
+
+def draft_settings(plan, packet):
+    """Check the frozen create packet and export only the four approved settings."""
+    from .plan import identity
+    intent = packet.get("intent") if isinstance(packet, dict) else None
+    draft = intent.get("draft") if isinstance(intent, dict) else None
+    if (not isinstance(draft, dict) or not draft.get("name") or draft["name"] != plan.get("name")
+            or not plan.get("locationId") or packet.get("enabled") is not False
+            or packet != draft_packet(plan["locationId"], intent)
+            or digest(intent.get("scope")) != digest(identity(plan))):
+        raise InstallationBlocked("Skill 44 draft-only settings or approval scope differ")
+    return packet["operatorSettings"].copy()
+
+
 def request_draft(plan, packet):
     if ("MC_API_TOKEN" in os.environ or os.environ.get("CAF_ALLOWED_LOCATION_IDS") != plan["locationId"]
             or os.environ.get("CAF_DRY_RUN", "").lower() not in ("", "0", "false")):
@@ -59,6 +83,7 @@ def request_draft(plan, packet):
 @contextmanager
 def live_reader(plan, packet, approval_id):
     """Short-lived loopback GET bridge. No master token, cached approvals or writes."""
+    approved_settings = draft_settings(plan, packet)
     token = secrets.token_hex(32)
     target = "/api/launch-approvals/" + approval_id
 
@@ -96,7 +121,7 @@ def live_reader(plan, packet, approval_id):
         worker = threading.Thread(target=server.serve_forever, args=(0.1,), daemon=True)
         # This is a one-record bearer to the loopback reader only. Command
         # Center never sends a master credential or grants access to its API.
-        settings = {**packet["operatorSettings"], "CAF_APPROVAL_ID": approval_id,
+        settings = {**approved_settings, "CAF_APPROVAL_ID": approval_id,
                     "MISSION_CONTROL_URL": "http://127.0.0.1:" + str(server.server_port),
                     "MC_API_TOKEN": token, "no_proxy": "127.0.0.1"}
         old = {k: os.environ.get(k) for k in settings}

@@ -299,7 +299,7 @@ def main():
             if len(raw)>MAX_PAYLOAD:
                 raise ValueError("Oversized outcome request")
             request = parse(raw)
-            if "kind" in request and request["kind"] in ("qualified", "assisted"):
+            if "kind" in request and request["kind"] in ("qualified", "assisted", "paid", "refunded"):
                 # Old signed qualified/assisted events are review-only. Never
                 # trust the assertion or pass its extra keys as a read request.
                 result = {"review": True}

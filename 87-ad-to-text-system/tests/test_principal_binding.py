@@ -149,6 +149,24 @@ class PrincipalTests(unittest.TestCase):
   with patch.object(urllib.request,'build_opener') as network:
    with self.assertRaises(InstallationBlocked):skill44.read_reference(client,'ref')
    network.assert_not_called()
+ def test_uncertain_write_keeps_reconciliation_reads_available(self):
+  opener,_=self.opener([{'user_id':'user1','id_token':'synthetic-token'}])
+  with patch.object(urllib.request,'build_opener',return_value=opener):
+   transport=self.bind()
+   with patch.object(transport,'_do_request',side_effect=[
+     {'_error':True,'http_code':None,'message':'raw provider error'}, [], [], {'id':'saved'}
+   ]) as send:
+    with self.assertRaises(InstallationBlocked) as failure:
+     transport.request('POST','/workflow',{'name':'draft'})
+    self.assertNotIn('raw provider error',str(failure.exception))
+    for _ in range(2):
+     self.assertEqual(transport.request('GET','/triggers'),[])
+    with self.assertRaises(InstallationBlocked):
+     transport.request('PUT','/workflow/saved',{'version':2})
+    self.assertEqual(send.call_count,3)
+    transport._ats_reset_mutation_guard()
+    self.assertEqual(transport.request('PUT','/workflow/saved',{'version':2}),{'id':'saved'})
+
  def test_real_sdk_writer_does_not_retry_provider_auth_failure(self):
   from cli_anything.gohighlevel.internal import adapter
   from cli_anything.gohighlevel.utils import safety_gate

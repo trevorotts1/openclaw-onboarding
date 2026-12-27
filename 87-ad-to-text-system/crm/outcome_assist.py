@@ -3,9 +3,10 @@
 The producer turns an observed provider outbound SMS that carries the exact
 owner-approved destination URL in the exact scoped conversation, contact and
 campaign line into a signed-channel ``assisted`` outcome event. It requires the
-approved plan goal (``guide`` or ``close``), exact destination URL and next step,
-verified contact permission (DND/opt-out/suppression) and a fresh provider
-timestamp. It never infers assistance from inbound text, clicks, intent,
+approved plan goal (``guide`` or ``close``), exact destination URL, the guide
+next step for guide campaigns (close campaigns use their approved checkout or
+closer URL), verified contact permission (DND/opt-out/suppression) and a fresh
+provider timestamp. It never infers assistance from inbound text, clicks, intent,
 uncorrelated messages or natural language, and performs no sending or CRM
 writes. Raw message bodies and raw URLs never leave this module or enter the
 event or evidence; only an opaque bounded digest reference is returned.
@@ -123,7 +124,9 @@ def _validate_scope_and_plan(scope, plan):
     return company_id, location_id, campaign_id, revision, source, goal, answers
 
 
-def _approved_action(answers, plan):
+def _approved_action(answers, plan, goal=None):
+    if goal is None and isinstance(plan, dict):
+        goal = plan.get("goal")
     destination = answers.get("destination")
     if not isinstance(destination, str) or not destination.strip():
         raise InstallationBlocked("Assistance plan is missing the exact approved destination URL")
@@ -141,15 +144,24 @@ def _approved_action(answers, plan):
             or parsed.scheme != "https"):
         raise InstallationBlocked(
             "An approved credential-free HTTPS destination URL is required")
-    next_step = answers.get("nextStep")
-    if not isinstance(next_step, str) or not next_step.strip():
-        raise InstallationBlocked("Assistance plan is missing the approved next step")
+    if goal == "guide":
+        next_step = answers.get("nextStep")
+        if not isinstance(next_step, str) or not next_step.strip():
+            raise InstallationBlocked("Assistance plan is missing the approved next step")
+        next_step = next_step.strip()
+    else:
+        for field in ("price", "terms", "paymentSource", "successEvent"):
+            value = answers.get(field)
+            if not isinstance(value, str) or not value.strip():
+                raise InstallationBlocked(
+                    f"Assistance plan is missing the approved {field}")
+        next_step = None
     number = plan.get("number")
     if not isinstance(number, str) or E164.fullmatch(number) is None:
         raise InstallationBlocked("Assistance plan is missing the verified campaign line")
     if "line" in answers and answers.get("line") != number:
         raise InstallationBlocked("Assistance plan line conflicts with the verified campaign line")
-    return destination, next_step.strip(), number
+    return destination, next_step, number
 
 
 def _provider_read(read, name, label, *args):
@@ -312,7 +324,7 @@ def produce_assistance(read, scope, plan, *, contact_id, conversation_id,
         _validate_scope_and_plan(scope, plan)
     contact_id = _reference(contact_id, "contactId")
     conversation_id = _reference(conversation_id, "conversationId")
-    destination, _next_step, number = _approved_action(answers, plan)
+    destination, _next_step, number = _approved_action(answers, plan, goal)
     now = _clock(now_ms)
 
     phone = _verified_contact_phone(read, contact_id, location_id)
