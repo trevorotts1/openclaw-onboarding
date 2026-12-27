@@ -235,6 +235,50 @@ class TestReconciliation:
         r = ro.reconcile([], kind=ro.KIND_STEP, location_id=LOC, name="Opt-in")
         assert r.action == ro.REFUSE_WRONG_SCOPE
 
+    @pytest.mark.parametrize("case,action,creates", [
+        ("ambiguous", "failed", 0), ("interrupted", "failed", 0),
+        ("unavailable", "failed", 0), ("absent", "created", 1),
+        ("existing", "reused", 0),
+    ])
+    def test_funnel_probe_outcomes(self, tmp_path, case, action, creates):
+        import json
+        import ghl_object_router as router
+
+        calls, logs = [], []
+
+        def probe():
+            if case == "unavailable":
+                raise TimeoutError("private-inventory-detail")
+            if case == "absent":
+                return None
+            if case == "existing":
+                return {"id": "funnel-1", "location_id": LOC}
+            rows = [_funnel_row(fid="funnel-2")]
+            if case == "ambiguous":
+                rows.append(_funnel_row())
+            ro.assert_admissible(ro.reconcile(
+                rows, kind=ro.KIND_FUNNEL, name="ZHC One", location_id=LOC,
+                native_id="funnel-1" if case == "interrupted" else None))
+
+        def create(step):
+            calls.append(step)
+            return router.RunResult(ok=True, response_id="funnel-new", location_id=LOC)
+
+        result = router.execute_write(
+            "funnel", "fixture", evidence_root=str(tmp_path), logger=logs.append,
+            expected_location_id=LOC, idempotency_probe=probe,
+            rail_runners={r.rail: create for r in router.route("funnel").rails},
+            verifier=lambda _: {"ok": True, "location_id": LOC})
+        assert len(calls) == creates
+        with open(result["receipt_path"], encoding="utf-8") as saved:
+            receipt = json.load(saved)
+        assert result["action"] == receipt["action"] == action
+        if action == "failed":
+            assert not result["ok"] and not receipt["created"]
+            assert result["board_note"] == router.BOARD_NOTE[router.Action.STOP_REPORT]
+            assert receipt["rail"] is None and receipt["response_id"] is None
+            assert "private-inventory-detail" not in repr((logs, result, receipt))
+
     def test_assert_admissible_raises_for_every_refusal(self):
         for action in ro.REFUSALS:
             with pytest.raises(ro.RecipeRefusal):

@@ -11,7 +11,7 @@ from .fence import require_fence
 from .highlevel import native_id
 from .journal import InstallationBlocked
 from .native import _load_skill6
-from .plan import https
+from .plan import https, identity, valid_page_fields
 
 
 def _field(record, path):
@@ -38,6 +38,13 @@ def _validate(client, name, plan, bindings):
             or not bindings.get("pageContentDigest")
             or captured.get("pageContentDigest") != bindings["pageContentDigest"]):
         raise InstallationBlocked(f"Missing target-bound Skill 6 capture for {name}")
+    if all(key in plan for key in ("companyId", "workspaceId", "locationId", "campaignId", "revision")):
+        scope = identity(plan)
+        if scope != client.scope or captured.get("scope") != scope:
+            raise InstallationBlocked(f"Missing target-bound Skill 6 capture for {name}")
+    if (not isinstance(bindings["pageContentDigest"], str)
+            or not re.fullmatch("[a-f0-9]{64}", bindings["pageContentDigest"])):
+        raise InstallationBlocked("Missing independent approved page content digest")
     editor = https(captured.get("editorUrl"))
     if (not re.fullmatch(rf"/(?:v2/)?location/{client.location}/page-builder/{page_id}/?", editor.path)
             or f"{editor.scheme}://{editor.netloc}" != client.origin or editor.query):
@@ -52,7 +59,8 @@ def _validate(client, name, plan, bindings):
             or any(piece in (".", "..") for piece in canonical.path.split("/"))
             or not re.fullmatch(r"/[A-Za-z0-9_/-]+", canonical.path)):
         raise InstallationBlocked("Unapproved canonical Skill 6 page source")
-    if not isinstance(captured.get("fields"), dict):
+    fields = captured.get("fields")
+    if not valid_page_fields(fields):
         raise InstallationBlocked("Supply observed native response field paths")
     return captured, expected, canonical
 

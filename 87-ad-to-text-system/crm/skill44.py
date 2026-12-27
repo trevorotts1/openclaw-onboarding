@@ -612,6 +612,9 @@ class Workflow:
 
     def create(self, plan, bindings, journal):
         from .provider import workflow_digest
+        from .principal_binding import check_environment
+        # Revalidate the reviewed principal before any approval request or retry.
+        check_environment(self.principal_binding)
         packet = operator_input(self.client, plan, bindings)
         intent = packet["intent"]
         draft = intent["draft"]
@@ -788,10 +791,14 @@ class Workflow:
         resume_id = None
         if "workflow" in journal.state["operations"] and not entry:
             # journal.apply treats a falsy entry as absent (`if entry:`): an empty
-            # placeholder is the "not started" state. Take its observe-before-write
-            # path; a real recorded intent is handled by the block below.
+            # placeholder is the "not started" state. Reconcile it with an
+            # independent read first, then require the normal live approval and
+            # gate before any write; a real recorded intent is handled below.
             with self.locks.WriteLock(self.location):
-                return apply()
+                if observe(None, None) is not None:
+                    raise InstallationBlocked(
+                        "unbound or duplicate workflow, reconcile before continuing")
+            entry = None
         if entry is not None:
             require(isinstance(entry, dict) and entry.get("fingerprint") == expected,
                     "workflow: saved intent conflicts with this revision")

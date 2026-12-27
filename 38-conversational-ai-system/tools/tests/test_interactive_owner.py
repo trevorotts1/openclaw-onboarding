@@ -434,6 +434,21 @@ class NativeGhlOwnerTests(unittest.TestCase):
         self.assertEqual(verdict["status"], "accepted")
         self.assertEqual(verdict["route"]["kind"], owner.OWNER_NATIVE_GHL)
 
+    def test_explicit_bundle_cannot_replace_contract_owner(self):
+        named = self.write_bundle({"kind": "openclaw_inbound"})
+        other = self.tmp / "other.json"
+        other.write_text(json.dumps({"reply_owner": {"kind": "native_ghl"}}))
+        contract = self.tmp / "contract.json"
+        contract.write_text(json.dumps(self.native_doc(named.name)))
+        verdict = owner.resolve_contract(contract, launch_bundle=str(other))
+        self.assertEqual(verdict["status"], "refused")
+        self.assertTrue(verdict["errors"][0].startswith(owner.OWNER_NOT_VERIFIED))
+        self.write_bundle({"kind": "native_ghl"})
+        for path in (None, str(named)):
+            with self.subTest(path=path):
+                verdict = owner.resolve_contract(contract, launch_bundle=path)
+                self.assertEqual(verdict["status"], "accepted")
+
     def test_this_module_never_judges_translation_approval(self):
         # The launch gate owns REPLY_OWNER_TRANSLATION. A bundle that names
         # native_ghl but carries no approval marker is still admitted HERE, and
