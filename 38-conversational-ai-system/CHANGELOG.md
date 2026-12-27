@@ -1,3 +1,9 @@
+## [2.0.233] - 2026-12-26 - Skill 87 conversation handoff
+
+- Bind admission and reply to the same verified event, business, campaign, contact, line, playbook and current conversation owner.
+- Preserve the provider contact for delivery and use the verified local identity for consent and takeover.
+- Pass the actual message and channel through the existing gated sender.
+
 ## [2.0.231] - 2026-12-24 - Priority Code workflow verification
 
 - Record reviewed SMS Priority Code triggers in workflow contracts.
