@@ -218,6 +218,14 @@ class RequiredAllowedTypeRangeLength(Base):
 
 
 class CatalogRecordDrivesChecks(Base):
+    def test_4k_is_normalized_without_normalizing_720p(self):
+        for expected in ("4K", "4k"):
+            schema = {"properties": {"resolution": {"enum": [expected, "720P"]}}}
+            for supplied, result in ((expected.swapcase(), expected), ("720p", "720p")):
+                payload = {"resolution": supplied}
+                K.canon_resolution(schema, payload)
+                self.assertEqual(payload["resolution"], result)
+
     def test_record_carries_the_live_spec_and_validation_follows_it(self):
         a, tr, c = self.checks()
         a.cmd_validate(SPEC, VALID)  # caches the live schema the K2 catalog record reads

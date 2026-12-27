@@ -792,9 +792,12 @@ def execute_write(
     if idempotency_probe is not None:
         try:
             existing = idempotency_probe()
-        except Exception as exc:  # noqa: BLE001
-            existing = None
-            log(f"idempotency probe raised (treated as not-found): {exc}")
+        except Exception:  # noqa: BLE001
+            # An inventory error cannot prove absence. Keep private details out of receipts.
+            error = "Idempotency probe failed. Reconcile existing objects before retrying."
+            log(error)
+            return _finish("failed", None, None, {"ok": False}, error=error,
+                           board_note=BOARD_NOTE[Action.STOP_REPORT])
         if existing:
             step = obj.rails[0]
             d = tier_disclosure(step, "idempotency reuse")

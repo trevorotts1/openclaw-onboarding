@@ -370,6 +370,10 @@ def _produce_locked(job, journal, workspace, plan, root, approval, assets, emit,
             else:
                 adapter = adapter or _adapter_path()
                 if not receipt.get("taskId"):
+                    committed = sum(max(item.get("reservedCents", 0), item.get("chargedCents", 0)) for item in items.values())
+                    pending = [other for other in plan if other not in assets and not items.get(other, {}).get("taskId")]
+                    if committed + _cents(bound) * len(pending) > cap:
+                        raise CreativeBlocked("The batch would exceed the owner-approved image generation cap.")
                     request = workspace / f"request-{variant}.json"
                     image_input = {
                         "prompt": prompt, "aspect_ratio": "9:16" if height == 1920 else "1:1",

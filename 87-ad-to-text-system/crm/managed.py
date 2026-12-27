@@ -19,6 +19,26 @@ APP_ORIGINS = {"https://app.gohighlevel.com", "https://app.convertandflow.com"}
 CAPTURE_LIFETIME = 24 * 60 * 60
 
 
+def _is_external(plan=None, bindings=None):
+    """Use the frozen responder classification without breaking older profiles."""
+    try:
+        from .plan import is_external
+    except ImportError:
+        is_external = None
+    if callable(is_external):
+        return bool(is_external(plan, bindings))
+    try:
+        from .plan import EXTERNAL_RESPONDERS
+    except ImportError:
+        responders = ("openclaw", "crm_sender_pro")
+    else:
+        responders = tuple(EXTERNAL_RESPONDERS)
+    for source in (plan, bindings):
+        if isinstance(source, dict) and source.get("conversationResponder") in responders:
+            return True
+    return False
+
+
 def _render_ats(value, values):
     """Render the frozen $ATS placeholders exactly like routes.verify_saved_graph."""
     if isinstance(value, str) and value.startswith("$ATS."):
@@ -98,6 +118,13 @@ class ManagedClient:
             raise InstallationBlocked(f"Managed CRM capability is missing {field}")
         return value
 
+    def _require_external_routes(self, *, require_api=True):
+        api = self.routes.get("workflowApi")
+        if (api is not None and api != "managed") or self.routes.get("workflowDriver") != "skill44-draft":
+            raise InstallationBlocked("External conversations require the managed Skill 44 workflow driver")
+        if require_api and api != "managed":
+            raise InstallationBlocked("External conversations require the managed workflow API")
+
     def _calendar(self, goal, location):
         evidence = self._section("calendar")
         identifier = native_id(evidence.get("id"))
@@ -113,6 +140,8 @@ class ManagedClient:
             raise InstallationBlocked("Native calendar, required fields, deposits or routing are unconfirmed")
         link = evidence.get("url")
         if (https(link).path.rstrip("/") != "/widget/bookings/" + str(raw.get("widgetSlug"))
+                or not location.get("timezone")
+                or any(raw[key] != goal["timeZone"] for key in ("timezone", "timeZone") if key in raw)
                 or location.get("timezone") != goal["timeZone"]):
             raise InstallationBlocked("Calendar widget or timezone differs from the scoped binding")
         return {"id": identifier, "locationId": self.location, "active": True,
@@ -137,10 +166,20 @@ class ManagedClient:
                 or target.get("url") != plan["url"]
                 or target.get("owner") != plan["owner"] or target.get("backupOwner") != plan["backupOwner"]):
             raise InstallationBlocked("Native workspace and approved routing identities differ")
+        external = _is_external(plan)
+        if external:
+            self._require_external_routes()
         capture = self._section("guard")
         from .routes import guard_contract
         guard_contract(plan, capture)
-        if (capture.get("url") != plan["guard"] or capture.get("scope") != self.scope
+        if external:
+            if (capture.get("url") != plan["guard"] or capture.get("scope") != self.scope
+                    or not capture.get("evidenceRef") or capture.get("contactLock") is not True
+                    or capture.get("enforcedBeforeAssignment") is not True
+                    or capture.get("runtime") not in (plan["conversationResponder"], "external", "native_ghl")
+                    or capture.get("competingResponder") is not False):
+                raise InstallationBlocked("A location-specific trusted guard with sole external ownership is required")
+        elif (capture.get("url") != plan["guard"] or capture.get("scope") != self.scope
                 or not capture.get("evidenceRef") or capture.get("contactLock") is not True
                 or capture.get("enforcedBeforeAssignment") is not True or capture.get("runtime") != "native_ghl"
                 or capture.get("competingResponder") is not False):
@@ -158,13 +197,23 @@ class ManagedClient:
                   "nativeOnly": True, "guardAuthenticated": True, "ownershipEnforced": True,
                   "owner": target["owner"], "backupOwner": target["backupOwner"], "goalReady": True,
                   "knowledgeBaseIds": target.get("knowledgeBaseIds", []), "seo": seo}
+        if external:
+            result["workflowDriver"] = routes.get("workflowDriver")
+            responder = plan.get("responderBinding")
+            if not responder:
+                responder = {"conversationResponder": plan.get("conversationResponder"),
+                             "responderDigest": plan.get("responderDigest")}
+                if not responder["conversationResponder"] or not responder["responderDigest"]:
+                    raise InstallationBlocked("External installation lacks a verified responder binding")
+            result["responderBinding"] = responder
         if plan["goal"] == "book":
             result["calendar"] = self._calendar(plan["goalFields"], location)
         result["guidanceNeedsNativeAction"] = target.get("guidanceNeedsNativeAction") is True
-        if routes["agentApi"] == "v3":
-            result["smsPrimaryId"] = self.sms_primary(plan)
-        from .activation import check_actions
-        check_actions(self, plan, result)
+        if not external:
+            if routes["agentApi"] == "v3":
+                result["smsPrimaryId"] = self.sms_primary(plan)
+            from .activation import check_actions
+            check_actions(self, plan, result)
         return result
 
     def sms_primary(self, plan, *, target_id=None):
@@ -175,6 +224,8 @@ class ManagedClient:
                                       agents, target_id=target_id)
 
     def checked_responder(self, plan, identifier, raw, expected_primary=None):
+        if _is_external(plan):
+            raise InstallationBlocked("External conversations have no native responder")
         identifier = native_id(identifier)
         if (not isinstance(raw, dict) or raw.get("id") != identifier
                 or raw.get("locationId", self.location) != self.location
@@ -308,18 +359,30 @@ class ManagedClient:
         capture = self._section("workflowCapture")
         if capture.get("offer") != plan["offer"] or capture.get("scope") != self.scope:
             raise InstallationBlocked("Guarded workflow capture does not bind this approved offer")
-        if self.routes.get("workflowDriver") == "skill44-draft":
-            from .skill44 import bind_reference
-            capture = bind_reference(self, plan, capture)
+        external = _is_external(plan, bindings)
+        driver = self.routes.get("workflowDriver")
+        if external and driver != "skill44-draft":
+            raise InstallationBlocked("External conversations require the managed Skill 44 workflow driver")
+        if driver == "skill44-draft":
+            if external:
+                from .skill44 import bind_external_capture
+                capture = bind_external_capture(self, plan, capture)
+            else:
+                from .skill44 import bind_reference
+                capture = bind_reference(self, plan, capture)
         return {**capture, "guardBinding": self._section("guard")}
 
     def agent_action_capture(self, plan, agent_id):
+        if _is_external(plan):
+            raise InstallationBlocked("External conversations have no native agent action capture")
         capture = self._section("agentActionCapture")
         if capture.get("scope") != self.scope or capture.get("knowledgeVersion") != plan["knowledgeVersion"]:
             raise InstallationBlocked("Native agent action capture was prepared for a different translation")
         return capture
 
     def validate_agent_actions(self, plan, readiness, specs):
+        if _is_external(plan):
+            raise InstallationBlocked("External conversations have no native agent actions")
         capture = self._section("agentActionCapture")
         expected = capture.get("actionBindings")
         if (not isinstance(expected, dict) or expected.get("payloadDigest") != digest(specs)
@@ -343,6 +406,8 @@ class ManagedClient:
         return plan["goal"] == "guide"
 
     def agent_settings(self, plan, agent_id):
+        if _is_external(plan):
+            raise InstallationBlocked("External conversations have no native agent settings")
         hours = self._section("agentActionCapture").get("workingHours")
         from .provider import _matches, validate_working_hours
         validate_working_hours(hours)
@@ -363,6 +428,8 @@ class ManagedClient:
                 and rows[0].get("folderId") == folder_id and rows[0].get("name") == plan["name"])
 
     def ensure_agent(self, plan, state):
+        if _is_external(plan):
+            raise InstallationBlocked("External conversations have no native agent")
         fields = ("mode", "nonPrimary", "runtime", "translationReceipt")
         observed = capture_operation(self, state, "agent-create", plan, {}, fields)
         modes = ("off", "auto-pilot") if "agent-arm" in state.state["operations"] else ("off",)
@@ -372,12 +439,16 @@ class ManagedClient:
         return self.ensure_agent_actions(plan, observed["id"], state)
 
     def ensure_agent_actions(self, plan, agent_id, state):
+        if _is_external(plan):
+            raise InstallationBlocked("External conversations have no native agent actions")
         fields = ("mode", "nonPrimary", "runtime", "translationReceipt")
         return capture_operation(self, state, "agent-actions", plan, {"agentId": agent_id}, fields,
                                  known_id=agent_id)
 
     def ensure_guarded_workflow(self, plan, bindings, state):
         from .provider import workflow_digest
+        if _is_external(plan, bindings):
+            self._require_external_routes(require_api=False)
         if self.routes.get("workflowDriver") == "skill44-draft":
             from .skill44 import Workflow
             return Workflow(self).create(plan, bindings, state)
@@ -425,6 +496,15 @@ class ManagedClient:
         from .provider import workflow_digest
 
         workflow_id = native_id(bindings.get("workflowId"))
+        external = _is_external(plan, bindings)
+        if external:
+            self._require_external_routes(require_api=False)
+            if (bindings.get("workflowApi") != "managed"
+                    or not isinstance(bindings.get("workflowFolderId"), str)
+                    or not bindings.get("workflowFolderId")
+                    or not isinstance(bindings.get("workflowDigest"), str)
+                    or not bindings.get("workflowDigest")):
+                raise InstallationBlocked("External workflow handoff requires the managed workflow binding")
         if bindings.get("workflowApi") == "v3":
             observed = self.api.workflow_definition(workflow_id)
         elif self.routes.get("workflowDriver") == "skill44-draft":
@@ -449,6 +529,37 @@ class ManagedClient:
                              skill44Receipt=digest([self.scope, workflow_id, bindings["workflowDigest"], report, dependencies]))
 
     def check_workflow_graph(self, plan, bindings, definition, *, draft=False, saved_observed=None):
+        if _is_external(plan, bindings):
+            self._require_external_routes(require_api=False)
+            proof = self._section("skill44")
+            if (proof.get("scope") != self.scope or not plan.get("prefix")
+                    or proof.get("prefix") != plan.get("prefix")
+                    or not plan.get("number") or proof.get("line") != plan.get("number")
+                    or proof.get("formIds") != []
+                    or not proof.get("captureEvidenceRef")
+                    or not proof.get("folderEvidenceRef")
+                    or not plan.get("folder")
+                    or proof.get("workflowFolderName") != plan.get("folder")):
+                raise InstallationBlocked("Skill 44 role, line, folder and guard evidence is incomplete")
+            folder_id = native_id(proof.get("workflowFolderId"))
+            capture = self.workflow_capture(plan, bindings)
+            from .routes import verify_saved_graph
+            root_id = verify_saved_graph(plan, bindings, capture, self._section("guard"),
+                                         definition, managed=bindings.get("workflowApi") != "v3")
+            if (not plan.get("name")
+                    or definition.get("name", plan.get("name")) != plan.get("name")
+                    or definition.get("folderId", folder_id) != folder_id
+                    or definition.get("targetActionId", root_id) != root_id):
+                raise InstallationBlocked("Saved workflow identity or folder binding changed")
+            if draft:
+                if saved_observed is not None:
+                    raise InstallationBlocked("Draft intent cannot claim a saved workflow")
+            else:
+                if (not isinstance(saved_observed, dict)
+                        or saved_observed.get("definition") != definition
+                        or saved_observed.get("warnings")):
+                    raise InstallationBlocked("Independent saved workflow readback is required")
+            return {"verdict": "PASS"}, {"verdict": "PASS", "ats_saved_trigger_guard": "passed"}
         from importlib.util import module_from_spec, spec_from_file_location
         proof = self._section("skill44")
         if (proof.get("scope") != self.scope or proof.get("prefix") != plan["prefix"]
@@ -582,6 +693,8 @@ class ManagedClient:
         return page_operation(self, name, plan, bindings, mutate)
 
     def observe(self, name, plan, bindings, key):
+        if _is_external(plan, bindings) and (name.startswith("agent-") or name == "handoff-active"):
+            raise InstallationBlocked(f"External installations do not support the native {name} operation")
         if name in ("deployment-prepare", "deployment-open", "deployment-hold", "deployment-resume-ready",
                     "deployment-archive", "deployment-restore"):
             return self._deployment(name, plan, bindings, key, "observe")
@@ -631,6 +744,8 @@ class ManagedClient:
         raise InstallationBlocked(f"No supported managed readback for {name}")
 
     def mutate(self, name, plan, bindings, key):
+        if _is_external(plan, bindings) and (name.startswith("agent-") or name == "handoff-active"):
+            raise InstallationBlocked(f"External installations do not support the native {name} operation")
         if name in ("deployment-prepare", "deployment-open", "deployment-hold", "deployment-resume-ready",
                     "deployment-archive", "deployment-restore"):
             result = self._deployment(name, plan, bindings, key, "mutate")

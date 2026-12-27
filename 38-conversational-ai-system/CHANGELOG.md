@@ -1,3 +1,18 @@
+## [2.0.235] - 2026-12-27 - Verify the native conversation handoff
+
+- Validate the reply owner and the selected playbook and offer knowledge version against the launch bundle.
+
+## [2.0.234] - 2026-12-26 - Recheck consent before dispatch
+
+- Block an Ad to Text reply when the contact opts out, a human takes over, or the campaign claim changes after the first check.
+- Keep the final consent check active when combining delivery rules. Read the inbox within the existing dispatch transaction to avoid a nested SQLite transaction.
+
+## [2.0.233] - 2026-12-26 - Skill 87 conversation handoff
+
+- Bind admission and reply to the same verified event, business, campaign, contact, line, playbook and current conversation owner.
+- Preserve the provider contact for delivery and use the verified local identity for consent and takeover.
+- Pass the actual message and channel through the existing gated sender.
+
 ## [2.0.231] - 2026-12-24 - Priority Code workflow verification
 
 - Record reviewed SMS Priority Code triggers in workflow contracts.

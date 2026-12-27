@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
+import re
 
 from .fence import fenced, require_fence
 from .guard import claim_inbound
@@ -15,6 +16,178 @@ from .plan import IDENTITY, identity, install_plan
 from .provider import ensure_agent, ensure_workflow, managed_client, workflow_digest, captured_working_hours
 
 __all__ = ["InstallationBlocked", "claim_inbound", "command", "install", "upload_media"]
+
+_EXTERNAL_BINDING_ORDER = (
+    "funnelId", "funnelFolderId", "pageId", "stepId", "conversationResponder",
+    "responderDigest", "workflowId", "url", "pageContentDigest", "workflowDigest",
+    "skill44Receipt", "workflowApi", "workflowDriver",
+)
+_FORBIDDEN_EXTERNAL_KEYS = ("agentId", "agentName", "translationReceipt")
+
+
+def _is_external(plan=None, bindings=None):
+    """Classify an external plan or deployment by its verified responder binding."""
+    try:
+        from . import plan as plan_module
+        checker = getattr(plan_module, "is_external", None)
+    except ImportError:
+        checker = None
+    if callable(checker):
+        try:
+            return bool(checker(plan=plan, bindings=bindings))
+        except TypeError:
+            return bool(checker(plan, bindings))
+    for source in (plan, bindings):
+        if isinstance(source, dict) and "conversationResponder" in source:
+            return True
+    return False
+
+
+def _external_responders():
+    try:
+        from . import plan as plan_module
+        return tuple(getattr(plan_module, "EXTERNAL_RESPONDERS",
+                             ("openclaw", "crm_sender_pro")))
+    except ImportError:
+        return ("openclaw", "crm_sender_pro")
+
+
+def _require_external_responder_binding(plan, bindings=None, record=None):
+    """Require a plan and optional bindings to match a verified responder record."""
+    responders = _external_responders()
+    if not isinstance(plan, dict):
+        raise InstallationBlocked("External installation plan must be a JSON object")
+    responder = plan.get("conversationResponder")
+    responder_digest = plan.get("responderDigest")
+    if (not isinstance(responder, str) or responder not in responders
+            or not isinstance(responder_digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", responder_digest)):
+        raise InstallationBlocked("External plan is missing its verified responder binding")
+    planned = plan.get("responderBinding")
+    if planned is not None:
+        if (not isinstance(planned, dict)
+                or planned.get("schema") != "ats.responder-binding.v1"
+                or planned.get("conversationResponder") != responder
+                or digest(planned) != responder_digest):
+            raise InstallationBlocked("External plan responder binding does not match its digest")
+        scope = planned.get("scope")
+        if not isinstance(scope, dict):
+            raise InstallationBlocked("External plan responder binding scope is missing")
+        for key in ("companyId", "workspaceId", "locationId", "installationId"):
+            if key in plan and scope.get(key) != plan.get(key):
+                raise InstallationBlocked("External plan responder scope differs from the installation")
+    if record is not None:
+        if (not isinstance(record, dict)
+                or record.get("schema") != "ats.responder-binding.v1"
+                or record.get("conversationResponder") != responder
+                or digest(record) != responder_digest):
+            raise InstallationBlocked("Verified responder binding differs from the frozen plan")
+    if bindings is not None:
+        if (not isinstance(bindings, dict)
+                or bindings.get("conversationResponder") != responder
+                or bindings.get("responderDigest") != responder_digest):
+            raise InstallationBlocked("External bindings do not match the frozen plan responder")
+    return responder_digest
+
+
+def _validate_external_bindings(plan, bindings, *, complete=True):
+    try:
+        from . import plan as plan_module
+        validator = getattr(plan_module, "validate_external_bindings", None)
+    except ImportError:
+        validator = None
+    if callable(validator):
+        result = validator(bindings, plan, complete=complete)
+        if result is False:
+            raise InstallationBlocked("External deployment bindings do not match the frozen plan")
+        return bindings
+    if not isinstance(bindings, dict):
+        raise InstallationBlocked("External deployment bindings must be a JSON object")
+    for key in _FORBIDDEN_EXTERNAL_KEYS:
+        if key in bindings:
+            raise InstallationBlocked(
+                "External deployment bindings must omit native agent and translation fields")
+    responder = bindings.get("conversationResponder")
+    responder_digest = bindings.get("responderDigest")
+    if (not isinstance(responder, str) or responder not in _external_responders()
+            or not isinstance(responder_digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", responder_digest)):
+        raise InstallationBlocked("External deployment bindings require a verified responder binding")
+    if plan is not None:
+        if (not isinstance(plan, dict)
+                or plan.get("conversationResponder") != responder
+                or plan.get("responderDigest") != responder_digest):
+            raise InstallationBlocked("External installation plan responder does not match the bindings")
+    if complete:
+        for key in _EXTERNAL_BINDING_ORDER:
+            value = bindings.get(key)
+            if not isinstance(value, str) or not value.strip():
+                raise InstallationBlocked(f"External deployment bindings require {key}")
+        if (bindings.get("workflowApi") != "managed"
+                or bindings.get("workflowDriver") != "skill44-draft"):
+            raise InstallationBlocked("External deployment bindings require the managed Skill 44 route")
+        if "bindingDigest" in bindings and bindings["bindingDigest"] != _external_binding_digest(bindings):
+            raise InstallationBlocked("External binding digest does not match the frozen bindings")
+    return bindings
+
+
+def _external_binding_digest(bindings):
+    try:
+        from . import plan as plan_module
+        helper = getattr(plan_module, "external_binding_digest", None)
+    except ImportError:
+        helper = None
+    if callable(helper):
+        return helper(bindings)
+    if not isinstance(bindings, dict):
+        raise InstallationBlocked("External deployment bindings must be a JSON object")
+    ordered = []
+    for key in _EXTERNAL_BINDING_ORDER:
+        if key not in bindings:
+            raise InstallationBlocked(f"External deployment bindings are missing {key}")
+        ordered.append(bindings[key])
+    return digest(ordered)
+
+
+def _refresh_external_binding_digest(bindings):
+    if "bindingDigest" in bindings:
+        bindings["bindingDigest"] = _external_binding_digest(bindings)
+
+
+def _require_external_install_responder(job, plan):
+    """Re-read the operator responder files and require the frozen external plan."""
+    responders = _external_responders()
+    if not isinstance(plan, dict) or plan.get("conversationResponder") not in responders:
+        raise InstallationBlocked("External installation requires a verified external conversation responder")
+    try:
+        from . import plan as plan_module
+        verifier = getattr(plan_module, "verify_external_responder", None)
+    except ImportError:
+        verifier = None
+    if not callable(verifier):
+        raise InstallationBlocked("Verified external responder validation is unavailable")
+    record = verifier(job, plan)
+    if (not isinstance(record, dict)
+            or record.get("schema") != "ats.responder-binding.v1"
+            or record.get("conversationResponder") != plan.get("conversationResponder")
+            or not isinstance(record.get("scope"), dict)):
+        raise InstallationBlocked("Verified external responder binding is incomplete")
+    _require_external_responder_binding(plan, record=record)
+    planned = plan.get("responderBinding")
+    if planned is not None and (not isinstance(planned, dict) or digest(planned) != digest(record)):
+        raise InstallationBlocked("Frozen responder binding does not match the verified operator binding")
+    for source in (job, plan):
+        if isinstance(source, dict) and "approvals" in source:
+            approvals = source.get("approvals")
+            if (not isinstance(approvals, dict)
+                    or approvals.get("plan") is not True
+                    or approvals.get("crmWrites") is not True
+                    or approvals.get("publish") is not True
+                    or approvals.get("nativeTranslation") is not False):
+                raise InstallationBlocked(
+                    "External installation approvals must include plan, crmWrites and publish "
+                    "and withhold native translation")
+    return record
 
 
 def _verify_readiness(plan, readiness):
@@ -33,6 +206,47 @@ def _verify_readiness(plan, readiness):
                 or ("calendarId" in plan["goalFields"] and calendar.get("id") != plan["goalFields"]["calendarId"])
                 or ("bookingLink" in plan["goalFields"] and calendar.get("url") != plan["goalFields"]["bookingLink"])):
             raise InstallationBlocked("The CRM did not independently reconcile the approved active calendar")
+    if _is_external(plan):
+        driver = readiness.get("workflowDriver")
+        if driver is None:
+            for key in ("routeFields", "routes"):
+                fields = readiness.get(key)
+                if isinstance(fields, dict) and fields.get("workflowDriver") is not None:
+                    driver = fields.get("workflowDriver")
+                    break
+        if readiness.get("workflowApi") != "managed" or driver != "skill44-draft":
+            raise InstallationBlocked("External installation requires the managed Skill 44 workflow transport")
+        observed = readiness.get("responderBinding")
+        if observed is not None:
+            planned = plan.get("responderBinding")
+            planned_digest = plan.get("responderDigest")
+            planned_responder = plan.get("conversationResponder")
+            if isinstance(observed, str):
+                if not re.fullmatch(r"[0-9a-f]{64}", observed):
+                    raise InstallationBlocked("External responder binding evidence is malformed")
+                expected_digest = digest(planned) if isinstance(planned, dict) else planned_digest
+                if observed != expected_digest:
+                    raise InstallationBlocked(
+                        "External responder binding evidence does not match the frozen plan")
+            elif isinstance(observed, dict):
+                if observed.get("conversationResponder") != planned_responder:
+                    raise InstallationBlocked(
+                        "External responder binding evidence names another responder")
+                if "schema" in observed or "scope" in observed:
+                    if isinstance(planned, dict):
+                        if observed != planned:
+                            raise InstallationBlocked(
+                                "External responder binding evidence does not match the frozen plan")
+                    elif (observed.get("schema") != "ats.responder-binding.v1"
+                            or digest(observed) != planned_digest):
+                        raise InstallationBlocked(
+                            "External responder binding evidence does not match the frozen plan")
+                elif ("responderDigest" in observed
+                        and observed.get("responderDigest") != planned_digest):
+                    raise InstallationBlocked(
+                        "External responder digest evidence does not match the frozen plan")
+            else:
+                raise InstallationBlocked("External responder binding evidence is malformed")
 
 
 def _operation(state, bridge, name, plan, bindings, required, fields, *, expected_id=None):
@@ -96,6 +310,43 @@ def _require_publish(plan):
         raise InstallationBlocked("Campaign publication is unavailable under the current approval or draft-only setting")
 
 
+def _require_native_install_responder(job, plan):
+    """Require the verified installation responder binding to permit native setup."""
+    state_dir = os.environ.get("AD_TO_TEXT_CRM_STATE_DIR", "")
+    if not isinstance(state_dir, str) or not state_dir.strip():
+        raise InstallationBlocked(
+            "Verified installation responder binding source is absent: "
+            "AD_TO_TEXT_CRM_STATE_DIR is not configured")
+
+    def value(source, key):
+        if not isinstance(source, dict):
+            return None
+        candidate = source.get(key)
+        return candidate if isinstance(candidate, str) and candidate.strip() else None
+
+    expected = {}
+    for key in ("companyId", "workspaceId", "locationId"):
+        selected = value(plan, key)
+        if selected is None:
+            raise InstallationBlocked(
+                f"Verified installation scope is missing {key} for responder binding")
+        expected[key] = selected
+    installation_id = value(job, "installationId") or value(plan, "installationId")
+    if installation_id is None:
+        raise InstallationBlocked(
+            "Verified installation scope is missing installationId for responder binding")
+    expected["installationId"] = installation_id
+    origin = (job.get("origin") or job.get("commandOrigin")) if isinstance(job, dict) else None
+    if origin is not None:
+        expected["origin"] = origin
+    if isinstance(job, dict) and job.get("tenantId") is not None:
+        expected["tenantId"] = job.get("tenantId")
+
+    from .responder import load_installation_binding, require_native_install
+    binding = load_installation_binding(state_dir, expected)
+    return require_native_install(binding, scope=expected)
+
+
 def _monitor(emit, stage, action):
     emit(stage, "running", {})
     try:
@@ -123,6 +374,9 @@ def _recheck(bridge, plan, bindings):
     current = bridge.preflight(plan)
     _verify_readiness(plan, current)
     bridge.verify_agent(plan, bindings, current, armed=True)
+    if _is_external(plan, bindings):
+        _validate_external_bindings(plan, bindings)
+        _require_external_responder_binding(plan, bindings)
     observed = bridge.observe("workflow-handoff", plan, bindings, digest(["readback", bindings["workflowId"]]))
     if (not observed or observed.get("id") != bindings["workflowId"]
             or observed.get("skill44Receipt") != bindings.get("skill44Receipt")
@@ -134,12 +388,74 @@ def _recheck(bridge, plan, bindings):
 
 def reconcile_import(bridge, plan, saved, observed):
     """Adopt only independently observed resources. This path cannot write to the provider."""
+    external = _is_external(plan, saved)
+    if external:
+        _require_external_responder_binding(plan)
+        for label, source in (("plan", plan), ("saved", saved)):
+            if not isinstance(source, dict):
+                raise InstallationBlocked(f"External {label} binding must be a JSON object")
+            for key in _FORBIDDEN_EXTERNAL_KEYS:
+                if key in source:
+                    raise InstallationBlocked(
+                        "External import must omit native agent and translation fields")
+        if (saved.get("conversationResponder") != plan.get("conversationResponder")
+                or saved.get("responderDigest") != plan.get("responderDigest")):
+            raise InstallationBlocked("Imported bindings do not match the verified responder plan")
+        if "responderBinding" in saved:
+            saved_binding = saved.get("responderBinding")
+            if isinstance(saved_binding, str):
+                if saved_binding != plan.get("responderDigest"):
+                    raise InstallationBlocked("Imported responder binding does not match the verified plan")
+            elif (not isinstance(saved_binding, dict)
+                    or saved_binding.get("schema") != "ats.responder-binding.v1"
+                    or saved_binding.get("conversationResponder") != plan.get("conversationResponder")
+                    or digest(saved_binding) != plan.get("responderDigest")):
+                raise InstallationBlocked("Imported responder binding does not match the verified plan")
+        routes = getattr(bridge, "routes", {})
+        if (routes.get("workflowApi") != "managed"
+                or routes.get("workflowDriver") != "skill44-draft"):
+            raise InstallationBlocked("External import requires the managed Skill 44 workflow route")
     fragment = saved.get("fragment")
     if (not isinstance(fragment, str) or digest(fragment) != plan.get("fragmentDigest")
             or observed.get("contentDigest") != plan.get("fragmentDigest")
             or observed.get("published") is not True or observed.get("singleResponder") is not True
             or observed.get("url") != plan["url"] or saved.get("url") != plan["url"]):
         raise InstallationBlocked("The imported page or sole responder does not match the approved plan")
+    if external:
+        for key in ("funnelFolderId", "mediaFolderId", "workflowFolderId", "funnelId",
+                    "pageId", "stepId", "workflowId"):
+            if native_id(saved.get(key)) != observed.get(key):
+                raise InstallationBlocked("The imported resources do not match native readback")
+        if (observed.get("workflowApi") not in (None, "managed")
+                or observed.get("workflowDriver") not in (None, "skill44-draft")):
+            raise InstallationBlocked("Imported workflow transport differs from the external contract")
+        if (not isinstance(observed.get("workflowDigest"), str) or not observed.get("workflowDigest")
+                or not isinstance(observed.get("skill44Receipt"), str)
+                or not observed.get("skill44Receipt")):
+            raise InstallationBlocked("Imported workflow evidence is incomplete")
+        imported = dict(saved)
+        for key in _FORBIDDEN_EXTERNAL_KEYS:
+            imported.pop(key, None)
+        imported.pop("workflowDriver", None)
+        bindings = {**imported,
+                    "conversationResponder": plan.get("conversationResponder"),
+                    "responderDigest": plan.get("responderDigest"),
+                    "published": True, "workflowApi": bridge.routes["workflowApi"],
+                    "pageContentDigest": hashlib.sha256(fragment.encode()).hexdigest(),
+                    "workflowDigest": observed.get("workflowDigest"),
+                    "skill44Receipt": observed.get("skill44Receipt")}
+        if "workflowDriver" in bridge.routes:
+            bindings["workflowDriver"] = bridge.routes["workflowDriver"]
+        if all(key in bindings for key in _EXTERNAL_BINDING_ORDER):
+            bindings["bindingDigest"] = _external_binding_digest(bindings)
+        _validate_external_bindings(plan, bindings)
+        _recheck(bridge, plan, bindings)
+        publication = bridge.observe("page-publish", plan, bindings, digest(["import", bindings["pageId"]]))
+        if (not publication or publication.get("id") != bindings["pageId"]
+                or publication.get("published") is not True
+                or publication.get("pageContentDigest") != bindings["pageContentDigest"]):
+            raise InstallationBlocked("The external publication needs native and live URL evidence")
+        return bindings
     for key in ("agentId", "workflowId", "pageId", "funnelId", "stepId", "funnelFolderId",
                 "mediaFolderId", "workflowFolderId"):
         if native_id(saved.get(key)) != observed.get(key):
@@ -166,51 +482,66 @@ def reconcile_import(bridge, plan, saved, observed):
 def install(job: dict, fragment: str, journal: Path, emit) -> dict:
     plan = install_plan(job, fragment)
     scope = identity(job)
+    external = _is_external(plan)
+    external_record = None
+    if external:
+        external_record = _require_external_install_responder(job, plan)
+    else:
+        _require_native_install_responder(job, plan)
     api = HighLevel(plan["locationId"])
     bridge = managed_client(job)
-    initial_actions = bridge.agent_action_capture(plan, None)
-    initial_hours_digest = digest(captured_working_hours(initial_actions))
+    initial_hours_digest = None
+    if not external:
+        initial_actions = bridge.agent_action_capture(plan, None)
+        initial_hours_digest = digest(captured_working_hours(initial_actions))
     with open_journal(journal, scope) as state:
         readiness = bridge.preflight(plan)
         _verify_readiness(plan, readiness)
-        checked_actions = bridge.agent_action_capture(plan, None)
-        if digest(captured_working_hours(checked_actions)) != initial_hours_digest:
-            raise InstallationBlocked("The approved working hours changed during preflight")
+        if not external:
+            checked_actions = bridge.agent_action_capture(plan, None)
+            if digest(captured_working_hours(checked_actions)) != initial_hours_digest:
+                raise InstallationBlocked("The approved working hours changed during preflight")
         _pin(state, bridge)
         bindings = _monitor(emit, "page", lambda: draft_page(bridge, plan, readiness, fragment, state))
         bindings["mediaFolderId"] = campaign_media_folder(job, journal, api)
-        if readiness.get("agentApi") != "v3" or readiness.get("agentActionsApi") != "v3":
+        if not external and (readiness.get("agentApi") != "v3" or readiness.get("agentActionsApi") != "v3"):
             require_fence()
         prior = job.get("bindings", {})
-        from .provider import native_agent_body
-        agent_body = native_agent_body(plan, readiness)
-        action_settings = bridge.agent_action_capture(plan, None)
-        captured_working_hours(action_settings)
-        if digest(action_settings["workingHours"]) != initial_hours_digest:
-            raise InstallationBlocked("The approved working hours changed during installation")
-        responder_digest = digest([scope["companyId"], scope["workspaceId"], scope["locationId"],
-                                   scope["campaignId"], {k: v for k, v in agent_body.items() if k != "name"},
-                                   action_settings["actions"], action_settings["workingHours"],
-                                   plan["owner"], plan["backupOwner"]])
-        reuse = (prior.get("responderDigest") == responder_digest and prior.get("agentId")
-                 and prior.get("agentName") and readiness.get("agentApi") == "v3"
-                 and readiness.get("agentActionsApi") == "v3")
-        if reuse:
-            plan["agentName"] = prior["agentName"]
-            previous = {"agentId": native_id(prior["agentId"]),
-                        "translationReceipt": action_settings["translationReceipt"]}
-            _monitor(emit, "agent", lambda: bridge.verify_agent(plan, previous, readiness, armed=True))
-            agent = {"id": previous["agentId"], "mode": "auto-pilot", "runtime": "native_ghl",
-                     "nonPrimary": True, "translationReceipt": previous["translationReceipt"]}
+        if external:
+            bindings["conversationResponder"] = external_record["conversationResponder"]
+            bindings["responderDigest"] = digest(external_record)
+            for key in _FORBIDDEN_EXTERNAL_KEYS:
+                bindings.pop(key, None)
         else:
-            agent = _monitor(emit, "agent", lambda: ensure_agent(api, state, plan, readiness, bridge))
-        bindings.update(responderDigest=responder_digest, agentName=plan.get("agentName", plan["name"]))
-        modes = ("off", "auto-pilot") if reuse or "agent-arm" in state.state["operations"] else ("off",)
-        if (not isinstance(agent, dict) or agent.get("mode") not in modes or agent.get("nonPrimary") is not True
-                or agent.get("runtime") != "native_ghl" or not agent.get("translationReceipt")):
-            raise InstallationBlocked("Agent installation lacks a scoped native translation and inactive action receipt")
-        bindings.update(agentId=native_id(agent.get("id")), translationReceipt=agent["translationReceipt"])
-        bridge.verify_agent(plan, bindings, readiness, armed=agent.get("mode") == "auto-pilot")
+            from .provider import native_agent_body
+            agent_body = native_agent_body(plan, readiness)
+            action_settings = bridge.agent_action_capture(plan, None)
+            captured_working_hours(action_settings)
+            if digest(action_settings["workingHours"]) != initial_hours_digest:
+                raise InstallationBlocked("The approved working hours changed during installation")
+            responder_digest = digest([scope["companyId"], scope["workspaceId"], scope["locationId"],
+                                       scope["campaignId"], {k: v for k, v in agent_body.items() if k != "name"},
+                                       action_settings["actions"], action_settings["workingHours"],
+                                       plan["owner"], plan["backupOwner"]])
+            reuse = (prior.get("responderDigest") == responder_digest and prior.get("agentId")
+                     and prior.get("agentName") and readiness.get("agentApi") == "v3"
+                     and readiness.get("agentActionsApi") == "v3")
+            if reuse:
+                plan["agentName"] = prior["agentName"]
+                previous = {"agentId": native_id(prior["agentId"]),
+                            "translationReceipt": action_settings["translationReceipt"]}
+                _monitor(emit, "agent", lambda: bridge.verify_agent(plan, previous, readiness, armed=True))
+                agent = {"id": previous["agentId"], "mode": "auto-pilot", "runtime": "native_ghl",
+                         "nonPrimary": True, "translationReceipt": previous["translationReceipt"]}
+            else:
+                agent = _monitor(emit, "agent", lambda: ensure_agent(api, state, plan, readiness, bridge))
+            bindings.update(responderDigest=responder_digest, agentName=plan.get("agentName", plan["name"]))
+            modes = ("off", "auto-pilot") if reuse or "agent-arm" in state.state["operations"] else ("off",)
+            if (not isinstance(agent, dict) or agent.get("mode") not in modes or agent.get("nonPrimary") is not True
+                    or agent.get("runtime") != "native_ghl" or not agent.get("translationReceipt")):
+                raise InstallationBlocked("Agent installation lacks a scoped native translation and inactive action receipt")
+            bindings.update(agentId=native_id(agent.get("id")), translationReceipt=agent["translationReceipt"])
+            bridge.verify_agent(plan, bindings, readiness, armed=agent.get("mode") == "auto-pilot")
         if readiness.get("workflowApi") != "v3":
             require_fence()
         workflow = _monitor(emit, "workflow", lambda: ensure_workflow(api, state, plan, bindings, readiness, bridge))
@@ -219,6 +550,9 @@ def install(job: dict, fragment: str, journal: Path, emit) -> dict:
                         workflowDigest=workflow["workflowDigest"], workflowApi=readiness.get("workflowApi"))
         if "workflowDriver" in bridge.routes:
             bindings["workflowDriver"] = bridge.routes["workflowDriver"]
+        if external and (bindings.get("workflowApi") != "managed"
+                         or bindings.get("workflowDriver") != "skill44-draft"):
+            raise InstallationBlocked("External installation requires the managed Skill 44 workflow route")
         bindings["url"] = plan["url"]
         safe_route = {"eligibilityBeforeAssignment": True, "singleResponder": True, "parallelRouteCount": 0,
                       "openingMode": "assignment-owned"}
@@ -227,6 +561,10 @@ def install(job: dict, fragment: str, journal: Path, emit) -> dict:
         bindings["skill44Receipt"] = receipt["skill44Receipt"]
         bindings["published"] = False
         if not plan["publish"] or os.environ.get("GOHIGHLEVEL_DRAFT_ONLY", "").lower() in ("1", "true", "yes", "on"):
+            if external:
+                _validate_external_bindings(plan, bindings)
+                bindings["bindingDigest"] = _external_binding_digest(bindings)
+                _validate_external_bindings(plan, bindings)
             return bindings
         from .publication import ready
         ready(bridge, "page-publish", plan, bindings)
@@ -237,15 +575,26 @@ def install(job: dict, fragment: str, journal: Path, emit) -> dict:
             if prior.get("workflowApi") != bridge.routes["workflowApi"]:
                 raise InstallationBlocked("Reconcile the prior workflow transport before switching revisions")
             _set_workflow(state, api, bridge, plan, prior, False, prior.get("workflowApi"), prior=True)
-        _operation(state, bridge, "agent-arm", plan, bindings, {"mode": "auto-pilot", "nonPrimary": True},
-                   (), expected_id=bindings["agentId"])
-        bridge.verify_agent(plan, bindings, readiness, armed=True)
+        if external:
+            _require_external_install_responder(job, plan)
+        else:
+            _operation(state, bridge, "agent-arm", plan, bindings, {"mode": "auto-pilot", "nonPrimary": True},
+                       (), expected_id=bindings["agentId"])
+            bridge.verify_agent(plan, bindings, readiness, armed=True)
         _set_workflow(state, api, bridge, plan, bindings, True, readiness.get("workflowApi"))
         _operation(state, bridge, "page-publish", plan, bindings,
                    {"url": plan["url"], "published": True, "pageContentDigest": bindings["pageContentDigest"]},
                    (), expected_id=bindings["pageId"])
+        if external:
+            bindings["bindingDigest"] = _external_binding_digest(bindings)
         _recheck(bridge, plan, bindings)
         _operation(state, bridge, "deployment-open", plan, bindings, {"enrollmentOpen": True}, ())
+        if external:
+            for key in _FORBIDDEN_EXTERNAL_KEYS:
+                bindings.pop(key, None)
+            _validate_external_bindings(plan, bindings)
+            bindings["bindingDigest"] = _external_binding_digest(bindings)
+            _validate_external_bindings(plan, bindings)
         return {**bindings, "published": True}
 
 
@@ -256,8 +605,55 @@ def command(job: dict, journal: Path, emit) -> dict:
     if action not in ("pause", "resume", "archive", "restore", "rollback"):
         raise InstallationBlocked("Unsupported CRM lifecycle command")
     bindings = dict(job.get("bindings", {}))
-    for key in ("funnelId", "stepId", "pageId", "agentId", "workflowId"):
-        native_id(bindings.get(key))
+    try:
+        from . import plan as plan_module
+        requested = getattr(plan_module, "external_requested", None)
+        classifier = getattr(plan_module, "is_external", None)
+    except ImportError:
+        plan_module = None
+        requested = classifier = None
+    external = bool(requested(job)) if callable(requested) else False
+    if not external and callable(classifier):
+        try:
+            external = bool(classifier(plan=None, bindings=bindings))
+        except TypeError:
+            external = bool(classifier(bindings=bindings))
+    if not external:
+        if isinstance(job, dict) and any(
+                key in job for key in ("conversationResponder", "responderDigest", "responderBinding")):
+            external = True
+        job_bindings = job.get("bindings")
+        if not external and isinstance(job_bindings, dict):
+            if "conversationResponder" in job_bindings or "responderBinding" in job_bindings:
+                external = True
+            elif "responderDigest" in job_bindings and "agentId" not in job_bindings:
+                external = True
+        if not external and isinstance(bindings, dict):
+            if "conversationResponder" in bindings or "responderBinding" in bindings:
+                external = True
+    external_record = None
+    if external:
+        verifier = getattr(plan_module, "verify_external_job", None) if plan_module is not None else None
+        if not callable(verifier):
+            raise InstallationBlocked("Verified external responder validation is unavailable")
+        external_record = verifier(job, bindings=job.get("bindings"))
+        if not isinstance(external_record, dict):
+            raise InstallationBlocked("External lifecycle command requires a verified responder binding")
+        if (bindings.get("conversationResponder") != external_record.get("conversationResponder")
+                or bindings.get("responderDigest") != digest(external_record)
+                or not isinstance(bindings.get("conversationResponder"), str)
+                or not isinstance(bindings.get("responderDigest"), str)):
+            raise InstallationBlocked("External lifecycle bindings do not match the verified responder binding")
+        for key in _FORBIDDEN_EXTERNAL_KEYS:
+            if key in bindings:
+                raise InstallationBlocked(
+                    "External deployment bindings must omit native agent and translation fields")
+        for key in ("funnelId", "stepId", "pageId", "workflowId"):
+            native_id(bindings.get(key))
+        _validate_external_bindings(None, bindings)
+    else:
+        for key in ("funnelId", "stepId", "pageId", "agentId", "workflowId"):
+            native_id(bindings.get(key))
     command_revision = job.get("commandRevision")
     if type(command_revision) is not int or command_revision < 1:
         raise InstallationBlocked("A durable lifecycle command revision is required")
@@ -268,11 +664,29 @@ def command(job: dict, journal: Path, emit) -> dict:
         frozen = install_plan(job, bindings.get("fragment"))
         if frozen["url"] != bindings.get("url"):
             raise InstallationBlocked("The selected saved page differs from the approved URL")
-        plan = {**frozen, **plan, "sourceRunId": job.get("sourceRunId"),
-                "agentName": bindings.get("agentName", frozen["name"])}
+        if external:
+            if not _is_external(frozen):
+                raise InstallationBlocked("External lifecycle command requires an external frozen plan")
+            if (frozen.get("conversationResponder") != external_record.get("conversationResponder")
+                    or frozen.get("responderDigest") != bindings.get("responderDigest")
+                    or frozen.get("runtime") != external_record.get("conversationResponder")
+                    or (frozen.get("responderBinding") is not None
+                        and (not isinstance(frozen["responderBinding"], dict)
+                             or digest(frozen["responderBinding"]) != bindings.get("responderDigest")))):
+                raise InstallationBlocked("The saved external plan differs from the verified bindings")
+            plan = {**frozen, **plan, "sourceRunId": job.get("sourceRunId")}
+        else:
+            plan = {**frozen, **plan, "sourceRunId": job.get("sourceRunId"),
+                    "agentName": bindings.get("agentName", frozen["name"])}
     else:
         plan.update(installationId=job.get("installationId"), permissionRevision=job.get("permissionRevision"),
                     owner=job["answers"]["owner"], backupOwner=job["answers"]["backupOwner"])
+    if external:
+        plan.update(conversationResponder=external_record["conversationResponder"],
+                    responderDigest=digest(external_record),
+                    responderBinding=external_record,
+                    runtime=external_record["conversationResponder"])
+        _validate_external_bindings(plan, bindings)
     if action == "resume":
         _require_publish(plan)
     api = HighLevel(plan["locationId"])
@@ -295,12 +709,17 @@ def command(job: dict, journal: Path, emit) -> dict:
             verify_domain(bridge, plan, bindings)
             _operation(state, bridge, "deployment-resume-ready", plan, bindings,
                        {"sameRevision": True, "permissionCurrent": True, "enrollmentOpen": False}, ())
-            _operation(state, bridge, "agent-arm", plan, bindings, {"mode": "auto-pilot", "nonPrimary": True},
-                       (), expected_id=bindings["agentId"])
-            bridge.verify_agent(plan, bindings, readiness, armed=True)
+            if external:
+                _require_external_install_responder(job, plan)
+            else:
+                _operation(state, bridge, "agent-arm", plan, bindings, {"mode": "auto-pilot", "nonPrimary": True},
+                           (), expected_id=bindings["agentId"])
+                bridge.verify_agent(plan, bindings, readiness, armed=True)
             _set_workflow(state, api, bridge, plan, bindings, True, bindings.get("workflowApi"))
             _operation(state, bridge, "page-resume", plan, bindings, {"pausedNotice": False}, (),
                        expected_id=bindings["pageId"])
+            if external:
+                _refresh_external_binding_digest(bindings)
             _recheck(bridge, plan, bindings)
             _operation(state, bridge, "deployment-open", plan, bindings, {"enrollmentOpen": True}, ())
         else:
@@ -313,8 +732,9 @@ def command(job: dict, journal: Path, emit) -> dict:
                            expected_id=bindings["pageId"])
             finally:
                 # A stale page approval must not strand a conversation with automation.
-                _operation(state, bridge, "handoff-active", plan, bindings,
-                           {"automationPaused": True, "humanHandoff": True}, (), expected_id=bindings["agentId"])
+                if not external:
+                    _operation(state, bridge, "handoff-active", plan, bindings,
+                               {"automationPaused": True, "humanHandoff": True}, (), expected_id=bindings["agentId"])
             if action in ("archive", "restore"):
                 _operation(state, bridge, "deployment-" + action, plan, bindings,
                            {"archived": action == "archive", "enrollmentOpen": False}, ())
@@ -322,14 +742,35 @@ def command(job: dict, journal: Path, emit) -> dict:
                 restored = _operation(state, bridge, "deployment-rollback", plan, bindings,
                                       {"snapshotRestored": True, "enrollmentOpen": False}, ("bindings",))
                 observed = restored["bindings"]
-                for key in ("funnelId", "stepId", "pageId", "agentId", "workflowId"):
-                    native_id(observed.get(key))
-                if observed != bridge.validate_restore(plan, bindings):
-                    raise InstallationBlocked("Rollback changed the authorized resource set")
-                bindings.update(observed)
+                if external:
+                    if not isinstance(observed, dict):
+                        raise InstallationBlocked("Rollback readback is missing the authorized bindings")
+                    for key in ("funnelId", "stepId", "pageId", "workflowId"):
+                        native_id(observed.get(key))
+                    if (not isinstance(observed.get("conversationResponder"), str)
+                            or not isinstance(observed.get("responderDigest"), str)
+                            or observed.get("conversationResponder") != bindings.get("conversationResponder")
+                            or observed.get("responderDigest") != bindings.get("responderDigest")
+                            or any(key in observed for key in _FORBIDDEN_EXTERNAL_KEYS)):
+                        raise InstallationBlocked("Rollback changed the external responder binding")
+                    if observed != bridge.validate_restore(plan, bindings):
+                        raise InstallationBlocked("Rollback changed the authorized resource set")
+                    bindings.update(observed)
+                    _refresh_external_binding_digest(bindings)
+                    _validate_external_bindings(plan, bindings)
+                else:
+                    for key in ("funnelId", "stepId", "pageId", "agentId", "workflowId"):
+                        native_id(observed.get(key))
+                    if observed != bridge.validate_restore(plan, bindings):
+                        raise InstallationBlocked("Rollback changed the authorized resource set")
+                    bindings.update(observed)
                 _set_workflow(state, api, bridge, plan, bindings, False, bindings.get("workflowApi"))
                 _operation(state, bridge, "page-pause", plan, bindings, {"pausedNotice": True}, (),
                            expected_id=bindings["pageId"])
+        if external:
+            _validate_external_bindings(plan, bindings)
+            _refresh_external_binding_digest(bindings)
+            _validate_external_bindings(plan, bindings)
         for stage in ("page", "agent", "workflow"):
             emit(stage, "review", {"command": action})
         return {**bindings, "published": action == "resume", "lifecycle": action}

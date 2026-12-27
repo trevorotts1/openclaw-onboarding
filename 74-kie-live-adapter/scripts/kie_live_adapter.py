@@ -266,13 +266,11 @@ def check(s, v, p="input"):
 
 
 def canon_resolution(schema, payload):
-    """Rewrite payload['resolution'] to the model's own enum spelling ('4K' <-> '4k'), in place."""
+    """Match the model's enum case for K-suffixed resolutions, in place."""
     enum = ((schema.get("properties") or {}).get("resolution") or {}).get("enum") or []
     v = payload.get("resolution") if isinstance(payload, dict) else None
-    if isinstance(v, str) and v not in enum:
-        for e in enum:
-            if str(e).lower() == v.lower():
-                payload["resolution"] = e
+    if isinstance(v, str) and re.fullmatch(r"[0-9]+[Kk]", v) and v not in enum and v.swapcase() in enum:
+        payload["resolution"] = v.swapcase()
 
 
 def modality_of(task_types):

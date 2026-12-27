@@ -4,7 +4,7 @@
 # =============================================================================
 # The ONE way changes reach clients (all three layers):
 #   Layer 1 — pull the pinned onboarding + CC versions (deployed = merged)
-#   Layer 2 — sessions.reset the CEO/main agent (loaded = deployed)
+#   Layer 2 — reset the CEO/main session unless --preserve-owner-session is set
 #   Layer 3 — verify the marker is in the INJECTED system prompt, NOT just on disk
 #
 # Architecture (mirrors migrate-zhc-to-master-files.sh):
@@ -20,6 +20,7 @@
 #   bash scripts/fleet-refresh.sh --verify-only      # read-only verifier sweep (no pull/build/reset)
 #   bash scripts/fleet-refresh.sh --max-parallel N   # concurrency cap (default 8)
 #   bash scripts/fleet-refresh.sh --force-cc         # stash CC dirty tree instead of aborting
+#   --preserve-owner-session  Keep the CEO conversation. New skills may need a fresh session.
 #   bash scripts/fleet-refresh.sh --expected-sha <s> # inform verifier of expected onboarding SHA
 #   bash scripts/fleet-refresh.sh --wave first|rest  # only the boxes-file entries in that wave
 #                                                    # (implies --boxes-file ~/.openclaw/fleet/boxes.json)
@@ -94,6 +95,7 @@ APPLY=0
 VERIFY_ONLY=0
 LOCAL=0
 FORCE_CC=0
+PRESERVE_OWNER_SESSION=0
 MAX_PARALLEL=8
 EXPECTED_SHA=""
 BOXES_FILE=""
@@ -108,6 +110,7 @@ while [[ $# -gt 0 ]]; do
     --verify-only)  VERIFY_ONLY=1; shift ;;
     --local)        LOCAL=1; shift ;;
     --force-cc)     FORCE_CC=1; shift ;;
+    --preserve-owner-session) PRESERVE_OWNER_SESSION=1; shift ;;
     --box)          BOX_NAMES+=("$2"); shift 2 ;;
     --boxes-file)   BOXES_FILE="$2"; shift 2 ;;
     --max-parallel) MAX_PARALLEL="$2"; shift 2 ;;
@@ -369,7 +372,11 @@ fi
 # ── Mode banner ───────────────────────────────────────────────────────────────
 if [ $APPLY -eq 1 ]; then
   echo "[fleet-refresh] MODE: APPLY (--apply passed)"
-  echo "[fleet-refresh] Will deploy onboarding + CC + reset CEO sessions."
+  if [ "$PRESERVE_OWNER_SESSION" -eq 1 ]; then
+    echo "[fleet-refresh] Will deploy onboarding + CC and skip the CEO session reset."
+  else
+    echo "[fleet-refresh] Will deploy onboarding + CC + reset CEO sessions."
+  fi
 elif [ $VERIFY_ONLY -eq 1 ]; then
   echo "[fleet-refresh] MODE: VERIFY-ONLY (read-only verifier sweep)"
 else
@@ -383,6 +390,7 @@ RUNNER_FLAGS=""
 [ $VERIFY_ONLY -eq 1 ] && RUNNER_FLAGS="$RUNNER_FLAGS --verify-only"
 [ $LOCAL -eq 1 ]       && RUNNER_FLAGS="$RUNNER_FLAGS --local"
 [ $FORCE_CC -eq 1 ]    && RUNNER_FLAGS="$RUNNER_FLAGS --force-cc"
+[ $PRESERVE_OWNER_SESSION -eq 1 ] && RUNNER_FLAGS="$RUNNER_FLAGS --preserve-owner-session"
 [ -n "$EXPECTED_SHA" ] && RUNNER_FLAGS="$RUNNER_FLAGS --expected-sha $EXPECTED_SHA"
 
 # One commit for the whole roll: a PR merged while the roll runs must not reach

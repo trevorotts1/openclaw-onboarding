@@ -18,11 +18,92 @@ def state():
     return account_state(os.environ)
 
 
+def _verify_installation_binding():
+    from crm import plan as plan_mod
+    verify = getattr(plan_mod, "verify_installation_responder_binding", None)
+    if callable(verify):
+        return verify()
+    return None
+
+
+def _external_requested(plan_mod, job):
+    check = getattr(plan_mod, "external_requested", None)
+    if callable(check):
+        return bool(check(job))
+    if not isinstance(job, dict):
+        return False
+    if "conversationResponder" in job or "responderDigest" in job:
+        return True
+    bindings = job.get("bindings")
+    return isinstance(bindings, dict) and (
+        "conversationResponder" in bindings
+        or ("responderDigest" in bindings and "agentId" not in bindings))
+
+
+def _is_external(plan_mod, plan=None, bindings=None):
+    check = getattr(plan_mod, "is_external", None)
+    if callable(check):
+        if plan is not None and bindings is None:
+            return bool(check(plan))
+        if plan is None:
+            return bool(check(bindings=bindings))
+        return bool(check(plan, bindings))
+    return ((isinstance(plan, dict) and "conversationResponder" in plan)
+            or (isinstance(bindings, dict) and "conversationResponder" in bindings))
+
+
+def _verify_external_job(plan_mod, job, bindings=None):
+    verify = getattr(plan_mod, "verify_external_job", None)
+    if not callable(verify):
+        raise RuntimeError("External responder validation is unavailable")
+    return verify(job, bindings=bindings)
+
+
+def _ensure_external_bindings(plan_mod, bindings, *, plan=None, job=None, record=None):
+    if not isinstance(bindings, dict):
+        raise RuntimeError("External installation bindings are missing")
+    for key in ("agentId", "agentName", "translationReceipt"):
+        bindings.pop(key, None)
+    responder = digest_value = None
+    if isinstance(record, dict):
+        from crm.journal import digest
+        responder = record.get("conversationResponder")
+        digest_value = digest(record)
+    if responder is None and isinstance(plan, dict):
+        responder = plan.get("conversationResponder")
+        digest_value = digest_value if digest_value is not None else plan.get("responderDigest")
+    if responder is None and isinstance(job, dict):
+        responder = job.get("conversationResponder")
+        digest_value = digest_value if digest_value is not None else job.get("responderDigest")
+    if responder is not None:
+        if bindings.get("conversationResponder") is None:
+            bindings["conversationResponder"] = responder
+        elif bindings.get("conversationResponder") != responder:
+            raise RuntimeError("External responder binding does not match the verified installation")
+    if digest_value is not None:
+        if bindings.get("responderDigest") is None:
+            bindings["responderDigest"] = digest_value
+        elif bindings.get("responderDigest") != digest_value:
+            raise RuntimeError("External responder digest does not match the verified installation")
+    if (not isinstance(bindings.get("conversationResponder"), str)
+            or bindings.get("conversationResponder") not in ("openclaw", "crm_sender_pro")
+            or not isinstance(bindings.get("responderDigest"), str)
+            or not bindings.get("responderDigest")):
+        raise RuntimeError("External responder binding is incomplete")
+    validate = getattr(plan_mod, "validate_external_bindings", None)
+    if callable(validate):
+        validate(bindings, plan=plan if _is_external(plan_mod, plan=plan) else None,
+                 complete=False)
+    return bindings
+
+
 def install_one():
     from crm import command, install, upload_media
+    from crm import plan as plan_mod
     from crm.journal import digest, write_json
     from render import render
     from creative import produce
+    _verify_installation_binding()
     root = state()
     lease = post("claim", {"contract":"ad-to-text.v1","locationId":os.environ["AD_TO_TEXT_LOCATION_ID"]})
     job = lease.get("job")
@@ -32,6 +113,10 @@ def install_one():
     if job.get("version")!="ad-to-text.v1" or any(job.get(k)!=identity[k] for k in
            ("locationId","companyId","workspaceId","installationId","permissionRevision","tenantId")) or job.get("commandOrigin")!=identity["origin"]:
         raise RuntimeError("Worker contract mismatch")
+    verified_record = None
+    if (_external_requested(plan_mod, job)
+            or _is_external(plan_mod, bindings=job.get("bindings"))):
+        verified_record = _verify_external_job(plan_mod, job, bindings=job.get("bindings"))
     job["fence"]=lease["fence"]
     folder = root/digest([job[k] for k in ("companyId","locationId","campaignId","runId")])
     folder.mkdir(mode=0o700,exist_ok=True)
@@ -85,7 +170,7 @@ def install_one():
             return upload_media(meta,path,journal)
         from crm.plan import install_plan
         from crm.provider import managed_client
-        from crm import _verify_readiness
+        from crm import _verify_readiness, _require_native_install_responder
         emit("tracking","running")
         if job["answers"].get("style")=="custom" and job["approvals"].get("approvedLayout") is not True:
             raise RuntimeError("The owner must approve the custom page")
@@ -93,6 +178,11 @@ def install_one():
         # No deployment digest is asserted until the final fragment exists.
         scope = install_plan(job,"scope only")
         scope.pop("fragmentDigest")
+        external = _is_external(plan_mod, plan=scope) or "conversationResponder" in job
+        if external:
+            verified_record = _verify_external_job(plan_mod, job, bindings=job.get("bindings"))
+        else:
+            _require_native_install_responder(job, scope)
         _verify_readiness(scope,managed_client(job).preflight(scope))
         emit("page","running")
         if job["bindings"].get("imported"):
@@ -112,7 +202,10 @@ def install_one():
             client=managed_client(job)
             saved=job["bindings"]
             observed=run_capture(client,"import-reconcile",plan,saved)
-            expected=("funnelFolderId","mediaFolderId","workflowFolderId","funnelId","pageId","stepId","agentId","workflowId","url")
+            if external:
+                expected=("funnelFolderId","mediaFolderId","workflowFolderId","funnelId","pageId","stepId","workflowId","url")
+            else:
+                expected=("funnelFolderId","mediaFolderId","workflowFolderId","funnelId","pageId","stepId","agentId","workflowId","url")
             if not observed or any(observed.get(k)!=saved.get(k) for k in expected):
                 raise RuntimeError("Imported objects need independent reconciliation")
             if (observed.get("published") is not True or not observed.get("skill44Receipt")
@@ -121,6 +214,9 @@ def install_one():
                 raise RuntimeError("Imported deployment is not ready")
             from crm import reconcile_import
             bindings=reconcile_import(client,plan,saved,observed)
+            if external:
+                _ensure_external_bindings(plan_mod, bindings, plan=plan, job=job,
+                                          record=verified_record)
             for name in ("deployment-prepare","deployment-open"):
                 packet={"operation":name,"mode":"mutate","key":digest([name,job["planDigest"]]),
                         "bindings":bindings,"fence":job["fence"],"runId":job["runId"]}
@@ -135,9 +231,16 @@ def install_one():
             raise RuntimeError("Incomplete ad set")
         report(kit=kit,stage="creative",state="review")
         bindings = install(job,fragment,folder/"crm.json",emit)
-        bindings.update(approvedPrompt=plan["prompt"],knowledgeVersion=plan["knowledgeVersion"],
-                        funnelFolder=plan["folder"],mediaFolder=plan["folder"],workflowFolder=plan["folder"],
-                        workflowName=plan["name"],agentName=bindings.get("agentName") or plan["name"],funnelName=plan["name"])
+        if external:
+            bindings.update(approvedPrompt=plan["prompt"],knowledgeVersion=plan["knowledgeVersion"],
+                            funnelFolder=plan["folder"],mediaFolder=plan["folder"],workflowFolder=plan["folder"],
+                            workflowName=plan["name"],funnelName=plan["name"])
+            _ensure_external_bindings(plan_mod, bindings, plan=plan, job=job,
+                                      record=verified_record)
+        else:
+            bindings.update(approvedPrompt=plan["prompt"],knowledgeVersion=plan["knowledgeVersion"],
+                            funnelFolder=plan["folder"],mediaFolder=plan["folder"],workflowFolder=plan["folder"],
+                            workflowName=plan["name"],agentName=bindings.get("agentName") or plan["name"],funnelName=plan["name"])
         from notices import bind_page_task
         report(bindings=bindings)
         try:
@@ -185,6 +288,8 @@ def main():
                     return
                 time.sleep(2 if worked else 20)
     else:
+        if action in ("launch","opened"):
+            _verify_installation_binding()
         request = json.load(sys.stdin)
         if action in ("launch","opened"):
             # Trusted OpenClaw dispatch supplies transport metadata separately.

@@ -9,7 +9,7 @@ from .journal import InstallationBlocked
 
 E164 = re.compile(r"\+[1-9][0-9]{7,14}")
 STOP = re.compile(r"^\s*(?:stopall|stop|unsubscribe|cancel|end|quit)\b", re.IGNORECASE)
-OWNERS = {"none", "human", "native_ghl", "openclaw", "other-bot", "suppressed"}
+OWNERS = {"none", "human", "native_ghl", "openclaw", "other-bot", "suppressed", "crm_sender_pro"}
 DELIVERY_KIND = "inbound-sms-destination"
 DELIVERY_CHANNEL = "SMS"
 
@@ -237,6 +237,8 @@ def highlevel_sms(job, webhook, capture, *, now_ms=None):
                  or native_message.get("status") == "opt_out" or bool(STOP.match(body)))
     suppressed = (permission["globalDnd"] or permission["smsDnd"] or permission["locationSuppressed"]
                   or owner == "suppressed" or opted_out)
+    if not suppressed and owner == "none" and ownership.get("activeAgentId") is not None:
+        raise InstallationBlocked("Inbound conversation ownership conflicts with an active agent")
     if not body and not suppressed:
         return None
     # A provider status opt-out can have an empty message body. Preserve its

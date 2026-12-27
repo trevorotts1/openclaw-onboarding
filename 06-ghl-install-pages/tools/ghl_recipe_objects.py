@@ -35,9 +35,7 @@ every live write is a caller-injected callable. It does not re-implement the
 create/autosave/read primitives — those stay in `ghl_rest_canvas.py` (routes +
 payload shapes) and `ghl_funnels_read.py` (public inventory reads), both used
 here as READ-ONLY references. `ghl_object_router.execute_write` remains the
-only receipted write driver; `assert_admissible` exists because that driver
-treats a RAISED idempotency probe as "not found" and would otherwise CREATE
-over a refusal (see the patch note on `assert_admissible`).
+only receipted write driver. It records a failed receipt if a probe raises.
 
 CAPTURE STATUS — the honest part
 --------------------------------
@@ -607,12 +605,8 @@ class RecipeRefusal(RuntimeError):
 def assert_admissible(result: ReconcileResult) -> ReconcileResult:
     """Stop before any write unless the decision is REUSE or CREATE.
 
-    PROPOSED PATCH (not applied — `ghl_object_router.py` is outside this
-    lane's ownership): `execute_write` wraps its idempotency probe in a bare
-    ``except Exception`` and treats a RAISE as "not found", which would let a
-    refusal fall through to a create. Until that is fixed, callers must run
-    ``assert_admissible`` BEFORE ``execute_write``, and must not hand it a
-    probe that can raise for a refusal.
+    Run this guard before execute_write. The router also stops if the
+    idempotency probe raises during a write attempt.
     """
     if result.ok:
         return result

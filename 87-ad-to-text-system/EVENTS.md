@@ -1,6 +1,6 @@
 # Private SMS and reporting connections
 
-Use a separate receiver, encrypted state directory, source connection and workflow credential for each installation. The receiver stores signed Convert and Flow Go High Level callbacks. A matching native workflow can ask once for permission to assign the campaign agent. The receiver never sends a message. The public visit relay accepts no callbacks, policy records or guard requests.
+Use a separate receiver, encrypted state directory, source connection and workflow credential for each installation. The receiver stores signed Convert and Flow Go High Level callbacks. A matching native workflow can ask once for permission to assign the campaign agent. The receiver never sends an SMS. On external routes the workflow guard is read-only. Only a verified inbound event can start the approved OpenClaw playbook. CRM Sender Pro retains its existing assignment without a second dispatcher. The public visit relay accepts no callbacks, policy records or guard requests.
 
 ## Client settings
 
@@ -68,3 +68,22 @@ Convert and Flow Go High Level controls messaging. The only phone choice in the 
 When a signed inbound callback shows an opaque label, the receiver can request a managed snapshot if the location has one distinct active receiving number and all active routes use managed reads. The guard lookup uses that configured number only as a lookup hint. For either a labeled callback or labeled SMS record, the signed snapshot must include a fresh independent delivery object from the exact inbound message. Its kind is inbound-sms-destination. Supply evidenceRef, observedAtMs, direction inbound, the original dateAdded, channel SMS, locationId, messageId, contactId, conversationId, conversationProviderId, from, recipientLabel and the actual E.164 destination in to. The delivery evidenceRef must differ from the message and line evidenceRefs: it must be a separate observation, not a restatement of the message record or the line registration. A registration receipt cannot stand in for this observation. Send From, a label, a phone suffix, an outbound delivery status, the configured route number alone or any other hardcoded value cannot resolve the recipient. The original callback signature, sender, contact, conversation, message, suppression checks, approved pilot scope and unique claim are still required. A signed inbound SMS whose label does not resolve to one distinct managed receiving number is kept as destination-unresolved for operator review and stays unclaimable; POST `/v1/status` and read `states["destination-unresolved"]` (see step 5). No client-side provider selection or routing edits are involved.
 
 Use the private operator helper operator/destination_readback.py to capture and validate this bundle with the same crm.inbound adapter. Its check mode performs no network or claim. Its seal mode signs a kind=snapshot envelope with the existing source protocol; push it to /v1/source or provider_feed.py inside the 15 second snapshot window. It never sends, claims or changes a provider record.
+
+## Operator enrollment for an existing OpenClaw responder
+
+Only use this path for a signed installation whose conversation responder is already OpenClaw. Leave the phone provider and receiving line intact. The operator must have installed the matching protected Skill 38 hook, durable admission and reply directives, and active playbook first. Both workspace registries must agree. If ownership can report OpenClaw, pin the mapped agent in the signed profile as `openclawAgentId`.
+
+Include `skill38Enrollment` in the private approval record before the existing release signer computes its record hash. Use these exact fields.
+
+- `schema` is `ats.skill38-enrollment.v1`.
+- `route` contains only `campaignId`, integer `revision`, `receivingNumber`, `hostname`, `hook`, `agentId`, `playbookId`, `playbookSha256`, `templateSha256`, `masterFilesDir`, `openclawConfig` and `parallelIngress`. Use approved absolute paths, the bare registered hostname, the existing hook ID, the playbook slug and SHA-256 of the exact UTF-8 playbook and hook message template. Require `parallelIngress` to be false.
+- `probe` contains only `contactId`, `conversationId` and `messageId` of a previously authorized inbound SMS for this installation. Use only the approved contact in a pilot.
+- `readbackUrl` matches the receiver's authenticated HTTPS readback service. A one-use local snapshot cannot support repeated ownership checks.
+
+Run as the installation owner with the private receiver settings, pinned release verification key and active Command Center owner environment. Use absolute paths. The first command checks the release, owner registry, business database, registered line, campaign, mapping and a fresh read-only provider snapshot. It sends no messages and writes no route.
+
+```sh
+python3 -B skill38_enroll.py --packet "$PACKET" --record "$RECORD" --public-key "$PINNED_KEY" --owner-env "$OWNER_ENV" --receiver-env "$RECEIVER_SETTINGS"
+```
+
+For an approved installation, append `--apply` to perform the same checks and exclusively create the missing private `skill38-route.json`. The tool refuses a different existing route. An exact existing route stays unchanged. Start the receiver through the normal operator cutover only after staging the matching Skill 38 release. The receiver maintains the local sender authority socket and enrollment marker. Preserve that marker during rollback so a missing socket cannot silently restore unguarded replies.
