@@ -118,7 +118,7 @@ def _checked_conversation(identity, observation):
     return observation
 
 
-def snapshot(identity, route):
+def snapshot(identity, route, *, include_first_name=False):
     scope = scope_of({**route, "provider": "ghl"})
     require(allowed_contact(identity) and identity["locationId"] == scope["locationId"] and identity["to"] == route["number"])
     registration = registered_number(scope["locationId"], identity["to"], pilot=route["pilot"])
@@ -164,6 +164,10 @@ def snapshot(identity, route):
     require(raw["id"] == contact_id and raw["locationId"] == scope["locationId"])
     contact = evidence("contact", raw, locationId=raw["locationId"], contactId=raw["id"],
                        verifiedSender=raw["phone"])
+    # Only a mapped Skill 38 reply needs the optional contact name. Keep it
+    # out of the normal signed event projection and the stored event queue.
+    if include_first_name and isinstance(raw.get("firstName"), str):
+        contact["firstName"] = raw["firstName"]
     answer = request_read(scope, "policy", request)
     require(answer["lookup"] == request)
     permission = dict(answer["readback"]["permission"])
