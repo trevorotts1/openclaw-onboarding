@@ -4197,9 +4197,9 @@ _dl_ok=0
 for _attempt in 1 2 3; do
     rm -f "$TEMP_ZIP"
     if curl -fSL --progress-bar --connect-timeout 15 --speed-limit 1 --speed-time 30 "$_ONBOARDING_ZIP_URL" -o "$TEMP_ZIP" \
-       && python3 -I -c 'import sys, zipfile
+       && { ! python3 -c '' >/dev/null 2>&1 || python3 -I -c 'import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as archive:
-    sys.exit(not archive.infolist() or archive.testzip() is not None)' "$TEMP_ZIP" 2>/dev/null; then
+    sys.exit(not archive.infolist() or archive.testzip() is not None)' "$TEMP_ZIP" 2>/dev/null; }; then
         _dl_ok=1
         break
     fi
