@@ -92,6 +92,35 @@ class LegacyOutcomeCompatibilityTests(unittest.TestCase):
             worker.main()
         return json.loads(out.getvalue())
 
+    def test_settlement_request_is_signed_identifiers_only(self):
+        ids = dict(campaignId="camp", revision=3, contactId="lead",
+                   conversationId="thread", transactionId="trans", orderId="order")
+        source = dict(self.scope, **ids, kind="settlement-read", sentAt=int(time.time()),
+                      verified=True, evidenceRef="readback")
+        with patch("settlement.handle_settlement", return_value={"accepted": True}) as read:
+            self.assertEqual(feed.receive(feed.signed(source)), {"accepted": True})
+            with self.assertRaises(ValueError):
+                feed.receive(feed.signed(dict(source, amount=100)))
+            envelope = feed.signed(source)
+            envelope["payload"] = envelope["payload"].replace("trans", "wrong")
+            with self.assertRaises(ValueError):
+                feed.receive(envelope)
+            read.assert_called_once_with(ids)
+
+    def test_signed_payment_assertion_cannot_manufacture_a_sale(self):
+        with patch.object(feed, "post") as post, patch.object(worker, "post") as direct:
+            for kind in ("paid", "refunded"):
+                args = dict(amount=100, currency="USD", settlement={"schema": "ats.settlement.v1"})
+                if kind == "refunded":
+                    args["relatedObjectId"] = "payment"
+                payload = self._legacy_payload(kind, event_extra=args)
+                self.assertEqual(feed.receive(feed.signed(payload)), {"review": True})
+                self.assertEqual(self._run_worker_outcome(payload["event"]), {"review": True})
+                history = dict(payload["event"], stream="outcome")
+                self.assertNotIn("settlement", feed.history_event(history))
+            post.assert_not_called()
+            direct.assert_not_called()
+
     def test_signed_legacy_qualified_and_assisted_return_review_without_post(self):
         with patch.object(feed, "post",
                           side_effect=AssertionError("legacy outcome must not post")) as post, \

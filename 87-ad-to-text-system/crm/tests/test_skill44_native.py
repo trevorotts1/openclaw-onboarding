@@ -55,6 +55,28 @@ class Skill44NativeTests(unittest.TestCase):
 
 
 class ApprovalReaderTests(unittest.TestCase):
+    def test_canonical_draft_settings_and_exact_campaign(self):
+        from crm.approval import draft_packet, draft_settings, live_reader
+        from crm.skill44 import compile_draft
+        scope = dict(companyId="org", workspaceId="desk", locationId="loc", campaignId="job", revision=1)
+        plan = dict(scope, name="Synthetic draft")
+        for changed in (dict(scope, revision=True), dict(scope, campaignId="other"), {"locationId": "loc"}):
+            with self.assertRaises(InstallationBlocked):
+                compile_draft(SimpleNamespace(scope=changed), plan, {})
+        packet = draft_packet("loc", {"scope": scope, "draft": {"name": plan["name"]}})
+        self.assertEqual(draft_settings(plan, packet)["CAF_DRAFT_ONLY"], "true")
+        for change in (lambda p: p["operatorSettings"].pop("CAF_DRAFT_ONLY"),
+                       lambda p: p["operatorSettings"].update(CAF_DRAFT_ONLY="false"),
+                       lambda p: p["operatorSettings"].update(CAF_ALLOWED_LOCATION_IDS="other"),
+                       lambda p: p["approval"].update(scope="{}"),
+                       lambda p: p["intent"]["scope"].update(revision=2)):
+            damaged = copy.deepcopy(packet)
+            change(damaged)
+            with patch("crm.approval.HTTPServer") as server, self.assertRaises(InstallationBlocked):
+                with live_reader(plan, damaged, "fixture-approval"):
+                    self.fail("Unexpected live bridge")
+            server.assert_not_called()
+
     def test_exact_live_record_required(self):
         from crm.approval import decision
         from crm.journal import digest

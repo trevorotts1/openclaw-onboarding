@@ -191,6 +191,12 @@ def receive(envelope, *, allow_inbound=False):
         result = store_page(scope, data)
         notify_changes()
         return result
+    if data["kind"] == "settlement-read":
+        require(scope["provider"] == "ghl")
+        keys = {"campaignId", "revision", "contactId", "conversationId", "transactionId", "orderId"}
+        require(set(data) == keys | set(SCOPE) | {"kind", "sentAt", "serviceScope", "verified", "evidenceRef"})
+        from settlement import handle_settlement
+        return handle_settlement({k: data[k] for k in keys})
     if data["kind"] == "outcome-read":
         require(scope["provider"] == "ghl")
         from outcome_bridge import handle_request
@@ -198,7 +204,7 @@ def receive(envelope, *, allow_inbound=False):
                                "contactId":data["contactId"], "conversationId":data["conversationId"]})
     if data["kind"] == "outcome":
         event = {**scope, "stream": "outcome", **data["event"]}
-        if event["kind"] in ("qualified", "assisted"):
+        if event["kind"] in ("qualified", "assisted", "paid", "refunded"):
             # Legacy signed assertions are review-only. Never trust or post an
             # asserted qualified/assisted outcome; only the authoritative read
             # and owner-approved plan binding in outcome_bridge may produce it.
@@ -336,6 +342,9 @@ def check_page(scope, data, cursor, overlap_seconds=DAY):
 def history_event(event):
     # Historical goal assertions are review-only. Keep the checked identity
     # and cursor inputs, never copied field values, bodies or live evidence.
+    if event["stream"] == "outcome" and event["kind"] in ("paid", "refunded"):
+        # History must not carry a caller-supplied settlement readback.
+        return {k: v for k, v in event.items() if k != "settlement"}
     if event["stream"] != "outcome" or event["kind"] not in ("qualified", "assisted"):
         return event
     fields = (*SCOPE, "stream", "kind", "eventId", "objectId", "contactId",

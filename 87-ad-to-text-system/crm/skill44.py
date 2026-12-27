@@ -328,6 +328,10 @@ def definition(templates, trigger, allow):
 def compile_draft(client, plan, bindings):
     if plan.get("reentry") == "pilot-every-message" and (plan.get("pilot") is not True or plan.get("pilotEveryMessage") is not True):
         raise InstallationBlocked("Every-message restart is restricted to a private pilot")
+    from .plan import identity
+    scope = getattr(client, "scope", None)
+    require(isinstance(scope, dict) and type(scope.get("revision")) is int
+            and scope == identity(plan), "Campaign scope differs from the approved installation")
     if _is_external(plan, bindings):
         return _compile_external_draft(client, plan, bindings)
     capture = client.workflow_capture(plan, bindings)
@@ -436,35 +440,15 @@ def approval_intent(client, plan, bindings):
 
 def operator_input(client, plan, bindings):
     """Assemble the exact approval and Skill 44 inputs from the leased, frozen plan."""
-    if _is_external(plan, bindings):
-        _validate_external_bindings(bindings, plan)
-        intent = approval_intent(client, plan, bindings)
-        action = "workflow-create"
-        obj = intent["draft"]["name"]
-        expected = digest(intent)
-        scope = {"location_id": client.location, "action": action, "object_key": obj}
-        return {"schema": "ats.skill44.operator.v1", "enabled": False,
-                "intent": intent, "approval": {"kind": "automation_write",
-                                               "plan_hash": "sha256:" + expected,
-                                               "scope": json.dumps(scope, separators=(",", ":"))},
-                "operatorSettings": {"CAF_WRITE_ACTION": action, "CAF_OBJECT_KEY": obj,
-                                     "CAF_PLAN_SHA256": expected, "CAF_DRAFT_ONLY": "true"}}
-    native_id(bindings.get("agentId"))
-    receipt = bindings.get("translationReceipt")
-    require(type(receipt) is str and bool(receipt.strip()), "unbound agent translation")
-    observed = client.agent_action_capture(plan, bindings["agentId"])
-    require(isinstance(observed, dict) and observed.get("translationReceipt") == receipt,
-            "unbound agent translation")
-    intent = approval_intent(client, plan, bindings)
-    action = "workflow-create"
-    obj = intent["draft"]["name"]
-    expected = digest(intent)
-    scope = {"location_id": client.location, "action": action, "object_key": obj}
-    return {"schema": "ats.skill44.operator.v1", "enabled": False,
-            "intent": intent, "approval": {"kind": "automation_write", "plan_hash": "sha256:" + expected,
-                                           "scope": json.dumps(scope, separators=(",", ":"))},
-            "operatorSettings": {"CAF_WRITE_ACTION": action, "CAF_OBJECT_KEY": obj,
-                                 "CAF_PLAN_SHA256": expected, "CAF_DRAFT_ONLY": "true"}}
+    from .approval import draft_packet
+    if not _is_external(plan, bindings):
+        native_id(bindings.get("agentId"))
+        receipt = bindings.get("translationReceipt")
+        require(type(receipt) is str and bool(receipt.strip()), "unbound agent translation")
+        observed = client.agent_action_capture(plan, bindings["agentId"])
+        require(isinstance(observed, dict) and observed.get("translationReceipt") == receipt,
+                "unbound agent translation")
+    return draft_packet(client.location, approval_intent(client, plan, bindings))
 
 
 class Workflow:
@@ -821,13 +805,19 @@ class Workflow:
             # An exact but unfinished draft is not a fresh allocation: only its recorded
             # intent may finish it, after the same live approval and gate are rechecked.
 
-        from .approval import live_reader, request_draft
+        from .approval import draft_settings, live_reader, request_draft
+        draft_settings(plan, packet)
+        require(self.location == plan["locationId"], "Wrong workflow location")
         from .journal import write_json
         write_json(journal.path.parent / ("skill44-" + expected + ".json"), packet)
         require_fence()
         approval_id = request_draft(plan, packet)
         with self.locks.WriteLock(self.location), live_reader(plan, packet, approval_id):
             authorize()
+            # Only a reconciled and freshly authorized attempt may resume writes.
+            reset = getattr(self.op.transport, "_ats_reset_mutation_guard", None)
+            if callable(reset):
+                reset()
             if resume_id is not None:
                 resume(resume_id)
             return apply()
