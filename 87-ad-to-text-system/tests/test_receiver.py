@@ -52,6 +52,44 @@ class ReceiverTests(unittest.TestCase):
                 patch.object(receiver, "_timestamp", return_value=int(time.time() * 1000)):
             receiver.enqueue(b"synthetic", "signature", "lab")
 
+    def test_existing_crm_sender_owner_observes_followup_and_stop(self):
+        import ghl_ingress as ingress
+        from datetime import datetime, timezone
+        from crm.journal import InstallationBlocked
+
+        line = self.request["to"]
+        route = {**self.scope, "prefix": "ABCD", "number": line, "revision": 1}
+        proof = {"observedAtMs": int(time.time() * 1000), "evidenceRef": "fixture"}
+        who = dict(proof, locationId="lab", contactId="lead", conversationId="thread", receivingNumber=line)
+        owner = dict(who, owner="crm_sender_pro")
+        event = {**self.request, "type": "InboundMessage", "direction": "inbound",
+                 "messageType": "TYPE_CUSTOM_SMS", "conversationProviderId": "fixture",
+                 "from": "+12025550111", "dateAdded": datetime.now(timezone.utc).isoformat()}
+        capture = dict(ownership=owner, permission=dict(who, replyPermitted=True, globalDnd=False,
+                       smsDnd=False, locationSuppressed=False, smsOptOut=False),
+                       line=dict(proof, locationId="lab", phoneNumber=line, active=True, smsCapable=True),
+                       contact=dict(proof, locationId="lab", contactId="lead", verifiedSender=event["from"]))
+        with patch.object(ingress, "live_routes", return_value=[route]), \
+             patch.object(ingress, "verified_event", return_value=(event, "proof")), \
+             patch("crm.registered_lines.registered_number"), \
+             patch("connection.post", return_value={"decision": "record-only"}) as post:
+            for body in ("tell me more", "STOP"):
+                event.update(body=body, messageId="second" if body != "STOP" else "third")
+                capture["message"] = dict(proof, record=dict(event, id=event["messageId"], type=20))
+                self.assertEqual(ingress.classify(event, [route]), ("observe", route))
+                result = ingress.process(b"fixture", "sig", "kid", "offer", lambda _: capture, observe=True)
+                self.assertEqual(result, {"decision": "record-only"})
+                action, sent = post.call_args.args
+                self.assertEqual(action, "events/inbound")
+                self.assertEqual(sent["owner"], "crm_sender_pro")
+                self.assertTrue(sent["observationOnly"])
+                self.assertFalse(sent["replyPermitted"])
+                self.assertEqual((sent["suppressed"], sent["optOut"]), (body == "STOP",) * 2)
+            for invalid in ({"owner": "unknown"}, {"receivingNumber": "+12025550158"}):
+                with patch.dict(owner, invalid), self.assertRaises(InstallationBlocked):
+                    ingress.process(b"fixture", "sig", "kid", "offer", lambda _: capture, observe=True)
+            self.assertEqual(post.call_count, 2)
+
     def test_single_guard_consumption(self):
         self.queue()
         self.queue()

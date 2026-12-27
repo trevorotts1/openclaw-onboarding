@@ -9,7 +9,7 @@ from .journal import InstallationBlocked
 
 E164 = re.compile(r"\+[1-9][0-9]{7,14}")
 STOP = re.compile(r"^\s*(?:stopall|stop|unsubscribe|cancel|end|quit)\b", re.IGNORECASE)
-OWNERS = {"none", "human", "native_ghl", "openclaw", "other-bot", "suppressed"}
+OWNERS = {"none", "human", "native_ghl", "openclaw", "other-bot", "suppressed", "crm_sender_pro"}
 DELIVERY_KIND = "inbound-sms-destination"
 DELIVERY_CHANNEL = "SMS"
 
