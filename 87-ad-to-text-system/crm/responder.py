@@ -730,6 +730,7 @@ def _resolve_crm_sender_pro(job, event, evidence, scope, installation,
     human_takeover = bool(human_section or owner == "human")
     competing_responder = bool(
         competing_section or owner not in ("none", "crm_sender_pro")
+        or (owner == "none" and "activeAgentId" in ownership)
     )
     if enabled_section is _MISSING:
         contact_ai_enabled = bool(
@@ -1150,6 +1151,11 @@ def resolve(job, event, evidence, claim=None, *, now_ms=None, callback=None,
         return record_only("opt-out")
     if not permission["replyPermitted"]:
         return record_only("reply-not-permitted")
+    if owner == "none" and "activeAgentId" in ownership:
+        # Ownership "none" together with a currently assigned active agent is
+        # conflicting evidence (for example a competing default bot). Never
+        # route to another agent from contradictory ownership.
+        return review("conflicting-active-responder")
 
     allowed_owner = {"native_ghl": "native_ghl", "openclaw": "openclaw",
                      "crm_sender_pro": "crm_sender_pro"}[responder]

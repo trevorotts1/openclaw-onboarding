@@ -37,9 +37,15 @@ def write_json(path, data):
 
 
 @contextmanager
-def open_journal(path, scope):
+def open_journal(path, scope, *, reconcile_only=False):
+    from isolation import ensure_state_directory
     path = Path(path)
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if reconcile_only and not path.is_file():
+        raise InstallationBlocked("Previous media journal is unavailable")
+    try:
+        ensure_state_directory(path.parent)
+    except (OSError, KeyError, ValueError):
+        raise InstallationBlocked("Private journal storage is unavailable") from None
     with path.with_name(path.name + ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         stored = json.loads(path.read_text()) if path.exists() else {
@@ -47,11 +53,12 @@ def open_journal(path, scope):
         }
         if stored.get("schema") != "ad-to-text.crm-journal.v1" or stored.get("scope") != scope:
             raise InstallationBlocked("CRM journal belongs to a different installation")
-        yield Journal(path, stored)
+        yield Journal(path, stored, reconcile_only=reconcile_only)
 
 
 class Journal:
-    def __init__(self, path, state):
+    def __init__(self, path, state, *, reconcile_only=False):
+        self.reconcile_only = reconcile_only
         self.path = path
         self.state = state
 
@@ -71,6 +78,8 @@ class Journal:
         fingerprint = digest(intent)
         entry = operations.get(name)
         operation_key = digest([self.state["scope"], name, fingerprint])
+        if self.reconcile_only and not entry:
+            raise InstallationBlocked("Previous media operation is missing from the journal")
         if entry and entry["fingerprint"] != fingerprint:
             raise InstallationBlocked(f"{name}: saved intent conflicts with this revision")
         if entry:

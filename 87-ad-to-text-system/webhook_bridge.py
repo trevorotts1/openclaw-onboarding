@@ -48,6 +48,14 @@ class BridgeRefused(ValueError):
     """The callback cannot be used as proof yet; no key or receiver state changed."""
 
 
+def _ensure_directory(directory):
+    from isolation import ensure_state_directory
+    try:
+        ensure_state_directory(directory)
+    except (OSError, KeyError, ValueError):
+        raise BridgeRefused("private-state-volume-unavailable") from None
+
+
 def _require(condition, reason):
     if not condition:
         raise BridgeRefused(reason)
@@ -172,7 +180,7 @@ class VerifiedKeyring:
         return doc
 
     def _write(self, doc):
-        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _ensure_directory(self.path.parent)
         tmp = self.path.with_name("." + self.path.name + ".tmp." + str(os.getpid())
                                   + "-" + str(time.time_ns()))
         fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -192,7 +200,7 @@ class VerifiedKeyring:
 
     def _locked(self):
         lock_path = self.path.with_name(self.path.name + ".lock")
-        lock_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _ensure_directory(lock_path.parent)
         return _FileLock(lock_path)
 
     def ensure(self, kid, signature, raw):
@@ -266,7 +274,7 @@ def capture_callback(capture_dir, raw, signature, kid, *, now=None):
     doc = capture_document(raw, signature, kid, now=now)
     directory = Path(capture_dir)
     _require(directory.is_absolute(), "capture-dir-not-absolute")
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _ensure_directory(directory)
     _require(directory.is_dir() and not directory.is_symlink(), "capture-dir-invalid")
     path = directory / ("webhook-" + doc["rawSha256"][:24] + ".json")
     if path.exists():

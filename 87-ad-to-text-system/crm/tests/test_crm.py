@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 crm = importlib.import_module("crm")
 journal = importlib.import_module("crm.journal")
@@ -75,6 +75,104 @@ def example_job():
     }
 
 
+class RecoveryTests(unittest.TestCase):
+    def test_missing_installation_root_is_never_recreated(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve() / "volume" / "state"
+            root.parent.mkdir()
+            with patch.dict(os.environ, {"AD_TO_TEXT_CRM_STATE_DIR": str(root)}, clear=True):
+                with self.assertRaises(journal.InstallationBlocked), journal.open_journal(root / "run" / "job.json", {}):
+                    self.fail("Missing installation root accepted")
+            self.assertFalse(root.exists())
+
+    def test_lost_publication_response_only_reconciles_exact_receipt(self):
+        job, bridge = example_job(), Mock()
+        bridge.routes = {"workflowApi": "managed", "workflowDriver": "skill44-draft"}
+        bindings = {"workflowId": "saved", "workflowDigest": "graph", "workflowDriver": "skill44-draft"}
+        bridge.mutate.side_effect = TimeoutError()
+        bridge.observe.return_value = None
+        with tempfile.TemporaryDirectory() as folder, patch.object(crm, "require_fence"):
+            def publish():
+                with journal.open_journal(Path(folder) / "job.json", {}) as state:
+                    return crm._set_workflow(state, None, bridge, job, bindings, True, "managed")
+            with self.assertRaises(TimeoutError):
+                publish()
+            with self.assertRaises(journal.InstallationBlocked):
+                publish()
+            receipt = dict(job, status="published", id="other", operationKey=bridge.mutate.call_args.args[-1])
+            bridge.observe.return_value = receipt
+            with self.assertRaises(journal.InstallationBlocked):
+                publish()
+            receipt["id"] = "saved"
+            self.assertEqual(publish()["id"], "saved")
+        bridge.mutate.assert_called_once()
+
+    def test_creative_restart_reconciles_only_the_interrupted_variant(self):
+        import creative
+
+        job = dict(example_job(), runId="run", planDigest="plan", capCents=0)
+        job["approvals"]["suppliedArt"] = True
+        job["answers"]["audience"] = "visitors"
+        images = {variant: variant.encode() for variant in "ABCD"}
+        assets = {}
+        calls = []
+
+        def upload(meta, path, journal_root, *, recover_digest=None):
+            calls.append((path.stem, recover_digest))
+            if len(calls) == 1:
+                raise TimeoutError()
+            return "https://media.example.test/" + path.name
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            workspace = root / "creative"
+            workspace.mkdir()
+            for variant, data in images.items():
+                job["answers"]["art" + variant] = variant
+                (workspace / variant).write_bytes(data)
+                assets[variant] = {"file": variant, "sha256": creative._digest(data)}
+            with patch.object(creative, "_supplied_assets", return_value=assets), \
+                    patch.object(creative, "_normalize_image", side_effect=lambda src, *a, **kw: creative._digest(src.read_bytes())):
+                with self.assertRaises(TimeoutError):
+                    creative.produce(job, root, Mock(), upload)
+                self.assertEqual(len(creative.produce(job, root, Mock(), upload)), 4)
+        self.assertEqual(calls, [("creative-A", None), ("creative-A", creative._digest(images["A"])),
+                                 ("creative-B", None), ("creative-C", None), ("creative-D", None)])
+
+    def test_interrupted_media_upload_reuses_only_original_journal_and_raster(self):
+        import hashlib
+        from crm import media
+
+        job = example_job()
+        data = b"\x89PNG\r\n\x1a\nfixture"
+        checksum = hashlib.sha256(data).hexdigest()
+        api = Mock(location=job["locationId"])
+        api.request.side_effect = TimeoutError()
+        remote = {"id": "saved", "url": "https://media.example.test/saved.png"}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            image = root / "image.png"
+            image.write_bytes(data)
+            with patch.dict(os.environ, {"AD_TO_TEXT_CRM_STATE_DIR": str(root)}, clear=True), \
+                    patch.object(media, "HighLevel", return_value=api), \
+                    patch.object(media, "ensure_media_folder", return_value="folder"), \
+                    patch.object(media, "_unique", return_value=None) as lookup:
+                with self.assertRaises(TimeoutError):
+                    media.upload_media(job, image, root)
+                with self.assertRaises(journal.InstallationBlocked):
+                    media.upload_media(job, image, root, recover_digest=checksum)
+                lookup.return_value = remote
+                self.assertEqual(media.upload_media(job, image, root, recover_digest=checksum), remote["url"])
+                image.write_bytes(data + b"changed")
+                with self.assertRaises(journal.InstallationBlocked):
+                    media.upload_media(job, image, root, recover_digest=checksum)
+                image.write_bytes(data)
+                next(root.glob("*/media.json")).rename(root / "missing.json")
+                with self.assertRaises(journal.InstallationBlocked):
+                    media.upload_media(job, image, root, recover_digest=checksum)
+        api.request.assert_called_once()
+
+
 class PlanTests(unittest.TestCase):
     @patch.dict(os.environ, {"AD_TO_TEXT_GUARD_URL": "https://private.example.test/v1/guard"})
     def test_only_goal_specific_fields_and_trusted_guard(self):
@@ -83,6 +181,35 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(chosen["registration"], "https://register.example.test/api/ad-to-text/visits")
         self.assertEqual(chosen["goalFields"], {"timeZone": "America/New_York", "calendarId": "calendar-one"})
         self.assertFalse(chosen["publish"])
+
+    @patch.dict(os.environ, {"AD_TO_TEXT_GUARD_URL": "https://private.example.test/v1/guard"})
+    def test_booking_calendar_and_link_match_the_native_contract_without_new_required_fields(self):
+        for value in (" calendar-one", "calendar.one", 7):
+            job = example_job()
+            job["answers"]["calendarId"] = value
+            with self.assertRaises(crm.InstallationBlocked):
+                plan.install_plan(job, "<a>Text Me Now</a>")
+        booking = example_job()
+        booking["answers"]["bookingLink"] = "   "
+        with self.assertRaises(crm.InstallationBlocked):
+            plan.install_plan(booking, "<a>Text Me Now</a>")
+        link_only = example_job()
+        link_only["answers"]["calendarId"] = ""
+        link_only["answers"]["bookingLink"] = "https://book.example.test/widget/bookings/review"
+        chosen = plan.install_plan(link_only, "<a>Text Me Now</a>")
+        self.assertNotIn("calendarId", chosen["goalFields"])
+        self.assertEqual(chosen["goalFields"]["bookingLink"], link_only["answers"]["bookingLink"])
+
+    @patch.dict(os.environ, {"AD_TO_TEXT_GUARD_URL": "https://private.example.test/v1/guard"})
+    def test_booking_readiness_requires_a_calendar_object(self):
+        chosen = plan.install_plan(example_job(), "<a>Text Me Now</a>")
+        readiness = {key: chosen[key] for key in ("companyId", "workspaceId", "locationId", "campaignId", "revision")}
+        readiness.update(verifiedLine=chosen["number"], verifiedUrl=chosen["url"],
+                         nativeOnly=True, guardAuthenticated=True, ownershipEnforced=True,
+                         owner=chosen["owner"], backupOwner=chosen["backupOwner"],
+                         goalReady=True, calendar=None)
+        with self.assertRaises(crm.InstallationBlocked):
+            crm._verify_readiness(chosen, readiness)
 
     @patch.dict(os.environ, {"AD_TO_TEXT_GUARD_URL": "https://private.example.test/v1/guard"})
     def test_revoked_scope_blocks_before_any_mutation(self):

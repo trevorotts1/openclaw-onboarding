@@ -287,7 +287,11 @@ def produce(job: dict, journal: Path, emit, upload_media) -> list[dict]:
             raise CreativeBlocked(f"Creative {variant} has the wrong planned dimensions.")
 
     workspace = journal / "creative"
-    workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
+    from isolation import ensure_state_directory
+    try:
+        ensure_state_directory(workspace)
+    except (OSError, KeyError, ValueError):
+        raise CreativeBlocked("Private creative storage is unavailable.") from None
     with (workspace / "receipt.lock").open("a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if selected:
@@ -364,6 +368,12 @@ def _produce_locked(job, journal, workspace, plan, root, approval, assets, emit,
             raise CreativeBlocked(f"Creative {variant} changed after its original approval or spend.")
         receipt["inputDigest"] = fingerprint
         if not receipt.get("uploadedUrl"):
+            recovery = {}
+            if receipt.get("uploadIntent"):
+                previous = receipt.get("imageDigest")
+                if not isinstance(previous, str) or not re.fullmatch(r"[a-f0-9]{64}", previous):
+                    raise CreativeBlocked("Recover the original creative receipt before resuming.")
+                recovery["recover_digest"] = previous
             emit("creative", "running", {"variant": variant})
             if variant in assets and not receipt.get("taskId"):
                 receipt["imageDigest"] = reviewed_images[variant]
@@ -419,8 +429,8 @@ def _produce_locked(job, journal, workspace, plan, root, approval, assets, emit,
                     if not source.is_relative_to(workspace.resolve()):
                         raise CreativeBlocked("The adapter returned an image outside the campaign journal.")
                     receipt["imageDigest"] = _normalize_image(source, target, height, may_resize=True)
-            if receipt.get("uploadIntent"):
-                raise CreativeBlocked(f"Creative {variant} has an uncertain upload. Reconcile the campaign media folder first.")
+            if recovery and receipt["imageDigest"] != recovery["recover_digest"]:
+                raise CreativeBlocked("The creative changed after its original upload attempt.")
             if receipt["imageDigest"] in seen_images:
                 raise CreativeBlocked("Two creative variants share the same raster. Supply distinct artwork.")
             if job["approvals"].get("crmWrites") is not True:
@@ -428,7 +438,7 @@ def _produce_locked(job, journal, workspace, plan, root, approval, assets, emit,
             receipt["uploadIntent"] = True
             _write(receipts, state)
             emit("creative", "running", {"variant": variant, "operation": "upload"})
-            receipt["uploadedUrl"] = _https(upload_media(job, target, journal))
+            receipt["uploadedUrl"] = _https(upload_media(job, target, journal, **recovery))
             _write(receipts, state)
         if receipt["imageDigest"] in seen_images:
             raise CreativeBlocked("Two creative variants share the same raster.")

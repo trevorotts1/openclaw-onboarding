@@ -405,7 +405,8 @@ class TestNoLlmInRecipe:
             create=lambda p: {"id": "funnel-1"},
             readback=lambda i: {"id": i, "locationId": LOC,
                                 "parentId": "folder-1"},
-            payload={"locationId": LOC, "pageType": "draft"},
+            payload={"locationId": LOC, "parentId": "folder-1",
+                     "pageType": "draft"},
             llm_guard=llm_guard,
         )
 
@@ -447,7 +448,9 @@ class TestTwoRunIdempotency:
             authenticate=lambda: LOC,
             acquire_lease=lambda: "lease",
             release_lease=state["releases"].append,
-            payload={"locationId": LOC, "name": name, "pageType": "draft"},
+            payload={"locationId": LOC, "name": name,
+                     **({"parentId": parent} if parent else {}),
+                     "pageType": "draft"},
             saved_state_keys=("name",),
             recipe_id="idem-test",
         )
@@ -542,7 +545,8 @@ class TestRunnerSequence:
             authenticate=lambda: LOC,
             acquire_lease=lambda: "lease",
             release_lease=released.append,
-            payload={"locationId": LOC, "pageType": "draft"},
+            payload={"locationId": LOC, "parentId": "folder-1",
+                     "pageType": "draft"},
             recipe_id="seq",
         )
         assert run.outcome == rr.OK_CREATED
@@ -562,7 +566,8 @@ class TestRunnerSequence:
             readback=lambda i: {"id": i, "locationId": LOC,
                                 "parentId": "folder-1"},
             verify=lambda i, r: {"ok": False, "reason": "preview broken"},
-            payload={"locationId": LOC, "pageType": "draft"},
+            payload={"locationId": LOC, "parentId": "folder-1",
+                     "pageType": "draft"},
         )
         assert run.outcome == rr.REFUSED
         assert "canonical verification" in run.error
@@ -576,7 +581,8 @@ class TestRunnerSequence:
             create=lambda p: creates.append(p) or {"id": "funnel-1"},
             readback=lambda i: {"id": i, "locationId": LOC},
             authenticate=lambda: OTHER_LOC,
-            payload={"locationId": LOC, "pageType": "draft"},
+            payload={"locationId": LOC, "parentId": "folder-1",
+                     "pageType": "draft"},
         )
         assert run.outcome == rr.REFUSED
         assert creates == [], "no write may happen under a wrong location"
@@ -610,7 +616,8 @@ class TestRunnerSequence:
             readback=lambda i: {"id": i},
             acquire_lease=lambda: "lease",
             release_lease=released.append,
-            payload={"locationId": LOC, "pageType": "draft"},
+            payload={"locationId": LOC, "parentId": "folder-1",
+                     "pageType": "draft"},
         )
         assert run.outcome == rr.FAILED
         assert released == ["lease"]

@@ -201,7 +201,10 @@ _KINDS: Dict[str, ObjectKindSchema] = {
             "fires create directly and skips the modal (branch on what appears)"
         ),
         ui_baseline_status=BASELINE_LOCKED,
-        readback="GET /funnels/funnel/fetch/<id> (200) + locationId match",
+        readback=(
+            "GET /funnels/funnel/fetch/<id> (200) plus the /funnels/funnel/list "
+            "row carrying locationId and parentId matching the requested folder"
+        ),
     ),
     KIND_WEBSITE: ObjectKindSchema(
         kind=KIND_WEBSITE,
@@ -219,7 +222,11 @@ _KINDS: Dict[str, ObjectKindSchema] = {
             "website') 9.5, 'Create' 9.5"
         ),
         ui_baseline_status=BASELINE_LOCKED,
-        readback="GET /funnels/funnel/fetch/<id> + type=='website' + locationId match",
+        readback=(
+            "GET /funnels/funnel/fetch/<id> plus the /funnels/funnel/list row "
+            "carrying type=='website', locationId and parentId matching the "
+            "requested folder"
+        ),
     ),
     KIND_STEP: ObjectKindSchema(
         kind=KIND_STEP,
@@ -613,6 +620,68 @@ def assert_admissible(result: ReconcileResult) -> ReconcileResult:
     raise RecipeRefusal(
         f"recipe refused before write: {result.action} — {result.reason}"
     )
+
+
+def assert_payload_scope(payload: Dict[str, Any], contract: "RecipeContract") -> Dict[str, Any]:
+    """Refuse a create payload whose explicit scope contradicts the contract.
+
+    The runner is the last gate before a provider write. A payload that names
+    another location, or for a folder-scoped funnel/website omits or names a
+    different parent folder, would otherwise create an object in the wrong
+    place and only fail the post-write readback. Reject it here so no wrong-
+    location or unparented object is ever created.
+
+    Any present location or parent key must match the contract exactly. Funnel
+    and website creates must also carry the canonical ``locationId`` and, for
+    a non-root contract parent, the declared ``parentId`` (an alias key does
+    not prove native placement). Absent location keys are tolerated for other
+    kinds whose create body keys may be shaped by a capture (for example a
+    captured folder-create body), whose location is enforced by that capture
+    gate and the authenticated location.
+    """
+    if not isinstance(payload, dict):
+        raise ContractError("recipe payload must be a dict")
+    schema = schema_for(contract.object_kind)
+    loc = str(contract.location_id).strip()
+    for key in ("locationId", "location_id", "altId"):
+        if key in payload and payload[key] is not None:
+            got = str(payload[key]).strip()
+            if got != loc:
+                raise ContractError(
+                    f"{contract.object_kind} payload {key} {got!r} != contract "
+                    f"location {loc!r}; refusing before any write"
+                )
+    if contract.object_kind in (KIND_FUNNEL, KIND_WEBSITE):
+        if not str(payload.get("locationId") or "").strip():
+            raise ContractError(
+                f"{contract.object_kind} create payload must bind its location "
+                "with locationId; refusing before any write"
+            )
+    parent_field = schema.parent_field
+    pid = str(contract.parent_id or "").strip()
+    if parent_field:
+        keys = {parent_field}
+        if parent_field == "parentId":
+            keys |= {"parent_id", "folderId"}
+        present = {
+            key: str(payload[key]).strip()
+            for key in keys
+            if key in payload and payload[key] is not None
+        }
+        if contract.object_kind in (KIND_FUNNEL, KIND_WEBSITE) and pid:
+            if not str(payload.get(parent_field) or "").strip():
+                raise ContractError(
+                    f"{contract.object_kind} create payload must bind its parent "
+                    f"folder {pid!r} with {parent_field}; refusing an unparented "
+                    "object before any write"
+                )
+        for key, value in present.items():
+            if value != pid:
+                raise ContractError(
+                    f"{contract.object_kind} payload {key} {value!r} != contract "
+                    f"parent {pid or '<root>'!r}; refusing before any write"
+                )
+    return payload
 
 
 # ── Readback gating (C6: native IDs + saved state on every create) ───────────
@@ -1179,6 +1248,7 @@ __all__ = [
     "ObjectKindSchema", "schema_for", "kind_table",
     "ObjectIdentity", "build_identity", "IdentityError",
     "ReconcileResult", "reconcile", "RecipeRefusal", "assert_admissible",
+    "assert_payload_scope",
     "ReadbackIncomplete", "extract_native_id", "assert_readback",
     "PublicationRefused", "assert_no_publication",
     "RecipeLlmCallViolation", "LlmCallGuard",

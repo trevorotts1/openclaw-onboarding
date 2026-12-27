@@ -111,12 +111,16 @@ class SuppressionLedger:
         self.db_path = str(db_path)
         self._db = sqlite3.connect(self.db_path, timeout=30.0,
                                    isolation_level=None)  # explicit BEGIN only
-        self._db.row_factory = sqlite3.Row
-        self._db.execute("PRAGMA busy_timeout=30000")
-        self._retry(lambda: self._db.execute(
-            "PRAGMA journal_mode=WAL").fetchone(), what="journal_mode=WAL")
-        self._db.execute("PRAGMA synchronous=FULL")
-        self._retry(lambda: self._db.executescript(SCHEMA), what="schema")
+        try:
+            self._db.row_factory = sqlite3.Row
+            self._db.execute("PRAGMA busy_timeout=30000")
+            self._retry(lambda: self._db.execute(
+                "PRAGMA journal_mode=WAL").fetchone(), what="journal_mode=WAL")
+            self._db.execute("PRAGMA synchronous=FULL")
+            self._retry(lambda: self._db.executescript(SCHEMA), what="schema")
+        except BaseException:
+            self._db.close()
+            raise
 
     def _retry(self, fn, *, what: str, deadline_s: float = 30.0):
         deadline = time.time() + deadline_s

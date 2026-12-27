@@ -103,8 +103,14 @@ def _validate_installation(rec):
                 'drafting','not sending','messageid','same channel','do not hardcode sms','conversational-logs',
                 'read','append','{{contact_id}}','{{message_id}}','{{location_id}}','{{message_body}}')),
             'hook not authorized or no durable admission')
-    record=_one(x for x in config['agents']['list'] if x['id']==agent)
-    defaults=config['agents'].get('defaults',{})
+    agents=config['agents']
+    records=[x for x in agents.get('list',[]) if x['id']==agent]
+    if not records and isinstance(agents.get('entries'),dict):
+        entry=agents['entries'].get(agent)
+        require(isinstance(entry,dict) and entry.get('id',agent)==agent,'agent entry mismatch')
+        records=[entry]
+    record=_one(records)
+    defaults=agents.get('defaults',{})
     model=item.get('model',record.get('model',defaults.get('model')))
     if isinstance(model,dict):
         model=model.get('primary')

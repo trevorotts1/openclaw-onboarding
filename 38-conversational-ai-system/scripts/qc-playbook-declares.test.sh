@@ -139,6 +139,19 @@ printf '%s' "$BJSON" | grep -q "ghost-tag" && ok "bad fixture: flags dangling ex
 printf '%s' "$BJSON" | grep -q "ZHC_missing_field" && ok "bad fixture: flags missing CRM field" || bad "bad fixture: did not flag missing CRM field"
 printf '%s' "$BJSON" | grep -q "CAL_MISSING" && ok "bad fixture: flags absent calendar id" || bad "bad fixture: did not flag absent calendar id"
 
+# --- CONDITIONAL calendars map: branch ids verified, condition tag ignored. --
+C="$TMP/conditional/conversation-workflows"
+mkdir -p "$C"
+sed 's/^calendars: .*/calendars: default: CAL_REAL, on-site estimate: if VIP-SEGMENT then CAL_REAL else CAL_REAL/' "$G/qualify.md" > "$C/qualify.md"
+[ "$(verdict_of "$C")" = "PASS" ] && ok "conditional map: condition token is not a calendar id" || bad "conditional map: expected PASS"
+[ "$(exit_of "$C")" = "0" ] && ok "conditional map: exit 0" || bad "conditional map: expected exit 0"
+CM="$TMP/conditional-missing/conversation-workflows"
+mkdir -p "$CM"
+sed 's/^calendars: .*/calendars: default: CAL_REAL, on-site estimate: if VIP-SEGMENT then CAL_REAL else CAL_MISSING/' "$G/qualify.md" > "$CM/qualify.md"
+CMJSON="$(json_of "$CM")"
+printf '%s' "$CMJSON" | grep -q "CAL_MISSING" && ok "conditional map: flags missing branch calendar id" || bad "conditional map: did not flag missing branch calendar id"
+printf '%s' "$CMJSON" | grep -q "VIP-SEGMENT" && bad "conditional map: treated condition tag as a calendar id" || ok "conditional map: ignores condition tag in both branches"
+
 # --- TAGS-USED: compliant block passes. -------------------------------------
 # 'webinar-registered (reads)' is deliberately absent from the tags export: the
 # protocol says reads tags are not membership-checked, so this must still pass.

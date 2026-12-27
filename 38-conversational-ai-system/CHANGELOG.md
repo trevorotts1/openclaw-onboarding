@@ -1,3 +1,7 @@
+## [2.0.236] - 2026-12-27 - Check suppression before sending and validate calendar choices
+
+- Stop a reply if the suppression record cannot be verified. Validate declared booking calendars and conditional branches before use.
+
 ## [2.0.235] - 2026-12-27 - Verify the native conversation handoff
 
 - Validate the reply owner and the selected playbook and offer knowledge version against the launch bundle.

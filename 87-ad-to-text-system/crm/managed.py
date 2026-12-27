@@ -248,13 +248,12 @@ class ManagedClient:
                 or url.username or url.password or url.query or url.fragment):
             raise InstallationBlocked("Supply the client host's authenticated managed loopback browser")
         root = self.state_root
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        from playwright.sync_api import sync_playwright
-        _, ui = _load_skill6()
         lock_root = Path(os.environ.get("GHL_BROWSER_LOCK_DIR", ""))
         if (not lock_root.is_absolute() or not lock_root.is_dir() or lock_root.is_symlink()
                 or not root.is_dir() or root.is_symlink()):
             raise InstallationBlocked("A shared Skill 6 endpoint lease directory and private state root are required")
+        from playwright.sync_api import sync_playwright
+        _, ui = _load_skill6()
         with (lock_root / (ui.sha(endpoint) + ".lock")).open("a") as lock, (
                 root / "ats-browser-global.lock").open("a") as tenant_lock:
             try:
@@ -425,6 +424,7 @@ class ManagedClient:
         ], "limit": 2})
         rows = result.get("workflows")
         return (isinstance(rows, list) and len(rows) == result.get("count") == result.get("total") == 1
+                and rows[0].get("locationId", self.location) == self.location
                 and rows[0].get("folderId") == folder_id and rows[0].get("name") == plan["name"])
 
     def ensure_agent(self, plan, state):

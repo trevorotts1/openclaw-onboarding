@@ -212,6 +212,29 @@ class NativeResponderTests(unittest.TestCase):
         self.assertEqual(result["action"]["schema"], ACTION_SCHEMA)
         self.assertEqual(result["action"]["responder"], "native_ghl")
 
+    def test_owner_none_with_active_agent_conflict_reviews_without_route(self):
+        job, event, evidence = base_fixture()
+        agent_id = "agent-native_ghl-1"
+        event = {**event, "owner": "none", "activeAgentId": agent_id}
+        evidence["ownership"] = {
+            **evidence["ownership"], "owner": "none", "activeAgentId": agent_id,
+        }
+        result = resolve(job, event, evidence, native_claim(), now_ms=NOW_MS)
+        self.assertEqual(result["decision"], "review")
+        self.assertEqual(result["reason"], "conflicting-active-responder")
+        self.assertNotIn("action", result)
+        job, event, evidence, response = openclaw_fixture()
+        agent_id = "agent-openclaw-1"
+        event = {**event, "owner": "none", "activeAgentId": agent_id}
+        evidence["ownership"] = {
+            **evidence["ownership"], "owner": "none", "activeAgentId": agent_id,
+        }
+        result = resolve(job, event, evidence, now_ms=NOW_MS,
+                         callback=lambda decision: response)
+        self.assertEqual(result["decision"], "review")
+        self.assertEqual(result["reason"], "conflicting-active-responder")
+        self.assertNotIn("action", result)
+
     def test_native_requires_legacy_claim(self):
         job, event, evidence = base_fixture()
         self.assertEqual(
@@ -340,9 +363,48 @@ class CrmSenderProTests(unittest.TestCase):
         self.assertEqual(inspect_spy.call_count, 1)
 
     def test_rich_snapshot_valid_active_mapping(self):
+        for absent_default in (None, ""):
+            with self.subTest(default_id=absent_default):
+                job, event, evidence = rich_crm_fixture()
+                evidence["crm_sender_pro"]["snapshot"]["default_id"] = absent_default
+                result = resolve(job, event, evidence, now_ms=NOW_MS)
+                self.assertEqual(result["decision"], "record-only")
+                self.assertNotIn("action", result)
+
+    def test_rich_snapshot_untagged_default_selection(self):
+        for tag_value in (None, ""):
+            with self.subTest(tag=tag_value):
+                job, event, evidence = rich_crm_fixture()
+                snapshot = evidence["crm_sender_pro"]["snapshot"]
+                snapshot["tags"] = []
+                snapshot["default_id"] = "agent-crm_sender_pro-1"
+                if tag_value is None:
+                    snapshot["agents"][0].pop("tag")
+                else:
+                    snapshot["agents"][0]["tag"] = tag_value
+                result = resolve(job, event, evidence, now_ms=NOW_MS)
+                self.assertEqual(result["decision"], "record-only")
+                self.assertEqual(result["reason"], "already-managed")
+                self.assertNotIn("action", result)
+
+    def test_rich_snapshot_agent_tag_remains_strictly_typed(self):
+        for bad_tag in (None, " vip", 1):
+            with self.subTest(tag=bad_tag):
+                job, event, evidence = rich_crm_fixture()
+                evidence["crm_sender_pro"]["snapshot"]["agents"][0]["tag"] = bad_tag
+                with self.assertRaises(InstallationBlocked):
+                    resolve(job, event, evidence, now_ms=NOW_MS)
+
+    def test_owner_none_with_active_agent_conflict_reviews_for_crm(self):
         job, event, evidence = rich_crm_fixture()
+        agent_id = "agent-crm_sender_pro-1"
+        event = {**event, "owner": "none", "activeAgentId": agent_id}
+        evidence["ownership"] = {
+            **evidence["ownership"], "owner": "none", "activeAgentId": agent_id,
+        }
         result = resolve(job, event, evidence, now_ms=NOW_MS)
-        self.assertEqual(result["decision"], "record-only")
+        self.assertEqual(result["decision"], "review")
+        self.assertEqual(result["reason"], "ownership-conflict")
         self.assertNotIn("action", result)
 
     def test_ambiguous_missing_and_misbound_evidence_rejected(self):

@@ -897,7 +897,8 @@ def next_page_version(page_record: dict) -> int:
 STEP_TYPE_DEFAULT = "optin_funnel_page"
 
 
-def funnel_create_body(location_id: str, name: str, funnel_type: str = "funnel") -> dict:
+def funnel_create_body(location_id: str, name: str, funnel_type: str = "funnel",
+                       parent_id: str | None = None) -> dict:
     """Build the ``POST /funnels/funnel/create`` body.
 
     Args:
@@ -907,13 +908,23 @@ def funnel_create_body(location_id: str, name: str, funnel_type: str = "funnel")
             ``ghl_builder.ensure_zhc_prefix``).
         funnel_type: ``"funnel"`` (funnel surface) or ``"website"`` — both create a
             net-new container; default ``"funnel"``.
+        parent_id: Optional folder id in the matching type scope (a funnel
+            folder for a funnel, a website folder for a website). When omitted
+            the object is created at the location root. Placement is never
+            claimed from the create response; the caller must read the native
+            list/fetch row back and confirm ``locationId`` and ``parentId``
+            before treating the object as a child of that folder.
 
     Returns:
         The JSON-serialisable POST body.
     """
     _require(location_id, "location_id")
     _require(name, "name")
-    return {"locationId": location_id, "name": name, "type": funnel_type}
+    body = {"locationId": location_id, "name": name, "type": funnel_type}
+    if parent_id is not None:
+        _require(parent_id, "parent_id")
+        body["parentId"] = str(parent_id).strip()
+    return body
 
 
 def new_step_uuid() -> str:
@@ -3618,6 +3629,7 @@ def page_autosave(page_id: str, page_data: dict, *, funnel_id: str, page_version
 
 
 def funnel_create(location_id: str, name: str, *, funnel_type: str = "funnel",
+                  parent_id: str | None = None,
                   session: str | None = None, token_global: str = TOKEN_JS_GLOBAL) -> dict:
     """NET-NEW funnel create step: emit the in-browser ``POST /funnels/funnel/create``.
 
@@ -3629,6 +3641,10 @@ def funnel_create(location_id: str, name: str, *, funnel_type: str = "funnel",
         location_id: The sub-account location id (caller hard-gates it first).
         name: The funnel name (caller ZHC-prefixes it).
         funnel_type: ``"funnel"`` or ``"website"``.
+        parent_id: Optional folder id in the matching type scope. Supplying
+            it carries ``parentId`` in the create body; the caller must still
+            confirm the native list/fetch row's ``parentId`` before claiming
+            the object landed inside that folder.
         session: Optional agent-browser session for an ``argv``.
         token_global: The staged-JWT window global.
 
@@ -3636,8 +3652,15 @@ def funnel_create(location_id: str, name: str, *, funnel_type: str = "funnel",
         ``{method, path, url, body, eval, argv?, expect}``.
     """
     path = funnel_create_path()
-    body = funnel_create_body(location_id, name, funnel_type)
+    body = funnel_create_body(location_id, name, funnel_type, parent_id=parent_id)
     js = build_fetch_js("POST", path, body=body, token_global=token_global)
+    verify = ("GET /funnels/funnel/fetch/<id> -> 200 (the new funnel; "
+              "NOTE /fetch/ — bare GET /funnels/funnel/<id> is 401)")
+    if parent_id is not None:
+        verify = ("GET /funnels/funnel/list?locationId=<loc> identifies the new "
+                  "funnel id and its locationId and parentId match the requested "
+                  "folder before claiming placement; /funnels/funnel/fetch/<id> "
+                  "is also 200 (bare GET /funnels/funnel/<id> is 401)")
     step: dict[str, Any] = {
         "method": "POST",
         "path": path,
@@ -3648,10 +3671,12 @@ def funnel_create(location_id: str, name: str, *, funnel_type: str = "funnel",
             "status": 201,
             "response_keys": ["ok", "id", "name", "traceId"],
             "new_funnel_id_field": "id",
-            "verify": "GET /funnels/funnel/fetch/<id> -> 200 (the new funnel; "
-                      "NOTE /fetch/ — bare GET /funnels/funnel/<id> is 401)",
+            "verify": verify,
         },
     }
+    if parent_id is not None:
+        step["expect"]["parent_id_field"] = "parentId"
+        step["expect"]["parent_id"] = body["parentId"]
     if session:
         step["argv"] = agent_browser_eval_cmd(session, js)
     return step

@@ -70,7 +70,8 @@ function inboundOwner(event,ctx,config){
 function toolOwner(ctx,config){
  const route=ctx.deliveryContext||{};
  if(ctx.senderIsOwner!==true||!ctx.requesterSenderId||!ctx.sessionKey||ctx.backgroundRun||
-    ctx.oneShotCliRun||ctx.inputProvenance?.sourceRole==='subagent'||route.threadId!=null||
+    ctx.oneShotCliRun||ctx.inputProvenance?.sourceRole==='subagent'||threaded(ctx,route)||
+    ctx.isGroup===true||(ctx.chatType&&ctx.chatType!=='direct')||
     (ctx.inputProvenance&&ctx.inputProvenance.kind!=='external_user')||
     typeof ctx.assertInvocationCurrent!=='function')return false;
  const channel=ctx.messageChannel||route.channel,account=route.accountId||ctx.agentAccountId;

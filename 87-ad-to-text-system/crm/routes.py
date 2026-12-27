@@ -481,6 +481,21 @@ def verify_saved_graph(plan, bindings, capture, guard, definition, *, managed):
                 or not isinstance(attributes, dict)):
             raise InstallationBlocked(f"The saved {role} step differs from the authorized native control")
         rendered = render(expected.get("attributes"), role)
+        if role == "assignment" and isinstance(rendered, dict):
+            if "assignedEmployeeId" in rendered and rendered["assignedEmployeeId"] != values["AGENT_ID"]:
+                raise InstallationBlocked("The saved assignment action does not name the approved agent ID")
+        if role == "guard" and isinstance(rendered, dict):
+            guard_body = guard_contract(plan, guard)
+            if (("GUARD_URL" in rendered and rendered["GUARD_URL"] != plan["guard"])
+                    or ("url" in rendered and rendered["url"] != plan["guard"])
+                    or ("GUARD_BODY" in rendered and rendered["GUARD_BODY"] != guard_body)
+                    or ("body" in rendered and not _guard_body_matches(rendered["body"], guard_body))
+                    or ("CONNECTION_REF" in rendered
+                        and rendered["CONNECTION_REF"] != values["CONNECTION_REF"])
+                    or ("connectionRef" in rendered
+                        and rendered["connectionRef"] != values["CONNECTION_REF"])):
+                raise InstallationBlocked(
+                    "The saved guard action does not bind the approved guard, location and connection")
         allowed = digest(attributes) == digest(rendered)
         if not allowed and role == "guard":
             # The one documented secure-credential control is Builder-only. Accept exactly
