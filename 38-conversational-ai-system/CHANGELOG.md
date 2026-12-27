@@ -1,3 +1,8 @@
+## [2.0.234] - 2026-12-26 - Recheck consent before dispatch
+
+- Block an Ad to Text reply when the contact opts out, a human takes over, or the campaign claim changes after the first check.
+- Keep the final consent check active when combining delivery rules. Read the inbox within the existing dispatch transaction to avoid a nested SQLite transaction.
+
 ## [2.0.233] - 2026-12-26 - Skill 87 conversation handoff
 
 - Bind admission and reply to the same verified event, business, campaign, contact, line, playbook and current conversation owner.

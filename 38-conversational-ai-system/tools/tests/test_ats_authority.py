@@ -103,6 +103,32 @@ def test_at_dispatch(route,monkeypatch):
     assert run(ws,"reply") == 4 and not base._sends(ws)
 
 
+@pytest.mark.parametrize("change", ["stop", "human", "claim"])
+def test_change_after_initial_allow_prevents_send(route, monkeypatch, change):
+    """A decision can change while Skill 38 is collecting the final authority."""
+    ws, person, proof, _ = route
+    assert run(ws, "admit") == 0
+    ledger = base.consent_gate.ConsentStore(base.tenant_identity.TenantIdentity(ws["identity"]))
+    reads = []
+
+    def authority(*_):
+        snapshot = proof.copy()
+        reads.append(snapshot)
+        if len(reads) == 2:  # First gate just read consent and ownership.
+            if change == "claim":
+                proof["activeClaim"] = False
+            elif change == "stop":
+                ledger.global_stop(base.TENANT, person, reason="stop", actor="fixture")
+            else:
+                ledger.human_takeover(base.TENANT, person, actor="fixture", reason="human")
+        return snapshot
+
+    monkeypatch.setattr(ats, "_read", authority)
+    assert run(ws, "reply") == 4
+    assert len(reads) >= 2
+    assert base._sends(ws) == 0
+
+
 def test_same_user_socket(tmp_path,monkeypatch):
     monkeypatch.chdir(tmp_path)
     path = Path("check.sock")
