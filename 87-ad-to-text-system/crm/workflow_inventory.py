@@ -115,7 +115,8 @@ def _child():
     location, company, reference = (native_id(request[k]) for k in ('location', 'company', 'reference'))
     _blocked(os.environ.get('GOHIGHLEVEL_LOCATION_ID', os.environ.get('CAF_LOCATION_ID')) == location)
     _, paths, *_ = load_engine()
-    from cli_anything.gohighlevel.internal.transport import InternalTransport
+    from cli_anything.gohighlevel.internal import transport as sdk_transport
+    from types import SimpleNamespace
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args, **kwargs):
             return None
@@ -139,13 +140,22 @@ def _child():
     from .principal_binding import bind_transport, check_environment
     binding=request['binding']; check_environment(binding)
     _blocked(binding['scope']['locationId']==location and binding['observed']['providerCompanyId']==company)
-    transport=InternalTransport()
+    transport=sdk_transport.InternalTransport()
     bind_transport(transport,binding,scope=binding['scope'],permission=binding['permissionRevision'],
                    company=company,tenant=os.environ.get('AD_TO_TEXT_TENANT_ID'),
                    installation=os.environ.get('AD_TO_TEXT_INSTALLATION_ID'))
     def fetch(path):
         return transport._do_request('GET', path, None, transport.get_token())
-    result=scan_stable(fetch, location, company, reference)
+    # Installed SDK versions use a module-local Session instead of
+    # requests.request. Both paths must use the same scoped GET guard.
+    session = getattr(sdk_transport, "_SESSION", None)
+    if session is not None:
+        sdk_transport._SESSION = SimpleNamespace(request=get_only)
+    try:
+        result = scan_stable(fetch, location, company, reference)
+    finally:
+        if session is not None:
+            sdk_transport._SESSION = session
     check_environment(binding)
     print(json.dumps(result, separators=(',', ':')))
 

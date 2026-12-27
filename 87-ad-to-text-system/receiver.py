@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 import re
 import socketserver
+import outcome_changes
 import stat
 import threading
 import time
@@ -241,11 +242,12 @@ def dispatch(request, *, observe=False, continuing=False):
         time.sleep(0.2)
     try:
         result = process(row[3], row[5], row[4], request["campaignId"], expected=request, observe=observe,
-                         **({"continuing":True} if continuing else {}))
+                         continuing=continuing, defer_outcome=True)
         decision = result["decision"]
         require(decision in ("ignore", "review", "record-only", "claimed", "handoff"))
         if decision == "claimed":
             require(not observe and not continuing and not _external() and result["campaignId"] == request["campaignId"]
+                    and not result.get("duplicate") and type(result["revision"]) is int
                     and result["revision"] == request["revision"]
                     and (result.get("pilotRestart") is not True or request["pilot"] is True))
             response = {key: result[key] for key in ("decision", "campaignId", "revision", "code", "variant")}
@@ -257,11 +259,18 @@ def dispatch(request, *, observe=False, continuing=False):
             response = {"decision": decision}
         with closing(database()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            if decision == "handoff":
+            if decision == "claimed":
+                import outcome_pending
+                queued = outcome_pending.enqueue_in_transaction(
+                    db, {field: request[field] for field in outcome_pending.REQUEST_KEYS},
+                    restart=result.get("pilotRestart") is True)
+            elif decision == "handoff":
                 from skill38_dispatch import enqueue as queue_turn
                 queue_turn(db, key, result)
             require(db.execute("""UPDATE webhook SET state=?,raw=NULL,kid=NULL,signature=NULL,request=NULL
                                   WHERE key=? AND state='processing'""", (decision, key)).rowcount == 1)
+        if decision == "claimed" and queued:
+            outcome_changes.wake()
         return response
     except Exception as error:
         with closing(database()) as db, db:
@@ -293,6 +302,7 @@ def observe_loop():
     next_sweep = time.monotonic() + 300
     while True:
         try:
+            outcome_changes.wake()  # Coalesce work. Provider reads never run on this loop.
             if maintain():
                 continue
             if time.monotonic() >= next_sweep:
@@ -462,6 +472,7 @@ def main():
             if skill38 is not None:
                 from skill38_dispatch import run_worker
                 threading.Thread(target=run_worker, args=(skill38,), daemon=True).start()
+            threading.Thread(target=outcome_changes.run_worker, daemon=True).start()
             threading.Thread(target=observe_loop, daemon=True).start()
             threading.Thread(target=route_reports, daemon=True).start()
             server.serve_forever()

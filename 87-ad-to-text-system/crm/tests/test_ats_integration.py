@@ -40,6 +40,24 @@ class SavedWorkflowIntegration(unittest.TestCase):
    observed={'id':'workflow','status':'draft','workflowFolderId':'folder','definition':graph}
    _,result=self.client.check_workflow_graph(self.f.plan,self.bindings,graph,saved_observed=observed)
    self.assertEqual((result['verdict'],result['ats_saved_trigger_guard']),('PASS','passed'))
+ def test_skill44_callback_blocks_rehashed_assignment_metadata_drift(self):
+  from crm import skill44
+  from crm.ats_bridge import saved_graph_check
+  spec=importlib.util.spec_from_file_location('validator',verifier/'tools/validate_graph.py')
+  validator=importlib.util.module_from_spec(spec);spec.loader.exec_module(validator)
+  self.f.plan['name']='Test workflow';self.proof['workflowFolderId']='folder'
+  self.f.capture.update(guardBinding=self.f.guard,driver='skill44-draft',trigger=skill44.TRIGGER)
+  self.f.capture['nodes']['assignment']=skill44.ASSIGNMENT
+  draft=skill44.compile_draft(self.client,self.f.plan,self.bindings)
+  graph=skill44.definition(draft['templates'],draft['trigger'],draft['allowMultiple'])
+  for action_type,expected in (('INTERNAL',('PASS','passed')),('EXTERNAL',('FAIL','failed'))):
+   with self.subTest(action_type=action_type):
+    graph['actions'][3]['workflowsActionType']=action_type
+    bound={**self.bindings,'workflowDigest':workflow_digest(graph)}
+    observed={**self.obs,'definition':graph}
+    callback=saved_graph_check(self.client,self.f.plan,bound,observed)
+    result=validator.validate_build_contract(self.contract,{},False,'fixture',ats_saved_graph_check=callback)
+    self.assertEqual((result['verdict'],result['ats_saved_trigger_guard']),expected)
  def test_older_skill44_fails_closed_with_clear_compatibility_error(self):
   with tempfile.TemporaryDirectory() as temp:
    tool=Path(temp)/'tools';tool.mkdir();(tool/'validate_graph.py').write_text('def validate_build_contract(contract, manifest, manifest_missing, contract_path): return {}\n')

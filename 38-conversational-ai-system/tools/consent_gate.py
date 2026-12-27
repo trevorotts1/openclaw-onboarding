@@ -101,6 +101,7 @@ REASON_LEGACY_GLOBAL = "consent:global_stop_recorded_in_identity"
 REASON_CHANNEL = "consent:channel_opt_out"
 REASON_CHANNEL_UNRESOLVED = "consent:channel_unresolved"
 REASON_LEGACY_CHANNEL = "consent:channel_opt_out_recorded_in_identity"
+REASON_LEGACY_UNKNOWN = "consent:legacy_suppression_unknown"
 REASON_SEQUENCE = "consent:sequence_refusal"
 REASON_SEQUENCE_UNRESOLVED = "consent:sequence_unresolved"
 REASON_HUMAN = "consent:human_owned"
@@ -444,12 +445,10 @@ class ConsentStore:
                 (tenant_id, canonical_contact_id)).fetchall()]
 
     def legacy_suppression(self, tenant_id: str,
-                           canonical_contact_id: str) -> str:
+                           canonical_contact_id: str) -> Optional[str]:
         """The contacts.suppression column owned by tenant_identity (read-only)."""
         row = self.identity.contact(tenant_id, canonical_contact_id)
-        if row is None:
-            return SUPPRESSION_NONE
-        return row.get("suppression") or SUPPRESSION_NONE
+        return row.get("suppression") if row is not None else None
 
     # ── the decision ───────────────────────────────────────────────────────
 
@@ -529,6 +528,11 @@ class ConsentStore:
                             "source": "contacts.suppression"},
                            {"legacy_suppression": legacy,
                             "unknown_scope_is_not_permission": True})
+        if legacy != SUPPRESSION_NONE:
+            return blocked(REASON_LEGACY_UNKNOWN,
+                           {"scope_kind": "unknown", "scope_value": "",
+                            "source": "contacts.suppression"},
+                           {"unknown_scope_is_not_permission": True})
 
         # 3. sequence refusal - only that sequence; an unnamed sequence blocks.
         if sequence_key is not None:

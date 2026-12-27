@@ -1,4 +1,5 @@
 """Deferred coverage using only synthetic captures and in-memory native forms."""
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -6,7 +7,7 @@ from datetime import datetime, timezone
 import unittest
 from unittest.mock import Mock, patch
 
-from crm.domain import domain_capture, _selection, _reconcile, bind_domain
+from crm.domain import domain_capture, _selection, _reconcile, bind_domain, require_unbound_funnel
 from crm.native import verify_domain
 from crm.journal import InstallationBlocked, open_journal
 from crm.plan import FOLDER
@@ -18,7 +19,8 @@ class DomainTests(unittest.TestCase):
                  "campaignId": "campaign", "revision": 1}
         self.client = Mock(scope=scope, origin="https://app.example.test", location="loc")
         self.plan = {**scope, "url": "https://site.example.test/text-test", "name": "Approved",
-                     "permissionRevision": "grant", "installationId": "install", "folder": FOLDER}
+                     "permissionRevision": "grant", "installationId": "install", "folder": FOLDER,
+                     "publish": True}
         self.bindings = {"funnelFolderId": "folder", "funnelId": "funnel", "stepId": "step", "pageId": "page"}
         self.capture = {**self.bindings, "scope": scope, "url": self.plan["url"], "permissionRevision": "grant",
                         "installationId": "install", "host": "site.example.test", "path": "/text-test",
@@ -49,6 +51,24 @@ class DomainTests(unittest.TestCase):
                     [select, dict(save, target=dict(save["target"], value="Publish"))]):
             with self.assertRaises(InstallationBlocked):
                 _selection(bad, self.capture)
+
+    def test_no_domain_assignment_without_publication_authority(self):
+        for publish, hold in ((False, ""), (None, ""), (1, ""), (True, " YES ")):
+            with self.subTest(publish=publish, hold=hold), patch.dict(os.environ, {"GOHIGHLEVEL_DRAFT_ONLY": hold}):
+                with self.assertRaisesRegex(InstallationBlocked, "publication approval"):
+                    bind_domain(self.client, Mock(), Mock(), dict(self.plan, publish=publish), self.bindings, Mock())
+        self.client._section.assert_not_called()
+
+    @patch("crm.domain._inventory")
+    def test_draft_writes_require_a_known_unbound_funnel(self, inventory):
+        row = self._fixtures()["funnel"]["data"]
+        inventory.return_value = {"funnel": row}
+        for change in ({}, {"domainId": "assigned"}, {"domainId": None}, {"domainId": "", "parentId": "other"}):
+            with self.subTest(change=change), self.assertRaises(InstallationBlocked):
+                inventory.return_value = {"funnel": {**row, **change}}
+                require_unbound_funnel(self.client, self.plan, "folder", "funnel")
+        inventory.return_value = {"funnel": {**row, "domainId": ""}}
+        require_unbound_funnel(self.client, self.plan, "folder", "funnel")
 
     @patch("crm.domain.require_fence")
     @patch("crm.domain._options")

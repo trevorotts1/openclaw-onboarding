@@ -389,16 +389,30 @@ class ManagedClient:
                 or expected.get("goalFieldsDigest") != digest(plan["goalFields"]) or not expected.get("evidenceRef")):
             return False
         from .publication import _field
+        if not isinstance(specs, list) or any(
+                not isinstance(s, dict) or not isinstance(s.get("type"), str)
+                or not isinstance(s.get("details"), dict) for s in specs):
+            return False
         items = {s["type"]: s["details"] for s in specs}
-        handoff = items.get("humanHandOver", {})
+        if len(items) != len(specs) or "humanHandOver" not in items:
+            return False
+        handoff = items["humanHandOver"]
         if _field(handoff, expected.get("ownerPath")) != plan["owner"]:
             return False
         if plan["goal"] == "book":
-            calendar = readiness["calendar"]["id"]
-            return (expected.get("calendarId") == calendar
-                    and _field(items["appointmentBooking"], expected.get("calendarPath")) == calendar)
+            calendar = readiness.get("calendar") if isinstance(readiness, dict) else None
+            calendar_id = calendar.get("id") if isinstance(calendar, dict) else None
+            booking = items.get("appointmentBooking")
+            if (not isinstance(calendar_id, str) or not calendar_id
+                    or not isinstance(booking, dict)
+                    or expected.get("calendarId") != calendar_id):
+                return False
+            return _field(booking, expected.get("calendarPath")) == calendar_id
         if plan["goal"] == "qualify":
-            return _field(items["updateContactField"], expected.get("fieldPath")) == plan["goalFields"]["crmField"]
+            update = items.get("updateContactField")
+            field = plan["goalFields"].get("crmField")
+            return (isinstance(update, dict) and isinstance(field, str) and bool(field.strip())
+                    and _field(update, expected.get("fieldPath")) == field)
         if "triggerWorkflow" in items:
             return (_field(items["triggerWorkflow"], expected.get("workflowPath"))
                     == native_id(expected.get("outcomeWorkflowId")) and expected.get("silentOutcome") is True)

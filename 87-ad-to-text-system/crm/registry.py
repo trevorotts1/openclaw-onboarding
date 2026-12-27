@@ -28,11 +28,11 @@ SECTIONS = {
 OPERATION_SECTIONS = {"nativeOperations", "pageOperations"}
 COMMAND_SECTIONS = OPERATION_SECTIONS | {"rollbackSnapshot"}
 NATIVE_OPERATIONS = {
-    "agent-create", "agent-actions", "agent-arm", "workflow-create", "workflow-definition",
+    "agent-create", "agent-actions", "agent-arm", "workflow-create", "workflow-definition", "workflow-revise",
     "workflow-draft", "workflow-published", "handoff-active", "deployment-rollback", "import-reconcile", "prior-workflow-draft",
 }
 PAGE_OPERATIONS = {"funnel-domain", "page-publish", "page-pause", "page-resume"}
-WRITE_FIELDS = {"scope", "targetDigest", "bindingRole", "mutation", "editorUrl", "pageId",
+WRITE_FIELDS = {"scope", "targetDigest", "bindingRole", "mutation", "transition", "editorUrl", "pageId",
                 "pageContentDigest", "url", "approvalRef", "terminal", "before", "pausedContentDigest",
                 "evidenceRoot", "canonicalRead", "fields",
                 "funnelId", "funnelFolderId", "stepId", "domainId", "settingsUrl", "inventory",

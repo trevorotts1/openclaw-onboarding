@@ -377,6 +377,35 @@ class FakeExternalClient:
 
 
 class ExternalPlanTests(unittest.TestCase):
+    def test_external_certification_refuses_native_agent_and_translation_evidence(self):
+        from crm.ats_contract import _external_evidence_matches
+        scope = _identity_scope({"companyId": COMPANY, "workspaceId": WORKSPACE,
+                                 "locationId": LOCATION, "campaignId": CAMPAIGN,
+                                 "revision": REVISION})
+        binding = _binding_record("openclaw", scope=_responder_scope())
+        plan = {"companyId": COMPANY, "workspaceId": WORKSPACE, "locationId": LOCATION,
+                "campaignId": CAMPAIGN, "revision": REVISION,
+                "conversationResponder": "openclaw", "responderDigest": digest(binding),
+                "responderBinding": binding}
+        bindings = {"conversationResponder": "openclaw",
+                    "responderDigest": digest(binding)}
+        capture = {"schema": "ats.ghl.actions-capture.v1", "scope": scope,
+                   "locationId": LOCATION, "revision": REVISION}
+        sources = (plan, capture, bindings)
+        self.assertTrue(_external_evidence_matches(plan, capture, bindings))
+        crm_sender = dict(binding, conversationResponder="crm_sender_pro")
+        selected = dict(conversationResponder="crm_sender_pro", responderDigest=digest(crm_sender))
+        self.assertTrue(_external_evidence_matches(
+            dict(plan, **selected, responderBinding=crm_sender), capture, selected))
+        for index, source in enumerate(sources):
+            for key, value in (("agentId", "native-agent"),
+                               ("agentName", "Native agent"),
+                               ("translationReceipt", "native-receipt")):
+                changed = list(copy.deepcopy(sources))
+                changed[index] = {**changed[index], key: value}
+                with self.subTest(target=index, field=key):
+                    self.assertFalse(_external_evidence_matches(*changed))
+
     def test_external_plan_uses_verified_record_and_keeps_native_shape(self):
         native = _native_plan(approvals={
             "plan": True, "nativeTranslation": True, "crmWrites": True, "publish": True,
@@ -868,6 +897,10 @@ class ExternalSkill44DraftTests(unittest.TestCase):
             authorization={"type": "BEARER",
                            "data": "Bearer synthetic-secret-value-123456"})
         mutations["end-type-send"] = lambda g: g["actions"][1].update(type="send_sms")
+        mutations["guard-workflows-action-type"] = lambda g: g["actions"][0].update(
+            workflowsActionType="EXTERNAL")
+        mutations["end-workflows-action-type"] = lambda g: g["actions"][1].update(
+            workflowsActionType="EXTERNAL")
         mutations["extra-assignment"] = lambda g: g["actions"].append(
             {"id": "assignment-extra", "type": "update_conversation_ai_status",
              "attributes": {}})
@@ -1364,7 +1397,7 @@ class ExternalLifecycleTests(unittest.TestCase):
             patch.object(crm, "HighLevel", return_value=Mock()),
             patch.object(crm, "managed_client", return_value=bridge),
             patch.object(crm, "require_fence", return_value=None),
-            patch.object(crm, "draft_page", return_value={
+            patch.object(crm, "draft_page", side_effect=lambda *args: {
                 "funnelFolderId": "funnel-folder-fixture-1",
                 "funnelId": "funnel-fixture-1",
                 "stepId": "step-fixture-1",
@@ -1379,7 +1412,7 @@ class ExternalLifecycleTests(unittest.TestCase):
                 "workflowDigest": "b" * 64,
             }),
             patch.object(crm, "verify_domain", return_value=None),
-            patch.object(crm.publication, "ready", return_value=None),
+            patch.object(crm, "attach_domain", return_value=None),
         )
 
     def _run_install(self):
@@ -1393,6 +1426,36 @@ class ExternalLifecycleTests(unittest.TestCase):
             result = crm.install(job, FRAGMENT, journal_path,
                                  lambda name, status, details=None: events.append((name, status, details)))
         return result, bridge, events
+
+    def test_draft_then_publish_requires_page_approval_before_binding(self):
+        job = _external_job("openclaw")
+        bridge = FakeBridge(self.plan, self.record)
+        journal = self.root / "draft.json"
+        patches = self._install_mocks(bridge)
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], \
+                patches[7], patches[8], patch.object(crm.publication, "ready") as ready, \
+                patch.object(crm.native, "_load_skill6", return_value=(None, Mock())), \
+                patch.object(crm.native, "managed_page"), patch.object(crm.native, "bind_domain") as bind, \
+                patch.dict(os.environ, {"GOHIGHLEVEL_DRAFT_ONLY": "1"}):
+            def install():
+                return crm.install(job, FRAGMENT, journal, lambda *args: None)
+
+            draft = install()
+            self.assertFalse(draft["published"])
+            ready.assert_not_called()
+            bind.assert_not_called()
+            os.environ["GOHIGHLEVEL_DRAFT_ONLY"] = "0"
+            ready.side_effect = InstallationBlocked("missing page approval")
+            with self.assertRaisesRegex(InstallationBlocked, "missing page approval"):
+                install()
+            bind.assert_not_called()
+            ready.side_effect = None
+            published = install()
+            self.assertTrue(published["published"])
+            bind.assert_called_once()
+            for key in ("pageId", "funnelId", "stepId", "url"):
+                self.assertEqual(draft[key], published[key])
+                self.assertEqual(bind.call_args.args[4][key], draft[key])
 
     def test_install_external_has_no_agent_lifecycle_and_returns_external_bindings(self):
         result, bridge, events = self._run_install()

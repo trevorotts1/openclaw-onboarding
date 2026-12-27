@@ -85,7 +85,9 @@ if str(_SKILL38_TOOLS) not in sys.path:
 from durable_store import (  # noqa: E402  (path set above)
     DurableStore,
     DurableStoreError,
+    STATE_ACKNOWLEDGED,
     STATE_COMPLETED,
+    STATE_DISPATCHED,
     STATE_NOT_REQUESTED,
     STATE_UNKNOWN,
 )
@@ -539,14 +541,46 @@ class BookingFollowThrough:
                 R_CALENDAR_UNMAPPED,
                 "slot predates routing: it is not on the resolved calendar",
             )
+        intent_key = self._intent_key("book", calendar_id, contact_id,
+                                      slot, purpose)
+        # A provider write may already have consumed both the slot and the
+        # day's last place. Resume its receipt, never a second reservation.
+        prior = self.store.action_by_intent(intent_key)
+        if prior and prior["state"] in (STATE_DISPATCHED, STATE_ACKNOWLEDGED,
+                                        STATE_COMPLETED):
+            if (prior["tenant_id"] != self.tenant_id
+                    or prior["canonical_contact_id"] != contact_id
+                    or (prior["purpose"] or "default").strip().lower()
+                    != (purpose or "default").strip().lower()
+                    or prior["content_sha256"] != slot.fingerprint()):
+                raise Refusal(R_CONTENT_MISMATCH, "different booking on file")
+            if slot.start_utc <= now.astimezone(timezone.utc):
+                raise Refusal(R_OUTSIDE_POLICY, "the appointment has started")
+            if prior["state"] != STATE_COMPLETED:
+                return self._resume_book(prior, slot)
+            replay = self._replay_completed(prior["action_id"], slot)
+            if (self._moved_off(replay.action_id, slot)
+                    or self._cancel_recorded(replay.action_id, replay.receipt)):
+                raise Refusal(R_NO_BOOKING, "the appointment changed")
+            return replay
+
         if not self._within_policy(slot, now):
-            raise Refusal(R_OUTSIDE_POLICY,
-                          "slot is outside lead time, window or exclusions")
+            # Only the exact next available fallback, never a doubled window
+            # for arbitrary reservations or reschedules.
+            start, end = self._window(now)
+            if (not self.policy.offer_next_available_beyond_window
+                    or slot.start < max(start, end)
+                    or slot.end > end + timedelta(days=self.policy.max_window_days)):
+                raise Refusal(R_OUTSIDE_POLICY, "slot is outside the booking window")
+            offer = self.offer_slots(purpose, now=now)
+            if (offer.stage != STAGE_BEYOND_WINDOW
+                    or offer.slots[0].start_utc != slot.start_utc
+                    or offer.slots[0].end.astimezone(timezone.utc)
+                    != slot.end.astimezone(timezone.utc)):
+                raise Refusal(R_OUTSIDE_POLICY, "not the next available fallback")
         if not self._has_daily_capacity(calendar_id, slot):
             raise Refusal(R_OUTSIDE_POLICY, "the daily cap is already reached")
 
-        intent_key = self._intent_key("book", calendar_id, contact_id,
-                                      slot, purpose)
         action_id, created = self._intent(intent_key, slot, contact_id, purpose,
                                           intent_note)
         existing = self.store.get_action(action_id)
@@ -561,6 +595,53 @@ class BookingFollowThrough:
                 slot=slot, contact_id=contact_id, idempotency_key=idem),
             force_unconfirmed=(not created and existing["state"] == STATE_UNKNOWN),
         )
+
+    def _resume_book(self, prior: Mapping[str, Any], slot: Slot) -> Booking:
+        """Close only a proved create, including one reconciled as applied."""
+        action_id = prior["action_id"]
+        state = prior["state"]
+        attempts = self.store.attempts(action_id)
+        if not attempts or attempts[-1]["outcome"] not in (
+                "dispatched", "unknown", "applied_after_reconcile"):
+            return Booking(action_id, False, state, slot, reason="no booking attempt")
+
+        for kind in ("dispatch", "ack"):
+            payload = self.store.receipts(action_id).get(kind, {}).get("payload", {})
+            if (not self._receipt_complete(payload)
+                    or payload["provider"] != self.provider.provider_name):
+                return Booking(action_id, False, state, slot,
+                               reason="incomplete or unrelated booking evidence")
+            for key, expected in (("calendar_id", slot.calendar_id),
+                                  ("booked_calendar_id", slot.calendar_id),
+                                  ("canonical_contact_id", prior["canonical_contact_id"]),
+                                  ("contact_id", prior["canonical_contact_id"]),
+                                  ("tenant_id", self.tenant_id)):
+                if key in payload and payload[key] != expected:
+                    raise Refusal(R_CONTENT_MISMATCH, "receipt scope differs")
+            for key, expected in (("start", slot.start), ("end", slot.end),
+                                  ("booked_start", slot.start), ("booked_end", slot.end)):
+                if (key in payload and self._aware(payload[key], "UTC")
+                        != expected.astimezone(timezone.utc)):
+                    raise Refusal(R_CONTENT_MISMATCH, "receipt slot differs")
+            if kind == "dispatch":
+                dispatch = payload
+                if state == STATE_DISPATCHED:
+                    try:
+                        self.store.record_ack(action_id, dispatch)
+                    except DurableStoreError:
+                        if self.store.get_action(action_id)["state"] == STATE_COMPLETED:
+                            return self._replay_completed(action_id, slot)
+                        raise
+                    state = STATE_ACKNOWLEDGED
+            elif payload["provider_booking_id"] != dispatch["provider_booking_id"]:
+                raise Refusal(R_CONTENT_MISMATCH, "ack describes another booking")
+
+        # Only the adapter's own dispatch measured before/after capacity.
+        # A raw provider reconciliation cannot grant a same-day cap credit.
+        counted = (attempts[-1]["outcome"] == "dispatched"
+                   and dispatch.get("booked_count_includes_self") is True)
+        self.store.record_completion(action_id, self._enrich(payload, slot, counted))
+        return self._replay_completed(action_id, slot)
 
     def _within_policy(self, slot: Slot, now: datetime) -> bool:
         start, end = self._window(now)
