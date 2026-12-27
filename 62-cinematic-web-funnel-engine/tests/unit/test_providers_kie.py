@@ -181,6 +181,7 @@ class _ProviderCase(unittest.TestCase):
 
 class Skill74TransportTests(_ProviderCase):
     def test_submit_runs_through_skill74_active_mode_and_logs_the_path(self) -> None:
+        self.transport.prompt_max = len("a red barn")  # 95 to 100 percent of a verified max passes the prompt gate
         self.provider.generate_image(
             base.ImageGenerationRequest(model_id="kie-gpt-image-2-6/sunburst-text-to-image", prompt="a red barn")
         )
@@ -246,7 +247,7 @@ class Skill74TransportTests(_ProviderCase):
     def test_prompt_budget_method_returns_skill74_numbers(self) -> None:
         self.transport.prompt_max = 1000
         b = self.provider.prompt_budget("kie-gpt-image-2-6/sunburst-text-to-image")
-        self.assertEqual((b["max"], b["floor"], b["target_min"]), (1000, 800, 950))
+        self.assertEqual((b["max"], b["floor"], b["target_min"]), (1000, 950, 950))
 
     def test_prompt_budget_is_none_without_a_known_limit(self) -> None:
         self.assertIsNone(self.provider.prompt_budget("kie-gpt-image-2-6/sunburst-text-to-image"))
@@ -288,6 +289,7 @@ class Skill74TransportTests(_ProviderCase):
 
 class GenerateImageTests(_ProviderCase):
     def test_generate_image_resolves_slug_from_registry_not_hardcoded(self) -> None:
+        self.transport.prompt_max = len("a red barn")
         handle = self.provider.generate_image(
             base.ImageGenerationRequest(model_id="kie-gpt-image-2-6/sunburst-text-to-image", prompt="a red barn")
         )
@@ -298,6 +300,7 @@ class GenerateImageTests(_ProviderCase):
         self.assertEqual(handle.model_id, "kie-gpt-image-2-6/sunburst-text-to-image")
 
     def test_generate_image_sends_only_declared_fields_with_input_urls_for_references(self) -> None:
+        self.transport.prompt_max = len("edit this")
         self.provider.generate_image(
             base.ImageGenerationRequest(
                 model_id="kie-gpt-image-2-6/sunburst-image-to-image",
@@ -311,6 +314,7 @@ class GenerateImageTests(_ProviderCase):
         self.assertNotIn("output_format", task_input)  # neither sunburst schema declares it
 
     def test_generate_image_appends_negative_prompt_clause(self) -> None:
+        self.transport.prompt_max = len("a barn Do not include: clouds")
         self.provider.generate_image(
             base.ImageGenerationRequest(
                 model_id="kie-gpt-image-2-6/sunburst-text-to-image", prompt="a barn", negative_prompt="clouds"
@@ -360,6 +364,7 @@ class RetiredModelRefusalTests(_ProviderCase):
 
 class GenerateVideoVeoCreateTaskTests(_ProviderCase):
     def _submit(self, model_id: str = "kie-veo3-lite", **kw: Any) -> Dict[str, Any]:
+        self.transport.prompt_max = len("a dog in a park")
         self.provider.generate_video(
             base.VideoGenerationRequest(model_id=model_id, prompt="a dog in a park", **kw),
             use_callback=False,
@@ -722,6 +727,7 @@ class KieProviderCallbackIntegrationTests(unittest.TestCase):
                 "KIE_CALLBACK_HMAC_KEY": "fixture-per-client-callback-key",
                 "KVREAD_TOKEN": "fixture-per-client-kv-read-token",
                 "KIE_CLIENT_SLUG": "fixture-client",
+                "KIE_POLICY_ROOT": "",
             },
             clear=False,
         )
@@ -738,6 +744,7 @@ class KieProviderCallbackIntegrationTests(unittest.TestCase):
 
     def test_generate_video_attaches_callback_url_matching_the_same_derivation(self) -> None:
         self.transport.queue_post(_resp(200, _load_fixture("create_task_success.json")))
+        self.transport.prompt_max = 1
         handle = self.provider.generate_video(
             base.VideoGenerationRequest(
                 model_id="kie-veo3-lite", prompt="x", duration_seconds=8
@@ -755,6 +762,7 @@ class KieProviderCallbackIntegrationTests(unittest.TestCase):
         # three env vars ARE present in this fixture, so it attaches by
         # default. Explicitly passing False must override that.
         self.transport.queue_post(_resp(200, _load_fixture("create_task_success.json")))
+        self.transport.prompt_max = 1
         self.provider.generate_video(
             base.VideoGenerationRequest(model_id="kie-veo3-lite", prompt="x", duration_seconds=8),
             use_callback=False,
@@ -764,6 +772,7 @@ class KieProviderCallbackIntegrationTests(unittest.TestCase):
 
     def test_poll_callback_result_round_trips_through_kv_read(self) -> None:
         self.transport.queue_post(_resp(200, _load_fixture("create_task_success.json")))
+        self.transport.prompt_max = 1
         handle = self.provider.generate_video(
             base.VideoGenerationRequest(model_id="kie-veo3-lite", prompt="x", duration_seconds=8),
             use_callback=True,

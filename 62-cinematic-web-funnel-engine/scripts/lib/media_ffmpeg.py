@@ -242,7 +242,7 @@ def extract_frame_by_index(
     cmd = [
         binaries["ffmpeg"], "-y", "-i", str(src),
         "-vf", f"select='eq(n\\,{frame_index})',showinfo",
-        "-vsync", "vfr", "-frames:v", "1",
+        "-fps_mode", "vfr", "-frames:v", "1",
         str(out_path),
     ]
     proc = run_cmd(cmd, label="ffmpeg-extract-frame")
