@@ -69,13 +69,20 @@ def _compose(*evaluators):
     return evaluator
 
 
+import ats_authority as ats
+
+
 def cmd_admit(args) -> int:
+    binding = ats.check(args.tenant, args.contact, args.message_id, args.route, args.channel)
+    if binding:
+        ats.require(args.direction == "inbound")
     ds = _load("durable_store")
     store = ds.DurableStore(args.outbox)
     try:
         result = store.admit_event(
             provider="ghl", tenant_id=args.tenant,
             provider_event_id=args.message_id, direction=args.direction,
+            payload_sha256=binding["digest"] if binding else None,
             actor_id=args.contact, own_actor_ids=tuple(args.own_actor or ()),
         )
     finally:
@@ -83,6 +90,8 @@ def cmd_admit(args) -> int:
     payload = {"command": "admit", "admitted": bool(result["admitted"]),
                "reason": result["reason"],
                "provider_event_id": args.message_id}
+    if binding and result["admitted"]:
+        payload.update({k: binding[k] for k in ("playbook", "campaign", "revision", "turn")})
     print(json.dumps(payload, indent=2, sort_keys=True))
     if not result["admitted"]:
         return 3
@@ -94,7 +103,13 @@ def _sender(args, store, outbox_ctx):
         if not args.journal:
             raise SystemExit("--journal is required with --transport journal")
         df = _load("direct_fulfillment")
-        return df.JournalTransport(args.journal)
+        journal = df.JournalTransport(args.journal)
+        def record(ctx):
+            return journal(dict(ctx, item={"item_id": ctx["action_id"], "version": 1,
+                                           "content_sha256": ctx["action"]["content_sha256"]},
+                                destination={"contact_id": outbox_ctx["contact_id"],
+                                             "channel": outbox_ctx["channel"]}))
+        return record
     # GHL: the Skill 44 public adapter, never a new HTTP client.
     skill06 = Path(__file__).resolve().parents[2] / "06-ghl-install-pages" / "tools"
     if str(skill06) not in sys.path:
@@ -106,11 +121,17 @@ def _sender(args, store, outbox_ctx):
     adapter, transport = client.make_adapter(args.tenant, pit)
     from cli_anything.gohighlevel.public.auth import TenantBinding
     from cli_anything.gohighlevel.public.outbound_sender import make_sender
-    return make_sender(
+    send = make_sender(
         adapter, TenantBinding(location_id=args.tenant, source="pb_send"),
         transport=transport, sent_index_path=args.sent_index,
         approval=args.approval_ref,
     )
+    # dispatch supplies action metadata only. The CRM sender also needs the actual
+    # message and provider contact, which must never be the local identity UUID.
+    def deliver(ctx):
+        return send(dict(ctx, **{k: outbox_ctx[k] for k in
+                    ("contact_id", "conversation_id", "text", "channel", "approval_ref")}))
+    return deliver
 
 
 def _evaluator(args):
@@ -133,11 +154,40 @@ def _evaluator(args):
                     og.answer_duty_evaluator())
 
 
+def _reply_scope(args, store):
+    ds = _load("durable_store")
+    binding = ats.check(args.tenant, args.contact, args.inbound_message_id,
+                        args.route, args.channel, args.conversation_id)
+    try:
+        event = store.inbox_row(provider="ghl", tenant_id=args.tenant,
+                                provider_event_id=args.inbound_message_id)
+    except ds.DurableStoreError as err:
+        ats.require(str(err) == "unknown inbox event" and not binding and not args.route)
+        return None, args.contact
+    if not event["payload_sha256"] and not args.route:
+        return None, args.contact
+    ats.require(args.route and args.channel == "sms" and event["actor_id"] == args.contact
+                and event["direction"] == "inbound" and event["state"] == "admitted")
+    ats.require(binding and binding["digest"] == event["payload_sha256"])
+    # The CRM contact ID is used by the transport. Consent and human takeover
+    # must resolve to exactly one verified person in the tenant's own ledger.
+    ats.require(Path(args.handoff_db or args.identity_db).resolve() == Path(args.identity_db).resolve())
+    identities = _load("tenant_identity").TenantIdentity(args.identity_db)
+    try:
+        people = {identities.resolve(args.tenant, kind, binding["phone"])
+                  for kind in ("sms_number", "phone")} - {None}
+    except _load("tenant_identity").TenantError as err:
+        raise ats.Denied() from err
+    ats.require(len(people) == 1)
+    return binding, people.pop()
+
+
 def cmd_reply(args) -> int:
     ds = _load("durable_store")
     og = _load("outbound_gate")
     store = ds.DurableStore(args.outbox)
     try:
+        binding, person = _reply_scope(args, store)
         intent = "reply:%s:%s:%s" % (args.tenant, args.contact,
                                      args.inbound_message_id)
         digest = hashlib.sha256(args.text.encode("utf-8")).hexdigest()
@@ -145,9 +195,11 @@ def cmd_reply(args) -> int:
             logical_intent_key=intent,
             idempotency_key="idem:" + hashlib.sha256(intent.encode()).hexdigest()[:32],
             tenant_id=args.tenant, scope="person_directed",
-            canonical_contact_id=args.contact, content_sha256=digest,
+            canonical_contact_id=person, content_sha256=digest,
             purpose="reply",
         )
+        if binding:
+            ats.require(row["canonical_contact_id"] == person and row["content_sha256"] == digest)
         store.queue(row["action_id"])
         context = {
             "channel": args.channel,
@@ -158,8 +210,19 @@ def cmd_reply(args) -> int:
         }
         if args.answer_duty_log:
             context["answer_duty_log"] = Path(args.answer_duty_log).read_text()
+        evaluator = _evaluator(args)
+        if binding:
+            context.update(conversation_id=binding["conversation"], campaign=binding["campaign"])
+            def fresh_authority(ctx):
+                try:
+                    if _reply_scope(args, store) == (binding, person):
+                        return "ALLOW"
+                except ats.Denied:
+                    pass
+                return {"verdict": "QUARANTINED", "evidence": {"authority": "changed"}}
+            evaluator = _compose(evaluator, fresh_authority)
         outcome = og.dispatch(
-            store, _evaluator(args), _sender(args, store, context),
+            store, evaluator, _sender(args, store, context),
             row["action_id"], args.worker_id, context=context,
         )
     finally:
@@ -181,6 +244,8 @@ def build_parser():
     sub = parser.add_subparsers(dest="command", required=True)
 
     admit = sub.add_parser("admit", help="persist inbound event identity first")
+    admit.add_argument("--channel", default="sms")
+    admit.add_argument("--route", help="registered Skill 87 hook name")
     admit.add_argument("--outbox", required=True)
     admit.add_argument("--tenant", required=True)
     admit.add_argument("--message-id", required=True)
@@ -190,6 +255,7 @@ def build_parser():
     admit.set_defaults(func=cmd_admit)
 
     reply = sub.add_parser("reply", help="gate-composed reply through one sender")
+    reply.add_argument("--route", help="same registered Skill 87 hook name")
     reply.add_argument("--outbox", required=True)
     reply.add_argument("--tenant", required=True)
     reply.add_argument("--contact", required=True)
@@ -212,7 +278,11 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except ats.Denied:
+        _emit({"command": args.command, "status": "blocked", "reason": "unverified_handoff"})
+        return 4
 
 
 if __name__ == "__main__":
