@@ -26,7 +26,9 @@ ROUTE_REPORT_WAKE = threading.Event()
 
 
 def initialize():
+    import skill38_dispatch
     with closing(database()) as db, db:
+        skill38_dispatch.initialize(db)
         db.execute("""CREATE TABLE IF NOT EXISTS webhook(
             key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, state TEXT NOT NULL,
             received INTEGER NOT NULL, expires INTEGER NOT NULL,
@@ -121,14 +123,40 @@ def accept_webhook(raw, signature, kid):
     return result
 
 
-def dispatch(request, *, observe=False):
+def _external():
+    from crm.responder import load_installation_binding
+    from provider_feed import installation
+    root=state_dir()
+    if not os.path.lexists(root/"installation-responder.json"):
+        return None  # Existing installations without an external enrollment retain their guard.
+    owner=load_installation_binding(root,installation()).get("conversationResponder")
+    return owner if owner in ("openclaw","crm_sender_pro") else None
+
+
+def _validate_request(request):
     require(set(request) == GUARD and type(request["revision"]) is int and request["pilot"] is bool(pilot_contacts())
             and allowed_contact(request)
             and request["locationId"] == os.environ["AD_TO_TEXT_LOCATION_ID"])
     identity_of(request)
     reference(request["campaignId"])
+
+
+def guard_response(request):
+    """External workflows only observe. They cannot race or consume a signed inbound."""
+    _validate_request(request)
+    if _external():
+        require(any(r["number"]==request["to"] and r["campaignId"]==request["campaignId"]
+                    and r["revision"]==request["revision"] and r["pilot"] is request["pilot"]
+                    and r["locationId"]==request["locationId"] for r in live_routes()))
+        return {"decision":"record-only"}
+    return dispatch(request)
+
+
+def dispatch(request, *, observe=False, continuing=False):
+    _validate_request(request)
     key = event_key(request)
-    expected_state = "observe" if observe else "waiting"
+    require(not (observe and continuing))
+    expected_state = "continuation" if continuing else ("observe" if observe else "waiting")
     deadline = time.monotonic() + 5
     while True:
         with closing(database()) as db, db:
@@ -144,17 +172,26 @@ def dispatch(request, *, observe=False):
             return {"decision": "review", "reason": "missing-provider-proof"}
         time.sleep(0.2)
     try:
-        result = process(row[3], row[5], row[4], request["campaignId"], expected=request, observe=observe)
+        result = process(row[3], row[5], row[4], request["campaignId"], expected=request, observe=observe,
+                         **({"continuing":True} if continuing else {}))
         decision = result["decision"]
-        require(decision in ("ignore", "review", "record-only", "claimed"))
+        require(decision in ("ignore", "review", "record-only", "claimed", "handoff"))
         if decision == "claimed":
-            require(not observe and result["campaignId"] == request["campaignId"]
+            require(not observe and not continuing and not _external() and result["campaignId"] == request["campaignId"]
                     and result["revision"] == request["revision"]
                     and (result.get("pilotRestart") is not True or request["pilot"] is True))
             response = {key: result[key] for key in ("decision", "campaignId", "revision", "code", "variant")}
+        elif decision == "handoff":
+            require(not observe and result["continuing"] is continuing and _external()=="openclaw")
+            # Preserve the no-assignment branch of the existing native workflow.
+            response = {"decision": "record-only"}
         else:
             response = {"decision": decision}
         with closing(database()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if decision == "handoff":
+                from skill38_dispatch import enqueue as queue_turn
+                queue_turn(db, key, result)
             require(db.execute("""UPDATE webhook SET state=?,raw=NULL,kid=NULL,signature=NULL,request=NULL
                                   WHERE key=? AND state='processing'""", (decision, key)).rowcount == 1)
         return response
@@ -168,18 +205,23 @@ def dispatch(request, *, observe=False):
 
 
 def maintain():
+    import skill38_dispatch
     now = int(time.time())
     with closing(database()) as db, db:
-        db.execute("UPDATE webhook SET state='missed' WHERE state IN ('waiting','observe') AND expires<=?", (now,))
+        skill38_dispatch.maintain(db, now, retention())
+        db.execute("UPDATE webhook SET state='missed' WHERE state IN ('waiting','observe','continuation') AND expires<=?", (now,))
         # Keep a digest and the result, never the conversation, past the short live window.
         db.execute("""UPDATE webhook SET raw=NULL,signature=NULL,kid=NULL,request=NULL
                       WHERE received<=? AND raw IS NOT NULL AND state!='processing'""", (now - 180,))
         db.execute("DELETE FROM snapshot WHERE sent<?", (now - 15,))
         db.execute("DELETE FROM inbound_issue WHERE observed<?", ((now - retention())*1000,))
         db.execute("DELETE FROM webhook WHERE received<? AND state!='processing'", (now - retention(),))
-        row = db.execute("SELECT request FROM webhook WHERE state='observe' ORDER BY received LIMIT 1").fetchone()
+        # Native messages remain available only to the authenticated workflow guard.
+        row = db.execute("""SELECT request,state FROM webhook
+                            WHERE state IN ('observe','continuation') OR (state='waiting' AND ?)
+                            ORDER BY received,rowid LIMIT 1""",(bool(_external()),)).fetchone()
     if row:
-        dispatch(parse(row[0]), observe=True)
+        dispatch(parse(row[0]), observe=row[1]=="observe", continuing=row[1]=="continuation")
     return bool(row)
 
 
@@ -198,7 +240,8 @@ def observe_loop():
 def status():
     with closing(database()) as db:
         counts = dict(db.execute("SELECT state,count(*) FROM webhook GROUP BY state"))
-    return {"activeRoutes": len(live_routes()), "states": counts}
+        turns = dict(db.execute("SELECT state,count(*) FROM skill87_skill38_queue GROUP BY state"))
+    return {"activeRoutes": len(live_routes()), "states": counts, **({"skill38": turns} if turns else {})}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -245,7 +288,7 @@ class Handler(BaseHTTPRequestHandler):
                 accept_webhook(raw, self.only("X-GHL-Signature"), self.only("X-GHL-Signature-Kid"))
                 response = {"received": True}
             elif self.path == "/v1/guard":
-                response = dispatch(parse(raw))
+                response = guard_response(parse(raw))
             elif self.path == "/v1/source":
                 response = receive(parse(raw))
             else:
@@ -326,6 +369,7 @@ def route_reports():
 
 
 def main():
+    from skill38_installation import receiver_binding
     path = Path(os.environ["AD_TO_TEXT_RECEIVER_SOCKET"])
     guard = os.environ["AD_TO_TEXT_GUARD_SECRET"].encode("ascii")
     require(len(guard) >= 32 and guard not in (source_key(), os.environ["AD_TO_TEXT_EVENT_SECRET"].encode()))
@@ -338,8 +382,11 @@ def main():
             require(path.is_socket() and path.stat().st_uid == os.getuid())
             path.unlink()
         initialize()
-        with Server(str(path), Handler) as server:
+        with Server(str(path), Handler) as server, receiver_binding() as skill38:
             path.chmod(0o600)
+            if skill38 is not None:
+                from skill38_dispatch import run_worker
+                threading.Thread(target=run_worker, args=(skill38,), daemon=True).start()
             threading.Thread(target=observe_loop, daemon=True).start()
             threading.Thread(target=route_reports, daemon=True).start()
             server.serve_forever()
