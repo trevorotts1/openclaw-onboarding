@@ -21668,7 +21668,8 @@
     "readable": true,
     "submit_path": "/api/v1/jobs/createTask",
     "method": "post",
-    "kind": "createTask"
+    "kind": "createTask",
+    "source_url": "https://docs.kie.ai/market/gpt/gpt-image-2-6-flare-image-to-image.md"
    },
    "schema_paths": [
     {
@@ -21990,7 +21991,8 @@
     "readable": true,
     "submit_path": "/api/v1/jobs/createTask",
     "method": "post",
-    "kind": "createTask"
+    "kind": "createTask",
+    "source_url": "https://docs.kie.ai/market/gpt/gpt-image-2-6-flare-text-to-image.md"
    },
    "schema_paths": [
     {
@@ -22293,7 +22295,8 @@
     "readable": true,
     "submit_path": "/api/v1/jobs/createTask",
     "method": "post",
-    "kind": "createTask"
+    "kind": "createTask",
+    "source_url": "https://docs.kie.ai/market/gpt/gpt-image-2-6-sunburst-image-to-image.md"
    },
    "schema_paths": [
     {
@@ -22615,7 +22618,8 @@
     "readable": true,
     "submit_path": "/api/v1/jobs/createTask",
     "method": "post",
-    "kind": "createTask"
+    "kind": "createTask",
+    "source_url": "https://docs.kie.ai/market/gpt/gpt-image-2-6-sunburst-text-to-image.md"
    },
    "schema_paths": [
     {
@@ -27251,7 +27255,8 @@
     "credits_min": 10.0,
     "credits_max": 40.0,
     "unit": "per-second",
-    "credits_estimate": 40.0
+    "credits_estimate": 40.0,
+    "source_url": "https://kie.ai/happywan"
    },
    "price_units": {
     "raw": "HappyWan Video is billed per second of generated video: 10 credits ($0.05)/s at 480P, 20 credits ($0.10)/s at 720P, 40 credits ($0.20)/s at 1080P. With input videos, input video seconds are billed at the same rate as output seconds.\n\nHigh-tier top-ups come with bonus credits that lower the effective price by about 10%.",
@@ -27266,7 +27271,8 @@
     "readable": true,
     "submit_path": "/api/v1/jobs/createTask",
     "method": "post",
-    "kind": "createTask"
+    "kind": "createTask",
+    "source_url": "https://docs.kie.ai/market/happywan/video.md"
    },
    "schema_paths": [
     {
@@ -27281,15 +27287,18 @@
    "input_fields": {
     "prompt": {
      "type": "string",
-     "maxLength": 20000
+     "maxLength": 20000,
+     "description": "Chinese or English."
     },
     "first_frame_url": {
      "type": "string",
-     "format": "uri"
+     "format": "uri",
+     "description": "One picture. JPG, PNG, BMP, WEBP, HEIC, HEIF, TIFF or GIF; up to 30 MB, each side 240 to 8000 pixels, shape up to 8:1. Never sent with any reference picture, video or audio."
     },
     "last_frame_url": {
      "type": "string",
-     "format": "uri"
+     "format": "uri",
+     "description": "One picture. JPG, PNG, BMP, WEBP, HEIC, HEIF, TIFF or GIF; up to 30 MB, each side 240 to 8000 pixels, shape up to 8:1. Never sent with any reference picture, video or audio."
     },
     "reference_image_urls": {
      "type": "array",
@@ -27297,7 +27306,8 @@
      "items": {
       "type": "string",
       "format": "uri"
-     }
+     },
+     "description": "Up to 50 pictures, named Image1, Image2 ... in the prompt in the order sent. Each: JPG, PNG, BMP, WEBP, HEIC, HEIF, TIFF or GIF; up to 30 MB, each side 240 to 8000 pixels, shape up to 8:1. Never sent with first_frame_url or last_frame_url."
     },
     "reference_video_urls": {
      "type": "array",
@@ -27305,7 +27315,8 @@
      "items": {
       "type": "string",
       "format": "uri"
-     }
+     },
+     "description": "Up to 10 clips, named Video1, Video2 ... in the order sent. MP4 or MOV; each 2 to 45 seconds, up to 100 MB; 45 seconds or less in total; input plus output 90 seconds or less. Input seconds are billed too. Never sent with first_frame_url or last_frame_url."
     },
     "reference_audio_urls": {
      "type": "array",
@@ -27313,7 +27324,8 @@
      "items": {
       "type": "string",
       "format": "uri"
-     }
+     },
+     "description": "Up to 10 clips, named Audio1, Audio2 ... in the order sent. MP3 or WAV; each 2 to 45 seconds, up to 15 MB; 45 seconds or less in total. Never sent with first_frame_url or last_frame_url."
     },
     "reference_task_type": {
      "type": "string",
@@ -27323,7 +27335,8 @@
       "edit",
       "extend"
      ],
-     "default": "auto"
+     "default": "auto",
+     "description": "edit and extend need a reference video and aspect_ratio adaptive. extend returns only the new piece."
     },
     "resolution": {
      "type": "string",
@@ -27332,7 +27345,8 @@
       "720P",
       "1080P"
      ],
-     "default": "1080P"
+     "default": "1080P",
+     "description": "In capitals: KIE refuses 1080p with code 422 and takes no credits (https://kie.ai/happywan)."
     },
     "aspect_ratio": {
      "type": "string",
@@ -27351,11 +27365,13 @@
      "type": "integer",
      "minimum": -1,
      "maximum": 45,
-     "default": -1
+     "default": -1,
+     "description": "A whole number of seconds from 2 to 45, or -1 to let the model choose. edit takes only -1. Clips are 24 frames per second (https://kie.ai/happywan)."
     },
     "audio": {
      "type": "boolean",
-     "default": true
+     "default": true,
+     "description": "true: the clip comes with its own sound. false: a silent clip."
     },
     "output_format": {
      "type": "string",
@@ -27367,7 +27383,8 @@
     },
     "return_last_frame": {
      "type": "boolean",
-     "default": false
+     "default": false,
+     "description": "true also returns the last frame as a JPEG (lastFrameUrl)."
     },
     "nsfw_checker": {
      "type": "boolean",
@@ -27492,7 +27509,8 @@
     "credits_min": 8.16,
     "credits_max": 118.0,
     "unit": "per-second",
-    "credits_estimate": 118.0
+    "credits_estimate": 118.0,
+    "source_url": "https://kie.ai/happywan"
    },
    "price_units": {
     "raw": "HappyWan Video Prime is billed per second: generated video 13.6 credits ($0.068)/s at 480P, 28 credits ($0.14)/s at 720P, 56 credits ($0.28)/s at 1080P, 102 credits ($0.51)/s at 4K, 118 credits ($0.59)/s at 4K HDR; input reference video 8.16 credits ($0.0408)/s at 480P, 16.8 credits ($0.084)/s at 720P, 33.6 credits ($0.168)/s at 1080P, 62 credits ($0.31)/s at 4K and 4K HDR.\n\nHigh-tier top-ups come with bonus credits that lower the effective price by about 10%.",
@@ -27507,7 +27525,8 @@
     "readable": true,
     "submit_path": "/api/v1/jobs/createTask",
     "method": "post",
-    "kind": "createTask"
+    "kind": "createTask",
+    "source_url": "https://docs.kie.ai/market/happywan/video-prime.md"
    },
    "schema_paths": [
     {
@@ -27522,15 +27541,18 @@
    "input_fields": {
     "prompt": {
      "type": "string",
-     "maxLength": 20000
+     "maxLength": 20000,
+     "description": "Chinese or English."
     },
     "first_frame_url": {
      "type": "string",
-     "format": "uri"
+     "format": "uri",
+     "description": "One picture. JPG, PNG, BMP, WEBP, HEIC, HEIF, TIFF or GIF; up to 30 MB, each side 240 to 8000 pixels, shape up to 8:1. Never sent with any reference picture, video or audio."
     },
     "last_frame_url": {
      "type": "string",
-     "format": "uri"
+     "format": "uri",
+     "description": "One picture. JPG, PNG, BMP, WEBP, HEIC, HEIF, TIFF or GIF; up to 30 MB, each side 240 to 8000 pixels, shape up to 8:1. Never sent with any reference picture, video or audio."
     },
     "reference_image_urls": {
      "type": "array",
@@ -27538,7 +27560,8 @@
      "items": {
       "type": "string",
       "format": "uri"
-     }
+     },
+     "description": "Up to 50 pictures, named Image1, Image2 ... in the prompt in the order sent. Each: JPG, PNG, BMP, WEBP, HEIC, HEIF, TIFF or GIF; up to 30 MB, each side 240 to 8000 pixels, shape up to 8:1. Never sent with first_frame_url or last_frame_url."
     },
     "reference_video_urls": {
      "type": "array",
@@ -27546,7 +27569,8 @@
      "items": {
       "type": "string",
       "format": "uri"
-     }
+     },
+     "description": "Up to 10 clips, named Video1, Video2 ... in the order sent. MP4 or MOV; each 2 to 45 seconds, up to 100 MB; 45 seconds or less in total; input plus output 90 seconds or less. Input seconds are billed too. Never sent with first_frame_url or last_frame_url."
     },
     "reference_audio_urls": {
      "type": "array",
@@ -27554,7 +27578,8 @@
      "items": {
       "type": "string",
       "format": "uri"
-     }
+     },
+     "description": "Up to 10 clips, named Audio1, Audio2 ... in the order sent. MP3 or WAV; each 2 to 45 seconds, up to 15 MB; 45 seconds or less in total. Never sent with first_frame_url or last_frame_url."
     },
     "reference_task_type": {
      "type": "string",
@@ -27564,7 +27589,8 @@
       "edit",
       "extend"
      ],
-     "default": "auto"
+     "default": "auto",
+     "description": "edit and extend need a reference video and aspect_ratio adaptive. extend returns only the new piece."
     },
     "resolution": {
      "type": "string",
@@ -27574,7 +27600,8 @@
       "1080P",
       "4K"
      ],
-     "default": "1080P"
+     "default": "1080P",
+     "description": "In capitals: KIE refuses 1080p with code 422 and takes no credits (https://kie.ai/happywan). 4K is 10-bit H.265 and mp4 only."
     },
     "dynamic_range": {
      "type": "string",
@@ -27582,7 +27609,8 @@
       "sdr",
       "hdr"
      ],
-     "default": "sdr"
+     "default": "sdr",
+     "description": "hdr only when resolution is 4K."
     },
     "aspect_ratio": {
      "type": "string",
@@ -27597,17 +27625,20 @@
       "UHD",
       "DCI"
      ],
-     "default": "adaptive"
+     "default": "adaptive",
+     "description": "UHD (3840 x 2160) and DCI (4096 x 2160) only at 4K, and not with a first or last frame."
     },
     "duration": {
      "type": "integer",
      "minimum": -1,
      "maximum": 45,
-     "default": -1
+     "default": -1,
+     "description": "A whole number of seconds from 2 to 45, or -1 to let the model choose. edit takes only -1. Clips are 24 frames per second (https://kie.ai/happywan)."
     },
     "audio": {
      "type": "boolean",
-     "default": true
+     "default": true,
+     "description": "true: the clip comes with its own sound. false: a silent clip."
     },
     "output_format": {
      "type": "string",
@@ -27615,11 +27646,13 @@
       "mp4",
       "mov"
      ],
-     "default": "mp4"
+     "default": "mp4",
+     "description": "At 4K only mp4."
     },
     "return_last_frame": {
      "type": "boolean",
-     "default": false
+     "default": false,
+     "description": "true also returns the last frame as a JPEG (lastFrameUrl)."
     },
     "nsfw_checker": {
      "type": "boolean",
@@ -38824,7 +38857,8 @@
     "readable": true,
     "submit_path": "/api/v1/jobs/createTask",
     "method": "post",
-    "kind": "createTask"
+    "kind": "createTask",
+    "source_url": "https://docs.kie.ai/market/google/nano-banana-3.md"
    },
    "schema_paths": [
     {
@@ -40150,11 +40184,13 @@
      "items": {
       "type": "string",
       "format": "uri"
-     }
+     },
+     "description": "Exactly one picture, passed as a one-item list. Under 30 MB, 300 to 6000 pixels a side, width over height between 0.4 and 2.5."
     },
     "audio_url": {
      "type": "string",
-     "format": "uri"
+     "format": "uri",
+     "description": "Wav or mp3, under 15 MB, 4 to 300 seconds."
     },
     "prompt": {
      "type": "string",

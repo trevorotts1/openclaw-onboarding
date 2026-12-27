@@ -1336,7 +1336,7 @@ _RULE_KEYS = ("type", "format", "enum", "const", "minLength", "maxLength", "mini
 
 
 def _finfo(sub):
-    keys = ("type", "format", "minLength", "maxLength", "enum", "minimum", "maximum", "multipleOf", "default",
+    keys = ("type", "format", "description", "minLength", "maxLength", "enum", "minimum", "maximum", "multipleOf", "default",
             "minItems", "maxItems", "nullable", "additionalProperties")
     d = {k: sub[k] for k in keys if k in sub}
     if "maxLength" not in d:

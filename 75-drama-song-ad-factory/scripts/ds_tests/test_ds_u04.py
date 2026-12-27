@@ -392,7 +392,7 @@ def test_multi_shot_with_no_model_named_gets_the_plain_none_fits_answer():
     assert "model_id" not in out
 
 
-@pytest.mark.parametrize("model", ["kling-3.0/video", "Kling-3.0-omni/image-to-video ", "bytedance/seedance-2-mini"])
+@pytest.mark.parametrize("model", ["kling-3.0/video", "Kling-3.0-omni/image-to-video ", "wan/3-0-video"])
 def test_an_old_order_locked_to_kling_stops_before_any_spend(model, tmp_path):
     """The lock was written before this rule. Its own model is refused, and the
     order is not quietly given another one."""

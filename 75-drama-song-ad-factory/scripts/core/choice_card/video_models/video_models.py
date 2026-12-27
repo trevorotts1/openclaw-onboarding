@@ -338,9 +338,9 @@ def retired_lock_sentence(locked):
 def chosen(state_store=None, run_id=None, n=None):
     """The client's model: explicit n, else the run-state lock, else the default (H3).
 
-    A lock naming a model the card no longer offers (KIE retired it) raises
-    ModelResolutionError MODEL_RETIRED with the plain sentence -- it never
-    falls back to the recommended model or its price."""
+    A lock naming a retired model (RETIRED_MODEL_NAMES) raises
+    ModelResolutionError MODEL_RETIRED with the plain sentence. Any other
+    off-card lock falls back to the recommended model as before."""
     if n is not None:
         return model_for(int(n))
     if state_store and run_id:
@@ -349,9 +349,8 @@ def chosen(state_store=None, run_id=None, n=None):
         m = entry_for_lock(locked)
         if m:
             return m
-        sentence = retired_lock_sentence(locked)
-        if sentence:
-            raise ModelResolutionError("MODEL_RETIRED", sentence)
+        if locked in RETIRED_MODEL_NAMES:
+            raise ModelResolutionError("MODEL_RETIRED", retired_lock_sentence(locked))
     return next(m for m in MODELS if m["recommended"])
 
 

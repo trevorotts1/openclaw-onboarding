@@ -347,7 +347,7 @@ def test_the_longest_piece_comes_from_the_model_list(tmp_path, monkeypatch):
         return cut_plan.longest_piece(types.SimpleNamespace(order=dict(longest_clip_s=10, **order)))
 
     assert [longest(quality=q) for q in ("best", "ultra", "lower-cost")] == [45, 45, 15]
-    assert longest(video_model="veo3_fast") == 8                       # "4, 6, 8s (default 8)"
+    assert longest(video_model="veo3_lite") == 8                       # "4, 6, 8s (default 8)"
     assert longest(video_model="agnes-video-3.0-preview") == 10        # its page gives no length
     assert longest(quality="own-plan") == 10
 
