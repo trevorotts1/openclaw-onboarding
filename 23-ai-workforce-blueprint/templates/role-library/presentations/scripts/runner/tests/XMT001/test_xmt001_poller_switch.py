@@ -203,11 +203,11 @@ def test_poller_new_intake_starts_new_builder_when_switch_is_new(tmp_path):
     assert not (tmp_path / "old-new-called.txt").exists(), "the old engine --new ran on a new switch"
 
 
-def test_poller_new_intake_keeps_the_old_engine_when_switch_is_off(tmp_path):
-    log_text = _run_walk(tmp_path, setting=None)
+def test_poller_new_intake_keeps_the_old_engine_when_switch_is_old(tmp_path):
+    log_text = _run_walk(tmp_path, setting="old")
     assert "scan complete: 1 launched, 0 refused" in log_text, log_text
     assert (tmp_path / "old-new-called.txt").is_file(), "the old engine --new did not run"
-    assert not (tmp_path / "launcher-called.txt").exists(), "the launcher ran with the switch off"
+    assert not (tmp_path / "launcher-called.txt").exists(), "the launcher ran with the switch set to old"
 
 
 def test_poller_skips_a_live_new_builder_run(tmp_path):
