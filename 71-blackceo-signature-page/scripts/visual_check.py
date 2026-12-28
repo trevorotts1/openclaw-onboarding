@@ -400,6 +400,25 @@ def receipt_problems(receipt, packet, builders):
     return bad + [f"{line}: {problem}" for line, problem in refused_notes(receipt, packet).items()]
 
 
+def prior_round_file(folder, packet, packet_sha):
+    """The last round before this packet, named by the packet's own bound digest when it names one.
+
+    A round file changed after the packet bound it is refused, not trusted."""
+    bound = packet.get("prior_round")
+    if bound is not None:
+        name = bound.get("file") if isinstance(bound, dict) else None
+        path = folder / str(name or "")
+        if not name or path.parent != folder or not path.is_file():
+            raise Refusal("the earlier round this packet names is missing or changed since the packet was made; "
+                          "make a new packet and score every line")
+        if write_review.sha256_file(path) != bound.get("sha256"):
+            raise Refusal("the earlier round this packet names is missing or changed since the packet was made; "
+                          "make a new packet and score every line")
+        return load_json(path)
+    before = [doc for path in sorted(folder.glob("round-*.json"))
+              if (doc := load_json(path)).get("packet_sha256") != packet_sha]
+    return before[-1] if before else None
+
 def earlier_scores(folder, packet, packet_sha):
     """{look: {line: score}} of the page's lines this packet does not ask for, from the last round before it.
 
@@ -408,10 +427,9 @@ def earlier_scores(folder, packet, packet_sha):
     kept = [x for x in page_lines(packet["standard"], packet["ad_match"]) if x not in packet["lines_to_score"]]
     if not kept:
         return {1: {}, 2: {}, 3: {}}
-    before = [doc for path in sorted(folder.glob("round-*.json"))
-              if (doc := load_json(path)).get("packet_sha256") != packet_sha]
+    prior = prior_round_file(folder, packet, packet_sha)
     try:
-        counted = {n: before[-1]["scores"][str(n)] for n in before[-1]["counted"]}
+        counted = {n: prior["scores"][str(n)] for n in prior["counted"]}
         lowest = {line: min(sheet[line] for sheet in counted.values()) for line in kept}
         return {n: {line: counted.get(n, lowest)[line] for line in kept} for n in (1, 2, 3)}
     except (IndexError, KeyError, TypeError, ValueError):

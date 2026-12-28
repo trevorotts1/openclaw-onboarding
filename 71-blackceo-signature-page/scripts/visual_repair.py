@@ -1004,6 +1004,10 @@ def make_packet(run_dir, stage, flags, args, restrict_lines):
         wanted = [line for line in restrict_lines if line in allowed]
         if wanted and wanted != allowed:
             packet["lines_to_score"] = wanted
+            # The one earlier round the kept marks come from, named and pinned by its exact bytes.
+            if saved:
+                name = sorted(saved)[-1]
+                packet["prior_round"] = {"file": name, "sha256": hashlib.sha256(saved[name]).hexdigest()}
             write_json(packet_path, packet)
     return packet
 

@@ -494,6 +494,36 @@ class PassRuleTest(LookCase):
             self.review(2, scores(10, ["polish"]))
             self.verify("refused", "no earlier round holds the scores of the others")
 
+    def test_the_earlier_round_a_packet_names_is_bound_by_its_exact_digest(self):
+        import hashlib
+        import types
+        import visual_repair
+        self.ready(scores(polish=6), scores(polish=6))
+        self.verify("failed")
+        shutil.copy(self.folder / "result.json", self.folder / "round-1.json")
+        # The repair loop's own make_packet writes the bound round into the next packet.
+        args = types.SimpleNamespace(look_only=False, picture=[], builder_session=BUILDER)
+        packet = visual_repair.make_packet(self.run_dir, self.stage, [], args, ["polish"])
+        self.assertEqual(packet["prior_round"],
+                         {"file": "round-1.json",
+                          "sha256": hashlib.sha256((self.folder / "round-1.json").read_bytes()).hexdigest()})
+        self.see()
+        self.review(1, scores(8, ["polish"]))
+        self.review(2, scores(8, ["polish"]))
+        self.verify("passed")
+        # A round changed after the packet bound it is refused, never its marks carried on.
+        shutil.copy(self.folder / "result.json", self.folder / "round-2.json")
+        args = types.SimpleNamespace(look_only=False, picture=[], builder_session=BUILDER)
+        packet = visual_repair.make_packet(self.run_dir, self.stage, [], args, ["polish"])
+        self.assertEqual(packet["prior_round"]["file"], "round-2.json")
+        old = json.loads((self.folder / "round-2.json").read_text())
+        old["scores"]["1"]["polish"] = 10
+        (self.folder / "round-2.json").write_text(json.dumps(old))
+        self.see()
+        self.review(1, scores(8, ["polish"]))
+        self.review(2, scores(8, ["polish"]))
+        self.verify("refused", "the earlier round this packet names is missing or changed")
+
     def test_a4_any_one_automatic_fail_fails(self):
         self.ready(scores(10), scores(10))
         for fail in STANDARD["automatic_fails"]:
