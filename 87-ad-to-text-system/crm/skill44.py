@@ -240,6 +240,14 @@ def _six_steps(client, row):
     return collapsed
 
 
+def _publish_mark(value):
+    """Any sign anywhere in a CRM reply that something is or was published."""
+    if isinstance(value, dict):
+        return any(("publish" in str(key).lower() and item) or item == "published" or _publish_mark(item)
+                   for key, item in value.items())
+    return isinstance(value, list) and any(map(_publish_mark, value))
+
+
 def load_engine():
     root = Path(os.environ.get("AD_TO_TEXT_SKILL44_ROOT") or
                 Path(__file__).resolve().parents[2] / "44-convert-and-flow-operator")
@@ -575,6 +583,26 @@ class Workflow:
                        tenant=os.environ.get("AD_TO_TEXT_TENANT_ID"),
                        installation=self.client.routes["installationId"])
 
+    def _created(self, identifier):
+        return self.client.state_root / "created-workflows" / (native_id(identifier) + ".json")
+
+    def remember(self, identifier, name):
+        """Record an automation this installation created; read() needs it while the CRM sends no status."""
+        from isolation import ensure_state_directory
+        from .journal import write_json
+        path = self._created(identifier)
+        ensure_state_directory(path.parent)
+        write_json(path, {"locationId": self.location, "id": identifier, "name": name})
+
+    def _own_unpublished(self, row, triggers):
+        try:
+            recorded = json.loads(self._created(row["id"]).read_text())
+        except (OSError, ValueError):
+            return False
+        return (recorded == {"locationId": self.location, "id": row["id"], "name": row.get("name")}
+                and not _publish_mark([row, triggers])
+                and all(isinstance(item, dict) and item.get("active") is False for item in triggers))
+
     def read(self, identifier):
         identifier = native_id(identifier)
         require(identifier != self.reference, "reference workflow is read-only")
@@ -583,13 +611,18 @@ class Workflow:
         row = result.data
         require(row.get("locationId") == self.location and row.get("companyId") == self.company
                 and row.get("id") == identifier and row.get("type") == "workflow"
-                and row.get("deleted") is False and row.get("status") in ("draft", "published"),
+                and row.get("deleted") is False
+                and ("status" not in row or row["status"] in ("draft", "published")),
                 "workflow identity or status mismatch")
         # Separate read emitted by the managed advanced canvas. The workflow GET
         # alone does not include the actual saved trigger filters.
         path = self.paths.trigger_create(self.location) + "?" + urlencode({"workflowId": identifier})
         triggers = self.op.transport.request("GET", path)
         require(isinstance(triggers, list), "trigger inventory unavailable")
+        # HighLevel sends no status for an API-made automation until the screen or a status call sets one.
+        if "status" not in row:
+            require(self._own_unpublished(row, triggers), "workflow identity or status mismatch")
+            row = {**row, "status": "draft", "statusUnset": True}  # the mark keeps Pause from trusting it
         return row, triggers
 
     def _external_inventory(self):
@@ -667,7 +700,8 @@ class Workflow:
         graph.update(name=row["name"], folderId=native_id(row["parentId"]),
                      targetActionId=guard_id)
         return {"id": identifier, "status": row["status"], "workflowFolderId": graph["folderId"],
-                "definition": graph, "entryTarget": entry}
+                "definition": graph, "entryTarget": entry,
+                **({"statusUnset": True} if row.get("statusUnset") else {})}
 
     def observed(self, identifier, external=None):
         row, triggers = self.read(identifier)
@@ -706,7 +740,8 @@ class Workflow:
                      targetActionId=templates[0]["id"])
         # The marker sits beside the definition so digests and approved-graph comparisons are unaffected.
         return {"id": identifier, "status": row["status"], "workflowFolderId": graph["folderId"],
-                "definition": graph, "entryTarget": entry}
+                "definition": graph, "entryTarget": entry,
+                **({"statusUnset": True} if row.get("statusUnset") else {})}
 
     def create(self, plan, bindings, journal):
         from .provider import workflow_digest
@@ -812,6 +847,7 @@ class Workflow:
             from .journal import write_json
             journal.state["operations"]["workflow"]["id"] = identifier
             write_json(journal.path, journal.state)
+            self.remember(identifier, draft["name"])
             row, triggers = self.read(identifier)
             require(row["name"] == draft["name"] and row.get("parentId") == draft["folderId"]
                     and row["status"] == "draft" and type(row.get("version")) is int
@@ -905,6 +941,8 @@ class Workflow:
         if entry is not None:
             require(isinstance(entry, dict) and entry.get("fingerprint") == expected,
                     "workflow: saved intent conflicts with this revision")
+            if entry.get("id"):  # the matching fingerprint covers the name
+                self.remember(entry["id"], draft["name"])
             if entry.get("state") == "observed":
                 # The draft was already confirmed; an independent re-read is enough.
                 with self.locks.WriteLock(self.location):

@@ -200,7 +200,10 @@ def prepared_inputs(folder, target):
     require(prepared["schema"] == "ats.owner-prepared.v2" and prepared["enabled"] is False)
     require(prepared["lineProofPending"] is (marker.name == "owner-only.json"))
     require(prepared["registrationPending"] is True)
-    require(prepared["database"] == str(database) and prepared["inputHash"] == fingerprint(inputs))
+    require(prepared["database"] == str(database))
+    if prepared["inputHash"] != fingerprint(inputs):
+        raise SettingError("The preparation inputs changed since prepare ran. Put them back as they were, "
+                           "or prepare again into a new destination.")
     require(prepared["installationId"] == plan["installationId"] and database.stat().st_nlink == 1)
     return inputs, marker, database
 
@@ -373,7 +376,15 @@ def bind(folder, target, *, state_dir=None, receiver_settings=None):
     if receiver_settings is None:
         raise SettingError("Pass --receiver-settings with the private receiver settings file "
                            "that provision.py will use. It names AD_TO_TEXT_GHL_KEYRING.")
-    keyring = keyring_path(read(receiver_settings))
+    if Path(receiver_settings).resolve() != Path(receiver_settings):
+        raise SettingError("Give --receiver-settings the file's full path, starting with / and with no links "
+                           "or '..' in it. Nothing was written.")
+    try:
+        receiver = read(receiver_settings)
+    except (OSError, ValueError):
+        raise SettingError("The --receiver-settings file is missing, not private (mode 0600) "
+                           "or not valid JSON. Nothing was written.") from None
+    keyring = keyring_path(receiver)
     inputs, marker, database = prepared_inputs(folder, target)
     plan, who, _, _, direct, old = inputs
     if marker.name == "owner-only.json" or (target/"registered-line.json").exists():
