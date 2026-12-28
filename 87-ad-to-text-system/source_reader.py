@@ -129,10 +129,15 @@ def contact_suppression(raw, permission):
     permission = dict(permission)
     require(type(raw["dnd"]) is bool and type(permission["globalDnd"]) is bool)
     permission["globalDnd"] = raw["dnd"] or permission["globalDnd"]
-    if "SMS" in raw.get("dndSettings", {}):
-        status = raw["dndSettings"]["SMS"]["status"]
-        require(status in ("active", "permanent", "inactive") and type(permission["smsDnd"]) is bool)
-        permission["smsDnd"] = status != "inactive" or permission["smsDnd"]
+    settings = raw.get("dndSettings", {})
+    require(isinstance(settings, dict))
+    # The published v3 contact read says "sms"; other records say "SMS". Either one blocks.
+    for key in ("sms", "SMS"):
+        if key in settings:
+            require(isinstance(settings[key], dict) and type(permission["smsDnd"]) is bool)
+            status = settings[key].get("status")
+            require(status in ("active", "permanent", "inactive"))
+            permission["smsDnd"] = status != "inactive" or permission["smsDnd"]
     return permission
 
 

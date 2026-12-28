@@ -377,6 +377,26 @@ class ManagedContactSuppressionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.snapshot({"id": "other", "locationId": LOCATION, "dnd": False})
 
+    def sms_dnd(self, settings):
+        return self.snapshot({"id": CONTACT, "locationId": LOCATION, "dnd": False,
+                              "dndSettings": settings})["smsDnd"]
+
+    def test_lowercase_sms_key_is_read(self):
+        for status, blocked in (("active", True), ("permanent", True), ("inactive", False)):
+            with self.subTest(status=status):
+                self.assertIs(self.sms_dnd({"sms": {"status": status}}), blocked)
+
+    def test_either_spelling_being_on_blocks(self):
+        for lower, upper in (("active", "inactive"), ("inactive", "permanent")):
+            with self.subTest(sms=lower, SMS=upper):
+                self.assertIs(self.sms_dnd({"sms": {"status": lower}, "SMS": {"status": upper}}), True)
+
+    def test_unreadable_sms_status_refuses(self):
+        for settings in ({"sms": {"status": "maybe"}}, {"sms": {}}, {"sms": None},
+                         {"sms": {"status": "inactive"}, "SMS": {"status": None}}, None, []):
+            with self.subTest(settings=settings), self.assertRaises(ValueError):
+                self.sms_dnd(settings)
+
 
 class ReceiverWiringTests(unittest.TestCase):
     def setUp(self):
