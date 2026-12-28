@@ -103,24 +103,37 @@ def realign(envf, files):
 
 
 def adopt(envf, files):
-    have = source(envf)
-    for key in KEYS:
-        if key in have:
+    """All copies of a missing code must agree; otherwise nothing at all is written."""
+    have, found, problems = source(envf), {}, []
+    for path in dict.fromkeys(map(os.path.realpath, files)):
+        try:
+            lines = held(path)[1]
+        except OSError:
+            problems.append(f"cannot read {path}")
             continue
-        for path in files:
-            values = [p[2] for _, p in held(path)[1] if p[1] == key]
-            if not values:
-                continue
-            if b"$" in values[-1]:
-                raise ValueError("an agent-side value is a reference, not a literal")
-            assignment = encode_assignment(key, values[-1].decode()).encode()
-            placeholder = re.compile(rb"[ \t]*#?[ \t]*" + key.encode() + rb"=")
-            kept = b"".join(l for l in read(envf).splitlines(keepends=True) if not placeholder.match(l))
-            if kept and not kept.endswith(b"\n"):
-                kept += b"\n"
-            write(envf, kept + assignment + b"\n")
-            print(f"{key} .env.local: adopted(from {label(path)})")
-            break
+        for _, (_, key, value, _) in lines:
+            if key not in have:
+                found.setdefault(key, {}).setdefault(value, []).append(path)
+    for key, values in sorted(found.items()):
+        where = ", ".join(dict.fromkeys(p for paths in values.values() for p in paths))
+        if len(values) > 1:
+            problems.append(f"{key} differs between {where}")
+        elif b"$" in next(iter(values)):
+            problems.append(f"{key} is a reference, not a value, in {where}")
+    if problems:
+        print("; ".join(problems))
+        return 1
+    if not found:
+        return 0
+    placeholder = re.compile(rb"[ \t]*#?[ \t]*(" + "|".join(found).encode() + rb")=")
+    kept = b"".join(l for l in read(envf).splitlines(keepends=True) if not placeholder.match(l))
+    if kept and not kept.endswith(b"\n"):
+        kept += b"\n"
+    for key, values in found.items():
+        kept += encode_assignment(key, next(iter(values)).decode()).encode() + b"\n"
+    write(envf, kept)
+    for key, values in found.items():
+        print(f"{key} .env.local: adopted(from {', '.join(next(iter(values.values())))})")
     return 0
 
 
