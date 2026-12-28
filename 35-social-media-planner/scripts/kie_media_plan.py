@@ -39,6 +39,22 @@ from pathlib import Path
 DEFAULT_T2I = "gpt-image-2-6/sunburst-text-to-image"
 DEFAULT_I2I = "gpt-image-2-6/sunburst-image-to-image"
 DEFAULT_VIDEO_REQUEST = "veo3_lite"  # Skill 35 default request; the Skill 67 selector decides
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import adapter_bridge  # noqa: E402  (Skill 74 bridge; optional at runtime)
+
+_DEFAULT_MEMO = {}
+
+def default_image_models():
+    """(t2i, i2i): newest GPT Image default from Skill 74 latest-family, else the static pin."""
+    if "v" not in _DEFAULT_MEMO:
+        out = (DEFAULT_T2I, DEFAULT_I2I)
+        got = adapter_bridge.latest_family("gpt-image", current=DEFAULT_T2I)
+        routes = (got or {}).get("routes") or {}
+        if routes.get("Text to Image") and routes.get("Image to Image"):
+            out = (routes["Text to Image"], routes["Image to Image"])
+        _DEFAULT_MEMO["v"] = out
+    return _DEFAULT_MEMO["v"]
 MODEL_KEYS = ("model", "image_model", "default_model", "default", "primary")
 VIDEO_MODEL_KEYS = ("model", "video_model", "provider_model", "engine", "default_model")
 GPT_GEN = re.compile(r"^gpt-image-(\d+)(?:-(\d+))?(?:-|$)")
@@ -120,8 +136,9 @@ def build_plan(image_cfg_path, video_cfg_path, skill_dir, openclaw_dir):
     if requested and not accepted and not any(v["value"] == requested for v in violations):
         key = next((k for k in MODEL_KEYS if icfg.get(k) == requested), "model")
         violations.append({"file": "image-model.json", "path": key, "value": requested, "action": "ignored, default used", "reason": why})
-    image_model = requested if (requested and accepted) else DEFAULT_T2I
-    i2i = image_model.replace("text-to-image", "image-to-image") if "text-to-image" in image_model else DEFAULT_I2I
+    t2i_pin, i2i_pin = default_image_models()
+    image_model = requested if (requested and accepted) else t2i_pin
+    i2i = image_model.replace("text-to-image", "image-to-image") if "text-to-image" in image_model else i2i_pin
 
     vcfg, vnote = _load(video_cfg_path)
     vreq = _first_str(vcfg, VIDEO_MODEL_KEYS)
@@ -134,7 +151,7 @@ def build_plan(image_cfg_path, video_cfg_path, skill_dir, openclaw_dir):
         "image": {
             "config_file": image_cfg_path, "config_note": inote,
             "text_to_image": image_model, "image_to_image": i2i,
-            "auto_latest": "%s latest-family --family gpt-image --capability \"Text to Image,Image to Image\" --current-default %s --json" % (cli, DEFAULT_T2I),
+            "auto_latest": "%s latest-family --family gpt-image --capability \"Text to Image,Image to Image\" --current-default %s --json" % (cli, t2i_pin),
             "per_job_steps": [
                 "pregen_prompt_gate.py check (Skill 35 gate, Section 8a)",
                 "%s prompt-budget --model <id> --check --prompt-file <f>" % cli,
