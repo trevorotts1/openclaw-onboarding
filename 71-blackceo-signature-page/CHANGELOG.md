@@ -1,3 +1,9 @@
+## [1.3.67] - 2026-12-28 - Skill 71's own copy review sees the line under each button
+
+- `scripts/swarm_runner.py`: `short_texts_from_manifest` adds each manifest CTA's `reassurance` line and each `[CTA MICROCOPY: ...]` line under a section in `copy/internal-manuscript.md` to the copy review brief as "line under the button" short texts, so Skill 71's standalone copy review sees the same short texts without Skill 86's desk.
+- `tests/test_short_texts_rule.py`: the manuscript microcopy line and the manifest reassurance line are both in the review brief, and a long text stays out.
+- Version bump 1.3.66 -> 1.3.67: `VERSION`, `skill-version.txt`, `SKILL.md` frontmatter.
+
 ## [1.3.66] - 2026-12-28 - external authority re-pinned after the Skill 74 loader-path change
 
 - `references/external-authorities.json`: `skill-74-kie-live-adapter` (`74-kie-live-adapter/scripts/kie_live_adapter.py`) re-stamped to blob 71b4cd89f5d8f5bf5647ddee37eaf303317ce85b (checked_on 2026-12-28). The adapter changed after 9d3094fc7 (embedded loader and policy roots now resolve through `Path(here).resolve().parents`); pin was last stamped at b1eca8694. Skill 74 version is v1.1.38 (bumped in 58d56d2af). No Skill 71 code change.
