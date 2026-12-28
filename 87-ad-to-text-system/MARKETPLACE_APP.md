@@ -51,7 +51,7 @@ Install it nowhere else. The receiver refuses every other location, and the vend
 
 ## 4. Check that it works
 
-1. A test person, whose consent you have, sends one plain text (no Priority Code) from their phone to the business number. This setup sends no reply; other automations in the sub-account may. In a one-contact pilot, use the designated test contact: texts from others are acknowledged and not counted.
+1. A test person, whose consent you have, sends one plain text (no Priority Code) from their phone to the business number. This setup sends no reply; other automations in the sub-account may. In a one-contact pilot, use the designated test contact: texts from others are acknowledged and not counted (see the storage warning below).
 2. Developer account owner: open the app's webhook log. Look for `InboundMessage` at that time, answered `200`.
 3. Installer: within a few minutes, ask the receiver for its counts. Keep the guard credential out of the command line: put the single line `Authorization: Bearer <guard secret>` in an owner-only file and pass the file.
 
@@ -74,6 +74,7 @@ curl --unix-socket "$AD_TO_TEXT_RECEIVER_SOCKET" -H @/private/path/guard-header 
 
 A working app delivers signed texts. Claiming one needs more, and the skill does not ship it:
 
+- **The receiver writes every signed callback to disk, message text included, before it decides whether the text is in scope.** Copies for your own location are removed after `AD_TO_TEXT_SOURCE_RETENTION_DAYS`. In a one-contact pilot, copies of other people's texts are never removed. Do not use the tunnel rules above for a one-contact pilot unless something in front of the receiver drops other contacts first.
 - **Every line** needs a private source for messaging permission and conversation ownership (see "Independent source" in [EVENTS.md](EVENTS.md)).
 - **Lines that record a label instead of a number** (texting apps on a phone) also need proof, for each message, of which number received it. No read in this skill provides that. Do not promise such a line until that source exists. A number bought or ported into the sub-account records the number itself and needs no such proof.
 
