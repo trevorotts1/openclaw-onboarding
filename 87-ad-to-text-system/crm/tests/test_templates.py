@@ -143,7 +143,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("assignment", capture["nodes"])
         self.assertEqual(capture["nodes"]["guard"]["attributes"]["webhookResponse"], {
             "data": {"decision": "claimed", "campaignId": "$ATS.CAMPAIGN_ID", "revision": "$ATS.REVISION"},
-            "status": 200})
+            "status": 200, "headers": {}, "isSampleRequested": True, "loading": False, "recordType": "contact"})
         self.assertNotIn("contact_detail\", \"conditionSubType", json.dumps(capture))
         conditions = capture["nodes"]["eligible"]["attributes"]["branches"][0]["segments"][0]["conditions"]
         self.assertEqual([c["conditionType"] for c in conditions], ["custom_webhook"] * 3)
