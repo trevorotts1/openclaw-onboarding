@@ -67,6 +67,7 @@ def lookup_event(event, routes):
     require(sms_kind(event, webhook=True) in (20, "SMS") and reference(event["conversationProviderId"]))
     numbers = {r["number"] for r in routes if r["locationId"] == event["locationId"]}
     require(len(numbers) == 1 and all(r["messageRead"] == "managed" for r in routes))
+    # campaign line, not proof of the receiving number
     return {**event, "to": next(iter(numbers))}
 
 
