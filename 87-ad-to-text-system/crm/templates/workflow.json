@@ -1,0 +1,237 @@
+{
+ "schema": "ats.ghl.workflow-capture.v1",
+ "version": "managed",
+ "claimedBranch": "claimed",
+ "openingMode": "assignment-owned",
+ "authorizationBoundary": "trusted-atomic-claim",
+ "guardCredentialSource": "managed-connection",
+ "semantics": {
+  "allowedDecision": "claimed",
+  "assignmentStatus": "Active",
+  "attribution": "silent",
+  "comparison": "equals",
+  "guardMethod": "POST",
+  "onTimeout": "stop",
+  "otherDecisions": "stop",
+  "prefixFilter": "contains",
+  "triggerChannel": "SMS",
+  "triggerDirection": "inbound"
+ },
+ "graphEvidence": "ats-template:workflow/1",
+ "guardSettings": {
+  "method": "POST",
+  "credentialSource": "managed-connection",
+  "decisionField": "1.response.decision",
+  "responseCampaignField": "1.response.campaignId",
+  "responseRevisionField": "1.response.revision",
+  "onFailure": "stop",
+  "messageFields": {
+   "contactId": "{{contact.id}}",
+   "conversationId": "{{conversation.id}}",
+   "messageId": "{{message.id}}"
+  },
+  "contactLock": true,
+  "enforcedBeforeAssignment": true,
+  "runtime": "native_ghl"
+ },
+ "nodes": {
+  "guard": {
+   "type": "custom_webhook",
+   "attributes": {
+    "authorization": {
+     "data": null,
+     "type": "NONE"
+    },
+    "body": {
+     "contentType": "application/json",
+     "keyValueData": [],
+     "rawData": "$ATS.GUARD_BODY"
+    },
+    "event": "CUSTOM",
+    "headers": [],
+    "method": "POST",
+    "parameters": [],
+    "saveResponse": true,
+    "url": "$ATS.GUARD_URL",
+    "webhookResponse": {
+     "data": {
+      "decision": "claimed",
+      "campaignId": "$ATS.CAMPAIGN_ID",
+      "revision": "$ATS.REVISION"
+     },
+     "status": 200
+    },
+    "connection": "$ATS.CONNECTION_REF"
+   }
+  },
+  "eligible": {
+   "attributes": {
+    "branches": [
+     {
+      "branchNameError": "Branch name cannot be empty!",
+      "id": "${branchId}",
+      "name": "claimed",
+      "operator": "and",
+      "segments": [
+       {
+        "__segmentId": "${segmentId}",
+        "conditions": [
+         {
+          "__conditionId": "${decisionConditionId}",
+          "__customFieldType__": "standard",
+          "_softDeletedFallbackCache": {},
+          "allowIsOperatorTypes": [
+           "contact_reply",
+           "inboundWebhookRequest",
+           "custom_webhook",
+           "wait_reply",
+           "custom_code",
+           "ai_agent",
+           "contact_detail",
+           "array_functions",
+           "appointment",
+           "service_booking",
+           "rental_booking"
+          ],
+          "conditionOperator": "==",
+          "conditionSubType": "$ATS.DECISION_FIELD",
+          "conditionType": "custom_webhook",
+          "conditionValue": "$ATS.CLAIMED",
+          "ifElseNodeId": "",
+          "isWait": false,
+          "nestedDropdownTypes": [
+           "inboundWebhookRequest",
+           "sheet",
+           "datetime_formatter",
+           "custom_webhook",
+           "wait_reply",
+           "array_functions",
+           "ivr_gather",
+           "ivr_connect_call",
+           "custom_code",
+           "ai_agent",
+           "task-notification",
+           "event"
+          ]
+         },
+         {
+          "__conditionId": "${campaignConditionId}",
+          "__customFieldType__": "standard",
+          "_softDeletedFallbackCache": {},
+          "allowIsOperatorTypes": [
+           "contact_reply",
+           "inboundWebhookRequest",
+           "custom_webhook",
+           "wait_reply",
+           "custom_code",
+           "ai_agent",
+           "contact_detail",
+           "array_functions",
+           "appointment",
+           "service_booking",
+           "rental_booking"
+          ],
+          "conditionOperator": "==",
+          "conditionSubType": "$ATS.RESPONSE_CAMPAIGN_FIELD",
+          "conditionType": "custom_webhook",
+          "conditionValue": "$ATS.CAMPAIGN_ID",
+          "ifElseNodeId": "",
+          "isWait": false,
+          "nestedDropdownTypes": [
+           "inboundWebhookRequest",
+           "sheet",
+           "datetime_formatter",
+           "custom_webhook",
+           "wait_reply",
+           "array_functions",
+           "ivr_gather",
+           "ivr_connect_call",
+           "custom_code",
+           "ai_agent",
+           "task-notification",
+           "event"
+          ]
+         },
+         {
+          "__conditionId": "${revisionConditionId}",
+          "__customFieldType__": "standard",
+          "_softDeletedFallbackCache": {},
+          "allowIsOperatorTypes": [
+           "contact_reply",
+           "inboundWebhookRequest",
+           "custom_webhook",
+           "wait_reply",
+           "custom_code",
+           "ai_agent",
+           "contact_detail",
+           "array_functions",
+           "appointment",
+           "service_booking",
+           "rental_booking"
+          ],
+          "conditionOperator": "==",
+          "conditionSubType": "$ATS.RESPONSE_REVISION_FIELD",
+          "conditionType": "custom_webhook",
+          "conditionValue": "$ATS.REVISION",
+          "ifElseNodeId": "",
+          "isWait": false,
+          "nestedDropdownTypes": [
+           "inboundWebhookRequest",
+           "sheet",
+           "datetime_formatter",
+           "custom_webhook",
+           "wait_reply",
+           "array_functions",
+           "ivr_gather",
+           "ivr_connect_call",
+           "custom_code",
+           "ai_agent",
+           "task-notification",
+           "event"
+          ]
+         }
+        ],
+        "operator": "and"
+       }
+      ],
+      "showErrors": false
+     }
+    ],
+    "conditionName": "Condition",
+    "currentRecipeType": "CUSTOM",
+    "if": true,
+    "noneBranchName": "None",
+    "operator": "and",
+    "version": 2
+   },
+   "type": "if_else"
+  },
+  "attribute": {
+   "type": "add_contact_tag",
+   "attributes": {
+    "tags": [
+     "ats-priority-${prefix}"
+    ]
+   }
+  },
+  "claimedEnd": {
+   "type": "remove_from_workflow",
+   "attributes": {
+    "type": "remove_from_workflow",
+    "workflow_id": [
+     "$ATS.WORKFLOW_ID"
+    ]
+   }
+  },
+  "declinedEnd": {
+   "type": "remove_from_workflow",
+   "attributes": {
+    "type": "remove_from_workflow",
+    "workflow_id": [
+     "$ATS.WORKFLOW_ID"
+    ]
+   }
+  }
+ },
+ "terminalType": "remove_from_workflow"
+}
