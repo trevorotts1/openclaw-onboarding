@@ -105,7 +105,7 @@ class ContactFieldTransport:
         from urllib.parse import urlencode
         url=self.client.BASE_URL+path+('?' + urlencode(query) if query else '')
         if method!='GET':self.client.check_write(method,url,body,location_id=location_id)
-        response=self.client.requests.request(method,url,headers=self.client._headers('v3',path,method),json=body,timeout=30)
+        response=self.client._SESSION.request(method,url,headers=self.client._headers('v3',path,method),json=body,timeout=30)
         response.raise_for_status()
         return {'http_status':response.status_code,'body':response.json()}
 
