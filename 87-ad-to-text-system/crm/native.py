@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import re
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from .domain import bind_domain, domain_capture, publication_permitted, read_domain, require_unbound_funnel
 from .highlevel import native_id
@@ -24,6 +24,114 @@ def _load_skill6():
         sys.path.insert(0, str(tools))
     from playwright_recipes import page_folders, skill6_playwright
     return page_folders, skill6_playwright
+
+
+# The saved page data as Skill 6 recorded it (references/golden/funnel-optin.page-data.json).
+_PAGE_DATA = {"sections", "settings", "general", "pageStyles", "trackingCode", "fontsForPreview", "popups",
+              "popupsList"}
+_TRACKING = {"head", "body", "headerCode", "footerCode"}
+
+
+def _beyond_the_code_block(data):
+    """What saved page data holds besides the one code block, as names; empty when nothing."""
+    if not isinstance(data, dict) or set(data) != _PAGE_DATA:
+        return ["page data of an unknown shape"]
+    found = set()
+    tracking, sections, popups = data["trackingCode"], data["sections"], data["popups"]
+    if not isinstance(tracking, dict) or set(tracking) - _TRACKING:
+        found.add("tracking code of an unknown shape")
+    else:
+        found |= {f"tracking code ({key})" for key, value in tracking.items() if value != ""}
+    if (data["popupsList"] != [] or not isinstance(popups, list)
+            or any(not isinstance(popup, dict) or popup.get("child") != [] for popup in popups)):
+        found.add("a popup")
+    try:
+        # Empty rows and columns show nothing; their backgrounds are checked below.
+        items = [(item["type"], item["meta"]) for section in sections for item in section["elements"]
+                 if item["type"] not in ("row", "col")]
+    except (KeyError, TypeError):
+        items = None
+    if not isinstance(sections, list) or len(sections) != 1 or items != [("element", "custom-code")]:
+        found.add("sections or items other than the one code block")
+    nodes = [data]
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, list):
+            nodes.extend(node)
+        elif isinstance(node, dict):
+            if node.get("customCss") not in (None, [], ""):
+                found.add("item custom CSS")
+            image = node.get("bgImage")
+            if image is not None:
+                image = image.get("value", image) if isinstance(image, dict) else None
+                if not isinstance(image, dict) or any(image.get(k) for k in ("url", "svgCode", "videoUrl")):
+                    found.add("a background image or video")
+            nodes.extend(node.values())
+    return sorted(found)
+
+
+def read_draft(page, ui, scope, page_id):
+    """Read the saved draft from a fresh load of its editor (scope["start_url"]). None while it is still blank.
+
+    (code element id, saved code) only when the page holds that one element and no page code of its own.
+    """
+    loaded = []
+
+    def keep(response):
+        # The editor's own download of the saved page; Skill 6 recorded it as .../page/<id>/page-data-<uuid>.
+        if response.request.method == "GET" and f"/page/{page_id}/page-data-" in unquote(response.url):
+            loaded.append(response)
+
+    def plain(url):
+        return url.replace("/v2/location/", "/location/").rstrip("/")
+
+    page.on("response", keep)
+    try:
+        page.goto(scope["start_url"], wait_until="domcontentloaded", timeout=45000)
+        ui.page_builder_ready(page)
+        if plain(page.url) != plain(scope["start_url"]):
+            raise InstallationBlocked("The reopened editor belongs to another native page")
+        ui.assert_tenant(page, {**scope, "start_url": page.url})
+        frame = ui.builder(page)
+        code = frame.locator(".c-custom-code")
+        if not code.count() and ui.visible(frame.get_by_role("button", name="Blank Section", exact=True)):
+            return None
+        if (code.count() != 1 or frame.locator(".c-section").count() != 1
+                or frame.locator(".c-section.fullSection").count() != 1):
+            raise InstallationBlocked("Expected one native Code block inside a full-width section")
+        if frame.locator(".element:not(.c-custom-code)").count():
+            raise InstallationBlocked("The page holds another item besides the approved Code block")
+        # The only Custom CSS a build writes is Skill 6's full_bleed padding rule round that block.
+        ids = code.evaluate("el => ['.c-section', '.c-row', '.c-column'].map(kind => el.closest(kind)?.id)")
+        ui.click(frame.locator("#hl-builder-custom-css-button"))
+        modal = frame.get_by_role("dialog", name="UI Modal", exact=True).filter(has_text="Custom CSS")
+        editor = modal.get_by_role("textbox")
+        editor.wait_for(state="visible", timeout=45000)
+        written = editor.evaluate(ui.CODE_IN_EDITOR)
+        if not isinstance(written, str):
+            raise InstallationBlocked("The page's Custom CSS could not be read")
+        if re.sub(r"\s", "", written) not in ("", ",".join(f"#{name}" for name in ids) + "{padding:0!important}"):
+            raise InstallationBlocked("The page holds Custom CSS the build did not write")
+        ui.click(modal.get_by_role("button", name="Cancel", exact=True))
+        modal.wait_for(state="hidden")
+        from playwright_recipes.pages_checkout import resolve_code_target
+        element_id = native_id(code.get_attribute("id"))
+        resolve_code_target(frame, element_id, "ZHC Code ats")
+        ui.click(frame.get_by_role("button", name="Open Code Editor", exact=True))
+        saved = frame.get_by_role("dialog", name="UI Modal", exact=True).get_by_role("textbox").input_value()
+    finally:
+        page.remove_listener("response", keep)
+    if not loaded:
+        raise InstallationBlocked("The editor's saved page data was not seen, so its tracking code cannot be checked")
+    for response in loaded:
+        try:
+            data = response.json() if response.status == 200 else None
+        except Exception:
+            data = None
+        found = _beyond_the_code_block(data)
+        if found:
+            raise InstallationBlocked(f"The saved page holds more than the approved Code block: {', '.join(found)}")
+    return element_id, saved
 
 
 @contextmanager
@@ -235,22 +343,12 @@ def draft_page(bridge, plan, readiness, fragment, state):
         content = hashlib.sha256(fragment.encode()).hexdigest()
 
         def content_read(_saved, _key):
-            page.goto(shell["editorUrl"], wait_until="domcontentloaded", timeout=45000)
-            if current_page_id() != shell["id"]:
-                raise InstallationBlocked("The reopened editor belongs to another native page")
-            frame = ui.builder(page)
-            code = frame.locator(".c-custom-code")
-            if not code.count() and ui.visible(frame.get_by_role("button", name="Blank Section", exact=True)):
+            draft = read_draft(page, ui, {**workspace, "start_url": shell["editorUrl"]}, shell["id"])
+            if draft is None:
                 return None
-            if ("page-content" not in state.state["operations"] or code.count() != 1
-                    or frame.locator(".c-section").count() != 1 or frame.locator(".c-section.fullSection").count() != 1):
-                raise InstallationBlocked("Expected one native Code block inside a full-width section")
-            from playwright_recipes.pages_checkout import resolve_code_target
-            element_id = native_id(code.get_attribute("id"))
-            resolve_code_target(frame, element_id, "ZHC Code ats")
-            ui.click(frame.get_by_role("button", name="Open Code Editor", exact=True))
-            modal = frame.get_by_role("dialog", name="UI Modal", exact=True)
-            saved = modal.get_by_role("textbox").input_value()
+            element_id, saved = draft
+            if "page-content" not in state.state["operations"]:
+                raise InstallationBlocked("An unbound Code block is already on this page")
             if saved != fragment:
                 raise InstallationBlocked("Saved native Code fragment differs from the approved revision")
             if not bridge.read_page_metadata(plan, bindings, seo, page=page):
