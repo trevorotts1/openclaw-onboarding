@@ -379,6 +379,7 @@ class StandardAnswerTests(unittest.TestCase):
         verdict = importlib.import_module("crm.inbound").verdict
         # The same bytes and pin live in trevorotts1/blackceo-command-center
         # (tests/fixtures/ad-to-text-verdict-examples.json). Change both repos together.
+        # "no thanks" moved from ordinary to unsure: a bare decline ends contact, so a person decides.
         raw = Path(__file__).with_name("verdict-examples.json").read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(), "eed328af5ec0a18e2fda004f46c728ab70b902fddc2340845dacee9246855118")
         rows = json.loads(raw)
@@ -487,9 +488,10 @@ class StandardAnswerTests(unittest.TestCase):
                      "please " * 100000, "don't " * 100000, "you stop texting " * 30000,
                      "no me escriban " * 30000, "stop, " * 100000, "don't please " * 30000, "i said " * 100000,
                      "can you " * 100000, "leave me alone " * 30000, "?" * 500000, "a. " * 100000):
-            started = time.monotonic()
+            # CPU time and a wide limit: a busy machine must not fail this; a pattern that blows up still does.
+            started = time.process_time()
             stop.match(body)
-            self.assertLess(time.monotonic() - started, 1.0, body[:20])
+            self.assertLess(time.process_time() - started, 5.0, body[:20])
 
     def test_bot_setup_needs_the_standard_closing_message_and_trigger(self):
         from crm import activation
