@@ -154,7 +154,7 @@ class TransferBindings(unittest.TestCase):
             bridge.agent_action_capture.return_value = {"translationReceipt": "verified"}
             bridge.observe.return_value = {"id": "pageId", "published": True,
                                            "pageContentDigest": hashlib.sha256(fragment.encode()).hexdigest()}
-            with self.subTest(routes=routes), patch("crm._recheck") as recheck:
+            with self.subTest(routes=routes), patch("crm._recheck") as recheck, patch("crm._require_pilot"):
                 result = reconcile_import(bridge, plan, saved, observed)
                 self.assertEqual(recheck.call_args.args[2], result)
                 self.assertEqual({k: result[k] for k in ("workflowApi", "workflowDriver") if k in result}, routes)

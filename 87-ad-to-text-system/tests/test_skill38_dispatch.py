@@ -283,7 +283,11 @@ class DispatcherTests(TestCase):
                 s.sendall(json.dumps({**req,**overrides}).encode()+b'\n')
                 with s.makefile('rb') as reader:
                     return json.loads(reader.readline())
-        with patch.object(host,'live_routes',return_value=routes),patch.object(host,'snapshot',return_value=policy), \
+        def snapshot_now(*args,**kwargs):
+            # A real read is stamped when taken; one stamp from setup expires after 15 s on a slow runner.
+            for block in policy.values():block['observedAtMs']=int(time.time()*1000)
+            return policy
+        with patch.object(host,'live_routes',return_value=routes),patch.object(host,'snapshot',side_effect=snapshot_now), \
                 patch.object(socketserver,'UnixStreamServer',side_effect=short_server):
             with host.receiver_binding() as mapped:
                 self.assertIsNotNone(mapped)

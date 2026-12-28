@@ -250,7 +250,7 @@ def dispatch(request, *, observe=False, continuing=False):
                     and not result.get("duplicate") and type(result["revision"]) is int
                     and result["revision"] == request["revision"]
                     and (result.get("pilotRestart") is not True or request["pilot"] is True))
-            response = {key: result[key] for key in ("decision", "campaignId", "revision", "code", "variant")}
+            response = {key: str(result[key]) if key == "revision" else result[key] for key in ("decision", "campaignId", "revision", "code", "variant")}  # text, like the yes/no step
         elif decision == "handoff":
             require(not observe and result["continuing"] is continuing and _external()=="openclaw")
             # Preserve the no-assignment branch of the existing native workflow.

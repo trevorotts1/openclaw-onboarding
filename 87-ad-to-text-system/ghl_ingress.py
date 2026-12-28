@@ -67,6 +67,7 @@ def lookup_event(event, routes):
     require(sms_kind(event, webhook=True) in (20, "SMS") and reference(event["conversationProviderId"]))
     numbers = {r["number"] for r in routes if r["locationId"] == event["locationId"]}
     require(len(numbers) == 1 and all(r["messageRead"] == "managed" for r in routes))
+    # campaign line, not proof of the receiving number
     return {**event, "to": next(iter(numbers))}
 
 
@@ -119,6 +120,17 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
         require(not observe and classify(event, live_routes()) == ("continuation",route))
     elif not observe:
         require(route["prefix"] + "-" in event.get("body", "").upper())
+    # Recording a stop needs no permission to reply. A text under a name has no readback without the owner's
+    # statement, so its stop is stored from the signed copy alone and cannot be lost with the statement.
+    body = event.get("body", "")
+    if (observe and labeled_recipient(original.get("to")) and not os.environ.get("AD_TO_TEXT_READBACK_URL")
+            and (STOP.match(body) or event.get("status") == "opt_out")):
+        from crm.guard import claim_inbound
+        return claim_inbound(route, {**identity, "to": event["to"], "body": body, "atMs": _timestamp(event["dateAdded"]),
+                                     "channel": "SMS", "direction": "inbound", "pilot": route["pilot"],
+                                     "provider": "ghl", "owner": "suppressed", "replyPermitted": False,
+                                     "suppressed": True, "optOut": True, "revision": route["revision"],
+                                     "observationOnly": True})
     observed = read_snapshot(identity) if read_snapshot else snapshot(identity, route)
     observed = confirm_delivery(original, event, observed, route)
     require(lookup_event(original, live_routes()) == event and select_route(event, campaign_id) == route)

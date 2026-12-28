@@ -358,7 +358,7 @@ class OutcomePipelineFixtureTests(unittest.TestCase):
             request = {**refs, "to": self.NUMBER, "locationId": self.LOCATION,
                        "messageId": message_id, "pilot": True}
             with patch.object(ghl_ingress, "snapshot", return_value=observed):
-                self.assertEqual(receiver.dispatch(request), claim)
+                self.assertEqual(receiver.dispatch(request), {**claim, "revision": str(self.REVISION)})
                 self.assertEqual(receiver.dispatch(request)["decision"], "review")
 
         with patch.object(outcome_changes, "wake") as wake:
