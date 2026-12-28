@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 import sys
 import time
+from importlib.util import module_from_spec, spec_from_file_location
 from urllib.parse import quote, urlencode
 from uuid import NAMESPACE_URL, uuid5
 
@@ -149,6 +150,60 @@ def normalize_external_templates(templates):
     if "attributes" not in end:
         end = {**end, "attributes": {}}
     return [guard, end]
+
+
+_STEP_KEYS = {"id", "name", "type", "attributes", "workflowsActionType", "order",
+              "parentKey", "next", "branches", "advanceCanvasMeta", "cat"}
+# Advanced Builder bookkeeping. Allowed on the raw save only, never on the six-step form.
+_CANVAS_KEYS = {"nodeType", "comments", "parent", "sibling", "stepIndex"}
+
+
+def saved_steps(client, row):
+    """Return saved steps in the six-step form; a stock save comes back unchanged."""
+    templates = row.get("workflowData", {}).get("templates")
+    if not (isinstance(templates, list)
+            and any(isinstance(item, dict) and "nodeType" in item for item in templates)):
+        return templates
+    configured = os.environ.get("AD_TO_TEXT_SKILL44_ROOT")
+    root = Path(configured) if configured else Path(__file__).resolve().parents[2] / "44-convert-and-flow-operator"
+    tool = root / "tools" / "validate_graph.py"
+    require(tool.is_file(), "the installed Skill 44 graph validator is unavailable")
+    spec = spec_from_file_location("ats_skill44_canvas", tool)
+    mod = module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    require(all(callable(getattr(mod, name, None))
+                for name in ("is_advanced_canvas", "normalize_advanced_canvas")),
+            "install the matching Skill 44 version, this one cannot read an Advanced Builder save")
+    if not mod.is_advanced_canvas(templates):
+        return templates
+    require(all(isinstance(item, dict) and set(item) <= _STEP_KEYS | _CANVAS_KEYS
+                and not item.get("goto") for item in templates), "unexpected action metadata")
+    try:
+        steps = mod.normalize_advanced_canvas(row, terminals=False)
+        # Order and carrier content are only visible before the carriers are dropped.
+        order = {item["id"]: item["order"] for item in templates}
+        require(all(type(value) is int for value in order.values())
+                and sorted(order.values()) == list(range(len(templates)))
+                and all(order[item["parentKey"]] < order[item["id"]]
+                        for item in templates if item.get("parentKey")),
+                "changed native execution order")
+    except (KeyError, TypeError, ValueError):
+        raise InstallationBlocked("Skill 44: malformed Advanced Builder branch") from None
+    require(not any(item.get("nodeType") in ("branch-yes", "branch-no")
+                    and item.get("attributes", {}).get("branches") for item in templates),
+            "a branch carrier holds its own conditions")
+    claimed = client._section("workflowCapture").get("claimedBranch")
+    require(isinstance(claimed, str) and claimed and claimed != "no", "the captured claim branch is ambiguous")
+    collapsed = []
+    for ix, item in enumerate(steps):
+        item = {key: value for key, value in item.items() if key not in _CANVAS_KEYS}
+        item["order"] = ix
+        if item.get("branches"):
+            require(set(item["branches"]) == {"yes", "no"}, "changed native branch labels")
+            item["branches"] = {claimed: item["branches"]["yes"], "no": item["branches"]["no"]}
+            item.pop("next", None)
+        collapsed.append(item)
+    return collapsed
 
 
 def load_engine():
@@ -542,7 +597,7 @@ class Workflow:
                 and tr.get("actions") == [{"workflow_id": identifier, "type": "add_to_workflow"}]
                 and tr.get("name") == TRIGGER["name"] and tr.get("type") == TRIGGER["type"]
                 and tr.get("schedule_config") == {}
-                and tr.get("targetActionId") == guard_id,
+                and tr.get("targetActionId", guard_id) == guard_id,
                 "incorrect external trigger routing or status")
         conditions = tr.get("conditions")
         require(isinstance(conditions, list) and len(conditions) == 2
@@ -558,7 +613,7 @@ class Workflow:
         graph = definition(normalized_templates, {k: tr[k] for k in TRIGGER},
                            row["allowMultiple"])
         graph.update(name=row["name"], folderId=native_id(row["parentId"]),
-                     targetActionId=tr["targetActionId"])
+                     targetActionId=tr.get("targetActionId", guard_id))
         return {"id": identifier, "status": row["status"], "workflowFolderId": graph["folderId"],
                 "definition": graph}
 
@@ -580,22 +635,23 @@ class Workflow:
                 and tr.get("actions") == [{"workflow_id": identifier, "type": "add_to_workflow"}]
                 and tr.get("name") == TRIGGER["name"] and tr.get("schedule_config") == {},
                 "incorrect native trigger routing or status")
-        templates = row["workflowData"]["templates"]
-        require(len(templates) == 6 and tr.get("targetActionId") == templates[0]["id"]
+        templates = saved_steps(self.client, row)
+        # HighLevel stores an entry target only for a Go-To override; absent means the first step.
+        require(len(templates) == 6 and tr.get("targetActionId", templates[0]["id"]) == templates[0]["id"]
                 and row.get("stopOnResponse") is False and row.get("autoMarkAsRead") is False
                 and type(row.get("allowMultiple")) is bool, "unknown execution order or workflow settings")
         by_id = {item["id"]: item for item in templates}
         for ix, item in enumerate(templates):
             require(item.get("order") == ix and not item.get("goto")
-                    and set(item) <= {"id", "name", "type", "attributes", "workflowsActionType", "order",
-                                     "parentKey", "next", "branches", "advanceCanvasMeta", "cat"},
+                    and set(item) <= _STEP_KEYS,
                     "unexpected action metadata")
             links = list(item.get("branches", {}).values()) + ([item["next"]] if item.get("next") else [])
             require(all(target in by_id and by_id[target].get("parentKey") == item["id"] for target in links),
                     "changed native branch ownership")
         require(not templates[0].get("parentKey"), "invalid root")
         graph = definition(templates, {k: tr[k] for k in TRIGGER}, row["allowMultiple"])
-        graph.update(name=row["name"], folderId=native_id(row["parentId"]), targetActionId=tr["targetActionId"])
+        graph.update(name=row["name"], folderId=native_id(row["parentId"]),
+                     targetActionId=tr.get("targetActionId", templates[0]["id"]))
         return {"id": identifier, "status": row["status"], "workflowFolderId": graph["folderId"], "definition": graph}
 
     def create(self, plan, bindings, journal):
@@ -675,7 +731,7 @@ class Workflow:
                 require(saved["status"] == "draft" and saved["name"] == draft["name"] and not triggers
                         and saved.get("allowMultiple") is draft["allowMultiple"]
                         and saved.get("parentId") == draft["folderId"]
-                        and digest(definition(saved["workflowData"]["templates"], draft["trigger"], saved["allowMultiple"]))
+                        and digest(definition(saved_steps(self.client, saved), draft["trigger"], saved["allowMultiple"]))
                         == digest(definition(draft["templates"], draft["trigger"], draft["allowMultiple"])),
                         "saved steps changed, trigger withheld")
             snapshot(identifier, saved, "before-trigger")
@@ -730,6 +786,7 @@ class Workflow:
                         == digest(definition(draft["templates"], draft["trigger"], draft["allowMultiple"])),
                         "saved draft steps differ from the approved graph")
             else:
+                templates = saved_steps(self.client, row)
                 require(row.get("stopOnResponse") is False and row.get("autoMarkAsRead") is False
                         and row.get("allowMultiple") is draft["allowMultiple"]
                         and isinstance(templates, list) and len(templates) == 6

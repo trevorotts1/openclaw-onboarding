@@ -1,11 +1,222 @@
 """Deferred checks for the managed Skill 44 schema. No network, credentials or CRM."""
 import copy
+import importlib.util
+import json
+import os
+import tempfile
 import unittest
+from contextlib import nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from crm.journal import InstallationBlocked
-from crm.skill44 import ASSIGNMENT, TRIGGER, bind_reference, render
+from crm.journal import InstallationBlocked, digest
+from crm.skill44 import ASSIGNMENT, TRIGGER, Workflow, bind_reference, compile_draft, definition, render
+
+SKILL44 = Path(__file__).resolve().parents[3] / "44-convert-and-flow-operator"
+FIXTURE = SKILL44 / "tests" / "fixtures" / "advanced-canvas-guard-first.json"
+
+
+class Provider:
+    """One saved draft behind the two reads and two writes the driver uses."""
+
+    def __init__(self, templates, triggers):
+        self.row = {"id": "saved", "locationId": "location", "companyId": "company", "type": "workflow",
+                    "deleted": False, "status": "draft", "version": 1, "name": "Synthetic workflow",
+                    "parentId": "folder-id", "allowMultiple": False, "stopOnResponse": False,
+                    "autoMarkAsRead": False, "workflowData": {"templates": templates}}
+        self.triggers = triggers
+        self.transport = SimpleNamespace(request=lambda *args: copy.deepcopy(self.triggers))
+        self.on_put = None
+
+    def get_workflow(self, _identifier):
+        return SimpleNamespace(ok=True, data=copy.deepcopy(self.row))
+
+    def put_workflow(self, _identifier, body):
+        self.row["workflowData"] = {"templates": self.on_put}
+        self.row["allowMultiple"] = body["allowMultiple"]
+        return SimpleNamespace(ok=True)
+
+    def create_trigger(self, body):
+        self.triggers = [body]
+        return SimpleNamespace(ok=True, data={"id": "trigger"})
+
+
+def native_trigger(**changes):
+    return {**render(TRIGGER, {"PREFIX": "TEST-"}), "workflow_id": "saved", "location_id": "location",
+            "deleted": False, "masterType": "highlevel", "active": False, "schedule_config": {},
+            "actions": [{"workflow_id": "saved", "type": "add_to_workflow"}], **changes}
+
+
+def driver(provider, client=None):
+    reader = Workflow.__new__(Workflow)
+    reader.client = client or SimpleNamespace(
+        _section={"workflowCapture": {"claimedBranch": "claimed"}}.__getitem__, check_location=lambda: None)
+    reader.location, reader.company, reader.reference = "location", "company", "reference"
+    reader.principal_binding, reader.op = None, provider
+    reader.paths = SimpleNamespace(trigger_create=lambda _location: "/trigger", BASE_URL="",
+                                   workflow_create=lambda _location: "/workflow")
+    reader.locks = SimpleNamespace(WriteLock=lambda _location: nullcontext())
+    return reader
+
+
+def advanced(templates):
+    """The Advanced Builder's eight-step save of a compiled six-step draft."""
+    guard, condition, tag, assign, claimed_end, declined_end = copy.deepcopy(templates)
+    condition.pop("branches")
+    condition.update(nodeType="condition-node", next=["yes", "no"])
+    carrier = {"type": "if_else", "parent": condition["id"], "parentKey": condition["id"]}
+    yes = dict(carrier, id="yes", nodeType="branch-yes", sibling=["no"], next=tag["id"], attributes={"branches": []})
+    no = dict(carrier, id="no", nodeType="branch-no", sibling=["yes"], next=declined_end["id"],
+              attributes={"else": True})
+    tag["parentKey"], declined_end["parentKey"] = "yes", "no"
+    saved = [guard, condition, yes, tag, assign, claimed_end, no, declined_end]
+    for item, order in zip(saved, (0, 1, 2, 4, 6, 7, 3, 5)):
+        item["order"] = order
+    return saved
+
+
+@patch.dict(os.environ, {"AD_TO_TEXT_SKILL44_ROOT": str(SKILL44)})
+class AdvancedCanvasReadbackTests(unittest.TestCase):
+    """The shape HighLevel really saves; needs the Skill 44 version that ships the same fixture."""
+
+    def observe(self, change=None, **trigger):
+        row = json.loads(FIXTURE.read_text())
+        templates = row["workflowData"]["templates"]
+        if change:
+            change(templates)
+        provider = Provider(templates, [native_trigger(**trigger)])
+        return driver(provider).observed("saved")["definition"], templates
+
+    def test_saved_canvas_reads_as_the_six_step_graph(self):
+        graph, saved = self.observe()
+        root = saved[0]["id"]
+        self.assertEqual((len(graph["actions"]), len(graph["edges"]), graph["targetActionId"]), (6, 5, root))
+        self.assertEqual(sorted(edge["branch"] for edge in graph["edges"] if "branch" in edge), ["claimed", "no"])
+        ends = [row["type"] for row in graph["actions"] if row["type"] == "remove_from_workflow"]
+        self.assertEqual(len(ends), 2)
+        self.assertEqual(self.observe(targetActionId=root)[0], graph)
+
+    def test_wrong_target_malformed_carrier_and_active_draft_block(self):
+        cases = {
+            "explicit target": dict(targetActionId="elsewhere"),
+            "empty target": dict(targetActionId=None),
+            "active draft": dict(active=True),
+            "missing sibling": dict(change=lambda t: t[2].pop("sibling")),
+            "carrier condition": dict(change=lambda t: t[2]["attributes"].update(branches=[{"id": "hidden"}])),
+            "execution order": dict(change=lambda t: (t[0].update(order=1), t[1].update(order=0))),
+            "unknown key": dict(change=lambda t: t[3].update(surprise=True)),
+        }
+        for name, case in cases.items():
+            with self.subTest(name), self.assertRaises(InstallationBlocked):
+                self.observe(**case)
+
+    def test_older_skill44_names_the_version_to_install(self):
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / "tools").mkdir()
+            (Path(temp) / "tools" / "validate_graph.py").write_text("")
+            with patch.dict(os.environ, {"AD_TO_TEXT_SKILL44_ROOT": temp}), \
+                    self.assertRaisesRegex(InstallationBlocked, "matching Skill 44"):
+                self.observe()
+
+
+@patch.dict(os.environ, {"AD_TO_TEXT_SKILL44_ROOT": str(SKILL44)})
+class AdvancedCanvasBuildTests(unittest.TestCase):
+    """The real create() path: step save, unfinished-draft check and final digest."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("claim_fixture", Path(__file__).with_name("test_production.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        f = module.ClaimGraphTests()
+        f.setUp()
+        f.plan["name"] = "Synthetic workflow"
+        f.capture.update(guardBinding=f.guard, driver="skill44-draft", trigger=TRIGGER)
+        f.capture["nodes"]["assignment"] = ASSIGNMENT
+        f.capture["nodes"]["eligible"]["type"] = "if_else"
+        sections = {"skill44": {"workflowFolderId": "folder-id", "reference": {"version": 1}},
+                    "workflowCapture": f.capture}
+        client = SimpleNamespace(scope=f.guard["scope"], _section=sections.__getitem__,
+                                 check_location=lambda: None, workflow_capture=lambda *_: f.capture,
+                                 check_workflow_graph=lambda *_, **__: None)
+        bindings = dict(f.bindings, workflowApi="managed")
+        self.draft = compile_draft(client, f.plan, bindings)
+        self.plan, self.bindings, self.client = f.plan, bindings, client
+
+    def create(self, provider, temp):
+        intent = {"draft": self.draft}
+        reader = driver(provider, self.client)
+        reader.location = self.plan["locationId"]
+        reader.degrade = SimpleNamespace(is_write_disabled=lambda: False)
+        reader.gate = SimpleNamespace(check_write=lambda *_, **__: None, SafetyRefused=RuntimeError)
+        reader.snapshots = SimpleNamespace(capture_payload=lambda *_: None)
+        reader.contract = SimpleNamespace(save_steps_body=lambda name, templates, version: {},
+                                          trigger_link_body=lambda tr, root: native_trigger(
+                                              conditions=tr["conditions"], location_id=reader.location))
+        entry = {"fingerprint": digest(intent), "id": "saved", "state": "intent"}
+        journal = SimpleNamespace(
+            path=Path(temp) / "journal.json", state={"operations": {"workflow": entry}},
+            apply=lambda kind, data, write, observe, keys: observe("saved", "key"))
+        env = {"CAF_DATA_DIR": temp, "CAF_WRITE_ACTION": "workflow-create", "CAF_OBJECT_KEY": self.draft["name"],
+               "CAF_PLAN_SHA256": digest(intent), "CAF_DRY_RUN": "", "AD_TO_TEXT_SKILL44_ROOT": str(SKILL44)}
+        with patch.dict(os.environ, env), \
+                patch("crm.skill44.operator_input", return_value={"intent": intent}), \
+                patch("crm.skill44.require_fence"), patch("crm.principal_binding.check_environment"), \
+                patch("crm.workflow_inventory.bounded_inventory",
+                      return_value=[{"id": "saved", "name": self.draft["name"]}]), \
+                patch("crm.approval.draft_settings"), patch("crm.approval.request_draft", return_value="ok"), \
+                patch("crm.approval.live_reader", return_value=nullcontext()), \
+                patch("crm.journal.write_json"), \
+                patch("crm.skill44.read_reference", return_value={"version": 1}):
+            return reader.create(self.plan, self.bindings, journal)
+
+    def saved(self, templates, triggers):
+        provider = Provider(templates, [dict(row, location_id=self.plan["locationId"]) for row in triggers])
+        provider.row["locationId"] = self.plan["locationId"]
+        provider.row["allowMultiple"] = self.draft["allowMultiple"]
+        return provider
+
+    def test_complete_eight_step_save_is_accepted_without_another_write(self):
+        provider = self.saved(advanced(self.draft["templates"]),
+                              [native_trigger(conditions=self.draft["trigger"]["conditions"])])
+        provider.put_workflow = provider.create_trigger = None
+        wanted = dict(definition(self.draft["templates"], self.draft["trigger"], self.draft["allowMultiple"]),
+                      name=self.draft["name"], folderId="folder-id",
+                      targetActionId=self.draft["templates"][0]["id"])
+        with tempfile.TemporaryDirectory() as temp:
+            result = self.create(provider, temp)
+        self.assertEqual(result["workflowDigest"], digest(wanted))
+
+    def test_step_save_that_returns_eight_steps_links_the_trigger(self):
+        provider = self.saved([], [])
+        provider.on_put = advanced(self.draft["templates"])
+        with tempfile.TemporaryDirectory() as temp:
+            self.create(provider, temp)
+        self.assertEqual(len(provider.triggers), 1)
+
+    def test_seven_steps_and_changed_step_still_block(self):
+        trigger = [native_trigger(conditions=self.draft["trigger"]["conditions"])]
+        seven = advanced(self.draft["templates"])
+        del seven[4]
+        changed = advanced(self.draft["templates"])
+        changed[3]["attributes"] = {"tags": ["other"]}
+        for templates in (seven, changed):
+            with tempfile.TemporaryDirectory() as temp, self.assertRaises(InstallationBlocked):
+                self.create(self.saved(templates, trigger), temp)
+        provider = self.saved([], [])
+        provider.on_put = changed
+        with tempfile.TemporaryDirectory() as temp, self.assertRaisesRegex(InstallationBlocked, "trigger withheld"):
+            self.create(provider, temp)
+        self.assertEqual(provider.triggers, [])
+
+    def test_stock_six_step_save_is_unchanged(self):
+        provider = self.saved([], [])
+        provider.on_put = copy.deepcopy(self.draft["templates"])
+        # A stock save never loads the Skill 44 canvas reader.
+        with tempfile.TemporaryDirectory() as temp, \
+                patch("crm.skill44.spec_from_file_location", side_effect=AssertionError("canvas reader loaded")):
+            self.create(provider, temp)
+        self.assertEqual(len(provider.triggers), 1)
 
 
 class Skill44NativeTests(unittest.TestCase):
