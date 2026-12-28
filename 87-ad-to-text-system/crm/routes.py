@@ -1,11 +1,12 @@
 """Resolve the authenticated deployment route and compile its private guard request."""
 from __future__ import annotations
 
+import copy
 import json
 import re
 from urllib.parse import urlsplit
 
-from .guard_credential import saved_bearer_authorization_delta
+from .guard_credential import unbound_guard
 from .journal import InstallationBlocked, digest
 
 ROUTES = {
@@ -223,6 +224,31 @@ def _contains_leaf(value, needle):
     return False
 
 
+def _no_duplicate_keys(pairs):
+    if len({k for k, _ in pairs}) != len(pairs):
+        raise ValueError("duplicate key")
+    return dict(pairs)
+
+
+def by_meaning(role, attributes, revision_field):
+    """The two values the CRM screen keeps as text. Nothing else, and never authorization."""
+    item = copy.deepcopy(attributes)
+    if role == "guard":
+        body = item.get("body")
+        if isinstance(body, dict) and isinstance(body.get("rawData"), str):
+            try:
+                body["rawData"] = json.loads(body["rawData"], object_pairs_hook=_no_duplicate_keys)
+            except ValueError:
+                pass  # not one JSON value: stays text and fails the strict compare
+    elif role == "eligible":
+        for branch in item.get("branches") or []:
+            for segment in branch.get("segments") or []:
+                for condition in segment.get("conditions") or []:
+                    if condition.get("conditionSubType") == revision_field and type(condition.get("conditionValue")) is int:
+                        condition["conditionValue"] = str(condition["conditionValue"])
+    return item
+
+
 def _contains_leaf_excluding(value, needle, skipped=()):
     if isinstance(value, str):
         return value == needle
@@ -380,7 +406,7 @@ def verify_external_saved_graph(plan, bindings, capture, guard, definition, *, m
     if "targetActionId" in definition and definition.get("targetActionId") != root:
         raise InstallationBlocked("The saved trigger bypasses the external guard")
     guard_saved = guard_action.get("attributes")
-    if not isinstance(guard_saved, dict) or digest(guard_saved) != digest(rendered_guard):
+    if not isinstance(guard_saved, dict) or digest(by_meaning("guard", guard_saved, None)) != digest(by_meaning("guard", rendered_guard, None)):
         raise InstallationBlocked("The saved external guard differs from the authorized capture")
     end_saved = end_action.get("attributes", {})
     if end_saved is None:
@@ -416,6 +442,11 @@ def verify_external_saved_graph(plan, bindings, capture, guard, definition, *, m
 def _action_metadata(node):
     """Bind the compiler's optional execution fields with their original JSON types."""
     return digest({key: node[key] for key in ("workflowsActionType", "isMarketplaceAction") if key in node})
+
+
+def required_guard_bindings(guard):
+    """A credential pin proves the binding, so only then may the capture omit the connection value."""
+    return {"GUARD_BODY", "GUARD_URL"} | (set() if guard.get("credentialSha256") else {"CONNECTION_REF"})
 
 
 def verify_saved_graph(plan, bindings, capture, guard, definition, *, managed):
@@ -507,12 +538,12 @@ def verify_saved_graph(plan, bindings, capture, guard, definition, *, managed):
                         and rendered["connectionRef"] != values["CONNECTION_REF"])):
                 raise InstallationBlocked(
                     "The saved guard action does not bind the approved guard, location and connection")
+        attributes = by_meaning(role, attributes, values["RESPONSE_REVISION_FIELD"])
+        rendered = by_meaning(role, rendered, values["RESPONSE_REVISION_FIELD"])
+        if role == "guard":
+            # The secure credential control is Builder-only: the one approved binding reads as unbound.
+            attributes = unbound_guard(attributes, lambda: guard)
         allowed = digest(attributes) == digest(rendered)
-        if not allowed and role == "guard":
-            # The one documented secure-credential control is Builder-only. Accept exactly
-            # this guard authorization delta (validated by the existing readback contract),
-            # never any other attribute change or another step.
-            allowed = saved_bearer_authorization_delta(rendered, attributes)
         if not allowed or (role.endswith("End") and row["type"] != capture.get("terminalType")):
             raise InstallationBlocked(f"The saved {role} step differs from the authorized native control")
     triggers = definition.get("triggers")
@@ -522,7 +553,7 @@ def verify_saved_graph(plan, bindings, capture, guard, definition, *, managed):
             or digest(triggers[0].get("conditions")) != digest(render(capture["trigger"]["conditions"], "trigger"))
             or definition.get("settings", {}).get("allowReEntry") is not (plan["reentry"] in ("repeat", "pilot-every-message"))):
         raise InstallationBlocked("The saved customer trigger or re-entry rule changed")
-    for role, required in {"trigger": {"PREFIX"}, "guard": {"GUARD_BODY", "GUARD_URL", "CONNECTION_REF"},
+    for role, required in {"trigger": {"PREFIX"}, "guard": required_guard_bindings(guard),
                            "eligible": {"DECISION_FIELD", "CLAIMED", "RESPONSE_CAMPAIGN_FIELD",
                                         "RESPONSE_REVISION_FIELD", "CAMPAIGN_ID", "REVISION"}, "assignment": {"AGENT_ID", "ACTIVE"}}.items():
         if not required <= used.get(role, set()):

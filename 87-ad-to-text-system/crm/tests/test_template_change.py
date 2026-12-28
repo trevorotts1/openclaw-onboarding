@@ -133,6 +133,11 @@ class TemplateTests(unittest.TestCase):
             self.change()
         self.assertEqual(self.api.writes, 0)
 
+    def test_official_api_readback_is_unbound_before_any_check(self):
+        with patch("crm.template_change.approved_form", side_effect=lambda definition, _: definition) as form:
+            self.change()
+        form.assert_called_with(self.api.current, self.bridge)
+
     def test_lost_ack_reconciles_without_rewrite(self):
         with self.assertRaisesRegex(InstallationBlocked, 'TimeoutError'):
             self.change(lose_ack=True)
