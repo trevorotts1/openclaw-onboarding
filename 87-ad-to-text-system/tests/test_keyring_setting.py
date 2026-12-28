@@ -125,6 +125,25 @@ class KeyringSetting(unittest.TestCase):
 
         return profile, keyring, state, lanes, board/"registration", bind
 
+    def test_a_bad_receiver_settings_file_is_named(self):
+        *_, registration, bind = self.bound()
+        broken = self.put("broken.json", {})
+        broken.write_text("{")
+        for receiver in (self.root/"absent.json", broken):
+            with self.subTest(receiver=receiver.name), \
+                    self.assertRaisesRegex(provision.SettingError, "--receiver-settings file"):
+                bind(receiver)
+            self.assertFalse(registration.exists())
+
+    def test_changed_preparation_inputs_are_named(self):
+        inputs = ({"installationId": "install1"}, {}, None, None, None, {})
+        marker = self.put("board/prepared.json", dict(schema="ats.owner-prepared.v2", enabled=False,
+            lineProofPending=False, registrationPending=True, installationId="install1",
+            database=str(self.put("board/mission-control.db", {})), inputHash="0" * 64))
+        with patch.object(owner_install, "collect", return_value=inputs), \
+                self.assertRaisesRegex(provision.SettingError, "preparation inputs changed"):
+            owner_install.prepared_inputs(self.root, marker.parent)
+
     def test_bind_writes_the_pointer_that_provisioning_checks(self):
         profile, keyring, state, lanes, registration, bind = self.bound()
         for missing in (None, self.put("empty.json", {})):
