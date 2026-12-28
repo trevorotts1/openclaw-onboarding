@@ -2,9 +2,9 @@
  "version": 1,
  "purpose": "Reviewed exceptions to sop_no_lost_lines.py. Never a blanket skip: each entry is one exact start-inventory line. The guard fails if an entry matches no real start line in that file, or if its replacing line is absent from the checkout. Entries are matched per repository. An entry may carry file_sha256 instead of file (plus line_count/line_sha256_sample) when the file path itself names a client brand banned from this repository; the guard resolves the hash against the start inventory.",
  "counts": {
-  "onboarding": 129,
+  "onboarding": 144,
   "999": 8,
-  "total": 137
+  "total": 152
  },
  "exceptions": [
   {
@@ -1132,6 +1132,126 @@
    "old_line_sha256": "070c65c24f549bbfc91a71b7ce35431259266f6a90e2b20a720a7cd1ffa31177",
    "old_line_display": "1. `working/prompts/infographic-prompt.txt` — the 9,000-char-floor prompt that",
    "reason": "KDOCS (XMAS-KDOCS-STALE-TABLES): line stated the retired 9,000-18,000 character house band; rewritten to KIE prompt rule 12 (95 to 100 percent of maxLength, hard floor 80 percent; 20,000 pin floor 16,000, target 19,000 to 20,000) per 07-kie-setup/references/kie-common-rules.md rule 12 and SOP-IMG-01. No SOP section body or heading changed (the file carries no ### SOP sections).",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/INFOGRAPHIC-PROMPT-TEMPLATE.md",
+   "old_line_sha256": "d7b65656e101fab44487b77f7037d7a05a9a537dfd0cd5ae3827d5f78d6d0d7c",
+   "old_line_display": "**Band:** **9,000–18,000 stripped chars** — the same hard floor (AF-P1) and ceiling",
+   "reason": "KDOCS (XMAS-KDOCS-STALE-TABLES): line stated the retired 9,000-18,000 character house band; rewritten to KIE prompt rule 12 (95 to 100 percent of maxLength, hard floor 80 percent; 20,000 pin floor 16,000, target 19,000 to 20,000) per 07-kie-setup/references/kie-common-rules.md rule 12. Wording only, no code; no SOP section body or heading changed (file carries no ### SOP sections).",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/INFOGRAPHIC-PROMPT-TEMPLATE.md",
+   "old_line_sha256": "63c421121ef53bab9f2f18e6ce21690945e0c24b30ad32475f18bdfb2b32e156",
+   "old_line_display": "(AF-P2) slide prompts carry. Author to at least 9,000; the spelling-locked checklist",
+   "reason": "KDOCS (XMAS-KDOCS-STALE-TABLES): line stated the retired 9,000-18,000 character house band; rewritten to KIE prompt rule 12 (95 to 100 percent of maxLength, hard floor 80 percent; 20,000 pin floor 16,000, target 19,000 to 20,000) per 07-kie-setup/references/kie-common-rules.md rule 12. Wording only, no code; no SOP section body or heading changed (file carries no ### SOP sections).",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/INFOGRAPHIC-PROMPT-TEMPLATE.md",
+   "old_line_sha256": "756fb53e0cdc8f2a518da771d9bf135544b91bb451e6fc52e124168545807020",
+   "old_line_display": "body + full 8-class negative block naturally exceed it. Target: the pinned model's prompt budget (rule 12 of `07-kie-setup/references/kie-common-rules.md`, read with `kie_live_adapter.py prompt-budget --check`), which is 16,000 to 18,000 characters while the 9,000 to 18,000 gate above stands.",
+   "reason": "KDOCS (XMAS-KDOCS-STALE-TABLES): line stated the retired 9,000-18,000 character house band; rewritten to KIE prompt rule 12 (95 to 100 percent of maxLength, hard floor 80 percent; 20,000 pin floor 16,000, target 19,000 to 20,000) per 07-kie-setup/references/kie-common-rules.md rule 12. Wording only, no code; no SOP section body or heading changed (file carries no ### SOP sections).",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/INFOGRAPHIC-PROMPT-TEMPLATE.md",
+   "old_line_sha256": "fad8d7c8e6001599fdfefda240bbe3b0e4a7cb85ec8d8231a7f281ae75a42794",
+   "old_line_display": "Author to >=9,000 chars. Every element present, in this exact order. Each verbatim",
+   "reason": "KDOCS (XMAS-KDOCS-STALE-TABLES): line stated the retired 9,000-18,000 character house band; rewritten to KIE prompt rule 12 (95 to 100 percent of maxLength, hard floor 80 percent; 20,000 pin floor 16,000, target 19,000 to 20,000) per 07-kie-setup/references/kie-common-rules.md rule 12. Wording only, no code; no SOP section body or heading changed (file carries no ### SOP sections).",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/INFOGRAPHIC-PROMPT-TEMPLATE.md",
+   "old_line_sha256": "c2c40e5b6fcd5d8712f72648f7b3ac8883da6084fc171dd59d835df366f99af0",
+   "old_line_display": "space — the structured body is what expands the prompt past the 9,000-char floor.)",
+   "reason": "KDOCS (XMAS-KDOCS-STALE-TABLES): line stated the retired 9,000-18,000 character house band; rewritten to KIE prompt rule 12 (95 to 100 percent of maxLength, hard floor 80 percent; 20,000 pin floor 16,000, target 19,000 to 20,000) per 07-kie-setup/references/kie-common-rules.md rule 12. Wording only, no code; no SOP section body or heading changed (file carries no ### SOP sections).",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/INFOGRAPHIC-PROMPT-TEMPLATE.md",
+   "old_line_sha256": "a083264e312e3cfc74278926c96946e4fc572b50854ef6e1d2a09f7918081bfc",
+   "old_line_display": "`working/prompts/infographic-prompt.txt`, be >=9,000 chars, and be read VERBATIM.",
+   "reason": "KDOCS (XMAS-KDOCS-STALE-TABLES): line stated the retired 9,000-18,000 character house band; rewritten to KIE prompt rule 12 (95 to 100 percent of maxLength, hard floor 80 percent; 20,000 pin floor 16,000, target 19,000 to 20,000) per 07-kie-setup/references/kie-common-rules.md rule 12. Wording only, no code; no SOP section body or heading changed (file carries no ### SOP sections).",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/INFOGRAPHIC-PROMPT-TEMPLATE.md",
+   "old_line_sha256": "184b37009ccbff01da767cc1ac5cf025e8deae4c2d7d6d0c90113920df29f4b0",
+   "old_line_display": "- length band 9,000–18,000 stripped chars (AF-P1 / AF-P2),",
+   "reason": "KDOCS (XMAS-KDOCS-STALE-TABLES): line stated the retired 9,000-18,000 character house band; rewritten to KIE prompt rule 12 (95 to 100 percent of maxLength, hard floor 80 percent; 20,000 pin floor 16,000, target 19,000 to 20,000) per 07-kie-setup/references/kie-common-rules.md rule 12. Wording only, no code; no SOP section body or heading changed (file carries no ### SOP sections).",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/INFOGRAPHIC-PROMPT-TEMPLATE.md",
+   "old_line_sha256": "2b68238096f8ae2613ec0ec71a8f4b13294b65ae5489f926b3affab5af4a0307",
+   "old_line_display": "assert len(prompt) >= bi.PROMPT_CHAR_FLOOR, \"under the 9,000-char hard floor (AF-P1)\"",
+   "reason": "KDOCS (XMAS-KDOCS-STALE-TABLES): line stated the retired 9,000-18,000 character house band; rewritten to KIE prompt rule 12 (95 to 100 percent of maxLength, hard floor 80 percent; 20,000 pin floor 16,000, target 19,000 to 20,000) per 07-kie-setup/references/kie-common-rules.md rule 12. Wording only, no code; no SOP section body or heading changed (file carries no ### SOP sections).",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/INFOGRAPHIC-PROMPT-TEMPLATE.md",
+   "old_line_sha256": "654a76ec0e924f528ba5a11c59b72406599cfe03158d0c4580daa9d301b54caa",
+   "old_line_display": "9,000–18,000 band; a rendered prompt (the JSON-escaped string actually sent to kie.ai) is",
+   "reason": "KDOCS (XMAS-KDOCS-STALE-TABLES): line stated the retired 9,000-18,000 character house band; rewritten to KIE prompt rule 12 (95 to 100 percent of maxLength, hard floor 80 percent; 20,000 pin floor 16,000, target 19,000 to 20,000) per 07-kie-setup/references/kie-common-rules.md rule 12. Wording only, no code; no SOP section body or heading changed (file carries no ### SOP sections).",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/INFOGRAPHIC-PROMPT-TEMPLATE.md",
+   "old_line_sha256": "440d1ed05b3decc1244e96a686480d9e57266e7414efb7664239369de110f240",
+   "old_line_display": "sentences, lands ~10,500 chars — comfortably inside the 9,000–18,000 band, carrying every",
+   "reason": "KDOCS (XMAS-KDOCS-STALE-TABLES): line stated the retired 9,000-18,000 character house band; rewritten to KIE prompt rule 12 (95 to 100 percent of maxLength, hard floor 80 percent; 20,000 pin floor 16,000, target 19,000 to 20,000) per 07-kie-setup/references/kie-common-rules.md rule 12. Wording only, no code; no SOP section body or heading changed (file carries no ### SOP sections).",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/INFOGRAPHIC-PROMPT-TEMPLATE.md",
+   "old_line_sha256": "aa2612b90d52bb8eb86411d7b9e511bb51d7bffd8c2f15e2b239e4d247681899",
+   "old_line_display": "- Shared gate: `scripts/prompt_gate.py` (PROMPT_CHAR_FLOOR=9000, PROMPT_CHAR_CEILING=18000,",
+   "reason": "KDOCS (XMAS-KDOCS-STALE-TABLES): line stated the retired 9,000-18,000 character house band; rewritten to KIE prompt rule 12 (95 to 100 percent of maxLength, hard floor 80 percent; 20,000 pin floor 16,000, target 19,000 to 20,000) per 07-kie-setup/references/kie-common-rules.md rule 12. Wording only, no code; no SOP section body or heading changed (file carries no ### SOP sections).",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/WORKBOOK-PAGE-PROMPT-TEMPLATE.md",
+   "old_line_sha256": "5085a2fa2029922e43ea58245eb27b253b1b13bbccb6a333f2e16f03979a045b",
+   "old_line_display": "**Band:** **9,000–18,000 stripped chars** (the Presentations rich-prompt gate; author to",
+   "reason": "KDOCS (XMAS-KDOCS-STALE-TABLES): line stated the retired 9,000-18,000 character house band; rewritten to KIE prompt rule 12 (95 to 100 percent of maxLength, hard floor 80 percent; 20,000 pin floor 16,000, target 19,000 to 20,000) per 07-kie-setup/references/kie-common-rules.md rule 12. Wording only, no code; no SOP section body or heading changed (file carries no ### SOP sections).",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/WORKBOOK-PAGE-PROMPT-TEMPLATE.md",
+   "old_line_sha256": "8f4a8098aef52b6b1806f5b552757f26c44237e72c6577939426870991c58e7f",
+   "old_line_display": ">=9,000; the verbatim content blocks naturally exceed it).",
+   "reason": "KDOCS (XMAS-KDOCS-STALE-TABLES): line stated the retired 9,000-18,000 character house band; rewritten to KIE prompt rule 12 (95 to 100 percent of maxLength, hard floor 80 percent; 20,000 pin floor 16,000, target 19,000 to 20,000) per 07-kie-setup/references/kie-common-rules.md rule 12. Wording only, no code; no SOP section body or heading changed (file carries no ### SOP sections).",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/WORKBOOK-PAGE-PROMPT-TEMPLATE.md",
+   "old_line_sha256": "03dc96cbc4b19663618c84da1d1612bcaae8022a049dc8808c5fa61be00dd756",
+   "old_line_display": "## 1. THE TEMPLATE (author to >=9,000 chars; repeat verbatim structure per page)",
+   "reason": "KDOCS (XMAS-KDOCS-STALE-TABLES): line stated the retired 9,000-18,000 character house band; rewritten to KIE prompt rule 12 (95 to 100 percent of maxLength, hard floor 80 percent; 20,000 pin floor 16,000, target 19,000 to 20,000) per 07-kie-setup/references/kie-common-rules.md rule 12. Wording only, no code; no SOP section body or heading changed (file carries no ### SOP sections).",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/WORKBOOK-PAGE-PROMPT-TEMPLATE.md",
+   "old_line_sha256": "ceea7b42ba830081e72bddef3010eaaa79e0d6f51494e02c32800103cfba5b1d",
+   "old_line_display": "gate: >=9,000 and <=18,000 stripped chars, structural blocks (`[ARCHETYPE ...]` /",
+   "reason": "KDOCS (XMAS-KDOCS-STALE-TABLES): line stated the retired 9,000-18,000 character house band; rewritten to KIE prompt rule 12 (95 to 100 percent of maxLength, hard floor 80 percent; 20,000 pin floor 16,000, target 19,000 to 20,000) per 07-kie-setup/references/kie-common-rules.md rule 12. Wording only, no code; no SOP section body or heading changed (file carries no ### SOP sections).",
    "status": "replaced"
   }
  ]

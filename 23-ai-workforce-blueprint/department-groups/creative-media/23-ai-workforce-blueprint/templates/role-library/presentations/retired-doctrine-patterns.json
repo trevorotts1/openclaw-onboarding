@@ -25,7 +25,7 @@
     },
     {
       "id": "prompt-floor-5000-char",
-      "why": "FIX-PRES-09(v): the presentations image-prompt floor was RAISED from 5,000 chars; KIE prompt rule 12 now governs the band (95 to 100 percent of the model maxLength, hard floor 80 percent; for the 20,000-character pin floor 16,000, target 19,000 to 20,000, through shared-utils/kie_prompt_enforcer.py; the old 9,000 to 18,000 house band is retired, AF-P1). The retired 5,000-char floor must never re-appear as a live instruction \u2014 a prompt authored to 5,000 chars is now sub-floor and is refused, not run., not run.",
+      "why": "FIX-PRES-09(v): the presentations image-prompt floor was RAISED from 5,000 chars; KIE prompt rule 12 now governs the band (95 to 100 percent of the model maxLength, hard floor 80 percent; for the 20,000-character pin floor 16,000, target 19,000 to 20,000, through shared-utils/kie_prompt_enforcer.py; the old 9,000 to 18,000 house band is retired, AF-P1). The retired 5,000-char floor must never re-appear as a live instruction \u2014 a prompt authored to 5,000 chars is now sub-floor and is refused, not run.",
       "pattern": "(?<![\\d,])5[,.]?000[\\s-]*(?:char|character)",
       "scope": "**/*.md"
     },
@@ -44,7 +44,7 @@
     },
     {
       "id": "script-composes-prompt-mechanically",
-      "why": "P3-01(c)6 / PRESENTATION-MASTER-DOCTRINE.md Section 1 (THE HANDSHAKE BETWEEN THE LAYERS): 'The retired claim that the script composes the KIE prompt mechanically is FALSE for the current engine and is a banned residual pattern.' build_deck.py renders the Layer-A-authored 9,000-18,000-char rich per-slide prompt VERBATIM; it does not compose a prompt from a bare scene+copy pair. This claim must never re-appear as a live instruction in BUILDER-PROMPT.md / SOUL.md / TOOLS.md or any role file.",
+      "why": "P3-01(c)6 / PRESENTATION-MASTER-DOCTRINE.md Section 1 (THE HANDSHAKE BETWEEN THE LAYERS): 'The retired claim that the script composes the KIE prompt mechanically is FALSE for the current engine and is a banned residual pattern.' build_deck.py renders the Layer-A-authored rich per-slide prompt (sized to the pinned model's KIE prompt rule 12 band: 95 to 100 percent of maxLength, hard floor 80 percent) VERBATIM; it does not compose a prompt from a bare scene+copy pair. This claim must never re-appear as a live instruction in BUILDER-PROMPT.md / SOUL.md / TOOLS.md or any role file.",
       "pattern": "(?:MECHANICALLY\\s+composes?\\s+the\\s+(?:KIE\\s+)?prompt|composes?\\s+the\\s+(?:KIE\\s+)?prompt\\s+mechanically)",
       "scope": "**/*.md",
       "allowed_context_markers": [
