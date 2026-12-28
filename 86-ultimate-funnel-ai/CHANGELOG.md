@@ -1,3 +1,8 @@
+## [v1.0.23] - December 28, 2026
+
+### Changed
+- The shared picture question (`ufa/adapters/skill71/writing.py` `picture_question`) now tells the owner before the yes that the look refuses a page whose pictures hold writing too small to read on a phone, and asks for pictures whose writing reads on a phone or pictures without writing. The rule itself is unchanged.
+
 ## [v1.0.22] - December 28, 2026
 
 ### Fixed
