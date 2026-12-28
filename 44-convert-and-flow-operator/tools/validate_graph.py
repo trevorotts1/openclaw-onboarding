@@ -24,6 +24,7 @@ BRANCH_TYPES = {"if_else", "workflow_split", "goto", "transition"}
 TERMINAL_TYPES = {"end", "workflow_goal", "goal", "exit"}
 LOOP_TYPES = {"drip", "workflow_goal", "goto", "transition"}
 KINDS = ("tags", "custom_fields", "custom_values", "calendars", "pipelines")
+ADVANCED_CANVAS_NODE_TYPES = ("condition-node", "branch-yes", "branch-no")
 
 
 def _trigger_wired(contract):
@@ -400,6 +401,89 @@ def identity_failures(nodes):
         completed.update(path)
 
     return failures
+
+
+def is_advanced_canvas(nodes):
+    """True when the step list is in the shape the Advanced Builder saves."""
+    return any(
+        isinstance(node, dict)
+        and node.get("nodeType") in ADVANCED_CANVAS_NODE_TYPES
+        for node in nodes or []
+    )
+
+
+def normalize_advanced_canvas(data, *, terminals=True):
+    """Return the export's step list with Advanced Builder branches in stock form.
+
+    The builder saves a branch as a condition step plus a branch-yes and a
+    branch-no carrier; they become one if_else with a ``branches`` map. With
+    ``terminals``, a leaf that removes the contact from this same workflow
+    becomes an ``end`` step. Other step lists are returned unchanged, malformed
+    branches raise ValueError, and ``data`` is never modified.
+    """
+    nodes = templates(data)
+    if not is_advanced_canvas(nodes):
+        return nodes
+    by_id = {}
+    for node in nodes:
+        node_id = node.get("id") if isinstance(node, dict) else None
+        if not isinstance(node_id, str) or not node_id or node_id in by_id:
+            raise ValueError("every step needs its own unique id")
+        by_id[node_id] = node
+    # Edits go to copies and checks read the originals, so nested conditions
+    # do not depend on step order.
+    copies = {node_id: dict(node) for node_id, node in by_id.items()}
+    carriers = set()
+    for cid, condition in by_id.items():
+        if condition.get("nodeType") != "condition-node":
+            continue
+        arms = condition.get("next")
+        roles = {}
+        if isinstance(arms, list) and len(arms) == 2:
+            roles = {
+                by_id[arm].get("nodeType"): arm
+                for arm in arms if isinstance(arm, str) and arm in by_id
+            }
+        if (condition.get("type") != "if_else" or condition.get("branches")
+                or set(roles) != {"branch-yes", "branch-no"}):
+            raise ValueError(
+                "condition %s needs type if_else and exactly one branch-yes "
+                "and one branch-no in next" % cid)
+        yes, no = roles["branch-yes"], roles["branch-no"]
+        branches = {}
+        for label, arm, other in (("yes", yes, no), ("no", no, yes)):
+            carrier = by_id[arm]
+            after = (strings(carrier.get("next"))
+                     + strings(carrier.get("branches")))
+            if not (carrier.get("type") == "if_else"
+                    and carrier.get("parentKey") == cid
+                    and carrier.get("sibling") == [other]
+                    and len(after) == 1
+                    and after[0] in by_id
+                    and by_id[after[0]].get("parentKey") == arm):
+                raise ValueError("malformed branch carrier %s" % arm)
+            branches[label] = after[0]
+            copies[after[0]]["parentKey"] = cid
+        copies[cid].update(next=list(branches.values()), branches=branches)
+        carriers.update((yes, no))
+    for node_id, node in by_id.items():
+        if (node.get("nodeType") in ("branch-yes", "branch-no")
+                and node_id not in carriers):
+            raise ValueError("branch carrier %s has no condition" % node_id)
+    own_id = data.get("id") if isinstance(data, dict) else None
+    result = []
+    for node_id, node in copies.items():
+        if node_id in carriers:
+            continue
+        if (terminals and own_id
+                and node.get("type") == "remove_from_workflow"
+                and not strings(node.get("next"))
+                and not strings(node.get("branches"))
+                and isinstance(node.get("attributes"), dict)
+                and node["attributes"].get("workflow_id") == [own_id]):
+            node.update(type="end", nativeType="remove_from_workflow")
+        result.append(node)
+    return result
 
 
 def graph(data, nodes, trigger):
@@ -1005,7 +1089,23 @@ def main():
                         trigger = item.get("targetActionId") or item.get("target_action_id")
                         if trigger:
                             break
-            report = graph(data, nodes, trigger)
+            advanced = is_advanced_canvas(nodes)
+            try:
+                nodes = normalize_advanced_canvas(data)
+            except ValueError as exc:
+                report = {
+                    "wf": "WF-23", "verdict": "FAIL",
+                    "failures": [{"kind": "ADVANCED_CANVAS_MALFORMED",
+                                  "reason": str(exc)}],
+                    "nodes": len(nodes), "edges": 0, "root": None,
+                    "orphans": 0,
+                    "branches": sum(
+                        n.get("type") in BRANCH_TYPES for n in nodes),
+                    "unverified": [],
+                }
+            else:
+                report = graph(data, nodes, trigger)
+            report["format"] = "advanced-canvas" if advanced else "stock"
         else:
             refs = dependencies(data)
             if not os.path.exists(args.deps):
