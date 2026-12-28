@@ -138,6 +138,14 @@ def install_one():
                 raise RuntimeError("Lost lease")
             if payload.get("final"):
                 stopped.set()
+    def final_report(pause_state, **payload):
+        # pauseState: the fixed codes Command Center reads (only these, never free text).
+        if pause_state:
+            try:
+                return report(**payload,pauseState=pause_state)
+            except Exception:
+                pass  # a Command Center that refuses the field still has to learn how the run ended
+        report(**payload)
     def heartbeat():
         while not stopped.wait(30):
             try:
@@ -164,7 +172,9 @@ def install_one():
             emit("workflow","running")
             bindings = command(job,folder/"crm.json",emit)
             final = {"pause":"Paused","archive":"Archived","restore":"Paused","resume":"Published","rollback":"Paused"}[op]
-            report(bindings=bindings,stage="workflow",state="review",final=final)
+            # command() returns from a pause only after a fresh read of the bot and the automation.
+            final_report("off" if op=="pause" else None,
+                         bindings=bindings,stage="workflow",state="review",final=final)
             return True
         if job.get("adoptionOnly") and (not job["bindings"].get("imported") or job.get("adoptionId")!=job["bindings"].get("transferId")):
             raise RuntimeError("Adoption does not match the reviewed transfer")
@@ -270,7 +280,7 @@ def install_one():
         }.get(stage,"Check the last signed receipt and stop on any ambiguous write.")
         write_json(folder/"interruption.json",{"stage":stage,"kind":type(exc).__name__,
                    "nextAction":next_action,"at":int(time.time())})
-        report(stage=stage,state="blocked",final="Needs attention")
+        final_report(getattr(exc,"pause_state",None),stage=stage,state="blocked",final="Needs attention")
         return True
     finally:
         stopped.set()
