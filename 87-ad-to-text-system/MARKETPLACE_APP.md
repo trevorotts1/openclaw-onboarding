@@ -20,13 +20,18 @@ The receiver listens on a private Unix socket, not a network port. A Cloudflare 
     originRequest:
       disableChunkedEncoding: true
   - hostname: texts.example.com
+    path: ^/v1/guard$
+    service: unix:/absolute/path/to/rx.sock
+    originRequest:
+      disableChunkedEncoding: true
+  - hostname: texts.example.com
     path: ^/v1/install-complete$
     service: http_status:200
 ```
 
-Publish nothing else. `/v1/guard`, `/v1/source` and `/v1/status` stay private. Run the tunnel as the same user as the receiver. Cloudflare's [configuration file page](https://developers.cloudflare.com/tunnel/advanced/local-management/configuration-file/) documents `unix:` services and requires a last catch-all rule; it shows `http_status:404` and does not say whether `200` is accepted. If the tunnel refuses it, use `http_status:404`: the person approving sees an error page after clicking Allow.
+`/v1/guard` is where the campaign workflow asks to claim a text ([EVENTS.md](EVENTS.md)); the receiver refuses it without the guard secret. Publish nothing else: `/v1/source` and `/v1/status` stay private. Run the tunnel as the same user as the receiver. Cloudflare's [configuration file page](https://developers.cloudflare.com/tunnel/advanced/local-management/configuration-file/) documents `unix:` services and requires a last catch-all rule; it shows `http_status:404` and does not say whether `200` is accepted. If the tunnel refuses it, use `http_status:404`: the person approving sees an error page after clicking Allow.
 
-No sign-in page or browser check may sit in front of `/v1/webhook`. The vendor cannot pass one.
+No sign-in page or browser check may sit in front of `/v1/webhook` or `/v1/guard`. The vendor cannot pass one.
 
 ## 2. Create the app (developer account owner)
 
