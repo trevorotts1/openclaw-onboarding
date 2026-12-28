@@ -1,4 +1,9 @@
 # Changelog - Skill 74 KIE Live Adapter
+## [1.1.39] - 2026-12-28 - K-proof 11: several outputs kept, no expiring link called finished
+
+- `tests/test_kproof11_download_outputs.py` (5 tests): two valid result URLs both saved on disk as distinct files (`T1_0.png`/`T1_1.png`, distinct bytes); a 410 expired link driven through a full `cmd_run` ends `fail`/`download_failed` with no file and no output dir; a refresh returning no link is `bad_response`; two URLs where one is expired refresh once and keep both files. Existing `save` already handled this; no adapter behaviour changed.
+- `qc-74-kie-live-adapter.sh` present list adds `tests/test_kproof11_download_outputs.py`. Version v1.1.39.
+
 ## [1.1.36] - 2026-12-26 - live price snapshot refreshed from the KIE API (generated_at 2026-12-26T22:18:51Z)
 
 - `scripts/kie_live_adapter.py`: exact-request price takes the request field `max_mode` (CLI `--max-mode` / `--no-max-mode`, or `--request` JSON). `max_mode: false` excludes the "Max Mode" price tier (ai-music-api/generate quotes 12 credits, the plain request); `true` or absent keeps today's answer (24, highest tier). A price line without a Max Mode tier is unchanged. Tests: `tests/test_price_parse_bare_figures.py` `MaxModeRequest` (4).
