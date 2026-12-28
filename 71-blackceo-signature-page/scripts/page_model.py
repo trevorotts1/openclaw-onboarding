@@ -10,17 +10,25 @@ engine/host/page_models.py says the same in the app: change both together, and o
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 PROVEN = "deepseek-flash"  # December 24, 2026: written, checked and passed by the look
-V4_PRO = "deepseek-v4-" + "pro"  # in two parts: KEF001 keeps this retired id out of the repository, and here it is only refused
+_FAMILY = re.compile(r"^deepseek-v[\d.]+-(flash|pro)$")  # a provider version tag: deepseek-v4.1-flash -> deepseek-flash
 CANNOT = {  # measured the same day
     "deepseek-chat": "in 12 tries its words never passed the page checks",
-    V4_PRO: "it writes the words, but it cannot see pictures, and every page is looked at before the client gets it",
+    "deepseek-pro": "it writes the words, but it cannot see pictures, and every page is looked at before the client gets it",
 }
-BLIND = (V4_PRO,)  # an OpenClaw box can give these a second model that sees
+BLIND = ("deepseek-pro",)  # an OpenClaw box can give these a second model that sees
+
+
+def _family(name):
+    """The measured family of a model id: drop a :tag suffix and a v<digits>. version, keep flash or pro."""
+    base = name.split(":", 1)[0]
+    match = _FAMILY.match(base)
+    return "deepseek-" + match.group(1) if match else base
 
 
 def connected(runtime, env=None):
@@ -45,7 +53,7 @@ def words_for(model, sees=False):
     if not isinstance(model, str) or not model.strip():
         return True, None
     shown = model.strip().split("[")[0]  # claude-nine writes the window size behind the name
-    name = shown.split("/")[-1].lower()
+    name = _family(shown.split("/")[-1].lower())
     if name == PROVEN:
         return True, None
     if name in CANNOT and not (sees and name in BLIND):
