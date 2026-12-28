@@ -21,9 +21,9 @@ _STRONG = rf"(?:{_STOP}(?: ?all)?|unsubscribe|unsuscribe|unsubcribe|unsubscibe|u
 _ALONE = re.compile(rf"{_STRONG}|(?:cancel|end)(?: all)?|quit|opt ?out|remove|alto|basta|para|parar|detener|baja|cancelar")
 _FILLER = re.compile(r"\b(?:thank you|por favor|please|pls|plz|porfa|gracias|thanks|ok|okay|hey|hi|yes|now|just)\b")
 _START = re.compile(
-    rf"(?:{_STRONG}\b(?! (?:by|over|in|at|asking|saying|being|smoking|drinking)\b)"
+    rf"(?:{_STRONG}\b(?! (?:by|over|in(?! (?:the )?future)|at(?! once)|asking|saying|being|smoking|drinking)\b)"
     r"|(?P<soft>cancel\b(?! (?:(?:my|the|that|our) (?:appointment|appt|booking|meeting|reservation|order|class|session"
-    r"|call|visit)|and|anytime|any time)\b)|end\b(?!-| (?:of|result|goal|up|time|date)\b)"
+    r"|call|visit)|and (?:re)?(?:book|schedule)|anytime|any time)\b)|end\b(?!-| (?:of (?:the )?(?:day|week|month|year)|result|goal|up|time|date)\b)"
     r"|quit\b(?! (?:(?:my|the) job|smoking|drinking|vaping|working)\b)))")
 
 _QUIT = rf"(?:{_STOP}|quit)"

@@ -325,73 +325,19 @@ class StandardAnswerTests(unittest.TestCase):
         self.assertIn("Standard answers.", chosen["prompt"])
 
     def test_plain_opt_outs_are_recognised_and_negations_are_not(self):
+        import hashlib
+        import json
         stop = importlib.import_module("crm.inbound").STOP
-        yes = (
-            "STOP", "stop.", "Stop!!!", "stopall", "stop all", "Unsubscribe", "CANCEL", "End", "quit",
-            "Cancel, thanks", "ok stop", "hey, stop", "just stop", "stop it", "stop please", "pls stop",
-            "please stop", "please, stop", "please stop texting me", "Stop, I didn't ask for this",
-            "wrong number. stop", "not interested, unsubscribe", "i want to unsubscribe", "unsuscribe", "stopp",
-            "pls stop textin me", "can you stop texting me", "can you stop texting?", "can you please stop",
-            "u need to quit messaging me", "stop contacting us", "stop txting me", "stop sending me messages",
-            "stop sending me these", "please stop the texts", "I said leave me alone", "remove me",
-            "remove me from your list", "please remove me.", "take me off your list", "take me off, please",
-            "take my number off your text list", "lose my number", "opt me out", "I want to opt out",
-            "No more texts please", "dont text me", "Please don't contact us.", "do not message me again",
-            "never text me again", "I told you not to text me", "I don't want any more texts",
-            "why don't you stop texting me", "why can\u2019t you stop texting me", "I'm busy\nstop texting me",
-            "thanks\nSTOP", "hey  stop\ntexting me", "S\u200btop", "\uff33\uff34\uff2f\uff30",
-            # Spanish
-            "PARA", "alto", "basta", "baja", "dame de baja", "quiero darme de baja", "por favor no me escriban m\u00e1s",
-            "No me escriban", "no me manden mensajes", "ya no me env\u00eden nada", "deja de escribirme",
-            "Dejen de mandarme mensajes por favor", "para de escribirme", "d\u00e9jame en paz", "borrame de la lista",
-            "quiten mi n\u00famero", "no quiero mensajes", "no quiero que me escriban", "no m\u00e1s mensajes",
-            "cancelar suscripci\u00f3n",
-            # Ordinary requests, however they are put
-            "Quit bugging me", "stop bothering me", "Cancel texts", "End these texts", "Quit it", "cancel please",
-            "can you stop texting me?", "will you please stop?", "please stop?", "can you remove me from your list?",
-            "will you leave me alone?", "puedes dejar de escribirme?", "I want you to stop", "I said STOP",
-            "i told you to stop", "wrong number stop texting me", "who is this stop texting me", "wtf stop texting me",
-            "Stop texting me, why do you keep doing this?", "I want to stop receiving these texts",
-            "STOP who is this?", "Cancel my subscription",
-            # Withdrawn consent
-            "I withdraw my consent", "I revoke my consent to receive texts", "I no longer consent", "consent withdrawn",
-            "retiro mi consentimiento",
-        )
-        no = (
-            "End of the month works for me", "cancel my appointment please", "Can I cancel and rebook",
-            "quit my job last week", "stop by tomorrow", "please stop by friday", "pls stop by",
-            "pls stop asking my name", "stop asking me that", "don't stop texting me", "don\u2019t stop texting me",
-            "DON\u2018T STOP TEXTING ME", "dont  stop texting me", "do not stop texting me", "never stop texting me",
-            "please don't stop texting me", "don't ever stop messaging me", "I don't want you to stop texting me",
-            "I don't want to unsubscribe", "don't unsubscribe me", "don't remove me from the list",
-            "don't leave me alone", "when does the bus stop", "I'm at the bus stop texting", "non-stop",
-            "Should I reply YES or STOP?", "I can't stop laughing", "why don't you text me",
-            "why don't you text me again tomorrow", "don't text me at work, email instead",
-            "I got no more texts after that", "I just stopped by", "remove me from the Tuesday appointment",
-            "take me off the waitlist", "nah im good", "ok cool", "ok", "k", "", "not interested", "wrong number",
-            "that's all I needed", "the end", "yes please",
-            # Spanish
-            "para mi est\u00e1 bien", "es para mi hermana", "s\u00ed, para ma\u00f1ana", "no me escribiste el precio",
-            "no me mandaron el link", "no dejen de escribirme", "no me llamen, escr\u00edbanme", "quitame una duda",
-            "no quiero cancelar",
-            # A question about stopping is not a request to stop
-            "Can I unsubscribe anytime?", "How do I stop sending texts manually?",
-            "\u00bfPuedo cancelar la suscripci\u00f3n cuando quiera?", "how do i unsubscribe",
-            "how can I make the texts stop", "Cancel anytime?", "Can I quit anytime?", "Is there a way to opt out later?",
-            "If I unsubscribe do I lose my discount?", "Will you stop texting me if I buy?",
-            "can you stop texting me and call instead?", "Do you ever stop sending texts?",
-            "Does your app stop texting me at night?", "Can I withdraw my consent later?", "What happens when I say stop?",
-            "Can you help me stop sending messages one by one?", "Quiero saber como cancelar",
-            # A finished request, and talk about other people's texts
-            "Booked! No more texts needed", "That's all, no more messages needed", "I want to stop sending texts by hand",
-            "I need help to stop sending texts manually", "my clients keep asking me to stop texting them",
-            "Do you help people quit smoking?", "stop smoking program info", "End date?", "Cancel anytime, that is great",
-            "end-to-end setup sounds good",
-        )
-        for body in yes:
+        # The same bytes and pin live in trevorotts1/blackceo-command-center
+        # (tests/fixtures/ad-to-text-optout-examples.json). Change both repos together.
+        raw = Path(__file__).with_name("optout-examples.json").read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         "13d6895310054c214bc69960ce6493e5cba6013fab7ee7a7fe9cfbb4cc652f23")
+        rows = json.loads(raw)
+        for body in rows["optOut"]:
             with self.subTest(body=body):
                 self.assertTrue(stop.match(body))
-        for body in no:
+        for body in rows["notOptOut"]:
             with self.subTest(body=body):
                 self.assertFalse(stop.match(body))
 
@@ -406,7 +352,8 @@ class StandardAnswerTests(unittest.TestCase):
                  " the service", " notifications", " them", " these", " sir", " my membership", " the account",
                  " of the month works", " of day is fine", " date", " time", " my appointment", " the booking",
                  " and rebook", " anytime", " my job", " smoking", " by friday", " over later", " at noon",
-                 " asking my name", " the call", " my order")
+                 " asking my name", " the call", " my order",
+                 " at once", " in the future", " and unsubscribe", " of this conversation")
         stop_by = {" smoking", " by friday", " over later", " at noon", " asking my name"}
         cancel = {" my appointment", " the booking", " and rebook", " anytime", " the call", " my order"}
         wrong = {"stop": stop_by, "stopall": stop_by, "unsubscribe": set(), "cancel": cancel,
