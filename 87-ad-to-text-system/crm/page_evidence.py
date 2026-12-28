@@ -4,11 +4,15 @@ The install worker holds no Command Center token. It names the record with bindi
 and calls require_approval, which refuses until the yes for this exact page is on file. The operator then runs
 `python3 -m crm.page_evidence <review.json>` with the Command Center settings: it
 renders the draft with ghl_verify, asks through owner_approval.py and, after the
-owner's yes, copies that one verified decision into LAUNCH_APPROVAL_STORE.
+owner's yes, copies that one verified decision into LAUNCH_APPROVAL_STORE. That copy is accepted for 60
+minutes; run the command again to confirm the yes is still standing.
+
+Known limit: publishing reads that local file and does not ask Command Center again, so anyone who can write
+LAUNCH_APPROVAL_STORE can write a yes by hand. That is the same user who could change this code.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import importlib.util
 import json
 import os
@@ -23,6 +27,7 @@ from .plan import https
 
 ACTION = "ad-to-text-page-publish"
 MARKER = "Text Me Now"
+FRESH = timedelta(minutes=60)  # how long one Command Center confirmation is trusted
 
 
 def _shared(name, *parts):
@@ -53,6 +58,14 @@ def binding(state_root, location, page_id, url, content_digest):
     return _binding(state_root, location, page_id, url, content_digest)[2:]
 
 
+def _moment(value):
+    try:
+        at = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return at if at.tzinfo else None
+
+
 def require_approval(client, plan, capture):
     """InstallationBlocked until the owner's yes for this capture's page, address and content is on file."""
     facts, fingerprint, ref, root = _binding(client.state_root, client.location, capture.get("pageId"),
@@ -63,13 +76,20 @@ def require_approval(client, plan, capture):
     import ghl_evidence
     import ghl_publish_approval as gate
     record = gate.read_record(ref)
-    if (gate.record_refusals(record, ref, location_id=facts["locationId"], page_id=facts["pageId"])
-            or record.get("plan_sha256") != fingerprint):
+    refused = (gate.record_refusals(record, ref, location_id=facts["locationId"], page_id=facts["pageId"])
+               or record.get("plan_sha256") != fingerprint)
+    if not refused:
+        now = datetime.now(timezone.utc)
+        expires, confirmed = _moment(record.get("expires_at")), _moment(record.get("copied_at"))
+        refused = (expires is None or expires <= now
+                   or confirmed is None or not timedelta(0) <= now - confirmed <= FRESH)
+    if refused:
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         ghl_evidence.write_json_private(str(root / "review.json"), facts)
         raise InstallationBlocked(
-            "The owner has not approved this exact draft page. Run `python3 -m crm.page_evidence "
-            f"'{root / 'review.json'}'` with the Command Center settings, then Retry.")
+            "The owner has not approved this exact draft page, or that yes was not confirmed with Command Center "
+            f"in the last 60 minutes. Run `python3 -m crm.page_evidence '{root / 'review.json'}'` again with the "
+            "Command Center settings, then Retry.")
 
 
 def _check_draft(root, facts, preview):
@@ -107,6 +127,9 @@ def review(review_file):
     _, ui = _load_skill6()
     import ghl_evidence
     preview = f"https://{ui.SHARED_PREVIEW}/preview/{facts['pageId']}?notrack=true"
+    # A rerun keeps a yes only by confirming it again, so any stop below leaves no copy behind.
+    record_file = store / (ref + ".json")
+    record_file.unlink(missing_ok=True)
     _check_draft(root, facts, preview)
 
     asking = _shared("owner_approval", "owner_approval", "owner_approval.py")
@@ -114,22 +137,17 @@ def review(review_file):
     asked = asking.request_approval(
         kind="publish", **wanted, plan_sha256=fingerprint, requested_by="Ad to Text",
         title="Publish your Ad to Text landing page",
-        summary=f"Look at the draft page first: {preview} . Your yes publishes exactly that draft at "
-                f"{facts['url']} and nothing else (page fingerprint {fingerprint[:12]}).",
+        summary=f"Look at the draft page first: {preview} . Your yes is for that draft's code block, at "
+                f"{facts['url']}. Publishing stops if its text has changed, or if another item, tracking code or "
+                f"custom CSS is found on the page (page fingerprint {fingerprint[:12]}).",
         view_urls=[f"See the draft page={preview}"])
     state = asking.check_status(asked["request_id"])
-    record_file = store / (ref + ".json")
     if state["status"] != "approved":
-        record_file.unlink(missing_ok=True)  # our own copy of a yes that no longer stands
         return state["status"], asking.owner_message(state)
 
     verifier = _shared("launch_approval_record", "signature_launch_contract", "approval_record.py")
-    try:
-        yes = verifier.verify(state["approval_id"], "publish", fingerprint, None, request=wanted)
-    except verifier.ApprovalRefused:
-        record_file.unlink(missing_ok=True)
-        raise
-    # shortcut: a yes taken back after this copy is seen only when this command runs again or it expires.
+    yes = verifier.verify(state["approval_id"], "publish", fingerprint, None, request=wanted)
+    # shortcut: a yes taken back is seen when this command next runs, or FRESH after this copy at the latest.
     ghl_evidence.write_json_private(str(record_file), {
         "approval_ref": ref, "allowed_write_target": "approved_live_publication", "test_only": False,
         "revoked": False, "expires_at": yes["expires_at"], "location_id": facts["locationId"],
@@ -137,13 +155,14 @@ def review(review_file):
         "pageContentDigest": facts["pageContentDigest"], "approval_id": yes["approval_id"],
         "approver": yes["consenting_actor_ref"], "verification_class": yes["verification_class"],
         "copied_at": datetime.now(timezone.utc).isoformat()})
-    return "approved", "The owner approved this exact page. Retry the install."
+    return "approved", "The owner approved this exact page. Retry the install within 60 minutes."
 
 
 if __name__ == "__main__":
     os.umask(0o077)
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: python3 -m crm.page_evidence <review.json>")
+    if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
+        print(f"usage: python3 -m crm.page_evidence <review.json>\n\n{__doc__}")
+        raise SystemExit(0 if sys.argv[1:] in (["-h"], ["--help"]) else 2)
     try:
         status, message = review(sys.argv[1])
     except Exception as exc:

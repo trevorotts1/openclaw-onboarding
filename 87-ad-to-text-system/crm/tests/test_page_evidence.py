@@ -1,5 +1,6 @@
 """Page approval and gate evidence. Fake CRM, fake Command Center, fake render. Nothing live."""
 import contextlib
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -9,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
-from crm import native, page_evidence
+from crm import native, page_evidence, publication
 from crm.journal import InstallationBlocked, Journal, digest
 from crm.native import _load_skill6
 from crm.publication import _approve
@@ -123,7 +124,7 @@ class PageEvidenceTests(unittest.TestCase):
             self.blocked(**draft)
         # An old yes cannot be carried onto a record whose page, address or content moved.
         for change in ({"pageId": "page2"}, {"url": "https://example.test/other"},
-                       {"pageContentDigest": hashlib.sha256(b"edited").hexdigest()},
+                       {"pageContentDigest": hashlib.sha256(b"edited").hexdigest()}, {"approvalRef": "ats-page-other"},
                        {"evidenceRoot": str(self.client.state_root)}):
             with self.assertRaisesRegex(InstallationBlocked, "not bound"):
                 self.require({**approved, **change})
@@ -135,10 +136,45 @@ class PageEvidenceTests(unittest.TestCase):
         page_evidence.review(review_file)
         self.status = "approved"
         for change in ({"plan_hash": "sha256:" + "0" * 64}, {"revoked": True}):
+            page_evidence.review(review_file)
             with patch.object(verifier, "_fetch", lambda *_: {**self.row, **change}):
                 with self.assertRaises(verifier.ApprovalRefused):
                     page_evidence.review(review_file)
+            self.blocked()  # the copy from the earlier yes is gone
+
+    def test_yes_taken_back_in_command_center_removes_the_copy(self):
+        review_file = self.review_file()
+        for status in ("changes_requested", "expired", "revoked", "anything else"):
+            # A finished request is remembered, so each case asks with a fresh memory.
+            with self.subTest(status), patch.dict(os.environ, {"OWNER_APPROVAL_STATE_DIR": str(
+                    self.client.state_root.parent / ("asked-" + status.split()[0]))}):
+                self.status = "approved"
+                page_evidence.review(review_file)
+                self.require(self.capture())
+                self.status = status
+                try:
+                    self.assertNotEqual(page_evidence.review(review_file)[0], "approved")
+                except asking.ApprovalError:
+                    pass  # Command Center's answer was a stop, not a status
+                self.blocked()
+
+    def test_stored_record_must_name_this_page_and_be_unexpired_and_freshly_confirmed(self):
+        review_file = self.review_file()
+        self.status = "approved"
+        page_evidence.review(review_file)
+        stored = Path(os.environ["LAUNCH_APPROVAL_STORE"]) / (self.capture()["approvalRef"] + ".json")
+        good = json.loads(stored.read_text())
+        ago = lambda minutes: (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
+        bad = [{"plan_sha256": "0" * 64}, {"expires_at": ago(1)}, {"expires_at": None}, {"expires_at": "soon"},
+               {"copied_at": ago(61)}, {"copied_at": ago(-5)}, {"copied_at": None},
+               {"copied_at": "2026-01-01T00:00:00"}]
+        records = [{**good, **change} for change in bad]
+        records += [{k: v for k, v in good.items() if k != gone} for gone in ("expires_at", "copied_at")]
+        for record in records:
+            stored.write_text(json.dumps(record))
             self.blocked()
+        stored.write_text(json.dumps({**good, "copied_at": ago(59)}))
+        self.require(self.capture())
 
     def test_failed_gate_is_refused_and_owner_not_asked(self):
         review_file = self.review_file()
@@ -155,6 +191,104 @@ class PageEvidenceTests(unittest.TestCase):
         review_file.write_text(json.dumps({**saved, "url": "https://example.test/other"}))
         with self.assertRaisesRegex(InstallationBlocked, "changed or moved"):
             page_evidence.review(review_file)
+
+
+def page_data(**changes):
+    """The saved page data a build leaves, in the shape of Skill 6's golden capture."""
+    image = {"value": {"url": "", "svgCode": "", "videoUrl": ""}}
+    items = [{"type": "row", "meta": "row", "extra": {"bgImage": image}}, {"type": "col", "meta": "col"},
+             {"type": "element", "meta": "custom-code", "customCss": []}]
+    return {"sections": [{"metaData": {"extra": {"bgImage": image}}, "elements": items}],
+            "settings": {"settings": {"background": {"bgImage": {"url": ""}}}}, "general": {}, "pageStyles": ":root{}",
+            "trackingCode": {"head": "", "body": ""}, "fontsForPreview": [],
+            "popups": [{"child": [], "customCss": []}], "popupsList": [], **changes}
+
+
+def fake_editor(saved, data=None, css="", others=0, seen=True):
+    page, ui = MagicMock(), MagicMock(unsafe=True)  # unsafe: ui has assert_tenant
+    listeners = []
+    page.on.side_effect = lambda _event, keep: listeners.append(keep)
+
+    def goto(url, **_):
+        page.url = url
+        if seen and "/page-builder/" in url:
+            response = MagicMock(status=200)
+            response.request.method = "GET"
+            response.url = "https://store.example.test/o/funnel%2Ff%2Fpage%2Fpage1%2Fpage-data-1?alt=media"
+            response.json.return_value = page_data() if data is None else data
+            for keep in listeners:
+                keep(response)
+
+    page.goto.side_effect = goto
+    page.context.new_page.return_value = page
+    code, extra, one = MagicMock(), MagicMock(), MagicMock()
+    code.count.return_value = one.count.return_value = 1
+    code.get_attribute.return_value = "code"
+    code.evaluate.return_value = ["s", "r", "c"]
+    extra.count.return_value = others
+    frame = ui.builder.return_value
+    frame.locator.side_effect = lambda selector: {".c-custom-code": code,
+                                                  ".element:not(.c-custom-code)": extra}.get(selector, one)
+    dialog = frame.get_by_role.return_value
+    dialog.filter.return_value.get_by_role.return_value.evaluate.return_value = css
+    dialog.get_by_role.return_value.input_value.return_value = saved
+    ui.visible.return_value = False
+    return page, ui
+
+
+class NothingElseOnThePageTests(unittest.TestCase):
+    APPROVED = "<a>Text Me Now</a>"
+    EDITOR = "https://app.example.test/v2/location/loc/page-builder/page1"
+    SCOPE = {"location_id": "loc", "location_name": "Business", "start_url": EDITOR}
+    BUILD_CSS = "#s,#r,#c {\n  padding: 0 !important\n}"
+
+    def defects(self):
+        data = page_data()
+        items = data["sections"][0]["elements"]
+        text = {"type": "element", "meta": "paragraph"}
+        image = {"value": {"url": "https://x.example.test/a.png"}}
+        styled = [*items[:2], {**items[2], "customCss": ["a{}"]}]
+        return {
+            "another item": dict(others=1),
+            "Custom CSS the build": dict(css="body:after{content:'x'}"),
+            "page data was not seen": dict(seen=False),
+            "unknown shape": dict(data=page_data(extraScripts=[])),
+            "tracking code \\(head\\)": dict(data=page_data(trackingCode={"head": "<script></script>"})),
+            "tracking code of an unknown": dict(data=page_data(trackingCode={"other": ""})),
+            "a popup": dict(data=page_data(popupsList=[{}])),
+            "popup": dict(data=page_data(popups=[{"child": ["x"]}])),
+            "other than the one code block": dict(data=page_data(sections=[{"elements": [*items, text]}])),
+            "item custom CSS": dict(data=page_data(sections=[{"elements": styled}])),
+            "background image": dict(data=page_data(sections=[{"elements": items, "bgImage": image}])),
+        }
+
+    def publish(self, name="page-publish", saved=None, **editor):
+        page, ui = fake_editor(self.APPROVED if saved is None else saved, **{"css": self.BUILD_CSS, **editor})
+        client = SimpleNamespace(location="loc", browser=lambda _plan: contextlib.nullcontext(page))
+        capture = {"terminal": {"by": "role", "role": "button", "value": "Publish"}}
+        digest = hashlib.sha256(self.APPROVED.encode()).hexdigest()
+        with patch.object(publication, "ready"), patch.object(publication, "_approve"), \
+                patch.object(publication, "_validate", lambda *_: (capture, digest, None)), \
+                patch.object(publication, "_steps", lambda *_, **__: {"_context": self.SCOPE}), \
+                patch.object(publication, "_load_skill6", lambda: (None, ui)), \
+                patch.object(publication, "terminal") as click, \
+                patch("playwright_recipes.pages_checkout.resolve_code_target"):
+            try:
+                publication.page_operation(client, name, {}, {"pageId": "page1"}, True)
+            except InstallationBlocked:
+                click.assert_not_called()
+                raise
+            return click.call_count
+
+    def test_publish_is_clicked_only_over_the_one_approved_block(self):
+        self.assertEqual(self.publish(), 1)
+        self.assertEqual(self.publish(css=""), 1)
+        for reason, editor in self.defects().items():
+            with self.subTest(reason), self.assertRaisesRegex(InstallationBlocked, reason):
+                self.publish(**editor)
+        with self.assertRaisesRegex(InstallationBlocked, "nothing was published"):
+            self.publish(saved=self.APPROVED + "<p>added</p>")
+        self.assertEqual(self.publish("page-pause", others=1), 1)  # taking the page down is never held back
 
 
 class SavedDraftComparedOnRetryTests(unittest.TestCase):
@@ -180,19 +314,14 @@ class SavedDraftComparedOnRetryTests(unittest.TestCase):
             "page-shell": done({"stepId": "step"}, id="page1", editorUrl=editor),
             "page-content": done({**bindings, "digest": digest([content, seo])}, id="page1",
                                  contentDigest=content, codeElementId="code")}})
-        page, ui, folders = MagicMock(), MagicMock(unsafe=True), MagicMock()  # ui has assert_tenant
-        page.goto.side_effect = lambda url, **_: setattr(page, "url", url)
+        page, ui = fake_editor(saved_in_crm)
+        folders = MagicMock()
         page.locator.return_value.locator.return_value.count.return_value = 1
         page.locator.return_value.locator.return_value.get_by_text.return_value.count.return_value = 1
         page.locator.return_value.get_by_text.return_value.count.return_value = 1
         ui.click.side_effect = lambda _: setattr(
             page, "url", editor if page.url.endswith("/overview") else funnel + "/step/overview")
-        ui.visible.return_value = False
         ui.validate_job.return_value = {"steps": [seo]}
-        frame = ui.builder.return_value
-        frame.locator.return_value.count.return_value = 1
-        frame.locator.return_value.get_attribute.return_value = "code"
-        frame.get_by_role.return_value.get_by_role.return_value.input_value.return_value = saved_in_crm
         folders.ensure_folder.return_value = {"id": "folder"}
         folders.create_in_folder.return_value = {"id": "funnel", "url": funnel}
         with patch.object(native, "_load_skill6", lambda: (folders, ui)), \

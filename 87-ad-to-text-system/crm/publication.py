@@ -12,7 +12,7 @@ from .domain import IN_RUN, page_record, recipe_values
 from .fence import require_fence
 from .highlevel import native_id
 from .journal import InstallationBlocked
-from .native import _load_skill6
+from .native import _load_skill6, read_draft
 from .plan import https, identity, valid_page_fields
 
 
@@ -112,6 +112,17 @@ def terminal(ui, page, scope, control, *, frame=None):
     ui.assert_tenant(page, scope)
 
 
+def _require_saved_draft(ui, page, scope, page_id, expected):
+    """The last read before Publish: the saved draft, in its own tab, is still only the approved block."""
+    check = page.context.new_page()
+    try:
+        draft = read_draft(check, ui, scope, page_id)
+    finally:
+        check.close()
+    if draft is None or hashlib.sha256(draft[1].encode()).hexdigest() != expected:
+        raise InstallationBlocked("The saved draft differs from the approved revision; nothing was published")
+
+
 def _public(plan, fragment, paused):
     # No CRM credentials, redirects, cookies or execution of landing page scripts.
     from urllib.request import Request, build_opener
@@ -189,6 +200,8 @@ def page_operation(client, name, plan, bindings, mutate):
             if capture.get("mutation"):
                 ui.options(page, _steps(client, ui, capture, "mutation", writable=True))
             _approve(client, plan, capture)
+            if name != "page-pause":  # a pause takes the page down, so nothing here may hold it back
+                _require_saved_draft(ui, page, scope, bindings["pageId"], expected)
             terminal(ui, page, scope, capture.get("terminal"), frame="funnel-builder")
             return bindings["pageId"]
 
