@@ -925,3 +925,213 @@ def test_export_temp_template_is_portable(tmp_path, monkeypatch):
         "second mktemp call failed - the template is not portable: " + second.stderr
     )
     assert first.stdout.strip() != second.stdout.strip(), "mktemp returned the same path twice"
+
+
+ADVANCED = Path(__file__).parent / "fixtures/advanced-canvas-guard-first.json"
+
+
+def _run_export(tmp_path, export, *args):
+    """Run the script with a stub `caf` that serves *export*; return its items.
+
+    Like the CRM, the stub returns triggers[] only for --include-triggers.
+    """
+    fixture = tmp_path / "export.json"
+    fixture.write_text(json.dumps(export), encoding="utf-8")
+    bare = {k: v for k, v in export.items() if k != "triggers"}
+    (tmp_path / "export.json.bare").write_text(json.dumps(bare), encoding="utf-8")
+    caf = tmp_path / "caf"
+    caf.write_text(
+        '#!/bin/bash\n'
+        'case " $* " in *" --include-triggers "*) f=$QC_FIXTURE ;; *) f=$QC_FIXTURE.bare ;; esac\n'
+        'while [ $# -gt 0 ]; do [ "$1" = --out ] && { cp "$f" "$2"; exit 0; }; shift; done\n'
+        'exit 2\n',
+        encoding="utf-8",
+    )
+    caf.chmod(0o755)
+    env = dict(os.environ, PATH=str(tmp_path) + os.pathsep + os.environ.get("PATH", ""),
+               HOME=str(tmp_path), OPENCLAW_PLATFORM="mac", QC_FIXTURE=str(fixture))
+    result = subprocess.run(["bash", str(_SCRIPT), "WFTEST001", "--json", *args], env=env,
+                            capture_output=True, text=True, timeout=60, check=False)
+    out = result.stdout
+    return json.loads(out[out.index("{"):out.rindex("}") + 1])["items"]
+
+
+def _stock_without_target():
+    return {
+        "workflowData": {"templates": [
+            {"id": "n1", "type": "add_contact_tag", "parentKey": None, "next": "n2"},
+            {"id": "n2", "type": "end", "parentKey": "n1"},
+        ]},
+        "triggers": [{"id": "T1", "type": "customer_reply"}],
+    }
+
+
+def _record(**over):
+    return dict({"id": "T1", "type": "customer_reply", "workflow_id": "redacted-0",
+                 "belongs_to": "workflow", "active": False, "deleted": False}, **over)
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("no_target", "PASS"),
+    ("target_is_root", "PASS"),
+    ("target_not_root", "FAIL"),
+    ("empty_target", "FAIL"),
+    ("nested_target", "FAIL"),
+    ("no_trigger", "FAIL"),
+    ("record_without_triggers", "FAIL"),
+    ("two_triggers", "FAIL"),
+    ("stock_no_target", "FAIL"),
+    ("empty_record", "FAIL"),
+    ("deleted_record", "FAIL"),
+    ("other_workflow", "FAIL"),
+    ("no_workflow_id", "FAIL"),
+    ("deleted_with_target", "FAIL"),
+    ("no_belongs_to", "FAIL"),
+    ("other_belongs_to", "FAIL"),
+    ("no_active", "FAIL"),
+])
+def test_wf24_on_advanced_canvas(tmp_path, case, expected):
+    export = json.loads(ADVANCED.read_text(encoding="utf-8"))
+    trigger = export["triggers"][0]
+    if case == "target_is_root":
+        trigger["targetActionId"] = "redacted-2"
+    elif case == "target_not_root":
+        trigger["targetActionId"] = "redacted-5"
+    elif case == "empty_target":
+        trigger["targetActionId"] = ""
+    elif case == "nested_target":
+        trigger["actions"] = [{"targetActionId": "redacted-5"}]
+    elif case == "no_trigger":
+        export["triggers"] = []
+    elif case == "record_without_triggers":
+        del export["triggers"]
+    elif case == "two_triggers":
+        export["triggers"].append(dict(trigger, id="redacted-11"))
+    elif case == "stock_no_target":
+        export = _stock_without_target()
+    elif case == "empty_record":
+        export["triggers"] = [{}]
+    elif case == "deleted_record":
+        trigger["deleted"] = True
+    elif case == "other_workflow":
+        trigger["workflow_id"] = "redacted-77"
+    elif case == "no_workflow_id":
+        del trigger["workflow_id"]
+    elif case == "deleted_with_target":
+        trigger.update(deleted=True, targetActionId="redacted-2")
+    elif case == "no_belongs_to":
+        del trigger["belongs_to"]
+    elif case == "other_belongs_to":
+        trigger["belongs_to"] = "campaign"
+    elif case == "no_active":
+        del trigger["active"]
+    by_wf = _run_export(tmp_path, export)
+    assert by_wf["WF-24"]["status"] == expected, by_wf["WF-24"]
+    if case == "no_target":
+        assert by_wf["WF-23"]["status"] == "PASS", by_wf["WF-23"]
+        assert by_wf["WF-24"]["observed"] == (
+            "targetActionId=absent root=redacted-2 entry=default_root")
+
+
+def test_wf7_ignores_the_actions_inside_trigger_records(tmp_path):
+    export = json.loads(ADVANCED.read_text(encoding="utf-8"))
+    export["workflowData"]["templates"] = []
+    export["triggers"] = [_record(
+        actions=[{"type": "add_to_workflow", "workflow_id": "redacted-0"}])]
+    by_wf = _run_export(tmp_path, export)
+    assert by_wf["WF-7"]["status"] == "FAIL", by_wf["WF-7"]
+
+
+def test_text_rules_do_not_read_trigger_records(tmp_path):
+    export = json.loads(ADVANCED.read_text(encoding="utf-8"))
+    export.update(status="draft", allowMultiple=False)
+    export["triggers"] = [_record(status="published", allowMultiple=True)]
+    by_wf = _run_export(tmp_path, export, "--re-entry", "ONCE")
+    assert by_wf["WF-5"]["status"] == "PASS", by_wf["WF-5"]
+    assert by_wf["WF-6"]["status"] == "PASS", by_wf["WF-6"]
+
+
+@pytest.mark.parametrize("intent,flags,expected", [
+    ("DRAFT", [False], "PASS"),
+    ("DRAFT", [True], "FAIL"),
+    ("DRAFT", [False, True], "FAIL"),
+    ("DRAFT", [None], "REQUIRES_HUMAN_REVIEW"),
+    ("LIVE", [True, True], "PASS"),
+    ("LIVE", [True, False], "REQUIRES_HUMAN_REVIEW"),
+    ("LIVE", [False, False], "FAIL"),
+])
+def test_wf4_judges_every_trigger(tmp_path, intent, flags, expected):
+    export = json.loads(ADVANCED.read_text(encoding="utf-8"))
+    export["triggers"] = [_record(id="T%d" % i, active=f) for i, f in enumerate(flags)]
+    for record in export["triggers"]:
+        if record["active"] is None:
+            del record["active"]
+    by_wf = _run_export(tmp_path, export, "--publish-intent", intent)
+    assert by_wf["WF-4"]["status"] == expected, by_wf["WF-4"]
+
+
+@pytest.mark.parametrize("intent,expected", [
+    ("DRAFT", "FAIL"), ("LIVE", "REQUIRES_HUMAN_REVIEW")])
+def test_wf4_without_a_triggers_list_never_passes_a_mix(tmp_path, intent, expected):
+    export = _stock_without_target()
+    export["triggers"] = None
+    export.update(active=True, triggerActive=False)
+    by_wf = _run_export(tmp_path, export, "--publish-intent", intent)
+    assert by_wf["WF-4"]["status"] == expected, by_wf["WF-4"]
+
+
+@pytest.mark.parametrize("records", [[], [{}], [_record(deleted=True)]])
+def test_wf3_needs_a_real_trigger_record(tmp_path, records):
+    export = json.loads(ADVANCED.read_text(encoding="utf-8"))
+    export["triggers"] = records
+    by_wf = _run_export(tmp_path, export)
+    assert by_wf["WF-3"]["status"] == "FAIL", by_wf["WF-3"]
+
+
+def test_unsupported_if_else_is_not_called_broken(tmp_path):
+    export = json.loads(ADVANCED.read_text(encoding="utf-8"))
+    carrier = next(s for s in export["workflowData"]["templates"] if s["id"] == "redacted-8")
+    del carrier["next"]
+    by_wf = _run_export(tmp_path, export)
+    for item in ("WF-23", "WF-15"):
+        assert by_wf[item]["status"] == "FAIL", by_wf[item]
+        assert "Not supported yet" in by_wf[item]["notes"], by_wf[item]
+
+
+@pytest.mark.parametrize("intent,top,expected", [
+    ("DRAFT", False, "PASS"), ("DRAFT", True, "FAIL"),
+    ("LIVE", True, "REQUIRES_HUMAN_REVIEW"), ("LIVE", False, "FAIL")])
+def test_wf4_workflow_flag_never_passes_a_live_build(tmp_path, intent, top, expected):
+    export = json.loads(ADVANCED.read_text(encoding="utf-8"))
+    export["active"] = top
+    del export["triggers"][0]["active"]
+    by_wf = _run_export(tmp_path, export, "--publish-intent", intent)
+    assert by_wf["WF-4"]["status"] == expected, by_wf["WF-4"]
+
+
+@pytest.mark.parametrize("workflow_data", [{"templates": []}, {}, {"templates": [{}]}])
+def test_no_rule_passes_on_an_export_with_no_steps(tmp_path, workflow_data):
+    export = json.loads(ADVANCED.read_text(encoding="utf-8"))
+    export["workflowData"] = workflow_data
+    (tmp_path / "deps.json").write_text("{}", encoding="utf-8")
+    by_wf = _run_export(tmp_path, export, "--deps", str(tmp_path / "deps.json"))
+    for item in ("WF-7", "WF-12", "WF-15", "WF-18", "WF-22", "WF-23", "WF-25"):
+        assert by_wf[item]["status"] != "PASS", (item, by_wf[item])
+
+
+@pytest.mark.parametrize("broken", [{"id": "b1"}, {"id": "b1", "type": ""}, "junk"])
+def test_one_broken_step_beside_a_good_one_cannot_pass(tmp_path, broken):
+    export = _stock_without_target()
+    export["workflowData"]["templates"].append(broken)
+    by_wf = _run_export(tmp_path, export)
+    assert by_wf["WF-7"]["status"] == "FAIL", by_wf["WF-7"]
+
+
+def test_an_empty_templates_list_is_not_replaced_by_another_key(tmp_path):
+    export = _stock_without_target()
+    export["steps"] = export["workflowData"]["templates"]
+    export["workflowData"] = {"templates": []}
+    (tmp_path / "deps.json").write_text("{}", encoding="utf-8")
+    by_wf = _run_export(tmp_path, export, "--deps", str(tmp_path / "deps.json"))
+    for item in ("WF-7", "WF-12", "WF-15", "WF-18", "WF-22", "WF-23", "WF-25"):
+        assert by_wf[item]["status"] != "PASS", (item, by_wf[item])

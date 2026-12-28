@@ -60,6 +60,43 @@ def _get_max_workers() -> int:
         return _DEFAULT_MAX_WORKERS
 
 
+def refuse_wrapped_export(body):
+    """The raw ``{workflowData: <workflow>, triggers}`` reply is not a body to write."""
+    workflow = body.get("workflowData") if isinstance(body, dict) else None
+    if isinstance(workflow, dict) and isinstance(workflow.get("workflowData"), dict):
+        raise ValueError(
+            "this file is a wrapped ?includeTriggers=true reply, not a workflow "
+            "body; export the workflow again. Nothing was written.")
+
+
+def drop_read_only_triggers(body):
+    """A workflow PUT never carries ``triggers``.
+
+    It is read-only output of the ``?includeTriggers=true`` export; trigger
+    writes use newTriggers. Only bodies with workflowData are workflow PUTs.
+    """
+    refuse_wrapped_export(body)
+    if isinstance(body, dict) and "workflowData" in body and "triggers" in body:
+        return {k: v for k, v in body.items() if k != "triggers"}
+    return body
+
+
+def flatten_triggers_reply(reply):
+    """Give an ``?includeTriggers=true`` reply the shape of the bare read.
+
+    It answers ``{workflowData: <workflow>, triggers: [...], ...}``. Returns the
+    workflow with ``triggers`` added, or None for any other shape.
+    """
+    if not isinstance(reply, dict):
+        return None
+    workflow, triggers = reply.get("workflowData"), reply.get("triggers")
+    inner = workflow.get("workflowData") if isinstance(workflow, dict) else None
+    if (not isinstance(triggers, list) or not isinstance(inner, dict)
+            or not isinstance(inner.get("templates"), list)):
+        return None
+    return dict(workflow, triggers=triggers)
+
+
 class InternalAdapter:
     """The one object every workflow write goes through.
 
@@ -98,15 +135,22 @@ class InternalAdapter:
         body = {"name": name, "parentId": parent_id}
         return self._call("POST", path, body, is_write=True)
 
-    def get_workflow(self, wf_id: str) -> AdapterResult:
+    def get_workflow(self, wf_id: str, include_triggers: bool = False) -> AdapterResult:
         """GET a single workflow by ID (read-only — never blocked by write gate)."""
-        path = workflow_get(self.location_id, wf_id)
-        return self._call("GET", path, None, is_write=False)
+        path = workflow_get(self.location_id, wf_id, include_triggers)
+        result = self._call("GET", path, None, is_write=False)
+        if not include_triggers or not result.ok:
+            return result
+        flat = flatten_triggers_reply(result.data)
+        if flat is None:
+            return AdapterResult(
+                ok=False, error="unrecognized ?includeTriggers=true reply shape")
+        return AdapterResult(ok=True, data=flat)
 
     def put_workflow(self, wf_id: str, body: dict) -> AdapterResult:
         """PUT {name, version, workflowData:{templates}} — save/sync steps."""
         path = workflow_put(self.location_id, wf_id)
-        return self._call("PUT", path, body, is_write=True)
+        return self._call("PUT", path, drop_read_only_triggers(body), is_write=True)
 
     def create_trigger(self, body: dict) -> AdapterResult:
         """POST trigger skeleton — create a trigger."""
