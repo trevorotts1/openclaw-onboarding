@@ -3,6 +3,7 @@
 The real ManagedClient and worker run against a fake HighLevel API and a fake Command Center.
 """
 import contextlib
+import json
 import os
 import tempfile
 import unittest
@@ -97,6 +98,22 @@ class PauseTests(unittest.TestCase):
                     patch.object(worker, "_verify_installation_binding"):
                 self.assertTrue(worker.install_one())
         return sent
+
+    def test_the_private_record_keeps_why_the_run_stopped(self):
+        from creative import CreativeBlocked
+        for error, kept in ((InstallationBlocked("why it stopped"), "why it stopped"),
+                            (CreativeBlocked("over the cap"), "over the cap"),
+                            (ValueError("may hold a secret"), None)):
+            def post(action, data, signed=False):
+                return {"job": job, "fence": "0f8fad5b-d9cb-469f-a165-70867728950e"} if action == "claim" else {"ok": True}
+
+            with self.subTest(error=error), self.box(Api()) as (root, job), patch.object(crm, "command", side_effect=error), \
+                    patch.object(worker, "post", post), patch.object(worker, "state", return_value=root), \
+                    patch.object(worker, "service_scope", return_value=IDENTITY | SCOPE), \
+                    patch.object(worker, "_verify_installation_binding"):
+                self.assertTrue(worker.install_one())
+                [record] = root.glob("*/interruption.json")
+                self.assertEqual(json.loads(record.read_text()).get("reason"), kept)
 
     def test_no_pause_records_ends_with_the_bot_off_and_says_what_is_left(self):
         api, stages, ended = self.pause()
