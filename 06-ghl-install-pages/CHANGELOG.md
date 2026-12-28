@@ -1,3 +1,7 @@
+## [v27.1.140] - 2026-12-28 - Restore the zero-lanes fail-closed rule in the SKILL.md ENGINE block
+
+- `SKILL.md` ENGINE block: restore the sentence that the run stops only when the capability probe verifies zero lanes (fail closed). The probe and QC code still fail closed on zero lanes; the doc had lost the sentence.
+
 ## [v27.1.139] - 2026-12-27 - Verify location and folder before creating a funnel or website
 
 - Pass the selected folder to the native create request and refuse a missing or conflicting location or parent before writing. Require the saved object to confirm folder placement.
