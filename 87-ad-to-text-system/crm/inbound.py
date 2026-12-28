@@ -425,11 +425,15 @@ HARMLESS = frozenset(w for w in Path(__file__).with_name("harmless-words.txt").r
                      if w not in NEVER and not w.endswith("n't"))
 
 
+def _tokens(flat):
+    """Anything that is not punctuation counts as a word, so an emoji or another alphabet is one."""
+    words = (w.strip("'") for w in re.findall(rf"[a-z']+|[0-9]+|(?:(?!{_MARK})[^ a-z0-9'])+", flat))
+    return [w for w in words if w]
+
+
 def _known(flat):
-    """At least one word, and every one a number or a harmless word. Anything that is not punctuation counts
-    as a word, so an emoji or another alphabet is an unknown one."""
-    words = [w.strip("'") for w in re.findall(rf"[a-z']+|[0-9]+|(?:(?!{_MARK})[^ a-z0-9'])+", flat)]
-    words = [w for w in words if w]
+    """At least one word, and every one a number or a harmless word."""
+    words = _tokens(flat)
     return bool(words) and all(w.isascii() and w.isdigit() or w in HARMLESS for w in words)
 
 
@@ -519,8 +523,9 @@ CODE_LABEL = "Here's my priority code:"  # the line the ad puts before its code
 
 def held_kind(body, routes):
     """The verdict on what the customer wrote. The ad's code is taken out, with the punctuation around it and
-    the fixed label, and the rest is judged as if neither had been there. The code excuses no stop signal;
-    it only lifts the known-word rule, so the ad's own first text is never held for an unknown word."""
+    the fixed label, and the rest is judged as if neither had been there. The code excuses nothing the
+    customer wrote: the known-word rule is lifted only when no word is left, or when what is left is exactly
+    a route's approved ad text ("adText"), so the ad's own first text is never held for an unknown word."""
     codes = "|".join(re.escape(route["prefix"].removesuffix("-")) for route in routes if route.get("prefix"))
     if not codes:
         return verdict(body)
@@ -528,10 +533,13 @@ def held_kind(body, routes):
     gap = r"[ \t\r\n\xa0]"  # spelled out: Python and JavaScript disagree on \s
     around = rf"(?:(?<![^ \t\r\n\xa0]){_MARK}+{gap}+)*{_MARK}*{code}{_MARK}*(?:{gap}+{_MARK}+(?![^ \t\r\n\xa0]))*"
     rest, found = re.subn(around, " ", body, flags=re.IGNORECASE)
-    if found:  # any apostrophe or none, colon or not
-        words = (word.replace("'", "['\u2018\u2019]?") for word in CODE_LABEL.rstrip(":").split())
-        rest = re.sub(f"{gap}+".join(words) + f"(?:{gap}*:)?", " ", rest, flags=re.IGNORECASE)
-    return verdict(rest, known=not found)
+    if not found:
+        return verdict(rest)
+    words = (word.replace("'", "['\u2018\u2019]?") for word in CODE_LABEL.rstrip(":").split())
+    rest = re.sub(f"{gap}+".join(words) + f"(?:{gap}*:)?", " ", rest, flags=re.IGNORECASE)  # colon or not
+    flat = _clean(rest)[1]
+    approved = any(isinstance(ad := route.get("adText"), str) and _clean(ad)[1] == flat for route in routes)
+    return verdict(rest, known=bool(_tokens(flat)) and not approved)
 
 
 def resumes(body):

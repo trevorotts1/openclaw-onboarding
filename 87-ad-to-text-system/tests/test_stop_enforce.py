@@ -128,6 +128,18 @@ class StopBase(unittest.TestCase):
         return self.crm.contact(contact)["dndSettings"].get("sms", {})
 
 
+class AdCode(StopBase):
+    def test_a_stop_beside_the_ads_code_is_held_and_the_approved_ad_text_is_not(self):
+        ad = "Hi! I saw your ad about zzqx roofing."
+        self.route["adText"] = ad
+        first = self.text(f"{ad}\nHere's my priority code: ABCD-A-TEST234567")
+        self.assertEqual(self.issues(), [])
+        self.assertTrue(self.dispatch(first))
+        later = self.text("buzz somebody else ABCD-A-TEST234567", contact="other")
+        self.assertEqual(self.issues(), ["stop-unclear"])
+        self.assertFalse(self.dispatch(later))
+
+
 class Switch(StopBase):
     def test_control_an_ordinary_text_is_handed_off(self):
         self.assertTrue(self.dispatch(self.text("ABCD-A-TEST234567 tell me more")))

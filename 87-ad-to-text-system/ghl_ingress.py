@@ -157,6 +157,7 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
         readback.update(schema="ats.ghl.inbound-readback.v1", providerWebhookVerified=True,
                         webhookEvidenceRef=evidence)
         payload = {key: route[key] for key in DEPLOYMENT}
+        payload.update({"adText": route["adText"]} if "adText" in route else {})
         payload.update(sentAt=int(time.time()), verified=True, provider="ghl", kind="inbound",
                        evidenceRef=evidence, event=event, readback=readback, observationOnly=True)
         return receive(signed(payload), allow_inbound=True)

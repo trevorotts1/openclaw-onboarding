@@ -306,14 +306,47 @@ class HarmlessWordTests(unittest.TestCase):
             with self.subTest(body=body):
                 # "find out" has a going-away word: with the code line deleted that text is held.
                 self.assertEqual(verdict(body), "unsure" if "find out" in body else "ordinary")
-                self.assertEqual(held_kind(f"{body}\n{self.CODE}", [{"prefix": "BR7K"}]), "ordinary")
+                line = f"{body}\n{self.CODE}"
+                self.assertEqual(held_kind(line, [{"prefix": "BR7K", "adText": body}]), "ordinary")
+                self.assertEqual(held_kind(line, [{"prefix": "BR7K"}]), verdict(body))
         for prefix in ("BR7K", "BR7K-"):
             routes = [{"prefix": prefix}]
-            self.assertEqual(held_kind("zzqx BR7K-A-TEST234567", routes), "ordinary")
             self.assertEqual(held_kind("zzqx", routes), "unsure")
             self.assertEqual(held_kind("don't ' BR7K-A-TEST234567", routes), "unsure")  # as Command Center reads it
             for body in self.NAMED:
                 self.assertNotEqual(held_kind(f"{body}\n{self.CODE}", routes), "ordinary", body)
+
+
+    # Stops the screen alone misses; only the word rule holds them.
+    WORD_RULE_STOPS = ("buzz somebody else", "go bug somebody else", "yall need to chill",
+                       "my inbox is closed to you")
+
+    def test_the_code_does_not_lift_the_word_rule_from_the_customers_words(self):
+        for body in self.WORD_RULE_STOPS:
+            with self.subTest(body=body):
+                self.assertEqual(self.inbound.verdict(body, False), "ordinary")  # control: screen misses it
+                self.assertEqual(self.inbound.held_kind(f"{body}\n{self.CODE}", [{"prefix": "BR7K"}]), "unsure")
+
+    def test_a_made_up_code_lifts_nothing_from_an_unknown_word(self):
+        for suffix in ("ZZZZZZZZZZ", "2222222222"):
+            body = f"zzqx BR7K-B-{suffix}"
+            self.assertEqual(self.inbound.held_kind(body, [{"prefix": "BR7K"}]), "unsure")
+
+    def test_only_the_exact_approved_ad_text_is_answered_with_an_unknown_word(self):
+        held_kind = self.inbound.held_kind
+        ad = "Hi! I saw your ad about zzqx roofing. How can I find out if I qualify?"
+        routes = [{"prefix": "BR7K", "adText": ad}]
+        self.assertEqual(held_kind(f"{ad}\n{self.CODE}", routes), "ordinary")
+        self.assertEqual(held_kind(f"  {ad.upper()} \n\n{self.CODE}", routes), "ordinary")
+        for body in (ad, f"{ad} zzqx\n{self.CODE}", f"{ad}\nbuzz somebody else\n{self.CODE}",
+                     f"{ad.replace('zzqx', 'zzqy')}\n{self.CODE}"):
+            with self.subTest(body=body):
+                self.assertEqual(held_kind(body, routes), "unsure")
+        for bad in (None, 7, "", ["x"]):
+            self.assertEqual(held_kind(f"zzqx\n{self.CODE}", [{"prefix": "BR7K", "adText": bad}]), "unsure")
+        # The allowance lifts the word rule only, never the screen.
+        stop = "stop texting me"
+        self.assertEqual(held_kind(f"{stop}\n{self.CODE}", [{"prefix": "BR7K", "adText": stop}]), "stop")
 
 
 class StandardAnswerTests(unittest.TestCase):

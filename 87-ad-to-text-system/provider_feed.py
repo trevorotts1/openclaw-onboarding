@@ -222,7 +222,7 @@ def receive(envelope, *, allow_inbound=False):
             and os.environ["AD_TO_TEXT_PROVIDER"] == "ghl"
             and type(data["revision"]) is int and data["revision"] >= 1)
     require(allowed_contact(data["event"]))
-    job = {**scope, **{k: data[k] for k in ("number", "prefix", "revision")}}
+    job = {**scope, **{k: data[k] for k in ("number", "prefix", "revision")}, "adText": data.get("adText")}
     event = highlevel_sms(job, data["event"], data["readback"])
     if event is None:
         return {"decision": "ignore"}
