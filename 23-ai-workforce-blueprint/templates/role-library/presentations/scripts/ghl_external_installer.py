@@ -383,7 +383,7 @@ def build_page_install_plan(*, phase_id: str, scope: dict, pages: List[dict],
             "step": step_no,
             "call": "ghl_rest_canvas.page_autosave",
             "args": {"page_id": f"{key}_PAGE_ID", "funnel_id": "FUNNEL_ID",
-                     "page_version": 1,
+                     "page_version": 1, "location_id": scope["location_id"],
                      "page_data": f"<{pg['key']} page blob built at execution "
                                   "time via ghl_rest_canvas.new_page_blob>"},
             "then": "run the eval; expect 201; live pointer unchanged (draft)",
