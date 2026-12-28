@@ -477,6 +477,19 @@ class ReadyCheck(unittest.TestCase):
         self.consolidate()
         rc, out = self.verify(self.snap("before.json"))
         self.assertEqual(rc, 0, out); self.assertIn("READY-CHECK: READY", out)
+    def test_u35_consolidated_box_ceo_is_the_older_dept_ceo_id(self):
+        # #4756 residue: core_roster CEO_CAPABLE_DEPT_IDS names dept-ceo too; a
+        # converted box whose CEO id is dept-ceo (no main) is READY, not a
+        # missing CEO. Same protection: a main live before still fails.
+        self.consolidate()
+        cfgp = self.root / "openclaw.json"; cfg = json.loads(cfgp.read_text())
+        cfg["agents"]["entries"]["dept-ceo"] = cfg["agents"]["entries"].pop("dept-master-orchestrator")
+        cfg["agents"]["list"] = [{"id": ("dept-ceo" if r["id"] == "dept-master-orchestrator" else r["id"])} for r in cfg["agents"]["list"]]
+        cfgp.write_text(json.dumps(cfg))
+        old = self.root / "agents" / "dept-master-orchestrator"; new = self.root / "agents" / "dept-ceo"
+        if old.exists(): old.rename(new)
+        rc, out = self.verify(self.snap("before.json"))
+        self.assertEqual(rc, 0, out); self.assertIn("READY-CHECK: READY", out)
     def test_u35_consolidated_box_with_main_beside_the_ceo_is_ready(self):
         self.consolidate(drop_main=False)
         rc, out = self.verify(self.snap("before.json"))

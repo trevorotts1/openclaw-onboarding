@@ -61,6 +61,7 @@ PLACEHOLDER = {"no-custom-teams", "no-custom-team", "none", "n-a", "na", "no-tea
 # "operator rescue desk" counts as kept by name (converter receipt, core-company-convert.py:3174).
 KEPT_REASONS = {"kept by name", "operator rescue desk", "client-owned"}
 CONSOLIDATED_CEO = "dept-master-orchestrator"  # core_roster CEO_CAPABLE_DEPT_IDS: the CEO of a converted box without `main`
+CEO_CAPABLE = (CONSOLIDATED_CEO, "dept-ceo")  # core_roster CEO_CAPABLE_DEPT_IDS (both ids the converter may leave as CEO)
 KEPT_FALLBACK = {"dept-presentations", "dept-podcast", "dept-master-orchestrator", "dept-rescue-rangers"}  # core_roster KEPT_THREE + DESK_AGENT
 
 def sha_file(p):
@@ -1747,13 +1748,15 @@ def verify(a):
     # Z07/B2: the expected CEO is mandatory evidence. The old gate only walked
     # dept heads, so a box with no `main` agent read READY (false green #1).
     # Identity is the converter's own constant, core_roster.py:63 CEO_ID="main".
-    # U35: on a converted box the CEO can be dept-master-orchestrator, and the converter's kept list leaves
-    # the CEO out, so there it is neither a missing CEO nor a leftover. A `main` live before still fails.
-    ceo_desk = CONSOLIDATED_CEO in live_low and consolidated_of(root)
+    # U35: on a converted box the CEO can be dept-master-orchestrator (or the older dept-ceo id),
+    # and the converter's kept list leaves the CEO out, so there it is neither a missing CEO nor a
+    # leftover. A `main` live before still fails.
+    ceo_live = [c for c in CEO_CAPABLE if c in live_low]
+    ceo_desk = bool(ceo_live) and consolidated_of(root)
     had_main = "main" in {str(a).lower() for a in before.get("live_agents") or []}
     if "main" not in live_low and (had_main or not ceo_desk):
         fails.append("3 counts: expected CEO agent missing (main)")
-    if ceo_desk: kept = kept | {CONSOLIDATED_CEO}
+    if ceo_desk: kept = kept | set(ceo_live)
     # Z07/B2: every retained-by-name identity must still be live. The old gate
     # used `kept` only to EXEMPT an agent from the gone/specialty tests, so a
     # deleted retained Presentations head read READY (false green #2).
