@@ -148,8 +148,8 @@ def _reenter(node) -> str:
             "CRM by hand for: %s. Nothing was written." % (", ".join(names) or "(unnamed step)"))
 
 
-# Empty, only stars/dots, a masked run inside a value ("abc***", "••1234"), or "[REDACTED]".
-_MASKED = re.compile(r"^[\s*.\u2022\u25cf\u00b7\u2026]*$|\*{3}|\.{3}|[\u2022\u25cf\u2026]"
+# Empty, only stars/dots, a masked run inside a value ("abc**", "••1234", "XXXX1234"), or "[REDACTED]".
+_MASKED = re.compile(r"^[\s*.\u2022\u25cf\u00b7\u2026]*$|\*{2}|[xX]{4}|\.{3}|[\u2022\u25cf\u2026]"
                      r"|(?i:\[(redacted|masked|hidden|filtered)\]|^(redacted|masked|hidden)$)")
 
 
@@ -175,7 +175,7 @@ def masked_logins(node, name: str = "(unnamed step)") -> set:
     for key, value in node.items():
         if key.lower() == "authorization" and isinstance(value, dict):
             kind, data = str(value.get("type") or "").upper(), value.get("data")
-            if kind != "NONE" and (kind or data) and _masked(data):
+            if kind != "NONE" and _masked(data):
                 found.add(name)
         elif key.lower() == "authorization":
             if value and _masked(value):

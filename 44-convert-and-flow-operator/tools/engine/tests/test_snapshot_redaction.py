@@ -164,12 +164,18 @@ def test_dry_run_prints_no_secret(data_root, monkeypatch, command, flags):
 
 MASKED = {"stars": "********", "dots": "\u2022\u2022\u2022\u2022", "plain dots": "...",
           "partial": "abcd****12", "redacted": "[REDACTED]", "empty": "", "marker": sm.SNAPSHOT_MARKER,
-          "null data": None, "empty data": {}, "no data": "absent"}
+          "null data": None, "empty data": {}, "no data": "absent",
+          "all x": "XXXXXXXX", "two stars": "FAKE**37", "nested": {"key": {"value": "********"}},
+          "empty authorization": "{}"}
 REFUSED = "masked, empty or missing login value for: Guard"
 
 
 def _masked_workflow(form):
     value = MASKED[form]
+    if form == "empty authorization":
+        live = _workflow()
+        live["workflowData"]["templates"][0]["attributes"]["authorization"] = {}
+        return live
     live = _workflow(token=value) if isinstance(value, str) else _workflow()
     attributes = live["workflowData"]["templates"][0]["attributes"]
     if form == "no data":
@@ -226,6 +232,32 @@ def test_every_other_write_back_refuses_a_masked_login(data_root, monkeypatch, c
                                 ["workflows", command, "--workflow-id", "WF001"] + arguments)
     assert result.exit_code == 1 and REFUSED in result.output, result.output
     assert writes == []
+
+
+@pytest.mark.parametrize("command", ["patch-email", "restore"])
+def test_patch_email_and_restore_still_write_a_step_with_no_login(data_root, monkeypatch, command):
+    live = _workflow()
+    live["workflowData"]["templates"][0]["attributes"].update(
+        authorization={"type": "NONE", "data": None}, headers=[], body="Invented body")
+    snapshot = sm.capture_payload("LOC001", "WF001", live)
+    adapter = InternalAdapter.__new__(InternalAdapter)
+    adapter.location_id = "LOC001"
+    writes = []
+
+    def call(method, path, body, **_):
+        if method != "GET":
+            writes.append(body)
+        return AdapterResult(ok=True, data=json.loads(json.dumps(live)))
+
+    adapter._call = call
+    monkeypatch.setattr(cli_module, "_get_internal_client", lambda ctx: adapter)
+    monkeypatch.setattr(cli_module, "_loc", lambda ctx: "LOC001")
+    monkeypatch.setattr(cli_module, "_require_experimental", lambda ctx: None)
+    arguments = (["--step-id", "s1", "--subject", "Invented"] if command == "patch-email"
+                 else ["--snapshot", str(snapshot)])
+    result = CliRunner().invoke(cli_module.cli,
+                                ["workflows", command, "--workflow-id", "WF001"] + arguments)
+    assert result.exit_code == 0 and len(writes) == 1, result.output
 
 
 def test_patch_trigger_writes_nothing_when_the_live_read_fails(data_root, monkeypatch):
