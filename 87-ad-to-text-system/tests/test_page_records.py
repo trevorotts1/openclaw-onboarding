@@ -20,39 +20,34 @@ from crm.publication import ready
 SCOPE = {"companyId": "company", "workspaceId": "workspace", "locationId": "loc",
          "campaignId": "campaign", "revision": 1}
 ORIGIN, HOST, PATH = "https://app.example.test", "site.example.test", "/text-test"
-CONTENT, PAUSED = "a" * 64, "b" * 64
+CONTENT = "a" * 64
 SEEN = {"action": "expect_text", "value": "Saved", "target": {"by": "text", "value": "Saved"}}
 
 
 def recipe(name, values):
-    """Same contract as crm.templates.recipe."""
+    """Same contract as crm.templates.recipe: the control part only."""
     if name == "funnel-domain":
-        host, location = values["url"].split("/")[2], values["scope"]["locationId"]
-        backend = "https://backend.leadconnectorhq.com/funnels/"
-        value = {key: values[key] for key in (
-            "scope", "url", "funnelFolderId", "funnelId", "stepId", "pageId", "domainId", "approvalRef",
-            "evidenceRef", "observedAt", "permissionRevision", "installationId")}
+        backend, location = "https://backend.leadconnectorhq.com/funnels/", values["locationId"]
+        value = {key: values[key] for key in ("evidenceRef", "url", "host", "path", "funnelFolderId",
+                                              "funnelId", "stepId", "pageId", "domainId")}
         value.update(
-            approved=True, host=host, path="/" + values["url"].split("/", 3)[3],
             settingsUrl=f"{values['appOrigin']}/v2/location/{location}/funnels-websites/funnels/funnel/settings",
             canonicalRead=backend + "funnel/fetch/funnel",
             fields={"routes": ["data"], "funnel": ["data"], "funnelPath": values["funnelPath"]},
-            inventory={**values["inventoryReview"], "domains": f"{backend}domain/?locationId={location}",
-                       "lookup": f"{backend}lookup/list?funnelId=funnel&locationId={location}"},
+            inventory={"domains": f"{backend}domain/?locationId={location}",
+                       "lookup": f"{backend}lookup/list?funnelId=funnel&locationId={location}",
+                       "complete": True, "redirectsClear": True, "noReplacement": True, "draftSafe": True,
+                       "evidenceRef": values["evidenceRef"]},
             readback=[SEEN], before=[SEEN],
-            mutation=[{"action": "select", "value": host,
+            mutation=[{"action": "select", "value": values["host"],
                        "target": {"by": "label", "value": "Domain", "scope": "#add-remove-domain"}},
                       {"action": "click", "target": {"by": "role", "role": "button", "value": "Save"}}, SEEN])
-        if "routeChecks" in values:
-            value["routeChecks"] = values["routeChecks"]
         return value
     value = {"canonicalRead": f"https://backend.leadconnectorhq.com/funnels/page/{values['pageId']}",
              "fields": {key: [key] for key in
                         ("page_id", "location_id", "page_version", "page_type", "url", "fragment")},
              "readback": [SEEN], "before": [SEEN],
              "terminal": {"by": "role", "role": "button", "value": "Publish"}}
-    if name == "page-pause":
-        value["pausedContentDigest"] = PAUSED
     return value
 
 
@@ -65,7 +60,7 @@ class Client:
         self.funnel = {"_id": "funnel", "locationId": "loc", "name": "Approved", "deleted": False,
                        "type": "funnel", "domainId": "", "parentId": "folder", "url": "root-abc",
                        "steps": [{"id": "step", "url": PATH, "pages": ["page"]}]}
-        self.others, self.redirects = [], []
+        self.others, self.redirects, self.lookups, self.viewed = [], [], {}, []
         self.api = Mock(request=self.request)
 
     def request(self, _method, route, query):
@@ -92,16 +87,18 @@ class PageRecordTests(unittest.TestCase):
             self.built.append(name)
             return recipe(name, values)
 
-        def publish_approval(client, plan, bindings):
-            return {"approvalRef": "owner-ok", "evidenceRoot": str(client.state_root / "evidence")}
+        def binding(state_root, location, page_id, url, content):
+            return "owner-ok", state_root / "evidence"
+
+        def require_approval(client, plan, capture):
+            if capture["pageId"] != self.approved_page:
+                raise InstallationBlocked("approval names another page")
 
         def require_publish(ref, *, location_id, page_id, evidence_root):
-            if page_id != self.approved_page:
-                raise InstallationBlocked("approval names another page")
             return {"location_id": location_id}
 
         self.modules = {"crm.templates": types.SimpleNamespace(recipe=built),
-                        "crm.page_evidence": types.SimpleNamespace(publish_approval=publish_approval),
+                        "crm.page_evidence": types.SimpleNamespace(binding=binding, require_approval=require_approval),
                         "ghl_publish_approval": types.SimpleNamespace(require_publish=require_publish)}
         fakes = patch.dict(sys.modules, self.modules)
         fakes.start()
@@ -130,10 +127,24 @@ class PageRecordTests(unittest.TestCase):
         self.assertEqual((value["approvalRef"], value["pageId"], value["editorUrl"]),
                          ("owner-ok", "page", f"{ORIGIN}/v2/location/loc/page-builder/page"))
 
-    def test_pause_record_is_built_for_its_command(self):
-        plan = {**self.plan, "commandRevision": 2}
-        ready(self.client(), "page-pause", plan, self.bindings)
-        self.assertEqual(list(self.saved()), ["2/pageOperations/page-pause"])
+    def test_pause_stays_capture_only(self):
+        with self.assertRaises(InstallationBlocked):
+            ready(self.client(), "page-pause", {**self.plan, "commandRevision": 2}, self.bindings)
+        self.assertEqual((self.built, self.saved()), ([], {}))
+
+    def test_unfilled_recipe_value_is_refused(self):
+        def made(name, values):
+            return {**recipe(name, values), "canonicalRead": "${unknown}"}
+        with patch.dict(sys.modules, {"crm.templates": types.SimpleNamespace(recipe=made)}):
+            with self.assertRaisesRegex(InstallationBlocked, "does not have"):
+                ready(self.client(), "page-publish", self.plan, self.bindings)
+        self.assertEqual(self.saved(), {})
+
+    def test_built_record_still_needs_the_owner_on_every_later_check(self):
+        ready(self.client(), "page-publish", self.plan, self.bindings)
+        self.approved_page = "another"
+        with self.assertRaisesRegex(InstallationBlocked, "another page"):
+            ready(self.client(), "page-publish", self.plan, self.bindings)
 
     def test_missing_approval_is_refused(self):
         with patch.dict(sys.modules, {"crm.page_evidence": None}):
@@ -213,6 +224,12 @@ class PageRecordTests(unittest.TestCase):
 
         def load(page, ui, workspace, sources):
             page.url = workspace["start_url"]
+            client.viewed.append(page.url)
+            site = sources.get("routes", "").partition("funnelId=")[2].partition("&")[0]
+            if site and site != "funnel":
+                if site not in client.lookups:
+                    raise TimeoutError
+                return {"routes": {"data": client.lookups[site]}}
             data = {"domains": {"domains": [{"id": "domain", "url": HOST, "deleted": False,
                                              "locationId": "loc", "companyId": "agency"}]},
                     "funnel": {"data": client.funnel},
@@ -234,14 +251,37 @@ class PageRecordTests(unittest.TestCase):
         self.assertEqual((value["approvalRef"], value["domainId"], value["path"], value["fields"]["funnelPath"]),
                          ("setup-ok", "domain", PATH, "root-abc"))
 
+    @staticmethod
+    def neighbour(client, kind="funnel", path="/elsewhere", alias=None):
+        """Another site already on the chosen domain, with the lookups the app would show."""
+        client.others.append({**client.funnel, "_id": "near", "type": kind, "domainId": "domain",
+                              "url": "near-root", "steps": [{"id": "near-step", "url": path}]})
+        row = {"locationId": "loc", "funnelId": "near", "domain": HOST, "deleted": False}
+        client.lookups["near"] = [{**row, "_id": "l1", "type": "step", "typeId": "near-step", "path": path}]
+        if alias:
+            client.lookups["near"].append({**row, "_id": "l2", "type": "step", "typeId": "old", "path": alias})
+
+    def test_domain_shared_with_other_sites_is_observed_then_bound(self):
+        for kind, view in (("funnel", "funnels/near/steps/near-step/overview"), ("website", "websites/near/pages")):
+            with self.subTest(kind):
+                self.setUp()
+                client = self.client()
+                self.neighbour(client, kind)
+                self.assertEqual(self.bind(client), [1])
+                self.assertIn(f"{ORIGIN}/v2/location/loc/funnels-websites/{view}", client.viewed)
+                checks = self.saved()["install/pageOperations/funnel-domain"]["value"]["routeChecks"]
+                self.assertEqual(checks[PATH]["linkedInventory"][kind], 1)
+
     def test_domain_refusals_save_and_write_nothing(self):
         cases = {
             "setup approval": lambda c: c.profile["target"].pop("setupApprovalRef"),
             "conflicts": lambda c: c.redirects.append(
                 {"_id": "r", "locationId": "loc", "deleted": False, "type": "redirect",
                  "domain": HOST, "path": PATH}),
-            "other sites": lambda c: c.others.append(
-                {**c.funnel, "_id": "taken", "domainId": "domain", "steps": [{"url": PATH}]}),
+            "route conflicts": lambda c: self.neighbour(c, path=PATH),
+            "cannot be observed": lambda c: (self.neighbour(c), c.lookups.clear()),
+            "evidence requires": lambda c: self.neighbour(c, alias=PATH),
+            "route evidence requires": lambda c: (self.neighbour(c), c.lookups["near"].pop(0)),
             "identity, domain or step": lambda c: c.funnel.update(domainId="someone-else"),
         }
         for message, change in cases.items():

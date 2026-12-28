@@ -8,10 +8,12 @@ from __future__ import annotations
 
 from contextlib import ExitStack
 from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
 import re
 import time
+from urllib.parse import unquote
 
 from .fence import require_fence
 from .highlevel import native_id
@@ -38,7 +40,7 @@ def write_intent(capture):
     return digest(fields)
 
 
-_IN_RUN = "in-run:"
+IN_RUN = "in-run:"
 
 
 def page_record(client, name, plan, build, check):
@@ -62,12 +64,14 @@ def page_record(client, name, plan, build, check):
     revision = plan.get("commandRevision")
     old = registry._record(path, client.scope, permission, create=True)["entries"].get(
         registry._key("pageOperations", name, revision))
-    if old is not None and not old["value"].get("evidenceRef", "").startswith(_IN_RUN):
+    if old is not None and not old["value"].get("evidenceRef", "").startswith(IN_RUN):
         raise InstallationBlocked(f"Refresh the stored {name} record; a captured record is never rebuilt")
     value = {**build(), "scope": client.scope, "observedAt": time.time()}
-    value["evidenceRef"] = _IN_RUN + digest([name, value.get("pageId"), value.get("url")])
+    value["evidenceRef"] = IN_RUN + digest([name, value.get("pageId"), value.get("url")])
     if revision is not None:
         value["commandRevision"] = revision
+    if "${" in json.dumps(value):
+        raise InstallationBlocked(f"The shipped {name} recipe needs a value this run does not have")
     operations = client.profile.setdefault("pageOperations", {})
     operations[name] = value
     try:
@@ -94,23 +98,71 @@ def recipe_values(name, values):
     return recipe(name, values)
 
 
-def _unshared_routes(client, value, linked, root):
-    """Route checks that the complete inventory itself proves: no other site uses the host."""
-    if linked:
-        # shortcut: no reader for other sites' native lookups; capture routeChecks in a stored
-        # record (crm/README.md), or add that reader once their lookup rows are observed live.
-        raise InstallationBlocked(
-            "The chosen domain already serves other sites. Record their route lookups before connecting it")
-    now = datetime.now(timezone.utc).isoformat()
-    return {path: {
-        "schema": "ats.ghl.route-observation.v1", "locationId": client.location,
-        "providerCompanyId": client._section("target").get("providerCompanyId"),
-        "domainId": value["domainId"], "domain": value["host"], "path": path, "observedAt": now,
-        "evidenceRef": _IN_RUN + "no-other-site-on-domain", "lookupIdsDigest": digest([]),
-        "linkedInventory": {"website": 0, "funnel": 0}, "inventorySteps": 0, "stepsWithIdenticalLookupPath": 0,
-        "allLinkedObjectIdsCovered": True, "collisionObserved": False, "matchingRouteCount": 0,
-        "additionalRoutesCount": 0, "domainRegexCount": 0,
-    } for path in ("/" + str(root).lstrip("/"), value["path"])}
+def _path(value):
+    return unquote(str(value)).strip().strip("/").casefold()
+
+
+def _observe_routes(client, page, ui, domain_id, host, paths, linked):
+    """Open every other site on the host and read the route lookup the app itself requests.
+
+    One page load per linked site. A site whose lookup cannot be observed stops the build.
+    """
+    refused = InstallationBlocked("A route lookup for another site on this domain cannot be observed")
+    location = native_id(client.location)
+    rows, steps = [], []
+    identical = 0
+    for site in linked:
+        kind, identifier, own = site.get("type"), native_id(site.get("_id")), site.get("steps")
+        if not isinstance(own, list) or not all(isinstance(step, dict) for step in own):
+            raise refused
+        view = f"{client.origin}/v2/location/{location}/funnels-websites/{kind}s/{identifier}"
+        if kind == "funnel" and own:
+            view += f"/steps/{native_id(own[0].get('id'))}/overview"
+        elif kind == "website":
+            view += "/pages"
+        else:
+            raise refused
+        workspace = {"location_id": location, "location_name": client.location_name, "start_url": view}
+        source = f"{_BACKEND}lookup/list?funnelId={identifier}&locationId={location}"
+        try:
+            data = _load(page, ui, workspace, {"routes": source})["routes"]
+        except InstallationBlocked:
+            raise
+        except Exception:
+            raise refused from None
+        found = data.get("data") if isinstance(data, dict) else None
+        if (not isinstance(found, list) or any(data.get(key, len(found)) != len(found) for key in ("count", "total"))
+                or any(not isinstance(row, dict) or row.get("locationId") != location
+                       or row.get("funnelId") != identifier or not (row.get("_id") or row.get("id"))
+                       for row in found)):
+            raise refused
+        rows += found
+        steps += own
+        identical += sum(any(row.get("typeId") == step.get("id") and row.get("deleted") is not True
+                             and _path(row.get("path")) == _path(step.get("url")) for row in found)
+                         for step in own)
+    live = [row for row in rows if row.get("deleted") is not True]
+    # Anything that is not a literal path is treated as a pattern rule; their live shape is unseen.
+    patterns = sum(not re.fullmatch(r"/?[A-Za-z0-9_./-]*", str(row.get("path")))
+                   or "regex" in str(row.get("type")).lower()
+                   or any("regex" in str(key).lower() and value for key, value in row.items()) for row in live)
+    checks = {}
+    for path in paths:
+        matching = sum(_path(row.get("path")) == _path(path) for row in live)
+        checks[path] = {
+            "schema": "ats.ghl.route-observation.v1", "locationId": location,
+            "providerCompanyId": client._section("target").get("providerCompanyId"),
+            "domainId": domain_id, "domain": host, "path": path,
+            "observedAt": datetime.now(timezone.utc).isoformat(), "evidenceRef": IN_RUN + "native-lookups",
+            "lookupIdsDigest": digest(sorted(str(row.get("_id") or row.get("id")) for row in rows)),
+            "linkedInventory": {kind: sum(site["type"] == kind for site in linked)
+                                for kind in ("website", "funnel")},
+            "inventorySteps": len(steps), "stepsWithIdenticalLookupPath": identical,
+            "allLinkedObjectIdsCovered": True, "collisionObserved": matching > 0, "matchingRouteCount": matching,
+            "additionalRoutesCount": sum(bool(step.get("additionalRoutes")) for step in steps),
+            "domainRegexCount": patterns,
+        }
+    return checks
 
 
 def _build_domain(client, page, ui, plan, bindings):
@@ -136,19 +188,17 @@ def _build_domain(client, page, ui, plan, bindings):
     if not isinstance(root, str) or not root.strip("/"):
         raise InstallationBlocked("The campaign funnel has no address of its own to check")
     linked = [row for key, row in rows.items() if key != ids["funnelId"] and row.get("domainId") == domain_id]
-    evidence = _IN_RUN + "inventory"
-    values = {**ids, "scope": client.scope, "appOrigin": client.origin, "url": plan["url"],
-              "funnelPath": root, "domainId": domain_id, "approvalRef": approval, "evidenceRef": evidence,
-              "observedAt": time.time(), "permissionRevision": plan.get("permissionRevision"),
-              "installationId": plan.get("installationId"),
-              # Nothing is saved or written unless read_domain then confirms the inventory, redirects and
-              # no replacement. A save that exposes the draft is only reached with publication approval.
-              "inventoryReview": {"complete": True, "redirectsClear": True, "noReplacement": True,
-                                  "draftSafe": publication_permitted(plan), "evidenceRef": evidence}}
+    values = {**ids, "appOrigin": client.origin, "locationId": location, "url": plan["url"],
+              "host": url.hostname, "path": url.path, "funnelPath": root, "domainId": domain_id,
+              "evidenceRef": IN_RUN + "inventory"}
+    # The recipe asserts the inventory flags. read_domain confirms a complete inventory, clear redirects and
+    # no replaced domain before anything is saved; bind_domain has already required publication approval.
+    value = {**recipe_values(_OPERATION, values), "approved": True, "approvalRef": approval,
+             "permissionRevision": plan.get("permissionRevision"), "installationId": plan.get("installationId")}
     if not target.get("domainId"):
-        values["routeChecks"] = _unshared_routes(client, {**values, "host": url.hostname, "path": url.path},
-                                                 linked, root)
-    return recipe_values(_OPERATION, values)
+        value["routeChecks"] = _observe_routes(client, page, ui, domain_id, url.hostname,
+                                               ("/" + root.lstrip("/"), url.path), linked)
+    return value
 
 
 def domain_capture(client, plan, bindings):
@@ -380,7 +430,6 @@ def _connected(client, capture, raw):
 
 
 def _conflicts(row, capture):
-    from urllib.parse import unquote
     steps = row.get("steps")
     if not isinstance(steps, list):
         raise InstallationBlocked("Connected site inventory is missing its steps")

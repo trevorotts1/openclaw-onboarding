@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
-from .domain import page_record, recipe_values
+from .domain import IN_RUN, page_record, recipe_values
 from .fence import require_fence
 from .highlevel import native_id
 from .journal import InstallationBlocked
@@ -72,6 +72,9 @@ def _approve(client, plan, capture):
     if (not plan.get("publish") or not root.is_absolute() or root.is_symlink()
             or not root.resolve().is_relative_to(client.state_root.resolve())):
         raise InstallationBlocked("Missing scoped Skill 6 publication authority or evidence root")
+    if capture.get("evidenceRef", "").startswith(IN_RUN):
+        # A record this run built needs the owner's yes for exactly this page, address and content.
+        _page_evidence(capture["pageId"]).require_approval(client, plan, capture)
     record = require_publish(capture["approvalRef"], location_id=client.location, page_id=capture["pageId"],
                              evidence_root=str(root))
     if record.get("location_id") != client.location:
@@ -124,15 +127,15 @@ def _public(plan, fragment, paused):
         raise InstallationBlocked("The approved URL does not expose exactly the expected live SMS or pause fragment")
 
 
-def _publish_approval(client, plan, bindings):
+def _page_evidence(page_id):
     """The owner's real approval for this exact page. Never create or infer one here."""
     try:
-        from .page_evidence import publish_approval
-    except ModuleNotFoundError:
+        from . import page_evidence
+    except ImportError:
         raise InstallationBlocked(
-            f"Publishing needs the owner's publish approval for page {bindings.get('pageId')}; "
+            f"Publishing needs the owner's publish approval for page {page_id}; "
             "nothing in this build can supply it yet") from None
-    return publish_approval(client, plan, bindings)
+    return page_evidence
 
 
 def _build_page(client, name, plan, bindings):
@@ -140,14 +143,17 @@ def _build_page(client, name, plan, bindings):
     known = {"url": plan.get("url"), "pageId": page_id, "pageContentDigest": bindings.get("pageContentDigest"),
              "editorUrl": f"{client.origin}/v2/location/{location}/page-builder/{page_id}"}
     # The recipe comes first: never ask the owner to approve a page whose controls cannot be built.
-    recipe = recipe_values(name, {**known, "scope": client.scope, "appOrigin": client.origin,
-                                  "funnelId": bindings.get("funnelId"), "stepId": bindings.get("stepId")})
-    approval = _publish_approval(client, plan, bindings)
-    return {**recipe, **known, "approvalRef": approval["approvalRef"], "evidenceRoot": approval["evidenceRoot"]}
+    recipe = recipe_values(name, {**known, "appOrigin": client.origin, "locationId": location,
+                                  "funnelId": bindings.get("funnelId"), "stepId": bindings.get("stepId"),
+                                  "evidenceRef": IN_RUN + "page"})
+    approval, root = _page_evidence(page_id).binding(
+        client.state_root, location, page_id, known["url"], known["pageContentDigest"])
+    return {**recipe, **known, "approvalRef": approval, "evidenceRoot": str(root)}
 
 
 def ready(client, name, plan, bindings):
-    if name in ("page-publish", "page-pause"):
+    # Pause and resume need a recorded paused notice, so they stay capture-only.
+    if name == "page-publish":
         page_record(client, name, plan, lambda: _build_page(client, name, plan, bindings),
                     lambda: _ready(client, name, plan, bindings))
     _ready(client, name, plan, bindings)
