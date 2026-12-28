@@ -230,6 +230,7 @@ class Runner:
             self._decisions = Decisions(self.run_dir, self._ledger, clock=self._decision_clock)
             self._after_lock()
             self._prepare_guards()
+            self._attach_writer_money()
             if not self._modules:
                 self._warn("No lanes were found for this run, so nothing was started.")
             self._ask_lanes(declare=False)
@@ -357,25 +358,33 @@ class Runner:
     # ponytail: the sink is set wherever a `sink` attribute is found within three hops of the
     # writer/writers handed in (client, its BoundWriters, a holder's fields). No new interface.
 
-    def _attach_sink(self, obj: Any, seen: Optional[set] = None, depth: int = 0) -> None:
+    def _attach_attr(self, obj: Any, name: str, value: Any, seen: Optional[set] = None, depth: int = 0) -> None:
         if obj is None or depth > 3:
             return
         seen = set() if seen is None else seen
         if id(obj) in seen:
             return
         seen.add(id(obj))
-        if hasattr(obj, "sink"):
+        if hasattr(obj, name):
             try:
-                obj.sink = self._ledger.send
-            except Exception:  # noqa: BLE001 -- a writer that refuses a sink writes no lines; the run goes on
+                setattr(obj, name, value)
+            except Exception:  # noqa: BLE001 -- an object that refuses it keeps working; the run goes on
                 pass
         try:
             values = list(vars(obj).values())
         except TypeError:
             return
-        for value in values:
-            if hasattr(value, "sink") or hasattr(value, "__dict__"):
-                self._attach_sink(value, seen, depth + 1)
+        for item in values:
+            if hasattr(item, name) or hasattr(item, "__dict__"):
+                self._attach_attr(item, name, value, seen, depth + 1)
+
+    def _attach_sink(self, obj: Any, seen: Optional[set] = None, depth: int = 0) -> None:
+        self._attach_attr(obj, "sink", self._ledger.send, seen, depth)
+
+    def _attach_writer_money(self) -> None:
+        """Give the writer client the run's money guard, so each paid writing call counts there."""
+        self._attach_attr(self._writer, "money", self._money)
+        self._attach_attr(self._writers, "money", self._money)
 
     def _attach_writer_sinks(self) -> None:
         """Give the writer client the ledger's send, now the run folder is open (W1-D1).
