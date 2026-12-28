@@ -18,6 +18,8 @@ import hashlib
 import json
 import urllib.parse
 
+from .journal import InstallationBlocked
+
 SCHEMA = "ats.workflow.guard-credential-readback.v1"
 GUARD_TYPE = "custom_webhook"
 NONE_AUTHORIZATION = {"type": "NONE", "data": None}
@@ -295,13 +297,16 @@ def guard_authorization_delta_report(before_attributes, after_attributes):
     return validate_guard_credential_readback(baseline, saved)
 
 
-def saved_bearer_authorization_delta(before_attributes, after_attributes):
-    """True only for the single authorized guard delta: a saved Bearer credential binding.
+def saved_bearer_authorization_delta(before_attributes, after_attributes, pin):
+    """True only for the single authorized guard delta: the approved saved Bearer credential.
 
     The Builder's secure credential control is the only documented way to select a named,
     location-scoped key (Authorization -> Bearer Token -> saved key). The scoped saved-graph
     gate may accept this one delta instead of failing the guard attribute digest; any other
     change, any non-bearer authorization type or any ambiguity stays rejected (fail closed).
+
+    pin is the SHA-256 of the picker's token id, recorded in the approved guard settings. The
+    saved authorization must hold that one id and nothing else; no pin means no binding.
     """
     report = guard_authorization_delta_report(before_attributes, after_attributes)
     if not report or report.get("status") != "bound":
@@ -310,4 +315,57 @@ def saved_bearer_authorization_delta(before_attributes, after_attributes):
     if not isinstance(after_type, str):
         return False
     normalized = after_type.strip().lower().replace("-", "_").replace(" ", "_")
-    return normalized in _BEARER_AUTH_TYPES
+    if normalized not in _BEARER_AUTH_TYPES:
+        return False
+    data = after_attributes["authorization"]["data"]
+    return (isinstance(data, dict) and set(data) == {"token"} and isinstance(data["token"], str)
+            and isinstance(pin, str) and _ref_digest(data["token"]) == pin)
+
+
+def unbound_guard(attributes, load_guard):
+    """Read the approved screen binding back as unbound; refuse any other saved credential.
+
+    load_guard is only called when the attributes carry credential data.
+    """
+    authorization = attributes.get("authorization") if isinstance(attributes, dict) else None
+    if authorization is None or (isinstance(authorization, dict) and not authorization.get("data")):
+        return attributes
+    unbound = dict(attributes, authorization=dict(NONE_AUTHORIZATION))
+    if not saved_bearer_authorization_delta(unbound, attributes, load_guard().get("credentialSha256")):
+        # Stops here so an unapproved saved value reaches no digest, receipt or later message.
+        raise InstallationBlocked("The guard step uses a saved credential that is not approved. Check which "
+                                  "credential it uses, then approve it again (guard credentialSha256)")
+    return unbound
+
+
+def redacted(workflow_data):
+    """Copy of saved workflow data for disk, without any webhook credential.
+
+    Restoring such a copy leaves the guard unbound, so it fails closed until bound again.
+    """
+    if not isinstance(workflow_data, dict) or not isinstance(workflow_data.get("templates"), list):
+        return workflow_data
+    templates = []
+    for step in workflow_data["templates"]:
+        attributes = step.get("attributes") if isinstance(step, dict) else None
+        if isinstance(attributes, dict) and "authorization" in attributes:
+            step = dict(step, attributes=dict(attributes, authorization=dict(NONE_AUTHORIZATION)))
+        templates.append(step)
+    return dict(workflow_data, templates=templates)
+
+
+def without_pinned_credential(steps, load_guard):
+    """unbound_guard over the one webhook of a six-step native graph.
+
+    Two-step external graphs are never touched: their guard still forbids any credential.
+    """
+    if not isinstance(steps, list) or len(steps) != 6:
+        return steps
+    found = [i for i, step in enumerate(steps) if isinstance(step, dict) and step.get("type") == GUARD_TYPE]
+    if len(found) != 1:
+        return steps
+    step = steps[found[0]]
+    attributes = unbound_guard(step.get("attributes"), load_guard)
+    if attributes is step.get("attributes"):
+        return steps
+    return [*steps[:found[0]], dict(step, attributes=attributes), *steps[found[0] + 1:]]

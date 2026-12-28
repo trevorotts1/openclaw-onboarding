@@ -21,12 +21,14 @@ def unique(items):
     return result
 
 
-def read_environment(path, *, pilot_pin=False):
+def read_environment(path, *, pilot_pin=False, keyring=False):
     # Never source executable shell text or include unrelated settings in output.
     names = {"MC_TENANT_ID", "MC_COMPANY_ID", "MC_INSTALLATION_ID", "MC_TENANT_REGISTRY_JSON",
              "DATABASE_PATH", "CC_PUBLIC_URL", "OPENCLAW_OWNER_CHAT_ID"}
     if pilot_pin:
         names.add("AD_TO_TEXT_PILOT_ONLY")
+    if keyring:
+        names.add("AD_TO_TEXT_GHL_KEYRING")
     result = {}
     for line in private(path).read_text(encoding="utf-8").splitlines():
         key, sep, raw = line.strip().removeprefix("export ").partition("=")
