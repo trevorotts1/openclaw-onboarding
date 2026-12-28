@@ -553,6 +553,9 @@ def install_plan(job, fragment):
         "prompt": prompt, "fragmentDigest": digest(fragment), "knowledgeVersion": digest(answers["facts"]),
         "publish": True if external else approvals.get("publish") is True,
     }
+    # Import adoption gets the plan, not the job. Only a pilot's plan carries the contact list's digest.
+    if job["pilotOnly"] and "pilotContactDigest" in job:
+        result["pilotContactDigest"] = job["pilotContactDigest"]
     if external:
         result.update(
             conversationResponder=external_responder,
