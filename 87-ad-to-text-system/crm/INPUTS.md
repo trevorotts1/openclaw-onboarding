@@ -21,6 +21,34 @@ Register the exact native funnel domain and step using pageOperations with opera
 
 Start with the available page, agent and workflow evidence. Add later readbacks as native IDs become known. Retain the original worker journal, command revision and exact mutation controls. A resumed operation with a pending recorded write performs independent readback and refuses another write unless a new approved intent is established. Never clear a journal to resume. A paused deployment can obtain new observations for a rollback or handoff without affecting another campaign in the registry. Capture files contain no tokens, raw contact records, messages or browser sessions.
 
+## Making the records: `python3 -m crm.capture`
+
+One command makes the setup records for one saved campaign. It reads the CRM with GET only, shows the owner a plain summary, and saves through the registry only after approval. It sends, publishes and grants nothing.
+
+```
+python3 -m crm.capture --board COMMAND_CENTER_DB --profile REGISTRATION/profile-fields.json --registry DIR \
+    [--answers owner-answers.json] [--approve CODE] [--session]
+```
+
+It needs the writer environment: `GOHIGHLEVEL_LOCATION_ID`, the location key already set there, `AD_TO_TEXT_CRM_PERMISSION_REVISION` equal to the profile's grant, `AD_TO_TEXT_GUARD_URL`, and for an external responder `AD_TO_TEXT_CRM_STATE_DIR`. The registry directory and the answers file must be private (owner only). The Command Center database is opened read-only.
+
+The answers file is a JSON object. It is remembered after the first approval.
+
+| Key | Value |
+|---|---|
+| `appOrigin` | The CRM web address you sign in to |
+| `workingHours` | `"always"`, or days such as `{"mon": ["09:00", "17:00"]}` |
+| `noOtherAutoReplies` | `true`: nothing else auto-replies on the number |
+| `onlyRoute` | `true`: no other workflow answers the code word |
+| `ownerUserId` | Optional: the campaign owner's CRM user ID, to assign handovers |
+| `calendarRequiredFieldsKnown`, `calendarDepositRulesKnown`, `calendarStaffRoutingKnown` | Booking goal: `true` for each |
+| `outcomeWorkflowId`, `outcomeWorkflowSendsNothing` | Closing goal: the payment workflow and `true` |
+| `seoKeywords` | Optional: three phrases visible on the page. The default words come from the campaign wording and are labelled as not researched |
+| `connectionRef` | Optional route label. Default `skill44-managed` |
+| `guardCredentialSha256` | Optional: SHA-256 of the CRM screen picker's token id for the saved guard credential. Never record the id or the key |
+
+The first run prints the summary and `--approve CODE`. Running again with that code saves. A later run with the same values only refreshes their times; any changed value needs a new approval. `--session` adds the workflow folder and the reads of the switched-off `ZHC Ad to Text sample` workflow, and needs the current grant (pilot) or an approved session record (client install). When the folder and sample are saved it dry-compiles the workflow and prints `COMPILED` or `REFUSED: reason` (records are kept, exit 1). Page records and screen click records are not made here. `--command` refuses until those recipes ship.
+
 ## Managed provider controls
 
 Use the operation inventory and approved graphs in [the connector contract](README.md). For nativeOperations select only the observed controls needed for the chosen route.
