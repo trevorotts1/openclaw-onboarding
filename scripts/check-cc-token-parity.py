@@ -25,6 +25,7 @@ It answers one question: do all SET stores agree on one value?
 
 SOURCES (agent side, in the order the agents themselves resolve them)
   ~/.openclaw/secrets/.env            (Mac)
+  ~/.openclaw/secrets/secrets.env
   ~/.openclaw/.env
   ~/clawd/secrets/.env
   ~/.openclaw/service-env/*.env       (gateway service env)
@@ -32,13 +33,15 @@ SOURCES (agent side, in the order the agents themselves resolve them)
   ~/projects/mission-control/.env.local (Command Center side)
   live process env MC_API_TOKEN       (the env the app was actually started with)
 
-READ-ONLY. Never writes a store, never repairs a value. The repair (making the
-Command Center's copy match the agents') is Trevor's credential decision
-(Part D step 16). This tool only proves the split exists and names the stores.
+READ-ONLY. Never writes a store, never repairs a value. The Command Center's
+.env.local is the source: run-full-install.sh realigns the agent-side copies to
+it. Never change .env.local to match the agents. This tool only proves a split
+exists and names the stores.
 
 USAGE
   python3 scripts/check-cc-token-parity.py            # this box
   python3 scripts/check-cc-token-parity.py --json     # machine shape
+  ... --oc-root <dir> --cc-env <file>                 # non-default locations
   python3 scripts/check-cc-token-parity.py --self-test # prove both directions
 """
 from __future__ import annotations
@@ -68,26 +71,31 @@ def _read_env_line(path: Path) -> str | None:
         if s.startswith("export "):
             s = s[7:].lstrip()
         if s.startswith(ENV_KEY + "="):
-            v = s.split("=", 1)[1].strip().strip("'\"")
+            v = s.split("=", 1)[1].split(" #")[0].strip().strip("'\"")
             if v:
                 value = v
     return value
 
 
-def stores_for(home: Path, live_env: dict[str, str] | None = None) -> dict[str, str]:
+def stores_for(home: Path, live_env: dict[str, str] | None = None,
+               oc_root: Path | None = None, cc_env: Path | None = None) -> dict[str, str]:
     """Labelled stores that carry MC_API_TOKEN on this box -> raw value.
 
     Values are held only in memory to hash them; nothing here writes or prints.
     """
     home = Path(home)
+    oc_root = Path(oc_root) if oc_root else home / ".openclaw"
     candidates: list[tuple[str, Path]] = [
-        ("agent:secrets/.env", home / ".openclaw" / "secrets" / ".env"),
-        ("agent:.openclaw/.env", home / ".openclaw" / ".env"),
+        ("agent:secrets/.env", oc_root / "secrets" / ".env"),
+        ("agent:secrets/secrets.env", oc_root / "secrets" / "secrets.env"),
+        ("agent:.openclaw/.env", oc_root / ".env"),
         ("agent:clawd/secrets/.env", home / "clawd" / "secrets" / ".env"),
         ("cc:mission-control/.env.local", home / "projects" / "mission-control" / ".env.local"),
         ("cc:command-center/.env.local", home / "projects" / "command-center" / ".env.local"),
     ]
-    svc = home / ".openclaw" / "service-env"
+    if cc_env and Path(cc_env).resolve() not in {p.resolve() for _, p in candidates}:
+        candidates.append(("cc:dashboard/.env.local", Path(cc_env)))
+    svc = oc_root / "service-env"
     if svc.is_dir():
         for p in sorted(svc.glob("*.env")):
             candidates.append((f"agent:service-env/{p.name}", p))
@@ -130,15 +138,16 @@ def verdict(info: dict) -> tuple[int, str]:
     lines = [f"SPLIT: {n} distinct MC_API_TOKEN values across {len(info['set_stores'])} SET stores:"]
     for i, g in enumerate(info["groups"], 1):
         lines.append(f"  value {i}: {', '.join(g['stores'])}")
-    lines.append("The Command Center accepts only the value it was started with (value 1 above "
-                 "is the agent side; the cc:* stores are the app side). Repair is Trevor's "
-                 "credential decision (Part D step 16); this check proves the split, never fixes it.")
+    lines.append("The Command Center's .env.local (the cc:* store) is the source: realign the "
+                 "agent-side stores to it (run-full-install.sh does). Never change .env.local "
+                 "to match the agents. This check proves the split, never fixes it.")
     return 1, "\n".join(lines)
 
 
 def main(argv: list[str]) -> int:
     as_json = "--json" in argv
-    info = distil(stores_for(Path.home()))
+    option = lambda name: argv[argv.index(name) + 1] if name in argv else None
+    info = distil(stores_for(Path.home(), oc_root=option("--oc-root"), cc_env=option("--cc-env")))
     code, message = verdict(info)
     if as_json:
         print(json.dumps({"exit": code, **info, "message": message}, indent=2))
