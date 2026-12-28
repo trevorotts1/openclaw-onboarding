@@ -130,7 +130,7 @@ class StopBase(unittest.TestCase):
 
 class Switch(StopBase):
     def test_control_an_ordinary_text_is_handed_off(self):
-        self.assertTrue(self.dispatch(self.text("ABCD-tell me more")))
+        self.assertTrue(self.dispatch(self.text("ABCD-A-TEST234567 tell me more")))
 
     def test_r2_the_switch_goes_on_and_other_channels_stay(self):
         self.crm.contact("lead", dndSettings={"email": {"status": "inactive"}})
@@ -180,15 +180,15 @@ class Switch(StopBase):
         self.assertEqual(self.issues(), ["stop-not-enforced"])
         self.assertEqual(receiver.status()["stops"]["lastError"], error)
         # under a minute old: other customers still go through; over a minute: nobody does
-        self.assertTrue(self.dispatch(self.text("ABCD-hello", "other")))
+        self.assertTrue(self.dispatch(self.text("ABCD-A-TEST234567 hello", "other")))
         with receiver.closing(receiver.database()) as db, db:
             db.execute("UPDATE stop_enforce SET at=?", (int(time.time()) - 61,))
-        self.assertFalse(self.dispatch(self.text("ABCD-hello again", "other")))
+        self.assertFalse(self.dispatch(self.text("ABCD-A-TEST234567 hello again", "other")))
         self.crm.fail = None
         receiver.stop_once(second[2])
         self.assertEqual((self.state(), self.issues()), (["done"], []))
         self.assertNotIn("stops", receiver.status())
-        self.assertTrue(self.dispatch(self.text("ABCD-and again", "other")))
+        self.assertTrue(self.dispatch(self.text("ABCD-A-TEST234567 and again", "other")))
 
     def test_f1_crm_error(self):
         self._failure(ProviderRejected("/contacts/lead", 500), "500")

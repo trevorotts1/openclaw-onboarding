@@ -11,7 +11,8 @@ from .journal import InstallationBlocked, digest
 FOLDER = "ZHC Ad to Text"
 # The stop action must carry exactly these two; activation.check_actions refuses any other.
 CLOSING_MESSAGE = "Got it. I'll stop replying here."
-STOP_TRIGGER = "The customer clearly refuses, asks to stop, or says they need nothing else"
+STOP_TRIGGER = ("The customer refuses, asks to stop or not be texted, says wrong number or wrong person, or writes "
+                "anything that is not clearly a normal reply about the offer. If unsure, stop and say nothing.")
 NAME_POLICY_VERSION = "2"
 IDENTITY = ("companyId", "workspaceId", "locationId", "campaignId", "revision")
 EXTERNAL_RESPONDERS = ("openclaw", "crm_sender_pro")
@@ -433,7 +434,7 @@ def _standard_answers(answers, company_name=None):
         "text. Want me to have a person follow up?\"",
         "- Not sure whether they want the texts to stop (\"how do I unsubscribe\"): ask once "
         "\"Do you want me to stop texting you? Reply STOP if so.\"",
-        f"Ending. The conversation is over only when this is true: {STOP_TRIGGER}. Answering a question does not "
+        f"Ending. The conversation is over only when this is true: {STOP_TRIGGER} Answering a question does not "
         "end it. At a stop request or refusal, write nothing. Never say you will stop replying, and never "
         "promise that no more texts will come.",
     ))

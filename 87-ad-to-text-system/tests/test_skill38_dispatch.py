@@ -458,12 +458,16 @@ class DispatcherTests(TestCase):
         for native in (False,True):
             if native:self._native()
             for n,(body,kind) in enumerate((('stop texting me','stop'),('please remove me','asked'),
-                                            ('can I stop by? 301-555-0188','unsure'))):
+                                            ('can I stop by? 301-555-0188','unsure'),
+                                            ('zzqx blorp','unsure'))):   # only a word off the list
                 with self.subTest(native=native,kind=kind):
                     tag=f'{int(native)}-{n}-'
                     self._arrive(tag+'0',body)
                     self._drain()
                     receiver.initialize()
+                    with closing(d.database()) as db:  # the CRM's own switch is still to be turned on
+                        self.assertEqual(db.execute("SELECT state FROM stop_enforce WHERE contact='person-test'")
+                                         .fetchall()[0][0],'pending')
                     for i,later in enumerate(('EXAM-A-TEST234567','what time?','EXAM-A-TEST234567'),1):
                         read=self._claimable(tag+str(i),later,native)
                         if later.startswith('EXAM'):

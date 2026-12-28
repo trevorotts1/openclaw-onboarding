@@ -52,7 +52,7 @@ class OwnerPolicyTests(unittest.TestCase):
         at = time.time() - 2
         self.message = {"id": "hello", "locationId": "lab", "contactId": "lead", "conversationId": "thread",
                         "messageType": "TYPE_SMS", "direction": "inbound", "from": SENDER, "to": TO,
-                        "dateAdded": iso(at), "body": "ABCD-hi"}
+                        "dateAdded": iso(at), "body": "ABCD-A-TEST234567 hi"}
         self.contact = {"id": "lead", "locationId": "lab", "phone": SENDER, "dnd": False, "dndSettings": {}}
         self.conversation = {"id": "thread", "locationId": "lab", "contactId": "lead"}
         self.rows = [self.message]
@@ -94,7 +94,7 @@ class OwnerPolicyTests(unittest.TestCase):
         capture = {"schema": "ats.ghl.inbound-readback.v1", "providerWebhookVerified": True,
                    "webhookEvidenceRef": "signed", **read}
         with patch("crm.registered_lines.registered_number", return_value=None):
-            event = highlevel_sms({"locationId": "lab", "number": TO, "pilot": True, "provider": "ghl"},
+            event = highlevel_sms({"locationId": "lab", "number": TO, "prefix": "ABCD", "pilot": True, "provider": "ghl"},
                                   webhook, capture)
         self.assertEqual((event["replyPermitted"], event["suppressed"], event["owner"]), (True, False, "none"))
 

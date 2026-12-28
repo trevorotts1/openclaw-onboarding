@@ -17,7 +17,7 @@ class Native(StopBase):
         self.text("STOP")
         receiver.stop_once()
         self.assertEqual((self.held(), self.state(), self.sms()["status"]), (True, ["done"], "active"))
-        self.assertFalse(self.dispatch(self.text("ABCD-tell me more")))
+        self.assertFalse(self.dispatch(self.text("ABCD-A-TEST234567 tell me more")))
 
     def test_a_held_contact_is_blocked_in_the_crm_too(self):
         self.text("please remove me")
@@ -51,7 +51,7 @@ class External(StopBase):
         self.assertEqual((self.held(), self.state()), (True, ["pending"]))
         receiver.stop_once()
         self.assertEqual((self.state(), self.sms()["status"]), (["done"], "active"))
-        self.assertFalse(self.dispatch(self.text("ABCD-tell me more")))
+        self.assertFalse(self.dispatch(self.text("ABCD-A-TEST234567 tell me more")))
 
     def start(self, contact="lead", word="START"):
         self.text(word, contact, at=time.time() + 1)
@@ -74,7 +74,7 @@ class External(StopBase):
                 self.assertEqual((self.held(), self.state(), self.sms()["status"]), (False, ["optin"], "inactive"))
                 receiver.stop_once()
                 self.assertEqual(self.state(), [])
-                self.assertTrue(self.dispatch(self.text("ABCD-tell me more")))
+                self.assertTrue(self.dispatch(self.text("ABCD-A-TEST234567 tell me more")))
                 self.stopped()  # a later STOP blocks again
                 self.assertEqual((self.held(), self.sms()["status"]), (True, "active"))
 

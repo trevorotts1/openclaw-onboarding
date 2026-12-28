@@ -182,7 +182,7 @@ class PlanTests(unittest.TestCase):
         fragment = "<a>Text Me Now</a>"
         legacy = plan.conversation_preview(answers)
         self.assertEqual(legacy["promptDigest"],
-                         "f078b1ff0eed5d21df514a336c72d9a777f6fadb2bb40705462e3813795074f5")
+                         "c0bbde89868144df438fb0c2c5cc535da2ff6c67db9b064ea31124eb62a9e61c")
         self.assertEqual(legacy["prompt"], plan.install_plan(job, fragment)["prompt"])
         answers["namePolicyVersion"] = "2"
         prompt = plan.conversation_preview(answers)["prompt"]
@@ -252,6 +252,70 @@ def goal_answers(goal, **extra):
     return dict(answers, **extra)
 
 
+class HarmlessWordTests(unittest.TestCase):
+    """The bot may answer a text only when every word is on the list. Command Center pins the same bytes."""
+    NAMED = ("please stop texting me", "leave me alone", "wrong number", "take me off this list", "opt me out")
+    CODE = "Here's my priority code: BR7K-A-TEST234567"
+
+    def setUp(self):
+        self.inbound = importlib.import_module("crm.inbound")
+        self.file = Path(__file__).resolve().parents[1] / "harmless-words.txt"
+
+    def test_the_list_is_the_reviewed_one_and_holds_no_risk_word(self):
+        import hashlib
+        self.assertEqual(hashlib.sha256(self.file.read_bytes()).hexdigest(),
+                         "56f81cf1e39c60940d64db091a1a9a349a93c03ca18a0ba36823a2976b449319")
+        words = self.file.read_text().split()
+        inbound = self.inbound
+        self.assertEqual([w for w in words if w in inbound.NEVER or w.endswith("n't")
+                          or w in inbound._SIGNAL_WORDS or w.startswith(inbound._SIGNAL_STARTS)
+                          or w in inbound._SHORT_WORDS], [])
+        self.assertEqual(inbound.HARMLESS, set(words))
+
+    def test_a_word_off_the_list_is_never_answered(self):
+        import random
+        verdict, pick = self.inbound.verdict, random.Random(87)
+        words, risk = sorted(self.inbound.HARMLESS), sorted(self.inbound.NEVER) + ["zzqx", "vanish", "cease"]
+        for _ in range(3000):
+            text = pick.choices(words, k=pick.randint(0, 6))
+            text.insert(pick.randint(0, len(text)), pick.choice(risk))
+            body = " ".join(text)
+            self.assertNotEqual(verdict(body), "ordinary", body)
+        for body in ("zzqx", "how much is it zzqx", "\U0001f44d", "", "   "):
+            with self.subTest(body=body):
+                self.assertEqual(verdict(body), "unsure")
+        self.assertEqual(verdict("how much is it?"), "ordinary")
+
+    def test_named_and_recorded_opt_outs_are_never_answered(self):
+        import json
+        rows = json.loads((Path(__file__).parent / "optout-examples.json").read_text())["optOut"]
+        self.assertGreaterEqual(len(rows), 395)
+        for body in (*self.NAMED, *(row if isinstance(row, str) else row[0] for row in rows)):
+            with self.subTest(body=body):
+                self.assertNotEqual(self.inbound.verdict(body), "ordinary")
+
+    def test_the_prepared_ad_texts_are_answered_and_the_code_skips_only_the_word_list(self):
+        verdict, held_kind = self.inbound.verdict, self.inbound.held_kind
+        offers = ("your offer", "Free 15-minute brand review", "Brand review \u00b7 15 minutes")
+        questions = ("How can I book a time?", "How can I find out if I qualify?", "Can you help me choose?",
+                     "How can I buy it?", "Can you tell me more?")
+        texts = [f"Hi! I saw your ad about {o}. {q}" for o in offers for q in questions]
+        texts += ["Hi! I saw your ad. How do I book a free brand review?",
+                  "Hi, I saw your ad. How do I book a free brand review?", "Hi! Can you tell me more?"]
+        for body in texts:
+            with self.subTest(body=body):
+                # "find out" has a going-away word: with the code line deleted that text is held.
+                self.assertEqual(verdict(body), "unsure" if "find out" in body else "ordinary")
+                self.assertEqual(held_kind(f"{body}\n{self.CODE}", [{"prefix": "BR7K"}]), "ordinary")
+        for prefix in ("BR7K", "BR7K-"):
+            routes = [{"prefix": prefix}]
+            self.assertEqual(held_kind("zzqx BR7K-A-TEST234567", routes), "ordinary")
+            self.assertEqual(held_kind("zzqx", routes), "unsure")
+            self.assertEqual(held_kind("don't ' BR7K-A-TEST234567", routes), "unsure")  # as Command Center reads it
+            for body in self.NAMED:
+                self.assertNotEqual(held_kind(f"{body}\n{self.CODE}", routes), "ordinary", body)
+
+
 class StandardAnswerTests(unittest.TestCase):
     def test_every_goal_gets_the_block_once_and_it_fits_any_business(self):
         for goal in plan.GOALS:
@@ -318,7 +382,9 @@ class StandardAnswerTests(unittest.TestCase):
 
     def test_the_stop_trigger_never_reads_as_a_finished_answer(self):
         self.assertEqual(plan.STOP_TRIGGER,
-                         "The customer clearly refuses, asks to stop, or says they need nothing else")
+                         "The customer refuses, asks to stop or not be texted, says wrong number or wrong person, "
+                         "or writes anything that is not clearly a normal reply about the offer. If unsure, stop "
+                         "and say nothing.")
         stop = importlib.import_module("crm.inbound").STOP
         for done in ("that's all I needed", "that is all I needed, thanks", "I'm all set", "all done"):
             self.assertFalse(stop.match(done), done)  # completion stops the bot; it is not an opt-out
@@ -384,10 +450,16 @@ class StandardAnswerTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(raw).hexdigest(), "eed328af5ec0a18e2fda004f46c728ab70b902fddc2340845dacee9246855118")
         rows = json.loads(raw)
         self.assertGreaterEqual(sum(map(len, rows.values())), 150)
+        # The screen's own answers are unchanged. These ordinary ones have a word that is not harmless.
+        held = {"no", "my email is a@b.com", "can you send me the info?", "no I can't make it", "I don't know",
+                "call me tomorrow", "text me the link", "\U0001f44d", "quien es", "I didn't get the link",
+                "I did not receive the video", "I had enough time to review it, looks good",
+                "We are done painting, when can you inspect?", "No recib\u00ed el enlace"}
         for answer, bodies in rows.items():
             for body in bodies:
                 with self.subTest(body=body):
-                    self.assertEqual(verdict(body), answer)
+                    self.assertEqual(verdict(body, False), answer)
+                    self.assertEqual(verdict(body), "unsure" if body in held else answer)
 
     def test_the_ad_code_excuses_nothing_the_customer_wrote(self):
         held_kind = importlib.import_module("crm.inbound").held_kind
@@ -432,7 +504,7 @@ class StandardAnswerTests(unittest.TestCase):
                     self.assertNotEqual(verdict(body), "ordinary")
         for body in ("I want outdoor lighting on the patio", "I want to end my lease before summer", "Do you have wipes for the kids", "My friend went with me last time", "I'm not buying a new one, just need it repaired", "Can we have the conversation over the phone?", "I don't need any help with parking, just the address please", "Why are you closed on Mondays?", "No, include me too please", "I do not want to be late, what time should I arrive?", "What time does the last class of the day end?"):
             with self.subTest(body=body):
-                self.assertEqual(verdict(body), "ordinary")
+                self.assertEqual(verdict(body, False), "ordinary")  # the screen alone
 
     def test_each_line_and_sentence_is_judged_on_its_own_too(self):
         verdict = importlib.import_module("crm.inbound").verdict
@@ -450,7 +522,7 @@ class StandardAnswerTests(unittest.TestCase):
                      "It is $20.00 a session.\nSee you at 12 St. Paul St. tomorrow! Great.",
                      "I filled out www.example.com/offer.html; can you check it?"):
             with self.subTest(body=body):
-                self.assertEqual(verdict(body), "ordinary")
+                self.assertEqual(verdict(body, False), "ordinary")
 
     def test_the_verdict_command_answers_one_line_per_text_and_stays_fast(self):
         import subprocess
@@ -497,7 +569,7 @@ class StandardAnswerTests(unittest.TestCase):
         from crm import activation
         chosen = {"goal": "guide", "revision": 1, "prompt": "reviewed"}
         good = {"enabled": True, "finalMessage": "Got it. I'll stop replying here.",
-                "stopBotTriggerCondition": "The customer clearly refuses, asks to stop, or says they need nothing else"}
+                "stopBotTriggerCondition": plan.STOP_TRIGGER}
         client = Mock(location="location")
         client.validate_agent_actions.return_value = True
 

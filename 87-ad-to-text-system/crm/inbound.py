@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 import json
 import os
+from pathlib import Path
 import re
 import sys
 import time
@@ -389,11 +390,47 @@ def _signal(flat):
             or any(pair in joined for pair in _PAIRS)
             or negated and any(f" {pair} " in joined for pair in ("me interesa", "hear from", "to hear", "to receive", "in touch"))
             or any(all(not group.isdisjoint(joined.split()) for group in groups) for groups in _TOGETHER)
-            or joined in (" dont ", " please dont ", " seriously ", " ugh ", " smh ", " bruh ", " beat it ", " jog on ", " salir ")
+            or joined.strip() in ("dont", "please dont", "seriously", "ugh", "smh", "bruh", "beat it", "jog on", "salir")
             or _REFUSED.search(joined) is not None
             or not _STOP_SIGNS.isdisjoint(flat)
             or len(short := _NOISE.sub(" ", text).split()) <= 6 and not _SHORT_WORDS.isdisjoint(short)
             or any(c.isalpha() and not "a" <= c <= "z" for c in flat))  # a script the rule cannot read
+
+
+# Punctuation and brackets; not emoji, which say something on their own.
+_MARK = r"[!-/:-@\[-\x60{-~\u00a1\u00ab\u00b7\u00bb\u00bf\u2010-\u205e]"
+
+
+# Not knowing a way of saying stop is the normal case. So a text is answered only when it is known to be
+# ordinary: nothing above flags it and every word in it is in harmless-words.txt. A new wording, a typo,
+# another language or an emoji is not there, and holds the contact. Add a word only from a held text a
+# person released. A word in NEVER is never harmless, whatever the file says.
+NEVER = frozenset((
+    # no
+    "no not never nope nah none nothing nobody neither nor without cannot dont cant wont didnt doesnt wouldnt "
+    "shouldnt isnt aint arent wasnt werent havent hasnt hadnt couldnt "
+    # going away
+    "off out away alone over done leave leaves leaving left end ends ending ended quit quits quitting "
+    # texting
+    "text texts texted texting txt txts message messages messaged messaging msg msgs number numbers list lists listed "
+    "call calls called calling contact contacts contacted contacting send sends sending sent "
+    "who wrong "
+    # Spanish
+    "nunca jamas ni nada nadie tampoco sin fuera paz deja deje dejen dejar dejame solo sola fin terminar termine "
+    "salir salgo quitar quita quiten mensaje mensajes texto textos textear numero numeros lista listas llamar llama "
+    "llame llamen llamada llamadas contacto contactar contacten enviar envia envie envien manda mande manden mandar "
+    "escribir escriba escriban quien quienes equivocado equivocada"
+).split())
+HARMLESS = frozenset(w for w in Path(__file__).with_name("harmless-words.txt").read_text(encoding="utf-8").split()
+                     if w not in NEVER and not w.endswith("n't"))
+
+
+def _known(flat):
+    """At least one word, and every one a number or a harmless word. Anything that is not punctuation counts
+    as a word, so an emoji or another alphabet is an unknown one."""
+    words = [w.strip("'") for w in re.findall(rf"[a-z']+|[0-9]+|(?:(?!{_MARK})[^ a-z0-9'])+", flat)]
+    words = [w for w in words if w]
+    return bool(words) and all(w.isascii() and w.isdigit() or w in HARMLESS for w in words)
 
 
 # A line or sentence ends at a break, or at . ! ? ; before a space: not inside a price or a web address, and not
@@ -404,26 +441,28 @@ _BOUNDARY = re.compile(rf"[\r\n\u2028\u2029]+|(?<=[.!?;]){_ABBREVIATED}[ \t\xa0]
 _STRICTEST = ("stop", "asked", "unsure", "ordinary")
 
 
-def verdict(body):
+def verdict(body, known=True):
     """"stop" is recorded; "asked" and "unsure" hold the contact; "ordinary" is answered.
 
     The whole text is judged, and each line and sentence on its own; the strictest answer wins.
-    A sentence alone records a stop only where main's own rule records the whole text."""
-    whole = _judge(body)
+    A sentence alone records a stop only where main's own rule records the whole text.
+    `known` also holds any text with a word that is not harmless."""
+    whole = _judge(body, known)
     parts = _BOUNDARY.split(body)
     if len(parts) == 1:
         return whole
-    worst = min((_judge(part) for part in parts if part.strip()), key=_STRICTEST.index, default=whole)
+    # The whole text holds every word, so a part is not asked for known words again (":)" alone has none).
+    worst = min((_judge(part, False) for part in parts if part.strip()), key=_STRICTEST.index, default=whole)
     if worst == "stop" and not MAIN.match(body):
         worst = "asked"
     return min(whole, worst, key=_STRICTEST.index)
 
 
-def _judge(body):
+def _judge(body, known):
     wide, flat = STOP.match(body), _clean(body)[1]
     if wide:
         return "stop" if MAIN.match(body) or _ALONE.fullmatch(_bare(flat)) else "asked"
-    return "unsure" if MAIN.match(body) or _signal(flat) else "ordinary"
+    return "unsure" if MAIN.match(body) or _signal(flat) or known and not _known(flat) else "ordinary"
 
 
 # The receiver's own hold. It outlives restarts; only a person clears it (see the command below).
@@ -474,17 +513,15 @@ def clear_opt_out(db, location, contact):
 
 
 # A hold is not an opt-out: nothing sends to the contact, and it ends only when a person or START ends it.
-# Punctuation and brackets; not emoji, which say something on their own.
-_MARK = r"[!-/:-@\[-\x60{-~\u00a1\u00ab\u00b7\u00bb\u00bf\u2010-\u205e]"
-
 
 CODE_LABEL = "Here's my priority code:"  # the line the ad puts before its code
 
 
 def held_kind(body, routes):
-    """The verdict on what the customer wrote: the ad's code excuses nothing. It is taken out, with the
-    punctuation around it and the fixed label, and the rest is judged as if neither had been there."""
-    codes = "|".join(re.escape(route["prefix"]) for route in routes if route.get("prefix"))
+    """The verdict on what the customer wrote. The ad's code is taken out, with the punctuation around it and
+    the fixed label, and the rest is judged as if neither had been there. The code excuses no stop signal;
+    it only lifts the known-word rule, so the ad's own first text is never held for an unknown word."""
+    codes = "|".join(re.escape(route["prefix"].removesuffix("-")) for route in routes if route.get("prefix"))
     if not codes:
         return verdict(body)
     code = rf"(?<![^\W_])(?:{codes})-[ABCDU]-[A-HJ-NP-Z2-9]{{10}}(?![^\W_])"
@@ -494,7 +531,7 @@ def held_kind(body, routes):
     if found:  # any apostrophe or none, colon or not
         words = (word.replace("'", "['\u2018\u2019]?") for word in CODE_LABEL.rstrip(":").split())
         rest = re.sub(f"{gap}+".join(words) + f"(?:{gap}*:)?", " ", rest, flags=re.IGNORECASE)
-    return verdict(rest)
+    return verdict(rest, known=not found)
 
 
 def resumes(body):
