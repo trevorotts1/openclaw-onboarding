@@ -219,7 +219,7 @@
    "attributes": {
     "type": "remove_from_workflow",
     "workflow_id": [
-     "$ATS.WORKFLOW_ID"
+     "$ATS.THIS_WORKFLOW"
     ]
    }
   },
@@ -228,7 +228,7 @@
    "attributes": {
     "type": "remove_from_workflow",
     "workflow_id": [
-     "$ATS.WORKFLOW_ID"
+     "$ATS.THIS_WORKFLOW"
     ]
    }
   }

@@ -21,7 +21,7 @@ from .highlevel import native_id
 from .journal import InstallationBlocked, digest
 from .guard_credential import redacted, without_pinned_credential
 from .routes import (reject_external_credentials, validate_external_guard_attributes,
-                     verify_saved_graph, workflow_values)
+                     verify_saved_graph, workflow_values, THIS_WORKFLOW)
 
 DRIVER = "skill44-draft"
 ROLES = ("guard", "eligible", "attribute", "assignment", "claimedEnd", "declinedEnd")
@@ -188,9 +188,26 @@ def _check_dropped_carriers(templates):
                 "changed native branch carrier")
 
 
+def own_workflow(templates, old, new):
+    """Swap the workflow id in every end step; anything but the one-item list ``[old]`` is refused."""
+    swapped = []
+    for step in templates:
+        if isinstance(step, dict) and step.get("type") == "remove_from_workflow":
+            attributes = step.get("attributes")
+            require(isinstance(attributes, dict) and attributes.get("workflow_id") == [old],
+                    "an end step must remove the contact from this workflow only")
+            step = dict(step, attributes=dict(attributes, workflow_id=[new]))
+        swapped.append(step)
+    return swapped
+
+
 def saved_steps(client, row):
-    """Every managed readback: six-step form, with the approved screen credential read as unbound."""
-    return without_pinned_credential(_six_steps(client, row), lambda: client._section("guard"))
+    """Every managed readback: six-step form, end steps naming this workflow read back to the marker,
+    and the approved screen credential read as unbound."""
+    templates = _six_steps(client, row)
+    if isinstance(templates, list):
+        templates = own_workflow(templates, row.get("id"), THIS_WORKFLOW)
+    return without_pinned_credential(templates, lambda: client._section("guard"))
 
 
 def _six_steps(client, row):
@@ -238,6 +255,65 @@ def _six_steps(client, row):
             item.pop("next", None)
         collapsed.append(item)
     return collapsed
+
+
+# Every stored step carries a name, as HighLevel's own saves do. A template's own name wins. The two
+# branch steps take theirs from the condition, which the reader holds them to.
+_STEP_NAMES = {"custom_webhook": "Guard webhook", "if_else": "Condition", "add_contact_tag": "Add Tag",
+               "update_conversation_ai_status": "Update conversation AI bot and status",
+               "remove_from_workflow": "Remove from Workflow", "end": "End"}
+
+
+def stored_steps(templates):
+    """The form HighLevel stores and demands on a save: a step lists every step that names it as
+    ``parentKey`` in ``next``, so a yes/no step gets two branch steps. The inverse of ``_six_steps``;
+    the compiled form stays the one that is approved and compared."""
+    by_id = {item["id"]: item for item in templates}
+    saved, depths = [], []
+
+    def add(step, parent, arm, depth):
+        if parent:
+            step["parentKey"] = parent
+        if arm:
+            step["parent"] = arm    # every step inside a branch names its branch step
+        saved.append(step)
+        depths.append(depth)
+
+    def walk(identifier, parent, arm, depth):
+        source = by_id[identifier]
+        step = {key: value for key, value in source.items() if key not in ("order", "parentKey", "branches")}
+        if not step.get("name"):
+            step["name"] = _STEP_NAMES.get(step["type"]) or step["type"].replace("_", " ").capitalize()
+        add(step, parent, arm, depth)
+        targets = source.get("branches")
+        if not targets:
+            if source.get("next"):
+                walk(source["next"], identifier, arm, depth + 1)
+            return
+        own = source["attributes"]
+        chosen = own.get("branches")
+        require(isinstance(chosen, list) and len(chosen) == 1 and chosen[0].get("id")
+                and chosen[0]["id"] not in by_id and len(targets) == 2 and "no" in targets,
+                "the condition cannot be saved as a yes and a no branch")
+        yes, no = chosen[0]["id"], str(uuid5(NAMESPACE_URL, digest([identifier, "no"])))
+        claimed = next(label for label in targets if label != "no")
+        step.update(nodeType="condition-node", cat="conditions", comments=[], next=[yes, no])
+        repeated = {key: own[key] for key in ("conditionName", "operator") if key in own}
+        for own_id, kind, other, label, name, attributes in (
+                (yes, "branch-yes", no, claimed, chosen[0].get("name"), {"branches": [], "if": False, **repeated}),
+                (no, "branch-no", yes, "no", own.get("noneBranchName"), {"else": True})):
+            carrier = {"id": own_id, "type": "if_else", "nodeType": kind, "cat": "conditions", "comments": [],
+                       "sibling": [other], "next": targets[label], "attributes": attributes}
+            if name is not None:
+                carrier["name"] = name
+            add(carrier, identifier, identifier, depth + 1)
+            walk(targets[label], own_id, own_id, depth + 2)
+
+    walk(templates[0]["id"], None, None, 0)
+    # HighLevel lists branch by branch and numbers level by level.
+    for order, index in enumerate(sorted(range(len(saved)), key=depths.__getitem__)):
+        saved[index]["order"] = order
+    return saved
 
 
 def load_engine():
@@ -442,6 +518,7 @@ def compile_draft(client, plan, bindings):
     capture = client.workflow_capture(plan, bindings)
     values = workflow_values(plan, bindings, capture["guardBinding"])
     values["ACTIVE"] = "active"
+    values["THIS_WORKFLOW"] = THIS_WORKFLOW
     nodes = capture["nodes"]
     ids = {role: str(uuid5(NAMESPACE_URL, digest([client.scope, role]))) for role in ROLES}
     parents = (None, "guard", "eligible", "attribute", "assignment", "eligible")
@@ -458,6 +535,8 @@ def compile_draft(client, plan, bindings):
         elif not role.endswith("End"):
             step["next"] = ids[ROLES[order + 1]]
         templates.append(step)
+    # Refuse an end step naming any other workflow now, before approval or any write.
+    own_workflow(templates, THIS_WORKFLOW, THIS_WORKFLOW)
     trigger = render(TRIGGER, values)
     graph = definition(templates, trigger, plan["reentry"] in ("repeat", "pilot-every-message"))
     root = verify_saved_graph(plan, bindings, capture, capture["guardBinding"], graph, managed=True)
@@ -771,7 +850,8 @@ class Workflow:
 
         def save_steps(identifier, row):
             snapshot(identifier, row, "before-steps")
-            body = self.contract.save_steps_body(draft["name"], draft["templates"], row["version"])
+            body = self.contract.save_steps_body(draft["name"], stored_steps(own_workflow(draft["templates"], THIS_WORKFLOW, identifier)),
+                                                  row["version"])
             body["allowMultiple"] = draft["allowMultiple"]
             require_fence()
             require(self.op.put_workflow(identifier, body).ok, "could not confirm guarded draft save")

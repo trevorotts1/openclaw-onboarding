@@ -42,6 +42,15 @@ class Provider:
         return SimpleNamespace(ok=True, data={"id": "trigger"})
 
 
+def fixture_row():
+    """The shared canvas fixture, its end steps naming this provider's workflow."""
+    row = json.loads(FIXTURE.read_text())
+    for step in row["workflowData"]["templates"]:
+        if step["type"] == "remove_from_workflow":
+            step["attributes"]["workflow_id"] = ["saved"]
+    return row
+
+
 def native_trigger(**changes):
     return {**render(TRIGGER, {"PREFIX": "TEST-"}), "workflow_id": "saved", "location_id": "location",
             "deleted": False, "masterType": "highlevel", "active": False, "schedule_config": {},
@@ -103,7 +112,7 @@ class AdvancedCanvasReadbackTests(unittest.TestCase):
     """The shape HighLevel really saves; needs the Skill 44 version that ships the same fixture."""
 
     def saved_readback(self, change=None, client=None, **trigger):
-        row = json.loads(FIXTURE.read_text())
+        row = fixture_row()
         templates = row["workflowData"]["templates"]
         if change:
             change(templates)
@@ -205,7 +214,7 @@ class AdvancedCanvasReadbackTests(unittest.TestCase):
     def test_bridge_receipt_carries_the_marker(self):
         from crm.managed import ManagedClient
         from crm.provider import workflow_digest
-        row = json.loads(FIXTURE.read_text())
+        row = fixture_row()
         provider = Provider(row["workflowData"]["templates"], [native_trigger()])
         graph = driver(provider).observed("saved")["definition"]
         bridge = ManagedClient.__new__(ManagedClient)
@@ -289,7 +298,8 @@ class AdvancedCanvasBuildTests(unittest.TestCase):
         reader.gate = SimpleNamespace(check_write=lambda *_, **__: None, SafetyRefused=RuntimeError)
         provider.snapshots = []
         reader.snapshots = SimpleNamespace(capture_payload=lambda *args: provider.snapshots.append(args[2]))
-        reader.contract = SimpleNamespace(save_steps_body=lambda name, templates, version: {},
+        reader.contract = SimpleNamespace(save_steps_body=lambda name, templates, version: {
+                                              "workflowData": {"templates": templates}},
                                           trigger_link_body=lambda tr, root: native_trigger(
                                               conditions=tr["conditions"], location_id=reader.location))
         entry = {"fingerprint": digest(intent), "id": "saved", "state": "intent"}
@@ -358,6 +368,199 @@ class AdvancedCanvasBuildTests(unittest.TestCase):
                 patch("crm.skill44.spec_from_file_location", side_effect=AssertionError("canvas reader loaded")):
             self.create(provider, temp)
         self.assertEqual(len(provider.triggers), 1)
+
+
+class StrictProvider(Provider):
+    """Refuses a save as HighLevel does: a step's parentKey step must list that step in "next"."""
+
+    def __init__(self, *args, change=None):
+        super().__init__(*args)
+        self.change, self.refused = change, None
+
+    def put_workflow(self, _identifier, body):
+        steps = copy.deepcopy(body["workflowData"]["templates"])
+        by_id = {step["id"]: step for step in steps}
+        for step in steps:
+            parent = step.get("parentKey")
+            after = by_id[parent].get("next") if parent else None
+            if parent and step["id"] not in (after if isinstance(after, list) else [after]):
+                self.refused = ('Workflow structure is invalid: parentKey points to "%s" ("undefined") but that '
+                                "node's next does not contain \"%s\"" % (parent, step["id"]))
+                return SimpleNamespace(ok=False)
+        if self.change:
+            self.change(steps)
+        self.row["workflowData"] = {"templates": steps}
+        self.row["allowMultiple"] = body["allowMultiple"]
+        return SimpleNamespace(ok=True)
+
+
+@patch.dict(os.environ, {"AD_TO_TEXT_SKILL44_ROOT": str(SKILL44)})
+class StoredFormSaveTests(unittest.TestCase):
+    """The step save sends the eight stored steps, for every campaign goal."""
+
+    create = AdvancedCanvasBuildTests.create
+
+    def compiled(self, goal):
+        from crm.tests.test_templates import PLAN, compile_sample, templates
+        self.plan = dict(PLAN, goal=goal)
+        self.draft = compile_sample(self.plan)
+        capture = templates.workflow(self.plan)
+        self.bindings = {"agentId": "agent", "workflowApi": "managed", "workflowDriver": "skill44-draft"}
+        sections = {"workflowCapture": capture, "skill44": {"reference": {"version": 1}}}
+        self.client = SimpleNamespace(scope=None, _section=sections.__getitem__, check_location=lambda: None)
+
+    def empty(self, change=None):
+        provider = StrictProvider([], [], change=change)
+        provider.row.update(locationId=self.plan["locationId"], allowMultiple=self.draft["allowMultiple"],
+                            name=self.draft["name"], parentId=self.draft["folderId"])
+        return provider
+
+    def run_create(self, provider):
+        with tempfile.TemporaryDirectory() as temp:
+            return self.create(provider, temp)
+
+    def test_the_fake_crm_refuses_the_six_step_body(self):
+        self.compiled("book")
+        provider = self.empty()
+        body = {"workflowData": {"templates": self.draft["templates"]}, "allowMultiple": False}
+        self.assertFalse(provider.put_workflow("saved", body).ok)
+        self.assertRegex(provider.refused, "parentKey points to .* that node's next does not contain")
+
+    def test_every_goal_saves_the_stored_form_and_reads_back_as_the_approved_graph(self):
+        from crm.plan import GOALS
+        for goal in GOALS:
+            with self.subTest(goal=goal):
+                self.compiled(goal)
+                approved = copy.deepcopy(self.draft["templates"])
+                provider = self.empty()
+                result = self.run_create(provider)
+                self.assertIsNone(provider.refused)
+                self.assertEqual(self.draft["templates"], approved)  # the compared form is untouched
+                wanted = dict(definition(approved, self.draft["trigger"], self.draft["allowMultiple"]),
+                              name=self.draft["name"], folderId=self.draft["folderId"],
+                              targetActionId=approved[0]["id"])
+                self.assertEqual(result["workflowDigest"], digest(wanted))
+                self.assertEqual(len(provider.row["workflowData"]["templates"]), 8)
+
+    def test_after_create_each_end_step_names_the_new_workflow(self):
+        self.compiled("book")
+        provider = self.empty()
+        self.run_create(provider)
+        ends = [step["attributes"]["workflow_id"] for step in provider.row["workflowData"]["templates"]
+                if step["type"] == "remove_from_workflow"]
+        self.assertEqual(ends, [["saved"], ["saved"]])
+
+    def test_a_read_back_naming_another_workflow_is_refused(self):
+        self.compiled("book")
+        for named in (["other"], ["saved", "other"], [], ["$ATS.THIS_WORKFLOW"], "saved", None):
+            def change(steps):
+                end = next(step for step in steps if step["type"] == "remove_from_workflow")
+                end["attributes"]["workflow_id"] = named
+            provider = self.empty(change=change)
+            with self.subTest(named=named):
+                with self.assertRaisesRegex(InstallationBlocked, "this workflow only"):
+                    self.run_create(provider)
+                self.assertEqual(provider.triggers, [])  # trigger withheld
+                provider.triggers = [native_trigger(conditions=self.draft["trigger"]["conditions"],
+                                                    location_id=self.plan["locationId"])]
+                reader = driver(provider, self.client)
+                reader.location = self.plan["locationId"]
+                with self.assertRaisesRegex(InstallationBlocked, "this workflow only"):
+                    reader.observed("saved")
+
+    def test_stored_form_matches_the_saved_shape(self):
+        self.compiled("book")
+        guard, condition, tag, bot, claimed_end, declined_end = self.draft["templates"]
+        provider = self.empty()
+        self.run_create(provider)
+        saved = provider.row["workflowData"]["templates"]
+        root, cond, yes, tagged, assigned, done, no, declined = saved
+        self.assertEqual([step["order"] for step in saved], [0, 1, 2, 4, 6, 7, 3, 5])
+        self.assertNotIn("parentKey", root)
+        self.assertEqual(cond["next"], [yes["id"], no["id"]])
+        self.assertNotIn("branches", cond)
+        self.assertEqual((cond["nodeType"], cond["parentKey"]), ("condition-node", guard["id"]))
+        for arm, kind, other, first in ((yes, "branch-yes", no, tag), (no, "branch-no", yes, declined_end)):
+            self.assertEqual((arm["type"], arm["nodeType"], arm["parentKey"], arm["parent"], arm["sibling"],
+                              arm["next"]), ("if_else", kind, cond["id"], cond["id"], [other["id"]], first["id"]))
+        self.assertEqual(yes["id"], condition["attributes"]["branches"][0]["id"])
+        self.assertEqual(no["attributes"], {"else": True})
+        self.assertEqual([(step["parent"], step["parentKey"]) for step in (tagged, assigned, done, declined)],
+                         [(yes["id"], yes["id"]), (yes["id"], tag["id"]), (yes["id"], bot["id"]),
+                          (no["id"], no["id"])])
+        self.assertFalse(any("next" in step for step in (done, declined)))
+
+    def test_every_stored_step_is_named_and_a_template_name_wins(self):
+        from crm.skill44 import stored_steps
+        self.compiled("book")
+        steps = self.draft["templates"]
+        names = [step["name"] for step in stored_steps(steps)]
+        self.assertEqual(names, ["Guard webhook", "Condition", "claimed", "Add Tag",
+                                 "Update conversation AI bot and status", "Remove from Workflow", "None",
+                                 "Remove from Workflow"])
+        self.assertEqual(names, [step["name"] for step in stored_steps(copy.deepcopy(steps))])
+        self.assertFalse(any("name" in step for step in steps))  # the approved form is untouched
+        own = copy.deepcopy(steps)
+        own[2]["name"] = "Priority tag"
+        self.assertEqual(stored_steps(own)[3]["name"], "Priority tag")
+        self.assertEqual(stored_steps([{"id": "a", "type": "wait_reply", "attributes": {}}])[0]["name"],
+                         "Wait reply")
+
+    def test_a_name_changed_in_the_crm_is_treated_as_before(self):
+        def step_renamed(steps):    # the reader never compared an ordinary step's name
+            steps[3]["name"] = "Renamed by hand"
+
+        def branch_renamed(steps):  # it always held the two branch steps to the condition
+            steps[2]["name"] = "Renamed by hand"
+
+        self.compiled("guide")
+        provider = self.empty(step_renamed)
+        self.run_create(provider)
+        self.assertEqual(len(provider.triggers), 1)
+        self.compiled("guide")
+        provider = self.empty(branch_renamed)
+        with self.assertRaisesRegex(InstallationBlocked, "changed native branch carrier"):
+            self.run_create(provider)
+        self.assertEqual(provider.triggers, [])
+
+    def test_guard_fields_differ_from_the_stored_save_only_where_listed(self):
+        # Field names of the guard step as HighLevel stores it in a screen-built draft; no values.
+        stored = {"authorization", "body", "event", "headers", "method", "parameters", "saveResponse", "url",
+                  "webhookResponse"}
+        self.compiled("book")
+        provider = self.empty()
+        self.run_create(provider)
+        sent = provider.row["workflowData"]["templates"][0]["attributes"]
+        # "connection" names the managed connection and is required while no credential is pinned.
+        self.assertEqual((set(sent) - stored, stored - set(sent)), ({"connection"}, set()))
+        self.assertEqual(json.loads(sent["body"]["rawData"])["revision"], 2)  # a number there too
+        self.assertEqual(set(sent["webhookResponse"]), {"data", "status"})
+        self.assertEqual(set(sent["webhookResponse"]["data"]), {"decision", "campaignId", "revision"})
+
+    def test_the_external_two_steps_stay_guard_then_end(self):
+        from crm.skill44 import normalize_external_templates, stored_steps
+        saved = stored_steps([{"id": "guard", "type": "custom_webhook", "attributes": {}, "order": 0,
+                               "parentKey": None, "next": "end"},
+                              {"id": "end", "type": "end", "attributes": {}, "order": 1, "parentKey": "guard"}])
+        self.assertEqual([step["order"] for step in normalize_external_templates(saved)], [0, 1])
+        self.assertNotIn("parentKey", saved[0])
+
+    def test_a_changed_branch_is_still_caught(self):
+        def swapped(steps):
+            yes, no, declined, tag = steps[2], steps[6], steps[7], steps[3]
+            yes["next"], no["next"] = declined["id"], tag["id"]
+            declined["parentKey"], tag["parentKey"] = yes["id"], no["id"]
+
+        def renamed(steps):
+            steps[1]["attributes"]["branches"][0]["segments"] = []
+
+        for change in (swapped, renamed):
+            with self.subTest(change=change.__name__):
+                self.compiled("guide")
+                provider = self.empty(change)
+                with self.assertRaisesRegex(InstallationBlocked, "trigger withheld"):
+                    self.run_create(provider)
+                self.assertEqual(provider.triggers, [])
 
 
 @patch.dict(os.environ, {"AD_TO_TEXT_SKILL44_ROOT": str(SKILL44)})
