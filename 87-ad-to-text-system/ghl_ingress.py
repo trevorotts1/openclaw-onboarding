@@ -11,7 +11,7 @@ from urllib.error import HTTPError
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from crm.inbound import (E164, STOP, MissingDeliveryReadback, confirm_delivery,
+from crm.inbound import (E164, MissingDeliveryReadback, confirm_delivery, held_kind,
                         inbound_sms_event, labeled_recipient, sms_kind, _fresh, _timestamp)
 from crm.journal import InstallationBlocked
 from provider_feed import allowed_contact, installation, parse, private_file, receive, reference, require, scope_of, scopes, signed
@@ -88,7 +88,7 @@ def classify(event, routes):
     lines = [r for r in routes if r["number"] == event["to"]]
     if not lines:
         return "unrouted", None
-    if STOP.match(body) or event.get("status") == "opt_out":
+    if held_kind(body, lines) != "ordinary" or event.get("status") == "opt_out":
         return "observe", lines[0]
     matched = [r for r in lines if r["prefix"] + "-" in body.upper()]
     if not matched:

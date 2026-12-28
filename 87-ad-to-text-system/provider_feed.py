@@ -14,7 +14,7 @@ from contextlib import closing
 from connection import post
 from isolation import private, scope as service_scope, state
 from crm.guard import claim_inbound
-from crm.inbound import highlevel_sms
+from crm.inbound import blocked, held_kind, highlevel_sms, record_hold
 from crm.outcome_evidence import FRESH_MS, FUTURE_MS, validate_evidence
 
 SCOPE = ("campaignId", "locationId", "provider", "pilot")
@@ -230,6 +230,13 @@ def receive(envelope, *, allow_inbound=False):
     if data.get("observationOnly") is True:
         event["observationOnly"] = True
         event["replyPermitted"] = False
+    # A held or stopped contact gets no reply on any later text either, until released.
+    with closing(database()) as db, db:
+        kind = held_kind(event["body"], [job])
+        if kind in ("asked", "unsure") and not event["optOut"]:
+            record_hold(db, event["locationId"], event["contactId"], kind, event["body"])
+        if blocked(db, event["locationId"], event["contactId"]):
+            event["replyPermitted"] = False
     result = claim_inbound(job, event)
     if result["decision"] == "claimed":
         require(result["campaignId"] == job["campaignId"] and result["revision"] == job["revision"]

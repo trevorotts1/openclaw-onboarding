@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from datetime import datetime
+import os
 import re
+import sys
 import time
 import unicodedata
 
@@ -255,14 +257,18 @@ def _requested(clause, question):
     return any(not question or _TRAIL.match(core, m.end()) for m in found)
 
 
+def _clean(body):
+    text = "".join(c for c in unicodedata.normalize("NFKD", body.casefold())
+                   if unicodedata.category(c) not in ("Mn", "Cf"))
+    text = re.sub("[\u2018\u2019\u02bc\u00b4`\u2032]", "'", text)
+    return text, " ".join(text.split())
+
+
 class _OptOut:
     """`STOP.match(body)`, as the receiver, ingress and enrollment already call it."""
 
     def match(self, body):
-        text = "".join(c for c in unicodedata.normalize("NFKD", body.casefold())
-                       if unicodedata.category(c) not in ("Mn", "Cf"))
-        text = re.sub("[\u2018\u2019\u02bc\u00b4`\u2032]", "'", text)
-        flat = " ".join(text.split())
+        text, flat = _clean(body)
         if _ALONE.fullmatch(_bare(flat)):
             return True
         plain = _plain(flat) if len(flat) <= 160 else ""  # a plain stop is short
@@ -283,14 +289,75 @@ class _OptOut:
 STOP = _OptOut()
 
 
+# A text the rule above does not read as a stop may still be one. Any of these signals holds the
+# contact for a person. Add signals freely; never remove one to hold fewer texts.
+MAIN = re.compile(r"^\s*(?:stopall|stop|unsubscribe|cancel|end|quit)\b", re.IGNORECASE)
+_SIGNAL_STARTS = tuple(
+    "stop unsub cancel quit cease desist halt discontinu terminat remov delet eras block report spam harass "
+    "annoy bother pester consent permission lawyer attorney legal complain unwanted solicit anymore fuck fck "
+    "fuk stfu basta baja borr elimin molest desuscri suscrip "
+    "disturb scam scram junk acos abogad demand denunci bloque fastidi equivocad".split())
+_SIGNAL_WORDS = frozenset("opt optout opting sue dnc tcpa fcc wtf alto pare paren parar deja deje dejen dejame "
+                          "dejeme dejenme shut screw piss hate harto harta".split())
+_NO_WORDS = frozenset("no not never nunca without cannot dont cant wont didnt doesnt wouldnt shouldnt isnt".split())
+_CONTACT_STARTS = tuple("text txt messag msg sms contact send writ reach call number phone list mensaje texto "
+                        "escrib mand envi numero lista llam".split())
+_WANT_WORDS = frozenset("more longer mas want need wish interested interest quiero deseo interesa interesado "
+                        "interesada".split())
+_SHORT_WORDS = frozenset("done enough leave alone away lost off end forget lose bye adios".split())
+
+
+def _signal(flat):
+    text = " ".join(re.findall(r"[a-z0-9']+", flat))
+    for pattern, word in _SPELLING:
+        text = pattern.sub(word, text)
+    words = text.split()
+    negated = any(w in _NO_WORDS or w.endswith("n't") for w in words)
+    return (any(w.startswith(_SIGNAL_STARTS) or w in _SIGNAL_WORDS for w in words)
+            or negated and any(w.startswith(_CONTACT_STARTS) for w in words)
+            or negated and len(words) <= 8 and not _WANT_WORDS.isdisjoint(words)
+            or "wrong" in words and "number" in words
+            or len(short := _NOISE.sub(" ", text).split()) <= 6 and not _SHORT_WORDS.isdisjoint(short)
+            or any(c.isalpha() and not "a" <= c <= "z" for c in flat))  # a script the rule cannot read
+
+
+def verdict(body):
+    """"stop" is recorded; "asked" and "unsure" hold the contact; "ordinary" is answered."""
+    wide, flat = STOP.match(body), _clean(body)[1]
+    if wide:
+        return "stop" if MAIN.match(body) or _ALONE.fullmatch(_bare(flat)) else "asked"
+    return "unsure" if MAIN.match(body) or _signal(flat) else "ordinary"
+
+
 # The receiver's own hold. It outlives restarts; only a person clears it (see the command below).
 def _holder(location, contact):
     return digest(["opt-out", location, contact])
 
 
-def record_opt_out(db, location, contact):
-    db.execute("CREATE TABLE IF NOT EXISTS opt_out(contact TEXT PRIMARY KEY, at INTEGER NOT NULL)")
-    db.execute("INSERT OR IGNORE INTO opt_out VALUES(?,?)", (_holder(location, contact), int(time.time())))
+def _sourced(db):
+    return any(row[1] == "source" for row in db.execute("PRAGMA table_info(opt_out)"))
+
+
+def record_opt_out(db, location, contact, source="person"):
+    """`source` is "customer" only for a stop the contact texted. No source means a person; a person wins."""
+    if source not in ("customer", "person"):
+        raise ValueError("unknown stop source")
+    db.execute("CREATE TABLE IF NOT EXISTS opt_out(contact TEXT PRIMARY KEY, at INTEGER NOT NULL, source TEXT)")
+    if not _sourced(db):
+        db.execute("ALTER TABLE opt_out ADD COLUMN source TEXT")
+    db.execute("INSERT INTO opt_out(contact,at,source) VALUES(?,?,?) ON CONFLICT(contact) DO UPDATE SET "
+               "source='person' WHERE excluded.source='person'",
+               (_holder(location, contact), int(time.time()), source))
+
+
+def stop_source(db, location, contact):
+    """"customer", "person", or None when the contact is not opted out."""
+    if not opted_out(db, location, contact):
+        return None
+    if not _sourced(db):
+        return "person"
+    row = db.execute("SELECT source FROM opt_out WHERE contact=?", (_holder(location, contact),)).fetchone()
+    return "customer" if row[0] == "customer" else "person"
 
 
 def opted_out(db, location, contact):
@@ -301,6 +368,69 @@ def opted_out(db, location, contact):
 def clear_opt_out(db, location, contact):
     return bool(opted_out(db, location, contact)
                 and db.execute("DELETE FROM opt_out WHERE contact=?", (_holder(location, contact),)).rowcount)
+
+
+# A hold is not an opt-out: nothing sends to the contact, and it ends only when a person or START ends it.
+def held_kind(body, routes):
+    """`verdict` of a text on these live routes, where the ad's exact code excuses "unsure" only.
+
+    The ad wrote the words around its code, so what the customer added is also judged on its own:
+    every piece left after taking the code out, and the stricter answer wins.
+    """
+    kind = verdict(body)
+    codes = "|".join(re.escape(route["prefix"]) for route in routes if route.get("prefix"))
+    if not codes:
+        return kind
+    pieces = re.split(rf"(?<![\w-])(?:{codes})-[ABCDU]-[A-HJ-NP-Z2-9]{{10}}(?![\w-])", body, flags=re.IGNORECASE)
+    if len(pieces) == 1:
+        return kind
+    kinds = [kind] + [verdict(piece) for piece in (re.sub(r"^[\W_]+", "", p) for p in pieces) if piece]
+    return next((worst for worst in ("stop", "asked") if worst in kinds), "ordinary")
+
+
+def resumes(body):
+    return _clean(body)[1] in ("start", "unstop")
+
+
+def _held_table(db):
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='maybe_stop'").fetchone())
+
+
+def record_hold(db, location, contact, kind, body):
+    db.execute("CREATE TABLE IF NOT EXISTS maybe_stop(location TEXT, contact TEXT, kind TEXT, at INTEGER, "
+               "text TEXT, PRIMARY KEY(location, contact))")
+    db.execute("INSERT OR IGNORE INTO maybe_stop VALUES(?,?,?,?,?)",
+               (location, contact, kind, int(time.time()), body[:160]))
+
+
+def held(db, location, contact):
+    return bool(_held_table(db) and db.execute(
+        "SELECT 1 FROM maybe_stop WHERE location=? AND contact=?", (location, contact)).fetchone())
+
+
+def blocked(db, location, contact):
+    return opted_out(db, location, contact) or held(db, location, contact)
+
+
+def _unhold(db, location, contact):
+    if not held(db, location, contact):
+        return False
+    db.execute("DELETE FROM maybe_stop WHERE location=? AND contact=?", (location, contact))
+    # The owner's notice lasts exactly as long as somebody is held.
+    if (not db.execute("SELECT 1 FROM maybe_stop").fetchone()
+            and db.execute("SELECT 1 FROM sqlite_master WHERE name='inbound_issue'").fetchone()):
+        db.execute("DELETE FROM inbound_issue WHERE reason='stop-unclear'")
+    return True
+
+
+def release(db, location, contact):
+    held_now = _unhold(db, location, contact)
+    return clear_opt_out(db, location, contact) or held_now
+
+
+def confirm_stop(db, location, contact):
+    record_opt_out(db, location, contact, "person")
+    _unhold(db, location, contact)
 
 
 OWNERS = {"none", "human", "native_ghl", "openclaw", "other-bot", "suppressed", "crm_sender_pro"}
@@ -527,11 +657,13 @@ def highlevel_sms(job, webhook, capture, *, now_ms=None):
     if not isinstance(owner, str) or owner not in OWNERS:
         raise InstallationBlocked("Verified provider conversation ownership is unknown")
 
+    # "asked" and "unsure" get no reply and record nothing; the receiver holds the contact.
+    kind = held_kind(body, [job])
     opted_out = (permission["smsOptOut"] or webhook.get("status") == "opt_out"
-                 or native_message.get("status") == "opt_out" or bool(STOP.match(body)))
+                 or native_message.get("status") == "opt_out" or kind == "stop")
     suppressed = (permission["globalDnd"] or permission["smsDnd"] or permission["locationSuppressed"]
                   or owner == "suppressed" or opted_out)
-    if not suppressed and owner == "none" and ownership.get("activeAgentId") is not None:
+    if not suppressed and kind == "ordinary" and owner == "none" and ownership.get("activeAgentId") is not None:
         raise InstallationBlocked("Inbound conversation ownership conflicts with an active agent")
     if not body and not suppressed:
         return None
@@ -544,15 +676,37 @@ def highlevel_sms(job, webhook, capture, *, now_ms=None):
             "locationId": location, "contactId": contact, "conversationId": conversation,
             "messageId": message, "atMs": at, "to": to, "body": body, "direction": "inbound", "channel": "SMS",
             "pilot": job["pilot"], "provider": job["provider"], "owner": owner,
-            "replyPermitted": permission["replyPermitted"] and not suppressed,
+            "replyPermitted": permission["replyPermitted"] and not suppressed and kind == "ordinary",
             "suppressed": suppressed, "optOut": opted_out}
 
 
-if __name__ == "__main__":  # A person clears one contact's hold, in the receiver's environment:
-    import os               # python3 -m crm.inbound CONTACT_ID
-    import sys
+def main(argv):
+    if argv == ["--verdict"]:  # one text per line in, one answer per line out
+        for line in sys.stdin:
+            print(verdict(line.rstrip("\n")))
+        return
+    # The rest is for a person, in the receiver's environment:
+    # python3 -m crm.inbound --held | CONTACT_ID | CONTACT_ID --stop
     from contextlib import closing
     from provider_feed import database
+    location = os.environ["AD_TO_TEXT_LOCATION_ID"]
     with closing(database()) as db, db:
-        done = clear_opt_out(db, os.environ["AD_TO_TEXT_LOCATION_ID"], sys.argv[1])
-    print("cleared" if done else "no hold for that contact")
+        if argv == ["--held"]:
+            rows = db.execute("SELECT contact,kind,at,text FROM maybe_stop WHERE location=? ORDER BY at",
+                              (location,)).fetchall() if _held_table(db) else []
+            for contact, kind, at, text in rows:
+                shown = re.sub(r"\+?\d(?:[\s().-]*\d){6,}", "[number]", " ".join(text.split()))
+                print(contact, kind, time.strftime("%b %d %I:%M %p", time.localtime(at)), shown, sep=" | ")
+            if not rows:
+                print("nobody is held")
+        elif len(argv) == 2 and argv[1] == "--stop":
+            confirm_stop(db, location, argv[0])
+            print("recorded as opted out")
+        else:
+            if len(argv) != 1 or argv[0].startswith("-"):
+                raise SystemExit("usage: python3 -m crm.inbound --held | CONTACT_ID [--stop] | --verdict")
+            print("cleared" if release(db, location, argv[0]) else "no hold for that contact")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

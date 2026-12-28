@@ -8,6 +8,7 @@ import hashlib,hmac,json,os,tempfile,time
 from crm.inbound import clear_opt_out
 import receiver
 import skill38_dispatch as d
+import skill38_installation  # noqa: F401  bind its imports before any test patches them
 
 
 class Reply:
@@ -303,6 +304,12 @@ class DispatcherTests(TestCase):
                 with closing(d.database()) as db,db:
                     clear_opt_out(db,'site-test','person-test')
                 self.assertEqual(check()['messageBody'],self.event['body'])
+                with closing(d.database()) as db,db:
+                    receiver.record_hold(db,'site-test','person-test','unsure','can I stop by?')
+                self.assertEqual(check(),{'error':'unavailable'})  # a hold stops the turn too
+                with closing(d.database()) as db,db:
+                    receiver.release(db,'site-test','person-test')
+                self.assertEqual(check()['messageBody'],self.event['body'])
                 self.assertEqual(check(agentId='other'),{'error':'unavailable'})
                 self.assertEqual(check(contactId='other'),{'error':'unavailable'})
                 with patch.object(host,'_peer',return_value=os.getuid()+1):
@@ -417,6 +424,185 @@ class DispatcherTests(TestCase):
                 self._nothing_dispatched()
                 with closing(d.database()) as db,db:
                     self.assertTrue(clear_opt_out(db,'site-test','person-test'))
+
+    def _command(self,*args):
+        import subprocess,sys
+        done=subprocess.run([sys.executable,'-B','-m','crm.inbound',*args],capture_output=True,text=True,
+                            cwd=Path(receiver.__file__).parent,timeout=30)
+        self.assertEqual(done.returncode,0,done.stderr)
+        return done.stdout.strip()
+
+    def _blocked(self):
+        with closing(d.database()) as db:
+            return receiver.blocked(db,'site-test','person-test')
+
+    def _claimable(self,message,body,native):
+        """Deliver one text and report whether the receiver went on to claim or hand it off."""
+        with patch.object(receiver,'process',return_value={'decision':'record-only'}) as process:
+            self._arrive(message,body)
+            receiver.initialize()  # restart
+            if native and body.startswith('EXAM'):
+                self.assertEqual(receiver.guard_response(dict(self.request,messageId=message)),
+                                 {'decision':'record-only'})
+            self._drain()
+        return any(call.kwargs['expected']['messageId']==message and not call.kwargs['observe']
+                   for call in process.call_args_list)
+
+    def test_a_stop_or_held_text_and_the_next_three_are_only_recorded(self):
+        self._wire_line()
+        for native in (False,True):
+            if native:self._native()
+            for n,(body,kind) in enumerate((('stop texting me','stop'),('please remove me','asked'),
+                                            ('can I stop by? 301-555-0188','unsure'))):
+                with self.subTest(native=native,kind=kind):
+                    tag=f'{int(native)}-{n}-'
+                    self._arrive(tag+'0',body)
+                    self._drain()
+                    receiver.initialize()
+                    for i,later in enumerate(('EXAM-A-TEST234567','what time?','EXAM-A-TEST234567'),1):
+                        read=self._claimable(tag+str(i),later,native)
+                        if later.startswith('EXAM'):
+                            self.assertFalse(read)
+                            self.assertEqual(self._state(tag+str(i)),'record-only')
+                    self._nothing_dispatched()
+                    listing=self._command('--held')
+                    if kind=='stop':
+                        self.assertEqual(listing,'nobody is held')
+                    else:
+                        self.assertIn('person-test | '+kind,listing)
+                        self.assertNotIn('0188',listing)  # no phone number, even one the customer typed
+                        self.assertEqual(receiver.status()['held'],1)
+                    self.assertEqual(self._command('person-test'),'cleared')
+                    self.assertNotIn('held',receiver.status())
+                    self.assertTrue(self._claimable(tag+'back','EXAM-A-TEST234567',native))
+
+    def _issues(self):
+        with closing(d.database()) as db:
+            return db.execute("SELECT campaign,revision FROM inbound_issue WHERE reason='stop-unclear'").fetchall()
+
+    def test_the_owner_notice_lasts_as_long_as_the_hold(self):
+        self._wire_line()
+        self._arrive('n-1','can I stop by?')
+        self.assertEqual(self._issues(),[(self.request['campaignId'],self.request['revision'])])
+        with closing(d.database()) as db,db:
+            db.execute("UPDATE inbound_issue SET observed=1")
+            db.execute("UPDATE maybe_stop SET at=1")
+        receiver.initialize()  # the sweep that ages everything else out
+        self.assertEqual(len(self._issues()),1)
+        self.assertTrue(self._blocked())
+        self.assertEqual(self._command('person-test'),'cleared')
+        self.assertEqual(self._issues(),[])
+
+    def _source(self):
+        from crm.inbound import stop_source
+        with closing(d.database()) as db:
+            return stop_source(db,'site-test','person-test')
+
+    def test_each_recorded_stop_says_who_made_it_and_a_person_wins(self):
+        self._wire_line()
+        for body,extra,expected in (('stop texting me',{},'customer'),('hello',{'status':'opt_out'},'person')):
+            with self.subTest(expected=expected):
+                event=dict(self.event,messageId=expected,body=body,type='InboundMessage',messageType='SMS',
+                           dateAdded=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),**extra)
+                receiver.enqueue(json.dumps(event).encode(),'sig','kid')
+                receiver.initialize()  # restart
+                self.assertEqual(self._source(),expected)
+                self.assertEqual(self._command('person-test'),'cleared')
+                self.assertIsNone(self._source())
+        self._arrive('both-1','STOP')
+        self.assertEqual(self._command('person-test','--stop'),'recorded as opted out')
+        self._arrive('both-2','STOP')
+        self.assertEqual(self._source(),'person')
+
+    def test_a_stop_table_from_before_sources_keeps_its_rows_as_a_persons(self):
+        from crm.inbound import _holder,record_opt_out
+        with closing(d.database()) as db,db:
+            db.execute('DROP TABLE IF EXISTS opt_out')
+            db.execute('CREATE TABLE opt_out(contact TEXT PRIMARY KEY, at INTEGER NOT NULL)')
+            db.execute('INSERT INTO opt_out VALUES(?,1)',(_holder('site-test','person-test'),))
+        self.assertEqual(self._source(),'person')
+        with closing(d.database()) as db,db:
+            record_opt_out(db,'site-test','person-test','customer')
+            record_opt_out(db,'site-test','another','customer')
+            self.assertEqual(db.execute('SELECT count(*) FROM opt_out').fetchone()[0],2)
+        self.assertEqual(self._source(),'person')
+
+    def test_a_second_reason_never_overwrites_the_first(self):
+        self._wire_line()
+        route=(self.request['campaignId'],self.request['revision'])
+        def reasons():
+            with closing(d.database()) as db:
+                return sorted(r for r, in db.execute('SELECT reason FROM inbound_issue'))
+        def delivery():
+            with closing(d.database()) as db,db:
+                db.execute('INSERT OR REPLACE INTO inbound_issue VALUES(?,?,?,?)',
+                           (*route,'delivery_readback_missing',int(time.time()*1000)))
+        both=['delivery_readback_missing','stop-unclear']
+        delivery()
+        self._arrive('r-1','can I stop by?')
+        self.assertEqual(reasons(),both)
+        self.assertEqual(self._command('person-test'),'cleared')
+        self.assertEqual(reasons(),both[:1])
+        with closing(d.database()) as db,db:
+            db.execute('DELETE FROM inbound_issue')
+        self._arrive('r-2','can I stop by?')
+        delivery()
+        self.assertEqual(reasons(),both)
+
+    def test_only_the_contacts_own_start_releases_a_hold_and_never_an_opt_out(self):
+        self._wire_line()
+        self._arrive('s-1','please remove me')
+        self._arrive('s-2','start monday')
+        self.assertTrue(self._blocked())
+        self._arrive('s-3',' Start ')
+        self.assertFalse(self._blocked())
+        self._drain()
+        self.assertEqual(self._state('s-3'),'record-only')
+        self.assertNotIn('s-3',self.reads)
+        self._nothing_dispatched()
+        self._arrive('s-4','please remove me')
+        self._arrive('s-3',' Start ')  # a redelivery must not lift the newer hold
+        self.assertTrue(self._blocked())
+        old=dict(self.event,messageId='s-5',body='start',type='InboundMessage',messageType='SMS',
+                 dateAdded=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(time.time()-600)))
+        receiver.enqueue(json.dumps(old).encode(),'sig','kid')
+        self.assertTrue(self._blocked())
+        self.assertEqual(self._command('person-test','--stop'),'recorded as opted out')
+        self._arrive('s-6','unstop')
+        self.assertTrue(self._blocked())
+        self.assertEqual(self._command('--held'),'nobody is held')
+
+    def test_the_ads_own_code_excuses_an_unsure_text_only(self):
+        self._wire_line()
+        self.assertTrue(self._claimable('c-1','EXAM-A-TEST234567 can I stop by?',False))
+        self.assertFalse(self._blocked())
+        for n,body in enumerate(('EXAM-A-TEST234567. please remove me','EXAM-A-TEST234567. stop texting me')):
+            with self.subTest(body=body):
+                self.assertFalse(self._claimable(f'c-{n+2}',body,False))
+                self.assertTrue(self._blocked())
+                self.assertEqual(self._command('person-test'),'cleared')
+
+    def test_a_hold_beats_texts_arriving_together_and_claims_in_flight(self):
+        import threading
+        self._wire_line()
+        together=[threading.Thread(target=self._arrive,args=(n,body))
+                  for n,body in (('t-a','EXAM-A-TEST234567'),('t-b','can I stop by?'))]
+        for thread in together:thread.start()
+        for thread in together:thread.join()
+        self._drain()
+        self.assertEqual(self._state('t-a'),'record-only')
+        self._nothing_dispatched()
+        self.assertEqual(self._command('person-test'),'cleared')
+        self._native()
+        self._arrive('f-a','EXAM-A-TEST234567')
+        claimed=dict(decision='claimed',campaignId='offer-test',revision=3,code='EXAM-A-TEST234567',variant='A')
+        def late_hold(*_,**__):
+            self._arrive('f-b','please remove me')
+            return claimed
+        with patch.object(receiver,'process',side_effect=late_hold):
+            self.assertEqual(receiver.dispatch(dict(self.request,messageId='f-a')),{'decision':'record-only'})
+        self.assertEqual(self._state('f-a'),'record-only')
+        self._nothing_dispatched()
 
     def test_opt_out_that_lands_while_a_claim_is_in_flight_wins(self):
         self._wire_line()

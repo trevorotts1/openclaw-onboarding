@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from connection import RefuseRedirect, post
-from crm.inbound import opted_out
+from crm.inbound import blocked
 from crm.journal import digest
 from crm.responder import load_installation_binding, resolve, valid_openclaw_entry
 from provider_feed import allowed_contact, database, installation, parse, source_key, state_dir
@@ -205,7 +205,7 @@ def verified_route(mapped, request, target, pin, expires, continuing):
             'no exclusive matching resolver action')
     # Last, so an opt-out that arrived during the reads above still stops delivery and the agent's reply.
     with closing(database()) as db:
-        require(not opted_out(db,target['locationId'],request['contactId']),'contact opted out')
+        require(not blocked(db,target['locationId'],request['contactId']),'contact opted out')
     return proof,route
 
 
