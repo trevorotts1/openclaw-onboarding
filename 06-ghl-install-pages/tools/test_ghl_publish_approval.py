@@ -23,6 +23,7 @@ if _TOOLS not in sys.path:
 
 import ghl_builder as b
 import ghl_publish_approval as pa
+import ghl_rest_canvas as rc
 import ghl_verify
 
 LOC = "FIXTURE0LOCATION0000"
@@ -202,7 +203,54 @@ def test_page_autosave_publish_before_gate_is_refused(store, tmp_path):
 def test_page_autosave_publish_with_record_and_gate_publishes(store, tmp_path):
     ref = store()
     step = _autosave(approval=ref, evidence_root=_evidence(tmp_path))
-    assert step["body"]["pageType"] == "published"
+    assert step["body"]["pageType"] == "live"
+
+
+def test_publish_request_matches_the_capture_file(store, tmp_path):
+    with open(os.path.join(_TOOLS, "..", "tests", "fixtures",
+                           "publish-capture-20261228.json")) as f:
+        capture = json.load(f)
+    step = _autosave(approval=store(), evidence_root=_evidence(tmp_path))
+    assert step["method"] == capture["method"]
+    assert step["path"].replace(PAGE, "<id>") == capture["path"]
+    assert sorted(step["body"]) == capture["body_fields"]
+    assert step["body"]["pageType"] == capture["pageType"] == "live"
+    assert step["expect"]["status"] == capture["status"]
+    assert step["expect"]["saved_page_type"] == "live"
+    assert step["expect"]["published_readback"]["page_type"] == "live"
+    assert step["verify_read"]["expect"]["page_type"] == "live"
+
+
+def _readback(record):
+    return {"source": f"GET /funnels/page/{PAGE}", "page_id": PAGE,
+            "page_version": record["pageVersion"],
+            "page_type": rc.page_type_at_pointer(record),
+            "url": "https://www.example.com/page", "observed_at": "2026-12-28T13:20:00Z"}
+
+
+def _page_record(pointer, *types):
+    """A page record as the service returns it: newest entry first, no
+    pageVersion on the entries, the record's own pageType empty."""
+    return {"pageType": None, "pageVersion": 1, "pageDataUrl": pointer,
+            "versionHistory": [{"pageType": t, "pageDownloadPath": f"path/{i}"}
+                               for i, t in enumerate(types)]}
+
+
+def test_readback_takes_the_page_type_from_the_history_entry_at_the_pointer():
+    record = _page_record("path/0", "live", "draft")
+    assert rc.page_type_at_pointer(record) == "live"
+    assert rc.published_readback_refusals(_readback(record), page_id=PAGE) == []
+
+
+@pytest.mark.parametrize("record", [
+    _page_record("path/0", "draft"),
+    _page_record("path/0", "draft", "live"),  # a live entry not at the pointer
+    _page_record("path/9", "live"),
+    _page_record(None, "live"),
+    {"pageType": None, "pageVersion": 1},
+])
+def test_readback_without_live_at_the_pointer_is_not_published(record):
+    assert rc.published_readback_refusals(_readback(record), page_id=PAGE)
 
 
 def test_page_autosave_default_is_draft(store):
@@ -228,7 +276,7 @@ def test_plan_publishes_only_after_record_and_gate(store, tmp_path):
     assert before["publish"] is False and before["publish_refused"]
     after = b.emit_rest_save_plan(**_save_kwargs(approval=ref, evidence_root=_evidence(tmp_path)))
     assert after["publish"] is True
-    assert _save_step(after)["body"]["pageType"] == "published"
+    assert _save_step(after)["body"]["pageType"] == "live"
     assert "publish_refused" not in after
 
 

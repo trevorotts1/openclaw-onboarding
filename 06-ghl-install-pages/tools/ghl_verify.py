@@ -73,6 +73,7 @@ if _TOOLS_DIR not in sys.path:
     sys.path.insert(0, _TOOLS_DIR)
 
 import browser_manager  # noqa: E402  (browser_session — the singleton gateway)
+import ghl_rest_canvas  # noqa: E402  (editor_shape_refusals)
 import ghl_builder  # noqa: E402  (render_check, verify_url, browser_cmd, may_publish)
 import ghl_evidence  # noqa: E402  (S06-08 tenant contract + evidence scrubber)
 
@@ -935,6 +936,11 @@ def _supplementary_errors(page: dict) -> list[str]:
     by verify_page's existing rule. Never sets PASS True; never clears errors.
     """
     out: list[str] = []
+    # ``page_data`` is the blob read back after the save. A render check passes
+    # a page the editor cannot open, so the shape is refused here.
+    if "page_data" in page:
+        out += [f"editor_shape: {why}"
+                for why in ghl_rest_canvas.editor_shape_refusals(page["page_data"])]
     for item in page.get("supplementary") or []:
         if not isinstance(item, dict):
             out.append(f"{SUPPLEMENTARY_ERROR_PREFIX}: malformed entry {item!r}")
@@ -966,6 +972,8 @@ def verify_page(
     """Run the SINGLE real check for one built page and return its raw record.
 
     ``page`` carries at least ``{step|name, page_id, preview_url, marker}``.
+    Add ``page_data`` (the blob read back from ``pageDataDownloadUrl``) and a
+    shape the page editor cannot open is ``PASS: False``.
 
     In LIVE mode (``live=True``), the check is ``ghl_builder.render_check``
     (headless browser, waits for hydration, captures RENDERED DOM + PNG +

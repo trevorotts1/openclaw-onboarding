@@ -2020,8 +2020,9 @@ def emit_rest_save_plan(
     verify_step = {
         "step": "verify_preview",
         "action": "verify_all",
-        "call": "ghl_verify.verify_all(run_dir, [{page_id, preview_url, marker, step}]) "
-                "-> ghl_builder.render_check",
+        "call": "ghl_verify.verify_all(run_dir, [{page_id, preview_url, marker, step, "
+                "page_data}]) -> ghl_builder.render_check; page_data is the blob "
+                "read back from the saved record's pageDataDownloadUrl",
         "page_id": page_id,
         "url": preview_url,
         "marker": marker,

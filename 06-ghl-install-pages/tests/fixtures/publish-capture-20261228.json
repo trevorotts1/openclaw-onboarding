@@ -1,0 +1,9 @@
+{
+  "recorded": "2026-12-28, Skill 6 autosave POST with pageType live; two pages read back with live at the pointer. The editor's Publish button was not captured.",
+  "method": "POST",
+  "path": "/funnels/builder/autosave/<id>",
+  "body_fields": ["funnelId", "integrations", "manualSave", "pageData", "pageType", "pageVersion"],
+  "pageType": "live",
+  "status": 201,
+  "refused": {"pageType": "published", "status": 422}
+}
