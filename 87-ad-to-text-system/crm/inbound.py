@@ -300,16 +300,17 @@ _SIGNAL_STARTS = tuple(
     "refrain withdr revok revoc prohib forbid unauthoriz intrus invasi gdpr ccpa lawsuit litig violat illegal fraud "
     "phish stalk disrespect irritat frustrat nuisance unwelcom uninvit inappropriat offens disgust deactivat unsu "
     "unscri suspend expung exclud unlist decease insist rechaz anul retiren retirenme retireme saquen saqueme "
-    "approach warning sacame sacarme quiten quitame quitenme quiteme quitarme callate callense olviden olvidense olvidate olvidese "
+    "cancl remve rmove romove uninterested blacklist approach warning sacame sacarme quiten quitame quitenme quiteme quitarme callate callense olviden olvidense olvidate olvidese "
     "pierdan".split())
 _SIGNAL_WORDS = frozenset("opt optout opting sue dnc tcpa fcc wtf alto pare paren parar deja deje dejen dejame "
                           "dejeme dejenme shut screw piss hate harto harta dnd stp sotp stahp mute hush shush "
                           "objecting objection bugging police ftc gtfo foh kys farewell ciao chao chau vete decline dealings pierda "
-                          "largate larguese larguense hell holla outta olvidalo".split())
+                          "largate larguese larguense hell holla outta olvidalo stpo ahorrense ahorrate ahorrese loser losers idiot idiots moron morons "
+                          "asshole assholes bitch jerk jerks scumbag clown clowns bullshit fu gfy".split())
 _NO_WORDS = frozenset("no not never nunca ni without cannot dont cant wont didnt doesnt wouldnt shouldnt isnt".split())
 _CONTACT_STARTS = tuple("text txt messag msg sms contact send writ reach call number phone list mensaje texto "
                         "escrib mand envi numero lista llam communicat correspond notif promo advert subscri inbox "
-                        "outreach follow comunic notific anunci publicidad recibir reciba".split())
+                        "outreach follow busc busqu sigan marqu marcarm comunic notific anunci publicidad recibir reciba".split())
 _WANT_WORDS = frozenset("more longer mas want need wish interested interest quiero deseo interesa interesado "
                         "interesada".split())
 _SHORT_WORDS = frozenset("done enough leave alone away lost off end forget lose bye goodbye adios nah nope pass paso fuera".split())
@@ -326,28 +327,56 @@ _PAIRS = tuple(f" {pair} " for pair in (
     "never registered,didnt sign,not sign,passed away,wrong person,wrong guy,wrong lady,too many,too often,"
     "want nothing,another direction,ill pass,well pass,no soy,no mas,no deseo,su lista,tu lista,su sistema,su base,"
     "sus contactos,hasta nunca,not for,all set,hard pass,my line,hit me,your distance,"
-    "good here,good thanks,leave my,number alone,close out,close our,ya no,mejor no,bien asi,de opinion,changed my,"
+    "good here,good thanks,leave my,number alone,close out,close our,ya no,mejor no,bien asi,de opinion,changed my,no thanks,no thank,no thx,no ty,no gracias,thanks anyway,nah thanks,nah im,"
+    "enough is,thats enough,enough already,es suficiente,nunca mas,end it,bug off,buzz off,screw off,sod off,"
+    "butt out,zip it,lay off,knock it,goodbye forever,bye forever,forget it,forget about,forget me,lose me,"
+    "lost interest,mind your,my wishes,plz no,pls no,last warning,wipe my,wipe all,"
     "dio mi,dieron mi,saber nada,quiero nada").split(","))
 # Words from every group, anywhere in the text.
 _TOGETHER = tuple(tuple(frozenset(group.split()) for group in groups) for groups in (
     ("wrong", "number"),
     ("dont never not no", "more", "these those them"),
     ("why", "my", "phone number"),
-    ("done finished through", "with", "you your these this them texts messages company service services conversation"),
+    ("why", "you", "text texting message messaging msg contacting calling"),
+    ("notification notifications alerts messages texts", "off"),
+    ("salir salirme salgo", "lista sistema base contactos grupo"),
+    ("number numero", "pierde pierdete"),
+    ("done finished through", "with", "you your these this them it all texts messages company service services conversation"),
     ("number numero", "gave got get dio dieron consiguio consiguieron sacaron obtuvo obtuvieron"),
     ("number numero", "lose forget olvida"),
     ("leave leaving count keep", "out", "me us number name"),
     ("cansado cansada demasiado demasiados demasiadas tanto tantos", "mensaje mensajes texto textos llamadas"),
 ))
-_STOP_SIGNS = frozenset("\U0001f6d1\U0001f6ab\u26d4\U0001f4f5\u270b\U0001f91a\U0001f590")
-
-
-# A discount is a price: "off" straight after a percentage or a money amount is not judged.
-_DISCOUNT = re.compile(r"((?:[$\u00a3\u20ac] ?[0-9][0-9.,]*|[0-9] ?(?:%|percent|dollars?|dolares|bucks)) ?)off(?![a-z0-9'])")
+_STOP_SIGNS = frozenset("\U0001f6d1\U0001f6ab\u26d4\U0001f4f5\u270b\U0001f91a\U0001f590\U0001f595\U0001f44e")
+# Refusals and dismissals that need their words in order, however long the text around them.
+_REFUSED = re.compile(
+    # "not ... interested": the refusal close before the interest.
+    r" (?:not|never) (?:\S+ ){0,3}(?:interested|interest) "
+    r"| no (?:estoy |estamos |me |nos )(?:\S+ ){0,2}(?:interesad[oa]s?|interesa) | no tengo (?:ningun )?interes "
+    # "don't want this / to hear", "no quiero mas".
+    r"| (?:not|dont|never|no) (?:\S+ ){0,2}(?:(?:want|wish) (?:this|these|any|it|them|that|more|your)|need (?:these|your)"
+    r"|(?:want|wish) to (?:receive|hear|be (?:contacted|texted|messaged|called|bothered|on)|get (?:any|these|your|texts|messages))) "
+    r"| no (?:(?:los|las|lo|me) )?(?:quiero|deseo) (?:mas|nada|sus|su|esto|estos|estas|saber|recibir) "
+    r"| no (?:los|las|lo) (?:quiero|deseo) "
+    # "it has to end", "I want this to end".
+    r"| (?:this|these|it|texts|messages) (?:has|have|needs|need|gotta|got|must) to end | want (?:this|these|it|them) to end "
+    # declines and dismissals.
+    r"| thank(?:s| you) but no | (?:i|we) (?:will|gonna) pass (?!(?:the|this|it|that|by|on|along|your|my) )"
+    r"| (?:went|going|go) (?:with (?:another|someone|a different)|elsewhere) | not my (?:thing|cup) | get a life "
+    r"| stay away from (?:me|us|my) | respect my privacy | answer is no "
+    # wanting out, and ending the talk.
+    r"| want out (?!of town )| (?:get|take) me out of (?:this|these|your) | take (?:this|my|the) number out "
+    r"| (?:quiero|deseo) salir de (?:esto|esta|su) | (?:we are|were|we re) done here "
+    r"| conversation (?:is )?over (?!(?:the|a|zoom|text|email|coffee|lunch|dinner) )| end of (?:discussion|conversation) | give it a rest |"
+    r"(?<! i) f (?:u|you) | (?:not|dont|never) include me "
+    r"| save your (?:time|breath) | no use for (?:you|your|this|these|it) |"
+    r" not buying (?!(?:a|an|the|another|new|one|it) )| number (?:now )?belongs to | not the person (?:you|u) ")
 
 
 def _signal(flat):
-    text = " ".join(re.findall(r"[a-z0-9']+", _DISCOUNT.sub(r"\1", flat)))
+    text = " ".join(re.findall(r"[a-z0-9']+", flat))
+    text = re.sub(r"(?<=[a-z])0|0(?=[a-z])", "o", text)  # "st0p"
+    text = re.sub(r"(?<![a-z0-9'])(?:[a-z] ){2,}[a-z](?![a-z0-9'])", lambda m: m[0].replace(" ", ""), text)  # "s t o p"
     for pattern, word in _SPELLING:
         text = pattern.sub(word, text)
     words = text.split()
@@ -359,7 +388,8 @@ def _signal(flat):
             or any(pair in joined for pair in _PAIRS)
             or negated and any(f" {pair} " in joined for pair in ("me interesa", "hear from", "to hear", "to receive", "in touch"))
             or any(all(not group.isdisjoint(joined.split()) for group in groups) for groups in _TOGETHER)
-            or joined in (" dont ", " please dont ")
+            or joined in (" dont ", " please dont ", " seriously ", " ugh ", " smh ", " bruh ", " beat it ", " jog on ", " salir ")
+            or _REFUSED.search(joined) is not None
             or not _STOP_SIGNS.isdisjoint(flat)
             or len(short := _NOISE.sub(" ", text).split()) <= 6 and not _SHORT_WORDS.isdisjoint(short)
             or any(c.isalpha() and not "a" <= c <= "z" for c in flat))  # a script the rule cannot read

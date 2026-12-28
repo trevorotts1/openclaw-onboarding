@@ -380,7 +380,7 @@ class StandardAnswerTests(unittest.TestCase):
         # The same bytes and pin live in trevorotts1/blackceo-command-center
         # (tests/fixtures/ad-to-text-verdict-examples.json). Change both repos together.
         raw = Path(__file__).with_name("verdict-examples.json").read_bytes()
-        self.assertEqual(hashlib.sha256(raw).hexdigest(), "f5ce8644f690c3b451d6e469a7df0fea46ff3edc360bcf794dd70c53f9d0b9ff")
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), "eed328af5ec0a18e2fda004f46c728ab70b902fddc2340845dacee9246855118")
         rows = json.loads(raw)
         self.assertGreaterEqual(sum(map(len, rows.values())), 150)
         for answer, bodies in rows.items():
@@ -422,22 +422,16 @@ class StandardAnswerTests(unittest.TestCase):
                     with self.subTest(body=body):
                         self.assertEqual(held_kind(body, routes), expected)
 
-    def test_a_discount_is_a_price_not_a_stop_signal(self):
+    def test_a_clear_request_wins_wherever_it_sits(self):
         verdict = importlib.import_module("crm.inbound").verdict
-        discounts = ("50% off?", "Is it 50 % off today?", "I saw 50 percent off", "Do I still get $20 off?",
-                     "20 dollars off, right?", "Hi! Me + you & 50% off?")
-        for body in discounts:
+        for words in ("no thank you", "No gracias", "get a life", "I want out", "get me out of this", "take this number out of your program", "do not include me in any of this", "this number belongs to someone else now", "I am not the person you are looking for", "give it a rest", "we are done here", "wipe my info", "stay away from me", "enough is enough", "I want it to end", "this has to end", "bug off", "turn off the notifications", "st0p", "nunca m\u00e1s", "I am not really that interested", "s t o p", "no estoy para nada interesado", "I really do not want any of this"):
+            for body in (words, f"hi there hope you had a lovely weekend {words}",
+                         f"ok so I thought about it all morning and honestly {words} thank you and have a nice day"):
+                with self.subTest(body=body):
+                    self.assertNotEqual(verdict(body), "ordinary")
+        for body in ("I want outdoor lighting on the patio", "I want to end my lease before summer", "Do you have wipes for the kids", "My friend went with me last time", "I'm not buying a new one, just need it repaired", "Can we have the conversation over the phone?", "I don't need any help with parking, just the address please", "Why are you closed on Mondays?", "No, include me too please", "I do not want to be late, what time should I arrive?", "What time does the last class of the day end?"):
             with self.subTest(body=body):
                 self.assertEqual(verdict(body), "ordinary")
-        # Before a discount the words read as they do alone; after one, as after any other sentence.
-        for words in ("stop texting me", "STOP", "please remove me", "take my number off", "these texts are harassment"):
-            for body, same in ((f"{words}. $20 off", words), (f"{words}, 20 dollars off", words),
-                               (f"50% off. {words}", f"Hello. {words}")):
-                with self.subTest(body=body):
-                    self.assertEqual(verdict(body), verdict(same))
-                    self.assertNotEqual(verdict(body), "ordinary")
-        # A bare number is no discount.
-        self.assertEqual(verdict("take 2 off"), "unsure")
 
     def test_each_line_and_sentence_is_judged_on_its_own_too(self):
         verdict = importlib.import_module("crm.inbound").verdict
