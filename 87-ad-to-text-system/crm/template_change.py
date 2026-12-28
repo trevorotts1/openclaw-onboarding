@@ -36,7 +36,7 @@ def verify_held(api, bridge, plan, bindings):
             raise InstallationBlocked("Rollback workflow identity changed")
     else:
         raise InstallationBlocked("Reconcile this workflow before restoring")
-    if (doc.get("status") != "draft" or doc.get("warnings") or
+    if (doc.get("status") != "draft" or doc.get("statusUnset") or doc.get("warnings") or
             workflow_digest(doc["definition"], bridge) not in (bindings["rollbackHeldDigest"], bindings["workflowDigest"])):
         raise InstallationBlocked("Restore requires a recognized paused workflow")
 
