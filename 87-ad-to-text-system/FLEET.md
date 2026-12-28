@@ -23,6 +23,15 @@ For production also supply pilotRef, qcModel, reviewer, implementer, lowerCostRe
 
 Run `python3 -B release_packet.py STAGE RECORD SIGNING_KEY NEW_SERVER_FILE` only with actual release authority. The command writes a local private packet without starting a service. Install each configuration in its own trust boundary. Preserve exact JSON strings in the server environment. A changed profile, pilot list, service key set, guide manifest or paired version needs a new signed packet. Never disable signature verification to recover access.
 
+## Give Command Center the receiver's keyring
+
+Command Center verifies every signed incoming text itself. Without `AD_TO_TEXT_GHL_KEYRING` in its server environment it answers 403 "Signed inbound verification key is unavailable". The value is the same absolute path as `AD_TO_TEXT_GHL_KEYRING` in the receiver settings (see [EVENTS.md](EVENTS.md)). Command Center must run on a host and under a service account that can read that file. It is not part of the signed packet.
+
+- Production: add `AD_TO_TEXT_GHL_KEYRING='/absolute/private/keyring.json'` to the Command Center settings file named by commandCenterEnvFile, next to the other independently provisioned server settings, before running provision.py. Provisioning and `--check` refuse a missing or different value.
+- Pilot: the host settings file is frozen, so `owner_install.py bind --receiver-settings RECEIVER_SETTINGS` writes the path to `registration/ghl-keyring-path.txt` (mode 0600) for the pilot launcher. The launcher in the installed Command Center must be a version that reads this file. Provisioning refuses a missing or different file.
+
+Key rotation needs no path change or restart: the receiver replaces the file at the same path and Command Center reads it for every message. If you move the keyring, update the receiver settings and the Command Center value together, then restart both. Each discovered key carries a local expiry 30 days after discovery which is not renewed automatically.
+
 ## Central account activation
 
 Use the signed centralOrigin HTTPS origin with no path or trailing slash. It must match ATS_ORIGIN on the single Vercel project. Each registration uses the verified direct Command Center origin and owner. Follow central/README.md in the Command Center repo to register the signed release using the trusted operator environment. Keep PORTAL keys server-side. A different owner, grant, origin or release requires coordinated revocation. The guideRoot is an offline signing input. Only the shared private media library serves playback.

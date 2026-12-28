@@ -22,7 +22,8 @@ from urllib.parse import urlsplit
 
 from isolation import EDGE_FILE, LANES, access_record, check_lane, private
 from owner_binding import plugin_entry, read_environment, require, unique, verify_host, verify_owner_line, verify_pilot_line
-from provision import encode, identity, read, roster as validate_roster, save, state_path
+from provision import (SettingError, encode, identity, keyring_path, read, roster as validate_roster,
+                       save, state_path)
 
 
 def read_db(path):
@@ -257,7 +258,10 @@ def setting_text(settings):
 
 
 def write_host(path, settings):
-    content = setting_text(settings)
+    write_text(path, setting_text(settings))
+
+
+def write_text(path, content):
     with path.open("x", encoding="utf-8") as out:
         out.write(content)
         out.flush()
@@ -338,8 +342,12 @@ def service_roster(plan, who, services):
     return profile
 
 
-def bind(folder, target, *, state_dir=None):
+def bind(folder, target, *, state_dir=None, receiver_settings=None):
     from owner_routes import verify_routes
+    if receiver_settings is None:
+        raise SettingError("Pass --receiver-settings with the private receiver settings file "
+                           "that provision.py will use. It names AD_TO_TEXT_GHL_KEYRING.")
+    keyring = keyring_path(read(receiver_settings))
     inputs, marker, database = prepared_inputs(folder, target)
     plan, who, _, _, direct, old = inputs
     if marker.name == "owner-only.json" or (target/"registered-line.json").exists():
@@ -387,6 +395,8 @@ def bind(folder, target, *, state_dir=None):
     env_path = output/"command-center.env"
     write_host(env_path, settings)
     verify_host(env_path, roster)
+    # The pilot launcher hands this path to Command Center as AD_TO_TEXT_GHL_KEYRING.
+    write_text(output/"ghl-keyring-path.txt", keyring+"\n")
     save(output/"pilot-roster.json", [roster])
     save(output/"service-access.json", access_files)
     save(output/"state-paths.json", {"stateDir":str(state_dir),"receiverSocket":socket_path})
@@ -449,11 +459,13 @@ if __name__ == "__main__":
     parser.add_argument("destination", type=Path)
     parser.add_argument("--stage", type=Path)
     parser.add_argument("--state-dir", type=Path)
+    parser.add_argument("--receiver-settings", type=Path)
     args = parser.parse_args()
     try:
         folder = private(args.evidence, True)
         require((args.stage is not None) == (args.phase == "gateway"))
         require(args.state_dir is None or args.phase == "bind")
+        require(args.receiver_settings is None or args.phase == "bind")
         if args.phase == "gateway":
             gateway(folder, args.destination, private(args.stage,True))
         elif args.phase == "register-line":
@@ -461,9 +473,11 @@ if __name__ == "__main__":
         elif args.phase == "stage-host":
             stage_host(folder, args.destination)
         elif args.phase == "bind":
-            bind(folder, args.destination, state_dir=args.state_dir)
+            bind(folder, args.destination, state_dir=args.state_dir,
+                 receiver_settings=args.receiver_settings)
         else:
             prepare(folder, args.destination, owner_only=args.phase == "prepare-owner")
         print("Private installation phase complete. Skill 87 remains disabled.")
     except Exception as exc:
-        sys.exit("Installation stopped. Preserve incomplete files for review. " + type(exc).__name__)
+        sys.exit("Installation stopped. Preserve incomplete files for review. "
+                 + (str(exc) if isinstance(exc, SettingError) else type(exc).__name__))
