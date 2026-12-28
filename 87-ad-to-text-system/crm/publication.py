@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+import importlib
 from pathlib import Path
 import re
 from urllib.parse import urlsplit
@@ -130,7 +131,7 @@ def _public(plan, fragment, paused):
 def _page_evidence(page_id):
     """The owner's real approval for this exact page. Never create or infer one here."""
     try:
-        from . import page_evidence
+        page_evidence = importlib.import_module(".page_evidence", __package__)
     except ImportError:
         raise InstallationBlocked(
             f"Publishing needs the owner's publish approval for page {page_id}; "
