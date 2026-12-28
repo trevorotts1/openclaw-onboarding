@@ -7,11 +7,16 @@ authorization/saveResponse/webhookResponse) and a top-level Customer Replied tri
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib
 import json
 import unittest
+from types import SimpleNamespace
 
 guard_credential = importlib.import_module("crm.guard_credential")
+# Invented stand-in for the picker's opaque token id, and the pin approved guard settings record.
+TOKEN = "invented-picker-token-id"
+PIN = hashlib.sha256(TOKEN.encode()).hexdigest()
 
 
 def fixture():
@@ -220,6 +225,7 @@ class GuardGraphWiringTests(unittest.TestCase):
         fixture.setUp()
         self.plan, self.bindings = fixture.plan, fixture.bindings
         self.guard, self.capture, self.graph = fixture.guard, fixture.capture, fixture.graph
+        self.guard["credentialSha256"] = PIN
         # The captured guard shape: an explicit unbound authorization before the UI save.
         self.capture["nodes"]["guard"]["attributes"]["authorization"] = {"type": "NONE", "data": None}
         self.graph["actions"][0]["attributes"]["authorization"] = {"type": "NONE", "data": None}
@@ -232,7 +238,7 @@ class GuardGraphWiringTests(unittest.TestCase):
     def bound(self, atype="BEARER_TOKEN", data=None):
         graph = copy.deepcopy(self.graph)
         graph["actions"][0]["attributes"]["authorization"] = {
-            "type": atype, "data": {"name": "Guard key"} if data is None else data}
+            "type": atype, "data": {"token": TOKEN} if data is None else data}
         return graph
 
     def test_saved_bearer_authorization_delta_is_accepted(self):
@@ -292,9 +298,11 @@ class GuardGraphWiringTests(unittest.TestCase):
         from crm.guard_credential import saved_bearer_authorization_delta
         before = copy.deepcopy(self.graph["actions"][0]["attributes"])
         after = self.bound()["actions"][0]["attributes"]
-        self.assertTrue(saved_bearer_authorization_delta(before, after))
-        self.assertFalse(saved_bearer_authorization_delta(before, before))
-        self.assertFalse(saved_bearer_authorization_delta(before, self.bound(atype="BASIC_AUTH")["actions"][0]["attributes"]))
+        self.assertTrue(saved_bearer_authorization_delta(before, after, PIN))
+        self.assertFalse(saved_bearer_authorization_delta(before, after, None))
+        self.assertFalse(saved_bearer_authorization_delta(before, before, PIN))
+        self.assertFalse(saved_bearer_authorization_delta(
+            before, self.bound(atype="BASIC_AUTH")["actions"][0]["attributes"], PIN))
 
 
 class GuardGraphBridgeTests(unittest.TestCase):
@@ -316,11 +324,142 @@ class GuardGraphBridgeTests(unittest.TestCase):
         bridge.bindings["workflowDigest"] = workflow_digest(graph)
         bridge.obs["definition"] = graph
         self.assertIs(bridge.call(), True)
+        bridge.f.guard["credentialSha256"] = PIN
         graph["actions"][0]["attributes"]["authorization"] = {"type": "BEARER_TOKEN",
-                                                              "data": {"name": "Guard key"}}
+                                                              "data": {"token": TOKEN}}
         bridge.bindings["workflowDigest"] = workflow_digest(graph)
         bridge.obs["definition"] = graph
         self.assertIs(bridge.call(), True)
+
+
+def screen_fixture(pin=PIN, connection=False):
+    """A capture shaped like the CRM screen's own save: raw body, revision condition, no connection key."""
+    from crm.tests import test_production
+    f = test_production.ClaimGraphTests()
+    f.setUp()
+    f.plan["name"] = "Synthetic workflow"
+    if pin:
+        f.guard["credentialSha256"] = pin
+    nodes = f.capture["nodes"]
+    nodes["guard"] = {"type": "custom_webhook", "attributes": {
+        "url": "$ATS.GUARD_URL", "body": {"contentType": "application/json", "rawData": "$ATS.GUARD_BODY"},
+        "authorization": {"type": "NONE", "data": None}}}
+    if connection:
+        nodes["guard"]["attributes"]["connectionRef"] = "$ATS.CONNECTION_REF"
+    nodes["eligible"] = {"type": "if_else", "attributes": {"branches": [{"segments": [{"conditions": [
+        {"conditionSubType": "$ATS.DECISION_FIELD", "conditionValue": "$ATS.CLAIMED"},
+        {"conditionSubType": "$ATS.RESPONSE_CAMPAIGN_FIELD", "conditionValue": "$ATS.CAMPAIGN_ID"},
+        {"conditionSubType": "$ATS.RESPONSE_REVISION_FIELD", "conditionValue": "$ATS.REVISION"}]}]}]}}
+    return f
+
+
+def compile_screen(f):
+    from crm.skill44 import TRIGGER, compile_draft
+    f.capture.update(guardBinding=f.guard, driver="skill44-draft", trigger=TRIGGER)
+    sections = {"skill44": {"workflowFolderId": "folder-id", "reference": {"version": 1}},
+                "workflowCapture": f.capture, "guard": f.guard}
+    client = SimpleNamespace(scope=f.guard["scope"], _section=sections.__getitem__,
+                             check_location=lambda: None, workflow_capture=lambda *_: f.capture,
+                             check_workflow_graph=lambda *_, **__: None)
+    bindings = dict(f.bindings, workflowApi="managed")
+    return client, bindings, compile_draft(client, f.plan, bindings)
+
+
+class StoredFormAndPinTests(unittest.TestCase):
+    """Body and revision are saved as text; the only credential that may appear is the pinned one."""
+
+    def setUp(self):
+        from crm.skill44 import definition
+        self.f = screen_fixture()
+        self.client, self.bindings, self.draft = compile_screen(self.f)
+        self.graph = definition(self.draft["templates"], self.draft["trigger"], self.draft["allowMultiple"])
+
+    def verify(self, graph, guard=None):
+        from crm.routes import verify_saved_graph
+        return verify_saved_graph(self.f.plan, self.bindings, self.f.capture, guard or self.f.guard,
+                                  graph, managed=True)
+
+    def bound(self, **authorization):
+        graph = copy.deepcopy(self.graph)
+        graph["actions"][0]["attributes"]["authorization"] = {
+            "type": "BEARER_TOKEN", "data": {"token": TOKEN}, **authorization}
+        return graph
+
+    def refused(self, graph, guard=None):
+        from crm.journal import InstallationBlocked
+        with self.assertRaises(InstallationBlocked):
+            self.verify(graph, guard)
+
+    @staticmethod
+    def body(graph):
+        return graph["actions"][0]["attributes"]["body"]
+
+    @staticmethod
+    def revision(graph):
+        return graph["actions"][1]["attributes"]["branches"][0]["segments"][0]["conditions"][2]
+
+    def test_compile_writes_text_and_no_connection_value(self):
+        from crm.routes import guard_contract
+        raw = self.body(self.graph)["rawData"]
+        self.assertIsInstance(raw, str)
+        self.assertEqual(json.loads(raw), guard_contract(self.f.plan, self.f.guard))
+        self.assertEqual(self.revision(self.graph)["conditionValue"], "4")
+        self.assertEqual(set(self.draft["templates"][0]["attributes"]), {"url", "body", "authorization"})
+
+    def test_same_body_in_other_formatting_is_the_same_body(self):
+        graph = copy.deepcopy(self.graph)
+        body = self.body(graph)
+        body["rawData"] = json.dumps(json.loads(body["rawData"]), indent=4, sort_keys=True)
+        self.verify(graph)
+
+    def test_any_other_body_or_revision_is_refused(self):
+        raw = json.loads(self.body(self.graph)["rawData"])
+        duplicate = self.body(self.graph)["rawData"].replace("{", '{"revision":999,', 1)
+        for text in (json.dumps(dict(raw, campaignId="other")), json.dumps(dict(raw, revision="4")),
+                     json.dumps(dict(raw, revision=True)), json.dumps(dict(raw, extra=1)), duplicate, "{"):
+            graph = copy.deepcopy(self.graph)
+            self.body(graph)["rawData"] = text
+            with self.subTest(body=text):
+                self.refused(graph)
+        for value in ("04", "4.0", " 4", "5", True):
+            graph = copy.deepcopy(self.graph)
+            self.revision(graph)["conditionValue"] = value
+            with self.subTest(revision=value):
+                self.refused(graph)
+
+    def test_only_the_pinned_credential_is_accepted(self):
+        self.assertEqual(self.verify(self.bound()), self.draft["templates"][0]["id"])
+        for name, authorization in (("other id", {"data": {"token": "another-invented-id"}}),
+                                    ("extra data field", {"data": {"token": TOKEN, "name": "x"}}),
+                                    ("renamed field", {"data": {"name": TOKEN}}),
+                                    ("number", {"data": {"token": 7}}),
+                                    ("extra authorization field", {"credentialId": "x"}),
+                                    ("other type", {"type": "BASIC_AUTH"})):
+            with self.subTest(name):
+                self.refused(self.bound(**authorization))
+        unpinned = {key: value for key, value in self.f.guard.items() if key != "credentialSha256"}
+        self.refused(self.bound(), unpinned)
+        elsewhere = self.bound()
+        elsewhere["actions"][3]["attributes"]["authorization"] = self.bound()["actions"][0]["attributes"]["authorization"]
+        self.refused(elsewhere)
+
+    def test_without_a_pin_the_connection_value_is_still_required(self):
+        from crm.journal import InstallationBlocked
+        with self.assertRaisesRegex(InstallationBlocked, "lacks its deployment bindings"):
+            compile_screen(screen_fixture(pin=None))
+        compile_screen(screen_fixture(pin=None, connection=True))
+
+    def test_digest_of_a_readback_ignores_only_the_pinned_binding(self):
+        from crm.provider import workflow_digest
+        approved = workflow_digest(self.graph)
+        self.assertEqual(workflow_digest(self.bound(), self.client), approved)
+        self.assertNotEqual(workflow_digest(self.bound()), approved)
+        self.assertNotEqual(workflow_digest(self.bound(data={"token": "another-invented-id"}), self.client), approved)
+        changed = self.bound()
+        changed["actions"][0]["attributes"]["url"] += "x"
+        self.assertNotEqual(workflow_digest(changed, self.client), approved)
+        external = {"actions": [self.bound()["actions"][0], {"id": "end", "type": "end", "attributes": {}}]}
+        self.assertEqual(workflow_digest(external, self.client), workflow_digest(external))
 
 
 if __name__ == "__main__":
