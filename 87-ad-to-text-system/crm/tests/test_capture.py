@@ -239,9 +239,9 @@ class FullRunTests(Base):
         for jargon in ("digest", "registry", "schema", "$ATS", PIN):
             self.assertNotIn(jargon, text)
         self.assertIn("assigned to CRM user usersample", text)
-        del self.answers["guardCredentialSha256"], self.answers["ownerUserId"]
+        self.assertIn("Attaching the domain makes the saved page reachable at its address", text)
+        del self.answers["ownerUserId"]
         _, text = self.run_tool()
-        self.assertIn("password for the reply safety check is not recorded yet", text)
         self.assertIn("not assigned to a CRM user", text)
 
     def test_unsettled_end_steps_keep_records_and_refuse(self):
@@ -340,17 +340,35 @@ class RefusalTests(Base):
         self.refused("No single saved campaign on this board.", campaigns=0)
 
     def test_guard_credential_and_owner_statements_are_never_filled_in(self):
-        self.answers["guardCredentialSha256"] = "not a fingerprint"
-        self.refused("Answer 'guardCredentialSha256'")
-        del self.answers["guardCredentialSha256"]
-        job = capture.job_from_board(self.board(), self.profile)
-        plan = install_plan(job, "scope only")
-        facts = capture.crm_facts(capture.ReadOnlyHighLevel(LOC), plan)
-        self.assertNotIn("credentialSha256", capture.build(job, plan, facts, self.answers)["guard"])
+        self.answers["guardCredentialSha256"] = "pasted-by-mistake"
+        _, text = self.run_tool()
+        self.assertNotIn("pasted-by-mistake", text)
+        self.refused("Never put the password itself there")
         self.answers = dict(ANSWERS, noOtherAutoReplies="yes")
         self.refused("Answer 'noOtherAutoReplies'")
         self.answers = dict(ANSWERS, onlyRoute=False)
         self.refused("Answer 'onlyRoute'")
+
+    def test_missing_guard_digest_shows_the_summary_then_refuses(self):
+        del self.answers["guardCredentialSha256"]
+        for extra in ((), ("--approve", "000000000000")):
+            result, text = self.run_tool(*extra)
+            self.assertEqual(result, 1, text)
+            for part in ("Please check what will be saved.", "Nothing was saved. Still needed:",
+                         "guardCredentialSha256", "authorization.data.token", "LT1, step 8",
+                         "filed by permission revision", "after a new grant, run and approve again"):
+                self.assertIn(part, text)
+            self.assertNotIn("Approve with", text)
+            self.assertEqual(self.records(), {})
+
+    def test_everything_missing_is_listed_in_one_run(self):
+        self.answers, self.crm.tags, self.crm.sample = {}, [], []
+        result, text = self.run_tool("--session")
+        self.assertEqual(result, 1, text)
+        for part in ("Working hours: not given yet", '"ats-priority-ab1u"', "'appOrigin'", "'noOtherAutoReplies'",
+                     "'onlyRoute'", "'workingHours'", "'guardCredentialSha256'", "ZHC Ad to Text sample"):
+            self.assertIn(part, text)
+        self.assertEqual(self.records(), {})
 
     def test_lifecycle_records_have_no_recipe_yet(self):
         self.refused("No reviewed click recipe for handoff-active", "--command", "pause", "--command-revision", "2")
@@ -363,8 +381,9 @@ class GoalTests(Base):
         self.campaign.update(campaign)
         job = capture.job_from_board(self.board(), self.profile)
         plan = install_plan(job, "scope only")
-        facts = capture.crm_facts(capture.ReadOnlyHighLevel(LOC), plan)
-        return capture.build(job, plan, facts, self.answers)
+        self.missing = []
+        facts = capture.crm_facts(capture.ReadOnlyHighLevel(LOC), plan, self.missing)
+        return capture.build(job, plan, facts, self.answers, self.missing)
 
     def test_book(self):
         self.answers.update(calendarRequiredFieldsKnown=True, calendarDepositRulesKnown=True,
@@ -372,10 +391,10 @@ class GoalTests(Base):
         goal = dict(goal="book", timeZone="America/New_York", calendarId="calsample",
                     bookingLink="https://book.example.test/widget/bookings/garden")
         records = self.records_for(**goal)
-        self.assertEqual(records["calendar"]["slotDuration"], 30)
+        self.assertEqual((records["calendar"]["slotDuration"], self.missing), (30, []))
         del self.answers["calendarDepositRulesKnown"]
-        with self.assertRaisesRegex(InstallationBlocked, "calendarDepositRulesKnown"):
-            self.records_for(**goal)
+        self.records_for(**goal)
+        self.assertIn("calendarDepositRulesKnown", " ".join(self.missing))
 
     def test_qualify_by_field_name_and_id(self):
         goal = dict(goal="qualify", question="How big is it?", qualifyingAnswer="Small", stage="Interested")
@@ -383,15 +402,15 @@ class GoalTests(Base):
             records = self.records_for(crmField=field, **goal)
             self.assertEqual(records["agentActionCapture"]["actionBindings"]["fieldPath"], [path])
             self.assertIn(field, records["skill44"]["dependencyManifest"]["custom_fields"])
-        with self.assertRaisesRegex(InstallationBlocked, 'The workflow needs field "Colour"'):
-            self.records_for(crmField="Colour", **goal)
-        with self.assertRaisesRegex(InstallationBlocked, 'The workflow needs stage "Gone"'):
-            self.records_for(crmField="Garden size", **dict(goal, stage="Gone"))
+        self.records_for(crmField="Colour", **goal)
+        self.assertIn('The workflow needs field "Colour"', " ".join(self.missing))
+        self.records_for(crmField="Garden size", **dict(goal, stage="Gone"))
+        self.assertIn('The workflow needs stage "Gone"', " ".join(self.missing))
 
     def test_close_needs_the_owner_workflow(self):
         goal = dict(goal="close", price="10", terms="once", paymentSource="invoice", successEvent="paid")
-        with self.assertRaisesRegex(InstallationBlocked, "outcomeWorkflowId"):
-            self.records_for(**goal)
+        self.records_for(**goal)
+        self.assertIn("outcomeWorkflowId", " ".join(self.missing))
         self.answers.update(outcomeWorkflowId="paidflow", outcomeWorkflowSendsNothing=True)
         records = self.records_for(**goal)
         self.assertTrue(records["agentActionCapture"]["actionBindings"]["silentOutcome"])

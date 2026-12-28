@@ -39,6 +39,13 @@ from .workflow_folder import directory, request_fields, reviewed_operator
 SAMPLE = "ZHC Ad to Text sample"
 SESSION_FIELDS = ("principalBinding", "reference", "workflowFolderName", "workflowFolderId",
                   "folderEvidenceRef")
+# When the assistant stops and what it says last, in one place.
+STOP = {"stopBotTriggerCondition": "The customer says stop, clearly refuses, or says goodbye.",
+        "stopBotExamples": ["stop", "not interested"],
+        "finalMessage": "Understood. We will not keep messaging you."}
+NO_PIN = ("'guardCredentialSha256' in the answers file: the 64-character SHA-256 fingerprint of the saved "
+          "credential on the reply safety check (authorization.data.token on the saved guard step). It comes "
+          "from live test LT1, step 8. Never put the password itself there.")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 # The shipped guard sends {{contact.id}}, which Skill 44 counts as a custom field. Every
 # contact has it, so there is nothing to create.
@@ -171,8 +178,8 @@ def _names(rows):
     return found
 
 
-def crm_facts(api, plan):
-    """Everything only the CRM knows. GET only."""
+def crm_facts(api, plan, missing):
+    """Everything only the CRM knows. GET only. Items the CRM does not have are added to missing."""
     loc = api.location
     location = _get(api, "the account", f"/locations/{loc}", "location", dict)
     facts = {"locationName": location.get("name"), "companyId": location.get("companyId"),
@@ -216,28 +223,28 @@ def crm_facts(api, plan):
         if kind == "pipelines":
             rows = [*rows, *(s for row in rows if isinstance(row, dict) for s in row.get("stages") or [])]
         found = _names(rows)
-        for name in wanted:
-            require(name in found, f'The workflow needs {labels[kind]} "{name}". '
-                                   "Create it in the CRM, then run again.")
+        missing += [f'The workflow needs {labels[kind]} "{name}". Create it in the CRM, then run again.'
+                    for name in wanted if name not in found]
         if kind == "custom_fields" and plan["goal"] == "qualify":
             wanted_field = plan["goalFields"]["crmField"]
             matches = [r for r in rows if wanted_field in _names([r])]
-            require(len(matches) == 1, f'More than one CRM field matches "{wanted_field}".')
-            facts["qualifyFieldId"] = native_id(matches[0].get("id"))
+            require(len(matches) <= 1, f'More than one CRM field matches "{wanted_field}".')
+            facts["qualifyFieldId"] = native_id(matches[0].get("id")) if matches else "not-given"
     facts["needs"] = needs
     return facts
 
 
 # ---- building --------------------------------------------------------------
 
-def _answer(answers, key, message):
-    require(key in answers and answers[key] not in (None, ""), f"Answer '{key}' in the answers file: {message}")
-    return answers[key]
+def _answer(answers, key, message, missing):
+    if answers.get(key) in (None, ""):
+        missing.append(f"Answer '{key}' in the answers file: {message}")
+    return answers.get(key)
 
 
-def _confirmed(answers, key, message):
-    require(answers.get(key) is True,
-            f"Answer '{key}' with true in the answers file only if this is so: {message}")
+def _confirmed(answers, key, message, missing):
+    if answers.get(key) is not True:
+        missing.append(f"Answer '{key}' with true in the answers file only if this is so: {message}")
 
 
 def _guard(plan, connection):
@@ -273,7 +280,7 @@ def working_hours(answer):
     })
 
 
-def _actions(plan, facts, answers):
+def _actions(plan, facts, answers, missing):
     """Payloads follow the CRM's published Conversation AI action fields."""
     handoff = {
         "enabled": True, "handoverType": "custom",
@@ -286,12 +293,7 @@ def _actions(plan, facts, answers):
     # The campaign owner takes over. Their CRM user ID only adds the assignment.
     if answers.get("ownerUserId"):
         handoff["assignToUserId"] = native_id(answers["ownerUserId"])
-    stop = {
-        "enabled": True, "stopBotDetectionType": "Custom",
-        "stopBotTriggerCondition": "The customer says stop, clearly refuses, or says goodbye.",
-        "stopBotExamples": ["stop", "not interested"], "reactivateEnabled": False,
-        "finalMessage": "Understood. We will not keep messaging you.",
-    }
+    stop = {"enabled": True, "stopBotDetectionType": "Custom", "reactivateEnabled": False, **STOP}
     actions = [{"name": "ZHC ATS Stop", "type": "stopBot", "details": stop},
                {"name": "ZHC ATS Handoff", "type": "humanHandOver", "details": handoff}]
     extra = {"ownerPath": ["examples", 0]}
@@ -310,8 +312,9 @@ def _actions(plan, facts, answers):
             "contactUpdateExamples": [fields["qualifyingAnswer"]]}})
         extra["fieldPath"] = ["contactFieldId" if by_id else "description"]
     elif plan["goal"] == "close":
-        workflow = native_id(_answer(answers, "outcomeWorkflowId", "the CRM workflow that records the payment."))
-        _confirmed(answers, "outcomeWorkflowSendsNothing", "that workflow sends no messages.")
+        workflow = native_id(_answer(answers, "outcomeWorkflowId", "the CRM workflow that records the payment.",
+                                     missing) or "not-given")
+        _confirmed(answers, "outcomeWorkflowSendsNothing", "that workflow sends no messages.", missing)
         actions.append({"name": "ZHC ATS Payment", "type": "triggerWorkflow", "details": {
             "workflowIds": [workflow], "triggerCondition": "The customer is ready to pay."}})
         extra.update(outcomeWorkflowId=workflow, workflowPath=["workflowIds", 0], silentOutcome=True)
@@ -351,25 +354,30 @@ def _seo(plan, job, answers):
             "keyword_source": "words from the approved campaign wording; no keyword research was done"}
 
 
-def build(job, plan, facts, answers):
-    """Every record except the folder, sample and page ones. Pure: reads and writes nothing."""
+def build(job, plan, facts, answers, missing):
+    """Every record except the folder, sample and page ones. Reads and writes nothing.
+
+    Unanswered items are added to missing. The records are then only good for the summary."""
     scope = identity(plan)
-    origin = _answer(answers, "appOrigin", "the CRM web address you sign in to.")
-    require(origin in APP_ORIGINS, "Answer 'appOrigin' with one of: " + ", ".join(sorted(APP_ORIGINS)))
+    origin = answers.get("appOrigin")
+    if origin not in APP_ORIGINS:
+        missing.append("Answer 'appOrigin' in the answers file with the CRM web address you sign in to, one of: "
+                       + ", ".join(sorted(APP_ORIGINS)))
+        origin = "not given yet"
     _confirmed(answers, "noOtherAutoReplies",
-               "no other bot, phone tool or outside service auto-replies on this number.")
-    _confirmed(answers, "onlyRoute", "no other workflow answers messages that start with the code word.")
+               "no other bot, phone tool or outside service auto-replies on this number.", missing)
+    _confirmed(answers, "onlyRoute", "no other workflow answers messages that start with the code word.", missing)
     require(job.get("answers", {}).get("facts"), "The campaign has no approved facts.")
     external = is_external(plan)
     connection = answers.get("connectionRef") or "skill44-managed"  # a label, not a CRM value
     guard = _guard(plan, connection)
-    # Optional until a live draft shows where it is read from. Never made up here; without it
-    # the build rejects any saved credential on the check.
-    pin = answers.get("guardCredentialSha256")
-    if pin and not external:
-        require(isinstance(pin, str) and re.fullmatch(r"[0-9a-f]{64}", pin),
-                "Answer 'guardCredentialSha256' must be the 64-character fingerprint of the saved credential.")
-        guard["credentialSha256"] = pin
+    # The saved value it fingerprints may be the password itself: only the digest comes in here.
+    if not external:
+        pin = answers.get("guardCredentialSha256")
+        if isinstance(pin, str) and re.fullmatch(r"[0-9a-f]{64}", pin):
+            guard["credentialSha256"] = pin
+        else:
+            missing.append(NO_PIN)
     proof = {"scope": scope, "line": plan["number"], "prefix": plan["prefix"], "formIds": [],
              "guardDominatesAssignment": True, "soleRoute": True,
              "captureEvidenceRef": "owner-answers:onlyRoute"}
@@ -391,7 +399,7 @@ def build(job, plan, facts, answers):
         for key, message in (("calendarRequiredFieldsKnown", "you know which customer details booking needs."),
                              ("calendarDepositRulesKnown", "you know whether booking needs a deposit."),
                              ("calendarStaffRoutingKnown", "you know which staff receive the booking.")):
-            _confirmed(answers, key, message)
+            _confirmed(answers, key, message, missing)
         calendar = facts["calendar"]
         records["calendar"] = {
             "id": calendar["id"], "widgetSlug": calendar["widgetSlug"], "slotDuration": calendar["slotDuration"],
@@ -409,15 +417,16 @@ def build(job, plan, facts, answers):
     for name in (f["name"] for f in contract["fields"]):
         manifest["custom_fields"] = sorted({*manifest.get("custom_fields", []), name})
     proof.update(reviewedPlaybook=playbook, dependencyManifest=manifest)
-    actions, extra = _actions(plan, facts, answers)
+    actions, extra = _actions(plan, facts, answers, missing)
+    hours = _answer(answers, "workingHours", "when it may reply.", missing)
     records["agentActionCapture"] = {
         "schema": "ats.ghl.actions-capture.v1", "scope": scope, "locationId": plan["locationId"],
         "revision": plan["revision"], "goal": plan["goal"], "knowledgeVersion": plan["knowledgeVersion"],
         "promptDigest": digest(plan["prompt"]),
-        "translationReceipt": "owner-reviewed:" + digest([plan["prompt"], playbook["sha256"]])[:24],
+        "translationReceipt": digest([plan["prompt"], actions]),
         "playbookRef": playbook["ref"], "playbookSha256": playbook["sha256"],
         "buildPromptRef": "campaign-plan-prompt:" + digest(plan["prompt"])[:12],
-        "actions": actions, "workingHours": working_hours(_answer(answers, "workingHours", "when it may reply.")),
+        "actions": actions, "workingHours": working_hours(hours or "always"),
         "actionBindings": {
             "payloadDigest": digest(actions), "owner": plan["owner"], "backupOwner": plan["backupOwner"],
             "goalFieldsDigest": digest(plan["goalFields"]), "evidenceRef": "campaign-plan:owner", **extra},
@@ -426,10 +435,12 @@ def build(job, plan, facts, answers):
     client = ManagedClient.__new__(ManagedClient)
     client.scope, client.location, client.profile = scope, plan["locationId"], records
     check_actions(client, plan, {"calendar": records.get("calendar"), "guidanceNeedsNativeAction": False})
+    if not hours:
+        records["agentActionCapture"]["workingHours"] = None  # shown as not given, never saved
     return records
 
 
-def summary(records, plan, profile, value_digest):
+def summary(records, plan, profile, value_digest=None):
     """The one page the owner reads."""
     lines = ["Please check what will be saved.", "",
              f"Business: {profile['companyName']}",
@@ -448,7 +459,7 @@ def summary(records, plan, profile, value_digest):
         lines += ["", "What the assistant may do:"]
         for action in capture["actions"]:
             details = action["details"]
-            what = {"stopBot": "Stop when the customer says stop, refuses or says goodbye.",
+            what = {"stopBot": f"Stop when this happens: {details.get('stopBotTriggerCondition')}",
                     "humanHandOver": f"Hand over to {plan['owner']} when asked for a person, on a complaint "
                                      "or an unknown answer, and make a task.",
                     "appointmentBooking": "Book a time on the calendar above.",
@@ -463,29 +474,28 @@ def summary(records, plan, profile, value_digest):
                      "  The conversation is not assigned to a CRM user; a task is made instead.")
         hours = capture["workingHours"]
         open_days = [f"{day} {s['startHour']:02.0f}:{s['startMinute']:02.0f}-{s['endHour']:02.0f}:{s['endMinute']:02.0f}"
-                     for day, row in hours["schedule"].items() for s in row["slots"]]
+                     for day, row in (hours or {}).get("schedule", {}).items() for s in row["slots"]]
         lines.append(f"Backup owner on record: {plan['backupOwner']}")
-        lines.append("Working hours: " + (", ".join(open_days) if hours["enabled"] else "any time"))
+        lines.append("Working hours: " + ("not given yet" if not hours else
+                                          ", ".join(open_days) if hours["enabled"] else "any time"))
         lines.append("Follow-up messages: off")
         lines.append(f"Tag added to a texting contact: ats-priority-{plan['prefix'].rstrip('-').lower()}")
     else:
         lines += ["", f"Replies are handled by your own assistant ({plan['conversationResponder']}).",
                   f"A person takes over: {plan['owner']} (backup {plan['backupOwner']})."]
-    if not is_external(plan) and "credentialSha256" not in records["guard"]:
-        lines += ["", "The saved password for the reply safety check is not recorded yet. Add it and approve "
-                      "again before the workflow goes live."]
     seo = records["seo"]
     lines += ["", f"Page search title: {seo['title']}", f"Page search description: {seo['description']}",
               "Page keywords (from your campaign wording, not researched): " + ", ".join(seo["keywords"]),
               "", "This prepares one draft workflow" + (" and one assistant" if capture else "")
               + ". By itself it sends nothing and publishes nothing.",
-              "When the build later connects your domain, the saved page can be reached at the page address.",
+              f"Attaching the domain makes the saved page reachable at its address: {plan['url']}",
               "", "By approving you also confirm:",
               f"  - Nothing else auto-replies on {plan['number']}.",
               f"  - No other workflow answers messages that start with {plan['prefix'].rstrip('-')}."]
     if plan["goal"] == "book":
         lines.append("  - You know the details booking needs, any deposit rule, and which staff get it.")
-    lines += ["", f"Approve with: --approve {value_digest[:12]}"]
+    if value_digest:
+        lines += ["", f"Approve with: --approve {value_digest[:12]}"]
     return "\n".join(lines)
 
 
@@ -654,13 +664,23 @@ def run(args, out=print):
     if args.answers:
         answers = registry.private_read(Path(args.answers).resolve())
     else:
-        answers = approved.get("answers")
-        require(answers, "Pass --answers owner-answers.json.")
+        answers = approved.get("answers") or {}  # none yet: the run lists what to answer
     api = ReadOnlyHighLevel(plan["locationId"])
-    facts = crm_facts(api, plan)
+    missing = []
+    facts = crm_facts(api, plan, missing)
     require(facts["locationName"] == profile["locationName"],
             "The CRM account name differs from the saved installation profile.")
-    records = build(job, plan, facts, answers)
+    records = build(job, plan, facts, answers, missing)
+    if missing:
+        if args.session:
+            try:
+                session(registry_dir, profile_path.parent, profile, plan, records)
+            except InstallationBlocked as exc:
+                missing.append(str(exc))
+        out(summary(records, plan, profile))
+        out("\nNothing was saved. Still needed:\n" + "\n".join("  - " + item for item in missing)
+            + "\nApprovals are filed by permission revision: after a new grant, run and approve again.")
+        return 1
     value_digest = digest(records)
     if args.approve and args.approve != value_digest[:12]:
         out("What you approved is not what would be saved. Read the new summary.\n")

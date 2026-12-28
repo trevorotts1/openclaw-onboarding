@@ -45,9 +45,11 @@ The answers file is a JSON object. It is remembered after the first approval.
 | `outcomeWorkflowId`, `outcomeWorkflowSendsNothing` | Closing goal: the payment workflow and `true` |
 | `seoKeywords` | Optional: three phrases visible on the page. The default words come from the campaign wording and are labelled as not researched |
 | `connectionRef` | Optional route label. Default `skill44-managed` |
-| `guardCredentialSha256` | Optional: SHA-256 of the CRM screen picker's token id for the saved guard credential. Never record the id or the key |
+| `guardCredentialSha256` | Required unless an external responder replies: lowercase SHA-256 of `authorization.data.token` on the saved guard step. That value may be the password itself: never print, store or paste it, only the digest. The digest comes from live test LT1, step 8 |
 
-The first run prints the summary and `--approve CODE`. Running again with that code saves. A later run with the same values only refreshes their times; any changed value needs a new approval. `--session` adds the workflow folder and the reads of the switched-off `ZHC Ad to Text sample` workflow, and needs the current grant (pilot) or an approved session record (client install). When the folder and sample are saved it dry-compiles the workflow and prints `COMPILED` or `REFUSED: reason` (records are kept, exit 1). Page records and screen click records are not made here. `--command` refuses until those recipes ship.
+If anything is missing (an answer, the guard digest, a CRM tag, field or stage, or with `--session` the folder or sample), the run still finishes its reads, prints the summary and the whole list, saves nothing and exits 1. A CRM read error stops at once. Records and approvals are filed by permission revision: after a new grant, run and approve again.
+
+With nothing missing, the first run prints the summary and `--approve CODE`. Running again with that code saves. A later run with the same values only refreshes their times; any changed value needs a new approval. `--session` adds the workflow folder and the reads of the switched-off `ZHC Ad to Text sample` workflow, and needs the current grant (pilot) or an approved session record (client install). When the folder and sample are saved it dry-compiles the workflow and prints `COMPILED` or `REFUSED: reason` (records are kept, exit 1). Page records and screen click records are not made here. `--command` refuses until those recipes ship.
 
 ## Managed provider controls
 
