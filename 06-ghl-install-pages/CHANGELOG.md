@@ -1,3 +1,7 @@
+## [v27.1.144] - 2026-12-28 - The -I preflight test compares the same Playwright visibility on both runs
+
+- `tests/test_s06_drive_click_and_instrument.py`: `test_dash_I_run_reports_playwright_ok_not_a_false_fail` put the user site-packages dir back on `sys.path` inside its child script. `-I` implies `-s` (no user site), so on a box whose Playwright lives only in the user site the isolated run reported Playwright not importable while the plain run reported importable — an install-layout fact, not the isolated-bootstrap fault the test guards. The verdict equality assertion is unchanged. Risk: LOW.
+
 ## [v27.1.142] - 2026-12-28 - Short-page standard for the one-action Ad to Text page
 
 - `funnel-templates/lead/ad-to-text.json` declares `copyStandard` (button label, required disclosure wording). `shared-utils/fab_qc.py` D2 judges a build of exactly this registered file by it instead of the 350-word and 4-word-button floors. Other templates, weights and the 8.5 minimum are unchanged. Risk: LOW.
