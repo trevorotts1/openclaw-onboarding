@@ -148,6 +148,47 @@ def _reenter(node) -> str:
             "CRM by hand for: %s. Nothing was written." % (", ".join(names) or "(unnamed step)"))
 
 
+# Empty, only stars/dots, or a masked run inside a value ("abc***", "••1234").
+_MASKED = re.compile(r"^[\s*.\u2022\u25cf\u00b7\u2026]*$|\*{3}|\.{3}|[\u2022\u25cf\u2026]")
+
+
+def _masked(value) -> bool:
+    return value is None or (isinstance(value, str) and
+                             bool(SNAPSHOT_MARKER in value or _MASKED.search(value)))
+
+
+def masked_logins(node, name: str = "(unnamed step)") -> set:
+    """Names of the steps whose login a CRM read returned masked or empty.
+
+    Looks where redact_secrets looks. A bare ``authorization`` string that is
+    empty means no login, since it carries no type to say one is expected.
+    """
+    if isinstance(node, list):
+        return set().union(set(), *(masked_logins(v, name) for v in node))
+    if not isinstance(node, dict):
+        return set()
+    name = str(node.get("name") or name)
+    found = set()
+    for key, value in node.items():
+        if key.lower() == "authorization" and isinstance(value, dict):
+            kind, data = str(value.get("type") or "").upper(), value.get("data")
+            if kind != "NONE" and (kind or data):
+                leaves = data.values() if isinstance(data, dict) else [data]
+                if not data or any(map(_masked, leaves)):
+                    found.add(name)
+        elif key.lower() == "authorization":
+            if value and _masked(value):
+                found.add(name)
+        elif key == "headers" and isinstance(value, (dict, list)):
+            pairs = value.items() if isinstance(value, dict) else [
+                (h.get("key") or h.get("name"), h.get("value")) for h in value if isinstance(h, dict)]
+            if any(_SECRET_HEADER.search(str(k)) and _masked(v) for k, v in pairs):
+                found.add(name)
+        else:
+            found |= masked_logins(value, name)
+    return found
+
+
 def snapshot_dir(location_id: str, workflow_id: str) -> Path:
     """Return (and create) the snapshot directory for a given location+workflow."""
     d = _data_root() / "snapshots" / location_id / workflow_id

@@ -388,8 +388,11 @@ def draft_only_active_flag(location_id: Optional[str] = None, object_key: str = 
 # ── Internal helpers ──────────────────────────────────────────────────────────
 
 def _print_dry_run(method: str, url: str, payload: Any) -> None:
+    from cli_anything.gohighlevel.utils.snapshot_manager import redact_secrets
+
     print(f"[DRY RUN] Would send: {method} {url}")
     if payload:
+        payload = redact_secrets(payload)  # a printed copy; the request itself is untouched
         try:
             print(json.dumps(payload, indent=2, default=str))
         except Exception:

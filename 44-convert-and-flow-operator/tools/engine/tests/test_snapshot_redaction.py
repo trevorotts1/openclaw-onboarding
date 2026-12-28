@@ -100,9 +100,9 @@ def test_a_redacted_body_cannot_be_written_to_the_crm():
         drop_read_only_triggers(json.loads(snap.read_text()))
 
 
-def _patch_trigger(data_root, monkeypatch, read_ok=True):
+def _patch_trigger(data_root, monkeypatch, read_ok=True, live=None):
     """The real command and adapter over a fake CRM; only the transport is replaced."""
-    crm = {"workflow": _workflow(), "puts": 0}
+    crm = {"workflow": live or _workflow(), "puts": 0}
     adapter = InternalAdapter.__new__(InternalAdapter)
     adapter.location_id = "LOC001"
 
@@ -137,6 +137,45 @@ def test_patch_trigger_keeps_a_bound_webhook_value(data_root, monkeypatch):
 def test_patch_trigger_puts_no_secret_in_a_file_or_its_output(data_root, monkeypatch):
     result, _, written = _patch_trigger(data_root, monkeypatch)
     assert written and not any(TOKEN in text or KEY in text for text in written + [result.output])
+
+
+@pytest.mark.parametrize("flags", [[], ["--json"]])
+@pytest.mark.parametrize("command", ["patch-trigger", "update"])
+def test_dry_run_prints_no_secret(data_root, monkeypatch, command, flags):
+    """Real adapter and safety gate; only the network transport is replaced."""
+    monkeypatch.setenv("CAF_DRY_RUN", "false")  # the CLI sets it; this restores it afterwards
+    transport = MagicMock()
+    transport.request.side_effect = lambda method, path, body=None: _workflow()
+    adapter = InternalAdapter("LOC001", transport=transport)
+    monkeypatch.setattr(cli_module, "_get_internal_client", lambda ctx: adapter)
+    monkeypatch.setattr(cli_module, "_loc", lambda ctx: "LOC001")
+    monkeypatch.setattr(cli_module, "_require_experimental", lambda ctx: None)
+    source = data_root / "source.json"
+    source.write_text(json.dumps(_workflow() if command == "update"
+                                 else {"type": "customer_reply", "name": "t"}), encoding="utf-8")
+    flag = "--from-json" if command == "update" else "--trigger-json"
+    result = CliRunner().invoke(cli_module.cli, flags + [
+        "--dry-run", "workflows", command, "--workflow-id", "WF001", flag, str(source)])
+    assert result.exit_code == 0 and "[DRY RUN] Would send: PUT" in result.output, result.output
+    assert TOKEN not in result.output and KEY not in result.output
+    assert sm.SNAPSHOT_MARKER in result.output and URL in result.output
+    assert all(c.args[0] == "GET" for c in transport.request.call_args_list)
+
+
+@pytest.mark.parametrize("masked", ["", "********", "abcd***", "\u2022\u2022\u2022\u2022", "...", sm.SNAPSHOT_MARKER])
+@pytest.mark.parametrize("where", ["token", "key"])
+def test_patch_trigger_refuses_a_masked_read(data_root, monkeypatch, where, masked):
+    result, crm, written = _patch_trigger(data_root, monkeypatch, live=_workflow(**{where: masked}))
+    assert result.exit_code == 1 and "masked or empty login for: Guard" in result.output, result.output
+    assert crm["puts"] == 0 and written == []
+
+
+def test_patch_trigger_still_writes_a_webhook_that_has_no_login(data_root, monkeypatch):
+    live = _workflow()
+    live["workflowData"]["templates"][0]["attributes"].update(
+        authorization={"type": "NONE", "data": None}, headers=[{"key": "Content-Type", "value": ""}])
+    result, crm, _ = _patch_trigger(data_root, monkeypatch, live=live)
+    assert result.exit_code == 0 and crm["puts"] == 1, result.output
 
 
 def test_patch_trigger_writes_nothing_when_the_live_read_fails(data_root, monkeypatch):

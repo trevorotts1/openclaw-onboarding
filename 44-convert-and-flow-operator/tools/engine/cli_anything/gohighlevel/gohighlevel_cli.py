@@ -1799,13 +1799,20 @@ def workflows_patch_trigger(ctx, workflow_id, trigger_file):
     """
     _require_experimental(ctx)
     try:
-        from cli_anything.gohighlevel.utils.snapshot_manager import _client_get, capture_payload
+        from cli_anything.gohighlevel.utils.snapshot_manager import (
+            _client_get, capture_payload, masked_logins)
         from cli_anything.gohighlevel.utils.write_lock import WriteLock
         client = _get_internal_client(ctx)
         location_id = _loc(ctx)
         # 1. One live read, kept in memory for the PUT body, then the pre-write
         #    snapshot of it (AC 20 — HARD RULE). The snapshot is redacted: never write it back.
         wf_body = _client_get(client, workflow_id)
+        masked = masked_logins(wf_body)
+        if masked:
+            click.echo(f"Error: the CRM read back a masked or empty login for: {', '.join(sorted(masked))}. "
+                       "Writing it back would replace the real one, so nothing was written. "
+                       "Change this trigger in the CRM by hand.", err=True)
+            sys.exit(1)
         snap_path = None if wf_body is None else capture_payload(location_id, workflow_id, wf_body)
         if snap_path is None:
             click.echo(f"Error: Failed to capture pre-write snapshot for {workflow_id} — aborting.", err=True)
