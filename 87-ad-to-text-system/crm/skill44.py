@@ -240,6 +240,13 @@ def _six_steps(client, row):
     return collapsed
 
 
+# Every stored step carries a name, as HighLevel's own saves do. A template's own name wins. The two
+# branch steps take theirs from the condition, which the reader holds them to.
+_STEP_NAMES = {"custom_webhook": "Guard webhook", "if_else": "Condition", "add_contact_tag": "Add Tag",
+               "update_conversation_ai_status": "Update conversation AI bot and status",
+               "remove_from_workflow": "Remove from Workflow", "end": "End"}
+
+
 def stored_steps(templates):
     """The form HighLevel stores and demands on a save: a step lists every step that names it as
     ``parentKey`` in ``next``, so a yes/no step gets two branch steps. The inverse of ``_six_steps``;
@@ -258,6 +265,8 @@ def stored_steps(templates):
     def walk(identifier, parent, arm, depth):
         source = by_id[identifier]
         step = {key: value for key, value in source.items() if key not in ("order", "parentKey", "branches")}
+        if not step.get("name"):
+            step["name"] = _STEP_NAMES.get(step["type"]) or step["type"].replace("_", " ").capitalize()
         add(step, parent, arm, depth)
         targets = source.get("branches")
         if not targets:

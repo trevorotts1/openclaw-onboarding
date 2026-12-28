@@ -456,6 +456,53 @@ class StoredFormSaveTests(unittest.TestCase):
                           (no["id"], no["id"])])
         self.assertFalse(any("next" in step for step in (done, declined)))
 
+    def test_every_stored_step_is_named_and_a_template_name_wins(self):
+        from crm.skill44 import stored_steps
+        self.compiled("book")
+        steps = self.draft["templates"]
+        names = [step["name"] for step in stored_steps(steps)]
+        self.assertEqual(names, ["Guard webhook", "Condition", "claimed", "Add Tag",
+                                 "Update conversation AI bot and status", "Remove from Workflow", "None",
+                                 "Remove from Workflow"])
+        self.assertEqual(names, [step["name"] for step in stored_steps(copy.deepcopy(steps))])
+        self.assertFalse(any("name" in step for step in steps))  # the approved form is untouched
+        own = copy.deepcopy(steps)
+        own[2]["name"] = "Priority tag"
+        self.assertEqual(stored_steps(own)[3]["name"], "Priority tag")
+        self.assertEqual(stored_steps([{"id": "a", "type": "wait_reply", "attributes": {}}])[0]["name"],
+                         "Wait reply")
+
+    def test_a_name_changed_in_the_crm_is_treated_as_before(self):
+        def step_renamed(steps):    # the reader never compared an ordinary step's name
+            steps[3]["name"] = "Renamed by hand"
+
+        def branch_renamed(steps):  # it always held the two branch steps to the condition
+            steps[2]["name"] = "Renamed by hand"
+
+        self.compiled("guide")
+        provider = self.empty(step_renamed)
+        self.run_create(provider)
+        self.assertEqual(len(provider.triggers), 1)
+        self.compiled("guide")
+        provider = self.empty(branch_renamed)
+        with self.assertRaisesRegex(InstallationBlocked, "changed native branch carrier"):
+            self.run_create(provider)
+        self.assertEqual(provider.triggers, [])
+
+    def test_guard_fields_differ_from_the_stored_save_only_where_listed(self):
+        # Field names of the guard step as HighLevel stores it in a screen-built draft; no values.
+        stored = {"authorization", "body", "event", "headers", "method", "parameters", "saveResponse", "url",
+                  "webhookResponse"}
+        self.compiled("book")
+        provider = self.empty()
+        self.run_create(provider)
+        sent = provider.row["workflowData"]["templates"][0]["attributes"]
+        # "connection" names the managed connection and is required while no credential is pinned.
+        self.assertEqual((set(sent) - stored, stored - set(sent)), ({"connection"}, set()))
+        self.assertEqual(json.loads(sent["body"]["rawData"])["revision"], 2)  # a number there too
+        self.assertEqual(set(sent["webhookResponse"]), {"data", "status"})
+        self.assertEqual(set(sent["webhookResponse"]["data"]), {"decision", "campaignId", "revision"})
+
     def test_the_external_two_steps_stay_guard_then_end(self):
         from crm.skill44 import normalize_external_templates, stored_steps
         saved = stored_steps([{"id": "guard", "type": "custom_webhook", "attributes": {}, "order": 0,
