@@ -657,12 +657,16 @@ class Skill44NativeTests(unittest.TestCase):
 
 
 class StaleApprovalTests(unittest.TestCase):
-    def test_a_refused_old_approval_says_that_retry_will_not_clear_it(self):
+    def test_only_a_refused_old_approval_says_that_retry_will_not_clear_it(self):
+        from io import BytesIO
         from urllib.error import HTTPError
         from crm.approval import decision
-        for code, edit in ((409, True), (503, False)):
-            error = HTTPError("https://cc.example", code, "refused", {}, None)
-            with self.subTest(code=code), patch("connection.post", side_effect=error), \
+        older = "Review this workflow in Command Center before installing it."
+        for code, words, edit in ((409, older, True), (409, "Your work session has ended.", False),
+                                  (409, "Review the current plan.", False), (409, None, False), (503, older, False)):
+            body = BytesIO(json.dumps({"error": words}).encode() if words else b"<html>")
+            error = HTTPError("https://cc.example", code, "refused", {}, body)
+            with self.subTest(code=code, words=words), patch("connection.post", side_effect=error), \
                     self.assertRaises(InstallationBlocked) as stopped:
                 decision({"runId": "run", "fence": "fence"}, {})
             self.assertIn("current draft approval", str(stopped.exception))

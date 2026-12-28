@@ -135,6 +135,13 @@ class KeyringSetting(unittest.TestCase):
                 bind(receiver)
             self.assertFalse(registration.exists())
 
+    def test_a_relative_receiver_settings_path_asks_for_the_full_path(self):
+        *_, registration, bind = self.bound()
+        good = self.put("good.json", {})
+        with self.assertRaisesRegex(provision.SettingError, "--receiver-settings.*full path"):
+            bind(Path(os.path.relpath(good)))
+        self.assertFalse(registration.exists())
+
     def test_changed_preparation_inputs_are_named(self):
         inputs = ({"installationId": "install1"}, {}, None, None, None, {})
         marker = self.put("board/prepared.json", dict(schema="ats.owner-prepared.v2", enabled=False,

@@ -101,8 +101,12 @@ class PauseTests(unittest.TestCase):
 
     def test_the_private_record_keeps_why_the_run_stopped(self):
         from creative import CreativeBlocked
+        from crm.highlevel import ProviderRejected
+        from crm.journal import WriteRefused
         for error, kept in ((InstallationBlocked("why it stopped"), "why it stopped"),
                             (CreativeBlocked("over the cap"), "over the cap"),
+                            (ProviderRejected("/op", 422), "/op: provider status 422"),
+                            (WriteRefused("nothing was sent"), "nothing was sent"),
                             (ValueError("may hold a secret"), None)):
             def post(action, data, signed=False):
                 return {"job": job, "fence": "0f8fad5b-d9cb-469f-a165-70867728950e"} if action == "claim" else {"ok": True}

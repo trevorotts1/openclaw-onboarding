@@ -376,6 +376,9 @@ def bind(folder, target, *, state_dir=None, receiver_settings=None):
     if receiver_settings is None:
         raise SettingError("Pass --receiver-settings with the private receiver settings file "
                            "that provision.py will use. It names AD_TO_TEXT_GHL_KEYRING.")
+    if Path(receiver_settings).resolve() != Path(receiver_settings):
+        raise SettingError("Give --receiver-settings the file's full path, starting with / and with no links "
+                           "or '..' in it. Nothing was written.")
     try:
         receiver = read(receiver_settings)
     except (OSError, ValueError):

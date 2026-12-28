@@ -37,8 +37,14 @@ def decision(plan, intent, approval_id=None):
                 and (approval_id is None or row["approval_id"] == approval_id)):
             return row
     except Exception as error:
-        # 409: this run already asked about a different draft, so no later yes can match it.
-        if getattr(error, "code", None) == 409:
+        # A 409 with these words: the run's saved request is for a different draft, so no later yes can match it.
+        # Command Center's other 409s (ended session, changed plan) are not that.
+        try:
+            stale = (error.code == 409 and json.loads(error.read(4096))["error"]
+                     == "Review this workflow in Command Center before installing it.")
+        except Exception:
+            stale = False
+        if stale:
             hint = (". If Skill 87 was updated after this run asked for approval, Retry and approving again "
                     "will not clear it: press Edit campaign, submit again, then approve")
     raise InstallationBlocked("Check the owner's current draft approval in Command Center" + hint)
