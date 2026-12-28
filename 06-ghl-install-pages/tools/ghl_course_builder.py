@@ -465,7 +465,7 @@ def _live_build(task: dict, plan: dict, click_list: dict, preflight: dict,
             import ghl_verify  # type: ignore
             if preview_url:
                 rec = ghl_verify.verify_page(
-                    {"step": "course", "name": plan["course_name"], "page_id": plan["slug"],
+                    {"step": "course", "surface": "course", "name": plan["course_name"], "page_id": plan["slug"],
                      "preview_url": preview_url, "marker": plan["course_name"]},
                     run_dir=evidence_root, live=True)
                 verify_block.update({"http": rec.get("http"),

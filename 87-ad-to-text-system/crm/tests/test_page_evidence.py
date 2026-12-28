@@ -20,6 +20,7 @@ import browser_manager  # noqa: E402
 import ghl_builder  # noqa: E402
 import ghl_publish_approval  # noqa: E402
 import ghl_verify  # noqa: E402
+import ghl_rest_canvas  # noqa: E402
 
 asking = page_evidence._shared("owner_approval", "owner_approval", "owner_approval.py")
 verifier = page_evidence._shared("launch_approval_record", "signature_launch_contract", "approval_record.py")
@@ -46,6 +47,9 @@ class PageEvidenceTests(unittest.TestCase):
                 patch.object(verifier, "box_tenant", lambda: "tenant"),
                 patch.object(ghl_builder, "render_check", self.render),
                 patch.object(ghl_verify, "select_html_repair_model", lambda: {}),
+                # the saved page verify reads back to check its editor shape
+                patch.object(ghl_verify, "read_page_data", lambda page_id, loc: ghl_rest_canvas.new_page_blob(
+                    "<p>x</p>", page_id=page_id, funnel_id="f", location_id=loc)),
                 patch.object(browser_manager, "session_active", lambda: False),
                 patch.object(browser_manager, "browser_session",
                              lambda slug=None: contextlib.nullcontext("fake"))):

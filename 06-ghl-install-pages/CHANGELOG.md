@@ -1,3 +1,10 @@
+## [v27.1.144] - 2026-12-28 - Verify and publish refuse a page the editor cannot open
+
+- Verify fails a funnel or website page whose saved shape was not checked: from `page_data`, or, LIVE only, read back by verify itself with `location_id` (`read_page_data`). Form, survey, quiz, course and community pages set `surface` and are exempt.
+- A publish save of a page the editor cannot open is refused (`editor_shape_refusals` with `page_id`, `funnel_id` and `location_id`: missing values, another page's or account's ids, no row or column).
+- The published read-back step ends by fetching the public page (GET the URL last: answer 200, serve this page).
+- The dispatcher marks form, survey, quiz, course and community task pages `surface`; the form, community and course builders and `qc-built-form.sh` do the same. The Skill 86 read-back passes the location id. Ad to Text's draft check passes its page's location id.
+
 ## [v27.1.143] - 2026-12-28 - Publish with the word the service accepts; write the page shape the editor opens
 
 - A publish save sends `pageType: "live"`. The service answered 422 to `published`. The publish gate and approval record are unchanged. The published page type is read by `page_type_at_pointer` from the NEWEST `versionHistory` entry, and only when the record points at it (`pageDataUrl` or the signed `pageDataDownloadUrl` path); a newer draft over an older `live` entry is not published. Capture: `tests/fixtures/publish-capture-20261228.json`.

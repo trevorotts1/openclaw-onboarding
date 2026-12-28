@@ -254,7 +254,12 @@ class TestRestSavePlanPublishGate:
     def test_launcher_record_and_gate_pass_publishes(self, tmp_path, monkeypatch):
         monkeypatch.setenv(ghl_publish_approval.STORE_ENV, self._store(tmp_path))
         ev = self._evidence(tmp_path)
-        plan = b.emit_rest_save_plan(**_save_kwargs(approval="APPR-LIVE", evidence_root=ev))
+        full = rc.new_page_blob("<p>x</p>", page_id=FAKE_PAGE_ID,
+                                funnel_id=FAKE_FUNNEL_ID, location_id=FIXTURE_LOC)
+        # code element first, so the locator stays [0][0]
+        full["sections"][0]["elements"].sort(key=lambda e: e["type"] in ("row", "col"))
+        plan = b.emit_rest_save_plan(**_save_kwargs(approval="APPR-LIVE", evidence_root=ev,
+                                                    page_data=full))
         assert plan["publish"] is True
         save = next(s for s in plan["steps"] if s["step"] == "page_autosave")
         assert save["body"]["pageType"] == "live"

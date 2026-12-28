@@ -32,6 +32,7 @@ import pytest
 
 import browser_manager  # SINGLETON POOLED BROWSER gateway (session bracket)
 import ghl_verify as gv
+import ghl_rest_canvas as rc
 
 
 # ── Generic fakes (NO real client/operator data) ─────────────────────────────
@@ -42,7 +43,9 @@ FAKE_PREVIEW = "https://preview.example.test/preview/PAGEID0000fake"
 
 def _page(step: str, page_id: str = "PAGEIDfake", url: str = FAKE_PREVIEW,
           marker: str = FAKE_MARKER) -> dict:
-    return {"step": step, "page_id": page_id, "preview_url": url, "marker": marker}
+    return {"step": step, "page_id": page_id, "preview_url": url, "marker": marker,
+            "page_data": rc.new_page_blob("<p>x</p>", page_id=page_id, funnel_id="f",
+                                          location_id="LOCfake")}
 
 
 def _fetcher(results: dict[str, dict]):
