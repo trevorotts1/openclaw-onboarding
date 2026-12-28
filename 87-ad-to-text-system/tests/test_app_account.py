@@ -414,7 +414,7 @@ class AppAccountTests(unittest.TestCase):
                 ("provider id differs", signed(conversationProviderId=OTHER_APP)),
                 ("reads disagree", lambda: self.listed.update(to="Other Store")),
                 ("reads disagree on sender", lambda: self.listed.update({"from": PHONE5})),
-                ("phone-like recipient", both(to="Store 2025550100")),
+                ("phone-like recipient", both(to="Store 202-555-0100")),
                 ("another number", both(to=PHONE5)),
                 ("sender is not the contact's phone", both(**{"from": PHONE5})),
                 ("signed to differs", signed(to="Other Store")),
