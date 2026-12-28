@@ -500,9 +500,25 @@ def short_texts_from_manifest(run_dir):
     for button in held.get("ctas") if isinstance(held.get("ctas"), list) else []:
         if isinstance(button, dict) and isinstance(button.get("label"), str) and button["label"].strip():
             lines.append(f"- section {button.get('section')}, button: {button['label']}")
+        if isinstance(button, dict) and isinstance(button.get("reassurance"), str) and button["reassurance"].strip():
+            lines.append(f"- section {button.get('section')}, line under the button: {button['reassurance']}")
     for section, blocks in (held.get("copy") if isinstance(held.get("copy"), dict) else {}).items():
         short(f"section {section}", blocks)
     short("end of the page", held.get("parts"))
+    try:
+        manuscript = (Path(run_dir) / "copy" / "internal-manuscript.md").read_text(encoding="utf-8")
+    except OSError:
+        manuscript = ""
+    section = None
+    for raw in manuscript.splitlines():
+        heading = re.match(r"^##\s+Section\s+([0-9]+[A-Z]?)\b", raw.strip())
+        if heading:
+            section = heading.group(1)
+        marker = re.search(r"\[CTA MICROCOPY:\s*(.*?)\]", raw, re.S)
+        if marker and section:
+            text = " ".join(re.sub(r"\*\*|__|`", "", marker.group(1)).split())
+            if text:
+                lines.append(f"- section {section}, line under the button: {text}")
     return lines
 
 
