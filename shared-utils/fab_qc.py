@@ -97,6 +97,26 @@ _PAGE_WORD_FLOOR = {
     "long-form": 1800, "long": 1800,
 }
 
+# --------------------------------------------------------------------------- #
+# Short-page standard (Trevor, 2026-12-28): a registered one-action template is
+# judged by what it promises, not by the short-form floors above. What the page
+# must say (button label, disclosure wording) is declared in the template's own
+# ``copyStandard``; only the registered file counts, never a caller's copy of it.
+# --------------------------------------------------------------------------- #
+_ONE_ACTION_TEMPLATE = os.path.join(
+    _REPO_ROOT, "06-ghl-install-pages", "funnel-templates", "lead", "ad-to-text.json")
+# Headline and promise line: the headline can be the offer name alone
+# ("Free consultation"), so 2 words; one word promises nothing.
+_ONE_ACTION_MIN_WORDS = 2
+# Longest wording the renderer itself accepts (custom supporting line, hero.ts).
+_ONE_ACTION_MAX_SLOT_CHARS = 360
+# Whole page: the ten real layouts render 78-93 words with ordinary answers; 250
+# leaves room for long answers and stays under the 350 short-form floor.
+_ONE_ACTION_MAX_PAGE_WORDS = 250
+# The renderer's stand-ins for a missing answer (hero.ts): never real copy.
+_ONE_ACTION_FALLBACK_RE = re.compile(
+    r"(curious about |let[\u2019']s talk about )?your offer\??|sample quote for layout only", re.I)
+
 # Bounded re-author policy (verifier != author). The scorer FLAGS a below-floor
 # HARD MISS; the orchestrating SOP/role runs the capped re-author loop (see
 # conversion-copywriter.md Gate 1-2 + SOP-FUNNEL-02-COPY.md). Recorded here so the
@@ -219,6 +239,67 @@ def _page_length_misses(inp: dict, art: dict) -> list[tuple]:
     return misses
 
 
+def _one_action_standard(inp: dict) -> "dict | None":
+    """None = no one-action claim (normal floors). {} = the build claims the
+    one-action template but is not the registered one (refused). Else the
+    registered template's ``copyStandard``."""
+    tmpl = inp.get("template") or {}
+    if inp.get("kind", "funnel") != "funnel" or \
+            (inp.get("match_decision") or {}).get("flex_decision") == "CREATE_NEW" or \
+            not (tmpl.get("id") == "ad-to-text" or "copyStandard" in tmpl):
+        return None
+    registered = _load_json(_ONE_ACTION_TEMPLATE)
+    if tmpl != registered:
+        return {}
+    return registered.get("copyStandard")
+
+
+def _norm(text: str) -> str:
+    return " ".join(str(text).split()).casefold()
+
+
+def _one_action_problems(art: dict, std: dict) -> list[str]:
+    """Everything wrong with a page held to the one-action standard."""
+    if not std:
+        return ["claims the one-action template but is not the registered template"]
+    problems: list[str] = []
+    slots = [(s.lower(), t) for s, t in _slot_texts_of(art)]
+    if len(art.get("pages", []) or []) != 1:
+        problems.append("template is exactly one page")
+
+    buttons = ("cta", "button", "btn")
+    headlines = [(s, t) for s, t in slots if "sub" not in s
+                 and any(k in s for k in ("headline", "title", "h1"))
+                 and not any(k in s for k in buttons)]
+    # the promise: any other wording that is not the button, disclosure or draft
+    promises = [t for s, t in slots if (s, t) not in headlines
+                and any(k in s for k in ("offer", "promise", "subhead", "support", "hero", "body",
+                                         "text", "content", "section", "paragraph", "benefit",
+                                         "bullet", "fact"))
+                and not any(k in s for k in buttons + ("help", "disclos", "consent", "draft",
+                                                       "sms", "fallback"))]
+    for label, texts in (("headline", [t for _, t in headlines]), ("offer/promise line", promises)):
+        if not any(len(t.split()) >= _ONE_ACTION_MIN_WORDS for t in texts):
+            problems.append(f"missing {label}")
+    cta = _norm(std["cta"])
+    found = [_norm(t) for s, t in slots if any(k in s for k in buttons)]
+    allowed = {cta, *map(_norm, std.get("secondaryButtons", []))}
+    if cta not in found or any(b not in allowed for b in found):
+        problems.append(f"button must be {std['cta']!r} and nothing else")
+    page_text = _norm(" ".join(t for _, t in slots))
+    problems += [f"missing required text {r!r}" for r in std.get("requiredText", [])
+                 if _norm(r) not in page_text]
+    if any(_has_placeholder(t) or _ONE_ACTION_FALLBACK_RE.fullmatch(t.strip()) for _, t in slots):
+        problems.append("surviving placeholder")
+    long_slots = [s for s, t in slots if len(t) > _ONE_ACTION_MAX_SLOT_CHARS]
+    if long_slots:
+        problems.append(f"slot over {_ONE_ACTION_MAX_SLOT_CHARS} characters: {long_slots[:4]}")
+    words = sum(len(t.split()) for _, t in slots)
+    if words > _ONE_ACTION_MAX_PAGE_WORDS:
+        problems.append(f"page too long: {words}w>{_ONE_ACTION_MAX_PAGE_WORDS}")
+    return problems
+
+
 def _has_placeholder(text: str) -> bool:
     # strip legitimate merge fields before scanning so {{contact.first_name}} is allowed
     scrubbed = _ALLOWED_MERGE.sub("OK", text)
@@ -278,6 +359,14 @@ def score_d2(inp: dict) -> Dim:
     if not texts:
         return Dim("D2 Copy substance", W["D2"], 0.0, live,
                    "no copy found in built artifact" + (" — HARD MISS (live)" if live else ""))
+    std = _one_action_standard(inp)
+    if std is not None:
+        problems = _one_action_problems(art, std)
+        observed = f"one-action short-page standard; live={live}"
+        if problems:
+            observed += " — " + ("HARD MISS " if live else "") + "(" + "; ".join(problems) + ")"
+        return Dim("D2 Copy substance", W["D2"], 0.0 if problems else 10.0,
+                   live and bool(problems), observed)
     placeholders = [t for t in texts if _has_placeholder(t)]
     ph_ids = set(map(id, placeholders))
     # FIX-XC-04a — per-slot floors: body slots >= 40 words; headline/CTA/short slots

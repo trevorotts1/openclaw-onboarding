@@ -283,5 +283,100 @@ class TestFabQc(unittest.TestCase):
         self.assertIn("D3 Render/soundness", r["hard_misses"])
 
 
+
+_AD_TO_TEXT = _REPO_ROOT / "06-ghl-install-pages" / "funnel-templates" / "lead" / "ad-to-text.json"
+
+
+def _ad_to_text_copy() -> dict:
+    """One slot per visible run of the real render (CC hero.ts, design 1)."""
+    return {
+        "kicker": "Example Company LLC",
+        "headline": "Curious about Free 15-minute brand review?",
+        "body": "Reviews are held by phone or video on weekdays.",
+        "cta": "Text Me Now",
+        "help": ("Text Me Now opens your messaging app. You must review the message, then tap "
+                 "Send yourself. No message is sent automatically. Message and data rates may apply."),
+        "fallback": "Need help texting? Copy this text, then send it to +15555550100 from your messaging app.",
+        "draft": "Hi! Can you tell me how the free brand review works?",
+        "copy_button": "Copy text",
+    }
+
+
+def _ad_to_text(copy_=None, template=None) -> dict:
+    return {
+        "kind": "funnel",
+        "match_decision": {"flex_decision": "USE_TEMPLATE", "intent_mode": "HANDS_OFF_DO_IT_ALL"},
+        "template": template or json.loads(_AD_TO_TEXT.read_text(encoding="utf-8")),
+        "artifact": {"pages": [{"copy": _ad_to_text_copy() if copy_ is None else copy_}]},
+        "verify": {"overall_pass": True, "pages": [{"status": 200}]},
+        "persona_log": "selected_persona: copy-closer",
+    }
+
+
+class TestOneActionShortPage(unittest.TestCase):
+    def _assert_miss(self, inp, reason):
+        d2 = fab_qc.score_d2(inp)
+        self.assertTrue(d2.hard_miss, d2.observed)
+        self.assertIn(reason, d2.observed)
+
+    def _with(self, **changes) -> dict:
+        page = {**_ad_to_text_copy(), **changes}
+        return _ad_to_text({k: v for k, v in page.items() if v is not None})
+
+    def test_real_shape_page_passes(self):
+        r = fab_qc.grade(_ad_to_text())
+        self.assertTrue(r["passed"], r)
+        self.assertEqual(r["hard_misses"], [])
+
+    def test_bad_pages_are_hard_misses(self):
+        cases = [
+            ({"headline": None}, "missing headline"),
+            ({"headline": "  "}, "missing headline"),
+            ({"body": None}, "missing offer/promise line"),
+            ({"cta": None}, "button must be"),
+            ({"cta": "Submit"}, "button must be"),
+            ({"cta_2": "Buy Now"}, "button must be"),
+            ({"help": None}, "missing required text"),
+            ({"help": "Tap the button to text us."}, "Message and data rates may apply"),
+            ({"fallback": None}, "Copy this text"),
+            ({"body": "Call [CLIENT TO SUPPLY] today"}, "surviving placeholder"),
+            ({"headline": "Curious about Your offer?"}, "surviving placeholder"),
+            ({"body": "word " * 80}, "slot over 360 characters"),
+            ({f"body{i}": "a b " * 40 for i in range(4)}, "page too long"),
+        ]
+        for changes, reason in cases:
+            with self.subTest(reason=reason, changes=list(changes)):
+                self._assert_miss(self._with(**changes), reason)
+
+    def test_second_page_is_a_hard_miss(self):
+        inp = _ad_to_text()
+        inp["artifact"]["pages"].append({"copy": {"cta": "Text Me Now"}})
+        self._assert_miss(inp, "exactly one page")
+
+    def test_false_claim_of_the_template_is_refused(self):
+        registered = json.loads(_AD_TO_TEXT.read_text(encoding="utf-8"))
+        for template in (
+            {"id": "ad-to-text", "lengthClass": "short-form"},
+            {**registered, "id": "squeeze-page"},
+            {**registered, "copyStandard": {"cta": "Submit"}},
+        ):
+            with self.subTest(template=template["id"]):
+                self._assert_miss(_ad_to_text(template=template), "not the registered template")
+
+    def test_ordinary_page_under_the_registered_template_fails(self):
+        self._assert_miss(_ad_to_text({"headline": "Get our free swipe file",
+                                       "cta": "Send me the file"}), "button must be")
+
+    def test_ordinary_short_form_page_keeps_its_floors(self):
+        d2 = fab_qc.score_d2(_ad_to_text(template={"id": "squeeze-page", "lengthClass": "short-form"}))
+        self.assertTrue(d2.hard_miss)
+        self.assertIn("<350", d2.observed)
+        self.assertIn("'cta'", d2.observed)   # the 3-word button is still under 4
+
+    def test_create_new_gets_no_short_standard(self):
+        inp = _ad_to_text()
+        inp["match_decision"]["flex_decision"] = "CREATE_NEW"
+        self._assert_miss(inp, "below-floor slot")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
