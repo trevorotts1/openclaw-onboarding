@@ -302,6 +302,22 @@
       ],
       "reason": "the minimum context budget for a language-model call, not a KIE prompt",
       "status": "not a prompt gate"
+    },
+    {
+      "path": "86-ultimate-funnel-ai/ufa/core/contracts/contract_tests.py",
+      "names": [
+        "limit"
+      ],
+      "reason": "a money limit dict (amount_minor 5000, USD) in an approval contract test, not a prompt length",
+      "status": "not a prompt gate"
+    },
+    {
+      "path": "75-drama-song-ad-factory/scripts/core/choice_card/intake_card/questionnaire.py",
+      "names": [
+        "LONGEST_DETAILED_CHARS"
+      ],
+      "reason": "the page keeps a detailed chat answer up to this many letters (studio.js LONGEST); a reply length, not a KIE prompt",
+      "status": "not a prompt gate"
     }
   ],
   "data_files": [
