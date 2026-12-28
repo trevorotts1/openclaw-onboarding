@@ -248,15 +248,15 @@ def voice_model():
     """The voice model's voices, labels and per-call character limit, read from a model list.
 
     Skill 68's `68-kie-audio/models.json` is the audio list (20 live-page voices with labels);
-    the skill's own `scripts/core/lip_sync/references/kie-model-registry.json` is the fallback
+    Skill 74's `74-kie-live-adapter/references/kie-model-registry.json` is the fallback
     when Skill 68 is not beside this copy."""
     skill = Path(__file__).resolve().parents[3]
     candidates = [
         (skill.parent / "68-kie-audio" / "models.json", "skill68",
          "68-kie-audio/models.json"),
-        (Path(__file__).resolve().parents[1] / "lip_sync" / "references"
+        (skill.parent / "74-kie-live-adapter" / "references"
          / "kie-model-registry.json", "registry",
-         "scripts/core/lip_sync/references/kie-model-registry.json"),
+         "74-kie-live-adapter/references/kie-model-registry.json"),
     ]
     for path, kind, label in candidates:
         got = _load_voice_model(path, kind)

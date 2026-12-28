@@ -7,7 +7,7 @@ images). A model that cannot take an end frame keeps the start picture only
 and the plan records that plainly (``END_FRAME_UNSUPPORTED:<model>``).
 
 Source of every row: the live KIE registry
-(``lip_sync/references/kie-model-registry.json`` ``input_fields``), Skill 67
+(``74-kie-live-adapter/references/kie-model-registry.json`` ``input_fields``), Skill 67
 ``models.json`` and the Agnes vendor page
 (https://wiki.agnes-ai.com/en/docs/agnes-video-25-flash.md, keyframe mode:
 ``first_frame`` + ``last_frame``). A model that is not listed is treated as one
