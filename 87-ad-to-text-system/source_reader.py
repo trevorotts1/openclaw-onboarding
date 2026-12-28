@@ -200,7 +200,7 @@ def snapshot(identity, route, *, include_first_name=False):
     # A configured private source wins. Without one, an owner statement lets the
     # CRM be read here instead; with neither, a pushed policy is still required.
     statement = (None if os.environ.get("AD_TO_TEXT_READBACK_URL")
-                 else owner_policy.load(scope["locationId"], route))
+                 else owner_policy.load(scope["locationId"], route, contact_id))
     if statement:
         dnd = contact_suppression(raw, {"globalDnd": False, "smsDnd": False})
         answer = {"lookup": request,

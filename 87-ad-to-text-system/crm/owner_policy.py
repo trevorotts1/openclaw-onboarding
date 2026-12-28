@@ -1,39 +1,52 @@
 """Messaging permission and ownership from CRM reads plus one signed owner statement.
 
-The statement covers only what no read can show. It is what the owner said, never a
-provider read, and it can never grant a reply. A failed or partial read refuses.
+For a one-contact pilot only. The statement covers only what no read can show. It is what
+the owner said, never a provider read, and it can never grant a reply. A failed or partial
+read refuses.
 """
 from __future__ import annotations
 
 import argparse
 import hmac
 import os
+import re
 import time
 
-from provider_feed import installation, parse, private_file, require, signed, source_key, state_dir
+from provider_feed import installation, parse, pilot_contacts, private_file, require, signed, source_key, state_dir
 
 from .highlevel import native_id
 from .inbound import E164, STOP, _timestamp, sms_kind
 from .journal import digest, write_json
 
 SCHEMA = "ats.owner-statement.v1"
-STATEMENTS = ["Texting is not suppressed for this location.",
-              "No outside bot answers texts on this line."]
+STATEMENTS = ["Texting is not blocked for this test contact.",
+              "No other bot is answering this test contact."]
 MAX_AGE = 30 * 86400
 PAGES = 10  # shortcut: 1000 messages; a longer conversation is refused until paging is widened
+# Deliberately wide: a wrong refusal is fine for one test contact, a missed stop is not.
+# Replaced by SC's verdict() when SC merges.
+MAYBE_STOP = re.compile(r"stop|unsubscri|cancel|quit|remov|block|spam|opt(?:ed|ing|s)?[\W_]*out", re.IGNORECASE)
+NEGATION = re.compile(r"\b(?:no|not|don'?t)\b", re.IGNORECASE)
+CONTACTING = re.compile(r"text|txt|messag|msg|contact|call", re.IGNORECASE)
+
+
+def _might_be_stop(body):
+    body = body.replace("\u2019", "'")
+    return bool(MAYBE_STOP.search(body) or (NEGATION.search(body) and CONTACTING.search(body)))
 
 
 def _path(campaign):
     return state_dir() / "owner-statements" / (native_id(campaign) + ".json")
 
 
-def record(campaign, revision, line, stated_by, approval_ref, *, now=None):
+def record(campaign, revision, line, contact, stated_by, approval_ref, *, now=None):
     now = int(time.time() if now is None else now)
     require(type(revision) is int and revision > 0 and E164.fullmatch(line)
             and stated_by.strip() and approval_ref.strip())
     scope = installation()
     document = {"schema": SCHEMA, "locationId": scope["locationId"], "line": line,
-                "campaignId": campaign, "revision": revision, "statedBy": stated_by.strip(),
+                "contactId": native_id(contact), "campaignId": campaign, "revision": revision,
+                "statedBy": stated_by.strip(),
                 "approvalRef": approval_ref.strip(), "statedAt": now, "expiresAt": now + MAX_AGE,
                 "statements": STATEMENTS}
     path = _path(campaign)
@@ -46,19 +59,27 @@ def withdraw(campaign):
     _path(campaign).unlink(missing_ok=True)
 
 
-def load(location, route):
-    """None when no statement was made. A stale or altered one refuses."""
+def load(location, route, contact):
+    """None when no statement applies here. A stale or altered one refuses.
+
+    It applies only in pilot mode, on a pilot route, with exactly one pilot contact, and only
+    for the contact and location it names. Otherwise nothing changes.
+    """
     if not os.environ.get("AD_TO_TEXT_CRM_STATE_DIR"):
         return None  # no private state volume, so no statement can exist
     path = _path(route["campaignId"])
     if not path.exists():
         return None
+    if route["pilot"] is not True or pilot_contacts() != [contact]:
+        return None  # decided before the file is opened, so it cannot affect anything else
     envelope = private_file(path)
     require(hmac.compare_digest(hmac.new(source_key(), envelope["payload"].encode(), "sha256").hexdigest(),
                                 envelope["signature"]))
     document = parse(envelope["payload"])
+    if document.get("contactId") != contact or document.get("locationId") != location:
+        return None  # made for someone else
     require(document["schema"] == SCHEMA and document["serviceScope"] == installation()
-            and document["locationId"] == location and document["line"] == route["number"]
+            and document["line"] == route["number"]
             and document["campaignId"] == route["campaignId"] and document["revision"] == route["revision"]
             and document["statements"] == STATEMENTS
             and document["statedAt"] <= time.time() < document["expiresAt"] <= document["statedAt"] + MAX_AGE)
@@ -92,6 +113,9 @@ def read(api, statement, identity, contact, message, dnd):
     stopped = any(row.get("direction") == "inbound"
                   and (row.get("status") == "opt_out" or STOP.match(row.get("body") or ""))
                   for row in rows)
+    # An exact stop is reported as an opt-out. Anything that only might be one gives no claim.
+    require(stopped or not any(row.get("direction") != "outbound" and _might_be_stop(row.get("body") or "")
+                               for row in rows))
     at = _timestamp(message["dateAdded"])
     answered = any(row.get("direction") == "outbound" and sms_kind(row, webhook=False) is not None
                    and _timestamp(row.get("dateAdded")) >= at for row in rows)
@@ -114,14 +138,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="The owner's statement for one campaign line.")
     commands = parser.add_subparsers(dest="command", required=True)
     make = commands.add_parser("record", help="save what the owner said; replaces any earlier one")
-    for name in ("--campaign", "--line", "--stated-by", "--approval-ref"):
+    for name in ("--campaign", "--line", "--contact", "--stated-by", "--approval-ref"):
         make.add_argument(name, required=True)
     make.add_argument("--revision", required=True, type=int)
     for name in ("show", "withdraw"):
         commands.add_parser(name).add_argument("--campaign", required=True)
     args = parser.parse_args(argv)
     if args.command == "record":
-        record(args.campaign, args.revision, args.line, args.stated_by, args.approval_ref)
+        record(args.campaign, args.revision, args.line, args.contact, args.stated_by, args.approval_ref)
     if args.command == "withdraw":
         withdraw(args.campaign)
     path = _path(args.campaign)
@@ -130,7 +154,7 @@ def main(argv=None):
         return
     document = parse(private_file(path)["payload"])
     print("OWNER STATEMENT (what the owner said, not read from the CRM)")
-    for key in ("statedBy", "approvalRef", "locationId", "line", "campaignId", "revision"):
+    for key in ("statedBy", "approvalRef", "locationId", "contactId", "line", "campaignId", "revision"):
         print(f"{key}: {document[key]}")
     for key in ("statedAt", "expiresAt"):
         print(f"{key}: {time.strftime('%b %d %Y %I:%M %p %Z', time.localtime(document[key]))}")

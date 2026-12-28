@@ -73,7 +73,7 @@ class OwnerPolicyTests(unittest.TestCase):
         return {"phoneNumber": number, "capabilities": {"sms": True}}
 
     def state(self, days=0, **changes):
-        owner_policy.record("offer", 1, TO, "Owner Name", "approval-1", now=time.time() - days * 86400)
+        owner_policy.record("offer", 1, TO, "lead", "Owner Name", "approval-1", now=time.time() - days * 86400)
         return {**self.route, **changes}
 
     def snapshot(self, route):
@@ -130,7 +130,7 @@ class OwnerPolicyTests(unittest.TestCase):
         for case in ({"days": 31}, {"revision": 2}, {"number": "+12025550133"}):
             route = self.state(**case)
             with self.assertRaises(ValueError):
-                owner_policy.load("lab", route)
+                owner_policy.load("lab", route, "lead")
         route = self.state()
         with patch.dict(os.environ, {"AD_TO_TEXT_SOURCE_SECRET": "2" * 64}):
             with self.assertRaises(ValueError):
@@ -148,6 +148,66 @@ class OwnerPolicyTests(unittest.TestCase):
         del self.contact["dnd"]
         with self.assertRaises(KeyError):
             self.snapshot(route)
+
+    def outcome(self, route):
+        """What this text leads to: the source that was asked, or the facts built here."""
+        with patch.object(source_reader, "request_read", side_effect=InstallationBlocked("source asked")):
+            try:
+                permission, ownership = self.facts(route)
+            except (ValueError, InstallationBlocked) as exc:
+                return str(exc)
+        return permission["replyPermitted"], ownership["owner"]
+
+    def test_only_a_one_contact_pilot_uses_the_statement(self):
+        self.state()
+        self.assertEqual(self.outcome(self.route), (True, "none"))
+        for mode, contacts, pilot in (("0", [], False), ("1", ["lead", "other"], True), ("1", ["lead"], False),
+                                      ("1", [], True)):
+            with self.subTest(mode=mode, contacts=contacts, pilot=pilot), patch.dict(os.environ, {
+                    "AD_TO_TEXT_PILOT_ONLY": mode, "AD_TO_TEXT_PILOT_CONTACT_IDS": json.dumps(contacts)}):
+                scopes = Path(os.environ["AD_TO_TEXT_SYNC_SCOPES"])
+                scopes.write_text(json.dumps([{"locationId": "lab", "provider": "ghl", "campaignId": "offer",
+                                               "pilot": mode == "1"}]))
+                route = {**self.route, "pilot": pilot}
+                stated = self.outcome(route)
+                owner_policy.withdraw("offer")  # without a statement: the behaviour before this feature
+                self.assertEqual(stated, self.outcome(route))
+                self.assertNotEqual(stated, (True, "none"))
+                self.state()
+
+    def test_the_statement_names_one_contact_and_location(self):
+        route = self.state()
+        document = owner_policy.load("lab", route, "lead")
+        self.assertEqual((document["statedBy"], document["contactId"], document["locationId"]),
+                         ("Owner Name", "lead", "lab"))
+        self.assertIs(type(document["statedAt"]), int)
+        self.assertIsNone(owner_policy.load("elsewhere", route, "lead"))
+        owner_policy.record("offer", 1, TO, "someone", "Owner Name", "approval-1")
+        self.assertIsNone(owner_policy.load("lab", route, "lead"))
+        self.assertEqual(self.outcome(route), "source asked")
+
+    def test_do_not_disturb_wins_under_either_spelling(self):
+        route = self.state()
+        for key in ("sms", "SMS"):
+            self.contact["dndSettings"] = {key: {"status": "permanent"}}
+            with self.subTest(key=key):
+                permission, _ = self.facts(route)
+                self.assertEqual((permission["replyPermitted"], permission["smsDnd"]), (False, True))
+
+    def test_an_earlier_text_that_might_be_a_stop_gives_no_claim(self):
+        route = self.state()
+        for body in ("Please stop texting me", "I want you to stop", "please unsubscribe me", "I quit",
+                     "take me off, remove my number", "blocked you", "this is spam", "I want to opt-out",
+                     "no more texts", "do not contact me", "don\u2019t call", "Not interested in messages"):
+            self.rows = [self.message, {"id": "old", "conversationId": "thread", "direction": "inbound",
+                                        "body": body}]
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                self.snapshot(route)
+        for row in ({"direction": "inbound", "body": "see you Tuesday, no problem"},
+                    {"direction": "outbound", "body": "Reply STOP to opt out"}):
+            self.rows = [self.message, {"id": "old", "conversationId": "thread", **row}]
+            with self.subTest(row=row):
+                self.assertIs(self.facts(route)[0]["replyPermitted"], True)
 
     def test_without_a_statement_or_after_withdrawal_the_private_source_is_still_required(self):
         self.state()
