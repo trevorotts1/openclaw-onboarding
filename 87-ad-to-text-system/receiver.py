@@ -17,7 +17,7 @@ import stat
 import threading
 import time
 
-from crm.inbound import MissingDeliveryReadback, _timestamp, inbound_sms_event
+from crm.inbound import MissingDeliveryReadback, OutsideWindow, _timestamp, inbound_sms_event, opted_out
 from crm.journal import digest
 from ghl_ingress import IDENTITY, classify, identity_of, live_routes, lookup_event, process, verified_event
 from provider_feed import (MAX_PAYLOAD, allowed_contact, database, pilot_contacts, parse, receive, reference, require, retention,
@@ -35,7 +35,7 @@ def sweep_journal(db, now):
     skill38_dispatch.maintain(db, now, keep)
     db.execute("DELETE FROM snapshot WHERE sent<?", (now - 15,))
     db.execute("DELETE FROM inbound_issue WHERE observed<?", ((now - keep)*1000,))
-    db.execute("DELETE FROM webhook WHERE received<? AND state!='processing'", (now - keep,))
+    db.execute("DELETE FROM webhook WHERE received<? AND state NOT IN ('processing','stop')", (now - keep,))
 
 
 def expired_capture(directory, name, cutoff):
@@ -159,9 +159,14 @@ def enqueue(raw, signature, kid):
                 at = _timestamp(event["dateAdded"])
                 expires = at // 1000 + 120
                 state, route = classify(event, routes)
-                if not now < expires <= now + 125:
-                    state = "outside-window"
-                elif route:
+                # For 'stop' and 'late' rows, expires is the time of the next attempt.
+                if route and opted_out(original):
+                    state, expires = "stop", now
+                elif route and expires <= now:
+                    state, expires = "late", now  # one look in the CRM for an opt-out; never claimed
+                elif not now < expires <= now + 125:
+                    state, route = "outside-window", None
+                if route:
                     request = json.dumps({**identity, "campaignId": route["campaignId"],
                                           "revision": route["revision"], "pilot": route["pilot"]})
             except (ValueError, KeyError, TypeError, RuntimeError):
@@ -170,10 +175,14 @@ def enqueue(raw, signature, kid):
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT fingerprint FROM webhook WHERE key=?", (key,)).fetchone()
         if row:
-            if row[0] != fingerprint:
-                db.execute("UPDATE webhook SET state='conflict' WHERE key=?", (key,))
-            return
-        db.execute("INSERT INTO webhook VALUES(?,?,?,?,?,?,?,?,?)",
+            if row[0] == fingerprint:
+                return
+            # A pending stop is never dropped, and a stop that reuses an id gets its own row.
+            db.execute("UPDATE webhook SET state='conflict' WHERE key=? AND state!='stop'", (key,))
+            if state != "stop":
+                return
+            key = "stop-" + fingerprint
+        db.execute("INSERT OR IGNORE INTO webhook VALUES(?,?,?,?,?,?,?,?,?)",
                    (key, fingerprint, state, now, expires, raw, kid, signature, request))
 
 
@@ -226,12 +235,11 @@ def guard_response(request):
     return dispatch(request)
 
 
-def dispatch(request, *, observe=False, continuing=False):
+def dispatch(request, *, continuing=False):
     _validate_request(request)
     given = _given(request)
     key = event_key(given) if "messageId" in given else None
-    require(not (observe and continuing))
-    expected_state = "continuation" if continuing else ("observe" if observe else "waiting")
+    expected_state = "continuation" if continuing else "waiting"
     deadline = time.monotonic() + 5
     while True:
         with closing(database()) as db, db:
@@ -254,19 +262,20 @@ def dispatch(request, *, observe=False, continuing=False):
         if time.monotonic() >= deadline:
             return {"decision": "review", "reason": "missing-provider-proof"}
         time.sleep(0.2)
+    found = []
     try:
-        result = process(row[3], row[5], row[4], request["campaignId"], expected=request, observe=observe,
-                         continuing=continuing, defer_outcome=True)
+        result = process(row[3], row[5], row[4], request["campaignId"], expected=request,
+                         continuing=continuing, defer_outcome=True, found=found)
         decision = result["decision"]
         require(decision in ("ignore", "review", "record-only", "claimed", "handoff"))
         if decision == "claimed":
-            require(not observe and not continuing and not _external() and result["campaignId"] == request["campaignId"]
+            require(not continuing and not _external() and result["campaignId"] == request["campaignId"]
                     and not result.get("duplicate") and type(result["revision"]) is int
                     and result["revision"] == request["revision"]
                     and (result.get("pilotRestart") is not True or request["pilot"] is True))
             response = {key: result[key] for key in ("decision", "campaignId", "revision", "code", "variant")}
         elif decision == "handoff":
-            require(not observe and result["continuing"] is continuing and _external()=="openclaw")
+            require(result["continuing"] is continuing and _external()=="openclaw")
             # Preserve the no-assignment branch of the existing native workflow.
             response = {"decision": "record-only"}
         else:
@@ -281,34 +290,79 @@ def dispatch(request, *, observe=False, continuing=False):
             elif decision == "handoff":
                 from skill38_dispatch import enqueue as queue_turn
                 queue_turn(db, key, result)
-            require(db.execute("""UPDATE webhook SET state=?,raw=NULL,kid=NULL,signature=NULL,request=NULL
-                                  WHERE key=? AND state='processing'""", (decision, key)).rowcount == 1)
+            if found and decision == "review":  # an opt-out Command Center has not confirmed
+                done = db.execute("UPDATE webhook SET state='stop',expires=? WHERE key=? AND state='processing'",
+                                  (int(time.time()) + 5, key))
+            else:
+                done = db.execute("""UPDATE webhook SET state=?,raw=NULL,kid=NULL,signature=NULL,request=NULL
+                                     WHERE key=? AND state='processing'""", (decision, key))
+            require(done.rowcount == 1)
         if decision == "claimed" and queued:
             outcome_changes.wake()
         return response
     except Exception as error:
         with closing(database()) as db, db:
-            db.execute("UPDATE webhook SET state='uncertain' WHERE key=? AND state='processing'", (key,))
-            if isinstance(error, MissingDeliveryReadback):
-                db.execute("INSERT OR REPLACE INTO inbound_issue VALUES(?,?,?,?)",
-                           (request["campaignId"], request["revision"], "delivery_readback_missing", int(time.time()*1000)))
+            db.execute("UPDATE webhook SET state=?,expires=? WHERE key=? AND state='processing'",
+                       ("stop" if found else "uncertain", int(time.time()) + 5, key))
+            _note_missing_delivery(db, request, error)
         raise
+
+
+def _note_missing_delivery(db, request, error):
+    if isinstance(error, MissingDeliveryReadback):
+        db.execute("INSERT OR REPLACE INTO inbound_issue VALUES(?,?,?,?)",
+                   (request["campaignId"], request["revision"], "delivery_readback_missing", int(time.time()*1000)))
+
+
+def hand_on(key, state, request, raw, kid, signature, received):
+    """Observation only, so nothing here can claim. The row keeps its state meanwhile: a restart retries it."""
+    found = []
+    request = parse(request)
+    update = "UPDATE webhook SET state=?,raw=NULL,kid=NULL,signature=NULL,request=NULL WHERE key=? AND state=?"
+    try:
+        # A new revision or campaign on the same line still records a stop.
+        lines = [r for r in live_routes() if r["number"] == request["to"]]
+        campaign = min(lines, key=lambda r: r["campaignId"] != request["campaignId"])["campaignId"]
+        decision = process(raw, signature, kid, campaign, observe=True, found=found)["decision"]
+        confirmed = ("ignore", "record-only")
+        require(decision in confirmed or decision == "review" and state != "stop" and not found)
+    except Exception as error:
+        now = int(time.time())
+        with closing(database()) as db, db:
+            if isinstance(error, OutsideWindow) and state != "stop" and not found:
+                db.execute(update, ("missed", key, state))  # ordinary text, no opt-out in the CRM
+                return
+            retry = "stop" if state == "stop" or found else "late"
+            # The wait grows with age: a stop at least every five minutes, a late look every six hours.
+            wait = min(max(now - received, 5), 300 if retry == "stop" else 21600)
+            db.execute("UPDATE webhook SET state=?,expires=? WHERE key=? AND state=?", (retry, now + wait, key, state))
+            _note_missing_delivery(db, request, error)
+        raise
+    with closing(database()) as db, db:
+        db.execute(update, (decision, key, state))
 
 
 def maintain():
     now = int(time.time())
     with closing(database()) as db, db:
         sweep_journal(db, now)
-        db.execute("UPDATE webhook SET state='missed' WHERE state IN ('waiting','observe','continuation') AND expires<=?", (now,))
+        # Too late to claim. It is still read once for a CRM opt-out, then marked missed.
+        db.execute("UPDATE webhook SET state='late' WHERE state IN ('waiting','observe','continuation') AND expires<=?", (now,))
         # Keep a digest and the result, never the conversation, past the short live window.
         db.execute("""UPDATE webhook SET raw=NULL,signature=NULL,kid=NULL,request=NULL
-                      WHERE received<=? AND raw IS NOT NULL AND state!='processing'""", (now - 180,))
+                      WHERE received<=? AND raw IS NOT NULL AND state NOT IN ('processing','stop','late')""",
+                   (now - 180,))
         # Native messages remain available only to the authenticated workflow guard.
-        row = db.execute("""SELECT request,state FROM webhook
+        row = db.execute("""SELECT key,state,request,raw,kid,signature,received FROM webhook
                             WHERE state IN ('observe','continuation') OR (state='waiting' AND ?)
-                            ORDER BY received,rowid LIMIT 1""",(bool(_external()),)).fetchone()
+                               OR (state IN ('stop','late') AND expires<=?)
+                            ORDER BY CASE state WHEN 'stop' THEN 0 WHEN 'late' THEN 2 ELSE 1 END,
+                                     received,rowid LIMIT 1""",(bool(_external()), now)).fetchone()
     if row:
-        dispatch(parse(row[0]), observe=row[1]=="observe", continuing=row[1]=="continuation")
+        if row[1] in ("waiting", "continuation"):
+            dispatch(parse(row[2]), continuing=row[1]=="continuation")
+        else:
+            hand_on(*row)
     return bool(row)
 
 

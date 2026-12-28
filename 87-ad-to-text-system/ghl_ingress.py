@@ -12,7 +12,7 @@ from urllib.error import HTTPError
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from crm.inbound import (E164, STOP, MissingDeliveryReadback, confirm_delivery,
-                        inbound_sms_event, labeled_recipient, sms_kind, _fresh, _timestamp)
+                        inbound_sms_event, labeled_recipient, opted_out, sms_kind, _fresh, _timestamp)
 from crm.journal import InstallationBlocked
 from provider_feed import allowed_contact, installation, parse, private_file, receive, reference, require, scope_of, scopes, signed
 from source_reader import snapshot
@@ -108,7 +108,8 @@ def classify(event, routes):
 
 
 def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=None, observe=False, continuing=False,
-            defer_outcome=False):
+            defer_outcome=False, found=None):
+    """found: a list that gets True when the CRM answer shows an opt-out, so the caller keeps retrying it."""
     require(not defer_outcome or expected is not None)
     event, evidence = verified_event(raw, signature, kid)
     if not inbound_sms_event(event):
@@ -140,6 +141,9 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
                                      "suppressed": True, "optOut": True, "revision": route["revision"],
                                      "observationOnly": True})
     observed = read_snapshot(identity) if read_snapshot else snapshot(identity, route)
+    if found is not None and opted_out(original, (observed.get("message") or {}).get("record"),
+                                       observed.get("permission")):
+        found.append(True)
     observed = confirm_delivery(original, event, observed, route)
     require(lookup_event(original, live_routes()) == event and select_route(event, campaign_id) == route)
     if observe:
