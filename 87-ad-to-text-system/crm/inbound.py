@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
 import os
 import re
 import sys
@@ -449,6 +450,7 @@ def record_opt_out(db, location, contact, source="person"):
     db.execute("INSERT INTO opt_out(contact,at,source) VALUES(?,?,?) ON CONFLICT(contact) DO "
                + ("UPDATE SET source='person'" if source == "person" else "NOTHING"),
                (_holder(location, contact), int(time.time()), "person" if source == "flag" else source))
+    queue_stop(db, location, contact)
 
 
 def stop_source(db, location, contact):
@@ -508,6 +510,7 @@ def record_hold(db, location, contact, kind, body):
                "text TEXT, PRIMARY KEY(location, contact))")
     db.execute("INSERT OR IGNORE INTO maybe_stop VALUES(?,?,?,?,?)",
                (location, contact, kind, int(time.time()), body[:160]))
+    queue_stop(db, location, contact)  # a held contact is blocked in the CRM too
 
 
 def held(db, location, contact):
@@ -538,6 +541,67 @@ def release(db, location, contact):
 def confirm_stop(db, location, contact):
     record_opt_out(db, location, contact, "person")
     _unhold(db, location, contact)
+
+
+# The stop still has to reach the CRM's own SMS switch (crm/dnd.py).
+def _stop_table(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS stop_enforce(
+        location TEXT NOT NULL, contact TEXT NOT NULL, state TEXT NOT NULL, tries INTEGER NOT NULL,
+        due INTEGER NOT NULL, error TEXT, at INTEGER NOT NULL, PRIMARY KEY(location, contact))""")
+
+
+def queue_stop(db, location, contact):
+    _stop_table(db)
+    # A repeated stop keeps a pending row's age; anything else starts over.
+    db.execute("""INSERT INTO stop_enforce VALUES(?,?,'pending',0,0,NULL,?)
+                  ON CONFLICT(location,contact) DO UPDATE SET state='pending',tries=min(tries,1),due=0,error=NULL,at=excluded.at
+                  WHERE state!='pending'""", (location, contact, int(time.time())))
+
+
+def release_stop(db, location, contact, sent_at, start):
+    """Queue the release for a START newer than the stop. The hold stays until the CRM switch reads off."""
+    _stop_table(db)
+    if not db.execute("""UPDATE stop_enforce SET state='release',tries=min(tries,1),due=0,error=NULL
+                         WHERE location=? AND contact=? AND state!='release' AND at<=?""",
+                      (location, contact, sent_at)).rowcount:
+        return False
+    start_note(db, location, contact, start)
+    return True
+
+
+def start_note(db, location, contact, data=None):
+    """What Command Center needs to hear about a START: write it, or read it back."""
+    db.execute("CREATE TABLE IF NOT EXISTS start_note(contact TEXT PRIMARY KEY, data TEXT NOT NULL)")
+    holder = _holder(location, contact)
+    if data is not None:
+        db.execute("INSERT OR REPLACE INTO start_note VALUES(?,?)", (holder, json.dumps(data)))
+    return json.loads(db.execute("SELECT data FROM start_note WHERE contact=?", (holder,)).fetchone()[0])
+
+
+def owner_release(db, location, contact, connect):
+    """The owner's way back in: our CRM switch off first, then the hold."""
+    from . import dnd
+    _stop_table(db)
+    # A stop the CRM was never asked about has no switch to undo.
+    db.execute("DELETE FROM stop_enforce WHERE location=? AND contact=? AND tries=0", (location, contact))
+    switch = ""
+    # An 'optin' row has its switch off already; only Command Center is still to be told.
+    if db.execute("SELECT 1 FROM stop_enforce WHERE location=? AND contact=? AND state!='optin'",
+                  (location, contact)).fetchone():
+        try:
+            done = dnd.release(connect(location), contact)
+        except Exception as error:
+            return f"NOT cleared: the CRM switch could not be turned off ({getattr(error, 'status', '') or type(error).__name__}); the hold stays"
+        db.execute("DELETE FROM stop_enforce WHERE location=? AND contact=?", (location, contact))
+        switch = "; " + {"released": "CRM switch turned off", "already-off": "CRM switch was already off",
+                         "left-on": "CRM switch LEFT ON: it was not set by this system, or it is permanent"}[done]
+    return ("cleared" if release(db, location, contact) else "no hold for that contact") + switch
+
+
+def stop_overdue(db, location, now):
+    _stop_table(db)
+    return bool(db.execute("SELECT 1 FROM stop_enforce WHERE location=? AND state='pending' AND at<?",
+                           (location, int(now) - 60)).fetchone())
 
 
 OWNERS = {"none", "human", "native_ghl", "openclaw", "other-bot", "suppressed", "crm_sender_pro"}
@@ -845,7 +909,8 @@ def main(argv):
         else:
             if len(argv) != 1 or argv[0].startswith("-"):
                 raise SystemExit("usage: python3 -m crm.inbound --held | CONTACT_ID [--stop] | --verdict")
-            print("cleared" if release(db, location, argv[0]) else "no hold for that contact")
+            from .highlevel import HighLevel
+            print(owner_release(db, location, argv[0], HighLevel))
 
 
 if __name__ == "__main__":

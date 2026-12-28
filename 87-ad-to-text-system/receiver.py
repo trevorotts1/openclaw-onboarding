@@ -18,7 +18,8 @@ import threading
 import time
 
 from crm.inbound import (MissingDeliveryReadback, OutsideWindow, _timestamp, blocked, held_kind, inbound_sms_event,
-                         opted_out, record_hold, record_opt_out, release, resumes, stop_event)
+                         opted_out, record_hold, record_opt_out, release, resumes, stop_event,
+                         release_stop, start_note, stop_overdue, stop_source)
 from crm.journal import digest
 from ghl_ingress import IDENTITY, classify, identity_of, live_routes, lookup_event, process, verified_event
 from provider_feed import (MAX_PAYLOAD, allowed_contact, database, pilot_contacts, parse, receive, reference, require, retention,
@@ -117,7 +118,10 @@ def event_key(event):
 
 
 def _resume(event):
-    """A held contact's own START or UNSTOP ends the hold; that one text is not dispatched."""
+    """The contact's own START or UNSTOP queues the release of a hold or of their own stop.
+
+    It stays blocked until the CRM switch reads off. That one text is not dispatched.
+    """
     body, contact = event.get("body"), event.get("contactId")
     if not (isinstance(contact, str) and isinstance(body, str) and resumes(body)) or event.get("status") == "opt_out":
         return False
@@ -128,10 +132,12 @@ def _resume(event):
     with closing(database()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         # A replayed or late START must not lift a newer hold.
-        if (sent < (time.time() - 120) * 1000 or opted_out(db, event["locationId"], contact)
+        if (sent < (time.time() - 120) * 1000 or stop_source(db, event["locationId"], contact) == "person"
                 or db.execute("SELECT 1 FROM webhook WHERE key=?", (key,)).fetchone()):
             return False
-        return release(db, event["locationId"], contact)
+        start = {name: event.get(name) for name in ("messageId", "conversationId", "to")}
+        return (blocked(db, event["locationId"], contact)
+                and release_stop(db, event["locationId"], contact, sent // 1000, start))
 
 
 def _screen(event, routes):
@@ -340,7 +346,10 @@ def dispatch(request, *, continuing=False):
         with closing(database()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             # An opt-out can arrive while this text is being checked; it wins.
-            if decision in ("claimed", "handoff") and blocked(db, request["locationId"], request["contactId"]):
+            if decision in ("claimed", "handoff") and (
+                    blocked(db, request["locationId"], request["contactId"])
+                    # A stop the CRM has not confirmed pauses every handoff to the outside responder.
+                    or decision == "handoff" and stop_overdue(db, request["locationId"], time.time())):
                 decision, response = "record-only", {"decision": "record-only"}
             if decision == "claimed":
                 import outcome_pending
@@ -443,14 +452,112 @@ def observe_loop():
         time.sleep(1)
 
 
+def tell_command_center(location, contact):
+    """Command Center keeps its own permanent opt-out; a signed opt-in lifts it. False: it did not."""
+    from provider_feed import post
+    with closing(database()) as db:
+        start = start_note(db, location, contact)
+    routes = live_routes()
+    require(routes)
+    replies = [post("events/outcomes", {
+        "locationId": location, "provider": "ghl", "campaignId": r["campaignId"], "pilot": r["pilot"],
+        "stream": "outcome", "kind": "opted-in", "confirmed": True,
+        "eventId": f'opted-in:{r["campaignId"]}:{start["messageId"]}', "objectId": contact,
+        "contactId": contact, "conversationId": start["conversationId"], "atMs": start["atMs"]}, True)
+        for r in [r for r in routes if r["number"] == start["to"]] or routes]
+    return any(reply.get("accepted") or reply.get("duplicate") for reply in replies)
+
+
+# Which rows keep each owner issue open.
+STOP_ISSUES = (("stop-not-enforced", "state='pending' AND error IS NOT NULL"),
+               ("start-not-released", "state='stuck' OR state IN ('release','optin') AND error IS NOT NULL"))
+
+
+def stop_once(now=None):
+    """Carry queued stops and releases to the CRM. A row is done only after a read-back."""
+    from crm import dnd
+    from crm.highlevel import HighLevel
+    now = int(time.time()) if now is None else now
+    with closing(database()) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='stop_enforce'").fetchone():
+            return
+        rows = db.execute("""SELECT location,contact,state,tries,at FROM stop_enforce
+                             WHERE state IN ('pending','release','optin') AND due<=?""", (now,)).fetchall()
+    for location, contact, state, tries, at in rows:
+        # Match state and time: a newer stop that arrived meanwhile stays pending.
+        same = (location, contact, state, at)
+        where = " WHERE location=? AND contact=? AND state=? AND at=?"
+        with closing(database()) as db, db:
+            # Counted before the call, so tries=0 means the CRM was never asked.
+            if not db.execute("UPDATE stop_enforce SET tries=?" + where, (tries + 1, *same)).rowcount:
+                continue
+        error, refused = None, False
+        try:
+            if state == "pending":
+                dnd.enforce(HighLevel(location), contact)
+            elif state == "release":
+                # "left-on": somebody else set the switch, or it is permanent. The hold stays.
+                refused = dnd.release(HighLevel(location), contact) == "left-on"
+            else:
+                refused = not tell_command_center(location, contact)
+        except Exception as failure:
+            error = str(getattr(failure, "status", "") or type(failure).__name__)  # never a response body
+        try:
+            campaigns = [(r["campaignId"], r["revision"]) for r in live_routes()] if error or refused else []
+        except Exception:
+            campaigns = []
+        with closing(database()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if error:
+                db.execute("UPDATE stop_enforce SET due=?,error=?" + where,
+                           (now + min(300, 5 * 2 ** min(tries + 1, 6)), error, *same))
+            elif refused:
+                db.execute("UPDATE stop_enforce SET state='stuck',error=?" + where,
+                           ("left-on" if state == "release" else "command-center", *same))
+            elif state == "pending":
+                db.execute("UPDATE stop_enforce SET state='done',error=NULL" + where, same)
+            elif state == "optin" or not opted_out(db, location, contact):
+                # Command Center has been told, or the contact was only held and it has nothing to lift.
+                if db.execute("DELETE FROM stop_enforce" + where, same).rowcount and state == "release":
+                    release(db, location, contact)
+            elif db.execute("UPDATE stop_enforce SET state='optin',due=0,error=NULL" + where, same).rowcount:
+                # Switch read off: lift the hold, then tell Command Center with a time that survives retries.
+                release(db, location, contact)
+                start_note(db, location, contact,
+                           {**start_note(db, location, contact), "atMs": int(time.time() * 1000)})
+            reason = "stop-not-enforced" if state == "pending" else "start-not-released"
+            for campaign, revision in campaigns:
+                db.execute("INSERT OR REPLACE INTO inbound_issue VALUES(?,?,?,?)",
+                           (campaign, revision, reason, int(time.time() * 1000)))
+        ROUTE_REPORT_WAKE.set()
+    with closing(database()) as db, db:  # every pass, so a person's clear closes the issue too
+        for reason, open_rows in STOP_ISSUES:
+            if not db.execute("SELECT 1 FROM stop_enforce WHERE " + open_rows).fetchone():
+                db.execute("DELETE FROM inbound_issue WHERE reason=?", (reason,))
+
+
+def stop_loop():
+    while True:
+        try:
+            stop_once()
+        except Exception:
+            pass  # the rows stay pending and are tried again
+        time.sleep(5)
+
+
 def status():
     with closing(database()) as db:
         counts = dict(db.execute("SELECT state,count(*) FROM webhook GROUP BY state"))
         turns = dict(db.execute("SELECT state,count(*) FROM skill87_skill38_queue GROUP BY state"))
         holds = (db.execute("SELECT count(*) FROM maybe_stop").fetchone()[0]
                  if db.execute("SELECT 1 FROM sqlite_master WHERE name='maybe_stop'").fetchone() else 0)
+        stops = []
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='stop_enforce'").fetchone():
+            stops = db.execute("SELECT at,error FROM stop_enforce WHERE state!='done' ORDER BY at").fetchall()
     return {"activeRoutes": len(live_routes()), "states": counts, **({"skill38": turns} if turns else {}),
-            **({"held": holds} if holds else {})}
+            **({"held": holds} if holds else {}),
+            **({"stops": {"pending": len(stops), "oldestAt": stops[0][0],
+                          "lastError": next((e for _, e in reversed(stops) if e), None)}} if stops else {})}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -612,6 +719,7 @@ def main():
             threading.Thread(target=outcome_changes.run_worker, daemon=True).start()
             threading.Thread(target=observe_loop, daemon=True).start()
             threading.Thread(target=route_reports, daemon=True).start()
+            threading.Thread(target=stop_loop, daemon=True).start()
             server.serve_forever()
 
 

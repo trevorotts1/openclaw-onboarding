@@ -5,6 +5,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import time
 
 from .domain import publication_permitted
 from .fence import fenced, require_fence
@@ -155,15 +156,20 @@ def _refresh_external_binding_digest(bindings):
         bindings["bindingDigest"] = _external_binding_digest(bindings)
 
 
-# shortcut: empty. CRM Sender Pro answers on its own, and OpenClaw follow-ups or CRM workflows can send without
-# asking our receiver. Add a responder once do-not-disturb is set on opt-out, or its every send is held.
+# shortcut: empty until the sealed stop check passes. A stop turns on the contact's CRM SMS Do Not Disturb
+# (crm/dnd.py); add "openclaw" then, behind the live proof below. CRM Sender Pro stays off until proven live.
 ARMABLE_RESPONDERS = ()
 
 
-def _require_armable(responder):
-    """The one refusal for every arming route: install and resume, and import adoption."""
+def _require_armable(responder, plan):
+    """The one refusal for every arming route: install, resume and import adoption."""
     if responder not in ARMABLE_RESPONDERS:
         raise InstallationBlocked(f'{responder} cannot be armed: nothing here stops every text after an opt-out')
+    from . import dnd
+    if not dnd.valid_proof(plan.get("locationId"), plan.get("number"), time.time()):
+        raise InstallationBlocked(
+            f'{responder} cannot be armed: this account has no current proof that a stop blocks every text '
+            '(run python3 -m crm.dnd prove CONTACT_ID)')
 
 
 def _require_external_install_responder(job, plan):
@@ -185,7 +191,7 @@ def _require_external_install_responder(job, plan):
             or not isinstance(record.get("scope"), dict)):
         raise InstallationBlocked("Verified external responder binding is incomplete")
     _require_external_responder_binding(plan, record=record)
-    _require_armable(record["conversationResponder"])
+    _require_armable(record["conversationResponder"], plan)
     planned = plan.get("responderBinding")
     if planned is not None and (not isinstance(planned, dict) or digest(planned) != digest(record)):
         raise InstallationBlocked("Frozen responder binding does not match the verified operator binding")
@@ -439,7 +445,7 @@ def reconcile_import(bridge, plan, saved, observed):
         _require_pilot(plan, plan.get("pilot"))
     if external:
         _require_external_responder_binding(plan)
-        _require_armable(plan["conversationResponder"])  # adoption opens the deployment
+        _require_armable(plan["conversationResponder"], plan)  # adoption opens the deployment
         for label, source in (("plan", plan), ("saved", saved)):
             if not isinstance(source, dict):
                 raise InstallationBlocked(f"External {label} binding must be a JSON object")

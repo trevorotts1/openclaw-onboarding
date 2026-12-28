@@ -578,6 +578,9 @@ class DispatcherTests(TestCase):
         self._arrive('s-2','start monday')
         self.assertTrue(self._blocked())
         self._arrive('s-3',' Start ')
+        self.assertTrue(self._blocked())  # until the CRM switch reads off
+        with patch('crm.highlevel.HighLevel'),patch('crm.dnd.release',return_value='released'):
+            receiver.stop_once()
         self.assertFalse(self._blocked())
         self._drain()
         self.assertEqual(self._state('s-3'),'record-only')
