@@ -469,10 +469,9 @@ def verify_saved_graph(plan, bindings, capture, guard, definition, *, managed):
             or capture.get("version") != ("managed" if managed else "v3")):
         raise InstallationBlocked("No authorized native workflow graph for this deployment")
     values = workflow_values(plan, bindings, guard)
-    if managed:
-        values["THIS_WORKFLOW"] = THIS_WORKFLOW
     if managed and capture.get("driver") == "skill44-draft":
         values["ACTIVE"] = "active"
+        values["THIS_WORKFLOW"] = THIS_WORKFLOW  # only this route's read-back turns a real id into it
     roles = ("guard", "eligible", "attribute", "assignment", "declinedEnd", "claimedEnd")
     used = {}
 

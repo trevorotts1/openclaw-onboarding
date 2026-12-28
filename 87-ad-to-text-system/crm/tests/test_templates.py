@@ -18,6 +18,7 @@ from crm.journal import InstallationBlocked
 from crm.managed import ManagedClient
 from crm.native import _load_skill6
 from crm.plan import FOLDER, identity
+from crm.routes import verify_saved_graph
 
 ROOT = Path(__file__).resolve().parents[3]
 SKILL44 = ROOT / "44-convert-and-flow-operator"
@@ -173,6 +174,31 @@ class WorkflowTests(unittest.TestCase):
         conditions = steps["if_else"]["branches"][0]["segments"][0]["conditions"]
         self.assertEqual([c["conditionValue"] for c in conditions], ["claimed", "job", "2"])
         self.assertNotIn("${", json.dumps(draft))
+
+    def test_only_the_skill44_route_accepts_the_end_step_marker(self):
+        draft = compile_sample(PLAN)
+        capture = templates.workflow(PLAN)
+        capture["nodes"]["assignment"] = skill44.ASSIGNMENT
+        capture["trigger"] = skill44.TRIGGER
+        guard = {**templates.guard(PLAN), "connectionRef": "fixture-connection"}
+        for version, managed in (("managed", True), ("v3", False)):
+            route = {**capture, "version": version}
+            literal = copy.deepcopy(route)
+            for role in ("claimedEnd", "declinedEnd"):
+                literal["nodes"][role]["attributes"]["workflow_id"] = ["own"]
+            for named in ("$ATS.THIS_WORKFLOW", "own", "other"):
+                steps = copy.deepcopy(draft["templates"])
+                for step in steps:
+                    if step["type"] == "remove_from_workflow":
+                        step["attributes"]["workflow_id"] = [named]
+                    if step["type"] == skill44.ASSIGNMENT["type"]:
+                        step["attributes"]["status"] = "Active"  # what a route without the driver saves
+                graph = skill44.definition(steps, draft["trigger"], draft["allowMultiple"])
+                with self.subTest(version=version, named=named):
+                    with self.assertRaisesRegex(InstallationBlocked, "Unknown value"):
+                        verify_saved_graph(PLAN, {"agentId": "agent"}, route, guard, graph, managed=managed)
+                    if named == "own":  # control: nothing else in this graph is refused
+                        verify_saved_graph(PLAN, {"agentId": "agent"}, literal, guard, graph, managed=managed)
 
     def test_external_draft_compiles_without_waiting_for_end_steps(self):
         templates.require_settled(templates.workflow(EXTERNAL))
