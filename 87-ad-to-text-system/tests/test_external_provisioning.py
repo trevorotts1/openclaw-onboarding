@@ -1395,6 +1395,10 @@ class FakeBridge:
 
 class ExternalLifecycleTests(unittest.TestCase):
     def setUp(self):
+        # No external responder ships armable; the publish machinery is still exercised here.
+        armable = patch.object(crm, "ARMABLE_RESPONDERS", RESPONDERS)
+        armable.start()
+        self.addCleanup(armable.stop)
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name).resolve()
         self.state = _make_state(self.root, responder="openclaw")
@@ -1636,19 +1640,6 @@ class ExternalLifecycleTests(unittest.TestCase):
                         patch.object(crm, "verify_domain", return_value=None):
                     crm.reconcile_import(bridge, plan, changed_saved, changed_observed)
 
-    def test_only_a_responder_our_opt_out_hold_reaches_can_be_armed(self):
-        for responder, armed in (("openclaw", True), ("crm_sender_pro", False)):
-            state = _make_state(self.root, "arm-" + responder, responder=responder)
-            plan, job = _external_plan(state, responder)
-            job.pop("approvals", None)
-            plan.pop("approvals", None)
-            with self.subTest(responder=responder), patch.dict(os.environ, _state_env(state)):
-                if armed:
-                    crm._require_external_install_responder(job, plan)
-                else:
-                    with self.assertRaisesRegex(InstallationBlocked, "cannot be armed"):
-                        crm._require_external_install_responder(job, plan)
-
     def test_install_rejects_external_job_without_verified_files_before_provider(self):
         bad_state = _make_state(self.root, "bad-install-state", responder="openclaw")
         _write_private(bad_state / "installation-responder.json",
@@ -1697,6 +1688,14 @@ class ExternalWorkerTests(unittest.TestCase):
         )
         job.update(changes)
         return job
+
+    def test_no_external_responder_can_be_armed(self):
+        for responder in RESPONDERS:
+            state = _make_state(self.root, "arm-" + responder, responder=responder)
+            plan, job = _external_plan(state, responder)
+            with self.subTest(responder=responder), patch.dict(os.environ, _state_env(state)), \
+                    self.assertRaisesRegex(InstallationBlocked, "cannot be armed"):
+                crm._require_external_install_responder(job, plan)
 
     def test_install_one_rejects_bad_external_state_binding_before_claim_and_provider(self):
         bad = _make_state(self.root, "worker-bad-binding", responder="openclaw",

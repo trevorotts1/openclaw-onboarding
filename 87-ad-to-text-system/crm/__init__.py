@@ -155,6 +155,11 @@ def _refresh_external_binding_digest(bindings):
         bindings["bindingDigest"] = _external_binding_digest(bindings)
 
 
+# shortcut: empty. CRM Sender Pro answers on its own, and OpenClaw follow-ups or CRM workflows can send without
+# asking our receiver. Add a responder once do-not-disturb is set on opt-out, or its every send is held.
+ARMABLE_RESPONDERS = ()
+
+
 def _require_external_install_responder(job, plan):
     """Re-read the operator responder files and require the frozen external plan."""
     responders = _external_responders()
@@ -174,9 +179,9 @@ def _require_external_install_responder(job, plan):
             or not isinstance(record.get("scope"), dict)):
         raise InstallationBlocked("Verified external responder binding is incomplete")
     _require_external_responder_binding(plan, record=record)
-    if record["conversationResponder"] == "crm_sender_pro":
-        # It answers on its own: it has no stop action of ours and never asks our receiver.
-        raise InstallationBlocked("CRM Sender Pro cannot be armed: nothing here stops it when a customer opts out")
+    if record["conversationResponder"] not in ARMABLE_RESPONDERS:
+        raise InstallationBlocked(
+            f'{record["conversationResponder"]} cannot be armed: nothing here stops every text after an opt-out')
     planned = plan.get("responderBinding")
     if planned is not None and (not isinstance(planned, dict) or digest(planned) != digest(record)):
         raise InstallationBlocked("Frozen responder binding does not match the verified operator binding")

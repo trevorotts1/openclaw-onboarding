@@ -13,7 +13,8 @@ E164 = re.compile(r"\+[1-9][0-9]{7,14}")
 # and spaces collapsed. It opts out when
 #   1. the whole text is an opt-out word, or one clause of it is "stop" or "unsubscribe";
 #   2. it starts with stop, unsubscribe, cancel, end or quit, except the listed everyday uses;
-#   3. a clause holds a request aimed at us (_ANYWHERE, _SPANISH), or starts with one (_OPENING).
+#   3. a clause holds a request aimed at us (_ANYWHERE, _SPANISH), or starts with one (_OPENING);
+#   4. the whole text, spelling evened out and filler dropped, is nothing but a way of saying stop (_PLAIN).
 # A question about stopping is not a request to stop; "can you stop texting me?" is. A text that stays
 # unclear is not recorded: the bot asks. English and Spanish only.
 _STOP = r"(?:sto+p+|stp|sotp)"
@@ -77,10 +78,11 @@ _SPANISH = _any(
     r"(?=$| por favor| de (?:la|su|tu|esta|sus) (?:lista|mensajes|contactos))",
     r"(?:darme|dame|denme|deme|dar) de baja",
 )
+_DONE = r"(?=$| please| pls| now| again| anymore| to | from | about )"
 _OPENING = _any(
-    rf"(?:{_QUIT}|cancel|end){_SOME} {_MSGS}",
-    rf"(?:{_QUIT}|cancel|end) (?:texting|textin|txting|messaging|contacting)(?: {_ME})?",
-    rf"{_QUIT} sending (?:(?:me|us){_SOME} )?(?:{_MSGS}|stuff|these)",
+    rf"(?:{_QUIT}|cancel|end){_SOME} {_MSGS}{_DONE}",
+    rf"(?:{_QUIT}|cancel|end) (?:texting|textin|txting|messaging|contacting)(?: {_ME})?{_DONE}",
+    rf"{_QUIT} sending (?:(?:me|us){_SOME} )?(?:{_MSGS}|stuff|these){_DONE}",
     rf"{_QUIT} (?:it|this|that)(?=$| please| now)",
     rf"{_QUIT} (?:bugging|bothering|harassing|spamming)(?: (?:me|us))?",
     r"(?:unsubscribe|unsuscribe|unsubcribe)(?: me)?",
@@ -102,9 +104,90 @@ _OPENING = _any(
     r"(?:retiro|revoco|no doy) mi consentimiento",
 )
 # A negation just in front cancels a request. "why don't you stop" loses its "why don't you" to _LEAD first.
-_NEGATED = re.compile(r"\b(?:don'?t|do not|never|not|no need to)"
-                      r"(?: (?:ever|you|u|please|pls|just|want to|want you to|want u to))* $")
+_NEGATED = re.compile(r"\b(?:(?:don'?t|do not|never|not|no need to|won'?t|can'?t|cannot|didn'?t|doesn'?t)"
+                      r"(?: (?:ever|you|u|please|pls|just|want to|want you to|want u to))*"
+                      r"|(?:they|he|she|customers|clients|leads|someone|somebody)(?: (?:say|says|said|reply|replies))+) $")
 _NEGADO = re.compile(r"\b(?:no|nunca)(?: quiero que)? $")
+
+
+# Rule 4. Spelling and filler are removed first, then nothing may be left over.
+_SPELLING = tuple((re.compile(rf"(?<![a-z0-9'])(?:{pattern})(?![a-z0-9'])"), word) for pattern, word in (
+    (r"st+o+p+|stp+|sotp|stahp|stawp|stpo", "stop"),
+    (r"(?:un sub|uns(?:ub|us))(?:s?c|c|s)?r?i?b?e?d?", "unsubscribe"),
+    ("txt", "text"), ("txts", "texts"), ("txting|textin|txtin|texing|texin", "texting"), ("msg|mssg", "message"),
+    ("msgs|mssgs|mesages|messeges", "messages"), ("msging|messagin|messging|mesaging", "messaging"),
+    ("u", "you"), ("ur", "your"), ("remov", "remove"), ("delet", "delete"), ("numbr|num", "number"),
+    ("dont|do not|can you not", "don't"), ("wanna", "want to"),
+))
+_NOISE = re.compile(
+    r"(?<![a-z0-9'])(?:thank you|por favor|porfavor|porfa|gracias|right now|right away|from now on|for good|at all"
+    r"|any ?more|the (?:hell|heck)|please|pls|plz|plez|kindly|thanks|thx|ty|ok|okay|k|hey|hi|hello|yes|yeah|just|now"
+    r"|immediately|asap|already|forever|ever|again|seriously|honestly|actually|really|totally|completely|permanently"
+    r"|fucking|freaking|frickin|effing|damn|dang|darn|bloody|omg|omfg|wtf|smh|ugh|dude|man|bro|sir|ma'am|maam|guys"
+    r"|idiot|jerk|asshole|loser|ya)(?![a-z0-9'])")
+_V = r"(?:stop|quit|cease and desist|cease|desist|discontinue|halt|end|cancel|knock off|cut out)"
+_ING = r"(?:texting|messaging|contacting|bothering|spamming|bugging|harassing)"
+_DW = r"(?:me|us|my|the|these|this|those|your|any|all|more|further|of|automated|marketing)"
+_DET = rf"(?:{_DW} )"
+_THINGS = (r"(?:text messages?|texts?|messages?|sms|notifications|alerts|updates|reminders|promos|promotions|ads|spam"
+           r"|stuff|things|crap|junk)")
+_WHO = r"(?:me|us|this number|this phone|my number|my phone|my cell)"
+_LIST = (r"(?:(?:your|the|this|these|that|our|any|all) )?(?:(?:contact|text|texting|sms|message|messaging|mailing"
+         r"|marketing|phone) )?(?:list|database|contacts|system|texts|messages|thread|campaign)")
+_ES_WRITE = (r"(?:escribas?|escriban|mandes?|manden|envies?|envien|contactes?|contacten|molestes?|molesten|textees?"
+             r"|texteen)")
+_PLAIN = re.compile(
+    r"(?:(?:no|nope|nah) (?=stop|quit|don't|leave|remove|take|unsubscribe))?"
+    r"(?:(?:wrong number|not interested|i'?m not interested|i am not interested|nope|nah) )?"
+    r"(?:(?:can|could|will|would) you |why (?:don't|can't|won't) you |you (?:need|have|got) to "
+    r"|i (?:want|need|would like|wish) (?:you )?(?:to )?|i'd like (?:you )?(?:to )?|i'?m asking (?:you )?to "
+    r"|i (?:said|told you(?: to)?|asked (?:you )?to|am asking you to) "
+    r"|how many times (?:do i have to|do i need to|must i) (?:say|tell you(?: to)?|ask you(?: to)?) )*"
+    "(?:" + "|".join((
+        rf"{_V}(?: (?:it|this|that|sending(?: {_DW})*(?: {_THINGS})?|{_ING}(?: {_WHO})?"
+        rf"|{_DET}*(?:{_THINGS}|subscription|service)))?(?: (?:to|on|at) {_WHO})?",
+        rf"(?:don't|never) (?:(?:text|message|contact|sms|disturb)(?: {_WHO})?|(?:bother|spam|bug|harass) {_WHO})"
+        r"(?: no more)?",
+        rf"(?:don't|never) send (?:(?:me|us)(?: {_DET}*(?:{_THINGS}|anything))?|{_DET}*(?:{_THINGS}|anything))",
+        rf"no (?:(?:more|further) )?(?:text messages?|texts?|messages?|sms|contact|texting|messaging|spam)"
+        rf"(?: (?:to|on) {_WHO})?",
+        rf"(?:remove|delete|erase|forget|lose) (?:me|my (?:phone )?number|this number)(?: from {_LIST})?",
+        rf"(?:remove|delete|take) (?:from|off|of) {_LIST}",
+        rf"(?:take (?:me|my number|this number) (?:off|out of|of|from)|get me off|i want (?:off|out of))"
+        rf"(?: (?:(?:of )?{_LIST}|this))?",
+        rf"(?:i )?(?:want to |would like to |wish to )?be (?:removed|unsubscribed)(?: from {_LIST})?",
+        rf"unsubscribe(?: me)?(?: from {_LIST})?",
+        rf"(?:i |i'?m )?opt(?:ing)? (?:me )?out(?: of {_LIST})?",
+        r"(?:i )?(?:don't|no longer) (?:want|wish) (?:to (?:(?:receive|get) "
+        rf"{_DET}*{_THINGS}|hear from you|be (?:contacted|texted|messaged))"
+        rf"|{_DET}*(?:texts?|messages?)|you to (?:text|message|contact) me)",
+        r"leave (?:me|us) (?:alone|be)|go away|get lost|(?:fuck|piss|buzz|screw) off|knock it off|cut it out"
+        r"|lay off(?: me)?|stfu",
+        rf"enough (?:with {_DET}*)?(?:texts|messages|texting|messaging)",
+        # Spanish
+        r"basta|alto|para|detente",
+        rf"(?:no me (?:llames|llamen) ni |(?:no|nunca) )(?:me )?{_ES_WRITE}(?: (?:mas|mensajes|textos|nada))*",
+        r"(?:deja|deje|dejen|para|pare|paren|basta) de (?:escribir|mandar|enviar|textear|contactar|molestar)"
+        r"(?:me|nos)?(?: (?:mas )?(?:mensajes|textos))?",
+        r"(?:deten|detengan|para|pare|paren|cancela|cancelen) (?:(?:los|las|mis|estos|sus) )?(?:mensajes|textos)",
+        r"no quiero (?:recibir )?(?:(?:mas|sus|estos|tus|los) )*(?:mensajes|textos)",
+        r"(?:quitame|quitenme|sacame|saquenme|borrame|borrenme|eliminame|eliminenme)"
+        r"(?: de (?:(?:la|su|tu|esta|sus) )?(?:lista|contactos|mensajes))?",
+        r"(?:borra|borre|borren|quita|quite|quiten|elimina|eliminen) mi numero",
+        r"(?:quiero )?(?:cancelar (?:la |mi )?suscripcion|dar(?:me)? de baja)|dame de baja|(?:dejame|dejenme) en paz",
+    )) + ")"
+    r"(?: (?:wrong number|not interested|i'?m not interested|i am not interested|this is spam|this is annoying|you))?")
+
+
+def _plain(flat):
+    words = re.findall(r"[a-z0-9']+", re.sub(r"(?<=[a-z])0|0(?=[a-z])", "o", flat))
+    if len(words) > 2 and all(len(word) == 1 for word in words):
+        words = ["".join(words)]  # "s t o p"
+    text = " ".join(words)
+    for pattern, word in _SPELLING:
+        text = pattern.sub(word, text)
+    words = _NOISE.sub(" ", text).split()
+    return " ".join(w for i, w in enumerate(words) if not i or w != words[i - 1])  # "stop stop stop"
 
 
 def _bare(clause):
@@ -114,7 +197,7 @@ def _bare(clause):
 def _requested(clause, question):
     lead = _LEAD.match(clause).group()
     core = clause[len(lead):]
-    if _HYPOTHETICAL.match(core):
+    if _HYPOTHETICAL.match(core) or question and core.startswith("no more"):
         return False
     question = question or bool(_ASKING.search(lead))
     if lead and re.fullmatch(_STRONG, _bare(core)):
@@ -135,6 +218,9 @@ class _OptOut:
         text = re.sub("[\u2018\u2019\u02bc\u00b4`\u2032]", "'", text)
         flat = " ".join(text.split())
         if _ALONE.fullmatch(_bare(flat)):
+            return True
+        plain = _plain(flat) if len(flat) <= 160 else ""  # a plain stop is short
+        if _PLAIN.fullmatch(plain) and not ("?" in flat and plain.startswith("no ")):
             return True
         start = _START.match(flat.lstrip(" \"'*-"))
         if start and not (start["soft"] and re.match(r"[^.!?]*\?", flat)):
