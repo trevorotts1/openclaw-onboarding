@@ -1,4 +1,4 @@
-## [v27.1.144] - 2026-12-28 - Default KIE image model read from Skill 74's one model list
+## [v27.1.146] - 2026-12-28 - Default KIE image model read from Skill 74's one model list
 
 - `tools/ghl_media.py`: `IMAGE_MODEL_DEFAULT` is read from Skill 74's registry (`74-kie-live-adapter/references/kie-model-registry.json`, `KIE_LIVE_REGISTRY` override) — the newest GPT Image generation in the Sunburst variant (AGENTS.md N43) with a readable schema; the literal pin is the fallback when the list is absent or unreadable.
 - `tools/ghl_image_stage.py`: `KIE_IMAGE_MODEL_DEFAULT` is bound to the same Skill 74-derived value; `_deepen_to_band` uses it.
