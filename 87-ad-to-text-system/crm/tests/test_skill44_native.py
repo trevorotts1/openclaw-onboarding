@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from crm.journal import InstallationBlocked, digest
+from crm.journal import InstallationBlocked, Journal, digest
 from crm.skill44 import ASSIGNMENT, TRIGGER, Workflow, bind_reference, compile_draft, definition, render
 
 SKILL44 = Path(__file__).resolve().parents[3] / "44-convert-and-flow-operator"
@@ -64,29 +64,55 @@ def advanced(templates):
     """The Advanced Builder's eight-step save of a compiled six-step draft."""
     guard, condition, tag, assign, claimed_end, declined_end = copy.deepcopy(templates)
     condition.pop("branches")
-    condition.update(nodeType="condition-node", next=["yes", "no"])
+    own = condition["attributes"]
+    chosen = own["branches"][0]
+    condition.update(nodeType="condition-node", next=[chosen["id"], "no"])
     carrier = {"type": "if_else", "parent": condition["id"], "parentKey": condition["id"]}
-    yes = dict(carrier, id="yes", nodeType="branch-yes", sibling=["no"], next=tag["id"], attributes={"branches": []})
-    no = dict(carrier, id="no", nodeType="branch-no", sibling=["yes"], next=declined_end["id"],
-              attributes={"else": True})
-    tag["parentKey"], declined_end["parentKey"] = "yes", "no"
+    yes = dict(carrier, id=chosen["id"], name=chosen["name"], nodeType="branch-yes", sibling=["no"],
+               next=tag["id"], attributes={"branches": [], "conditionName": own["conditionName"], "if": False,
+                                           "operator": own["operator"]})
+    no = dict(carrier, id="no", name=own["noneBranchName"], nodeType="branch-no", sibling=[chosen["id"]],
+              next=declined_end["id"], attributes={"else": True})
+    tag["parentKey"], declined_end["parentKey"] = chosen["id"], "no"
     saved = [guard, condition, yes, tag, assign, claimed_end, no, declined_end]
     for item, order in zip(saved, (0, 1, 2, 4, 6, 7, 3, 5)):
         item["order"] = order
     return saved
 
 
+def real_settings(templates):
+    """Add the condition and carrier settings a real save holds and the trimmed fixture leaves out."""
+    condition, yes, no = templates[1], templates[2], templates[6]
+    condition["attributes"].update(conditionName="Condition", operator="and", noneBranchName="None")
+    condition["attributes"]["branches"][0]["name"] = yes["name"] = "claimed"
+    yes["attributes"].update(conditionName="Condition", operator="and")
+    no["name"] = "None"
+
+
+def exchange_carrier_roles(templates):
+    """The yes path now ends in the decline step while the condition still names the old yes carrier."""
+    yes, tag, no, declined = templates[2], templates[3], templates[6], templates[7]
+    yes["nodeType"], no["nodeType"] = no["nodeType"], yes["nodeType"]
+    yes["attributes"], no["attributes"] = no["attributes"], yes["attributes"]
+    yes["next"], no["next"] = declined["id"], tag["id"]
+    declined["parentKey"], tag["parentKey"] = yes["id"], no["id"]
+
+
 @patch.dict(os.environ, {"AD_TO_TEXT_SKILL44_ROOT": str(SKILL44)})
 class AdvancedCanvasReadbackTests(unittest.TestCase):
     """The shape HighLevel really saves; needs the Skill 44 version that ships the same fixture."""
 
-    def observe(self, change=None, **trigger):
+    def saved_readback(self, change=None, client=None, **trigger):
         row = json.loads(FIXTURE.read_text())
         templates = row["workflowData"]["templates"]
         if change:
             change(templates)
         provider = Provider(templates, [native_trigger(**trigger)])
-        return driver(provider).observed("saved")["definition"], templates
+        return driver(provider, client).observed("saved"), templates
+
+    def observe(self, change=None, **trigger):
+        readback, templates = self.saved_readback(change, **trigger)
+        return readback["definition"], templates
 
     def test_saved_canvas_reads_as_the_six_step_graph(self):
         graph, saved = self.observe()
@@ -111,6 +137,104 @@ class AdvancedCanvasReadbackTests(unittest.TestCase):
             with self.subTest(name), self.assertRaises(InstallationBlocked):
                 self.observe(**case)
 
+    def test_condition_must_name_exactly_the_yes_carrier(self):
+        branches = lambda t: t[1]["attributes"]["branches"]
+        cases = {
+            "carriers exchange roles": exchange_carrier_roles,
+            "names another step": lambda t: branches(t)[0].update(id=t[6]["id"]),
+            "second branch": lambda t: branches(t).append({"id": t[6]["id"]}),
+            "no branch": lambda t: branches(t).clear(),
+            "branch is not a record": lambda t: t[1]["attributes"].update(branches=[t[2]["id"]]),
+            "no condition settings": lambda t: t[1].update(attributes=None),
+        }
+        for name, change in cases.items():
+            with self.subTest(name), self.assertRaises(InstallationBlocked):
+                self.observe(change)
+
+    def test_dropped_carrier_must_hold_exactly_what_the_builder_writes(self):
+        self.observe(real_settings)
+        yes, no = (lambda t: t[2]["attributes"]), (lambda t: t[6]["attributes"])
+        cases = {
+            "attributes swapped": lambda t: (t[2].update(attributes={"else": True}), t[6].update(
+                attributes={"branches": [], "conditionName": "Condition", "if": False, "operator": "and"})),
+            "conditions on the no carrier": lambda t: no(t).update(segments=[{"conditions": [{}]}]),
+            "segments on the yes carrier": lambda t: yes(t).update(segments=[]),
+            "if changed": lambda t: yes(t).update({"if": True}),
+            "if retyped": lambda t: yes(t).update({"if": 0}),
+            "if missing": lambda t: yes(t).pop("if"),
+            "operator changed": lambda t: yes(t).update(operator="or"),
+            "operator missing": lambda t: yes(t).pop("operator"),
+            "condition name changed": lambda t: yes(t).update(conditionName="Other"),
+            "condition name missing": lambda t: yes(t).pop("conditionName"),
+            "else changed": lambda t: no(t).update({"else": False}),
+            "else missing": lambda t: no(t).pop("else"),
+            "carrier names swapped": lambda t: (t[2].update(name="None"), t[6].update(name="claimed")),
+            "yes attributes null": lambda t: t[2].update(attributes=None),
+            "no attributes null": lambda t: t[6].update(attributes=None),
+            "attributes not a record": lambda t: t[6].update(attributes=["else"]),
+            "empty branch map": lambda t: t[2].update(branches={}),
+            "action kind": lambda t: t[6].update(workflowsActionType="INTERNAL"),
+            "unknown key": lambda t: t[6].update(surprise=True),
+            "go-to": lambda t: t[2].update(goto=True),
+            "unknown node type on a kept step": lambda t: t[5].update(nodeType="goto"),
+        }
+        for name, change in cases.items():
+            with self.subTest(name), self.assertRaises(InstallationBlocked):
+                self.observe(lambda t: (real_settings(t), change(t)))
+
+    def test_every_spelling_of_the_target_must_be_the_first_step(self):
+        root = self.observe()[1][0]["id"]
+        for trigger in (dict(target_action_id="elsewhere"), dict(target_action_id=None), dict(target_action_id=""),
+                        dict(targetActionId=root, target_action_id="elsewhere")):
+            with self.subTest(trigger), self.assertRaises(InstallationBlocked):
+                self.observe(**trigger)
+
+    def test_defaulted_target_is_marked_beside_an_identical_definition(self):
+        absent, saved = self.saved_readback()
+        root = saved[0]["id"]
+        self.assertEqual(absent["entryTarget"], "default_root")
+        for key in ("targetActionId", "target_action_id"):
+            reported = self.saved_readback(**{key: root})[0]
+            self.assertEqual(reported["entryTarget"], "reported")
+            self.assertEqual(digest(reported["definition"]), digest(absent["definition"]))
+        self.assertNotIn("entryTarget", absent["definition"])
+
+    def test_bridge_receipt_carries_the_marker(self):
+        from crm.managed import ManagedClient
+        from crm.provider import workflow_digest
+        row = json.loads(FIXTURE.read_text())
+        provider = Provider(row["workflowData"]["templates"], [native_trigger()])
+        graph = driver(provider).observed("saved")["definition"]
+        bridge = ManagedClient.__new__(ManagedClient)
+        bridge.routes, bridge._section = {"workflowDriver": "skill44-draft"}, {}.get
+        plan = {"locationId": "location", "campaignId": "campaign", "revision": 1}
+        with patch("crm.skill44.Workflow", lambda _client: driver(provider)):
+            receipt = bridge.observe("workflow-draft", plan,
+                                     {"workflowId": "saved", "workflowDigest": workflow_digest(graph)}, "key")
+        self.assertEqual((receipt["entryTarget"], receipt["definition"]), ("default_root", graph))
+
+    def test_ambiguous_claim_branch_blocks(self):
+        for capture in ({}, {"claimedBranch": "no"}, {"claimedBranch": ""}, {"claimedBranch": 1}):
+            client = SimpleNamespace(_section={"workflowCapture": capture}.__getitem__, check_location=lambda: None)
+            with self.subTest(capture), self.assertRaisesRegex(InstallationBlocked, "claim branch"):
+                self.saved_readback(client=client)
+
+    def test_external_target_is_optional_but_strict(self):
+        steps = [{"id": "guard", "type": "custom_webhook", "order": 0, "next": "stop", "attributes": {}},
+                 {"id": "stop", "type": "end", "order": 1, "parentKey": "guard"}]
+
+        def read(**trigger):
+            return driver(Provider(steps, [native_trigger(**trigger)])).observed("saved", external=True)
+
+        for trigger, source in (({}, "default_root"), ({"targetActionId": "guard"}, "reported"),
+                                ({"target_action_id": "guard"}, "reported")):
+            readback = read(**trigger)
+            self.assertEqual((readback["definition"]["targetActionId"], readback["entryTarget"]), ("guard", source))
+        for key in ("targetActionId", "target_action_id"):
+            for value in ("stop", None):
+                with self.subTest(key=key, value=value), self.assertRaises(InstallationBlocked):
+                    read(**{key: value})
+
     def test_older_skill44_names_the_version_to_install(self):
         with tempfile.TemporaryDirectory() as temp:
             (Path(temp) / "tools").mkdir()
@@ -134,6 +258,9 @@ class AdvancedCanvasBuildTests(unittest.TestCase):
         f.capture.update(guardBinding=f.guard, driver="skill44-draft", trigger=TRIGGER)
         f.capture["nodes"]["assignment"] = ASSIGNMENT
         f.capture["nodes"]["eligible"]["type"] = "if_else"
+        f.capture["nodes"]["eligible"]["attributes"].update(
+            branches=[{"id": "yes", "name": "claimed"}], conditionName="Condition", operator="and",
+            noneBranchName="None")
         sections = {"skill44": {"workflowFolderId": "folder-id", "reference": {"version": 1}},
                     "workflowCapture": f.capture}
         client = SimpleNamespace(scope=f.guard["scope"], _section=sections.__getitem__,
@@ -154,9 +281,7 @@ class AdvancedCanvasBuildTests(unittest.TestCase):
                                           trigger_link_body=lambda tr, root: native_trigger(
                                               conditions=tr["conditions"], location_id=reader.location))
         entry = {"fingerprint": digest(intent), "id": "saved", "state": "intent"}
-        journal = SimpleNamespace(
-            path=Path(temp) / "journal.json", state={"operations": {"workflow": entry}},
-            apply=lambda kind, data, write, observe, keys: observe("saved", "key"))
+        journal = Journal(Path(temp) / "journal.json", {"scope": {}, "operations": {"workflow": entry}})
         env = {"CAF_DATA_DIR": temp, "CAF_WRITE_ACTION": "workflow-create", "CAF_OBJECT_KEY": self.draft["name"],
                "CAF_PLAN_SHA256": digest(intent), "CAF_DRY_RUN": "", "AD_TO_TEXT_SKILL44_ROOT": str(SKILL44)}
         with patch.dict(os.environ, env), \
@@ -185,7 +310,7 @@ class AdvancedCanvasBuildTests(unittest.TestCase):
                       targetActionId=self.draft["templates"][0]["id"])
         with tempfile.TemporaryDirectory() as temp:
             result = self.create(provider, temp)
-        self.assertEqual(result["workflowDigest"], digest(wanted))
+        self.assertEqual((result["workflowDigest"], result["entryTarget"]), (digest(wanted), "default_root"))
 
     def test_step_save_that_returns_eight_steps_links_the_trigger(self):
         provider = self.saved([], [])
@@ -200,7 +325,11 @@ class AdvancedCanvasBuildTests(unittest.TestCase):
         del seven[4]
         changed = advanced(self.draft["templates"])
         changed[3]["attributes"] = {"tags": ["other"]}
-        for templates in (seven, changed):
+        crossed = advanced(self.draft["templates"])     # the yes branch now leads to the decline end
+        yes, tag, no, declined = crossed[2], crossed[3], crossed[6], crossed[7]
+        yes["next"], no["next"] = declined["id"], tag["id"]
+        declined["parentKey"], tag["parentKey"] = yes["id"], no["id"]
+        for templates in (seven, changed, crossed):
             with tempfile.TemporaryDirectory() as temp, self.assertRaises(InstallationBlocked):
                 self.create(self.saved(templates, trigger), temp)
         provider = self.saved([], [])

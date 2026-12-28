@@ -158,6 +158,35 @@ _STEP_KEYS = {"id", "name", "type", "attributes", "workflowsActionType", "order"
 _CANVAS_KEYS = {"nodeType", "comments", "parent", "sibling", "stepIndex"}
 
 
+def entry_source(trigger, root):
+    """Who set the entry step: "reported", "default_root", or None when a trigger names another step."""
+    named = [trigger[key] for key in ("targetActionId", "target_action_id") if key in trigger]
+    if any(value != root for value in named):
+        return None
+    return "reported" if named else "default_root"
+
+
+def _check_dropped_carriers(templates):
+    """The collapse drops the carrier steps, so they must hold exactly what the builder writes."""
+    by_id = {item["id"]: item for item in templates}
+    for condition in templates:
+        if condition.get("nodeType") != "condition-node":
+            continue
+        arms = {by_id[arm]["nodeType"]: by_id[arm] for arm in condition["next"]}
+        yes, no = arms["branch-yes"], arms["branch-no"]
+        own = condition.get("attributes")
+        chosen = own.get("branches") if isinstance(own, dict) else None
+        require(isinstance(chosen, list) and len(chosen) == 1 and isinstance(chosen[0], dict)
+                and chosen[0].get("id") == yes["id"], "the condition does not lead to its yes branch")
+        # The builder repeats these condition settings on the yes carrier.
+        repeated = {key: own[key] for key in ("conditionName", "operator") if key in own}
+        require(digest(yes.get("attributes")) == digest({"branches": [], "if": False, **repeated})
+                and digest(no.get("attributes")) == digest({"else": True})
+                and yes.get("name") == chosen[0].get("name") and no.get("name") == own.get("noneBranchName")
+                and not {"branches", "workflowsActionType"} & (set(yes) | set(no)),
+                "changed native branch carrier")
+
+
 def saved_steps(client, row):
     """Return saved steps in the six-step form; a stock save comes back unchanged."""
     templates = row.get("workflowData", {}).get("templates")
@@ -177,10 +206,12 @@ def saved_steps(client, row):
     if not mod.is_advanced_canvas(templates):
         return templates
     require(all(isinstance(item, dict) and set(item) <= _STEP_KEYS | _CANVAS_KEYS
-                and not item.get("goto") for item in templates), "unexpected action metadata")
+                and item.get("nodeType") in (None, "condition-node", "branch-yes", "branch-no")
+                for item in templates), "unexpected action metadata")
     try:
         steps = mod.normalize_advanced_canvas(row, terminals=False)
         # Order and carrier content are only visible before the carriers are dropped.
+        _check_dropped_carriers(templates)
         order = {item["id"]: item["order"] for item in templates}
         require(all(type(value) is int for value in order.values())
                 and sorted(order.values()) == list(range(len(templates)))
@@ -189,9 +220,6 @@ def saved_steps(client, row):
                 "changed native execution order")
     except (KeyError, TypeError, ValueError):
         raise InstallationBlocked("Skill 44: malformed Advanced Builder branch") from None
-    require(not any(item.get("nodeType") in ("branch-yes", "branch-no")
-                    and item.get("attributes", {}).get("branches") for item in templates),
-            "a branch carrier holds its own conditions")
     claimed = client._section("workflowCapture").get("claimedBranch")
     require(isinstance(claimed, str) and claimed and claimed != "no", "the captured claim branch is ambiguous")
     collapsed = []
@@ -597,7 +625,7 @@ class Workflow:
                 and tr.get("actions") == [{"workflow_id": identifier, "type": "add_to_workflow"}]
                 and tr.get("name") == TRIGGER["name"] and tr.get("type") == TRIGGER["type"]
                 and tr.get("schedule_config") == {}
-                and tr.get("targetActionId", guard_id) == guard_id,
+                and (entry := entry_source(tr, guard_id)),
                 "incorrect external trigger routing or status")
         conditions = tr.get("conditions")
         require(isinstance(conditions, list) and len(conditions) == 2
@@ -613,9 +641,9 @@ class Workflow:
         graph = definition(normalized_templates, {k: tr[k] for k in TRIGGER},
                            row["allowMultiple"])
         graph.update(name=row["name"], folderId=native_id(row["parentId"]),
-                     targetActionId=tr.get("targetActionId", guard_id))
+                     targetActionId=guard_id)
         return {"id": identifier, "status": row["status"], "workflowFolderId": graph["folderId"],
-                "definition": graph}
+                "definition": graph, "entryTarget": entry}
 
     def observed(self, identifier, external=None):
         row, triggers = self.read(identifier)
@@ -637,7 +665,7 @@ class Workflow:
                 "incorrect native trigger routing or status")
         templates = saved_steps(self.client, row)
         # HighLevel stores an entry target only for a Go-To override; absent means the first step.
-        require(len(templates) == 6 and tr.get("targetActionId", templates[0]["id"]) == templates[0]["id"]
+        require(len(templates) == 6 and (entry := entry_source(tr, templates[0]["id"]))
                 and row.get("stopOnResponse") is False and row.get("autoMarkAsRead") is False
                 and type(row.get("allowMultiple")) is bool, "unknown execution order or workflow settings")
         by_id = {item["id"]: item for item in templates}
@@ -651,8 +679,10 @@ class Workflow:
         require(not templates[0].get("parentKey"), "invalid root")
         graph = definition(templates, {k: tr[k] for k in TRIGGER}, row["allowMultiple"])
         graph.update(name=row["name"], folderId=native_id(row["parentId"]),
-                     targetActionId=tr.get("targetActionId", templates[0]["id"]))
-        return {"id": identifier, "status": row["status"], "workflowFolderId": graph["folderId"], "definition": graph}
+                     targetActionId=templates[0]["id"])
+        # The marker sits beside the definition so digests and approved-graph comparisons are unaffected.
+        return {"id": identifier, "status": row["status"], "workflowFolderId": graph["folderId"],
+                "definition": graph, "entryTarget": entry}
 
     def create(self, plan, bindings, journal):
         from .provider import workflow_digest
@@ -689,7 +719,8 @@ class Workflow:
             require(current["status"] == "draft" or "workflow-published" in journal.state["operations"],
                     "unexpected active campaign")
             require(digest(current["definition"]) == digest(wanted), "saved draft differs from the approved graph")
-            return {"id": identifier, "workflowFolderId": draft["folderId"], "workflowDigest": workflow_digest(wanted)}
+            return {"id": identifier, "workflowFolderId": draft["folderId"], "workflowDigest": workflow_digest(wanted),
+                    "entryTarget": current["entryTarget"]}
 
         def authorize():
             require(not self.degrade.is_write_disabled() and os.environ.get("CAF_DRY_RUN", "").lower() in ("", "0", "false")
@@ -830,7 +861,8 @@ class Workflow:
                 "private Skill 44 lock and snapshot directory required")
 
         def apply():
-            return journal.apply("workflow", intent, write, observe, ("workflowFolderId", "workflowDigest"))
+            return journal.apply("workflow", intent, write, observe,
+                                 ("workflowFolderId", "workflowDigest", "entryTarget"))
 
         entry = journal.state["operations"].get("workflow")
         resume_id = None
