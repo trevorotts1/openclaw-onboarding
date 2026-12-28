@@ -60,9 +60,15 @@ def live_routes():
     return routes
 
 
+def under_a_name(event):
+    """The signed recipient is a name, or a texting app's copy gives none at all."""
+    to = event.get("to")
+    return labeled_recipient(to) or to in (None, "") and sms_kind(event, webhook=True) == 20
+
+
 def lookup_event(event, routes):
     """Pick a lookup destination only. It cannot authorize the workflow."""
-    if not labeled_recipient(event.get("to")):
+    if not under_a_name(event):
         return event
     require(sms_kind(event, webhook=True) in (20, "SMS") and reference(event["conversationProviderId"]))
     numbers = {r["number"] for r in routes if r["locationId"] == event["locationId"]}
@@ -122,8 +128,10 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
         require(route["prefix"] + "-" in event.get("body", "").upper())
     # Recording a stop needs no permission to reply. A text under a name has no readback without the owner's
     # statement, so its stop is stored from the signed copy alone and cannot be lost with the statement.
+    # A texting app's copy ("Custom") is stored that way even with a private source configured.
     body = event.get("body", "")
-    if (observe and labeled_recipient(original.get("to")) and not os.environ.get("AD_TO_TEXT_READBACK_URL")
+    if (observe and (original.get("messageType") == "Custom"
+                     or under_a_name(original) and not os.environ.get("AD_TO_TEXT_READBACK_URL"))
             and (STOP.match(body) or event.get("status") == "opt_out")):
         from crm.guard import claim_inbound
         return claim_inbound(route, {**identity, "to": event["to"], "body": body, "atMs": _timestamp(event["dateAdded"]),
@@ -138,6 +146,9 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
         # Observation-only never claims. Keep its old path: the new CC signed
         # inbound route has no observationOnly flag (the joined event would
         # otherwise be an ordinary claimable message).
+        # A "Custom" copy names no sender; the confirmed record does. A signed one is still compared as given.
+        if original.get("messageType") == "Custom":
+            event = {**event, "from": event.get("from") or observed["message"]["record"]["from"]}
         readback = {key: observed[key] for key in ("message", "contact", "line", "permission", "ownership")}
         readback.update(schema="ats.ghl.inbound-readback.v1", providerWebhookVerified=True,
                         webhookEvidenceRef=evidence)

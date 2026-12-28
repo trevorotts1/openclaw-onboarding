@@ -202,11 +202,16 @@ def _external():
     return owner if owner in ("openclaw","crm_sender_pro") else None
 
 
+def _given(request):
+    """The automation leaves {{message.id}} and {{conversation.id}} empty: a blank one is no condition."""
+    return {k: v for k, v in request.items() if k not in ("messageId", "conversationId") or v not in (None, "")}
+
+
 def _validate_request(request):
     require(set(request) == GUARD and type(request["revision"]) is int and request["pilot"] is bool(pilot_contacts())
             and allowed_contact(request)
             and request["locationId"] == os.environ["AD_TO_TEXT_LOCATION_ID"])
-    identity_of(request)
+    identity_of({"messageId": "blank", "conversationId": "blank", **_given(request)})
     reference(request["campaignId"])
 
 
@@ -223,18 +228,27 @@ def guard_response(request):
 
 def dispatch(request, *, observe=False, continuing=False):
     _validate_request(request)
-    key = event_key(request)
+    given = _given(request)
+    key = event_key(given) if "messageId" in given else None
     require(not (observe and continuing))
     expected_state = "continuation" if continuing else ("observe" if observe else "waiting")
     deadline = time.monotonic() + 5
     while True:
         with closing(database()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT state,request,expires,raw,kid,signature FROM webhook WHERE key=?", (key,)).fetchone()
+            columns = "SELECT state,request,expires,raw,kid,signature,key FROM webhook WHERE "
+            if key:
+                row = db.execute(columns + "key=?", (key,)).fetchone()
+            else:  # no message id: the oldest live signed copy for exactly everything else
+                rows = db.execute(columns + "state=? AND expires>? ORDER BY received,rowid",
+                                  (expected_state, time.time())).fetchall()  # an open cursor keeps the lock
+                row = next((r for r in rows if given.items() <= parse(r[1]).items()), None)
             if row:
                 if row[0] != expected_state or row[2] <= time.time():
                     return {"decision": "review", "reason": "not-claimable"}
-                require(parse(row[1]) == request)
+                stored = parse(row[1])
+                require(given.items() <= stored.items())
+                request, key = stored, row[6]  # from here on, the ids of the signed copy
                 db.execute("UPDATE webhook SET state='processing' WHERE key=?", (key,))
                 break
         if time.monotonic() >= deadline:

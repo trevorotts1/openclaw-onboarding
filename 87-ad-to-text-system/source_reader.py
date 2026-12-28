@@ -218,6 +218,8 @@ def snapshot(identity, route, *, include_first_name=False):
     line = evidence("line", line_source, locationId=scope["locationId"], phoneNumber=number["phoneNumber"],
                     active=True, smsCapable=True)
     raw = contact_record(api, scope["locationId"], contact_id)
+    if app is not None:
+        require(message["record"]["from"] == raw["phone"])  # the signed copy may name no sender
     contact = evidence("contact", raw, locationId=raw["locationId"], contactId=raw["id"],
                        verifiedSender=raw["phone"])
     # Only a mapped Skill 38 reply needs the optional contact name. Keep it
