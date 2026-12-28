@@ -19,8 +19,10 @@ if importlib.util.find_spec("crm.templates") is None:
     raise unittest.SkipTest("crm.templates is not installed yet")
 
 from crm import capture, principal_binding, registry, skill44, templates
-from crm.journal import InstallationBlocked
-from crm.plan import FOLDER, install_plan
+from crm import plan as plan_module
+from crm.managed import ManagedClient
+from crm.journal import InstallationBlocked, digest
+from crm.plan import FOLDER, identity, install_plan
 
 LOC, PROVIDER = "locsample", "providersample"
 ORIGIN = "https://app.gohighlevel.com"
@@ -527,6 +529,73 @@ class GoalTests(Base):
         self.assertTrue(records["agentActionCapture"]["actionBindings"]["silentOutcome"])
         plan = install_plan(capture.job_from_board(self.board(), self.profile), "scope only")
         self.assertIn("workflow paidflow.", capture.summary(records, plan, self.profile, "0" * 64))
+
+
+class Reads(dict):
+    """A job that remembers which fields were asked for."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.seen = set()
+
+    def get(self, key, default=None):
+        self.seen.add(key)
+        return super().get(key, default)
+
+    def __getitem__(self, key):
+        self.seen.add(key)
+        return super().__getitem__(key)
+
+
+class BuildJoinTests(Base):
+    """What is captured must be what the install computes and accepts."""
+
+    def build_job(self):
+        """The job as Command Center's jobs.ts sends it: the business name, and no leftover answers."""
+        keys = ("tenantId", "commandOrigin", "installationId", "permissionRevision", "pilotOnly", "companyName",
+                "companyId", "workspaceId", "locationId", "publicBase")
+        answers = {k: v for k, v in self.campaign.items() if k not in ("custom", "crmField", "quote")}
+        return {**{k: self.profile[k] for k in keys}, "version": "ad-to-text.v1", "campaignId": "campaign0",
+                "revision": 1, "prefix": "AB1U", "goal": answers["goal"], "number": answers["line"],
+                "answers": answers, "visitScope": "a" * 48, "runId": "run",
+                "approvals": {"plan": True, "nativeTranslation": True, "crmWrites": True, "publish": True}}
+
+    def test_prompt_matches_the_build_with_and_without_a_business_name(self):
+        self.campaign.update(custom="unused", crmField="unused", quote="unused")
+        captured = capture.job_from_board(self.board(), self.profile)
+        for named in (True, False):
+            build = self.build_job()
+            if not named:
+                del build["companyName"], captured["companyName"]
+            ours, theirs = install_plan(captured, "x"), install_plan(build, "x")
+            for key in ("prompt", "knowledgeVersion", "goalFields", "owner", "offer", "prefix"):
+                self.assertEqual(digest(ours[key]), digest(theirs[key]), (named, key))
+
+    def test_every_job_field_the_plan_reads_is_captured(self):
+        captured = capture.job_from_board(self.board(), self.profile)
+        self.assertEqual(captured["companyName"], "Sample Studio")
+        build = Reads(self.build_job())
+        install_plan(build, "x")
+        self.assertEqual({key for key in build.seen if key in build.keys()} - set(captured), set())
+
+    def test_stop_wording_is_what_activation_accepts(self):
+        wording = (capture.STOP["stopBotTriggerCondition"], capture.STOP["finalMessage"])
+        self.assertEqual(wording, ("The customer clearly refuses, asks to stop, or says they need nothing else",
+                                   "Got it. I'll stop replying here."))
+        if hasattr(plan_module, "STOP_TRIGGER"):
+            self.assertEqual(wording, (plan_module.STOP_TRIGGER, plan_module.CLOSING_MESSAGE))
+
+    def test_saved_setup_passes_the_build_preflight(self):
+        code = self.code_for()
+        self.assertEqual(self.run_tool("--approve", code, "--session")[0], 0)
+        plan = install_plan(self.build_job(), "x")
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_STATE_DIR": str(self.directory("installed"))}):
+            client = ManagedClient(identity(plan), self.profile_of())
+        client.api.active_number = lambda number, pilot: {"phoneNumber": number}
+        client.sms_primary = lambda _plan: "primary"
+        self.assertTrue(client.preflight(plan)["goalReady"])
+        stop = [a for a in client.profile["agentActionCapture"]["actions"] if a["type"] == "stopBot"]
+        self.assertEqual([a["details"]["enabled"] for a in stop], [True])
 
 
 class ReadOnlyTests(Base):

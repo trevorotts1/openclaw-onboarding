@@ -214,6 +214,9 @@ def capture_operation(client, state, name, plan, bindings, fields, *, known_id=N
         value = run_capture(client, name, plan, bindings)
         if value is not None:
             native_id(value.get("id"))
+            if name == "workflow-create" and isinstance(value.get("definition"), dict):
+                from .provider import workflow_digest  # refuses a credential that is not approved
+                value = dict(value, workflowDigest=workflow_digest(value["definition"], client))
             if name in ("agent-create", "workflow-create") and name not in state.state["operations"] and not known_id:
                 raise InstallationBlocked(f"{name}: an existing object has no matching installation intent")
             if any(key not in value for key in fields):

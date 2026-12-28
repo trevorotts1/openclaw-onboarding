@@ -3,14 +3,16 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+import importlib
 from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
+from .domain import IN_RUN, page_record, recipe_values
 from .fence import require_fence
 from .highlevel import native_id
 from .journal import InstallationBlocked
-from .native import _load_skill6
+from .native import _load_skill6, read_draft
 from .plan import https, identity, valid_page_fields
 
 
@@ -65,12 +67,15 @@ def _validate(client, name, plan, bindings):
     return captured, expected, canonical
 
 
-def _approve(client, plan, capture):
+def _approve(client, name, plan, capture):
     from ghl_publish_approval import require_publish
     root = Path(capture.get("evidenceRoot", ""))
     if (not plan.get("publish") or not root.is_absolute() or root.is_symlink()
             or not root.resolve().is_relative_to(client.state_root.resolve())):
         raise InstallationBlocked("Missing scoped Skill 6 publication authority or evidence root")
+    if name != "page-pause":
+        # Every publish, resume included, needs the owner's current yes for this page, address and content.
+        _page_evidence(capture["pageId"]).require_approval(client, plan, capture)
     record = require_publish(capture["approvalRef"], location_id=client.location, page_id=capture["pageId"],
                              evidence_root=str(root))
     if record.get("location_id") != client.location:
@@ -107,6 +112,17 @@ def terminal(ui, page, scope, control, *, frame=None):
     ui.assert_tenant(page, scope)
 
 
+def _require_saved_draft(ui, page, scope, page_id, expected):
+    """The last read before Publish: the saved draft, in its own tab, is still only the approved block."""
+    check = page.context.new_page()
+    try:
+        draft = read_draft(check, ui, scope, page_id)
+    finally:
+        check.close()
+    if draft is None or hashlib.sha256(draft[1].encode()).hexdigest() != expected:
+        raise InstallationBlocked("The saved draft differs from the approved revision; nothing was published")
+
+
 def _public(plan, fragment, paused):
     # No CRM credentials, redirects, cookies or execution of landing page scripts.
     from urllib.request import Request, build_opener
@@ -123,10 +139,42 @@ def _public(plan, fragment, paused):
         raise InstallationBlocked("The approved URL does not expose exactly the expected live SMS or pause fragment")
 
 
+def _page_evidence(page_id):
+    """The owner's real approval for this exact page. Never create or infer one here."""
+    try:
+        page_evidence = importlib.import_module(".page_evidence", __package__)
+    except ImportError:
+        raise InstallationBlocked(
+            f"Publishing needs the owner's publish approval for page {page_id}; "
+            "nothing in this build can supply it yet") from None
+    return page_evidence
+
+
+def _build_page(client, name, plan, bindings):
+    location, page_id = native_id(client.location), native_id(bindings.get("pageId"))
+    known = {"url": plan.get("url"), "pageId": page_id, "pageContentDigest": bindings.get("pageContentDigest"),
+             "editorUrl": f"{client.origin}/v2/location/{location}/page-builder/{page_id}"}
+    # The recipe comes first: never ask the owner to approve a page whose controls cannot be built.
+    recipe = recipe_values(name, {**known, "appOrigin": client.origin, "locationId": location,
+                                  "funnelId": bindings.get("funnelId"), "stepId": bindings.get("stepId"),
+                                  "evidenceRef": IN_RUN + "page"})
+    approval, root = _page_evidence(page_id).binding(
+        client.state_root, location, page_id, known["url"], known["pageContentDigest"])
+    return {**recipe, **known, "approvalRef": approval, "evidenceRoot": str(root)}
+
+
 def ready(client, name, plan, bindings):
+    # Pause and resume need a recorded paused notice, so they stay capture-only.
+    if name == "page-publish":
+        page_record(client, name, plan, lambda: _build_page(client, name, plan, bindings),
+                    lambda: _ready(client, name, plan, bindings))
+    _ready(client, name, plan, bindings)
+
+
+def _ready(client, name, plan, bindings):
     _, ui = _load_skill6()
     capture, _, _ = _validate(client, name, plan, bindings)
-    _approve(client, plan, capture)
+    _approve(client, name, plan, capture)
     _steps(client, ui, capture, "readback")
     _steps(client, ui, capture, "before")
     if capture.get("mutation"):
@@ -140,7 +188,7 @@ def page_operation(client, name, plan, bindings, mutate):
     ready(client, name, plan, bindings)
     _, ui = _load_skill6()
     capture, expected, source = _validate(client, name, plan, bindings)
-    _approve(client, plan, capture)
+    _approve(client, name, plan, capture)
     from ghl_publish_approval import require_published
     steps = _steps(client, ui, capture, "readback")
     scope = steps["_context"]
@@ -151,7 +199,9 @@ def page_operation(client, name, plan, bindings, mutate):
             ui.options(page, before)
             if capture.get("mutation"):
                 ui.options(page, _steps(client, ui, capture, "mutation", writable=True))
-            _approve(client, plan, capture)
+            _approve(client, name, plan, capture)
+            if name != "page-pause":  # a pause takes the page down, so nothing here may hold it back
+                _require_saved_draft(ui, page, scope, bindings["pageId"], expected)
             terminal(ui, page, scope, capture.get("terminal"), frame="funnel-builder")
             return bindings["pageId"]
 

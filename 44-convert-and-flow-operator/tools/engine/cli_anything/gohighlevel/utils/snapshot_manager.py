@@ -23,9 +23,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from pathlib import Path
 from typing import Optional
+
+from cli_anything.gohighlevel.internal.contract import SNAPSHOT_MARKER
 
 # ── Default data root (overridable via env for tests) ─────────────────────────
 
@@ -39,6 +42,161 @@ def _data_root() -> Path:
     if override:
         return Path(override)
     return Path.home() / ".openclaw" / "tools" / "convert-and-flow-cli" / "data"
+
+
+# ── secrets ───────────────────────────────────────────────────────────────────
+
+_SECRET_HEADER = re.compile(r"auth|api[-_]?key|secret|password|token|cookie", re.I)
+
+
+def _redact_headers(headers):
+    if isinstance(headers, dict):
+        return {k: SNAPSHOT_MARKER if v and _SECRET_HEADER.search(k) else v
+                for k, v in headers.items()}
+    if isinstance(headers, list):
+        return [dict(h, value=SNAPSHOT_MARKER)
+                if isinstance(h, dict) and h.get("value")
+                and _SECRET_HEADER.search(str(h.get("key") or h.get("name")))
+                else h for h in headers]
+    return headers
+
+
+def redact_secrets(node):
+    """A copy of *node* with each bound webhook security value replaced.
+
+    shortcut: covers ``authorization`` and secret-named headers only; a secret
+    typed into a URL or a request body is not recognised.
+    """
+    if isinstance(node, list):
+        return [redact_secrets(v) for v in node]
+    if not isinstance(node, dict):
+        return node
+    out = {}
+    for key, value in node.items():
+        if key.lower() == "authorization" and isinstance(value, dict):
+            out[key] = dict(value, data=SNAPSHOT_MARKER) if value.get("data") else value
+        elif key.lower() == "authorization" and value:
+            out[key] = SNAPSHOT_MARKER
+        elif key == "headers":
+            out[key] = _redact_headers(value)
+        else:
+            out[key] = redact_secrets(value)
+    return out
+
+
+def _dicts(node):
+    if isinstance(node, dict):
+        yield node
+    for child in (node.values() if isinstance(node, dict)
+                  else node if isinstance(node, list) else []):
+        yield from _dicts(child)
+
+
+def _url(step):
+    attributes = step.get("attributes")
+    return (attributes if isinstance(attributes, dict) else step).get("url")
+
+
+def _holds_marker(node) -> bool:
+    return SNAPSHOT_MARKER in json.dumps(node, default=str)
+
+
+def _merge(saved, live):
+    """*saved* with each marker replaced by the value at the same place in *live*."""
+    if saved == SNAPSHOT_MARKER:
+        return saved if live in (None, "", {}) else live
+    if isinstance(saved, dict) and isinstance(live, dict):
+        if saved.get("data") == SNAPSHOT_MARKER and saved.get("type") != live.get("type"):
+            return saved
+        return {k: _merge(v, live.get(k)) for k, v in saved.items()}
+    if isinstance(saved, list) and isinstance(live, list):
+        named = {h.get("key") or h.get("name"): h for h in live if isinstance(h, dict)}
+        return [_merge(v, named.get(v.get("key") or v.get("name")))
+                if isinstance(v, dict) else v for v in saved]
+    return saved
+
+
+def fill_from_live(saved, live):
+    """Put live security values back, only for the same step id AND the same URL.
+
+    Raises ValueError, naming the steps, when any value cannot be carried over:
+    restoring without it would silently unbind the webhook.
+    """
+    steps = {d["id"]: d for d in _dicts(live) if isinstance(d.get("id"), str) and _url(d)}
+
+    def walk(node):
+        if isinstance(node, list):
+            return [walk(v) for v in node]
+        if not isinstance(node, dict):
+            return node
+        current = steps.get(node.get("id")) if isinstance(node.get("id"), str) else None
+        if current is not None and _url(node) == _url(current):
+            node = _merge(node, current)
+        return {k: walk(v) for k, v in node.items()}
+
+    filled = walk(saved)
+    if _holds_marker(filled):
+        raise ValueError(_reenter(filled))
+    return filled
+
+
+def _reenter(node) -> str:
+    names = sorted({str(d.get("name") or d.get("id")) for d in _dicts(node)
+                    if _url(d) and _holds_marker(d)})
+    return ("Not restored: the snapshot does not keep webhook security values, and no "
+            "live step with the same id and URL supplies them. Re-enter them in the "
+            "CRM by hand for: %s. Nothing was written." % (", ".join(names) or "(unnamed step)"))
+
+
+# Empty, only stars/dots, a masked run inside a value ("abc**", "••1234", "XXXX1234"), or "[REDACTED]".
+_MASKED = re.compile(r"^[\s*.\u2022\u25cf\u00b7\u2026]*$|\*{2}|[xX]{4}|\.{3}|[\u2022\u25cf\u2026]"
+                     r"|(?i:\[(redacted|masked|hidden|filtered)\]|^(redacted|masked|hidden)$)")
+
+
+def _masked(value) -> bool:
+    if isinstance(value, (dict, list)):
+        return not value or any(map(_masked, value.values() if isinstance(value, dict) else value))
+    return value is None or (isinstance(value, str) and
+                             bool(SNAPSHOT_MARKER in value or _MASKED.search(value)))
+
+
+def masked_logins(node, name: str = "(unnamed step)") -> set:
+    """Names of the steps whose login a CRM read returned masked or empty.
+
+    Looks where redact_secrets looks. A bare ``authorization`` string that is
+    empty means no login, since it carries no type to say one is expected.
+    """
+    if isinstance(node, list):
+        return set().union(set(), *(masked_logins(v, name) for v in node))
+    if not isinstance(node, dict):
+        return set()
+    name = str(node.get("name") or name)
+    found = set()
+    for key, value in node.items():
+        if key.lower() == "authorization" and isinstance(value, dict):
+            kind, data = str(value.get("type") or "").upper(), value.get("data")
+            if kind != "NONE" and _masked(data):
+                found.add(name)
+        elif key.lower() == "authorization":
+            if value and _masked(value):
+                found.add(name)
+        elif key == "headers" and isinstance(value, (dict, list)):
+            pairs = value.items() if isinstance(value, dict) else [
+                (h.get("key") or h.get("name"), h.get("value")) for h in value if isinstance(h, dict)]
+            if any(_SECRET_HEADER.search(str(k)) and _masked(v) for k, v in pairs):
+                found.add(name)
+        else:
+            found |= masked_logins(value, name)
+    return found
+
+
+def refuse_masked_login(body) -> None:
+    """The one gate for a workflow write: never replace a real login with a masked one."""
+    names = masked_logins(body)
+    if names:
+        raise ValueError(
+            f"masked, empty or missing login value for: {', '.join(sorted(names))}. Writing it "
+            "would replace the real one, so nothing was written. Change this in the CRM by hand.")
 
 
 def snapshot_dir(location_id: str, workflow_id: str) -> Path:
@@ -81,6 +239,7 @@ def _client_put(client, workflow_id: str, put_body: dict, workflow_name: str = "
     # Legacy InternalGHLClient — use endpoints.py as sole path source
     from cli_anything.gohighlevel.internal.endpoints import workflow_put
     loc = client.location_id
+    refuse_masked_login(put_body)
     result = client.request(
         "PUT", workflow_put(loc, workflow_id), put_body,
         workflow_name=workflow_name,
@@ -131,7 +290,7 @@ def capture_payload(
 
     snap_dir = snapshot_dir(location_id, workflow_id)
     snap_path = snap_dir / filename
-    snap_path.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
+    snap_path.write_text(json.dumps(redact_secrets(payload), indent=2, default=str), encoding="utf-8")
     return snap_path
 
 
@@ -194,6 +353,7 @@ def restore(
         raise RuntimeError(
             f"Fresh read of workflow {workflow_id} failed — refusing to restore "
             "from a stale snapshot."
+            + (" " + _reenter(data) if _holds_marker(data) else "")
         )
     current_version = current.get("version")
 
@@ -202,6 +362,8 @@ def restore(
     # snapshot's historical one is DROPPED, never replayed: omitting the field
     # is the only non-guess option.
     put_body: dict = {k: v for k, v in data.items() if k not in STRIP_KEYS}
+    if _holds_marker(put_body):
+        put_body = fill_from_live(put_body, current)
     if current_version is None:
         put_body.pop("version", None)
     else:
