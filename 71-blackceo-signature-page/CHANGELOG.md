@@ -1,3 +1,9 @@
+## [1.3.67] - 2026-12-28 - Skill 71's own copy review sees the line under each button
+
+- `scripts/swarm_runner.py`: `short_texts_from_manifest` adds each manifest CTA's `reassurance` line and each `[CTA MICROCOPY: ...]` line under a section in `copy/internal-manuscript.md` to the copy review brief as "line under the button" short texts, so Skill 71's standalone copy review sees the same short texts without Skill 86's desk.
+- `tests/test_short_texts_rule.py`: the manuscript microcopy line and the manifest reassurance line are both in the review brief, and a long text stays out.
+- Version bump 1.3.65 -> 1.3.67: `VERSION`, `skill-version.txt`, `SKILL.md` frontmatter. 1.3.66 belongs to PR #5036 (`xmas-f/s71pins-restamp`, external authority pin re-stamp).
+
 ## [1.3.65] - 2026-12-26 - external authorities re-pinned again after the 74 live price snapshot refresh, the max_mode request field and the veo3_lite family mapping
 
 - `references/external-authorities.json`: `kie-prompt-enforcer` (`shared-utils/kie_prompt_enforcer.py`) re-stamped to blob e4feb4e3824d83851cc9c33f22e0b1ac9075f01a (checked_on 2026-12-26). The regenerated enforcer table now carries `veo-3-1`: 5000, read from the Skill 67 `veo3_lite` owner prompt cap.
