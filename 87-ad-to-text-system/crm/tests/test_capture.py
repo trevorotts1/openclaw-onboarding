@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sqlite3
 import tempfile
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -134,6 +135,7 @@ class Base(unittest.TestCase):
         self.campaign = dict(CAMPAIGN)
         self.answers = dict(ANSWERS)
         self.crm = Crm()
+        self.grant = 1800
         self.private("registration/provision-fields.json", {
             "ownerEvidenceDir": str(self.directory("evidence")), "pilotBoardDir": str(self.directory("pilot"))})
         env = {"GOHIGHLEVEL_LOCATION_ID": LOC, "GOHIGHLEVEL_API_KEY": "sample-only",
@@ -150,7 +152,8 @@ class Base(unittest.TestCase):
                 patch.object(capture, "load_engine", lambda: engine),
                 patch.object(skill44, "load_engine", lambda: engine),
                 patch.object(capture, "verify_host", lambda *_: None),
-                patch.object(capture, "from_reviewed", lambda *_: {"schema": "sample-binding"}),
+                patch.object(capture, "from_reviewed",
+                             lambda *_: {"schema": "sample-binding", "expiresAt": time.time() + self.grant}),
                 patch.object(capture, "reviewed_operator", lambda *_: contextlib.nullcontext()),
                 patch.object(principal_binding, "bind_transport", lambda transport, *_a, **_k: transport)):
             patcher.start()
@@ -303,6 +306,75 @@ class ApprovalTests(Base):
         fresh = text.rsplit("--approve ", 1)[1].strip()
         self.assertEqual(self.run_tool("--approve", fresh)[0], 0)
         self.assertIn("visit to plan a small garden.!", self.profile_of()["skill44"]["reviewedPlaybook"]["content"])
+
+
+class ClockTests(Base):
+    """A saved read keeps the time it was really made."""
+    START = 1_000_000.0
+
+    def setUp(self):
+        super().setUp()
+        self.clock = self.START
+        patcher = patch("time.time", lambda: self.clock)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def sitting(self):
+        code = self.code_for()
+        result, text = self.run_tool("--approve", code, "--session")
+        self.assertEqual(result, 0, text)
+
+    def at(self, seconds):
+        self.clock = self.START + seconds
+        result, text = self.run_tool()
+        return result, text, self.saved()
+
+    def test_a_rerun_never_makes_an_old_read_look_new(self):
+        self.grant = 10 * 86400  # so that only the 24 hour limit is in play
+        self.sitting()
+        for later in (600, 86_000):
+            result, text, saved = self.at(later)
+            self.assertEqual(result, 0, text)
+            self.assertEqual(saved["install/skill44/-"]["observedAt"], self.START)
+            self.assertEqual(saved["install/locationName/-"]["observedAt"], self.clock)  # read again, so new
+        result, text, saved = self.at(90_000)
+        self.assertEqual(result, 1, text)
+        self.assertIn("REFUSED: The workflow folder and sample workflow were last read more than 24 hours ago", text)
+        self.assertIn("--session", text)
+        for key in capture.SESSION_FIELDS:
+            self.assertNotIn(key, saved["install/skill44/-"]["value"])
+        result, text = self.run_tool("--session")
+        self.assertEqual(result, 0, text)
+        self.assertEqual(self.saved()["install/skill44/-"]["observedAt"], self.clock)
+
+    def test_an_expired_signed_in_approval_is_refused(self):
+        self.sitting()
+        self.assertEqual(self.at(1_799)[0], 0)
+        result, text, saved = self.at(1_801)
+        self.assertEqual(result, 1, text)
+        self.assertIn("The signed-in approval has expired", text)
+        self.assertNotIn("workflowFolderId", saved["install/skill44/-"]["value"])
+
+    def test_saved_times_are_when_reading_began(self):
+        real = self.crm.open
+
+        def slow(*args, **options):
+            self.clock += 100
+            return real(*args, **options)
+
+        code = self.code_for()
+        self.crm.open, self.clock = slow, self.START
+        self.assertEqual(self.run_tool("--approve", code)[0], 0)
+        self.assertGreater(self.clock, self.START)
+        self.assertEqual({entry["observedAt"] for entry in self.saved().values()}, {self.START})
+
+    def test_an_identical_rerun_keeps_the_approval_time(self):
+        code = self.code_for()
+        self.assertEqual(self.run_tool("--approve", code)[0], 0)
+        self.clock += 600
+        self.assertEqual(self.run_tool()[0], 0)
+        [approval] = self.registry.glob("*.approval.json")
+        self.assertEqual(registry.private_read(approval)["approvedAt"], self.START)
 
 
 class RefusalTests(Base):

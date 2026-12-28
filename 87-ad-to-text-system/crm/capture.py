@@ -589,13 +589,32 @@ def _approval_path(registry_dir, scope, permission):
     return record.with_name(record.stem + ".approval.json")
 
 
+def _carried(before, now):
+    """Signed-in reads kept from an earlier run, or why they are too old to use."""
+    kept = {k: before["value"][k] for k in SESSION_FIELDS if k in before["value"]} if before else {}
+    if not kept:
+        return {}, None
+    if not registry._fresh(before["observedAt"], now):
+        return {}, ("The workflow folder and sample workflow were last read more than 24 hours ago. "
+                    "Run again with --session to read them again.")
+    if (kept.get("principalBinding") or {}).get("expiresAt", 0) <= now:
+        return {}, ("The signed-in approval has expired (it lasts 30 minutes). Get a new one, then run again "
+                    "with --session to read the workflow folder and sample workflow again.")
+    return kept, None
+
+
 def store(registry_dir, scope, permission, records, answers, session_fields=None, now=None):
-    """Save through the registry's one writer, then remember what the owner approved."""
+    """Save through the registry's one writer, then remember what the owner approved.
+
+    now is when this run's reads began. Returns why earlier signed-in reads were dropped, if they were."""
     now = time.time() if now is None else now
     path = registry._record_path(registry_dir, scope, permission)
     old = registry._record(path, scope, permission, create=True)["entries"]
     value_digest = digest(records)
     approval = "owner-approval:" + value_digest[:12]
+    approval_path = _approval_path(registry_dir, scope, permission)
+    earlier = registry.private_read(approval_path) if approval_path.exists() else {}
+    stale = None
     observations = []
     for section, value in records.items():
         before = old.get(registry._key(section, None, None))
@@ -604,8 +623,12 @@ def store(registry_dir, scope, permission, records, answers, session_fields=None
         if section == "target":
             entry["value"] = dict(value, setupApprovalRef=approval)
         if section == "skill44":
-            kept = before["value"] if before else {}
-            entry["value"] = {**value, **{k: kept[k] for k in SESSION_FIELDS if k in kept}, **(session_fields or {})}
+            kept = {}
+            if session_fields is None:
+                kept, stale = _carried(before, now)
+                if kept:
+                    entry["observedAt"] = before["observedAt"]  # no new read, so no new time
+            entry["value"] = {**value, **kept, **(session_fields or {})}
             binding = entry["value"].get("principalBinding") or {}
             # A client session approval pins this entry's time and reference; keep them.
             if before and binding.get("schema") == "ats.skill44.session-binding.v1":
@@ -615,9 +638,11 @@ def store(registry_dir, scope, permission, records, answers, session_fields=None
         observations.append(entry)
     registry.assemble(registry_dir, {"schema": registry.PATCH, "scope": scope, "permissionRevision": permission,
                                      "observations": observations}, now=now)
-    write_json(_approval_path(registry_dir, scope, permission),
+    same = earlier.get("digest") == value_digest
+    write_json(approval_path,
                {"digest": value_digest, "sections": {k: digest(v) for k, v in records.items()},
-                "answers": answers, "approvedAt": now})
+                "answers": answers, "approvedAt": earlier.get("approvedAt", now) if same else now})
+    return stale
 
 
 def dry_compile(registry_dir, plan, receipt):
@@ -665,6 +690,7 @@ def run(args, out=print):
         answers = registry.private_read(Path(args.answers).resolve())
     else:
         answers = approved.get("answers") or {}  # none yet: the run lists what to answer
+    started = time.time()  # saved times are when reading began, never when saving happened
     api = ReadOnlyHighLevel(plan["locationId"])
     missing = []
     facts = crm_facts(api, plan, missing)
@@ -696,8 +722,11 @@ def run(args, out=print):
     session_fields = None
     if args.session:
         session_fields = session(registry_dir, profile_path.parent, profile, plan, records)
-    store(registry_dir, scope, permission, records, answers, session_fields)
+    stale = store(registry_dir, scope, permission, records, answers, session_fields, now=started)
     out("Saved.")
+    if stale:
+        out(f"REFUSED: {stale}")
+        return 1
     receipt = records.get("agentActionCapture", {}).get("translationReceipt")
     try:
         draft = dry_compile(registry_dir, plan, receipt)
