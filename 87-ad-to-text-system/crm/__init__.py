@@ -292,7 +292,7 @@ def _set_workflow(state, api, bridge, plan, bindings, active, api_route, *, prio
 
     def observe(_id, _key):
         current = api.workflow_definition(workflow_id)
-        if current.get("warnings") or workflow_digest(current["definition"]) != bindings["workflowDigest"]:
+        if current.get("warnings") or workflow_digest(current["definition"], bridge) != bindings["workflowDigest"]:
             raise InstallationBlocked("Remote workflow graph changed; reconcile the approved deployment")
         return {"id": workflow_id, "status": status} if current.get("status") == status else None
 

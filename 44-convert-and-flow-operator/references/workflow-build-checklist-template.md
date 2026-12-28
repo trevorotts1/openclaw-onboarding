@@ -222,6 +222,7 @@ For each Webhook node:
 
 - All tags, custom fields, custom values GET-verified before build: `[ ] CONFIRMED`
 - Any missing items created with client approval: `[ ] N/A — all existed`
+- The `--deps` list also names what the TRIGGERS point to (tag, form, calendar and so on). The check reads triggers since v2.1.62, so a list that named only step objects now fails.
 - ZHC-/ZHC_ standing-approval objects noted: `[FILL: list any ZHC objects or "none"]`
 - Status: `[ ] PASS  [ ] FAIL`
 
@@ -272,13 +273,18 @@ bodies; mechanically asserted by `qc-built-workflow.sh` since that date.
 - Expected: root, reachability, referential integrity, branch completeness, termination,
   acyclicity and cross-branch containment all hold in the SAVED graph (`tools/validate_graph.py`).
   UNVERIFIED is never a pass.
+- Advanced Builder saves (condition + branch-yes/branch-no steps) are read as one if/else, and a
+  leaf that removes the contact from this same workflow counts as an end. A malformed branch is
+  `ADVANCED_CANVAS_MALFORMED` (FAIL).
 - Observed: `[FILL after QC: the node / edge / branch / orphan counts the script prints]`
 - Status: `[ ] PASS  [ ] FAIL`
 
 ### WF-24 — Trigger Entrance Link
 
 - Expected: the trigger's `targetActionId` equals the root node id (a trigger not linked to the first
-  node renders as a floating card above a graph it does not enter).
+  node renders as a floating card above a graph it does not enter). One exception: an Advanced
+  Builder workflow with exactly one trigger that carries no target enters at the root
+  (`entry=default_root`).
 - Observed: `[FILL after QC: targetActionId / root]`
 - Status: `[ ] PASS  [ ] FAIL`
 

@@ -6,6 +6,7 @@ import os
 import math
 import uuid
 
+from .guard_credential import without_pinned_credential
 from .highlevel import ProviderRejected, native_id
 from .journal import InstallationBlocked, digest
 from .plan import GOALS, identity
@@ -283,7 +284,7 @@ def compile_workflow(plan, bindings, capture, catalog):
         raise InstallationBlocked("Capture must supply guard, eligibility branch, silent attribution, assignment and both explicit exits")
     trigger = capture.get("trigger", {})
     semantics = capture.get("semantics", {})
-    from .routes import workflow_values
+    from .routes import required_guard_bindings, workflow_values
     dynamic = workflow_values(plan, bindings, capture["guardBinding"])
     used = {}
 
@@ -328,7 +329,7 @@ def compile_workflow(plan, bindings, capture, catalog):
             raise InstallationBlocked("The final native step is missing exact bot assignment")
         action = {key: node[key] for key in ("type", "workflowsActionType", "isMarketplaceAction") if key in node}
         actions.append({**action, "id": ids[role], "attributes": substitute(node["attributes"], role)})
-    if (not {"GUARD_URL", "GUARD_BODY", "CONNECTION_REF"} <= used.get("guard", set())
+    if (not required_guard_bindings(capture["guardBinding"]) <= used.get("guard", set())
             or "AGENT_ID" not in used.get("assignment", set()) or semantics.get("allowedDecision") != "claimed"
             or semantics.get("assignmentStatus") != "Active" or semantics.get("otherDecisions") != "stop"):
         raise InstallationBlocked("Workflow cannot prove the eligibility claim precedes native activation")
@@ -354,7 +355,17 @@ def compile_workflow(plan, bindings, capture, catalog):
     return graph
 
 
-def workflow_digest(definition):
+def approved_form(definition, client):
+    """A CRM readback with the one approved screen credential read as unbound."""
+    if client is None or not isinstance(definition.get("actions"), list):
+        return definition
+    return dict(definition, actions=without_pinned_credential(
+        definition["actions"], lambda: client._section("guard")))
+
+
+def workflow_digest(definition, client=None):
+    """Digest of the approved graph. Pass the client when the definition is a CRM readback."""
+    definition = approved_form(definition, client)
     return digest({key: value for key, value in definition.items() if key != "version"})
 
 
@@ -394,13 +405,13 @@ def ensure_workflow(api, state, plan, bindings, readiness, bridge):
             raise InstallationBlocked("Workflow readback has an unexpected name or provider warnings")
         expected = definition_for(operation_key)
         expected.pop("createFolderIfMissing")
-        if not _matches(definition["definition"], expected):
+        if not _matches(approved_form(definition["definition"], bridge), expected):
             raise InstallationBlocked("Workflow graph readback differs from the approved captured branch")
         folder_id = native_id(rows[0].get("folderId"))
         if bridge.workflow_folder(plan, folder_id) is not True:
             raise InstallationBlocked("Workflow folder was not independently reopened")
         return {"id": workflow_id, "workflowFolderId": folder_id,
-                "workflowDigest": workflow_digest(definition["definition"])}
+                "workflowDigest": workflow_digest(definition["definition"], bridge)}
 
     def write(operation_key):
         definition = definition_for(operation_key)

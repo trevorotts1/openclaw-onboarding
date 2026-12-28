@@ -1,0 +1,98 @@
+{
+ "agentApi": "v3",
+ "agentActionsApi": "v3",
+ "workflowApi": "managed",
+ "workflowDriver": "skill44-draft",
+ "operations": {
+  "agentActionsApi.attach": {
+   "method": "v3",
+   "evidenceRef": "ghl-docs-v3:/conversation-ai/agents/{agentId}/actions",
+   "schemaRef": "/docs/v3/ghl/conversation-ai/create-action.md",
+   "permitted": true
+  },
+  "agentActionsApi.hoursCreate": {
+   "method": "v3",
+   "evidenceRef": "ghl-docs-v3:/conversation-ai/agents/{agentId}/working-hours",
+   "schemaRef": "/docs/v3/ghl/conversation-ai/create-agent-working-hours.md",
+   "permitted": true
+  },
+  "agentActionsApi.hoursRead": {
+   "method": "v3",
+   "evidenceRef": "ghl-docs-v3:/conversation-ai/agents/{agentId}/working-hours",
+   "schemaRef": "/docs/v3/ghl/conversation-ai/get-agent-working-hours.md",
+   "permitted": true
+  },
+  "agentActionsApi.list": {
+   "method": "v3",
+   "evidenceRef": "ghl-docs-v3:/conversation-ai/agents/{agentId}/actions",
+   "schemaRef": "/docs/v3/ghl/conversation-ai/get-agent-actions.md",
+   "permitted": true
+  },
+  "agentActionsApi.read": {
+   "method": "v3",
+   "evidenceRef": "ghl-docs-v3:/conversation-ai/agents/{agentId}/actions/{actionId}",
+   "schemaRef": "/docs/v3/ghl/conversation-ai/get-action-by-id.md",
+   "permitted": true
+  },
+  "agentApi.create": {
+   "method": "v3",
+   "evidenceRef": "ghl-docs-v3:/conversation-ai/agents",
+   "schemaRef": "/docs/v3/ghl/conversation-ai/create-agent.md",
+   "permitted": true
+  },
+  "agentApi.read": {
+   "method": "v3",
+   "evidenceRef": "ghl-docs-v3:/conversation-ai/agents/{agentId}",
+   "schemaRef": "/docs/v3/ghl/conversation-ai/get-agent.md",
+   "permitted": true
+  },
+  "agentApi.search": {
+   "method": "v3",
+   "evidenceRef": "ghl-docs-v3:/conversation-ai/agents/search",
+   "schemaRef": "/docs/v3/ghl/conversation-ai/search-agent.md",
+   "permitted": true
+  },
+  "agentApi.update": {
+   "method": "v3",
+   "evidenceRef": "ghl-docs-v3:/conversation-ai/agents/{agentId}",
+   "schemaRef": "/docs/v3/ghl/conversation-ai/update-agent.md",
+   "permitted": true
+  },
+  "workflowApi.catalog": {
+   "method": "managed",
+   "evidenceRef": "ghl-docs-v3:/workflows/step-types",
+   "schemaRef": "/docs/v3/ghl/workflows/get-workflow-step-types.md",
+   "permitted": true
+  },
+  "workflowApi.create": {
+   "method": "managed",
+   "evidenceRef": "ghl-docs-v3:/workflows/",
+   "schemaRef": "/docs/v3/ghl/workflows/create-workflow.md",
+   "permitted": true
+  },
+  "workflowApi.definition": {
+   "method": "managed",
+   "evidenceRef": "ghl-docs-v3:/workflows/{workflowId}/definition",
+   "schemaRef": "/docs/v3/ghl/workflows/get-workflow-definition.md",
+   "permitted": true
+  },
+  "workflowApi.search": {
+   "method": "managed",
+   "evidenceRef": "ghl-docs-v3:/workflows/search",
+   "schemaRef": "/docs/v3/ghl/workflows/search-workflows.md",
+   "permitted": true
+  },
+  "workflowApi.status": {
+   "method": "managed",
+   "evidenceRef": "ghl-docs-v3:/workflows/{workflowId}/status",
+   "schemaRef": "/docs/v3/ghl/workflows/update-workflow-status.md",
+   "permitted": true
+  },
+  "workflowApi.validate": {
+   "method": "managed",
+   "evidenceRef": "ghl-docs-v3:/workflows/definition/validate",
+   "schemaRef": "/docs/v3/ghl/workflows/validate-workflow-definition.md",
+   "permitted": true
+  }
+ }
+}

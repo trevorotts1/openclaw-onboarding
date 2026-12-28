@@ -127,7 +127,7 @@ class Skill44RadioTransport:
     def request(self, method, path, *, location_id, version, body=None):
         if method == 'POST':
             self.client.check_write(method, self.client.BASE_URL + path, body, location_id=location_id)
-        response = self.client.requests.request(method, self.client.BASE_URL + path,
+        response = self.client._SESSION.request(method, self.client.BASE_URL + path,
             headers=self.client._headers(version, path, method), json=body, timeout=30)
         response.raise_for_status()
         return {'http_status':response.status_code, 'body':response.json()}

@@ -23,7 +23,7 @@ from ghl_ingress import IDENTITY, classify, identity_of, live_routes, lookup_eve
 from provider_feed import (MAX_PAYLOAD, allowed_contact, database, pilot_contacts, parse, receive, reference, require, retention,
                            source_key, state_dir)
 from isolation import private
-from webhook_bridge import BridgeRefused, bridge_capture, capture_callback, capture_directory, capture_document, MAX_BODY
+from webhook_bridge import BridgeRefused, VerifiedKeyring, bridge_capture, capture_callback, capture_directory, capture_document, MAX_BODY
 
 GUARD = set(IDENTITY) | {"campaignId", "revision", "pilot"}
 ROUTE_REPORT_WAKE = threading.Event()
@@ -420,7 +420,13 @@ def route_reports():
     from provider_feed import private_file
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    refreshed = {}
     while True:
+        try:
+            VerifiedKeyring(os.environ["AD_TO_TEXT_GHL_KEYRING"],
+                            api_key=os.environ.get("GOHIGHLEVEL_API_KEY")).refresh(refreshed)
+        except Exception:
+            pass  # The report below still runs with the keys as they are.
         try:
             keys = private_file(os.environ["AD_TO_TEXT_GHL_KEYRING"])["keys"]
             now = time.time()

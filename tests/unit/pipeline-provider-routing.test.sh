@@ -112,7 +112,7 @@ class _Session:
         self.status = status
         self.calls = 0
         self.last_headers = None
-    def post(self, url, headers=None, json=None, timeout=None):
+    def post(self, url, headers=None, json=None, timeout=None, allow_redirects=None):
         self.calls += 1
         self.last_headers = headers or {}
         return _Resp(self.status)
