@@ -39,10 +39,11 @@ from .workflow_folder import directory, request_fields, reviewed_operator
 SAMPLE = "ZHC Ad to Text sample"
 SESSION_FIELDS = ("principalBinding", "reference", "workflowFolderName", "workflowFolderId",
                   "folderEvidenceRef")
-# When the assistant stops and what it says last, in one place.
-STOP = {"stopBotTriggerCondition": "The customer says stop, clearly refuses, or says goodbye.",
+# When the assistant stops and what it says last, in one place. The activation check accepts only
+# crm.plan's STOP_TRIGGER and CLOSING_MESSAGE; a test compares these with them once they exist.
+STOP = {"stopBotTriggerCondition": "The customer clearly refuses, asks to stop, or says they need nothing else",
         "stopBotExamples": ["stop", "not interested"],
-        "finalMessage": "Understood. We will not keep messaging you."}
+        "finalMessage": "Got it. I'll stop replying here."}
 NO_PIN = ("'guardCredentialSha256' in the answers file: the 64-character SHA-256 fingerprint of the saved "
           "credential on the reply safety check (authorization.data.token on the saved guard step). It comes "
           "from live test LT1, step 8. Never put the password itself there.")
@@ -133,7 +134,8 @@ def job_from_board(board, profile):
     except (sqlite3.Error, ValueError, TypeError):
         raise InstallationBlocked("The saved campaign cannot be read from this board.") from None
     job = {key: profile[key] for key in ("installationId", "permissionRevision", "pilotOnly", "publicBase",
-                                         "commandOrigin", "tenantId", "companyId", "workspaceId", "locationId")}
+                                         "commandOrigin", "tenantId", "companyId", "workspaceId", "locationId",
+                                         "companyName")}
     job.update(campaignId=campaign, revision=revision, prefix=prefix, goal=answers.get("goal"),
                number=answers.get("line"), answers=answers, visitScope="record-producer", runId="record-producer",
                # A dry job only: the real approvals are asked for by the build.
