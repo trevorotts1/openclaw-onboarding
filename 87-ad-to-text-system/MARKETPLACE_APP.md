@@ -75,7 +75,7 @@ curl --unix-socket "$AD_TO_TEXT_RECEIVER_SOCKET" -H @/private/path/guard-header 
 A working app delivers signed texts. Claiming one needs more, and the skill does not ship it:
 
 - **The receiver writes every signed callback to disk, message text included, before it decides whether the text is in scope.** Copies for your own location are removed after `AD_TO_TEXT_SOURCE_RETENTION_DAYS`. In a one-contact pilot, copies of other people's texts are never removed. Do not use the tunnel rules above for a one-contact pilot unless something in front of the receiver drops other contacts first.
-- **Every line** needs a private source for messaging permission and conversation ownership (see "Independent source" in [EVENTS.md](EVENTS.md)).
+- **Every line** needs a source for messaging permission and conversation ownership: a private source, or CRM reads plus the owner statement (see [EVENTS.md](EVENTS.md#independent-source)).
 - **Lines that record a label instead of a number** (texting apps on a phone) also need proof, for each message, of which number received it. No read in this skill provides that. Do not promise such a line until that source exists. A number bought or ported into the sub-account records the number itself and needs no such proof.
 
 ## One app per client, not a central router

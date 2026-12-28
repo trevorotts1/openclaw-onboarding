@@ -37,6 +37,21 @@ Send JSON with two keys, payload (a UTF-8 JSON string) and signature (lowercase 
 - For pull delivery, this skill POSTs a signed payload to the configured source containing serviceScope, the four scope fields, sentAt, a fresh nonce, operation and lookup. The authorized source verifies the signature, scope, time and nonce before lookup. Return a signed response with kind equal to operation and requestNonce equal to that request's nonce. Echo the exact lookup on policy and snapshot reads. This protocol belongs to the client's private connector. It is not a Convert and Flow Go High Level URL.
 - With `message` or `conversation`, the receiver reads the exact message, active SMS number and native contact through the registered v3 connection. It preserves observed DND restrictions. Supply `kind=policy` with independent permission and ownership objects under readback. With `managed`, supply `kind=snapshot` with those two plus message, contact and line. See [all five record shapes](crm/INPUTS.md). Every record requires its own evidence reference and observedAtMs. Unknown ownership, conflicting lines, missing fields or incomplete suppression evidence block assignment. Renew authority immediately upon human intervention.
 
+### Without a private source: CRM reads plus an owner statement
+
+When `AD_TO_TEXT_READBACK_URL` is unset and the route reads with `message` or `conversation`, the receiver can build the permission and ownership objects itself. **This is weaker than the rule above in one respect: "not suppressed for this location" and "no outside bot" rest on what the owner said, not on a read, and Command Center cannot tell the difference.**
+
+On the receiver computer, with the receiver environment, save what the owner said:
+
+```sh
+python3 -m crm.owner_policy record --campaign <id> --revision <n> --line <+number> \
+  --stated-by "<owner name>" --approval-ref "<where the owner said it>"
+```
+
+`show` prints the statement. `withdraw` removes it at once. It ends after 30 days, or when the campaign revision, line, location or service identity changes. A change to other bots in the CRM cannot be detected: withdraw it when one is added. With no statement, a pushed `kind=policy` record is required as before.
+
+What the reads decide, whatever was stated: reply permission comes only from the contact's own text. Contact do-not-disturb, or any stop-word or opted-out text anywhere in the conversation, ends it. A person assigned to the contact or conversation, or an outbound SMS after the text, means someone else has the conversation. A failed or partial read, or a conversation over 1,000 messages, refuses. The Conversation AI assignment is not read, so `activeAgentId` is never supplied and restart claims that need it are not covered. A recipient label still needs the private source and its delivery receipt.
+
 ## Outcomes and history
 
 For `kind=outcome`, put confirmed=true, stable eventId, objectId, contactId, conversationId, kind and provider atMs in event. Send eventVersion where available. Use appointment-pending, booked, rescheduled, canceled, attended, no-show, paid, refunded, handoff, handoff-accepted, handoff-resolved, closed, released or opted-in. Old signed `qualified` and `assisted` events remain compatible only for review: never accept or count an asserted outcome. Reuse each appointment ID across changes. A signed payment or refund assertion is review-only. Use the settlement reader below for new close-sale receipts.
