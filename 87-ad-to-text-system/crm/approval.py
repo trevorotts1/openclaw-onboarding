@@ -16,6 +16,7 @@ from .journal import InstallationBlocked, digest
 
 def decision(plan, intent, approval_id=None):
     from connection import post
+    hint = ""
     try:
         result = post("workflow-approval", {
             "runId": plan["runId"], "fence": plan["fence"],
@@ -35,9 +36,12 @@ def decision(plan, intent, approval_id=None):
                 and re.fullmatch(r"[a-zA-Z0-9_-]{8,128}", row["approval_id"])
                 and (approval_id is None or row["approval_id"] == approval_id)):
             return row
-    except Exception:
-        pass
-    raise InstallationBlocked("Check the owner's current draft approval in Command Center")
+    except Exception as error:
+        # 409: this run already asked about a different draft, so no later yes can match it.
+        if getattr(error, "code", None) == 409:
+            hint = (". If Skill 87 was updated after this run asked for approval, Retry and approving again "
+                    "will not clear it: press Edit campaign, submit again, then approve")
+    raise InstallationBlocked("Check the owner's current draft approval in Command Center" + hint)
 
 
 def draft_packet(location, intent):

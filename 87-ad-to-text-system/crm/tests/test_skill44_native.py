@@ -656,6 +656,19 @@ class Skill44NativeTests(unittest.TestCase):
             bind_reference(self.client, self.plan, self.capture)
 
 
+class StaleApprovalTests(unittest.TestCase):
+    def test_a_refused_old_approval_says_that_retry_will_not_clear_it(self):
+        from urllib.error import HTTPError
+        from crm.approval import decision
+        for code, edit in ((409, True), (503, False)):
+            error = HTTPError("https://cc.example", code, "refused", {}, None)
+            with self.subTest(code=code), patch("connection.post", side_effect=error), \
+                    self.assertRaises(InstallationBlocked) as stopped:
+                decision({"runId": "run", "fence": "fence"}, {})
+            self.assertIn("current draft approval", str(stopped.exception))
+            self.assertEqual("press Edit campaign" in str(stopped.exception), edit)
+
+
 class ApprovalReaderTests(unittest.TestCase):
     def test_canonical_draft_settings_and_exact_campaign(self):
         from crm.approval import draft_packet, draft_settings, live_reader
