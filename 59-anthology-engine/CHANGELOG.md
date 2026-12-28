@@ -1,3 +1,9 @@
+### v1.0.34 -- the Kie credit probe reads its balance through Skill 74 (2026-12-28)
+
+- **Change.** `scripts/anthology-smoke-test.py` asks Skill 74 (`74-kie-live-adapter/scripts/kie_live_adapter.py credits --json`, found as a sibling skill folder or via `KIE_LIVE_ADAPTER_PATH`) for the Kie balance before falling back to the direct `GET /api/v1/chat/credit` probe. Same provider registry, verdict classes, report fields, detail wording, spend guard and exit codes; no model, pin or default changed. The daily tick stays zero-cost and no key is printed or put on a command line.
+- **Tests.** `self-test` (58/58 passed) stays hermetic with the Skill 74 bridge disabled; new `tests/test_smoke_kie74.py` drives the probe with a fake Skill 74 CLI answer (funded, zero, 402, 401, network) and proves the direct Kie URL is not called, plus the fallback when Skill 74 cannot answer.
+- skill-version v1.0.33 -> v1.0.34; ENGINE-MANIFEST.json skill_version set in lockstep (was v1.0.32) and ENGINE-PIN.sha256 restamped with `verify.sh stamp-pin`.
+
 ### v1.0.32 -- G3 lockstep bump: version records reconciled (2026-12-26)
 
 - ENGINE-MANIFEST.json skill_version v1.0.31 -> v1.0.32, lockstep with skill-version.txt and SKILL.md; ENGINE-MANIFEST.json is in the ENGINE-PIN enforcement set, so ENGINE-PIN.sha256 was restamped with `bash 59-anthology-engine/verify.sh stamp-pin`. No behaviour change.

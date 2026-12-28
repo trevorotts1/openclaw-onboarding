@@ -1129,6 +1129,35 @@ class StreamResult:
     tag: str = ""
 
 
+def _usage_number(usage: Mapping[str, Any], *keys: str) -> float:
+    for key in keys:
+        value = usage.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            return float(value)
+    return 0.0
+
+
+def usage_dollars(usage: Any, providers: Mapping[str, Any]) -> float:
+    """What one writer call cost: the provider's own cost when it gives one, else the tokens
+    priced at the OpenRouter ceiling in providers.yaml (the same ceiling the cost guess uses)."""
+    if not isinstance(usage, Mapping):
+        return 0.0
+    cost = usage.get("cost")
+    if isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost > 0:
+        return round(float(cost), 6)
+    block = providers.get(OPENROUTER) if isinstance(providers, Mapping) else None
+    if not isinstance(block, Mapping):
+        return 0.0
+    try:
+        prompt = float(block.get("max_price_prompt") or 0.0)
+        completion = float(block.get("max_price_completion") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    tokens_in = _usage_number(usage, "prompt_tokens", "input_tokens", "prompt_eval_count")
+    tokens_out = _usage_number(usage, "completion_tokens", "output_tokens", "eval_count")
+    return round((tokens_in * prompt + tokens_out * completion) / 1_000_000, 6)
+
+
 def pump_stream(stream: Stream, *, first_limit: float, between_limit: float,
                 clock: Callable[[], float], sleep: Callable[[float], None]) -> StreamResult:
     """Read a stream to its end under the stall watch (02 R14).
@@ -1282,7 +1311,8 @@ class WriterClient:
                  sleep: Callable[[float], None] = time.sleep, counter_dir: Optional[Path] = None,
                  sink: Optional[Callable[..., Any]] = None,
                  u2_results_path: Optional[Path] = None,
-                 provider_limits: Optional[Mapping[str, Optional[int]]] = None) -> None:
+                 provider_limits: Optional[Mapping[str, Optional[int]]] = None,
+                 money: Optional[Any] = None) -> None:
         self.box = box if box is not None else detect_box()
         self.mode = writer_mode(mode)
         self.transport = transport if transport is not None else HttpTransport()
@@ -1295,6 +1325,7 @@ class WriterClient:
         self.clock, self.sleep = clock, sleep
         self.counter_dir = counter_dir
         self.sink = sink
+        self.money = money  # the run's MoneyGuard; the runner sets it, and each paid call records its dollars there
         self._u2_path = u2_results_path
         self._provider_limits = dict(provider_limits) if provider_limits else {}
         self._lock = threading.Lock()
@@ -1747,6 +1778,8 @@ class WriterClient:
             "stream": True,
             "max_tokens": room,
         }
+        if pick.thinking_kind != "ollama":
+            body["stream_options"] = {"include_usage": True}  # the last chunk then carries the token count
         headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
         key = ""
         if pick.thinking_kind == "deepseek":
@@ -1875,6 +1908,9 @@ class WriterClient:
                     result = pump_stream(stream, first_limit=first_limit, between_limit=between_limit,
                                          clock=self.clock, sleep=self.sleep)
                     result.tag = tag
+                    dollars = usage_dollars(result.usage, self.providers)
+                    if dollars > 0 and self.money is not None:
+                        self.money.record(dollars=dollars)
                 except StreamStalled as stall:
                     manager.not_clean()
                     where = "in the middle" if stall.saw_piece else "at the start"

@@ -1,9 +1,9 @@
 /**
  * Security regression suite for Skill 46 (kie-callback-relay).
  *
- * Covers the three security-critical components with STUBBED fetch / KV -- no
- * network, no live Kie, no live Worker. Run with: node test/security.test.mjs
- * (wired into qc-kie-callback-relay.sh).
+ * Covers the three security-critical components with STUBBED fetch / KV and one
+ * loopback 302 fixture -- no external network, no live Kie, no live Worker.
+ * Run with: node test/security.test.mjs (wired into qc-kie-callback-relay.sh).
  *
  * What is proven here:
  *   Worker (worker/src/index.js)
@@ -13,19 +13,26 @@
  *     - per-client credential derivation: a token derived for client X is rejected
  *       for client Y (fix F)
  *     - preimage is read from the X-Kie-Preimage header, not a query param (fix G)
+ *     - duplicate callback (same taskId twice) is idempotent: one result write, first kept
+ *     - a forged callback for a wrong client is refused (403): another client's derived
+ *       key cannot mint s= for this slug, and a valid callback re-addressed to another
+ *       client's slug fails
  *   box-kv-poller.js
  *     - _validatePerTaskSecret is an EXACT submitId match, not "any non-empty" (fix 34)
  *     - code 200 + zero allowlisted URLs => 'failed'/allowlist-rejected (fix 35)
  *     - callbacksEnabled=false skips the KV phase entirely (fix 33)
+ *     - unsafe redirect refused: _fetch/_pollKv stop at a 3xx, redirect target untouched
  *   kie-slide-submitter.js
  *     - constructor does NOT require Worker secrets (fix 33)
  *     - resume dedup: prefers the taskId row, marks the orphan 'superseded' (fix 37i)
+ *     - unsafe redirect refused: _kiePost stops at a 3xx, redirect target untouched
  */
 
 import { createHmac } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -183,6 +190,151 @@ await section('Worker: /cb signature verify, replay, validator (fixes D/E/F)', a
   res = await worker.fetch(badReq, env, ctx);
   await settle();
   ok(!env.KIE_CALLBACK_KV.store.has(`result:${SLUG}:${submitId}`), 'wrong callback validator -> dropped (fix D)');
+});
+
+// =============================================================================
+// K-proof statement 10: double, forged or wrong-client callback and unsafe redirect refused.
+// =============================================================================
+await section('Worker: duplicate callback (same taskId twice) is idempotent', async () => {
+  const submitId    = '9'.repeat(32);
+  const perClientCb = hmacHex(SLUG, MASTER_CB);
+  const validator   = hmacHex(`${SLUG}:${submitId}`, perClientCb);
+  const secretHmac  = hmacHex('dup-secret', perClientCb);
+  const taskId      = 'task-dup-1';
+  const now         = Math.floor(Date.now() / 1000);
+
+  const kv = makeKV();
+  let resultWrites = 0;
+  const basePut = kv.put;
+  kv.put = async (k, v, opts) => { if (String(k).startsWith('result:')) resultWrites++; return basePut(k, v, opts); };
+  const env = { KIE_WEBHOOK_HMAC_KEY: WEBHOOK_KEY, KIE_CALLBACK_HMAC_KEY: MASTER_CB, KVREAD_TOKEN: MASTER_KVR, KIE_CALLBACK_KV: kv };
+  const cbUrl = `https://w/cb?c=${SLUG}&j=${submitId}&s=${validator}&h=${secretHmac}`;
+  const mkReq = (body) => new Request(cbUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-webhook-timestamp': String(now), 'x-webhook-signature': kieSig(taskId, now, WEBHOOK_KEY) },
+    body: JSON.stringify(body),
+  });
+
+  const firstUrl = 'https://tempfile.aiquickdraw.com/first.png';
+  let { ctx, settle } = makeCtx();
+  let res = await worker.fetch(mkReq({ code: 200, msg: 'ok', data: { taskId, info: { result_urls: [firstUrl] } } }), env, ctx);
+  await settle();
+  ok(res.status === 200, 'first /cb -> 200');
+  ok(kv.store.get(`idem:${taskId}`) === '1', 'first /cb records idem:<taskId>');
+  ok(resultWrites === 1 && kv.store.has(`result:${SLUG}:${submitId}`), 'first /cb writes the result once');
+
+  const secondUrl = 'https://tempfile.aiquickdraw.com/second.png';
+  ({ ctx, settle } = makeCtx());
+  res = await worker.fetch(mkReq({ code: 200, msg: 'ok', data: { taskId, info: { result_urls: [secondUrl] } } }), env, ctx);
+  await settle();
+  ok(res.status === 200, 'duplicate /cb -> 200 (idempotent, not an error)');
+  ok(resultWrites === 1, `duplicate /cb did not write the result again (writes=${resultWrites})`);
+  const stored = JSON.parse(kv.store.get(`result:${SLUG}:${submitId}`));
+  ok(stored.resultUrls.length === 1 && stored.resultUrls[0] === firstUrl,
+     'duplicate /cb did not overwrite the first result');
+
+  // same taskId for a second submitId is the same duplicate callback: still dropped
+  const submitId2 = '8'.repeat(32);
+  const validator2 = hmacHex(`${SLUG}:${submitId2}`, perClientCb);
+  const url2 = `https://w/cb?c=${SLUG}&j=${submitId2}&s=${validator2}&h=${secretHmac}`;
+  ({ ctx, settle } = makeCtx());
+  res = await worker.fetch(new Request(url2, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-webhook-timestamp': String(now), 'x-webhook-signature': kieSig(taskId, now, WEBHOOK_KEY) },
+    body: JSON.stringify({ code: 200, msg: 'ok', data: { taskId, info: { result_urls: [secondUrl] } } }),
+  }), env, ctx);
+  await settle();
+  ok(res.status === 200, 'same taskId for another submitId -> 200');
+  ok(resultWrites === 1 && !kv.store.has(`result:${SLUG}:${submitId2}`),
+     'idempotency is keyed by taskId, so the second submitId gets no result write');
+});
+
+await section('Worker: forged callback for a wrong client is refused', async () => {
+  const submitId = '7'.repeat(32);
+  const now      = Math.floor(Date.now() / 1000);
+  const taskId   = 'task-wrong-client-1';
+  const BETA     = 'client-beta';
+  const alphaKey = hmacHex(SLUG, MASTER_CB);
+  const betaKey  = hmacHex(BETA, MASTER_CB);
+  const alphaValidator = hmacHex(`${SLUG}:${submitId}`, alphaKey);
+  const alphaHmac      = hmacHex('alpha-secret', alphaKey);
+  const mkenv = () => ({ KIE_WEBHOOK_HMAC_KEY: WEBHOOK_KEY, KIE_CALLBACK_HMAC_KEY: MASTER_CB, KVREAD_TOKEN: MASTER_KVR, KIE_CALLBACK_KV: makeKV() });
+  const mkReq = (url) => new Request(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-webhook-timestamp': String(now), 'x-webhook-signature': kieSig(taskId, now, WEBHOOK_KEY) },
+    body: JSON.stringify({ code: 200, msg: 'ok', data: { taskId, info: { result_urls: ['https://tempfile.aiquickdraw.com/forged.png'] } } }),
+  });
+
+  // beta's derived key cannot mint s= for alpha's slug (wrong-client forged callback)
+  let { ctx, settle } = makeCtx();
+  let env = mkenv();
+  const betaForgedS = hmacHex(`${SLUG}:${submitId}`, betaKey);
+  const betaForgedH = hmacHex('beta-secret', betaKey);
+  let res = await worker.fetch(mkReq(`https://w/cb?c=${SLUG}&j=${submitId}&s=${betaForgedS}&h=${betaForgedH}`), env, ctx);
+  await settle();
+  ok(res.status === 403, "another client's derived key cannot mint s= for this slug -> 403");
+  ok(env.KIE_CALLBACK_KV.store.size === 0, 'wrong-client forged callback wrote nothing to KV');
+
+  // a valid alpha callback re-addressed to beta's slug fails the per-client validator
+  ({ ctx, settle } = makeCtx());
+  env = mkenv();
+  res = await worker.fetch(mkReq(`https://w/cb?c=${BETA}&j=${submitId}&s=${alphaValidator}&h=${alphaHmac}`), env, ctx);
+  await settle();
+  ok(res.status === 403, 'a valid alpha callback re-addressed to client-beta slug -> 403');
+  ok(env.KIE_CALLBACK_KV.store.size === 0, 're-addressed callback wrote nothing for beta or alpha');
+
+  // control: the correct client callback is accepted, and only into its own slot
+  ({ ctx, settle } = makeCtx());
+  env = mkenv();
+  res = await worker.fetch(mkReq(`https://w/cb?c=${SLUG}&j=${submitId}&s=${alphaValidator}&h=${alphaHmac}`), env, ctx);
+  await settle();
+  ok(res.status === 200, 'control: correct client callback -> 200');
+  ok(env.KIE_CALLBACK_KV.store.has(`result:${SLUG}:${submitId}`), 'control: result written to the owning client slot');
+  ok(!env.KIE_CALLBACK_KV.store.has(`result:${BETA}:${submitId}`), 'control: no result in the other client slot');
+});
+
+await section('box: unsafe redirect refused by poller _fetch/_pollKv and submitter _kiePost', async () => {
+  let seedHits = 0, targetHits = 0;
+  const target = http.createServer((req, res) => {
+    targetHits++;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end('{"found":true}');
+  });
+  await new Promise((r) => target.listen(0, '127.0.0.1', r));
+  const targetUrl = `http://127.0.0.1:${target.address().port}/leak`;
+  const seed = http.createServer((req, res) => {
+    seedHits++;
+    res.writeHead(302, { Location: targetUrl });
+    res.end();
+  });
+  await new Promise((r) => seed.listen(0, '127.0.0.1', r));
+  const seedUrl = `http://127.0.0.1:${seed.address().port}`;
+  try {
+    const p = new KieKvPoller({ clientSlug: SLUG, kvWorkerUrl: seedUrl, dataRoot: tmpWorkspace(), kvReadToken: 'tk', pollIntervalMs: 1 });
+    let refused = false;
+    try {
+      await p._fetch(`${seedUrl}/kv-read?c=${SLUG}&j=j1`, { headers: { Authorization: 'Bearer tk', 'X-Kie-Preimage': 'preimage' } });
+    } catch (_) { refused = true; }
+    ok(seedHits === 1, 'control: the 302 server received the poller request');
+    ok(refused, 'poller _fetch rejects a 302 (redirect: error)');
+    ok(targetHits === 0, 'redirect target received nothing (bearer and preimage not leaked)');
+
+    const kvResult = await p._pollKv('j1', 'preimage');
+    ok(seedHits === 2, 'control: the 302 server received the _pollKv request');
+    ok(kvResult === null, '_pollKv treats the redirect as no result, never follows it');
+    ok(targetHits === 0, 'redirect target still received nothing after _pollKv');
+
+    const s = new KieSlideSubmitter({ clientSlug: SLUG, kieApiKey: 'k', dataRoot: tmpWorkspace() });
+    let postRefused = false;
+    try { await s._kiePost(`${seedUrl}/api/v1/jobs/createTask`, { model: 'm' }); }
+    catch (_) { postRefused = true; }
+    ok(postRefused, 'submitter _kiePost rejects the same 302');
+    ok(seedHits === 3, `control: the 302 server saw all three requests (got ${seedHits})`);
+    ok(targetHits === 0, 'redirect target received no request at all');
+  } finally {
+    await new Promise((r) => { seed.closeAllConnections(); seed.close(r); });
+    await new Promise((r) => { target.closeAllConnections(); target.close(r); });
+  }
 });
 
 // =============================================================================

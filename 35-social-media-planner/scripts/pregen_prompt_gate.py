@@ -88,6 +88,22 @@ EXIT_QUALITY = 6
 DEFAULT_IMAGE_MODEL = "gpt-image-2-6/sunburst-text-to-image"
 DEFAULT_IMAGE_MODEL_I2I = "gpt-image-2-6/sunburst-image-to-image"
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import adapter_bridge  # noqa: E402  (Skill 74 bridge; optional at runtime)
+
+_DEFAULT_MEMO = {}
+
+def default_image_models():
+    """(t2i, i2i): newest GPT Image default from Skill 74 latest-family, else the static pin."""
+    if "v" not in _DEFAULT_MEMO:
+        out = (DEFAULT_IMAGE_MODEL, DEFAULT_IMAGE_MODEL_I2I)
+        got = adapter_bridge.latest_family("gpt-image", current=DEFAULT_IMAGE_MODEL)
+        routes = (got or {}).get("routes") or {}
+        if routes.get("Text to Image") and routes.get("Image to Image"):
+            out = (routes["Text to Image"], routes["Image to Image"])
+        _DEFAULT_MEMO["v"] = out
+    return _DEFAULT_MEMO["v"]
+
 # Every ratio Skill 35 actually produces (playbook.md Section 7/8/9). A prompt declaring a
 # ratio outside this set is a FORM failure — it does not match any real deliverable slot.
 KNOWN_RATIOS = {"4:5", "2:3", "9:16", "16:9", "1:1"}
@@ -313,10 +329,11 @@ def check_prompt(
     # natively, so no ratio detours to legacy. A legacy pin is the caller's explicit
     # `--model` choice and is not second-guessed here.
     if model_norm.split("/")[-1].startswith("nano-banana"):
+        _t2i, _i2i = default_image_models()
         res.quality_problems.append(
             f"AF-SM-MODEL-ROUTING: {model!r} is not a Skill 35 route. The default image "
-            f"model is KIE GPT Image 2.6 Sunburst ({DEFAULT_IMAGE_MODEL}; "
-            f"{DEFAULT_IMAGE_MODEL_I2I} with a reference image). Nano Banana is never "
+            f"model is KIE GPT Image 2.6 Sunburst ({_t2i}; "
+            f"{_i2i} with a reference image). Nano Banana is never "
             "allowed for social images.")
 
     if text_overlay and not model_is_text_capable(model_norm):
@@ -442,9 +459,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     ck = sub.add_parser("check", help="gate one assembled prompt before generation")
     ck.add_argument("--prompt-file", required=True)
-    ck.add_argument("--model", default=DEFAULT_IMAGE_MODEL,
-                    help=f"default {DEFAULT_IMAGE_MODEL} (KIE GPT Image 2.6 Sunburst; use "
-                         f"{DEFAULT_IMAGE_MODEL_I2I} with a reference image). Nano Banana "
+    _t2i, _i2i = default_image_models()
+    ck.add_argument("--model", default=_t2i,
+                    help=f"default {_t2i} (KIE GPT Image 2.6 Sunburst; use "
+                         f"{_i2i} with a reference image). Nano Banana "
                          "is always refused for social images.")
     ck.add_argument("--fallback-label", action="store_true",
                     help="legacy flag, no effect: Nano Banana is refused for social images "

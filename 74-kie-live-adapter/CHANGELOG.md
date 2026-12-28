@@ -1,4 +1,9 @@
 # Changelog - Skill 74 KIE Live Adapter
+## [1.1.39] - 2026-12-28 - K-proof 12: fake full runs (image, video, speech, special route, lip-sync, long task, downstream skill)
+
+- `tests/test_kproof12_fake_full_runs.py` (7 tests, offline fake transport / loopback stub, no paid call): a fake full run (validate -> submit -> recordInfo poll -> save) for image (gpt-image-2-6/sunburst-text-to-image), video (wan/3-0-video), speech (elevenlabs/text-to-speech-turbo-2-5), the special sync route (gemini-omni-audio, /api/v1/omni/audio/create, never createTask, registry and catalog name the endpoint), lip-sync (volcengine/video-to-video-lip-sync), a long task (8 generating polls with backoff 3, 3, 4.5, 6.75, 10.125, 15... and one submit only), and Skill 59 cover_render driving the real Skill 74 CLI submit/wait/save against a loopback stub (portrait 1024x1536 PNG read back, Bearer-only auth).
+- `qc-74-kie-live-adapter.sh` present list adds `tests/test_kproof12_fake_full_runs.py`. No adapter behaviour changed.
+
 ## [1.1.36] - 2026-12-26 - live price snapshot refreshed from the KIE API (generated_at 2026-12-26T22:18:51Z)
 
 - `scripts/kie_live_adapter.py`: exact-request price takes the request field `max_mode` (CLI `--max-mode` / `--no-max-mode`, or `--request` JSON). `max_mode: false` excludes the "Max Mode" price tier (ai-music-api/generate quotes 12 credits, the plain request); `true` or absent keeps today's answer (24, highest tier). A price line without a Max Mode tier is unchanged. Tests: `tests/test_price_parse_bare_figures.py` `MaxModeRequest` (4).

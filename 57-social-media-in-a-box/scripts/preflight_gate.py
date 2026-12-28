@@ -55,6 +55,7 @@ from pathlib import Path
 _EXIT_USAGE = 3
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ghl_contracts  # noqa: E402  (F09 — one shared documented-contract layer)
+import adapter_bridge  # noqa: E402  (Skill 74 bridge; optional at runtime)
 
 import urllib.request
 
@@ -509,23 +510,20 @@ def _http_get_json(url, headers, timeout=15):
 
 
 def _live_kie_credits(cfg):
+    """Live Kie balance read through Skill 74 (`credits`: GET /api/v1/chat/credit, the adapter checks the
+    body `code` — an HTTP 200 carrying code 401 is an error, never a balance). Adapter absent, down or a
+    fail state -> None (unverifiable, fail-closed). No KIE endpoint URL lives in this skill."""
     try:
         key = _get_secret(cfg, "kieKey", "KIE_API_KEY")
     except _CredentialConflict:
         raise
     try:
-        data = _http_get_json("https://api.kie.ai/api/v1/chat/credit",
-                              {"Authorization": "Bearer %s" % key})
-        # KIE can answer HTTP 200 with an error envelope ({"code": 401}); the body
-        # `code` decides, never the HTTP status alone (unverifiable -> None, fail-closed).
-        if isinstance(data, dict) and "code" in data and data.get("code") != 200:
+        res = adapter_bridge.credits(key)
+        if not isinstance(res, dict) or res.get("state") != "success":
             return None
-        for k in ("credits", "data", "balance", "credit"):
-            v = data.get(k) if isinstance(data, dict) else None
-            if isinstance(v, (int, float)):
-                return v
-            if isinstance(v, dict) and isinstance(v.get("credits"), (int, float)):
-                return v["credits"]
+        v = (res.get("data") or {}).get("credits")
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return v
     except Exception:
         return None
     return None

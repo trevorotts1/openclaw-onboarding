@@ -20,47 +20,133 @@ from typing import Optional, Dict, Any
 
 
 # KIE.ai: every upload, createTask, poll and download goes through Skill 74's CLI (the one KIE path).
-# Skill 25 keeps its own policy (model from Skill 67, per-model input table, output path) and has no
-# KIE HTTP client of its own; if Skill 74 is missing it fails with a clear error (no second client).
+# Skill 25 keeps its own policy (model from Skill 67, which models it maps, output path) and reads the
+# per-model input facts and prices from Skill 74's one model list; it has no KIE HTTP client of its own
+# and if Skill 74 is missing it fails with a clear error (no second client).
 KIE_UPLOAD_PATH = 'video-creator/inputs'  # no leading/trailing slash (KIE requirement)
 KIE_AUTH_CODES = (401, 403)
 KIE_POLL_DEADLINE = 900  # seconds; video jobs are slow
 KIE_VIDEO_SKILL = '67-kie-video'
 KIE_ADAPTER_SKILL = '74-kie-live-adapter'
-# Image-to-video input key per model, from each model's KIE docs page input schema (read 2026-10-05;
-# page URL = https://docs.kie.ai/market/<path>.md, listed in docs.kie.ai/llms.txt) cross-checked with
-# Skill 67 models.json / validate_payload.py. Value: (input key, 'str' single URL | 'list' array of URLs).
-#   model id                              | key              | type | source (docs.kie.ai/market/...)
-#   wan/3-0-video                         | first_frame_url  | str  | wan/3-0-video
-#   wan/3-0-video-prime                   | first_frame_url  | str  | wan/3-0-video-prime
-#   wan/2-7-image-to-video                | first_frame_url  | str  | wan/2-7-image-to-video
-#   minimax-h3/image-to-video             | first_frame_url  | str  | minimax-h3/image-to-video
-#   kling/v2-5-turbo-image-to-video-pro   | image_url        | str  | kling/v25-turbo-image-to-video-pro
-#       (page text: "Must be kling/v2-5-turbo-image-to-video-pro"; its enum shows v2-1-master, a docs copy error)
-#   kling-3.0-omni/image-to-video         | image_urls       | list | kling/v3-omni-image-to-video (both oneOf branches)
-#   kling-3.0/video                       | image_urls       | list | kling/kling-3-0 (first and last frame)
-#   pixverse-v6/image-to-video            | image_urls       | list | pixverse/image-to-video
-#   happyhorse-1-1/image-to-video         | image_urls       | list | happyhorse-1-1/image-to-video
-#   happyhorse/image-to-video             | image_urls       | list | happyhorse/image-to-video
-#   gemini-omni-video                     | image_urls       | list | gemini-omni-video
-#   veo-3-1, veo3_lite (Veo 3.1 Lite)     | image_urls       | list | veo-3-1 (live registry in Skill 74: createTask)
-# Required fields other than the image (for example mode/sound, quality, string durations) are the
-# caller's to supply through input_extra; KIE answers a missing one with a body code, surfaced as an error.
-KIE_I2V_IMAGE_FIELD = {
-    'wan/3-0-video': ('first_frame_url', 'str'),
-    'wan/3-0-video-prime': ('first_frame_url', 'str'),
-    'wan/2-7-image-to-video': ('first_frame_url', 'str'),
-    'minimax-h3/image-to-video': ('first_frame_url', 'str'),
-    'kling/v2-5-turbo-image-to-video-pro': ('image_url', 'str'),
-    'kling-3.0-omni/image-to-video': ('image_urls', 'list'),
-    'kling-3.0/video': ('image_urls', 'list'),
-    'pixverse-v6/image-to-video': ('image_urls', 'list'),
-    'happyhorse-1-1/image-to-video': ('image_urls', 'list'),
-    'happyhorse/image-to-video': ('image_urls', 'list'),
-    'gemini-omni-video': ('image_urls', 'list'),
-    'veo-3-1': ('image_urls', 'list'),
-    'veo3_lite': ('image_urls', 'list'),
+# Skill 74 owns the KIE model facts: ids, input fields, types, allowed values, limits and prices
+# (74-kie-live-adapter/references/kie-model-registry.json; KIE_LIVE_REGISTRY overrides the path the
+# way Skill 74 reads it). Skill 25 keeps only its policy: which models it maps, and the rules its own
+# docs pin that the registry snapshot does not state.
+KIE_I2V_MODELS = (
+    'wan/3-0-video', 'wan/3-0-video-prime', 'wan/2-7-image-to-video', 'minimax-h3/image-to-video',
+    'kling/v2-5-turbo-image-to-video-pro', 'kling-3.0-omni/image-to-video', 'kling-3.0/video',
+    'pixverse-v6/image-to-video', 'happyhorse-1-1/image-to-video', 'happyhorse/image-to-video',
+    'gemini-omni-video', 'veo-3-1', 'veo3_lite',
+)
+_KIE_MODEL_ALIASES = {'veo3_lite': 'veo-3-1'}  # Skill 67 id for Skill 74's veo-3-1 (Veo 3.1 Lite)
+_KIE_I2V_IMAGE_KEYS = ('first_frame_url', 'image_url', 'image_urls')
+# Rules Skill 25 pins from its own docs that Skill 74's registry snapshot does not state.
+KIE_INPUT_POLICY = {
+    'wan/3-0-video': {'fields': {'duration': {'kind': 'int', 'min': 2, 'max': 30, 'also': (-1,)}}},
+    'wan/3-0-video-prime': {'fields': {'duration': {'kind': 'int', 'min': 2, 'max': 30, 'also': (-1,)}}},
+    'gemini-omni-video': {'fields': {'seed': {'kind': 'int', 'min': 0, 'max': 2147483647}}},
+    'kling-3.0/video': {'required': ['sound', 'aspect_ratio', 'mode', 'multi_shots', 'multi_prompt']},
 }
+
+
+def _kie_registry_path() -> Optional[Path]:
+    """Skill 74's one model list (74-kie-live-adapter/references/kie-model-registry.json)."""
+    override = os.environ.get('KIE_LIVE_REGISTRY')
+    if override:
+        path = Path(override)
+        return path if path.is_file() else None
+    roots = list(Path(__file__).resolve().parents)
+    skills_env = os.environ.get('OPENCLAW_SKILLS_DIR')
+    if skills_env:
+        roots.append(Path(skills_env))
+    roots += [Path.home() / '.openclaw' / 'skills', Path('/data/.openclaw/skills')]
+    for root in roots:
+        path = root / KIE_ADAPTER_SKILL / 'references' / 'kie-model-registry.json'
+        if path.is_file():
+            return path
+    return None
+
+
+def _kie_registry_models() -> Dict[str, dict]:
+    path = _kie_registry_path()
+    if path is None:
+        return {}
+    try:
+        doc = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return {m['id']: m for m in doc.get('models') or [] if isinstance(m, dict) and m.get('id')}
+
+
+_KIE_MODELS = _kie_registry_models()
+
+
+def _kie_field_spec(key: str, field: dict) -> Optional[dict]:
+    """Skill 25's input rule for one Skill 74 field, derived from its type, enum and bounds."""
+    kind, enum = field.get('type'), field.get('enum')
+    if key == 'duration':
+        if kind in ('integer', 'number') and (kind == 'integer' or field.get('multipleOf') == 1):
+            if isinstance(enum, list) and enum:
+                values = [int(v) for v in enum]
+                if (len(values) > 1 and values == list(range(values[0], values[-1] + 1))
+                        and field.get('minimum') == values[0] and field.get('maximum') == values[-1]):
+                    return {'kind': 'int', 'min': values[0], 'max': values[-1]}
+                return {'kind': 'intenum', 'values': values}
+            return {'kind': 'int', 'min': field.get('minimum'), 'max': field.get('maximum')}
+        if kind == 'string' and isinstance(enum, list) and all(str(v).lstrip('-').isdigit() for v in enum):
+            return {'kind': 'numstr', 'values': [str(v) for v in enum]}
+        return None
+    if key == 'seed':
+        if kind == 'integer' and 'minimum' in field and 'maximum' in field:
+            return {'kind': 'int', 'min': field['minimum'], 'max': field['maximum']}
+        return None
+    if kind == 'string' and isinstance(enum, list) and enum:
+        return {'kind': 'enum', 'values': list(enum)}
+    return None
+
+
+def _kie_tables():
+    """(image-field table, input-spec table) derived from Skill 74's one model list."""
+    image_fields, specs = {}, {}
+    for model in KIE_I2V_MODELS:
+        record = _KIE_MODELS.get(_KIE_MODEL_ALIASES.get(model, model))
+        if not record:
+            continue  # Skill 74 does not list it, so Skill 25 keeps no local copy of it
+        fields = record.get('input_fields') or {}
+        image_key = next((k for k in _KIE_I2V_IMAGE_KEYS if k in fields), None)
+        if image_key is None:
+            continue
+        image_fields[model] = (image_key, 'str' if fields[image_key].get('type') == 'string' else 'list')
+        spec_fields = {}
+        for key in ('duration', 'resolution', 'quality', 'aspect_ratio', 'seed', 'mode'):
+            if key in fields:
+                rule = _kie_field_spec(key, fields[key])
+                if rule is not None:
+                    spec_fields[key] = rule
+        policy = KIE_INPUT_POLICY.get(model, {})
+        spec_fields.update(policy.get('fields', {}))
+        spec = {'fields': spec_fields}
+        if 'quality' in fields and 'resolution' not in fields:  # pixverse calls resolution "quality"
+            spec['rename'] = {'resolution': 'quality'}
+        required = policy.get('required')
+        if required is None:
+            required = [k for k in record.get('required_inputs') or []
+                        if k not in ('prompt', 'duration', image_key)]
+        if required:
+            spec['required'] = list(required)
+        specs[model] = spec
+    return image_fields, specs
+
+
+KIE_I2V_IMAGE_FIELD, KIE_INPUT_SPECS = _kie_tables()
+
+
+def kie_model_price(model: str) -> Optional[dict]:
+    """Skill 74's registry price record (price_units) for a KIE model, or None.
+
+    Skill 25 keeps no price table; Skill 74's own price/preflight stays the paid-request authority."""
+    record = _KIE_MODELS.get(_KIE_MODEL_ALIASES.get(model, model))
+    return (record or {}).get('price_units')
 
 
 class KieAPIError(RuntimeError):
@@ -71,58 +157,8 @@ class KieAPIError(RuntimeError):
         self.code = code
 
 
-# Per-model input TYPES and allowed values, read from each model's KIE docs page input schema (the same
-# pages as the image-field table above, 2026-10-05; durations that the schema only describes in prose
-# use the stated range). Values are coerced to the documented type before sending and invalid values
-# fail BEFORE any HTTP call. Fields not listed here pass through unchanged. 'rename' maps Skill 25's
-# option name to the model's own key (pixverse calls resolution "quality"). 'required' lists the
-# documented required inputs other than prompt/duration/the image field; supply them with input_extra.
-_DUR_30 = {'kind': 'int', 'min': 2, 'max': 30, 'also': (-1,)}
-_SEED = {'kind': 'int', 'min': 0, 'max': 2147483647}
-_VEO = {'fields': {
-    'duration': {'kind': 'intenum', 'values': [4, 6, 8]},
-    'resolution': {'kind': 'enum', 'values': ['720p', '1080p', '4k']},
-    'aspect_ratio': {'kind': 'enum', 'values': ['16:9', '9:16', 'Auto']}}}
-_WAN3 = {'duration': _DUR_30, 'resolution': {'kind': 'enum', 'values': ['480P', '720P', '1080P']},
-         'aspect_ratio': {'kind': 'enum', 'values': ['adaptive', '16:9', '4:3', '1:1', '3:4', '9:16']},
-         'seed': _SEED}
-KIE_INPUT_SPECS = {
-    'wan/3-0-video': {'fields': _WAN3},
-    'wan/3-0-video-prime': {'fields': _WAN3},
-    'wan/2-7-image-to-video': {'fields': {
-        'duration': {'kind': 'int', 'min': 2, 'max': 15},
-        'resolution': {'kind': 'enum', 'values': ['720p', '1080p']}, 'seed': _SEED}},
-    'minimax-h3/image-to-video': {'fields': {
-        'duration': {'kind': 'int', 'min': 4, 'max': 15},
-        'resolution': {'kind': 'enum', 'values': ['768P', '2K']}}},
-    'kling/v2-5-turbo-image-to-video-pro': {'fields': {
-        'duration': {'kind': 'numstr', 'values': ['5', '10']}}},
-    'kling-3.0-omni/image-to-video': {'fields': {
-        'duration': {'kind': 'int', 'min': 3, 'max': 15},
-        'resolution': {'kind': 'enum', 'values': ['720p', '1080p', '4k']},
-        'aspect_ratio': {'kind': 'enum', 'values': ['16:9', '9:16', '1:1', 'auto']}}},
-    'kling-3.0/video': {'fields': {
-        'duration': {'kind': 'numstr', 'values': [str(n) for n in range(3, 16)]},
-        'aspect_ratio': {'kind': 'enum', 'values': ['16:9', '9:16', '1:1']},
-        'mode': {'kind': 'enum', 'values': ['std', 'pro', '4K']}},
-        'required': ['sound', 'aspect_ratio', 'mode', 'multi_shots', 'multi_prompt']},
-    'pixverse-v6/image-to-video': {'fields': {
-        'duration': {'kind': 'int', 'min': 1, 'max': 15},
-        'quality': {'kind': 'enum', 'values': ['360p', '540p', '720p', '1080p']}, 'seed': _SEED},
-        'rename': {'resolution': 'quality'}, 'required': ['quality']},
-    'happyhorse-1-1/image-to-video': {'fields': {
-        'duration': {'kind': 'int', 'min': 3, 'max': 15},
-        'resolution': {'kind': 'enum', 'values': ['720p', '1080p']}}},
-    'happyhorse/image-to-video': {'fields': {
-        'duration': {'kind': 'int', 'min': 3, 'max': 15},
-        'resolution': {'kind': 'enum', 'values': ['720p', '1080p']}, 'seed': _SEED}},
-    'gemini-omni-video': {'fields': {
-        'duration': {'kind': 'numstr', 'values': ['4', '6', '8', '10']},
-        'aspect_ratio': {'kind': 'enum', 'values': ['16:9', '9:16']},
-        'resolution': {'kind': 'enum', 'values': ['720p', '1080p', '4k']}, 'seed': _SEED}},
-    'veo-3-1': _VEO, 'veo3_lite': _VEO,
-}
-
+# Per-model input TYPES and allowed values: derived above from Skill 74's one model list
+# (KIE_INPUT_SPECS), never kept as a second table here.
 
 # Video ids KIE no longer sells (Seedance, Runway, Veo 3.1 Quality and Fast). Seedream is an image model.
 _KIE_RETIRED = re.compile(r'(bytedance/(seedance|v\d).*|seedance.*|runway.*|veo-?3([_-]fast)?)', re.I)

@@ -386,7 +386,14 @@ class TestPreflightUnderIsolatedInterpreter:
         agree with the non-isolated run. Skips honestly when this box has no
         Playwright at all (then both runs agree on fail — also correct)."""
         script = (
-            "import json, sys, os;"
+            "import json, sys, os, site;"
+            # -I implies -s (no user site), so a user-site-only Playwright would
+            # be invisible to the isolated run on a box that installed it with
+            # `pip install --user`. Put the same user site back on sys.path so
+            # the comparison isolates THIS module's sys.path bootstrap, which is
+            # what the test is about.
+            "usp = site.getusersitepackages();"
+            "(os.path.isdir(usp) and usp not in sys.path) and sys.path.append(usp);"
             f"sys.path.insert(0, {str(_TOOLS_DIR)!r});"
             "import ghl_form_builder as fb;"
             "t={'location_id':'TESTLOCATION12345678','form_name':'ZHC Test Form'};"
