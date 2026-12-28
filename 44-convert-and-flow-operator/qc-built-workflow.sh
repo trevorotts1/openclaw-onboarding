@@ -90,7 +90,8 @@ fi
 #         termination, acyclicity, cross-branch containment. UNVERIFIED is never PASS.
 #   WF-24 Trigger entrance link: the trigger's targetActionId equals the root
 #         node id (an Advanced Builder workflow whose one trigger carries no
-#         target enters at the root: default_root)
+#         target enters at the root: default_root). A deleted or other-workflow
+#         trigger record is refused.
 #
 # Non-mechanical items (WF-1,2,8,9,10,11,13,14,17,19,20; WF-16 when no SMS node) require human/LLM review;
 # they are noted in the JSON output as "requires_human_review".
@@ -256,9 +257,66 @@ record_na() {
   ITEM_NOTES["$item"]="$notes"
 }
 
+# The export carries trigger records, with their own actions, flags and names. Only
+# WF-3/4/24 may read them; every other text rule reads the workflow without them.
+WF_BODY=$(python3 -I - "$TMP" <<'BODYPY' 2>/dev/null || cat "$TMP"
+import json, sys
+def strip(o):
+    if isinstance(o, dict):
+        return {k: strip(v) for k, v in o.items()
+                if k.lower() not in ('triggers', 'newtriggers', 'oldtriggers')}
+    return [strip(v) for v in o] if isinstance(o, list) else o
+print(json.dumps(strip(json.load(open(sys.argv[1], encoding='utf-8'))), ensure_ascii=False))
+BODYPY
+)
+
+# TRIGGERS_PRESENT: yes|no. TRIGGERS_ACTIVE: on (all)|off (all)|mixed|unknown.
+# Both are "legacy" when the export has no triggers list. A deleted record is ignored.
+TRIGGER_FACTS=$(python3 -I - "$TMP" <<'TRGPY' 2>/dev/null || echo "legacy legacy"
+import json, sys
+d = json.load(open(sys.argv[1], encoding='utf-8'))
+holders = [d, d.get('data'), d.get('workflow')] if isinstance(d, dict) else []
+holder = next((h for h in holders
+               if isinstance(h, dict) and isinstance(h.get('triggers'), list)), None)
+if holder is None:
+    print('legacy legacy')
+    sys.exit(0)
+own = holder.get('id') or holder.get('_id')
+records = [t for t in holder['triggers']
+           if not (isinstance(t, dict) and t.get('deleted'))]
+good = [t for t in records if isinstance(t, dict) and t.get('type')
+        and ('workflow_id' not in t or t['workflow_id'] == own)]
+wd = holder.get('workflowData')
+steps = wd.get('templates') if isinstance(wd, dict) else None
+nodes = any(isinstance(s, dict) and 'trigger' in str(s.get('type', '')).lower()
+            for s in steps or [])
+flags = [t.get('active', t.get('triggerActive')) if isinstance(t, dict) else None
+         for t in records]
+if flags and all(f is None for f in flags):
+    # Records without a flag: the workflow's own flag can show a draft is off or
+    # fail a build, but it cannot prove that every trigger is on.
+    top = holder.get('active', holder.get('triggerActive'))
+    active = 'off' if top is False else 'mixed' if top is True else 'unknown'
+elif flags and all(f is True for f in flags) and len(good) == len(records):
+    active = 'on'
+elif flags and all(f is False for f in flags):
+    active = 'off'
+elif any(f is True for f in flags):
+    active = 'mixed'
+else:
+    active = 'unknown'
+print('yes' if good or nodes else 'no', active)
+TRGPY
+)
+read -r TRIGGERS_PRESENT TRIGGERS_ACTIVE <<< "$TRIGGER_FACTS"
+
 # ── WF-3: Trigger present ─────────────────────────────────────────────────────
 TRIGGER_TYPE=""
-if grep -qiE '"type".*"trigger|triggerType|trigger_type|event_type' <<< "$EXPORT_OUT"; then
+if [ "$TRIGGERS_PRESENT" = "no" ]; then
+  record_fail "WF-3" "no_trigger_found" "trigger present" "The export's triggers list holds no live trigger of this workflow"
+elif [ "$TRIGGERS_PRESENT" = "yes" ]; then
+  record_pass "WF-3" "present" "trigger present" "Live trigger record found in export"
+elif grep -qiE '"type".*"trigger|triggerType|trigger_type|event_type' <<< "$EXPORT_OUT"; then
   TRIGGER_TYPE=$(grep -oiE '"triggerType"[[:space:]]*:[[:space:]]*"[^"]*"|"trigger_type"[[:space:]]*:[[:space:]]*"[^"]*"|"type"[[:space:]]*:[[:space:]]*"[A-Z_]*TRIGGER[^"]*"' <<< "$EXPORT_OUT" | head -1 || true)
   record_pass "WF-3" "${TRIGGER_TYPE:-present}" "trigger present" "Trigger node found in export"
 elif grep -qiE 'trigger|contactCreated|formSubmitted|tagAdded|ContactCreate|FormSubmit|TagAdd' <<< "$EXPORT_OUT"; then
@@ -272,24 +330,35 @@ EXPECTED_ACTIVE="false"
 [ "$PUBLISH_INTENT" = "LIVE" ] && EXPECTED_ACTIVE="true"
 
 OBSERVED_ACTIVE="unknown"
-# Anchored to the JSON "key":value shape (never a loose whole-body `active.*true`,
-# which false-matched innocent email copy) and portable ERE `[[:space:]]` (BSD grep
-# does not support `\s` / `\|`).
-if grep -qiE '"active"[[:space:]]*:[[:space:]]*true|"triggerActive"[[:space:]]*:[[:space:]]*true' <<< "$EXPORT_OUT"; then
-  OBSERVED_ACTIVE="true"
-elif grep -qiE '"active"[[:space:]]*:[[:space:]]*false|"triggerActive"[[:space:]]*:[[:space:]]*false' <<< "$EXPORT_OUT"; then
-  OBSERVED_ACTIVE="false"
-fi
+case "$TRIGGERS_ACTIVE" in
+  on) OBSERVED_ACTIVE="true" ;;
+  off) OBSERVED_ACTIVE="false" ;;
+  mixed) OBSERVED_ACTIVE="mixed" ;;
+  legacy)
+    # No triggers list to read. Anchored to the JSON "key":value shape (never a loose
+    # whole-body `active.*true`, which false-matched innocent email copy) and portable
+    # ERE `[[:space:]]` (BSD grep does not support `\s` / `\|`).
+    HAS_ON=""; HAS_OFF=""
+    grep -qiE '"(active|triggerActive)"[[:space:]]*:[[:space:]]*true' <<< "$EXPORT_OUT" && HAS_ON=1
+    grep -qiE '"(active|triggerActive)"[[:space:]]*:[[:space:]]*false' <<< "$EXPORT_OUT" && HAS_OFF=1
+    if [ -n "$HAS_ON" ] && [ -n "$HAS_OFF" ]; then OBSERVED_ACTIVE="mixed"
+    elif [ -n "$HAS_ON" ]; then OBSERVED_ACTIVE="true"
+    elif [ -n "$HAS_OFF" ]; then OBSERVED_ACTIVE="false"
+    fi ;;
+esac
 
+# DRAFT: no trigger may be active. LIVE: every trigger active passes, none active fails;
+# the documented promise names one trigger, so a mix goes to a human.
 if [ "$OBSERVED_ACTIVE" = "$EXPECTED_ACTIVE" ]; then
   record_pass "WF-4" "$OBSERVED_ACTIVE" "$EXPECTED_ACTIVE" "Trigger active state matches publish-intent ($PUBLISH_INTENT)"
 elif [ "$OBSERVED_ACTIVE" = "unknown" ]; then
   record_human "WF-4" "Trigger active state not visible in export — cannot machine-assert; requires human review per skill 36 for trigger-bucket state (MVP-deferred)"
+elif [ "$PUBLISH_INTENT" != "LIVE" ]; then
+  record_fail "WF-4" "$OBSERVED_ACTIVE" "$EXPECTED_ACTIVE" "publish-intent=$PUBLISH_INTENT but a trigger is active. A draft build must have every trigger inactive."
+elif [ "$OBSERVED_ACTIVE" = "mixed" ]; then
+  record_human "WF-4" "publish-intent=LIVE and only some triggers are active. A QC agent must confirm which triggers are meant to fire."
 else
-  WF4_NOTE="WF-ACTIVE BUG: publish-intent=$PUBLISH_INTENT but trigger active=$OBSERVED_ACTIVE. Workflow will silently never fire."
-  [ "$PUBLISH_INTENT" = "LIVE" ] && \
-    record_fail "WF-4" "$OBSERVED_ACTIVE" "$EXPECTED_ACTIVE" "$WF4_NOTE" || \
-    record_pass "WF-4" "$OBSERVED_ACTIVE" "$EXPECTED_ACTIVE" "Client chose DRAFT — inactive trigger is correct"
+  record_fail "WF-4" "$OBSERVED_ACTIVE" "$EXPECTED_ACTIVE" "WF-ACTIVE BUG: publish-intent=$PUBLISH_INTENT but trigger active=$OBSERVED_ACTIVE. Workflow will silently never fire."
 fi
 
 # ── WF-5: Publish state ────────────────────────────────────────────────────────
@@ -298,9 +367,9 @@ EXPECTED_STATUS="draft"
 
 OBSERVED_STATUS="unknown"
 # Anchored "status":"value" + portable ERE (no loose `status.*published`, no `\s`/`\|`).
-if grep -qiE '"status"[[:space:]]*:[[:space:]]*"published"' <<< "$EXPORT_OUT"; then
+if grep -qiE '"status"[[:space:]]*:[[:space:]]*"published"' <<< "$WF_BODY"; then
   OBSERVED_STATUS="published"
-elif grep -qiE '"status"[[:space:]]*:[[:space:]]*"draft"' <<< "$EXPORT_OUT"; then
+elif grep -qiE '"status"[[:space:]]*:[[:space:]]*"draft"' <<< "$WF_BODY"; then
   OBSERVED_STATUS="draft"
 fi
 
@@ -318,9 +387,9 @@ EXPECTED_REENTRY="false"
 
 OBSERVED_REENTRY="unknown"
 # Anchored key:value + portable ERE (no loose `allow_multiple.*true`, no `\s`/`\|`).
-if grep -qiE '"allowMultiple"[[:space:]]*:[[:space:]]*true|"reEntry"[[:space:]]*:[[:space:]]*true|"allow_multiple"[[:space:]]*:[[:space:]]*true|"re_entry"[[:space:]]*:[[:space:]]*true' <<< "$EXPORT_OUT"; then
+if grep -qiE '"allowMultiple"[[:space:]]*:[[:space:]]*true|"reEntry"[[:space:]]*:[[:space:]]*true|"allow_multiple"[[:space:]]*:[[:space:]]*true|"re_entry"[[:space:]]*:[[:space:]]*true' <<< "$WF_BODY"; then
   OBSERVED_REENTRY="true"
-elif grep -qiE '"allowMultiple"[[:space:]]*:[[:space:]]*false|"reEntry"[[:space:]]*:[[:space:]]*false|"allow_multiple"[[:space:]]*:[[:space:]]*false|"re_entry"[[:space:]]*:[[:space:]]*false' <<< "$EXPORT_OUT"; then
+elif grep -qiE '"allowMultiple"[[:space:]]*:[[:space:]]*false|"reEntry"[[:space:]]*:[[:space:]]*false|"allow_multiple"[[:space:]]*:[[:space:]]*false|"re_entry"[[:space:]]*:[[:space:]]*false' <<< "$WF_BODY"; then
   OBSERVED_REENTRY="false"
 fi
 
@@ -384,11 +453,26 @@ else
   ACTION_PATTERN="$WF7_INLINE_FALLBACK"
   WF7_NAME_SOURCE="inline fallback (VERIFIED_ACTIONS v2.1.12 + legacy)"
 fi
-ACTION_COUNT=0
-# Exact, quote-anchored match: a name that merely STARTS with a verified
-# type (e.g. "add_contact_tag_extra") is an unknown type and stays rejected.
-ACTION_COUNT=$(echo "$EXPORT_OUT" | grep -oiE "\"type\"[[:space:]]*:[[:space:]]*\"($ACTION_PATTERN)\"" | wc -l || echo 0)
-ACTION_COUNT=$(echo "$ACTION_COUNT" | tr -d ' ')
+# Count workflow STEPS only (same step-list order as WF-12): a trigger's own
+# add_to_workflow action is not a step. The whole type must match: a name that merely
+# STARTS with a verified type (e.g. "add_contact_tag_extra") stays rejected.
+ACTION_COUNT=$(python3 -I - "$TMP" "$ACTION_PATTERN" <<'WF7COUNT' 2>/dev/null || echo 0
+import json, re, sys
+d = json.load(open(sys.argv[1], encoding='utf-8'))
+steps = None
+for holder in (d, d.get('data'), d.get('workflow')):
+    if not isinstance(holder, dict):
+        continue
+    wd = holder.get('workflowData')
+    lists = [wd.get('templates') if isinstance(wd, dict) else None]
+    lists += [holder.get(k) for k in ('steps', 'actions', 'nodes', 'templates')]
+    steps = next((x for x in lists if isinstance(x, list)), None)
+    if steps is not None:
+        break
+print(sum(1 for x in steps or [] if isinstance(x, dict)
+          and re.fullmatch(sys.argv[2], str(x.get('type', '')), re.I)))
+WF7COUNT
+)
 
 if [ "$ACTION_COUNT" -gt 0 ]; then
   record_pass "WF-7" "${ACTION_COUNT}_action_nodes_present" ">=1 action nodes" "Action-node names from $WF7_NAME_SOURCE. Node ordering and linkage are measured by WF-23/WF-15 from the saved graph, not asserted here."
@@ -472,7 +556,7 @@ fi
 # and still passed QC. WF-12 covered SMS From-numbers; NOTHING covered email
 # bodies. An email node whose body/html renders to no text is a blank send.
 # Output: "<total_email_nodes> <empty_bodies> <short_bodies> <parse_ok>"
-EMAIL_BODY_CHECK=$(printf '%s' "$EXPORT_OUT" | python3 -c "
+EMAIL_BODY_CHECK=$(printf '%s' "$WF_BODY" | python3 -c "
 import sys, json, re
 def rendered(s):
     if not isinstance(s, str): return ''
@@ -686,6 +770,10 @@ elif [ "$GRAPH_MISSING" != "none" ] || [ -z "$GRAPH_VERDICT" ] || [ -z "$GRAPH_N
 elif [ "$GRAPH_CONTRADICTION" != "none" ]; then
   record_fail "WF-23" "validator_report_contradiction $GRAPH_CONTRADICTION" "consistent graph validator report" "Graph validator report contradicts itself: $GRAPH_CONTRADICTION; counts=$GRAPH_COUNTS; failures=$GRAPH_FAILURES; verdict=$GRAPH_VERDICT."
   record_fail "WF-15" "validator_report_contradiction $GRAPH_CONTRADICTION" "consistent graph validator report" "Graph validator report contradicts itself: $GRAPH_CONTRADICTION; counts=$GRAPH_COUNTS; failures=$GRAPH_FAILURES; verdict=$GRAPH_VERDICT."
+elif [ "$GRAPH_KINDS" = "ADVANCED_CANVAS_UNSUPPORTED" ]; then
+  UNSUPPORTED_NOTE="Not supported yet: this If/Else shape (an empty branch, or three or more branches) cannot be read by this checker. That does not show the workflow is broken; check it by hand. It does not pass."
+  record_fail "WF-23" "if_else_shape_not_supported_yet" "a graph this checker can read" "$UNSUPPORTED_NOTE"
+  record_fail "WF-15" "if_else_shape_not_supported_yet" "a graph this checker can read" "$UNSUPPORTED_NOTE"
 elif [ "$GRAPH_FAILURES" -gt 0 ]; then
   record_fail "WF-23" "$GRAPH_COUNTS" "no structural failures (exit 0)" "Graph validator FAILED: $GRAPH_KINDS over $GRAPH_NODES nodes / $GRAPH_EDGES edges."
   record_fail "WF-15" "$GRAPH_COUNTS / failures=$GRAPH_FAILURES ($GRAPH_KINDS)" "0 orphans / 0 dangling / 0 unwired branches / 0 cross-branch violations" "Delivery chain is NOT fully linked: $GRAPH_KINDS. Do not ship this workflow."
@@ -895,11 +983,25 @@ def has_target_key(obj):
         return any(k in TARGETS or has_target_key(v) for k, v in obj.items())
     return isinstance(obj, list) and any(has_target_key(v) for v in obj)
 
+own = data.get('id') or data.get('_id')
+
+def refused(t):
+    return bool(t.get('deleted')) or ('workflow_id' in t and t['workflow_id'] != own)
+
+# With no target, the record itself is the only proof the trigger enters here.
+def proven(t):
+    return bool(own and t.get('id') and t.get('type')
+                and t.get('workflow_id') == own and t.get('deleted') is False)
+
+if any(refused(t) for _, t in triggers):
+    print('REFUSED none %s %s trigger_record_refused' % (root, triggers[0][0]))
+    sys.exit(0)
+
 # The Advanced Builder saves no entry target unless a Go-To override is set;
 # the trigger then enters at the first step.
 graph_format = sys.argv[2] if len(sys.argv) > 2 else ''
 if (graph_format == 'advanced-canvas' and len(triggers) == 1
-        and not has_target_key(triggers[0][1])):
+        and not has_target_key(triggers[0][1]) and proven(triggers[0][1])):
     print('DEFAULT_ROOT none %s %s none' % (root, triggers[0][0]))
 elif not targets:
     print('ABSENT none %s %s trigger_evidence_absent' %
@@ -928,6 +1030,7 @@ else
   case "$TRIGGER_STATE" in
     MISMATCH) TRIGGER_REASON="trigger_target_mismatch" ;;
     AMBIGUOUS) TRIGGER_REASON="trigger_target_conflict" ;;
+    REFUSED) TRIGGER_REASON="trigger_record_refused" ;;
     ROOT_DISAGREE) TRIGGER_REASON="root_disagrees_with_validator" ;;
     UNVERIFIED) TRIGGER_REASON="trigger_evidence_unparseable" ;;
     *) TRIGGER_REASON="trigger_evidence_absent" ;;

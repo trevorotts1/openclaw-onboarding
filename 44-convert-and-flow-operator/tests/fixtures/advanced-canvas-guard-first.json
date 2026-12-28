@@ -114,6 +114,8 @@
     {
       "id": "redacted-10",
       "type": "customer_reply",
+      "active": false,
+      "deleted": false,
       "workflow_id": "redacted-0"
     }
   ]

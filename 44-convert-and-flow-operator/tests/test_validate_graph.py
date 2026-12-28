@@ -513,9 +513,31 @@ def _empty_arm(e):
     del _step(e, "redacted-8")["next"]
 
 
+def _carrier_wrong_parent(e):
+    _step(e, "redacted-4")["parentKey"] = "redacted-2"
+
+
+def _carrier_two_successors(e):
+    _step(e, "redacted-4")["next"] = ["redacted-5", "redacted-9"]
+
+
+def _successor_wrong_parent(e):
+    _step(e, "redacted-5")["parentKey"] = "redacted-3"
+
+
+def _condition_wrong_type(e):
+    _step(e, "redacted-3")["type"] = "wait"
+
+
+def _condition_prefilled_branches(e):
+    _step(e, "redacted-3")["branches"] = {"a": "ghost", "b": "ghost2"}
+
+
 @pytest.mark.parametrize("break_it", [
-    _no_sibling, _third_carrier, _three_arms, _duplicate_id,
-    _action_posing_as_carrier, _empty_arm,
+    _carrier_wrong_parent, _carrier_two_successors, _successor_wrong_parent,
+    _condition_wrong_type, _condition_prefilled_branches,
+    _no_sibling, _third_carrier, _duplicate_id,
+    _action_posing_as_carrier,
 ])
 def test_malformed_advanced_canvas_fails(tmp_path, break_it):
     export = _advanced()
@@ -532,3 +554,14 @@ def test_removal_from_another_workflow_stays_unterminated(tmp_path):
     assert code == 1
     assert [(f["kind"], f["node_id"]) for f in report["failures"]] == [
         ("UNTERMINATED", "redacted-9")]
+
+
+@pytest.mark.parametrize("break_it", [_three_arms, _empty_arm])
+def test_unsupported_if_else_shape_says_not_supported_yet(tmp_path, break_it):
+    export = _advanced()
+    break_it(export)
+    code, report = _graph_cli(tmp_path, export)
+    assert (code, report["verdict"]) == (1, "FAIL")
+    (failure,) = report["failures"]
+    assert failure["kind"] == "ADVANCED_CANVAS_UNSUPPORTED"
+    assert "not supported yet" in failure["reason"]
