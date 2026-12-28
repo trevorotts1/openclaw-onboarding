@@ -930,7 +930,7 @@ def test_export_temp_template_is_portable(tmp_path, monkeypatch):
 ADVANCED = Path(__file__).parent / "fixtures/advanced-canvas-guard-first.json"
 
 
-def _run_export(tmp_path, export):
+def _run_export(tmp_path, export, *args):
     """Run the script with a stub `caf` that serves *export*; return its items.
 
     Like the CRM, the stub returns triggers[] only for --include-triggers.
@@ -950,7 +950,7 @@ def _run_export(tmp_path, export):
     caf.chmod(0o755)
     env = dict(os.environ, PATH=str(tmp_path) + os.pathsep + os.environ.get("PATH", ""),
                HOME=str(tmp_path), OPENCLAW_PLATFORM="mac", QC_FIXTURE=str(fixture))
-    result = subprocess.run(["bash", str(_SCRIPT), "WFTEST001", "--json"], env=env,
+    result = subprocess.run(["bash", str(_SCRIPT), "WFTEST001", "--json", *args], env=env,
                             capture_output=True, text=True, timeout=60, check=False)
     out = result.stdout
     return json.loads(out[out.index("{"):out.rindex("}") + 1])["items"]
@@ -966,6 +966,11 @@ def _stock_without_target():
     }
 
 
+def _record(**over):
+    return dict({"id": "T1", "type": "customer_reply", "workflow_id": "redacted-0",
+                 "active": False, "deleted": False}, **over)
+
+
 @pytest.mark.parametrize("case,expected", [
     ("no_target", "PASS"),
     ("target_is_root", "PASS"),
@@ -976,6 +981,11 @@ def _stock_without_target():
     ("record_without_triggers", "FAIL"),
     ("two_triggers", "FAIL"),
     ("stock_no_target", "FAIL"),
+    ("empty_record", "FAIL"),
+    ("deleted_record", "FAIL"),
+    ("other_workflow", "FAIL"),
+    ("no_workflow_id", "FAIL"),
+    ("deleted_with_target", "FAIL"),
 ])
 def test_wf24_on_advanced_canvas(tmp_path, case, expected):
     export = json.loads(ADVANCED.read_text(encoding="utf-8"))
@@ -996,9 +1006,95 @@ def test_wf24_on_advanced_canvas(tmp_path, case, expected):
         export["triggers"].append(dict(trigger, id="redacted-11"))
     elif case == "stock_no_target":
         export = _stock_without_target()
+    elif case == "empty_record":
+        export["triggers"] = [{}]
+    elif case == "deleted_record":
+        trigger["deleted"] = True
+    elif case == "other_workflow":
+        trigger["workflow_id"] = "redacted-77"
+    elif case == "no_workflow_id":
+        del trigger["workflow_id"]
+    elif case == "deleted_with_target":
+        trigger.update(deleted=True, targetActionId="redacted-2")
     by_wf = _run_export(tmp_path, export)
     assert by_wf["WF-24"]["status"] == expected, by_wf["WF-24"]
     if case == "no_target":
         assert by_wf["WF-23"]["status"] == "PASS", by_wf["WF-23"]
         assert by_wf["WF-24"]["observed"] == (
             "targetActionId=absent root=redacted-2 entry=default_root")
+
+
+def test_wf7_ignores_the_actions_inside_trigger_records(tmp_path):
+    export = json.loads(ADVANCED.read_text(encoding="utf-8"))
+    export["workflowData"]["templates"] = []
+    export["triggers"] = [_record(
+        actions=[{"type": "add_to_workflow", "workflow_id": "redacted-0"}])]
+    by_wf = _run_export(tmp_path, export)
+    assert by_wf["WF-7"]["status"] == "FAIL", by_wf["WF-7"]
+
+
+def test_text_rules_do_not_read_trigger_records(tmp_path):
+    export = json.loads(ADVANCED.read_text(encoding="utf-8"))
+    export.update(status="draft", allowMultiple=False)
+    export["triggers"] = [_record(status="published", allowMultiple=True)]
+    by_wf = _run_export(tmp_path, export, "--re-entry", "ONCE")
+    assert by_wf["WF-5"]["status"] == "PASS", by_wf["WF-5"]
+    assert by_wf["WF-6"]["status"] == "PASS", by_wf["WF-6"]
+
+
+@pytest.mark.parametrize("intent,flags,expected", [
+    ("DRAFT", [False], "PASS"),
+    ("DRAFT", [True], "FAIL"),
+    ("DRAFT", [False, True], "FAIL"),
+    ("DRAFT", [None], "REQUIRES_HUMAN_REVIEW"),
+    ("LIVE", [True, True], "PASS"),
+    ("LIVE", [True, False], "REQUIRES_HUMAN_REVIEW"),
+    ("LIVE", [False, False], "FAIL"),
+])
+def test_wf4_judges_every_trigger(tmp_path, intent, flags, expected):
+    export = json.loads(ADVANCED.read_text(encoding="utf-8"))
+    export["triggers"] = [_record(id="T%d" % i, active=f) for i, f in enumerate(flags)]
+    for record in export["triggers"]:
+        if record["active"] is None:
+            del record["active"]
+    by_wf = _run_export(tmp_path, export, "--publish-intent", intent)
+    assert by_wf["WF-4"]["status"] == expected, by_wf["WF-4"]
+
+
+@pytest.mark.parametrize("intent,expected", [
+    ("DRAFT", "FAIL"), ("LIVE", "REQUIRES_HUMAN_REVIEW")])
+def test_wf4_without_a_triggers_list_never_passes_a_mix(tmp_path, intent, expected):
+    export = _stock_without_target()
+    export["triggers"] = None
+    export.update(active=True, triggerActive=False)
+    by_wf = _run_export(tmp_path, export, "--publish-intent", intent)
+    assert by_wf["WF-4"]["status"] == expected, by_wf["WF-4"]
+
+
+@pytest.mark.parametrize("records", [[], [{}], [_record(deleted=True)]])
+def test_wf3_needs_a_real_trigger_record(tmp_path, records):
+    export = json.loads(ADVANCED.read_text(encoding="utf-8"))
+    export["triggers"] = records
+    by_wf = _run_export(tmp_path, export)
+    assert by_wf["WF-3"]["status"] == "FAIL", by_wf["WF-3"]
+
+
+def test_unsupported_if_else_is_not_called_broken(tmp_path):
+    export = json.loads(ADVANCED.read_text(encoding="utf-8"))
+    carrier = next(s for s in export["workflowData"]["templates"] if s["id"] == "redacted-8")
+    del carrier["next"]
+    by_wf = _run_export(tmp_path, export)
+    for item in ("WF-23", "WF-15"):
+        assert by_wf[item]["status"] == "FAIL", by_wf[item]
+        assert "Not supported yet" in by_wf[item]["notes"], by_wf[item]
+
+
+@pytest.mark.parametrize("intent,top,expected", [
+    ("DRAFT", False, "PASS"), ("DRAFT", True, "FAIL"),
+    ("LIVE", True, "REQUIRES_HUMAN_REVIEW"), ("LIVE", False, "FAIL")])
+def test_wf4_workflow_flag_never_passes_a_live_build(tmp_path, intent, top, expected):
+    export = json.loads(ADVANCED.read_text(encoding="utf-8"))
+    export["active"] = top
+    del export["triggers"][0]["active"]
+    by_wf = _run_export(tmp_path, export, "--publish-intent", intent)
+    assert by_wf["WF-4"]["status"] == expected, by_wf["WF-4"]

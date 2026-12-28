@@ -222,6 +222,7 @@ For each Webhook node:
 
 - All tags, custom fields, custom values GET-verified before build: `[ ] CONFIRMED`
 - Any missing items created with client approval: `[ ] N/A — all existed`
+- The `--deps` list also names what the TRIGGERS point to (tag, form, calendar and so on). The check reads triggers since v2.1.62, so a list that named only step objects now fails.
 - ZHC-/ZHC_ standing-approval objects noted: `[FILL: list any ZHC objects or "none"]`
 - Status: `[ ] PASS  [ ] FAIL`
 

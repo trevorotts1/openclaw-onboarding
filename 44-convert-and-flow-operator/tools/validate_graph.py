@@ -403,6 +403,10 @@ def identity_failures(nodes):
     return failures
 
 
+class UnsupportedCanvas(ValueError):
+    """A shape the Advanced Builder may save that is not read here yet."""
+
+
 def is_advanced_canvas(nodes):
     """True when the step list is in the shape the Advanced Builder saves."""
     return any(
@@ -438,6 +442,13 @@ def normalize_advanced_canvas(data, *, terminals=True):
         if condition.get("nodeType") != "condition-node":
             continue
         arms = condition.get("next")
+        if isinstance(arms, list) and len(arms) > 2 and all(
+                isinstance(arm, str)
+                and by_id.get(arm, {}).get("nodeType") in ("branch-yes", "branch-no")
+                for arm in arms):
+            raise UnsupportedCanvas(
+                "If/Else with three or more branches is not supported yet "
+                "(condition %s)" % cid)
         roles = {}
         if isinstance(arms, list) and len(arms) == 2:
             roles = {
@@ -455,9 +466,14 @@ def normalize_advanced_canvas(data, *, terminals=True):
             carrier = by_id[arm]
             after = (strings(carrier.get("next"))
                      + strings(carrier.get("branches")))
-            if not (carrier.get("type") == "if_else"
-                    and carrier.get("parentKey") == cid
-                    and carrier.get("sibling") == [other]
+            sound = (carrier.get("type") == "if_else"
+                     and carrier.get("parentKey") == cid
+                     and carrier.get("sibling") == [other])
+            if sound and not after:
+                raise UnsupportedCanvas(
+                    "If/Else with an empty branch is not supported yet "
+                    "(branch %s)" % arm)
+            if not (sound
                     and len(after) == 1
                     and after[0] in by_id
                     and by_id[after[0]].get("parentKey") == arm):
@@ -1095,8 +1111,11 @@ def main():
             except ValueError as exc:
                 report = {
                     "wf": "WF-23", "verdict": "FAIL",
-                    "failures": [{"kind": "ADVANCED_CANVAS_MALFORMED",
-                                  "reason": str(exc)}],
+                    "failures": [{
+                        "kind": ("ADVANCED_CANVAS_UNSUPPORTED"
+                                 if isinstance(exc, UnsupportedCanvas)
+                                 else "ADVANCED_CANVAS_MALFORMED"),
+                        "reason": str(exc)}],
                     "nodes": len(nodes), "edges": 0, "root": None,
                     "orphans": 0,
                     "branches": sum(

@@ -2,7 +2,10 @@
 
 - `tools/validate_graph.py graph` failed a correct saved workflow: the Advanced Builder stores a branch as a condition step plus `branch-yes` / `branch-no` steps, and ends a path with "remove from this workflow". `normalize_advanced_canvas` now reads that form before the unchanged graph checks, the report names the `format`, and a malformed branch fails as `ADVANCED_CANVAS_MALFORMED`.
 - The quality check now reads the workflow with its triggers: `caf workflows export --include-triggers` (private rail, `?includeTriggers=true`). The default export, `get` and the other readers are unchanged, and no workflow write sends a `triggers` key back.
-- `qc-built-workflow.sh` WF-24 passes as `entry=default_root` for such a workflow when its one trigger carries no entry target (the CRM stores one only for a Go-To override). Every other case is as before.
+- `qc-built-workflow.sh` WF-24 passes as `entry=default_root` for such a workflow when its one trigger carries no entry target (the CRM stores one only for a Go-To override). Every other case is as before. A deleted, other-workflow or empty trigger record is refused, and an unrecognized `?includeTriggers=true` reply writes no export.
+- WF-18 is stricter: the export now holds the triggers, so the `--deps` list must also name the objects the triggers point to (tag, form, calendar). An older list that named only step objects fails.
+- WF-3 needs a live trigger record. WF-4 judges every trigger: a DRAFT build with any active trigger fails, and a LIVE build with only some active goes to a human. WF-7 counts workflow steps only; WF-5, WF-6 and WF-22 no longer read trigger records.
+- An If/Else with an empty branch, or three or more branches, still fails, now as `ADVANCED_CANVAS_UNSUPPORTED` with a "not supported yet" message.
 
 ## [v2.1.61] - 2026-12-25 - word choices {a|b|c} are resolved before an SMS or email is sent
 

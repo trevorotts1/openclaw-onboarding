@@ -71,6 +71,22 @@ def drop_read_only_triggers(body):
     return body
 
 
+def flatten_triggers_reply(reply):
+    """Give an ``?includeTriggers=true`` reply the shape of the bare read.
+
+    It answers ``{workflowData: <workflow>, triggers: [...], ...}``. Returns the
+    workflow with ``triggers`` added, or None for any other shape.
+    """
+    if not isinstance(reply, dict):
+        return None
+    workflow, triggers = reply.get("workflowData"), reply.get("triggers")
+    inner = workflow.get("workflowData") if isinstance(workflow, dict) else None
+    if (not isinstance(triggers, list) or not isinstance(inner, dict)
+            or not isinstance(inner.get("templates"), list)):
+        return None
+    return dict(workflow, triggers=triggers)
+
+
 class InternalAdapter:
     """The one object every workflow write goes through.
 
@@ -112,7 +128,14 @@ class InternalAdapter:
     def get_workflow(self, wf_id: str, include_triggers: bool = False) -> AdapterResult:
         """GET a single workflow by ID (read-only — never blocked by write gate)."""
         path = workflow_get(self.location_id, wf_id, include_triggers)
-        return self._call("GET", path, None, is_write=False)
+        result = self._call("GET", path, None, is_write=False)
+        if not include_triggers or not result.ok:
+            return result
+        flat = flatten_triggers_reply(result.data)
+        if flat is None:
+            return AdapterResult(
+                ok=False, error="unrecognized ?includeTriggers=true reply shape")
+        return AdapterResult(ok=True, data=flat)
 
     def put_workflow(self, wf_id: str, body: dict) -> AdapterResult:
         """PUT {name, version, workflowData:{templates}} — save/sync steps."""
