@@ -24,7 +24,6 @@ STATEMENTS = ["Texting is not blocked for this test contact.",
 MAX_AGE = 30 * 86400
 PAGES = 10  # shortcut: 1000 messages; a longer conversation is refused until paging is widened
 # Deliberately wide: a wrong refusal is fine for one test contact, a missed stop is not.
-# Replaced by SC's verdict() when SC merges.
 MAYBE_STOP = re.compile(r"stop|unsubscri|cancel|quit|remov|block|spam|opt(?:ed|ing|s)?[\W_]*out", re.IGNORECASE)
 NEGATION = re.compile(r"\b(?:no|not|don'?t)\b", re.IGNORECASE)
 CONTACTING = re.compile(r"text|txt|messag|msg|contact|call", re.IGNORECASE)
@@ -110,8 +109,9 @@ def read(api, statement, identity, contact, message, dnd):
     conversation = answer["conversation"] if isinstance(answer.get("conversation"), dict) else answer
     require(conversation["id"] == thread and conversation["contactId"] == identity["contactId"]
             and conversation["locationId"] == identity["locationId"])
-    stopped = any(row.get("direction") == "inbound"
-                  and (row.get("status") == "opt_out" or STOP.match(row.get("body") or ""))
+    # Main's opt-out rules: the first word, or an opted-out status on any record.
+    stopped = any(str(row.get("status")).strip().lower() in ("opt_out", "opt-out")
+                  or row.get("direction") != "outbound" and STOP.match(row.get("body") or "")
                   for row in rows)
     # An exact stop is reported as an opt-out. Anything that only might be one gives no claim.
     require(stopped or not any(row.get("direction") != "outbound" and _might_be_stop(row.get("body") or "")

@@ -194,6 +194,17 @@ class OwnerPolicyTests(unittest.TestCase):
                 permission, _ = self.facts(route)
                 self.assertEqual((permission["replyPermitted"], permission["smsDnd"]), (False, True))
 
+    def test_whatever_main_reads_as_an_opt_out_is_never_claimable(self):
+        route = self.state()
+        inbound = [{"direction": "inbound", "body": word} for word in
+                   ("stop", " Stopall", "UNSUBSCRIBE me", "cancel that", "End.", "quit now")]
+        for row in (*inbound, {"body": "END"}, {"direction": "outbound", "status": "opt_out"},
+                    {"direction": "inbound", "status": " Opt-Out "}):
+            self.rows = [self.message, {"id": "old", "conversationId": "thread", **row}]
+            with self.subTest(row=row):
+                permission, _ = self.facts(route)
+                self.assertEqual((permission["replyPermitted"], permission["smsOptOut"]), (False, True))
+
     def test_an_earlier_text_that_might_be_a_stop_gives_no_claim(self):
         route = self.state()
         for body in ("Please stop texting me", "I want you to stop", "please unsubscribe me", "I quit",
