@@ -16,6 +16,18 @@
     "conversationProviderId": "provider-app-1",
     "dateAdded": "2026-01-01T00:00:00.000Z"
   },
+  "signedAsMeasured": {
+    "type": "InboundMessage",
+    "locationId": "lab",
+    "contactId": "lead",
+    "conversationId": "thread",
+    "messageId": "hello",
+    "body": "ABCD-hello",
+    "direction": "inbound",
+    "messageType": "Custom",
+    "conversationProviderId": "provider-app-1",
+    "dateAdded": "2026-01-01T00:00:00.000Z"
+  },
   "crmRecordAsRead": {
     "id": "hello",
     "locationId": "lab",

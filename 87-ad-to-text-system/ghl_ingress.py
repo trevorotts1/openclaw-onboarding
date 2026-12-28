@@ -12,7 +12,7 @@ from urllib.error import HTTPError
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from crm.inbound import (E164, STOP, MissingDeliveryReadback, confirm_delivery,
-                        inbound_sms_event, labeled_recipient, sms_kind, _fresh, _timestamp)
+                        inbound_sms_event, labeled_recipient, opted_out, sms_kind, _fresh, _timestamp)
 from crm.journal import InstallationBlocked
 from provider_feed import allowed_contact, installation, parse, private_file, receive, reference, require, scope_of, scopes, signed
 from source_reader import snapshot
@@ -60,9 +60,15 @@ def live_routes():
     return routes
 
 
+def under_a_name(event):
+    """The signed recipient is a name, or a texting app's copy gives none at all."""
+    to = event.get("to")
+    return labeled_recipient(to) or to in (None, "") and sms_kind(event, webhook=True) == 20
+
+
 def lookup_event(event, routes):
     """Pick a lookup destination only. It cannot authorize the workflow."""
-    if not labeled_recipient(event.get("to")):
+    if not under_a_name(event):
         return event
     require(sms_kind(event, webhook=True) in (20, "SMS") and reference(event["conversationProviderId"]))
     numbers = {r["number"] for r in routes if r["locationId"] == event["locationId"]}
@@ -102,7 +108,8 @@ def classify(event, routes):
 
 
 def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=None, observe=False, continuing=False,
-            defer_outcome=False):
+            defer_outcome=False, found=None):
+    """found: a list that gets True when the CRM answer shows an opt-out, so the caller keeps retrying it."""
     require(not defer_outcome or expected is not None)
     event, evidence = verified_event(raw, signature, kid)
     if not inbound_sms_event(event):
@@ -122,8 +129,10 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
         require(route["prefix"] + "-" in event.get("body", "").upper())
     # Recording a stop needs no permission to reply. A text under a name has no readback without the owner's
     # statement, so its stop is stored from the signed copy alone and cannot be lost with the statement.
+    # A texting app's copy ("Custom") is stored that way even with a private source configured.
     body = event.get("body", "")
-    if (observe and labeled_recipient(original.get("to")) and not os.environ.get("AD_TO_TEXT_READBACK_URL")
+    if (observe and (original.get("messageType") == "Custom"
+                     or under_a_name(original) and not os.environ.get("AD_TO_TEXT_READBACK_URL"))
             and (STOP.match(body) or event.get("status") == "opt_out")):
         from crm.guard import claim_inbound
         return claim_inbound(route, {**identity, "to": event["to"], "body": body, "atMs": _timestamp(event["dateAdded"]),
@@ -132,12 +141,18 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
                                      "suppressed": True, "optOut": True, "revision": route["revision"],
                                      "observationOnly": True})
     observed = read_snapshot(identity) if read_snapshot else snapshot(identity, route)
+    if found is not None and opted_out(original, (observed.get("message") or {}).get("record"),
+                                       observed.get("permission")):
+        found.append(True)
     observed = confirm_delivery(original, event, observed, route)
     require(lookup_event(original, live_routes()) == event and select_route(event, campaign_id) == route)
     if observe:
         # Observation-only never claims. Keep its old path: the new CC signed
         # inbound route has no observationOnly flag (the joined event would
         # otherwise be an ordinary claimable message).
+        # A "Custom" copy names no sender; the confirmed record does. A signed one is still compared as given.
+        if original.get("messageType") == "Custom":
+            event = {**event, "from": event.get("from") or observed["message"]["record"]["from"]}
         readback = {key: observed[key] for key in ("message", "contact", "line", "permission", "ownership")}
         readback.update(schema="ats.ghl.inbound-readback.v1", providerWebhookVerified=True,
                         webhookEvidenceRef=evidence)
