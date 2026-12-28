@@ -636,7 +636,7 @@ def install(job: dict, fragment: str, journal: Path, emit) -> dict:
 def _bot_off(job):
     """Switch the CRM bot off on the v3 agent route the arm step uses, and read it back.
 
-    Needs no captured record. Not managed.py's "agent-arm": that one always writes auto-pilot.
+    Needs no captured record. Never call managed.py's "agent-arm" to do this: it always writes auto-pilot.
     Writing "off" twice is harmless, so it is not journaled.
     """
     bridge = managed_client(job)
@@ -676,27 +676,30 @@ def command(job: dict, journal: Path, emit) -> dict:
         unpublished = unpublished or (name, status) == ("workflow", "review")
         emit(name, status, details)
 
-    def ended(stage, words, cause):
+    def ended(stage, code, words, cause):
         emit(stage, "blocked", {"issue": words})
-        raise InstallationBlocked(words) from cause
+        error = InstallationBlocked(words)
+        error.pause_state = code  # worker.py sends this code, never the words or a provider error
+        raise error from cause
 
-    refused = None
     try:
-        _bot_off(job)
-    except Exception as exc:
-        refused = exc
-    not_stopped = ("NOT stopped. The CRM bot could not be switched off, so it may still answer texts. "
-                   "Turn the bot off and unpublish the automation by hand now.")
+        _bot_off(job)  # first; the fresh read below decides what gets reported
+    except Exception:
+        pass
+    failed = result = None
     try:
         result = _lifecycle(job, journal, seen)  # still close entries and unpublish what can be
     except Exception as exc:
-        if refused:
-            ended("agent", not_stopped, refused)
-        if unpublished:
-            ended("page", "Bot off and automation unpublished, but the pause did not finish", exc)
-        ended("workflow", "Bot off, automation still published, unpublish by hand", exc)
-    if refused:
-        ended("agent", not_stopped, refused)
+        failed = exc
+    try:
+        _bot_off(job)  # never report stopped on an old read: the bot may have been turned on since
+    except Exception as exc:
+        ended("agent", "not_stopped", "NOT stopped. The CRM bot could not be shown off, so it may still answer "
+              "texts. Turn the bot off and unpublish the automation by hand now.", exc)
+    if failed and unpublished:
+        ended("page", "bot_off_unfinished", "Bot off and automation unpublished, but the pause did not finish", failed)
+    if failed:
+        ended("workflow", "bot_off_published", "Bot off, automation still published, unpublish by hand", failed)
     return result
 
 
