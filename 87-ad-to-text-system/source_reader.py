@@ -8,9 +8,10 @@ import time
 from urllib.request import Request, ProxyHandler, build_opener
 
 from connection import RefuseRedirect
+from crm import owner_policy
 from crm.highlevel import HighLevel, native_id
 from crm.journal import InstallationBlocked, digest
-from crm.inbound import sms_kind
+from crm.inbound import APP_KIND, _timestamp, labeled_recipient, sms_kind
 from crm.registered_lines import registered_number
 from crm.plan import https
 from provider_feed import MAX_PAYLOAD, allowed_contact, parse, pilot_contacts, require, scope_of, signed, take_snapshot, verified
@@ -141,13 +142,34 @@ def contact_suppression(raw, permission):
     return permission
 
 
+def app_text(api, identity):
+    """Both reads of a text the CRM records under a name; None for a text to a number."""
+    answer = api.request("GET", "/conversations/messages/" + native_id(identity["messageId"]))
+    name = answer.get("message", answer)["to"]
+    if not labeled_recipient(name):
+        return None
+    require(pilot_contacts() == [identity["contactId"]])
+    named = {**identity, "to": name}
+    message, second = message_read(api, named, "message"), message_read(api, named, "conversation")
+    record, listed = message["record"], second["record"]
+    require(record["direction"] == "inbound" and sms_kind(record, webhook=False) == 20
+            and sms_kind(listed, webhook=False) == 20
+            and all(record.get(k) == listed.get(k) for k in ("direction", "from", "body", "conversationProviderId"))
+            and abs(_timestamp(record["dateAdded"]) - _timestamp(listed["dateAdded"])) <= 1000)
+    return message, second
+
+
 def snapshot(identity, route, *, include_first_name=False):
     scope = scope_of({**route, "provider": "ghl"})
     require(allowed_contact(identity) and identity["locationId"] == scope["locationId"] and identity["to"] == route["number"])
     registration = registered_number(scope["locationId"], identity["to"], pilot=route["pilot"])
     request = {**identity, "revision": route["revision"]}
     mode = route["messageRead"]
-    if mode == "managed":
+    # A configured private source wins. Without one, the owner's statement may apply.
+    statement = (None if os.environ.get("AD_TO_TEXT_READBACK_URL")
+                 else owner_policy.load(scope["locationId"], route, native_id(identity["contactId"])))
+    app = app_text(HighLevel(scope["locationId"]), identity) if mode == "managed" and statement else None
+    if mode == "managed" and app is None:
         # Official MCP or a client-owned authorized readback service may
         # supply the full set if the v3 response omits a required field.
         answer = request_read(scope, "snapshot", request)
@@ -174,11 +196,17 @@ def snapshot(identity, route, *, include_first_name=False):
 
     contact_id = native_id(identity["contactId"])
     api = HighLevel(scope["locationId"])
-    message = message_read(api, identity, mode)
+    if app is None:
+        message = message_read(api, identity, mode)
+    else:
+        message, second = app
+        require(registration is not None)  # the owner's signed line is the campaign line
     number = registration or api.active_number(route["number"], pilot=route["pilot"])
     require(number["phoneNumber"] == route["number"])
     line_source = number
-    if registration is not None:
+    if app is not None:
+        line_source = {"registration": number["registrationDigest"], "sms": message["evidenceRef"]}
+    elif registration is not None:
         # Owner designation binds the number. This independently fetched SMS
         # confirms actual delivery to it. Webhook and record must still match.
         record = message["record"]
@@ -190,17 +218,34 @@ def snapshot(identity, route, *, include_first_name=False):
     line = evidence("line", line_source, locationId=scope["locationId"], phoneNumber=number["phoneNumber"],
                     active=True, smsCapable=True)
     raw = contact_record(api, scope["locationId"], contact_id)
+    if app is not None:
+        require(message["record"]["from"] == raw["phone"])  # the signed copy may name no sender
     contact = evidence("contact", raw, locationId=raw["locationId"], contactId=raw["id"],
                        verifiedSender=raw["phone"])
     # Only a mapped Skill 38 reply needs the optional contact name. Keep it
     # out of the normal signed event projection and the stored event queue.
     if include_first_name and isinstance(raw.get("firstName"), str):
         contact["firstName"] = raw["firstName"]
-    answer = request_read(scope, "policy", request)
+    # With neither a private source nor a statement, a pushed policy is still required.
+    if statement:
+        dnd = contact_suppression(raw, {"globalDnd": False, "smsDnd": False})
+        answer = {"lookup": request,
+                  "readback": owner_policy.read(api, statement, identity, raw, message["record"], dnd)}
+    else:
+        answer = request_read(scope, "policy", request)
     require(answer["lookup"] == request)
-    # The policy source must cover location suppression, actual consent and
-    # live human/bot ownership. A contact read alone cannot establish these.
+    # Consent, location suppression and live human/bot ownership need more than
+    # this contact read: the private source, or full reads plus the owner's word.
     permission = contact_suppression(raw, answer["readback"]["permission"])
     conversation = conversation_read(api, identity)
-    return {"message": message, "line": line, "contact": contact, "permission": permission,
-            "ownership": answer["readback"]["ownership"], "conversation": conversation}
+    result = {"message": message, "line": line, "contact": contact, "permission": permission,
+              "ownership": answer["readback"]["ownership"], "conversation": conversation}
+    if app is not None:
+        listed = second["record"]
+        result["delivery"] = {
+            **evidence("delivery", listed, kind=APP_KIND, channel="SMS", direction="inbound",
+                       recipientLabel=listed["to"], messageId=listed["id"],
+                       **{k: listed[k] for k in ("locationId", "contactId", "conversationId", "from",
+                                                 "conversationProviderId", "dateAdded")}),
+            "observedAtMs": second["observedAtMs"]}
+    return result

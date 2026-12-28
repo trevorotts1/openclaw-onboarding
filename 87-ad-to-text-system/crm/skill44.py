@@ -415,7 +415,10 @@ def definition(templates, trigger, allow):
 
 
 def _as_stored(role, attributes, revision_field):
-    """Write the two values the way the CRM screen saves them, so readback compares stay strict."""
+    """Write values the way the CRM screen saves them, so readback compares stay strict."""
+    if role == "guard":
+        from .routes import sample_revision_as_text  # here: the import block changes in the last bundle
+        sample_revision_as_text(attributes)
     body = attributes.get("body")
     if role == "guard" and isinstance(body, dict) and isinstance(body.get("rawData"), dict):
         body["rawData"] = json.dumps(body["rawData"], separators=(",", ":"), ensure_ascii=False)
