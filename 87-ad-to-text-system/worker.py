@@ -100,7 +100,7 @@ def _ensure_external_bindings(plan_mod, bindings, *, plan=None, job=None, record
 def install_one():
     from crm import command, install, upload_media
     from crm import plan as plan_mod
-    from crm.journal import digest, write_json
+    from crm.journal import InstallationBlocked, digest, write_json
     from render import render
     from creative import produce
     _verify_installation_binding()
@@ -279,7 +279,8 @@ def install_one():
             "review":"Compare provider and local receipts before requesting independent review."
         }.get(stage,"Check the last signed receipt and stop on any ambiguous write.")
         write_json(folder/"interruption.json",{"stage":stage,"kind":type(exc).__name__,
-                   "nextAction":next_action,"at":int(time.time())})
+                   "nextAction":next_action,"at":int(time.time()),
+                   **({"reason":str(exc)} if isinstance(exc,InstallationBlocked) else {})})
         final_report(getattr(exc,"pause_state",None),stage=stage,state="blocked",final="Needs attention")
         return True
     finally:
