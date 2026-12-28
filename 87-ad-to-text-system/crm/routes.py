@@ -69,6 +69,11 @@ def guard_contract(plan, guard):
             "to": plan["number"], "pilot": plan["pilot"], **expressions}
 
 
+# An end step removes the contact from its own workflow, whose id exists only after create. The approved
+# graph holds this marker; the managed save writes the real id and every read-back turns it back.
+THIS_WORKFLOW = "$ATS.THIS_WORKFLOW"
+
+
 def workflow_values(plan, bindings, guard):
     if _is_external(plan, bindings):
         values = {"PREFIX": plan["prefix"], "LINE": plan["number"], "GUARD_URL": plan["guard"],
@@ -464,6 +469,8 @@ def verify_saved_graph(plan, bindings, capture, guard, definition, *, managed):
             or capture.get("version") != ("managed" if managed else "v3")):
         raise InstallationBlocked("No authorized native workflow graph for this deployment")
     values = workflow_values(plan, bindings, guard)
+    if managed:
+        values["THIS_WORKFLOW"] = THIS_WORKFLOW
     if managed and capture.get("driver") == "skill44-draft":
         values["ACTIVE"] = "active"
     roles = ("guard", "eligible", "attribute", "assignment", "declinedEnd", "claimedEnd")

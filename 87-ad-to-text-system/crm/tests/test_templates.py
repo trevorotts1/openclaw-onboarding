@@ -37,17 +37,11 @@ RECIPE = {"appOrigin": "https://app.example.test", "locationId": "loc", "url": P
 BINDINGS = {key: RECIPE[key] for key in ("funnelFolderId", "funnelId", "stepId", "pageId")}
 
 
-def settled():
-    """Stand in for gap A only: what the real end step must name is not known."""
-    real = templates._load
-
-    def load(name):
-        value = real(name)
-        if name == "workflow":
-            for role in ("claimedEnd", "declinedEnd"):
-                value["nodes"][role]["attributes"]["workflow_id"] = ["sample"]
-        return value
-    return patch.object(templates, "_load", load)
+def workflow_ids(value):
+    """Every workflow_id held anywhere in a record."""
+    if isinstance(value, dict):
+        return ([value["workflow_id"]] if "workflow_id" in value else []) + workflow_ids(list(value.values()))
+    return [found for item in value for found in workflow_ids(item)] if isinstance(value, list) else []
 
 
 FORBIDDEN = {
@@ -153,20 +147,25 @@ class WorkflowTests(unittest.TestCase):
         conditions = capture["nodes"]["eligible"]["attributes"]["branches"][0]["segments"][0]["conditions"]
         self.assertEqual([c["conditionType"] for c in conditions], ["custom_webhook"] * 3)
 
-    def test_unsettled_end_steps_refuse_in_plain_words_and_at_compile(self):
-        with self.assertRaisesRegex(InstallationBlocked, "end steps are not settled"):
-            templates.require_settled(templates.workflow(PLAN))
-        with self.assertRaisesRegex(InstallationBlocked, "unbound template input"):
-            compile_sample(PLAN)
+    def test_no_shipped_end_step_names_a_literal_workflow(self):
+        held = [ids for path in SHIPPED if path.suffix == ".json" for ids in workflow_ids(json.loads(path.read_text()))]
+        self.assertEqual(held, [["$ATS.THIS_WORKFLOW"]] * 2)
 
-    def test_native_draft_compiles_once_end_steps_are_given(self):
-        with settled():
-            templates.require_settled(templates.workflow(PLAN))
-            draft = compile_sample(PLAN)
-            unpinned = {**templates.guard(PLAN), "connectionRef": "fixture-connection"}
-            self.assertEqual(len(compile_sample(PLAN, guard=unpinned)["templates"]), 6)
+    def test_a_capture_naming_another_workflow_does_not_compile(self):
+        for named in (["sample"], ["$ATS.THIS_WORKFLOW", "sample"], [], "$ATS.THIS_WORKFLOW"):
+            capture = templates.workflow(PLAN)
+            capture["nodes"]["claimedEnd"]["attributes"]["workflow_id"] = named
+            with self.subTest(named=named), self.assertRaisesRegex(InstallationBlocked, "this workflow only"):
+                compile_sample(PLAN, capture=capture)
+
+    def test_native_draft_compiles_as_shipped(self):
+        templates.require_settled(templates.workflow(PLAN))
+        draft = compile_sample(PLAN)
+        unpinned = {**templates.guard(PLAN), "connectionRef": "fixture-connection"}
+        self.assertEqual(len(compile_sample(PLAN, guard=unpinned)["templates"]), 6)
         steps = {step["type"]: step["attributes"] for step in draft["templates"]}
         self.assertEqual(len(draft["templates"]), 6)
+        self.assertEqual(workflow_ids(draft["templates"]), [["$ATS.THIS_WORKFLOW"]] * 2)
         self.assertEqual(json.loads(steps["custom_webhook"]["body"]["rawData"])["revision"], 2)
         self.assertEqual(steps["custom_webhook"]["webhookResponse"]["data"],
                          {"decision": "claimed", "campaignId": "job", "revision": 2})
@@ -185,13 +184,12 @@ class WorkflowTests(unittest.TestCase):
                        lambda v: v["nodes"]["eligible"]["attributes"]["branches"][0]["segments"][0]["conditions"].pop(),
                        lambda v: v["nodes"]["attribute"]["attributes"].update(tags=["not-in-the-manifest"]),
                        lambda v: v.update(claimedBranch="no")):
-            with settled():
-                broken = templates._load("workflow")
-                damage(broken)
-                real = templates._load
-                load = lambda name: copy.deepcopy(broken) if name == "workflow" else real(name)
-                with patch.object(templates, "_load", load), self.assertRaises(InstallationBlocked):
-                    compile_sample(PLAN)
+            broken = templates._load("workflow")
+            damage(broken)
+            real = templates._load
+            load = lambda name: copy.deepcopy(broken) if name == "workflow" else real(name)
+            with patch.object(templates, "_load", load), self.assertRaises(InstallationBlocked):
+                compile_sample(PLAN)
 
     def test_guard_constants_pass_the_preflight_guard_check(self):
         for plan in (PLAN, EXTERNAL):

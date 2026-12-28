@@ -42,6 +42,15 @@ class Provider:
         return SimpleNamespace(ok=True, data={"id": "trigger"})
 
 
+def fixture_row():
+    """The shared canvas fixture, its end steps naming this provider's workflow."""
+    row = json.loads(FIXTURE.read_text())
+    for step in row["workflowData"]["templates"]:
+        if step["type"] == "remove_from_workflow":
+            step["attributes"]["workflow_id"] = ["saved"]
+    return row
+
+
 def native_trigger(**changes):
     return {**render(TRIGGER, {"PREFIX": "TEST-"}), "workflow_id": "saved", "location_id": "location",
             "deleted": False, "masterType": "highlevel", "active": False, "schedule_config": {},
@@ -103,7 +112,7 @@ class AdvancedCanvasReadbackTests(unittest.TestCase):
     """The shape HighLevel really saves; needs the Skill 44 version that ships the same fixture."""
 
     def saved_readback(self, change=None, client=None, **trigger):
-        row = json.loads(FIXTURE.read_text())
+        row = fixture_row()
         templates = row["workflowData"]["templates"]
         if change:
             change(templates)
@@ -205,7 +214,7 @@ class AdvancedCanvasReadbackTests(unittest.TestCase):
     def test_bridge_receipt_carries_the_marker(self):
         from crm.managed import ManagedClient
         from crm.provider import workflow_digest
-        row = json.loads(FIXTURE.read_text())
+        row = fixture_row()
         provider = Provider(row["workflowData"]["templates"], [native_trigger()])
         graph = driver(provider).observed("saved")["definition"]
         bridge = ManagedClient.__new__(ManagedClient)
@@ -392,11 +401,10 @@ class StoredFormSaveTests(unittest.TestCase):
     create = AdvancedCanvasBuildTests.create
 
     def compiled(self, goal):
-        from crm.tests.test_templates import PLAN, compile_sample, settled, templates
+        from crm.tests.test_templates import PLAN, compile_sample, templates
         self.plan = dict(PLAN, goal=goal)
-        with settled():
-            self.draft = compile_sample(self.plan)
-            capture = templates.workflow(self.plan)
+        self.draft = compile_sample(self.plan)
+        capture = templates.workflow(self.plan)
         self.bindings = {"agentId": "agent", "workflowApi": "managed", "workflowDriver": "skill44-draft"}
         sections = {"workflowCapture": capture, "skill44": {"reference": {"version": 1}}}
         self.client = SimpleNamespace(scope=None, _section=sections.__getitem__, check_location=lambda: None)
@@ -433,6 +441,32 @@ class StoredFormSaveTests(unittest.TestCase):
                               targetActionId=approved[0]["id"])
                 self.assertEqual(result["workflowDigest"], digest(wanted))
                 self.assertEqual(len(provider.row["workflowData"]["templates"]), 8)
+
+    def test_after_create_each_end_step_names_the_new_workflow(self):
+        self.compiled("book")
+        provider = self.empty()
+        self.run_create(provider)
+        ends = [step["attributes"]["workflow_id"] for step in provider.row["workflowData"]["templates"]
+                if step["type"] == "remove_from_workflow"]
+        self.assertEqual(ends, [["saved"], ["saved"]])
+
+    def test_a_read_back_naming_another_workflow_is_refused(self):
+        self.compiled("book")
+        for named in (["other"], ["saved", "other"], [], ["$ATS.THIS_WORKFLOW"], "saved", None):
+            def change(steps):
+                end = next(step for step in steps if step["type"] == "remove_from_workflow")
+                end["attributes"]["workflow_id"] = named
+            provider = self.empty(change=change)
+            with self.subTest(named=named):
+                with self.assertRaisesRegex(InstallationBlocked, "this workflow only"):
+                    self.run_create(provider)
+                self.assertEqual(provider.triggers, [])  # trigger withheld
+                provider.triggers = [native_trigger(conditions=self.draft["trigger"]["conditions"],
+                                                    location_id=self.plan["locationId"])]
+                reader = driver(provider, self.client)
+                reader.location = self.plan["locationId"]
+                with self.assertRaisesRegex(InstallationBlocked, "this workflow only"):
+                    reader.observed("saved")
 
     def test_stored_form_matches_the_saved_shape(self):
         self.compiled("book")
