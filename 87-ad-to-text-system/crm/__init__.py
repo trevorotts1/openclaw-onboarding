@@ -155,6 +155,17 @@ def _refresh_external_binding_digest(bindings):
         bindings["bindingDigest"] = _external_binding_digest(bindings)
 
 
+# shortcut: empty. CRM Sender Pro answers on its own, and OpenClaw follow-ups or CRM workflows can send without
+# asking our receiver. Add a responder once do-not-disturb is set on opt-out, or its every send is held.
+ARMABLE_RESPONDERS = ()
+
+
+def _require_armable(responder):
+    """The one refusal for every arming route: install and resume, and import adoption."""
+    if responder not in ARMABLE_RESPONDERS:
+        raise InstallationBlocked(f'{responder} cannot be armed: nothing here stops every text after an opt-out')
+
+
 def _require_external_install_responder(job, plan):
     """Re-read the operator responder files and require the frozen external plan."""
     responders = _external_responders()
@@ -174,6 +185,7 @@ def _require_external_install_responder(job, plan):
             or not isinstance(record.get("scope"), dict)):
         raise InstallationBlocked("Verified external responder binding is incomplete")
     _require_external_responder_binding(plan, record=record)
+    _require_armable(record["conversationResponder"])
     planned = plan.get("responderBinding")
     if planned is not None and (not isinstance(planned, dict) or digest(planned) != digest(record)):
         raise InstallationBlocked("Frozen responder binding does not match the verified operator binding")
@@ -321,6 +333,25 @@ def _require_publish(plan):
         raise InstallationBlocked("Campaign publication is unavailable under the current approval or draft-only setting")
 
 
+# shortcut: pilot only while the opt-out screen is missing. Drop this commit once SC is in.
+def _require_pilot(source, pilot_only):
+    """The CRM's own bot is armed, published, resumed or adopted only for the pilot that was provisioned."""
+    from .registered_lines import verify_registration
+    # The writer never gets the list itself, so two sources must agree: its signed registration (which also has to
+    # match AD_TO_TEXT_PILOT_ONLY, and can outlive a profile change) and the job, down to the contact list's digest.
+    try:
+        signed = verify_registration(os.environ, "WRITER")[0]
+        registered = (signed["pilotOnly"] is True and "pilotContacts" in signed
+                      and signed["pilotContacts"] == source.get("pilotContactDigest")
+                      and all(signed["scope"][k] == source.get(k)
+                              for k in ("companyId", "workspaceId", "locationId", "installationId")))
+    except Exception:
+        registered = False
+    if not registered or pilot_only is not True:
+        raise InstallationBlocked("The opt-out screen isn't installed, so the CRM bot can be turned on "
+                                  "only for the one-contact pilot it was provisioned for")
+
+
 def _require_native_install_responder(job, plan):
     """Require the verified installation responder binding to permit native setup."""
     state_dir = os.environ.get("AD_TO_TEXT_CRM_STATE_DIR", "")
@@ -404,8 +435,11 @@ def _recheck(bridge, plan, bindings):
 def reconcile_import(bridge, plan, saved, observed):
     """Adopt only independently observed resources. This path cannot write to the provider."""
     external = _is_external(plan, saved)
+    if not external:
+        _require_pilot(plan, plan.get("pilot"))
     if external:
         _require_external_responder_binding(plan)
+        _require_armable(plan["conversationResponder"])  # adoption opens the deployment
         for label, source in (("plan", plan), ("saved", saved)):
             if not isinstance(source, dict):
                 raise InstallationBlocked(f"External {label} binding must be a JSON object")
@@ -600,6 +634,7 @@ def install(job: dict, fragment: str, journal: Path, emit) -> dict:
         if external:
             _require_external_install_responder(job, plan)
         else:
+            _require_pilot(job, job.get("pilotOnly"))
             _require_native_install_responder(job, plan)
         attach_domain(bridge, plan, bindings, state)
         verify_domain(bridge, plan, bindings)
@@ -633,8 +668,77 @@ def install(job: dict, fragment: str, journal: Path, emit) -> dict:
         return {**bindings, "published": True}
 
 
+def _bot_off(job):
+    """Switch the CRM bot off on the v3 agent route the arm step uses, and read it back.
+
+    Needs no captured record. Never call managed.py's "agent-arm" to do this: it always writes auto-pilot.
+    Writing "off" twice is harmless, so it is not journaled.
+    """
+    bridge = managed_client(job)
+    bridge.check_location()
+    if bridge.routes.get("agentApi") != "v3":
+        raise InstallationBlocked("This CRM connection has no way to switch the bot off")
+    agent_id = native_id((job.get("bindings") or {}).get("agentId"))
+    path = "/conversation-ai/agents/" + agent_id
+
+    def mode():
+        current = bridge.api.request("GET", path, version="v3")
+        if current.get("id") != agent_id or current.get("locationId", bridge.location) != bridge.location:
+            raise InstallationBlocked("The CRM read back a different bot")
+        return current.get("mode")
+
+    if mode() != "off":
+        bridge.api.request("PUT", path, version="v3",
+                           body={"mode": "off", "isPrimary": False, "autoPilotMaxMessages": 6})
+        if mode() != "off":
+            raise InstallationBlocked("The bot still does not read off")
+
+
 @fenced
 def command(job: dict, journal: Path, emit) -> dict:
+    """Run a lifecycle command. A pause switches the CRM bot off before anything that needs a record.
+
+    A pause that cannot finish tells Command Center how far it got by the last blocked stage:
+    "agent" NOT stopped, "workflow" bot off but automation published, "page" both off.
+    """
+    from .plan import external_requested
+    if job.get("command") != "pause" or external_requested(job):
+        return _lifecycle(job, journal, emit)
+    unpublished = False
+
+    def seen(name, status, details=None):
+        nonlocal unpublished
+        unpublished = unpublished or (name, status) == ("workflow", "review")
+        emit(name, status, details)
+
+    def ended(stage, code, words, cause):
+        emit(stage, "blocked", {"issue": words})
+        error = InstallationBlocked(words)
+        error.pause_state = code  # worker.py sends this code, never the words or a provider error
+        raise error from cause
+
+    try:
+        _bot_off(job)  # first; the fresh read below decides what gets reported
+    except Exception:
+        pass
+    failed = result = None
+    try:
+        result = _lifecycle(job, journal, seen)  # still close entries and unpublish what can be
+    except Exception as exc:
+        failed = exc
+    try:
+        _bot_off(job)  # never report stopped on an old read: the bot may have been turned on since
+    except Exception as exc:
+        ended("agent", "not_stopped", "NOT stopped. The CRM bot could not be shown off, so it may still answer "
+              "texts. Turn the bot off and unpublish the automation by hand now.", exc)
+    if failed and unpublished:
+        ended("page", "bot_off_unfinished", "Bot off and automation unpublished, but the pause did not finish", failed)
+    if failed:
+        ended("workflow", "bot_off_published", "Bot off, automation still published, unpublish by hand", failed)
+    return result
+
+
+def _lifecycle(job: dict, journal: Path, emit) -> dict:
     scope = identity(job)
     action = job.get("command")
     if action not in ("pause", "resume", "archive", "restore", "rollback"):
@@ -723,6 +827,7 @@ def command(job: dict, journal: Path, emit) -> dict:
                     runtime=external_record["conversationResponder"])
         _validate_external_bindings(plan, bindings)
     elif action == "resume":
+        _require_pilot(job, job.get("pilotOnly"))
         _require_native_install_responder(job, plan)
     if action == "resume":
         _require_publish(plan)
@@ -770,6 +875,8 @@ def command(job: dict, journal: Path, emit) -> dict:
                 verify_held(api, bridge, plan, bindings)
             else:
                 _set_workflow(state, api, bridge, plan, bindings, False, bindings.get("workflowApi"))
+            if action == "pause":
+                emit("workflow", "review", {"command": action})  # the automation now reads unpublished
             try:
                 _operation(state, bridge, "page-pause", plan, bindings, {"pausedNotice": True}, (),
                            expected_id=bindings["pageId"])

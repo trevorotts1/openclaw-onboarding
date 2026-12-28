@@ -11,11 +11,27 @@ E164 = re.compile(r"\+[1-9][0-9]{7,14}")
 STOP = re.compile(r"^\s*(?:stopall|stop|unsubscribe|cancel|end|quit)\b", re.IGNORECASE)
 OWNERS = {"none", "human", "native_ghl", "openclaw", "other-bot", "suppressed", "crm_sender_pro"}
 DELIVERY_KIND = "inbound-sms-destination"
+# "Came in through the texting app in this account": a name, never a number.
+APP_KIND = "inbound-app-account"
+APP_KEYS = frozenset(("kind", "channel", "direction", "evidenceRef", "observedAtMs", "dateAdded", "locationId",
+                      "messageId", "conversationId", "contactId", "conversationProviderId", "from",
+                      "recipientLabel"))
 DELIVERY_CHANNEL = "SMS"
 
 
 class MissingDeliveryReadback(InstallationBlocked):
     """The independent per-message destination proof was not supplied."""
+
+
+class OutsideWindow(InstallationBlocked):
+    """An ordinary text past the two-minute claim window."""
+
+
+def opted_out(webhook, record=None, permission=None):
+    """A STOP or a CRM opt-out record. It has no age limit: it is handed on however late."""
+    return (bool(STOP.match(str(webhook.get("body") or ""))) or webhook.get("status") == "opt_out"
+            or isinstance(record, dict) and record.get("status") == "opt_out"
+            or isinstance(permission, dict) and permission.get("smsOptOut") is True)
 
 
 def labeled_recipient(value):
@@ -66,14 +82,22 @@ def _delivery(original, target, labels, observed, now, at):
     if observed.get("delivery") is None:
         raise MissingDeliveryReadback("Independent inbound delivery readback is missing")
     delivery = _fresh(observed.get("delivery"), "SMS delivery", now, at)
-    _conflict(delivery.get("kind") == DELIVERY_KIND,
+    app = delivery.get("kind") == APP_KIND
+    _conflict(app or delivery.get("kind") == DELIVERY_KIND,
               "Inbound delivery readback has an unexpected kind")
     _conflict(delivery.get("channel") == DELIVERY_CHANNEL,
               "Inbound delivery readback does not name the SMS channel")
     _conflict(delivery.get("direction") == "inbound",
               "Inbound delivery readback is not for an inbound message")
-    _conflict(delivery.get("to") == target and isinstance(target, str) and E164.fullmatch(target),
-              "Inbound delivery readback does not verify the configured receiving number")
+    if app:
+        record = (observed.get("message") or {}).get("record") or {}
+        provider = delivery.get("conversationProviderId")
+        _conflict(set(delivery) == APP_KEYS and isinstance(provider, str) and provider.strip() != ""
+                  and delivery["recipientLabel"] == original.get("to") == record.get("to"),
+                  "Texting app delivery readback is incomplete or names a different recipient")
+    else:
+        _conflict(delivery.get("to") == target and isinstance(target, str) and E164.fullmatch(target),
+                  "Inbound delivery readback does not verify the configured receiving number")
     _conflict(delivery.get("recipientLabel") in labels
               and labeled_recipient(delivery.get("recipientLabel")),
               "Inbound delivery readback does not bind the callback recipient label")
@@ -109,6 +133,10 @@ def confirm_delivery(original, candidate, observed, route, *, now_ms=None):
             or not isinstance(original, dict)):
         raise InstallationBlocked("Independent inbound message readback is missing")
     target = candidate.get("to")
+    # HighLevel signs a texting app's text as "Custom" with no `to` and no `from`; the record names both.
+    if original.get("messageType") == "Custom" and (observed.get("delivery") or {}).get("kind") == APP_KIND:
+        original = {**original, **{key: record.get(key) for key in ("to", "from")
+                                   if original.get(key) in (None, "")}}
     parties = (original.get("to"), record.get("to"))
     if parties == (target, target):
         return observed
@@ -127,9 +155,10 @@ def confirm_delivery(original, candidate, observed, route, *, now_ms=None):
 def sms_kind(record, *, webhook):
     """Accept exact SMS labels only. A generic SMS webhook can have either subtype."""
     label = record.get("messageType")
-    if label not in ("SMS", "TYPE_SMS", "CUSTOM_SMS", "TYPE_CUSTOM_SMS"):
+    # "Custom" is a signed copy's label only; the CRM records must still say kind 20 themselves.
+    if label not in ("SMS", "TYPE_SMS", "CUSTOM_SMS", "TYPE_CUSTOM_SMS") and not (webhook and label == "Custom"):
         return None
-    subtype = {"TYPE_SMS": 2, "CUSTOM_SMS": 20, "TYPE_CUSTOM_SMS": 20}.get(label)
+    subtype = {"TYPE_SMS": 2, "CUSTOM_SMS": 20, "TYPE_CUSTOM_SMS": 20, "Custom": 20}.get(label)
     if record.get("messageTypeString") is not None:
         name = record["messageTypeString"]
         if name not in ("TYPE_SMS", "TYPE_CUSTOM_SMS"):
@@ -195,8 +224,9 @@ def highlevel_sms(job, webhook, capture, *, now_ms=None):
     if not isinstance(body, str) or len(body) >= 16_000:
         raise InstallationBlocked("Convert and Flow Go High Level message body violates the scope limit")
     at = _timestamp(webhook.get("dateAdded"))
-    if not now - 120_000 <= at <= now + 5_000:
-        raise InstallationBlocked("Convert and Flow Go High Level inbound SMS is outside the live claim window")
+    late = "Convert and Flow Go High Level inbound SMS is outside the live claim window"
+    if at > now + 5_000:
+        raise InstallationBlocked(late)
 
     _field(capture.get("webhookEvidenceRef"), "authenticated webhook reference")
     native_message = _fresh(capture.get("message"), "message", now, at).get("record")
@@ -233,10 +263,11 @@ def highlevel_sms(job, webhook, capture, *, now_ms=None):
     if not isinstance(owner, str) or owner not in OWNERS:
         raise InstallationBlocked("Verified provider conversation ownership is unknown")
 
-    opted_out = (permission["smsOptOut"] or webhook.get("status") == "opt_out"
-                 or native_message.get("status") == "opt_out" or bool(STOP.match(body)))
+    optout = opted_out(webhook, native_message, permission)
+    if not optout and at < now - 120_000:
+        raise OutsideWindow(late)
     suppressed = (permission["globalDnd"] or permission["smsDnd"] or permission["locationSuppressed"]
-                  or owner == "suppressed" or opted_out)
+                  or owner == "suppressed" or optout)
     if not suppressed and owner == "none" and ownership.get("activeAgentId") is not None:
         raise InstallationBlocked("Inbound conversation ownership conflicts with an active agent")
     if not body and not suppressed:
@@ -251,4 +282,4 @@ def highlevel_sms(job, webhook, capture, *, now_ms=None):
             "messageId": message, "atMs": at, "to": to, "body": body, "direction": "inbound", "channel": "SMS",
             "pilot": job["pilot"], "provider": job["provider"], "owner": owner,
             "replyPermitted": permission["replyPermitted"] and not suppressed,
-            "suppressed": suppressed, "optOut": opted_out}
+            "suppressed": suppressed, "optOut": optout}

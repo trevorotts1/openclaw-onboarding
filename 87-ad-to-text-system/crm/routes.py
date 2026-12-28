@@ -230,10 +230,19 @@ def _no_duplicate_keys(pairs):
     return dict(pairs)
 
 
+def sample_revision_as_text(attributes):
+    """The guard's sample reply carries the revision as text, like the live reply and the yes/no step."""
+    reply = attributes.get("webhookResponse")
+    data = reply.get("data") if isinstance(reply, dict) else None
+    if isinstance(data, dict) and type(data.get("revision")) is int:
+        data["revision"] = str(data["revision"])
+
+
 def by_meaning(role, attributes, revision_field):
-    """The two values the CRM screen keeps as text. Nothing else, and never authorization."""
+    """The values the CRM screen keeps as text. Nothing else, and never authorization."""
     item = copy.deepcopy(attributes)
     if role == "guard":
+        sample_revision_as_text(item)
         body = item.get("body")
         if isinstance(body, dict) and isinstance(body.get("rawData"), str):
             try:
