@@ -1081,8 +1081,11 @@ def workflows_get(ctx, workflow_id):
 @workflows.command("export")
 @click.option("--workflow-id", required=True, help="Workflow ID to export")
 @click.option("--out", "out_file", required=True, type=click.Path(), help="Output JSON file path")
+@click.option("--include-triggers", is_flag=True, default=False,
+              help="Also read triggers[] on the private rail (read-only; "
+                   "'update' and 'restore' never send it back).")
 @click.pass_context
-def workflows_export(ctx, workflow_id, out_file):
+def workflows_export(ctx, workflow_id, out_file, include_triggers=False):
     """Export a workflow to a JSON file (internal API, read-only).
 
     Public V4 definition-read is primary when its capability is enabled; the
@@ -1108,7 +1111,8 @@ def workflows_export(ctx, workflow_id, out_file):
         else:
             # Named private fallback (unchanged).
             client = _get_internal_client(ctx)
-            result = client.get_workflow(workflow_id)
+            extra = {"include_triggers": True} if include_triggers else {}
+            result = client.get_workflow(workflow_id, **extra)
             if not result.ok:
                 click.echo(f"Error: {result.error}", err=True)
                 sys.exit(1)
@@ -1152,6 +1156,9 @@ def workflows_update(ctx, workflow_id, json_file, allow_deletions=False):
             public_approval,
             workflow_route,
         )
+        from cli_anything.gohighlevel.internal.adapter import refuse_wrapped_export
+        with open(json_file) as f:
+            refuse_wrapped_export(json.load(f))  # both rails, before any request
         v4, _route_reason = _get_public_v4(ctx)
         location_id = _loc(ctx)
         route = workflow_route(v4, "update", tenant=location_id)
@@ -1294,6 +1301,9 @@ def workflows_update(ctx, workflow_id, json_file, allow_deletions=False):
                             _parts.append(f'{_key}={_failure[_key]}')
                     click.echo('  - ' + ' '.join(_parts), err=True)
                 sys.exit(1)
+        if isinstance(body, dict) and "triggers" in body:
+            click.echo("[note] 'triggers' in --from-json is read-only and is not "
+                       "sent; use 'workflows patch-trigger'.", err=True)
         # 3. Serialized write (AC 21)
         with WriteLock(location_id):
             result = client.put_workflow(workflow_id, body)
