@@ -17,7 +17,8 @@ import stat
 import threading
 import time
 
-from crm.inbound import MissingDeliveryReadback, OutsideWindow, _timestamp, inbound_sms_event, opted_out
+from crm.inbound import (MissingDeliveryReadback, OutsideWindow, _timestamp, blocked, held_kind, inbound_sms_event,
+                         opted_out, record_hold, record_opt_out, release, resumes, stop_event)
 from crm.journal import digest
 from ghl_ingress import IDENTITY, classify, identity_of, live_routes, lookup_event, process, verified_event
 from provider_feed import (MAX_PAYLOAD, allowed_contact, database, pilot_contacts, parse, receive, reference, require, retention,
@@ -34,7 +35,8 @@ def sweep_journal(db, now):
     keep = retention()
     skill38_dispatch.maintain(db, now, keep)
     db.execute("DELETE FROM snapshot WHERE sent<?", (now - 15,))
-    db.execute("DELETE FROM inbound_issue WHERE observed<?", ((now - keep)*1000,))
+    # A hold never ends on its own, so neither does the owner's notice of it.
+    db.execute("DELETE FROM inbound_issue WHERE observed<? AND reason!='stop-unclear'", ((now - keep)*1000,))
     db.execute("DELETE FROM webhook WHERE received<? AND state NOT IN ('processing','stop')", (now - keep,))
 
 
@@ -114,6 +116,47 @@ def event_key(event):
     return digest(["ghl", event["locationId"], reference(event["messageId"])])
 
 
+def _resume(event):
+    """A held contact's own START or UNSTOP ends the hold; that one text is not dispatched."""
+    body, contact = event.get("body"), event.get("contactId")
+    if not (isinstance(contact, str) and isinstance(body, str) and resumes(body)) or event.get("status") == "opt_out":
+        return False
+    try:
+        key, sent = event_key(event), _timestamp(event["dateAdded"])
+    except (KeyError, ValueError, TypeError):
+        return False
+    with closing(database()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        # A replayed or late START must not lift a newer hold.
+        if (sent < (time.time() - 120) * 1000 or opted_out(db, event["locationId"], contact)
+                or db.execute("SELECT 1 FROM webhook WHERE key=?", (key,)).fetchone()):
+            return False
+        return release(db, event["locationId"], contact)
+
+
+def _screen(event, routes):
+    """Record a stop, or hold the contact and tell the owner, before anything can be dispatched."""
+    body, contact = event.get("body"), event.get("contactId")
+    lines = [r for r in routes if r["number"] == event.get("to")]
+    if not isinstance(contact, str):
+        return
+    kind = ("stop" if event.get("status") == "opt_out"
+            else held_kind(body, lines) if isinstance(body, str) else "ordinary")
+    if kind == "ordinary":
+        return
+    with closing(database()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if kind == "stop":
+            # Only the contact's own words count as theirs; a bare provider flag never changes a stored source.
+            texted = isinstance(body, str) and held_kind(body, lines) == "stop"
+            record_opt_out(db, event["locationId"], contact, "customer" if texted else "flag")
+            return
+        record_hold(db, event["locationId"], contact, kind, body)
+        for route in lines:
+            db.execute("INSERT OR REPLACE INTO inbound_issue VALUES(?,?,?,?)",
+                       (route["campaignId"], route["revision"], "stop-unclear", int(time.time() * 1000)))
+
+
 def enqueue(raw, signature, kid):
     event, _ = verified_event(raw, signature, kid)
     if not inbound_sms_event(event):
@@ -122,17 +165,24 @@ def enqueue(raw, signature, kid):
         # The business may receive unrelated real SMS on the same account.
         # Acknowledge generically without storing any part of those deliveries.
         return
-    routes = live_routes()
+    resumed = _resume(event)
+    routes = []
     original = event
     recipient_resolved = True
     try:
-        event = lookup_event(original, routes)
-    except (KeyError, ValueError, RuntimeError, TypeError):
-        # A signed inbound SMS whose opaque recipient label has no unique
-        # managed lookup is kept for operator review, never discarded and
-        # never treated as a route. Its destination is still unverified.
-        recipient_resolved = False
-        event = original
+        routes = live_routes()
+        try:
+            event = lookup_event(original, routes)
+        except (KeyError, ValueError, RuntimeError, TypeError):
+            # A signed inbound SMS whose opaque recipient label has no unique
+            # managed lookup is kept for operator review, never discarded and
+            # never treated as a route. Its destination is still unverified.
+            recipient_resolved = False
+            event = original
+    finally:
+        # A stop or a hold is recorded even when the route work fails.
+        if not resumed:
+            _screen(event, routes)
     if recipient_resolved and pilot_contacts() and not any(route["number"] == event.get("to") for route in routes):
         return
     now = int(time.time())
@@ -160,7 +210,7 @@ def enqueue(raw, signature, kid):
                 expires = at // 1000 + 120
                 state, route = classify(event, routes)
                 # For 'stop' and 'late' rows, expires is the time of the next attempt.
-                if route and opted_out(original):
+                if route and stop_event(original, routes=[route]):
                     state, expires = "stop", now
                 elif route and expires <= now:
                     state, expires = "late", now  # one look in the CRM for an opt-out; never claimed
@@ -171,6 +221,8 @@ def enqueue(raw, signature, kid):
                                           "revision": route["revision"], "pilot": route["pilot"]})
             except (ValueError, KeyError, TypeError, RuntimeError):
                 state = "malformed"
+    if resumed:
+        state, request = "record-only", None
     with closing(database()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT fingerprint FROM webhook WHERE key=?", (key,)).fetchone()
@@ -257,6 +309,11 @@ def dispatch(request, *, continuing=False):
                 stored = parse(row[1])
                 require(given.items() <= stored.items())
                 request, key = stored, row[6]  # from here on, the ids of the signed copy
+                if blocked(db, request["locationId"], request["contactId"]):
+                    # Held: no provider read, no claim, no handoff.
+                    db.execute("""UPDATE webhook SET state='record-only',raw=NULL,kid=NULL,signature=NULL,
+                                  request=NULL WHERE key=?""", (key,))
+                    return {"decision": "record-only"}
                 db.execute("UPDATE webhook SET state='processing' WHERE key=?", (key,))
                 break
         if time.monotonic() >= deadline:
@@ -282,6 +339,9 @@ def dispatch(request, *, continuing=False):
             response = {"decision": decision}
         with closing(database()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            # An opt-out can arrive while this text is being checked; it wins.
+            if decision in ("claimed", "handoff") and blocked(db, request["locationId"], request["contactId"]):
+                decision, response = "record-only", {"decision": "record-only"}
             if decision == "claimed":
                 import outcome_pending
                 queued = outcome_pending.enqueue_in_transaction(
@@ -387,7 +447,10 @@ def status():
     with closing(database()) as db:
         counts = dict(db.execute("SELECT state,count(*) FROM webhook GROUP BY state"))
         turns = dict(db.execute("SELECT state,count(*) FROM skill87_skill38_queue GROUP BY state"))
-    return {"activeRoutes": len(live_routes()), "states": counts, **({"skill38": turns} if turns else {})}
+        holds = (db.execute("SELECT count(*) FROM maybe_stop").fetchone()[0]
+                 if db.execute("SELECT 1 FROM sqlite_master WHERE name='maybe_stop'").fetchone() else 0)
+    return {"activeRoutes": len(live_routes()), "states": counts, **({"skill38": turns} if turns else {}),
+            **({"held": holds} if holds else {})}
 
 
 class Handler(BaseHTTPRequestHandler):

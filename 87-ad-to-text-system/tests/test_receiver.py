@@ -117,6 +117,48 @@ class ReceiverTests(unittest.TestCase):
                     ingress.process(b"fixture", "sig", "kid", "offer", lambda _: capture, observe=True)
             self.assertEqual(post.call_count, 2)
 
+    def test_a_held_contact_gets_no_reply_from_the_provider_feed_until_released(self):
+        import ghl_ingress as ingress
+        from datetime import datetime, timezone
+        from crm.inbound import release, stop_source
+
+        line = self.request["to"]
+        route = {**self.scope, "prefix": "ABCD", "number": line, "revision": 1}
+        proof = {"observedAtMs": int(time.time() * 1000), "evidenceRef": "fixture"}
+        who = dict(proof, locationId="lab", contactId="lead", conversationId="thread", receivingNumber=line)
+        event = {**self.request, "type": "InboundMessage", "direction": "inbound", "messageType": "SMS",
+                 "from": "+12025550111", "dateAdded": datetime.now(timezone.utc).isoformat()}
+        capture = dict(ownership=dict(who, owner="none"), permission=dict(who, replyPermitted=True, globalDnd=False,
+                       smsDnd=False, locationSuppressed=False, smsOptOut=False),
+                       line=dict(proof, locationId="lab", phoneNumber=line, active=True, smsCapable=True),
+                       contact=dict(proof, locationId="lab", contactId="lead", verifiedSender=event["from"]))
+
+        def send(body, message):
+            """The receiver's own signed payload, as Command Center gets it from a claimable text."""
+            event.update(body=body, messageId=message)
+            capture["message"] = dict(proof, record=dict(event, id=message, type=2))
+            payloads = []
+            with patch.object(ingress, "verified_event", return_value=(event, "proof")), \
+                 patch.object(ingress, "signed", side_effect=lambda p: payloads.append(p)), \
+                 patch.object(ingress, "receive"):
+                ingress.process(b"fixture", "sig", "kid", "offer", lambda _: capture, observe=True)
+            with patch.object(feed, "claim_inbound", return_value={"decision": "record-only"}) as claim:
+                feed.receive(ingress.signed(dict(payloads[0], observationOnly=False)), allow_inbound=True)
+            sent = claim.call_args.args[1]
+            return sent["replyPermitted"], sent["suppressed"], sent["optOut"]
+
+        with patch.object(ingress, "live_routes", return_value=[route]), \
+             patch("crm.registered_lines.registered_number"):
+            self.assertEqual(send("what time?", "a"), (True, False, False))
+            self.assertEqual(send("please remove me", "b"), (False, False, False))
+            receiver.initialize()  # restart
+            self.assertEqual(send("what time?", "c"), (False, False, False))
+            with closing(feed.database()) as db, db:
+                self.assertIsNone(stop_source(db, "lab", "lead"))
+                self.assertTrue(release(db, "lab", "lead"))
+            self.assertEqual(send("what time?", "d"), (True, False, False))
+            self.assertEqual(send("ABCD-A-TEST234567. STOP", "e"), (False, True, True))
+
     def test_single_guard_consumption(self):
         self.queue()
         self.queue()
