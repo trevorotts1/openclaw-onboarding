@@ -11,7 +11,7 @@ from urllib.error import HTTPError
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from crm.inbound import (APP_KIND, E164, STOP, MissingDeliveryReadback, confirm_delivery,
+from crm.inbound import (E164, STOP, MissingDeliveryReadback, confirm_delivery,
                         inbound_sms_event, labeled_recipient, sms_kind, _fresh, _timestamp)
 from crm.journal import InstallationBlocked
 from provider_feed import allowed_contact, installation, parse, private_file, receive, reference, require, scope_of, scopes, signed
@@ -121,7 +121,6 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
     elif not observe:
         require(route["prefix"] + "-" in event.get("body", "").upper())
     observed = read_snapshot(identity) if read_snapshot else snapshot(identity, route)
-    as_read = observed
     observed = confirm_delivery(original, event, observed, route)
     require(lookup_event(original, live_routes()) == event and select_route(event, campaign_id) == route)
     if observe:
@@ -147,9 +146,6 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
     owner = observed["ownership"]
     if owner.get("owner")=="none":
         require(owner.get("activeAgentId") is None)
-    # A texting app record names no number, so the posted CRM record keeps the name it was read with.
-    if (observed.get("delivery") or {}).get("kind") == APP_KIND:
-        observed = {**observed, "message": as_read["message"]}
     body = signed_inbound_payload(handoff, observed, original=original)
     result = submit_signed_inbound(signed_inbound_envelope(body))
     if result.get("decision") == "handoff":
