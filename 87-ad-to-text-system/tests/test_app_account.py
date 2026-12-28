@@ -140,11 +140,11 @@ class AppAccountTests(unittest.TestCase):
         self.private("routes.json", {"scope": feed.installation(), "campaigns": routes})
 
     def record(self, mid, at, **changes):
-        return {**SAMPLE["crmRecord"], "id": mid, "dateAdded": iso(at), "dateUpdated": iso(at), **changes}
+        return {**SAMPLE["crmRecordAsRead"], "id": mid, "dateAdded": iso(at), "dateUpdated": iso(at), **changes}
 
     def new_text(self, **changes):
         self.at = time.time() - 2
-        self.hello = {**SAMPLE["crmRecord"], **changes}
+        self.hello = {**SAMPLE["crmRecordAsRead"], **changes}
 
     def request(self, method, path, **options):
         assert method == "GET", "read only: " + method + " " + path
@@ -218,7 +218,7 @@ class AppAccountTests(unittest.TestCase):
 
     def confirm(self, delivery, record=None):
         """crm.inbound's own check of a delivery record, apart from how it was read."""
-        record = record or SAMPLE["crmRecord"]
+        record = record or SAMPLE["crmRecordAsRead"]
         observed = {"message": {"evidenceRef": "ghl:message:x", "record": record},
                     "line": {"evidenceRef": "ghl:line:x"}, "delivery": delivery}
         original = {**SAMPLE["signed"], "to": record["to"]}
@@ -237,7 +237,10 @@ class AppAccountTests(unittest.TestCase):
         self.assertIn("/conversations/messages/hello", self.calls)    # the two separate reads
         self.assertIn("/conversations/thread/messages", self.calls)
         self.assertNotIn("customFields", " ".join(self.calls))        # no line list
-        self.assertIn(body["message"]["record"]["to"], (NAME, LINE))  # open: asked which one
+        posted = body["message"]["record"]                            # posted with the route number, as on main
+        self.assertEqual(posted, {k: SAMPLE["crmRecordAsPosted"][k] for k in posted})
+        for name in ("permission", "ownership"):
+            self.assertEqual({k: body[name][k] for k in SAMPLE[name]}, SAMPLE[name])
         self.assertEqual(json.loads(body["rawBody"])["to"], NAME)
         permission = body["permission"]
         self.assertEqual((permission["replyPermitted"], permission["receivingNumber"],
@@ -293,6 +296,12 @@ class AppAccountTests(unittest.TestCase):
                 self.signed_copy = {}
                 self.refused_after(lambda: self.signed_copy.update(change))
 
+    def test_a_record_naming_another_recipient_than_the_signed_copy_is_not_claimed(self):
+        def change():
+            self.new_text(to="Other Store")     # both reads
+            self.signed_copy = {"to": NAME}
+        self.refused_after(change)
+
     def test_the_two_reads_must_agree(self):
         for field, value in (("locationId", "elsewhere"), ("contactId", "other"), ("conversationId", "other"),
                              ("from", PHONE5), ("to", "Other Store"), ("conversationProviderId", OTHER_APP),
@@ -343,6 +352,8 @@ class AppAccountTests(unittest.TestCase):
         for label, contact, earlier, flag in (
                 ("do not disturb", {"dnd": True}, [], "globalDnd"),
                 ("sms spelling", {"dndSettings": {"sms": {"status": "permanent"}}}, [], "smsDnd"),
+                ("sms active, dnd false", {"dnd": False, "dndSettings": {"sms": {"status": "active"}}}, [],
+                 "smsDnd"),
                 ("SMS spelling", {"dndSettings": {"SMS": {"status": "active"}}}, [], "smsDnd"),
                 ("earlier stop", {}, [self.record("stop", self.at - 60, body="STOP")], "smsOptOut")):
             with self.subTest(label):
@@ -362,7 +373,8 @@ class AppAccountTests(unittest.TestCase):
                   "recipientLabel": "Other Store", "evidenceRef": "ghl:message:x",
                   "dateAdded": iso(NOW - 4), "observedAtMs": SAMPLE["nowMs"] - 121_000,
                   "locationId": "elsewhere", "messageId": "other", "conversationId": "other",
-                  "contactId": "other", "from": PHONE5, "conversationProviderId": OTHER_APP}
+                  "contactId": "other", "from": PHONE5, "conversationProviderId": OTHER_APP,
+                  "to": LINE, "extra": "anything"}  # exactly the thirteen keys
         for field, value in faults.items():
             with self.subTest(wrong=field), self.assertRaises(REFUSED):
                 self.confirm({**DELIVERY, field: value})
@@ -370,7 +382,7 @@ class AppAccountTests(unittest.TestCase):
             self.confirm({**DELIVERY, "evidenceRef": "ghl:line:x"})
         phone_like = "Store 2025550100"
         with self.subTest("a name that looks like a phone"), self.assertRaises(REFUSED):
-            self.confirm({**DELIVERY, "recipientLabel": phone_like}, {**SAMPLE["crmRecord"], "to": phone_like})
+            self.confirm({**DELIVERY, "recipientLabel": phone_like}, {**SAMPLE["crmRecordAsRead"], "to": phone_like})
 
     # ---- (c) the old kind still demands the number -------------------------------------------------
 
