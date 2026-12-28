@@ -6,9 +6,12 @@ import json
 from unittest.mock import MagicMock
 
 import pytest
+from click.testing import CliRunner
 
+from cli_anything.gohighlevel import gohighlevel_cli as cli_module
 from cli_anything.gohighlevel.internal import guards
-from cli_anything.gohighlevel.internal.adapter import drop_read_only_triggers
+from cli_anything.gohighlevel.internal.adapter import (
+    AdapterResult, InternalAdapter, drop_read_only_triggers)
 from cli_anything.gohighlevel.utils import snapshot_manager as sm
 
 TOKEN, KEY = "fake-bearer-0123456789", "fake-header-key-9876543210"
@@ -95,3 +98,48 @@ def test_a_redacted_body_cannot_be_written_to_the_crm():
     snap = sm.capture_payload("LOC001", "WF001", _workflow())
     with pytest.raises(ValueError, match="redacted snapshot"):
         drop_read_only_triggers(json.loads(snap.read_text()))
+
+
+def _patch_trigger(data_root, monkeypatch, read_ok=True):
+    """The real command and adapter over a fake CRM; only the transport is replaced."""
+    crm = {"workflow": _workflow(), "puts": 0}
+    adapter = InternalAdapter.__new__(InternalAdapter)
+    adapter.location_id = "LOC001"
+
+    def call(method, path, body, **_):
+        if method == "GET":
+            return AdapterResult(ok=read_ok, data=json.loads(json.dumps(crm["workflow"])) if read_ok else None,
+                                 error=None if read_ok else "invented outage")
+        crm["puts"] += 1
+        crm["workflow"] = body
+        return AdapterResult(ok=True, data={})
+
+    adapter._call = call
+    monkeypatch.setattr(cli_module, "_get_internal_client", lambda ctx: adapter)
+    monkeypatch.setattr(cli_module, "_loc", lambda ctx: "LOC001")
+    monkeypatch.setattr(cli_module, "_require_experimental", lambda ctx: None)
+    trigger = data_root / "trigger.json"
+    trigger.write_text(json.dumps({"type": "customer_reply", "name": "t"}), encoding="utf-8")
+    result = CliRunner().invoke(cli_module.cli, [
+        "workflows", "patch-trigger", "--workflow-id", "WF001", "--trigger-json", str(trigger)])
+    written = [f.read_text() for f in data_root.rglob("*") if f.is_file() and f != trigger]
+    return result, crm, written
+
+
+def test_patch_trigger_keeps_a_bound_webhook_value(data_root, monkeypatch):
+    result, crm, written = _patch_trigger(data_root, monkeypatch)
+    assert result.exit_code == 0, result.output
+    assert crm["puts"] == 1 and crm["workflow"]["newTriggers"] == [{"type": "customer_reply", "name": "t"}]
+    assert crm["workflow"]["workflowData"] == _workflow()["workflowData"]
+    assert written  # the pre-write snapshot
+
+
+def test_patch_trigger_puts_no_secret_in_a_file_or_its_output(data_root, monkeypatch):
+    result, _, written = _patch_trigger(data_root, monkeypatch)
+    assert written and not any(TOKEN in text or KEY in text for text in written + [result.output])
+
+
+def test_patch_trigger_writes_nothing_when_the_live_read_fails(data_root, monkeypatch):
+    result, crm, written = _patch_trigger(data_root, monkeypatch, read_ok=False)
+    assert result.exit_code == 1
+    assert crm["puts"] == 0 and written == []

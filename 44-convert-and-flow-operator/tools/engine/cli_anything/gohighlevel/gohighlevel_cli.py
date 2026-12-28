@@ -1799,12 +1799,14 @@ def workflows_patch_trigger(ctx, workflow_id, trigger_file):
     """
     _require_experimental(ctx)
     try:
-        from cli_anything.gohighlevel.utils.snapshot_manager import capture
+        from cli_anything.gohighlevel.utils.snapshot_manager import _client_get, capture_payload
         from cli_anything.gohighlevel.utils.write_lock import WriteLock
         client = _get_internal_client(ctx)
         location_id = _loc(ctx)
-        # 1. Pre-write snapshot (AC 20 — HARD RULE; also gets current state)
-        snap_path = capture(client, workflow_id)
+        # 1. One live read, kept in memory for the PUT body, then the pre-write
+        #    snapshot of it (AC 20 — HARD RULE). The snapshot is redacted: never write it back.
+        wf_body = _client_get(client, workflow_id)
+        snap_path = None if wf_body is None else capture_payload(location_id, workflow_id, wf_body)
         if snap_path is None:
             click.echo(f"Error: Failed to capture pre-write snapshot for {workflow_id} — aborting.", err=True)
             sys.exit(1)
@@ -1814,8 +1816,6 @@ def workflows_patch_trigger(ctx, workflow_id, trigger_file):
         with open(trigger_file) as f:
             new_trigger = json.load(f)
         # 3. Build updated workflow body with newTriggers key
-        import json as _json
-        wf_body = _json.loads(snap_path.read_text(encoding="utf-8"))
         wf_body["newTriggers"] = [new_trigger]
         # 4. Serialized PUT (AC 21)
         with WriteLock(location_id):
