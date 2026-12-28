@@ -941,6 +941,21 @@ class ExternalSkill44DraftTests(unittest.TestCase):
                     (InstallationBlocked, ValueError)):
                 check(changed)
 
+    def test_guard_body_is_written_as_text_and_compared_by_meaning(self):
+        plan, bindings, guard, capture, client = self._valid_draft(
+            responder="openclaw", guard_style="realistic")
+        draft = crm.skill44.compile_draft(client, plan, bindings)
+        raw = draft["templates"][0]["attributes"]["body"]["rawData"]
+        self.assertIsInstance(raw, str)
+        saved = crm.skill44.definition(draft["templates"], draft["trigger"], draft["allowMultiple"])
+        body = saved["actions"][0]["attributes"]["body"]
+        authorized = {**capture, "guardBinding": guard, "driver": "skill44-draft"}
+        body["rawData"] = json.dumps(json.loads(raw), indent=2, sort_keys=True)
+        crm.routes.verify_saved_graph(plan, bindings, authorized, guard, copy.deepcopy(saved), managed=True)
+        body["rawData"] = json.dumps(dict(json.loads(raw), locationId="other-location"))
+        with self.assertRaises(InstallationBlocked):
+            crm.routes.verify_saved_graph(plan, bindings, authorized, guard, saved, managed=True)
+
     def test_compile_draft_rejects_extra_capture_nodes_even_before_graph(self):
         for responder in RESPONDERS:
             with self.subTest(responder=responder):

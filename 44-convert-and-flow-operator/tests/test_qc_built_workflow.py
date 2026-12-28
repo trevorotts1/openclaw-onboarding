@@ -925,3 +925,80 @@ def test_export_temp_template_is_portable(tmp_path, monkeypatch):
         "second mktemp call failed - the template is not portable: " + second.stderr
     )
     assert first.stdout.strip() != second.stdout.strip(), "mktemp returned the same path twice"
+
+
+ADVANCED = Path(__file__).parent / "fixtures/advanced-canvas-guard-first.json"
+
+
+def _run_export(tmp_path, export):
+    """Run the script with a stub `caf` that serves *export*; return its items.
+
+    Like the CRM, the stub returns triggers[] only for --include-triggers.
+    """
+    fixture = tmp_path / "export.json"
+    fixture.write_text(json.dumps(export), encoding="utf-8")
+    bare = {k: v for k, v in export.items() if k != "triggers"}
+    (tmp_path / "export.json.bare").write_text(json.dumps(bare), encoding="utf-8")
+    caf = tmp_path / "caf"
+    caf.write_text(
+        '#!/bin/bash\n'
+        'case " $* " in *" --include-triggers "*) f=$QC_FIXTURE ;; *) f=$QC_FIXTURE.bare ;; esac\n'
+        'while [ $# -gt 0 ]; do [ "$1" = --out ] && { cp "$f" "$2"; exit 0; }; shift; done\n'
+        'exit 2\n',
+        encoding="utf-8",
+    )
+    caf.chmod(0o755)
+    env = dict(os.environ, PATH=str(tmp_path) + os.pathsep + os.environ.get("PATH", ""),
+               HOME=str(tmp_path), OPENCLAW_PLATFORM="mac", QC_FIXTURE=str(fixture))
+    result = subprocess.run(["bash", str(_SCRIPT), "WFTEST001", "--json"], env=env,
+                            capture_output=True, text=True, timeout=60, check=False)
+    out = result.stdout
+    return json.loads(out[out.index("{"):out.rindex("}") + 1])["items"]
+
+
+def _stock_without_target():
+    return {
+        "workflowData": {"templates": [
+            {"id": "n1", "type": "add_contact_tag", "parentKey": None, "next": "n2"},
+            {"id": "n2", "type": "end", "parentKey": "n1"},
+        ]},
+        "triggers": [{"id": "T1", "type": "customer_reply"}],
+    }
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("no_target", "PASS"),
+    ("target_is_root", "PASS"),
+    ("target_not_root", "FAIL"),
+    ("empty_target", "FAIL"),
+    ("nested_target", "FAIL"),
+    ("no_trigger", "FAIL"),
+    ("record_without_triggers", "FAIL"),
+    ("two_triggers", "FAIL"),
+    ("stock_no_target", "FAIL"),
+])
+def test_wf24_on_advanced_canvas(tmp_path, case, expected):
+    export = json.loads(ADVANCED.read_text(encoding="utf-8"))
+    trigger = export["triggers"][0]
+    if case == "target_is_root":
+        trigger["targetActionId"] = "redacted-2"
+    elif case == "target_not_root":
+        trigger["targetActionId"] = "redacted-5"
+    elif case == "empty_target":
+        trigger["targetActionId"] = ""
+    elif case == "nested_target":
+        trigger["actions"] = [{"targetActionId": "redacted-5"}]
+    elif case == "no_trigger":
+        export["triggers"] = []
+    elif case == "record_without_triggers":
+        del export["triggers"]
+    elif case == "two_triggers":
+        export["triggers"].append(dict(trigger, id="redacted-11"))
+    elif case == "stock_no_target":
+        export = _stock_without_target()
+    by_wf = _run_export(tmp_path, export)
+    assert by_wf["WF-24"]["status"] == expected, by_wf["WF-24"]
+    if case == "no_target":
+        assert by_wf["WF-23"]["status"] == "PASS", by_wf["WF-23"]
+        assert by_wf["WF-24"]["observed"] == (
+            "targetActionId=absent root=redacted-2 entry=default_root")

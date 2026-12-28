@@ -29,9 +29,10 @@ def workflow_create(loc: str) -> str:
     return f"/workflow/{loc}"
 
 
-def workflow_get(loc: str, wf: str) -> str:
-    """GET — fetch a single workflow by ID."""
-    return f"/workflow/{loc}/{wf}"
+def workflow_get(loc: str, wf: str, include_triggers: bool = False) -> str:
+    """GET — fetch a single workflow by ID. The bare read omits triggers[]."""
+    query = "?includeTriggers=true" if include_triggers else ""
+    return f"/workflow/{loc}/{wf}{query}"
 
 
 def workflow_put(loc: str, wf: str) -> str:

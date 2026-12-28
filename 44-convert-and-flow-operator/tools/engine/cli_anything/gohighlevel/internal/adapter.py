@@ -60,6 +60,17 @@ def _get_max_workers() -> int:
         return _DEFAULT_MAX_WORKERS
 
 
+def drop_read_only_triggers(body):
+    """A workflow PUT never carries ``triggers``.
+
+    It is read-only output of the ``?includeTriggers=true`` export; trigger
+    writes use newTriggers. Only bodies with workflowData are workflow PUTs.
+    """
+    if isinstance(body, dict) and "workflowData" in body and "triggers" in body:
+        return {k: v for k, v in body.items() if k != "triggers"}
+    return body
+
+
 class InternalAdapter:
     """The one object every workflow write goes through.
 
@@ -98,15 +109,15 @@ class InternalAdapter:
         body = {"name": name, "parentId": parent_id}
         return self._call("POST", path, body, is_write=True)
 
-    def get_workflow(self, wf_id: str) -> AdapterResult:
+    def get_workflow(self, wf_id: str, include_triggers: bool = False) -> AdapterResult:
         """GET a single workflow by ID (read-only — never blocked by write gate)."""
-        path = workflow_get(self.location_id, wf_id)
+        path = workflow_get(self.location_id, wf_id, include_triggers)
         return self._call("GET", path, None, is_write=False)
 
     def put_workflow(self, wf_id: str, body: dict) -> AdapterResult:
         """PUT {name, version, workflowData:{templates}} — save/sync steps."""
         path = workflow_put(self.location_id, wf_id)
-        return self._call("PUT", path, body, is_write=True)
+        return self._call("PUT", path, drop_read_only_triggers(body), is_write=True)
 
     def create_trigger(self, body: dict) -> AdapterResult:
         """POST trigger skeleton — create a trigger."""

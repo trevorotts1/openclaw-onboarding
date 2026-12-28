@@ -413,3 +413,122 @@ def test_every_named_fixture_exists():
     missing = [name for name, _code, _verdict, _kind in GRAPH_CASES
                if not (FIXTURES / name).exists()]
     assert not missing, "graph fixture(s) named by the cases are missing: %s" % missing
+
+
+ADVANCED = ROOT / "fixtures" / "advanced-canvas-guard-first.json"
+
+
+def _validator():
+    spec = importlib.util.spec_from_file_location("validate_graph_ac", VALIDATOR)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _advanced():
+    return json.loads(ADVANCED.read_text(encoding="utf-8"))
+
+
+def _step(export, step_id):
+    return next(s for s in export["workflowData"]["templates"] if s["id"] == step_id)
+
+
+def _graph_cli(tmp_path, export):
+    path = tmp_path / "export.json"
+    path.write_text(json.dumps(export), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(VALIDATOR), "graph", "--export", str(path)],
+        capture_output=True, text=True,
+    )
+    return result.returncode, json.loads(result.stdout)
+
+
+def test_advanced_canvas_passes(tmp_path):
+    code, report = _graph_cli(tmp_path, _advanced())
+    assert (code, report["verdict"], report["format"]) == (0, "PASS", "advanced-canvas")
+    assert (report["nodes"], report["edges"], report["branches"]) == (6, 5, 1)
+
+
+def test_stock_export_is_labelled_stock_and_returned_unchanged():
+    export = json.loads((FIXTURES / "linear_ok.json").read_text(encoding="utf-8"))
+    module = _validator()
+    assert module.normalize_advanced_canvas(export) is module.templates(export)
+    result = run_graph("linear_ok.json")
+    assert json.loads(result.stdout)["format"] == "stock"
+
+
+def test_normalize_leaves_input_alone_and_terminals_flag_keeps_leaf_types():
+    export = _advanced()
+    module = _validator()
+    steps = module.normalize_advanced_canvas(export, terminals=False)
+    assert export == _advanced()
+    assert [s["id"] for s in steps] == ["redacted-%d" % i for i in (2, 3, 5, 6, 7, 9)]
+    by_id = {s["id"]: s for s in steps}
+    assert by_id["redacted-3"]["branches"] == {"yes": "redacted-5", "no": "redacted-9"}
+    assert by_id["redacted-3"]["next"] == ["redacted-5", "redacted-9"]
+    assert by_id["redacted-5"]["parentKey"] == by_id["redacted-9"]["parentKey"] == "redacted-3"
+    assert by_id["redacted-7"]["type"] == by_id["redacted-9"]["type"] == "remove_from_workflow"
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_nested_condition_is_independent_of_step_order(tmp_path, order):
+    export = _advanced()
+    steps = export["workflowData"]["templates"]
+    stop = {"type": "remove_from_workflow", "attributes": {"workflow_id": [export["id"]]}}
+    # Turn the ELSE arm's only step into a second condition.
+    _step(export, "redacted-9").update(
+        type="if_else", nodeType="condition-node", next=["y2", "n2"], attributes={})
+    for arm, other, role in (("y2", "n2", "branch-yes"), ("n2", "y2", "branch-no")):
+        steps.append({"id": arm, "type": "if_else", "nodeType": role, "parentKey": "redacted-9",
+                      "sibling": [other], "next": arm + "-stop"})
+        steps.append(dict(stop, id=arm + "-stop", parentKey=arm))
+    steps[:] = steps[::order]
+    code, report = _graph_cli(tmp_path, export)
+    assert (code, report["verdict"], report["branches"]) == (0, "PASS", 2), report["failures"]
+
+
+def _no_sibling(e):
+    del _step(e, "redacted-4")["sibling"]
+
+
+def _third_carrier(e):
+    e["workflowData"]["templates"].append(
+        dict(_step(e, "redacted-8"), id="redacted-99"))
+
+
+def _three_arms(e):
+    _third_carrier(e)
+    _step(e, "redacted-3")["next"].append("redacted-99")
+
+
+def _duplicate_id(e):
+    e["workflowData"]["templates"].append(dict(_step(e, "redacted-4")))
+
+
+def _action_posing_as_carrier(e):
+    _step(e, "redacted-4")["type"] = "add_contact_tag"
+
+
+def _empty_arm(e):
+    del _step(e, "redacted-8")["next"]
+
+
+@pytest.mark.parametrize("break_it", [
+    _no_sibling, _third_carrier, _three_arms, _duplicate_id,
+    _action_posing_as_carrier, _empty_arm,
+])
+def test_malformed_advanced_canvas_fails(tmp_path, break_it):
+    export = _advanced()
+    break_it(export)
+    code, report = _graph_cli(tmp_path, export)
+    assert (code, report["verdict"]) == (1, "FAIL")
+    assert [f["kind"] for f in report["failures"]] == ["ADVANCED_CANVAS_MALFORMED"]
+
+
+def test_removal_from_another_workflow_stays_unterminated(tmp_path):
+    export = _advanced()
+    _step(export, "redacted-9")["attributes"]["workflow_id"] = ["some-other-workflow"]
+    code, report = _graph_cli(tmp_path, export)
+    assert code == 1
+    assert [(f["kind"], f["node_id"]) for f in report["failures"]] == [
+        ("UNTERMINATED", "redacted-9")]

@@ -89,7 +89,8 @@ fi
 #         - root, reachability, referential integrity, branch completeness,
 #         termination, acyclicity, cross-branch containment. UNVERIFIED is never PASS.
 #   WF-24 Trigger entrance link: the trigger's targetActionId equals the root
-#         node id
+#         node id (an Advanced Builder workflow whose one trigger carries no
+#         target enters at the root: default_root)
 #
 # Non-mechanical items (WF-1,2,8,9,10,11,13,14,17,19,20; WF-16 when no SMS node) require human/LLM review;
 # they are noted in the JSON output as "requires_human_review".
@@ -165,7 +166,8 @@ TMP=$(mktemp "${TMPDIR:-/tmp}/qc-wf-export-XXXXXX")
 trap 'rm -f "$TMP"' EXIT
 
 EXPORT_ERR=""
-if ! EXPORT_ERR=$(caf workflows export --workflow-id "$WORKFLOW_ID" --out "$TMP" 2>&1); then
+# --include-triggers: the bare read has no triggers[], so WF-3/4/24 could not see them.
+if ! EXPORT_ERR=$(caf workflows export --workflow-id "$WORKFLOW_ID" --out "$TMP" --include-triggers 2>&1); then
   # `caf workflows export` routes through the INTERNAL Firebase client (NOT the Tier-0
   # PIT). If the failure is a missing/expired Firebase token, this is a Tier-4 build whose
   # mechanical QC CANNOT run — fail-closed "no-token = NOT DONE" (never a silent pass).
@@ -628,8 +630,8 @@ elif len(failures)==0 and verdict=="FAIL": contradiction="fail_without_failure"
 elif len(failures)>0 and verdict=="UNVERIFIED": contradiction="unverified_with_failures"
 elif len(failures)==0 and verdict=="PASS" and isinstance(unverified,int) and not isinstance(unverified,bool) and unverified>0: contradiction="pass_with_unverified"
 elif isinstance(orphans,int) and not isinstance(orphans,bool) and orphans>=0 and orphans!=count_kind("ORPHAN"): contradiction="orphans_mismatch"
-values={"parse":"ok","verdict":verdict,"nodes":nodes,"edges":edges,"root":root,"failures":len(failures),"orphans":orphans,"branches":branches,"dangling":count_kind("DANGLING"),"unwired":count_kind("UNWIRED_BRANCH"),"cross":count_kind("CROSS_BRANCH"),"cycle":count_kind("CYCLE"),"unverified":unverified,"kinds":",".join(kinds) or "none","missing":",".join(missing) or "none","contradiction":contradiction}
-print(" ".join("%s=%s"%(k,values[k]) for k in ("parse","verdict","nodes","edges","root","failures","orphans","branches","dangling","unwired","cross","cycle","unverified","kinds","missing","contradiction")))') || GRAPH_META_RC=$?
+values={"parse":"ok","verdict":verdict,"nodes":nodes,"edges":edges,"root":root,"failures":len(failures),"orphans":orphans,"branches":branches,"dangling":count_kind("DANGLING"),"unwired":count_kind("UNWIRED_BRANCH"),"cross":count_kind("CROSS_BRANCH"),"cycle":count_kind("CYCLE"),"unverified":unverified,"kinds":",".join(kinds) or "none","missing":",".join(missing) or "none","contradiction":contradiction,"format":"advanced-canvas" if d.get("format")=="advanced-canvas" else "stock"}
+print(" ".join("%s=%s"%(k,values[k]) for k in ("parse","verdict","nodes","edges","root","failures","orphans","branches","dangling","unwired","cross","cycle","unverified","kinds","missing","contradiction","format")))') || GRAPH_META_RC=$?
 
 GRAPH_PARSE=""
 GRAPH_VERDICT=""
@@ -647,6 +649,7 @@ GRAPH_UNVERIFIED_COUNT=""
 GRAPH_KINDS=""
 GRAPH_MISSING=""
 GRAPH_CONTRADICTION=""
+GRAPH_FORMAT=""
 for tok in $GRAPH_META; do
   case "$tok" in
     parse=*) GRAPH_PARSE="${tok#parse=}" ;;
@@ -665,6 +668,7 @@ for tok in $GRAPH_META; do
     kinds=*) GRAPH_KINDS="${tok#kinds=}" ;;
     missing=*) GRAPH_MISSING="${tok#missing=}" ;;
     contradiction=*) GRAPH_CONTRADICTION="${tok#contradiction=}" ;;
+    format=*) GRAPH_FORMAT="${tok#format=}" ;;
   esac
 done
 
@@ -778,7 +782,8 @@ fi
 # ── WF-24: Trigger entrance link ──────────────────────────────────────────────
 # The trigger's targetActionId must equal the root node id. A trigger that is
 # not linked to the first node renders as a floating card above a graph it does
-# not enter; the graph hash cannot see it.
+# not enter; the graph hash cannot see it. Exception (DEFAULT_ROOT): the Advanced
+# Builder stores a target only for a Go-To override.
 # Read live post-build export (post-write readback); no second independent readback exists in this script.
 TRIGGER_LINK=$(printf '%s' "$EXPORT_OUT" | python3 -c "
 import json, sys
@@ -884,7 +889,19 @@ if not triggers or root is None:
 targets = [(path, str(node[key]).strip())
            for path, node in triggers for key in TARGETS
            if isinstance(node.get(key), str) and node[key].strip()]
-if not targets:
+
+def has_target_key(obj):
+    if isinstance(obj, dict):
+        return any(k in TARGETS or has_target_key(v) for k, v in obj.items())
+    return isinstance(obj, list) and any(has_target_key(v) for v in obj)
+
+# The Advanced Builder saves no entry target unless a Go-To override is set;
+# the trigger then enters at the first step.
+graph_format = sys.argv[2] if len(sys.argv) > 2 else ''
+if (graph_format == 'advanced-canvas' and len(triggers) == 1
+        and not has_target_key(triggers[0][1])):
+    print('DEFAULT_ROOT none %s %s none' % (root, triggers[0][0]))
+elif not targets:
     print('ABSENT none %s %s trigger_evidence_absent' %
           (root or 'none', triggers[0][0]))
     sys.exit(0)
@@ -901,10 +918,12 @@ else:
     state = 'LINKED' if target == root else 'MISMATCH'
     reason = 'none' if state == 'LINKED' else 'trigger_target_mismatch'
     print('%s %s %s %s %s' % (state, target, root, path, reason))
-" "$GRAPH_ROOT" 2>/dev/null || echo "UNVERIFIED none none none trigger_evidence_unparseable")
+" "$GRAPH_ROOT" "$GRAPH_FORMAT" 2>/dev/null || echo "UNVERIFIED none none none trigger_evidence_unparseable")
 read -r TRIGGER_STATE TRIGGER_TARGET TRIGGER_ROOT TRIGGER_PATH TRIGGER_REASON <<< "$TRIGGER_LINK"
 if [ "$TRIGGER_STATE" = "LINKED" ] && [ "$TRIGGER_ROOT" != "none" ] && [ "$TRIGGER_TARGET" = "$TRIGGER_ROOT" ]; then
   record_pass "WF-24" "targetActionId=$TRIGGER_TARGET root=$TRIGGER_ROOT trigger=$TRIGGER_PATH" "trigger link equals root node id" "Trigger entrance linked to the root node."
+elif [ "$TRIGGER_STATE" = "DEFAULT_ROOT" ]; then
+  record_pass "WF-24" "targetActionId=absent root=$TRIGGER_ROOT entry=default_root" "trigger link equals root node id" "Advanced Builder workflow with one trigger and no Go-To override: it enters at the first step."
 else
   case "$TRIGGER_STATE" in
     MISMATCH) TRIGGER_REASON="trigger_target_mismatch" ;;

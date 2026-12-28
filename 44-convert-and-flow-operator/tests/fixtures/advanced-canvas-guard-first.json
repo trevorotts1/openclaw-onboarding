@@ -1,0 +1,120 @@
+{
+  "id": "redacted-0",
+  "locationId": "redacted-1",
+  "workflowData": {
+    "templates": [
+      {
+        "attributes": {
+          "saveResponse": true
+        },
+        "id": "redacted-2",
+        "next": "redacted-3",
+        "order": 0,
+        "type": "custom_webhook"
+      },
+      {
+        "attributes": {
+          "branches": [
+            {
+              "id": "redacted-4"
+            }
+          ],
+          "if": true
+        },
+        "id": "redacted-3",
+        "next": [
+          "redacted-4",
+          "redacted-8"
+        ],
+        "nodeType": "condition-node",
+        "order": 1,
+        "parentKey": "redacted-2",
+        "type": "if_else"
+      },
+      {
+        "attributes": {
+          "branches": [],
+          "if": false
+        },
+        "id": "redacted-4",
+        "next": "redacted-5",
+        "nodeType": "branch-yes",
+        "order": 2,
+        "parent": "redacted-3",
+        "parentKey": "redacted-3",
+        "sibling": [
+          "redacted-8"
+        ],
+        "type": "if_else"
+      },
+      {
+        "attributes": {},
+        "id": "redacted-5",
+        "next": "redacted-6",
+        "order": 4,
+        "parent": "redacted-4",
+        "parentKey": "redacted-4",
+        "type": "add_contact_tag"
+      },
+      {
+        "attributes": {
+          "type": "update_conversation_ai_status"
+        },
+        "id": "redacted-6",
+        "next": "redacted-7",
+        "order": 6,
+        "parent": "redacted-4",
+        "parentKey": "redacted-5",
+        "type": "update_conversation_ai_status"
+      },
+      {
+        "attributes": {
+          "type": "remove_from_workflow",
+          "workflow_id": [
+            "redacted-0"
+          ]
+        },
+        "id": "redacted-7",
+        "order": 7,
+        "parent": "redacted-4",
+        "parentKey": "redacted-6",
+        "type": "remove_from_workflow"
+      },
+      {
+        "attributes": {
+          "else": true
+        },
+        "id": "redacted-8",
+        "next": "redacted-9",
+        "nodeType": "branch-no",
+        "order": 3,
+        "parent": "redacted-3",
+        "parentKey": "redacted-3",
+        "sibling": [
+          "redacted-4"
+        ],
+        "type": "if_else"
+      },
+      {
+        "attributes": {
+          "type": "remove_from_workflow",
+          "workflow_id": [
+            "redacted-0"
+          ]
+        },
+        "id": "redacted-9",
+        "order": 5,
+        "parent": "redacted-8",
+        "parentKey": "redacted-8",
+        "type": "remove_from_workflow"
+      }
+    ]
+  },
+  "triggers": [
+    {
+      "id": "redacted-10",
+      "type": "customer_reply",
+      "workflow_id": "redacted-0"
+    }
+  ]
+}
