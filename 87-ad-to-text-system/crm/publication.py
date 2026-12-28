@@ -12,7 +12,7 @@ from .domain import IN_RUN, page_record, recipe_values
 from .fence import require_fence
 from .highlevel import native_id
 from .journal import InstallationBlocked, NoRecipe, WriteRefused
-from .native import _load_skill6, managed_page, read_draft
+from .native import _load_skill6, editor_address, managed_page, read_draft
 from .plan import https, identity, valid_page_fields
 
 
@@ -88,7 +88,7 @@ def _steps(client, ui, capture, name, *, writable=False):
             or not writable and any(not s.get("action", "").startswith("expect_") for s in steps)):
         raise InstallationBlocked("Missing or mutable Skill 6 assertion steps")
     scope = {"location_id": client.location, "location_name": client.location_name,
-             "start_url": capture["editorUrl"]}
+             "start_url": editor_address(capture["editorUrl"])}
     step = {"id": "ats-page-state", "action": "options", "frame": "funnel-builder",
             "capture_source": capture["evidenceRef"], "steps": steps}
     prepared = ui.validate_job({**scope, "publish": False, "steps": [step]}, client.state_root)
@@ -153,7 +153,7 @@ def _page_evidence(page_id):
 def _build_page(client, name, plan, bindings):
     location, page_id = native_id(client.location), native_id(bindings.get("pageId"))
     known = {"url": plan.get("url"), "pageId": page_id, "pageContentDigest": bindings.get("pageContentDigest"),
-             "editorUrl": f"{client.origin}/v2/location/{location}/page-builder/{page_id}"}
+             "editorUrl": f"{client.origin}/location/{location}/page-builder/{page_id}"}
     # The recipe comes first: never ask the owner to approve a page whose controls cannot be built.
     recipe = recipe_values(name, {**known, "appOrigin": client.origin, "locationId": location,
                                   "funnelId": bindings.get("funnelId"), "stepId": bindings.get("stepId"),
@@ -172,7 +172,7 @@ def _by_hand(client, plan, bindings):
         raise InstallationBlocked("The page is not bound to the approved address")
     approval, root = _page_evidence(page_id).binding(client.state_root, location, page_id, url, content)
     capture = {"pageId": page_id, "url": url, "pageContentDigest": content, "approvalRef": approval,
-               "evidenceRoot": str(root), "editorUrl": f"{client.origin}/v2/location/{location}/page-builder/{page_id}"}
+               "evidenceRoot": str(root), "editorUrl": f"{client.origin}/location/{location}/page-builder/{page_id}"}
     _approve(client, "page-publish", plan, capture)
     return capture
 
@@ -188,6 +188,36 @@ def ready(client, name, plan, bindings):
             return _by_hand(client, plan, bindings)
     _ready(client, name, plan, bindings)
     return None
+
+
+def _page_records(replies, expected):
+    """The editor asks for the page record two or three times a load. Every complete reply, none of them wrong."""
+    wrong = "The CRM's page record is for a deleted or different page, funnel or account, so it was not accepted."
+    records = []
+    for response in replies:
+        if response.status in (404, 410):
+            raise InstallationBlocked(wrong)
+        try:
+            if response.status != 200 or response.from_service_worker or response.request.redirected_from:
+                continue
+            record = response.json()
+        except Exception:
+            continue
+        if not isinstance(record, dict):
+            continue
+        if (record.get("deleted") not in (None, False)
+                or any(key in record and record[key] != value for key, value in expected.items())):
+            raise InstallationBlocked(wrong)
+        version, history = record.get("pageVersion"), record.get("versionHistory")
+        # The live record has no "id" key; "_id" and the rest must all be there.
+        if (all(key in record for key in (*expected, "deleted") if key != "id")
+                and type(version) is int and version >= 1 and isinstance(history, list) and history):
+            records.append(record)
+    if not records:
+        raise InstallationBlocked(
+            "The CRM's own record of this landing page could not be read, so nothing proves it is published; "
+            "press Retry in Command Center, and if it stops here again send this to your operator.")
+    return records
 
 
 def _hand_publish(client, plan, bindings, capture):
@@ -216,34 +246,20 @@ def _hand_publish(client, plan, bindings, capture):
             draft = read_draft(page, ui, scope, page_id)
         finally:
             page.remove_listener("response", keep)
-        try:
-            response = seen[-1]
-            if response.status != 200 or response.from_service_worker or response.request.redirected_from:
-                raise ValueError
-            record = response.json()
-            version = record["pageVersion"]
-            if type(version) is not int or version < 1:
-                raise ValueError
-        except Exception:
-            raise InstallationBlocked(
-                "The CRM's own record of this landing page could not be read, so nothing proves it is published; "
-                "press Retry in Command Center, and if it stops here again send this to your operator.") from None
-    expected = (("_id", page_id), ("id", page_id), ("locationId", location),
-                ("funnelId", bindings.get("funnelId")), ("stepId", bindings.get("stepId")))
-    if record.get("deleted") is True or any(key in record and record[key] != value for key, value in expected):
-        raise InstallationBlocked(
-            "The CRM's page record is for a deleted or different page, funnel or account, so it was not accepted.")
+        records = _page_records(seen, {"_id": page_id, "id": page_id, "locationId": location,
+                                       "funnelId": bindings.get("funnelId"), "stepId": bindings.get("stepId")})
     if draft is None or hashlib.sha256(draft[1].encode()).hexdigest() != capture["pageContentDigest"]:
         raise InstallationBlocked(
             "The page saved in the CRM is not the approved page, so do not press Publish; send this to your operator.")
-    page_type = page_type_at_pointer(record)
-    if page_type not in ("published", "live"):
+    types = [page_type_at_pointer(record) for record in records]
+    if any(kind not in ("published", "live") for kind in types):
         raise InstallationBlocked(f"The newest saved version of your landing page is not published yet, so {click}")
     try:
         _public(plan, draft[1], False)
     except Exception:
         raise InstallationBlocked(
             f"{plan['url']} does not serve exactly the approved text button and code yet, so {click}") from None
+    version, page_type = records[-1]["pageVersion"], types[-1]
     actual = {"page_id": page_id, "location_id": location, "page_version": version, "page_type": page_type,
               "url": plan["url"], "source": "GET " + path, "observed_at": datetime.now(timezone.utc).isoformat()}
     require_published(capture["approvalRef"], actual, location_id=location, page_id=page_id,

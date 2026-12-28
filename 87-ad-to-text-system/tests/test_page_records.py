@@ -126,7 +126,7 @@ class PageRecordTests(unittest.TestCase):
         self.assertEqual(self.built, ["page-publish"])
         value = first["install/pageOperations/page-publish"]["value"]
         self.assertEqual((value["approvalRef"], value["pageId"], value["editorUrl"]),
-                         ("owner-ok", "page", f"{ORIGIN}/v2/location/loc/page-builder/page"))
+                         ("owner-ok", "page", f"{ORIGIN}/location/loc/page-builder/page"))
 
     def test_pause_stays_capture_only(self):
         with self.assertRaises(InstallationBlocked):
