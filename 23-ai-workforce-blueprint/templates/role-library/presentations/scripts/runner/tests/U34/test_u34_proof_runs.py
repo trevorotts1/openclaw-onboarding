@@ -136,11 +136,16 @@ def test_at44_a_row_missing_a_deliverable_or_signature_fails(tool):
 
 def test_the_six_runs_are_ten_forty_hundred_two_doors_and_one_openrouter_only(tool):
     six = tool.SIX
-    assert [s["slides"] for s in six] == [10, 10, 40, 40, 100, 100]
+    # The selling deck is the plan lane's own count for its talk length (30 min -> 45, the floor
+    # from 20 to 45 min), so the price and the real plan build the same deck.
+    assert [s["slides"] for s in six] == [10, 10, 45, 45, 100, 100]
     assert [s["door"] for s in six].count("openclaw") == 3
     assert [s["door"] for s in six].count("claude-nine") == 3
     assert all(s["mode"] == "ultra" for s in six)
     assert [s["run"] for s in six if s["openrouter_only"]] == ["signature-100-claude-nine"]
+    for spec in six:
+        # the slide count the row prints IS the count the plan lane builds for its minutes
+        assert spec["slides"] == tool.interview_helpers.plan_counts(tool.answers_for(spec)).slides
 
 def test_price_of_six_sums_the_live_price_into_one_line(tool):
     p = tool.price_of_six(fake_price)
@@ -156,3 +161,131 @@ def test_make_run_folder_is_made_once_and_keeps_the_answers(tool, tmp_path):
     again = tool.make_run_folder(spec, tmp_path / "runs" / spec["run"])
     assert again == root and (root / "RUN.json").read_text() == first
     assert json.loads(first)["mode"] == "ultra" and json.loads(first)["deliverables"] == []
+
+# --- the real-run ledger shapes (the L22b run-real ledger, 2026-12-28) ---------------------------
+
+def _ledger(root, lines):
+    (root / "ledger.jsonl").write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+
+def _done(t, unit, credits=0.0, dollars=0.0, **extra):
+    return {"t": t, "lane": "deck", "unit": unit, "event": "done", "rung": 1,
+            "file": "renders/x", "credits": credits, "dollars": dollars, **extra}
+
+def test_a_check_that_failed_then_passed_is_not_an_open_check_failure(tool, tmp_path):
+    """Real ledger: copy_check/slide-001 failed 6 tries, then ended done; no check was left open."""
+    root = tmp_path / "run"
+    root.mkdir()
+    _ledger(root, [
+        {"t": "2026-12-28T14:31:27-05:00", "lane": "deck", "unit": "copy_check/slide-001", "event": "failed",
+         "rung": 1, "reason": "x", "credits": 0.0, "dollars": 0.0, "tag": "a"},
+        {"t": "2026-12-28T14:43:32-05:00", "lane": "deck", "unit": "copy_check/slide-001", "event": "done",
+         "rung": 1, "file": "checks/copy-slide-001.json", "credits": 0.0, "dollars": 0.0},
+        {"t": "2026-12-28T14:46:57-05:00", "lane": "deck", "unit": "picture_check/slide-001", "event": "done",
+         "rung": 1, "file": "checks/picture-slide-001.json", "credits": 0.0, "dollars": 0.0},
+        # a slide whose picture check is still being worked on is the one OPEN check failure
+        {"t": "2026-12-28T15:09:36-05:00", "lane": "deck", "unit": "picture_check/slide-008", "event": "started", "rung": 1},
+        {"t": "2026-12-28T15:09:37-05:00", "lane": "deck", "unit": "picture_check/slide-008", "event": "failed",
+         "rung": 1, "reason": "x", "redo": "picture/slide-008", "credits": 0.0, "dollars": 0.0},
+        {"t": "2026-12-28T15:11:36-05:00", "lane": "deck", "unit": "picture_check/slide-008", "event": "started", "rung": 1},
+    ])
+    facts = tool.facts_from_run(root, {"slides": 10})
+    assert facts["checks_failed"] == 1
+
+def test_a_checkout_page_is_not_a_check_unit(tool, tmp_path):
+    root = tmp_path / "run"
+    root.mkdir()
+    _ledger(root, [
+        {"t": "2026-12-28T15:09:37-05:00", "lane": "checkout_page", "unit": "page/checkout", "event": "failed",
+         "rung": 1, "reason": "x", "credits": 0.0, "dollars": 0.0},
+    ])
+    assert tool.facts_from_run(root, {"slides": 10})["checks_failed"] == 0
+
+def test_cost_sums_credits_at_the_runs_credit_rate_and_dollars_apart(tool, tmp_path):
+    """Real ledger: picture done lines carry credits 11.16 with dollars 0.0; cost is not None."""
+    root = tmp_path / "run"
+    (root / "plan").mkdir(parents=True)
+    (root / "plan" / "cost.json").write_text(json.dumps({"guess": 1.55, "usd_per_credit": 0.005, "line": ""}))
+    _ledger(root, [
+        _done("2026-12-28T14:46:10-05:00", "picture/slide-001", credits=11.16, dollars=0.0),
+        _done("2026-12-28T14:46:57-05:00", "voice/slide-001", credits=0.0, dollars=0.25),
+    ])
+    facts = tool.facts_from_run(root, {"slides": 10})
+    assert facts["cost_usd"] == pytest.approx(11.16 * 0.005 + 0.25, abs=1e-6)
+    assert facts["credits_per_slide"] == pytest.approx(11.16 / 10, abs=1e-4)
+
+def test_picture_seconds_are_keyed_by_the_submitted_model_and_voice_by_submitting(tool, tmp_path):
+    root = tmp_path / "run"
+    root.mkdir()
+    _ledger(root, [
+        {"t": "2026-12-28T14:45:27-05:00", "lane": "deck", "unit": "picture/slide-001", "event": "submitting",
+         "rung": 1, "tag": "t1", "model": "gpt-image-2-6/sunburst-text-to-image"},
+        {"t": "2026-12-28T14:45:27-05:00", "lane": "deck", "unit": "picture/slide-001", "event": "submitted",
+         "rung": 1, "tag": "t1", "task_id": "k1", "model": "gpt-image-2-6/sunburst-text-to-image"},
+        _done("2026-12-28T14:46:10-05:00", "picture/slide-001", credits=11.16),
+        {"t": "2026-12-28T14:50:00-05:00", "lane": "speech", "unit": "voice/slide-001", "event": "submitting",
+         "rung": 1, "tag": "t2"},
+        _done("2026-12-28T14:50:07-05:00", "voice/slide-001", dollars=0.1),
+    ])
+    facts = tool.facts_from_run(root, {"slides": 10})
+    assert facts["kie_seconds_per_picture"] == {"gpt-image-2-6/sunburst-text-to-image": 43.0}
+    assert facts["voice_seconds_per_slide"] == 7.0
+
+def test_openrouter_balance_reads_credits_minus_usage_without_needing_a_key(tool):
+    class Reply:
+        def __init__(self, body):
+            self.body = json.dumps(body).encode()
+        def read(self):
+            return self.body
+        def __enter__(self):
+            return self
+        def __exit__(self, *exc):
+            return False
+    seen = []
+    def opener(req, timeout=15):
+        seen.append(req.full_url)
+        return Reply({"data": {"total_credits": 30.0, "total_usage": 2.6567}})
+    assert tool.openrouter_balance("sk-fake", opener=opener) == 27.3433
+    assert seen == ["https://openrouter.ai/api/v1/credits"]
+    assert tool.openrouter_balance("", opener=opener) is None      # no key, no call
+    assert tool.openrouter_balance("sk-fake", opener=lambda *a, **k: (_ for _ in ()).throw(OSError())) is None
+
+def test_not_enough_money_wrap_counts_the_402_replies_of_the_openrouter_only_row(tool):
+    class Boom(Exception):
+        code = 402
+    class Inner:
+        calls = 0
+        def open(self, request, timeout=None):
+            Inner.calls += 1
+            if Inner.calls <= 2:
+                raise Boom()
+            return "stream"
+    wrapped = tool._NotEnoughMoney(Inner())
+    for _ in range(3):
+        try:
+            wrapped.open({})
+        except Boom:
+            pass
+    assert wrapped.count == 2
+    spec = tool.SIX[-1]
+    row = tool.row_for(spec, {"deliverables": [{"path": "delivery/deck.pptx", "bytes": 1}],
+                             "signature": "opus-chain", "balance_at_start": 27.34,
+                             "not_enough_money_replies": wrapped.count})
+    assert row["openrouter_only"] is True and row["balance_at_start"] == 27.34
+    assert row["not_enough_money_replies"] == 2
+
+def test_router_token_comes_from_the_hosts_own_key_helper_and_is_never_logged(tool, tmp_path, monkeypatch):
+    helper = tmp_path / "key-helper.sh"
+    helper.write_text("#!/bin/sh\necho fake-router-token\n")
+    helper.chmod(0o700)
+    settings = tmp_path / ".claude-nine" / "settings.json"
+    settings.parent.mkdir()
+    settings.write_text(json.dumps({"apiKeyHelper": str(helper)}))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.delenv("NINEROUTER_API_KEY", raising=False)
+    assert tool.router_token() == "fake-router-token"
+
+def test_openclaw_door_box_ignores_a_claude_nine_loopback_env(tool, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:20128/v1")
+    monkeypatch.setenv("PRESENTATION_HOST", "claude-nine")
+    box = tool._openclaw_door_box()
+    assert box.kind == "openclaw"
