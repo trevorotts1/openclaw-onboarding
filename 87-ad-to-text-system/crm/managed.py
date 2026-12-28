@@ -460,20 +460,20 @@ class ManagedClient:
                                  known_id=agent_id)
 
     def ensure_guarded_workflow(self, plan, bindings, state):
-        from .provider import workflow_digest
         if _is_external(plan, bindings):
             self._require_external_routes(require_api=False)
         if self.routes.get("workflowDriver") == "skill44-draft":
             from .skill44 import Workflow
             return Workflow(self).create(plan, bindings, state)
-        fields = ("workflowFolderId", "definition", "status")
+        # The journal is on disk, so it keeps the checked digest and never the definition.
+        fields = ("workflowFolderId", "workflowDigest", "status")
         observed = capture_operation(self, state, "workflow-create", plan, bindings, fields)
-        if (not isinstance(observed.get("definition"), dict)
+        if (not observed.get("workflowDigest")
                 or observed.get("status") not in ("draft", "published")
                 or (observed["status"] != "draft" and "workflow-published" not in state.state["operations"])):
             raise InstallationBlocked("Captured workflow lacks the expected guard graph and scoped draft status")
         return {"id": observed["id"], "workflowFolderId": native_id(observed["workflowFolderId"]),
-                "workflowDigest": workflow_digest(observed["definition"], self)}
+                "workflowDigest": observed["workflowDigest"]}
 
     def verify_agent(self, plan, bindings, readiness, *, armed):
         from .activation import verify_agent
@@ -757,6 +757,14 @@ class ManagedClient:
             return self._receipt(plan, key, bindings["pageId"], **observed) if observed else None
         raise InstallationBlocked(f"No supported managed readback for {name}")
 
+    def _saved_steps(self, plan, bindings):
+        """The guard step exactly as saved: the other readbacks show a bound credential as unbound."""
+        if self.routes.get("workflowDriver") == "skill44-draft":
+            from .skill44 import Workflow, _six_steps
+            return _six_steps(self, Workflow(self).read(native_id(bindings["workflowId"]))[0])
+        observed = run_capture(self, "workflow-definition", plan, bindings) or {}
+        return (observed.get("definition") or {}).get("actions")
+
     def mutate(self, name, plan, bindings, key):
         if _is_external(plan, bindings) and (name.startswith("agent-") or name == "handoff-active"):
             raise InstallationBlocked(f"External installations do not support the native {name} operation")
@@ -770,6 +778,9 @@ class ManagedClient:
                 self.validate_restore(plan, bindings)
             if name in ("agent-arm", "workflow-published") and not plan.get("publish"):
                 raise InstallationBlocked("Captured native activation requires publication approval")
+            if name == "workflow-published" and not _is_external(plan, bindings):
+                from .routes import require_bound_guard
+                require_bound_guard(lambda: self._saved_steps(plan, bindings), lambda: self._section("guard"))
             run_capture(self, name, plan, bindings, mutate=True)
             receipt = self.observe(name, plan, bindings, key)
             if not receipt:
