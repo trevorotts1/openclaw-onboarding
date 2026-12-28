@@ -77,7 +77,9 @@ drives the browser, pastes the code, and handles all the clicks and navigation.
 > **ENGINE (operator decision 2026-11-08; supersedes the old v4.0 lane order):**
 > Use a proven API/official MCP/Skill 44 operation first. For UI-only work,
 > use a ready **Playwright recipe first**, then the current OpenClaw Chrome
-> extension, then managed Agent Browser, then enabled computer use. Consult
+> extension, then managed Agent Browser, then enabled computer use. The run
+> stops only when the capability probe verifies zero lanes (fail closed).
+> Consult
 > `tools/playwright_recipes/route.py` using current per-location capability
 > receipts. Read `references/PLAYWRIGHT-BUILD-STATUS.json` for its current_feature_progress control-by-control update, frozen operation audit and `references/PLAYWRIGHT-RECIPES.md` for named recipes, intake,
 > invocation, recovery and the honest coverage table. Native form scheduling and

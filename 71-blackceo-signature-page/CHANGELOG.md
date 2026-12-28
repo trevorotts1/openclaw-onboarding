@@ -1,3 +1,8 @@
+## [1.3.66] - 2026-12-28 - external authority re-pinned after the Skill 74 loader-path change
+
+- `references/external-authorities.json`: `skill-74-kie-live-adapter` (`74-kie-live-adapter/scripts/kie_live_adapter.py`) re-stamped to blob 71b4cd89f5d8f5bf5647ddee37eaf303317ce85b (checked_on 2026-12-28). The adapter changed after 9d3094fc7 (embedded loader and policy roots now resolve through `Path(here).resolve().parents`); pin was last stamped at b1eca8694. Skill 74 version is v1.1.38 (bumped in 58d56d2af). No Skill 71 code change.
+- Version bump 1.3.65 -> 1.3.66: `VERSION`, `skill-version.txt`, `SKILL.md` frontmatter.
+
 ## [1.3.65] - 2026-12-26 - external authorities re-pinned again after the 74 live price snapshot refresh, the max_mode request field and the veo3_lite family mapping
 
 - `references/external-authorities.json`: `kie-prompt-enforcer` (`shared-utils/kie_prompt_enforcer.py`) re-stamped to blob e4feb4e3824d83851cc9c33f22e0b1ac9075f01a (checked_on 2026-12-26). The regenerated enforcer table now carries `veo-3-1`: 5000, read from the Skill 67 `veo3_lite` owner prompt cap.
