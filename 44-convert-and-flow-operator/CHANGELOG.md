@@ -6,6 +6,7 @@
 - WF-18 is stricter: the export now holds the triggers, so the `--deps` list must also name the objects the triggers point to (tag, form, calendar). An older list that named only step objects fails.
 - WF-3 needs a live trigger record. WF-4 judges every trigger: a DRAFT build with any active trigger fails, and a LIVE build with only some active goes to a human. WF-7 counts workflow steps only; WF-5, WF-6 and WF-22 no longer read trigger records.
 - `workflows update` refuses a saved raw `?includeTriggers=true` reply. WF-12, WF-18, WF-22 and WF-25 go to a human on an export with no steps. WF-24 also checks the record's `belongs_to` and `active`.
+- Snapshots no longer hold webhook security values (`authorization` and secret-named headers are replaced by a marker). `restore` puts the live value back only for the same step id and URL, else it refuses and names the steps to re-enter. Snapshots already on disk are not changed.
 - An If/Else with an empty branch, or three or more branches, still fails, now as `ADVANCED_CANVAS_UNSUPPORTED` with a "not supported yet" message.
 
 ## [v2.1.61] - 2026-12-25 - word choices {a|b|c} are resolved before an SMS or email is sent
