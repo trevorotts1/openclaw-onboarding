@@ -17,7 +17,7 @@ import urllib.request
 from typing import Any, Optional
 
 from cli_anything.gohighlevel.utils.safety_gate import check_write, SafetyRefused
-from cli_anything.gohighlevel.internal.adapter import InternalAdapter
+from cli_anything.gohighlevel.internal.adapter import InternalAdapter, drop_read_only_triggers
 from cli_anything.gohighlevel.internal.adapter_types import AdapterResult, AdapterError
 from cli_anything.gohighlevel.internal.transport import InternalTransport
 from cli_anything.gohighlevel.internal.endpoints import BASE_URL as _BASE_URL
@@ -184,6 +184,8 @@ class InternalGHLClient:
         network call is made.
         """
         url = f"{BASE_URL}{path}"
+        if method == "PUT":
+            body = drop_read_only_triggers(body)
         try:
             check_write(method, url, body, location_id=self.location_id, workflow_name=workflow_name)
         except SafetyRefused as exc:
@@ -228,13 +230,13 @@ class InternalGHLClient:
         except Exception as ex:
             return {"_error": True, "message": str(ex)}
 
-    def get_workflow(self, wf_id: str) -> "AdapterResult":
+    def get_workflow(self, wf_id: str, include_triggers: bool = False) -> "AdapterResult":
         """Get a workflow by ID via the InternalAdapter (read-only).
 
         Returns AdapterResult. Supports .get(key) for backward compat with
         callers that treat the result as a dict (delegates to result.data).
         """
-        return self._adapter.get_workflow(wf_id)
+        return self._adapter.get_workflow(wf_id, include_triggers)
 
     def put_workflow(self, wf_id: str, body: dict) -> "AdapterResult":
         """PUT a workflow body via the InternalAdapter (write-gated)."""

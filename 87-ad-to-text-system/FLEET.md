@@ -23,6 +23,19 @@ For production also supply pilotRef, qcModel, reviewer, implementer, lowerCostRe
 
 Run `python3 -B release_packet.py STAGE RECORD SIGNING_KEY NEW_SERVER_FILE` only with actual release authority. The command writes a local private packet without starting a service. Install each configuration in its own trust boundary. Preserve exact JSON strings in the server environment. A changed profile, pilot list, service key set, guide manifest or paired version needs a new signed packet. Never disable signature verification to recover access.
 
+## Give Command Center the receiver's keyring
+
+Command Center verifies every signed incoming text itself. Without `AD_TO_TEXT_GHL_KEYRING` in its server environment it answers 403 "Signed inbound verification key is unavailable". The value is the same absolute path as `AD_TO_TEXT_GHL_KEYRING` in the receiver settings (see [EVENTS.md](EVENTS.md)). Command Center must run on a host and under a service account that can read that file. It is not part of the signed packet.
+
+- Production: add `AD_TO_TEXT_GHL_KEYRING='/absolute/private/keyring.json'` to the Command Center settings file named by commandCenterEnvFile, next to the other independently provisioned server settings, before running provision.py. Provisioning and `--check` refuse a missing or different value.
+- Pilot: the host settings file is frozen, so `owner_install.py bind --receiver-settings RECEIVER_SETTINGS` writes the path to `registration/ghl-keyring-path.txt` (mode 0600) for the pilot launcher. Only a Command Center version that contains unit P5-FIX reads this file. That unit is not on Command Center main yet, so on main today the pilot still has no keyring. Provisioning refuses a missing, damaged or different file.
+
+A pilot that was bound before this file existed, or whose bind stopped before writing it, is repaired by running the same bind command again with the same evidence folder, destination, `--state-dir` and `--receiver-settings`. When the registration folder already exists, bind writes only the missing `ghl-keyring-path.txt`, contacts nothing and changes no other file. It refuses, and names the file, if any other registration file is missing or differs. If `ghl-keyring-path.txt` itself is damaged, not mode 0600 or names another file, remove that one file and run bind again.
+
+Key rotation needs no path change or restart: the receiver replaces the file at the same path and Command Center reads it for every message. If you move the keyring, update the receiver settings and the Command Center value together, then restart both.
+
+Each discovered key carries a local expiry 30 days after discovery or renewal. In the last 7 days the receiver's route report fetches the key again and renews it if the key service still returns the identical key, trying at most hourly. A signed callback for an expired key makes the receiver fetch it again and renew it only after the signature verifies with the fetched key. A failed fetch leaves the record as it was and refuses the callback. If the receiver was off past an expiry, the route report does not renew that key: the next signed text does, so send one test text to the managed line and check the key's expiresAt before preparing a campaign. To revoke a key, set its active value to false. It stays refused and is never fetched again. Do not delete the record, because a deleted key can be discovered again.
+
 ## Central account activation
 
 Use the signed centralOrigin HTTPS origin with no path or trailing slash. It must match ATS_ORIGIN on the single Vercel project. Each registration uses the verified direct Command Center origin and owner. Follow central/README.md in the Command Center repo to register the signed release using the trusted operator environment. Keep PORTAL keys server-side. A different owner, grant, origin or release requires coordinated revocation. The guideRoot is an offline signing input. Only the shared private media library serves playback.
