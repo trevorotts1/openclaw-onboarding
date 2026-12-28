@@ -18,6 +18,7 @@ import provision
 
 HOST = "cc.example.org"
 LINE = "+12025550100"
+GUARD = "https://private.example.test/v1/guard"
 
 
 class KeyringSetting(unittest.TestCase):
@@ -63,7 +64,7 @@ class KeyringSetting(unittest.TestCase):
         state = self.root/"s"
         state.mkdir(mode=0o700)
         receiver = dict(AD_TO_TEXT_GHL_KEYRING=str(keyring), AD_TO_TEXT_RECEIVER_SOCKET=str(state/"rx.sock"))
-        lanes = {"writer": str(self.put("writer.json", {})), "backfill": str(self.put("backfill.json", {})),
+        lanes = {"writer": str(self.put("writer.json", {"AD_TO_TEXT_GUARD_URL": GUARD})), "backfill": str(self.put("backfill.json", {})),
                  "receiver": str(self.put("receiver.json", receiver))}
         return profile, settings, keyring, state, lanes
 
