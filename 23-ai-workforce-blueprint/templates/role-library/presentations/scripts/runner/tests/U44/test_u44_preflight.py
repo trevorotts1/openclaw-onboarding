@@ -325,3 +325,28 @@ def test_gated_lane_forwards_after_and_only_holds_its_own_ticked_lane(tmp_path):
     assert missing.value.lane == "video" and missing.value.tool == "ffmpeg"
     back = preflight.gated(module, "video", probe=lambda tool: True)
     assert back.units(tmp_path, ["deck", "video"]) == ["unit"]
+
+# ---- the picture_reader producer: a finished interview records the reader in RUN.json ---------------
+
+def test_a_run_from_a_finished_interview_records_the_picture_reader_so_preflight_finds_it(tmp_path):
+    from runner.run_folder import ensure_run_from_interview
+
+    root = tmp_path / "interview-run"
+    (root / "working" / "interview").mkdir(parents=True)
+    (root / "working" / "copy").mkdir(parents=True)
+    (root / "plan").mkdir()
+    (root / "plan" / "cost.json").write_text(json.dumps({"guess": 1.0, "usd_per_credit": 0.005}))
+    (root / "working" / "interview" / "intake_ledger.json").write_text(
+        json.dumps({"status": "complete", "complete": True}))
+    (root / "working" / "interview" / "intake_transcript.json").write_text(
+        json.dumps({"format": "sp-intake-transcript-v1", "driver_signature": "sig"}))
+    (root / "working" / "copy" / "intake.json").write_text(json.dumps({
+        "interview_confirmed": True, "deck_type": "presentation",
+        "answers": {"picture_model": "sunburst", "deliverables": []}}))
+
+    ensure_run_from_interview(root)
+    run = json.loads((root / "RUN.json").read_text())
+    assert run["models"].get("picture_reader") == "checker"
+    assert preflight.default_probe("picture_reader", root, environ={}) is True
+    report = preflight.check(root, probe=lambda tool: tool == "picture_reader")
+    assert [m for m in report.missing if m.tool == "picture_reader"] == []
