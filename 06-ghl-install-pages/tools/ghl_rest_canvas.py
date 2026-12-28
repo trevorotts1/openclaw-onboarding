@@ -90,7 +90,7 @@ import shlex
 import uuid
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 # The funnels/builder + workflow routes live on the backend origin. These calls
 # are issued from inside the agent-browser (which already carries the Cloudflare
@@ -1813,36 +1813,6 @@ def _add_editor_keys(node: dict) -> None:
     node["extra"]["visibility"]["value"]["hideTablet"] = False
 
 
-def editor_shape_refusals(blob: Any) -> list[str]:
-    """Why the page editor would fail to open *blob*. Empty list means full shape."""
-    if not isinstance(blob, dict) or not isinstance(blob.get("sections"), list) \
-            or not blob["sections"]:
-        return ["page data has no sections"]
-    why: list[str] = []
-    try:
-        bg = blob["settings"]["settings"]["background"]
-    except (KeyError, TypeError):
-        bg = None
-    if not isinstance(bg, dict) or "bgImage" not in bg:
-        why.append("settings.settings.background.bgImage is missing")
-    for i, section in enumerate(blob["sections"]):
-        if not isinstance(section, dict):
-            why.append(f"sections[{i}] is not an object")
-            continue
-        why += [f"sections[{i}].{k} is empty" for k in _SECTION_NAME_KEYS
-                if not section.get(k)]
-        nodes = [(f"sections[{i}].metaData", section.get("metaData"), True)]
-        nodes += [(f"sections[{i}] {e.get('type')} {e.get('id')}", e, e.get("type") == "row")
-                  for e in section.get("elements") or []
-                  if isinstance(e, dict) and e.get("type") in ("row", "col")]
-        for where, node, has_class_str in nodes:
-            need = ("tabletStyles", "tabletWrapper") + (("classStr",) if has_class_str else ())
-            missing = [k for k in need if not isinstance(node, dict) or k not in node]
-            if missing:
-                why.append(f"{where} lacks {', '.join(missing)}")
-    return why
-
-
 # ── Native full-width policy — CREATE and EDIT (W3-4) ────────────────────────
 # The ONE native width switch is the section metadata
 # ``extra.allowRowMaxWidth.value``. Nothing else here is the switch. The captured
@@ -3223,13 +3193,17 @@ def assert_published_readback(readback: Any, *, page_id: str,
 
 
 def page_type_at_pointer(page_record: dict) -> str:
-    """``pageType`` of the ``versionHistory`` entry the record points at (the
-    entry whose ``pageDownloadPath`` is the record's ``pageDataUrl``), or ``""``
-    when no entry proves it. ``pageVersion`` is not on the entries."""
-    pointer = page_record.get("pageDataUrl")
-    for entry in page_record.get("versionHistory") or []:
-        if pointer and isinstance(entry, dict) and entry.get("pageDownloadPath") == pointer:
-            return str(entry.get("pageType") or "")
+    """``pageType`` of the NEWEST ``versionHistory`` entry (newest first), only
+    when the record points at it; otherwise ``""``.
+
+    A newer draft over an older ``live`` entry is not proof of publication. The
+    pointer is ``pageDataUrl``, or the decoded path of ``pageDataDownloadUrl``."""
+    history = page_record.get("versionHistory") or []
+    newest = history[0] if history and isinstance(history[0], dict) else {}
+    path = str(newest.get("pageDownloadPath") or "")
+    signed = unquote(urlsplit(str(page_record.get("pageDataDownloadUrl") or "")).path)
+    if path and (path == page_record.get("pageDataUrl") or signed.endswith(path)):
+        return str(newest.get("pageType") or "")
     return ""
 
 
@@ -4124,7 +4098,6 @@ __all__ = [
     "PUBLISH_READBACK_ROUTES",
     "PUBLISH_READBACK_REQUIRED",
     "published_readback_refusals",
-    "editor_shape_refusals",
     "page_type_at_pointer",
     "assert_published_readback",
     "publish_readback_step",

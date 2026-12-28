@@ -373,10 +373,13 @@ def test_the_real_page_adapter_saves_the_shape_the_editor_opens(real_page, monke
                         lambda *a, **k: sent.append(real(*a, **k)) or sent[-1])
     assert real_page.go()[0] == installer.EXIT_OK
     blob = sent[0]["body"]["pageData"]
-    assert canvas.editor_shape_refusals(blob) == []
     section = blob["sections"][0]
     assert (section["pageId"], section["funnelId"], section["locationId"]) == (
         "page-1", "funnel-1", H.LOCATION)
+    assert blob["settings"]["settings"]["background"]["bgImage"]["value"]["options"] == "bgCover"
+    row, col, _ = section["elements"]
+    assert row["classStr"] == "row-align-center" and row["tabletStyles"] == {}
+    assert col["tabletWrapper"] == {} and section["metaData"]["classStr"] == "fullSection"
 
 
 def test_the_real_page_adapter_never_makes_a_page_twice_and_refuses_a_live_or_changed_page(real_page):

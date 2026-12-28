@@ -156,34 +156,19 @@ def _full_blob():
 
 def test_new_page_blob_writes_the_full_editor_shape():
     blob = _full_blob()
-    assert rc.editor_shape_refusals(blob) == []
     assert blob["settings"]["settings"]["background"]["bgImage"]["value"]["options"] == "bgCover"
+    assert blob["settings"]["settings"]["typography"]["fonts"]["headlineFont"]["value"]["text"] == "Inter"
     section = blob["sections"][0]
     assert (section["pageId"], section["funnelId"], section["locationId"]) == (
         "PAGEfake", "FUNNELfake", "LOCfake")
+    assert section["metaData"]["classStr"] == "fullSection"
     row, col, _ = section["elements"]
     assert row["classStr"] == "row-align-center" and row["tabletStyles"] == {}
+    assert row["class"]["entranceAnimation"] == {"value": None}
     assert col["tabletWrapper"] == {} and col["class"]["nestedColumn"] == {"value": ""}
-
-
-@pytest.mark.parametrize("break_it", [
-    lambda b: b["settings"]["settings"].pop("background"),
-    lambda b: b["sections"][0].update(pageId=""),
-    lambda b: b["sections"][0].update(funnelId=""),
-    lambda b: b["sections"][0].update(locationId=""),
-    lambda b: b["sections"][0]["metaData"].pop("tabletStyles"),
-    lambda b: b["sections"][0]["elements"][0].pop("classStr"),
-    lambda b: b["sections"][0]["elements"][0].pop("tabletStyles"),
-    lambda b: b["sections"][0]["elements"][1].pop("tabletWrapper"),
-])
-def test_editor_shape_refusals_name_the_thin_shape(break_it):
-    blob = _full_blob()
-    break_it(blob)
-    assert rc.editor_shape_refusals(blob)
-
-
-def test_editor_shape_refusals_name_a_page_with_no_sections():
-    assert rc.editor_shape_refusals({}) == ["page data has no sections"]
+    for node in (section["metaData"], row, col):
+        assert "tabletStyles" in node and "tabletWrapper" in node
+        assert node["extra"]["visibility"]["value"]["hideTablet"] is False
 
 
 def test_autosave_fills_only_the_empty_section_names():

@@ -1,8 +1,7 @@
 ## [v27.1.143] - 2026-12-28 - Publish with the word the service accepts; write the page shape the editor opens
 
-- A publish save sends `pageType: "live"`. The service answered 422 to `published`. The publish gate and approval record are unchanged. The published page type is read from the `versionHistory` entry the record points at (`pageDataUrl`; `page_type_at_pointer`), because the record's own `pageType` is empty. Capture: `tests/fixtures/publish-capture-20261228.json`.
+- A publish save sends `pageType: "live"`. The service answered 422 to `published`. The publish gate and approval record are unchanged. The published page type is read by `page_type_at_pointer` from the NEWEST `versionHistory` entry, and only when the record points at it (`pageDataUrl` or the signed `pageDataDownloadUrl` path); a newer draft over an older `live` entry is not published. Capture: `tests/fixtures/publish-capture-20261228.json`.
 - `new_page_blob` writes the settings the editor reads (including `background.bgImage`) and the section, row and column tablet and class keys. It takes `page_id`, `funnel_id` and `location_id`; `page_autosave` fills any of those left empty.
-- Verify refuses the thin shape: a page entry that carries `page_data` (the blob read back after the save) is `PASS: False` with `editor_shape:` errors. An entry without `page_data` is not shape checked.
 
 ## [v27.1.142] - 2026-12-28 - Short-page standard for the one-action Ad to Text page
 

@@ -253,6 +253,18 @@ def test_readback_without_live_at_the_pointer_is_not_published(record):
     assert rc.published_readback_refusals(_readback(record), page_id=PAGE)
 
 
+def test_a_newer_draft_over_an_older_live_entry_is_not_published():
+    record = _page_record("path/1", "draft", "live")
+    assert rc.page_type_at_pointer(record) == ""
+    assert rc.published_readback_refusals(_readback(record), page_id=PAGE)
+
+
+def test_the_pointer_also_matches_through_the_signed_url():
+    record = _page_record(None, "live")
+    record["pageDataDownloadUrl"] = "https://blob.invalid/o/path%2F0?alt=media"
+    assert rc.page_type_at_pointer(record) == "live"
+
+
 def test_page_autosave_default_is_draft(store):
     assert _autosave(publish=False)["body"]["pageType"] == "draft"
 
