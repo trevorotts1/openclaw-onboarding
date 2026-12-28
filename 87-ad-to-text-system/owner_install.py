@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 from isolation import EDGE_FILE, LANES, access_record, check_lane, private
 from owner_binding import plugin_entry, read_environment, require, unique, verify_host, verify_owner_line, verify_pilot_line
-from provision import (SettingError, encode, identity, keyring_path, read, roster as validate_roster,
+from provision import (SettingError, encode, identity, keyring_path, private_0600, read, roster as validate_roster,
                        save, state_path)
 
 
@@ -268,6 +268,32 @@ def write_text(path, content):
         os.fsync(out.fileno())
 
 
+def write_pointer(path, keyring):
+    """Replace in one step, so a cut-off write never leaves a partial pointer."""
+    temporary = path.with_name(".ghl-keyring-path.tmp")
+    temporary.unlink(missing_ok=True)
+    write_text(temporary, keyring + "\n")
+    os.replace(temporary, path)
+
+
+def restore_pointer(output, files, keyring):
+    """A registration bound before the pointer existed, or cut off: add only the pointer."""
+    for name, text in files.items():
+        if not os.path.lexists(output/name) or private(output/name).read_bytes() != text.encode():
+            raise SettingError(f"registration/{name} is missing or differs from what bind writes "
+                               "from these inputs. Nothing was written.")
+    pointer = output/"ghl-keyring-path.txt"
+    if not os.path.lexists(pointer):
+        write_pointer(pointer, keyring)
+        return
+    try:
+        require(private_0600(pointer).read_bytes() == (keyring + "\n").encode())
+    except (OSError, ValueError):
+        raise SettingError("registration/ghl-keyring-path.txt is damaged, not mode 0600 or names "
+                           "another keyring. Remove that one file, then run bind again. "
+                           "Nothing was written.") from None
+
+
 def host_receipt(plan, target, settings):
     return {"schema":"ats.disabled-host.v1", "enabled":False, "bound":False,
             "installationId":plan["installationId"], "settingsSha256":fingerprint(settings),
@@ -356,11 +382,16 @@ def bind(folder, target, *, state_dir=None, receiver_settings=None):
     services = read(folder/"pilot-services.json")
     require_reservation(target,plan,services)
     require(not services["permissionRevision"].startswith("setup-"))
+    output = target/"registration"
+    env_path = output/"command-center.env"
+    registered = output.exists()
     grant_fields = {}
     if (folder/"pilot-scope.json").exists() or services.get("pilotEveryMessage") is True:
         from pilot_grant import reviewed_directory, validate_candidate
         grant_dir = reviewed_directory(folder)
-        grant = validate_candidate(folder,grant_dir,services,target)
+        # A rerun adds only the pointer, so a grant that has expired since must not block it.
+        grant = (read(grant_dir/"grant.json") if registered
+                 else validate_candidate(folder,grant_dir,services,target))
         grant_fields = {"ownerEvidenceDir":str(folder), "pilotBoardDir":str(target),
                         "pilotGrantDir":str(grant_dir), "pilotGrantSha256":fingerprint(grant)}
     roster = service_roster(plan, who, services)
@@ -370,46 +401,65 @@ def bind(folder, target, *, state_dir=None, receiver_settings=None):
     env, account = identity(roster)
     state_dir = state_dir if state_dir is not None else target/"state"
     socket_path = str(state_dir/"rx.sock")
-    state_path(state_dir, account, socket_path)
-    require(state_dir.stat().st_dev == target.stat().st_dev)
-    access = {name:access_record({**env, EDGE_FILE:path}, LANES[name]) for name,path in access_files.items()}
-    for field in ("tokenId","clientId","clientSecret"):
-        require(len({item[field] for item in access.values()}) == len(access))
-    # Only the operator handling central registration has the portal secret.
-    # This installation needs the policy UUID and nothing else.
-    portal = read(folder/"portal-access.json")
-    require(set(portal) == {"portalTokenId"})
-    token_id = portal["portalTokenId"]
-    require(re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}",token_id))
-    require(all(item["tokenId"] != token_id for item in access.values()))
-    access["portal"] = {"role":"PORTAL","tokenId":token_id}
-    audience = verify_routes(plan, direct, old, who["ownerSubject"], access)
+    if registered:
+        # Keep the audience the first bind verified. A rerun contacts nothing.
+        private(output, True)
+        try:
+            registry = json.loads(read_environment(env_path)["MC_TENANT_REGISTRY_JSON"])
+            audience = registry[plan["requestedHost"]]["audience"]
+        except (OSError, ValueError, KeyError):
+            raise SettingError("registration/command-center.env is missing or damaged. "
+                               "Nothing was written.") from None
+    else:
+        state_path(state_dir, account, socket_path)
+        require(state_dir.stat().st_dev == target.stat().st_dev)
+        access = {name:access_record({**env, EDGE_FILE:path}, LANES[name]) for name,path in access_files.items()}
+        for field in ("tokenId","clientId","clientSecret"):
+            require(len({item[field] for item in access.values()}) == len(access))
+        # Only the operator handling central registration has the portal secret.
+        # This installation needs the policy UUID and nothing else.
+        portal = read(folder/"portal-access.json")
+        require(set(portal) == {"portalTokenId"})
+        token_id = portal["portalTokenId"]
+        require(re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}",token_id))
+        require(all(item["tokenId"] != token_id for item in access.values()))
+        access["portal"] = {"role":"PORTAL","tokenId":token_id}
+        audience = verify_routes(plan, direct, old, who["ownerSubject"], access)
     scope, settings = host_settings(plan, who, old, database, audience)
     staged = target/"disabled-host"
     if staged.exists():
         private(staged, True)
         require(read(staged/"receipt.json") == host_receipt(plan,target,settings))
         require(private(staged/"command-center.env").read_text() == setting_text(settings))
-    output = target/"registration"
+    def stored(data):
+        return encode(data) + "\n"
+    files = {
+        "command-center.env": setting_text(settings),
+        "pilot-roster.json": stored([roster]),
+        "service-access.json": stored(access_files),
+        "state-paths.json": stored({"stateDir":str(state_dir),"receiverSocket":socket_path}),
+        "profile-fields.json": stored(roster),
+        "dispatch-settings.json": stored({"AD_TO_TEXT_PYTHON":plan["python"],"TMPDIR":str(target/"tmp")}),
+        "provision-fields.json": stored({"commandCenterEnvFile":str(env_path),
+            "rosterFile":str(output/"pilot-roster.json"), "accessFiles":access_files,
+            "pilotLineFile":str(folder.parent/"line-ref.json"),
+            "installationId":scope["installationId"], "stateDir":str(state_dir),
+            **grant_fields,
+            "registration":{**scope,"host":host,"ownerSubject":who["ownerSubject"]},
+            "openclaw":{"transportFile":str(folder/"transport.json"),"dispatchFile":str(target/"gateway/dispatch.json")},
+            "settings":{"dispatch":str(output/"dispatch-settings.json")}}),
+    }
+    if registered:
+        restore_pointer(output, files, keyring)
+        return
     output.mkdir(mode=0o700, exist_ok=False)
-    env_path = output/"command-center.env"
-    write_host(env_path, settings)
+    write_text(env_path, files.pop("command-center.env"))
     verify_host(env_path, roster)
+    for name, text in files.items():
+        write_text(output/name, text)
     # The pilot launcher hands this path to Command Center as AD_TO_TEXT_GHL_KEYRING.
-    write_text(output/"ghl-keyring-path.txt", keyring+"\n")
-    save(output/"pilot-roster.json", [roster])
-    save(output/"service-access.json", access_files)
-    save(output/"state-paths.json", {"stateDir":str(state_dir),"receiverSocket":socket_path})
-    save(output/"profile-fields.json", roster)
-    save(output/"dispatch-settings.json", {"AD_TO_TEXT_PYTHON":plan["python"],"TMPDIR":str(target/"tmp")})
-    save(output/"provision-fields.json", {"commandCenterEnvFile":str(env_path),
-        "rosterFile":str(output/"pilot-roster.json"), "accessFiles":access_files,
-        "pilotLineFile":str(folder.parent/"line-ref.json"),
-        "installationId":scope["installationId"], "stateDir":str(state_dir),
-        **grant_fields,
-        "registration":{**scope,"host":host,"ownerSubject":who["ownerSubject"]},
-        "openclaw":{"transportFile":str(folder/"transport.json"),"dispatchFile":str(target/"gateway/dispatch.json")},
-        "settings":{"dispatch":str(output/"dispatch-settings.json")}})
+    # Written last, so a bind cut off before this point can be run again.
+    write_pointer(output/"ghl-keyring-path.txt", keyring)
 
 
 def gateway(folder, target, stage):

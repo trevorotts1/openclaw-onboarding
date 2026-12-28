@@ -42,6 +42,8 @@ CAPTURE_SCHEMA = "ats.skill87.webhook-capture.v1"
 KID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 MAX_BODY = 65536
 DEFAULT_KEY_TTL_DAYS = 30
+KEY_REFRESH_WINDOW_SECONDS = 7 * 86400
+KEY_REFRESH_RETRY_SECONDS = 3600
 
 
 class BridgeRefused(ValueError):
@@ -155,11 +157,12 @@ def evidence_ref(kid, raw):
 
 
 class VerifiedKeyring:
-    """Discover and add a verification key only after the signature verifies.
+    """Discover, add and renew verification keys.
 
-    Existing keys are never replaced, refreshed or reactivated here.  A key
-    record is usable only when active is true and expiresAt is in the future;
-    otherwise this fails closed and does not look up or add anything.
+    A key is usable only when active is true and expiresAt is in the future.  A
+    new or expired key is fetched again and stored only after the callback's
+    signature verifies with the fetched key.  An inactive key stays refused and
+    is never fetched.  A failed fetch or check leaves the file unchanged.
     """
 
     def __init__(self, path, *, fetch=None, api_key=None, ttl_days=DEFAULT_KEY_TTL_DAYS,
@@ -212,6 +215,7 @@ class VerifiedKeyring:
             doc = self._load()
             record = doc["keys"].get(kid)
             now = int(self.now())
+            state = "added"
             if record is not None:
                 _require(isinstance(record, dict)
                          and record.get("kid") == kid
@@ -219,20 +223,52 @@ class VerifiedKeyring:
                          and isinstance(record.get("publicKey"), str),
                          "verification-key-record-invalid")
                 _require(record.get("active") is True
-                         and isinstance(record.get("expiresAt"), int)
-                         and record["expiresAt"] > now,
+                         and isinstance(record.get("expiresAt"), int),
                          "verification-key-inactive")
-                _verify_ed25519(record["publicKey"], signature_bytes, raw)
-                return {"state": "present", "kid": kid, "record": record,
-                        "evidenceRef": evidence_ref(kid, raw)}
-            fetched = self.fetch(kid, self.api_key)
-            record = _verification_key_record(fetched, kid)
-            _verify_ed25519(record["publicKey"], signature_bytes, raw)
-            record.update(active=True, expiresAt=now + self.ttl_days * 86400)
+                if record["expiresAt"] > now:
+                    _verify_ed25519(record["publicKey"], signature_bytes, raw)
+                    return {"state": "present", "kid": kid, "record": record,
+                            "evidenceRef": evidence_ref(kid, raw)}
+                state = "refreshed"
+            fetched = _verification_key_record(self.fetch(kid, self.api_key), kid)
+            _verify_ed25519(fetched["publicKey"], signature_bytes, raw)
+            record = {**(record or {}), **fetched, "active": True,
+                      "expiresAt": now + self.ttl_days * 86400}
             doc["keys"][kid] = record
             self._write(doc)
-            return {"state": "added", "kid": kid, "record": record,
+            return {"state": state, "kid": kid, "record": record,
                     "evidenceRef": evidence_ref(kid, raw)}
+
+    def refresh(self, attempts):
+        """Renew keys close to expiry, so an install without traffic does not lapse.
+
+        With no callback there is no signature to check, so only the identical
+        public key is renewed, and an already expired key waits for a signed
+        callback.  attempts maps kid to the last try, to retry at most hourly.
+        """
+        now = int(self.now())
+
+        def due(kid, record):
+            return (isinstance(record, dict) and record.get("kid") == kid
+                    and record.get("algorithm") == "Ed25519" and record.get("active") is True
+                    and isinstance(record.get("expiresAt"), int)
+                    and now < record["expiresAt"] <= now + KEY_REFRESH_WINDOW_SECONDS)
+
+        for kid, record in self._load()["keys"].items():
+            if not due(kid, record) or now - attempts.get(kid, 0) < KEY_REFRESH_RETRY_SECONDS:
+                continue
+            attempts[kid] = now
+            try:
+                fetched = _verification_key_record(self.fetch(kid, self.api_key), kid)
+            except Exception:
+                continue  # The record stays as it was.
+            # Fetched outside the lock so a slow lookup never delays a callback.
+            with self._locked():
+                doc = self._load()
+                current = doc["keys"].get(kid)
+                if due(kid, current) and current.get("publicKey") == fetched["publicKey"]:
+                    current["expiresAt"] = now + self.ttl_days * 86400
+                    self._write(doc)
 
 
 class _FileLock:

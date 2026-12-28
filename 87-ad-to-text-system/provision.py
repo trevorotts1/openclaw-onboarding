@@ -28,13 +28,19 @@ class SettingError(ValueError):
     """A refusal whose message names settings only, never values, so it may be shown."""
 
 
+def private_0600(path):
+    """The conditions the pilot launcher puts on a private file."""
+    found = private(path).stat()
+    require(found.st_mode & 0o7777 == 0o600 and found.st_nlink == 1)
+    return Path(path)
+
+
 def keyring_path(receiver):
     """The one keyring file the receiver writes and Command Center reads."""
     try:
         path = receiver["AD_TO_TEXT_GHL_KEYRING"]
-        found = private(path).stat()
-        # The same conditions the pilot launcher puts on a private file.
-        require(found.st_mode & 0o7777 == 0o600 and found.st_nlink == 1 and "\n" not in path)
+        private_0600(path)
+        require("\n" not in path)
     except (KeyError, TypeError, OSError, ValueError):
         raise SettingError("Set AD_TO_TEXT_GHL_KEYRING in the receiver settings to the absolute path "
                            "of the existing private keyring file (mode 0600).") from None
@@ -47,14 +53,15 @@ def require_board_keyring(env_file, pilot, keyring):
     try:
         if pilot:
             # Pilot host settings are frozen byte for byte, so the path travels in this file.
-            found = private(env_file.with_name("ghl-keyring-path.txt")).read_text(encoding="utf-8")
-            require(found == keyring + "\n")
+            pointer = private_0600(env_file.with_name("ghl-keyring-path.txt"))
+            require(pointer.read_bytes() == (keyring + "\n").encode())
         else:
             require(read_environment(env_file, keyring=True)["AD_TO_TEXT_GHL_KEYRING"] == keyring)
     except (OSError, ValueError):
         raise SettingError(
-            "registration/ghl-keyring-path.txt is missing or differs from the receiver's "
-            "AD_TO_TEXT_GHL_KEYRING. Run owner_install.py bind with these receiver settings." if pilot else
+            "registration/ghl-keyring-path.txt is missing, damaged or differs from the receiver's "
+            "AD_TO_TEXT_GHL_KEYRING. Remove that one file if it exists, then run owner_install.py "
+            "bind again with these receiver settings." if pilot else
             "Add AD_TO_TEXT_GHL_KEYRING to the Command Center settings file (commandCenterEnvFile) "
             "with the same path as the receiver's AD_TO_TEXT_GHL_KEYRING.") from None
 
