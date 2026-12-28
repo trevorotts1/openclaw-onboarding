@@ -255,6 +255,7 @@
      "32-command-center-setup/scripts/run-full-install.sh",
      "32-command-center-setup/scripts/cc-leftover-lib.sh",
      "scripts/fleet-roll/preflight-credential-guard.sh",
+     "shared-utils/cc_token_align.py",
      "scripts/test-cc-update-only-credential-and-git-sync.sh",
      ".github/workflows/cc-update-only-credential-and-git-sync-guard.yml"
     ]
@@ -267,6 +268,7 @@
      "32-command-center-setup/scripts/run-full-install.sh",
      "32-command-center-setup/scripts/cc-leftover-lib.sh",
      "scripts/fleet-roll/preflight-credential-guard.sh",
+     "shared-utils/cc_token_align.py",
      "scripts/test-cc-update-only-credential-and-git-sync.sh",
      ".github/workflows/cc-update-only-credential-and-git-sync-guard.yml"
     ]
