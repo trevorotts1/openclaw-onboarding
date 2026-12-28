@@ -1,3 +1,9 @@
+## [v27.1.141] - 2026-12-28 - Publish with the word the service accepts; write the page shape the editor opens
+
+- A publish save sends `pageType: "live"`. The service answered 422 to `published`. The publish gate and approval record are unchanged. The published page type is read from the `versionHistory` entry the record points at (`pageDataUrl`; `page_type_at_pointer`), because the record's own `pageType` is empty. Capture: `tests/fixtures/publish-capture-20261228.json`.
+- `new_page_blob` writes the settings the editor reads (including `background.bgImage`) and the section, row and column tablet and class keys. It takes `page_id`, `funnel_id` and `location_id`; `page_autosave` fills any of those left empty.
+- Verify refuses the thin shape: a page entry that carries `page_data` (the blob read back after the save) is `PASS: False` with `editor_shape:` errors. An entry without `page_data` is not shape checked.
+
 ## [v27.1.139] - 2026-12-27 - Verify location and folder before creating a funnel or website
 
 - Pass the selected folder to the native create request and refuse a missing or conflicting location or parent before writing. Require the saved object to confirm folder placement.

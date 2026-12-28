@@ -169,7 +169,7 @@ class TestAutosaveBody:
     def test_publish_flag_sets_published(self, publish_auth):
         body = rc.autosave_body(FAKE_FUNNEL_ID, _customcode_blob(), page_version=4,
                                 publish=True, **publish_auth)
-        assert body["pageType"] == "published"
+        assert body["pageType"] == "live"
         assert body["pageVersion"] == 5
 
     def test_publish_without_record_is_refused(self, publish_auth):
@@ -466,7 +466,7 @@ class TestPageAutosaveStep:
         step = rc.page_autosave(FAKE_PAGE_ID, _customcode_blob(),
                                 funnel_id=FAKE_FUNNEL_ID, page_version=1, publish=True,
                                 **{k: v for k, v in publish_auth.items() if k != "page_id"})
-        assert step["body"]["pageType"] == "published"
+        assert step["body"]["pageType"] == "live"
         assert step["expect"]["live_pointer_unchanged"] is False
 
     def test_publish_without_record_raises(self):

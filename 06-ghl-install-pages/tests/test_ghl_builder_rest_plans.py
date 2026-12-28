@@ -257,7 +257,7 @@ class TestRestSavePlanPublishGate:
         plan = b.emit_rest_save_plan(**_save_kwargs(approval="APPR-LIVE", evidence_root=ev))
         assert plan["publish"] is True
         save = next(s for s in plan["steps"] if s["step"] == "page_autosave")
-        assert save["body"]["pageType"] == "published"
+        assert save["body"]["pageType"] == "live"
         assert plan["ledger_targets"]["page_autosave"] == "published"
         # Same record, gate not passed (no evidence) => no publish before verify.
         pre = b.emit_rest_save_plan(**_save_kwargs(approval="APPR-LIVE"))
