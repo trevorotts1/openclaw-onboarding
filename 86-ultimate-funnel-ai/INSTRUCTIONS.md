@@ -153,6 +153,9 @@ When Command Center reports that this company's app is on, hand every campaign c
 say the app's answer. Do not run the same campaign job here beside it; the app's keeper is the one clock for
 that company, and the box's engine is read-only for its campaigns.
 
+If an answer is refused, tell the owner plainly what was not saved and why, and never say it was saved.
+A pending yes is not a refusal: show its exact words and ask for the yes.
+
 ## 8. How to ask the engine
 
 Every action named in this file is asked for with one command, run from the skill folder
