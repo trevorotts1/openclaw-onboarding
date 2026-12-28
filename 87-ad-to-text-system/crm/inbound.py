@@ -11,6 +11,11 @@ E164 = re.compile(r"\+[1-9][0-9]{7,14}")
 STOP = re.compile(r"^\s*(?:stopall|stop|unsubscribe|cancel|end|quit)\b", re.IGNORECASE)
 OWNERS = {"none", "human", "native_ghl", "openclaw", "other-bot", "suppressed", "crm_sender_pro"}
 DELIVERY_KIND = "inbound-sms-destination"
+# "Came in through the texting app in this account": a name, never a number.
+APP_KIND = "inbound-app-account"
+APP_KEYS = frozenset(("kind", "channel", "direction", "evidenceRef", "observedAtMs", "dateAdded", "locationId",
+                      "messageId", "conversationId", "contactId", "conversationProviderId", "from",
+                      "recipientLabel"))
 DELIVERY_CHANNEL = "SMS"
 
 
@@ -66,14 +71,22 @@ def _delivery(original, target, labels, observed, now, at):
     if observed.get("delivery") is None:
         raise MissingDeliveryReadback("Independent inbound delivery readback is missing")
     delivery = _fresh(observed.get("delivery"), "SMS delivery", now, at)
-    _conflict(delivery.get("kind") == DELIVERY_KIND,
+    app = delivery.get("kind") == APP_KIND
+    _conflict(app or delivery.get("kind") == DELIVERY_KIND,
               "Inbound delivery readback has an unexpected kind")
     _conflict(delivery.get("channel") == DELIVERY_CHANNEL,
               "Inbound delivery readback does not name the SMS channel")
     _conflict(delivery.get("direction") == "inbound",
               "Inbound delivery readback is not for an inbound message")
-    _conflict(delivery.get("to") == target and isinstance(target, str) and E164.fullmatch(target),
-              "Inbound delivery readback does not verify the configured receiving number")
+    if app:
+        record = (observed.get("message") or {}).get("record") or {}
+        provider = delivery.get("conversationProviderId")
+        _conflict(set(delivery) == APP_KEYS and isinstance(provider, str) and provider.strip() != ""
+                  and delivery["recipientLabel"] == original.get("to") == record.get("to"),
+                  "Texting app delivery readback is incomplete or names a different recipient")
+    else:
+        _conflict(delivery.get("to") == target and isinstance(target, str) and E164.fullmatch(target),
+                  "Inbound delivery readback does not verify the configured receiving number")
     _conflict(delivery.get("recipientLabel") in labels
               and labeled_recipient(delivery.get("recipientLabel")),
               "Inbound delivery readback does not bind the callback recipient label")

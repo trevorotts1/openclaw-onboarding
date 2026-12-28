@@ -129,6 +129,26 @@ class ReceiverTests(unittest.TestCase):
             self.assertEqual(receiver.dispatch(self.request)["decision"], "review")
             process.assert_called_once()
 
+    def test_claim_reply_matches_the_saved_yes_no_step(self):
+        # The saved step compares text; how HighLevel treats a number against text is not proven.
+        from crm.skill44 import _as_stored
+        values = {"$ATS.DECISION_FIELD": "1.response.decision", "$ATS.CLAIMED": "claimed",
+                  "$ATS.RESPONSE_CAMPAIGN_FIELD": "1.response.campaignId", "$ATS.CAMPAIGN_ID": "offer",
+                  "$ATS.RESPONSE_REVISION_FIELD": "1.response.revision", "$ATS.REVISION": 1}
+        template = json.loads((Path(receiver.__file__).parent / "crm/templates/workflow.json").read_text())
+        step = template["nodes"]["eligible"]["attributes"]
+        conditions = step["branches"][0]["segments"][0]["conditions"]
+        for condition in conditions:
+            condition.update({key: values[condition[key]] for key in ("conditionSubType", "conditionValue")})
+        _as_stored("eligible", step, values["$ATS.RESPONSE_REVISION_FIELD"])
+        self.queue()
+        with patch.object(receiver, "process", return_value={"decision": "claimed", "campaignId": "offer",
+                         "revision": 1, "code": "ABCD-A-TEST234567", "variant": "A"}):
+            reply = receiver.dispatch(self.request)
+        self.assertEqual(len(conditions), 3)
+        for condition in conditions:
+            self.assertEqual(reply[condition["conditionSubType"].rsplit(".", 1)[1]], condition["conditionValue"])
+
     def test_conflict_and_unknown_write_never_reopen(self):
         self.queue()
         with patch.object(receiver, "process", side_effect=TimeoutError) as process:
