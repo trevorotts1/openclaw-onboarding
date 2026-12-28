@@ -536,6 +536,12 @@ class ManagedClient:
             folder_verified = observed.get("workflowFolderId") == bindings["workflowFolderId"]
         if not folder_verified:
             raise InstallationBlocked("Skill 44 workflow folder readback failed")
+        if observed.get("status") == "published" and not external:
+            from .routes import require_bound_guard
+            skill44 = bindings.get("workflowApi") != "v3" and self.routes.get("workflowDriver") == "skill44-draft"
+            require_bound_guard(lambda: (self._saved_steps(plan, bindings) if skill44
+                                         else observed["definition"].get("actions")),
+                                lambda: self._section("guard"), InstallationBlocked)
         report, dependencies = self.check_workflow_graph(plan, bindings, observed["definition"],
                                                          saved_observed=observed)
         return self._receipt(plan, key, workflow_id, status=observed.get("status"), eligibilityBeforeAssignment=True,
@@ -729,6 +735,12 @@ class ManagedClient:
                 if (not isinstance(observed.get("definition"), dict)
                         or workflow_digest(observed["definition"], self) != bindings.get("workflowDigest")):
                     raise InstallationBlocked("Captured provider workflow graph differs from the approved deployment")
+            if (name == "workflow-published" and observed.get("status") == "published"
+                    and not _is_external(plan, bindings)):
+                # A person can press Publish in the CRM, so an already published guard is checked too.
+                from .routes import require_bound_guard
+                require_bound_guard(lambda: self._saved_steps(plan, bindings), lambda: self._section("guard"),
+                                    InstallationBlocked)
             if name == "handoff-active" and (observed.get("id") != bindings["agentId"]
                     or observed.get("automationPaused") is not True or observed.get("humanHandoff") is not True
                     or observed.get("owner") != plan["owner"]

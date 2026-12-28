@@ -465,13 +465,13 @@ class ScreenBoundCredentialTests(unittest.TestCase):
         for steps in (self.six(), self.six(None), self.six({"type": "NONE", "data": None}),
                       self.six({"type": "NONE", "data": {}}), self.six({"type": "BEARER_TOKEN"}),
                       self.six(self.held("another-invented-id")), self.six(self.held())[:5], None):
-            with self.assertRaisesRegex(InstallationBlocked, "NOT published"):
+            with self.assertRaisesRegex(InstallationBlocked, "Nothing was published"):
                 require_bound_guard(lambda: steps, guard)
 
         def unreadable():
             raise InstallationBlocked("read failed")
 
-        with self.assertRaisesRegex(InstallationBlocked, "NOT published"):
+        with self.assertRaisesRegex(InstallationBlocked, "Nothing was published"):
             require_bound_guard(unreadable, guard)
 
     def test_managed_publish_writes_only_with_the_credential_bound(self):
@@ -496,7 +496,7 @@ class ScreenBoundCredentialTests(unittest.TestCase):
                     if accepted:
                         client.mutate("workflow-published", plan, bindings, "key")
                     else:
-                        with self.assertRaisesRegex(InstallationBlocked, "NOT published"):
+                        with self.assertRaisesRegex(InstallationBlocked, "Nothing was published"):
                             client.mutate("workflow-published", plan, bindings, "key")
                     self.assertEqual(writes, ["workflow-published"] if accepted else [])
                     client.mutate("workflow-draft", plan, bindings, "key")  # pause is never gated
@@ -526,7 +526,7 @@ class ScreenBoundCredentialTests(unittest.TestCase):
             def publish(active=True):
                 return crm._set_workflow(journal, api, bridge, self.plan, bindings, active, "v3")
 
-            with self.assertRaisesRegex(InstallationBlocked, "NOT published and stays a draft"):
+            with self.assertRaisesRegex(InstallationBlocked, "Nothing was published"):
                 publish()
             self.assertEqual((remote["writes"], remote["status"]), ([], "draft"))
             self.assertNotIn("workflow-published", journal.state["operations"])
@@ -538,6 +538,41 @@ class ScreenBoundCredentialTests(unittest.TestCase):
             remote["status"] = "published"
             crm._set_workflow(journal, api, bridge, self.plan, bindings, False, "v3", prior=True)  # rollback
             self.assertEqual(remote["writes"], ["published", "draft", "draft"])
+
+    def test_a_workflow_published_by_hand_needs_the_credential_too(self):
+        import crm
+        from crm.managed import ManagedClient
+        bindings = {"workflowId": "saved", "workflowApi": "managed", "workflowFolderId": "folder-id",
+                    "workflowDigest": digest(self.wanted)}
+        for token, accepted in ((None, False), (self.token, True)):
+            saved = advanced(self.draft["templates"]) if token is None else self.bound(token)
+            provider = self.linked(saved, active=True)
+            provider.row["status"] = "published"
+            client, reader = self.managed(provider)
+            with self.subTest(token=token), reader, patch.object(ManagedClient, "check_workflow_graph",
+                                                                  return_value=({}, {})):
+                for name in ("workflow-published", "workflow-handoff"):
+                    if accepted:
+                        client.observe(name, self.plan, bindings, "key")
+                    else:
+                        with self.assertRaisesRegex(InstallationBlocked, "Nothing was published"):
+                            client.observe(name, self.plan, bindings, "key")
+                client.observe("workflow-draft", self.plan, bindings, "key")  # pause readback is never gated
+        client, reader = self.managed(self.linked(advanced(self.draft["templates"])))
+        with reader, patch.object(ManagedClient, "check_workflow_graph", return_value=({}, {})):
+            client.observe("workflow-handoff", self.plan, bindings, "key")  # an unbound draft may be handed off
+
+        graph = definition(json.loads(json.dumps(self.draft["templates"])), self.draft["trigger"],
+                           self.draft["allowMultiple"])
+        writes = []
+        api = SimpleNamespace(workflow_definition=lambda _: {"definition": graph, "status": "published"},
+                              workflow_status=lambda *a: writes.append(a))
+        bridge = SimpleNamespace(routes={"workflowApi": "v3"}, _section=self.client._section)
+        state = SimpleNamespace(apply=lambda op, data, mutate, observe, keys, wid: observe(wid, "key"))
+        v3 = {"workflowId": "saved", "workflowDigest": crm.workflow_digest(graph)}
+        with self.assertRaisesRegex(InstallationBlocked, "Nothing was published"):
+            crm._set_workflow(state, api, bridge, self.plan, v3, True, "v3")
+        self.assertEqual(writes, [])
 
     def test_captured_create_journal_never_holds_the_saved_credential(self):
         import crm
