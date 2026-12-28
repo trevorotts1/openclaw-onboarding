@@ -277,7 +277,10 @@ class SwarmSessionIdTest(unittest.TestCase):
             ("openclaw", {"OPENCLAW_MODELS": "no answer"}, None, 0, None),
             ("claude-nine", {}, "ds/deepseek-chat[1m]", 2, "never passed the page checks"),
             ("claude-nine", {"ANTHROPIC_MODEL": "ds/deepseek-flash"}, "ds/deepseek-chat", 0, None),
-            ("claude-nine", {}, "deepseek-chain[1m]", 0, "deepseek-chain, is not proven for pages yet"))
+            ("claude-nine", {}, "deepseek-chain[1m]", 0, "deepseek-chain, is not proven for pages yet"),
+            ("openclaw", box("ollama/deepseek-v4.1-flash:cloud"), None, 0, None),
+            ("openclaw", box("openrouter/deepseek/deepseek-v4.1-flash"), None, 0, None),
+            ("openclaw", box("ollama/deepseek-v4-" + "pro:cloud"), None, 2, "cannot see pictures"))
         for number, (runtime, env, own, expected, words) in enumerate(cases):
             with self.subTest(runtime=runtime, env=env, own=own):
                 (self.machine / ".claude" / "settings.json").write_text(json.dumps({"model": own}), encoding="utf-8")
