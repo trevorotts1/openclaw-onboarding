@@ -205,6 +205,13 @@ class OwnerPolicyTests(unittest.TestCase):
                 permission, _ = self.facts(route)
                 self.assertEqual((permission["replyPermitted"], permission["smsOptOut"]), (False, True))
 
+    def test_a_stop_only_the_by_id_read_shows_gives_no_claim(self):
+        route = self.state()
+        self.rows = [dict(self.message)]  # the list row does not say it
+        self.message["body"] = "please stop texting me"
+        with self.assertRaises(ValueError):
+            self.snapshot(route)
+
     def test_an_earlier_text_that_might_be_a_stop_gives_no_claim(self):
         route = self.state()
         for body in ("Please stop texting me", "I want you to stop", "please unsubscribe me", "I quit",
