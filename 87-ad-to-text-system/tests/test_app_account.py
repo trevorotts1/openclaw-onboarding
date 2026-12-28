@@ -98,6 +98,7 @@ class AppAccountTests(unittest.TestCase):
         self.earlier = []               # other rows in the thread
         self.listed = {}                # changes to the conversation-list row only
         self.signed_copy = {}           # changes to the signed callback only
+        self.measured = False           # True: the signed copy as HighLevel really sends it
         self.contact = {"id": "lead", "locationId": "lab", "phone": SENDER, "dnd": False, "dndSettings": {}}
         self.calls = []
         for target in ("crm.highlevel.HighLevel", "source_reader.HighLevel"):
@@ -150,8 +151,9 @@ class AppAccountTests(unittest.TestCase):
         assert method == "GET", "read only: " + method + " " + path
         self.calls.append(path)
         rows = sorted([self.hello, *self.earlier], key=lambda r: r["dateAdded"], reverse=True)
-        if path == "/conversations/messages/hello":
-            return {"message": dict(self.hello)}
+        if path.startswith("/conversations/messages/"):
+            return {"message": dict(next(r for r in [self.hello, *self.earlier]
+                                         if r["id"] == path.rsplit("/", 1)[1]))}
         if path == "/contacts/lead":
             return {"contact": dict(self.contact)}
         if path == "/conversations/thread":
@@ -173,6 +175,9 @@ class AppAccountTests(unittest.TestCase):
             "locationId", "contactId", "conversationId", "direction", "from", "to", "dateAdded", "body",
             "conversationProviderId") if k in self.hello},
             "messageId": "hello", "messageType": "SMS", **self.signed_copy}
+        if self.measured:  # no `to`, no `from`, type "Custom"
+            event = {**SAMPLE["signedAsMeasured"], **{k: self.hello[k] for k in (
+                "dateAdded", "body", "conversationProviderId") if k in self.hello}, **self.signed_copy}
         raw = json.dumps(event, separators=(",", ":")).encode()
         return raw, base64.b64encode(self.key.sign(raw)).decode()
 
@@ -274,6 +279,11 @@ class AppAccountTests(unittest.TestCase):
         self.assertEqual(join(given), {"to": LINE})
         wrong = {**given, "delivery": {**body["delivery"], "recipientLabel": "Other Store"}}
         self.assertIn("blocked", join(wrong))  # the join really looked
+        self.measured = True
+        outcome, body, _ = self.intake()
+        self.assertEqual(outcome, "claim")
+        self.assertEqual(join({**given, **{k: body[k] for k in (
+            "rawBody", "signature", "kid", "message", "conversation", "delivery")}}), {"to": LINE})
 
     # ---- (b) no claim ------------------------------------------------------------------------------
 
@@ -365,6 +375,195 @@ class AppAccountTests(unittest.TestCase):
                 self.assertEqual((body["permission"]["replyPermitted"], body["permission"][flag]),
                                  (False, True))
 
+    # ---- the signed copy as measured: "Custom", no `to`, no `from` ----------------------------------
+
+    def test_the_measured_copy_is_claimed_with_the_shared_record(self):
+        self.measured = True
+        outcome, body, _ = self.intake()
+        self.assertEqual(outcome, "claim")
+        self.assertEqual({**body["delivery"], "evidenceRef": None}, {**DELIVERY, "evidenceRef": None})
+        posted = body["message"]["record"]
+        self.assertEqual(posted, {k: SAMPLE["crmRecordAsPosted"][k] for k in posted})
+        raw = json.loads(body["rawBody"])
+        self.assertEqual((raw["messageType"], "to" in raw, "from" in raw), ("Custom", False, False))
+        for empty in (None, ""):
+            with self.subTest(not_given=empty):
+                self.signed_copy = {"to": empty, "from": empty}
+                self.assert_claimable()
+
+    def test_the_measured_copy_is_refused_for_each_fault(self):
+        self.measured = True
+
+        def both(**changes):
+            return lambda: self.hello.update(changes)
+
+        def signed(**changes):
+            return lambda: self.signed_copy.update(changes)
+
+        def no_provider():
+            self.hello["conversationProviderId"] = ""
+
+        def normal_record():
+            self.hello.update(to=LINE, messageType="TYPE_SMS", type=2)
+            del self.hello["conversationProviderId"]
+            self.signed_copy["conversationProviderId"] = APP
+
+        for label, change in (
+                ("empty provider id", no_provider), ("record not kind 20", normal_record),
+                ("name on a record not kind 20", both(messageType="TYPE_SMS", type=2)),
+                ("provider id differs", signed(conversationProviderId=OTHER_APP)),
+                ("reads disagree", lambda: self.listed.update(to="Other Store")),
+                ("reads disagree on sender", lambda: self.listed.update({"from": PHONE5})),
+                ("phone-like recipient", both(to="Store 202-555-0100")),
+                ("another number", both(to=PHONE5)),
+                ("sender is not the contact's phone", both(**{"from": PHONE5})),
+                ("signed to differs", signed(to="Other Store")),
+                ("signed from differs", signed(**{"from": PHONE5})),
+                ("two route numbers", lambda: self.configure(pilot=True, also=(("second", PHONE5, "EFGH"),))),
+                ("not managed", lambda: self.configure(pilot=True, read="conversation")),
+                ("plain SMS, no to", signed(messageType="SMS", **{"from": SENDER})),
+                ("plain SMS, no from", signed(messageType="SMS", to=NAME))):
+            with self.subTest(label):
+                self.configure(pilot=True)
+                self.new_text()
+                self.listed, self.signed_copy = {}, {}
+                self.refused_after(change)
+
+    def test_a_sender_other_than_the_contacts_phone_posts_nothing(self):
+        # Not merely reply-not-permitted: the signed copy names no sender, so nothing is posted at all.
+        self.measured = True
+        self.assert_claimable()
+        self.hello["from"] = PHONE5
+        self.assertNotEqual(self.intake()[0], "claim")
+
+    def test_the_old_kind_needs_a_signed_to(self):
+        record = SAMPLE["crmRecordAsRead"]
+        observed = {"message": {"evidenceRef": "ghl:message:x", "record": record},
+                    "line": {"evidenceRef": "ghl:line:x"}, "delivery": dict(DELIVERY)}
+        copy = SAMPLE["signedAsMeasured"]
+        confirm_delivery(copy, {**copy, "to": LINE}, observed, self.route)  # control
+        with self.assertRaises(REFUSED):
+            confirm_delivery(copy, {**copy, "to": LINE},
+                             {**observed, "delivery": {**DELIVERY, "kind": "inbound-sms-destination", "to": LINE}},
+                             self.route)
+
+    def test_a_measured_stop_is_stored_from_the_signed_copy_alone(self):
+        self.measured = True
+        cases = [(body, status, empty) for body, status in (("STOP", None), ("", "opt_out"))
+                 for empty in ("missing", None, "")]
+        if owner_policy:
+            owner_policy.withdraw("offer")  # no owner statement
+        receiver.initialize()
+        for number, (body, status, empty) in enumerate(cases):
+            for source in (None, "https://source.invalid/read"):
+                with self.subTest(body=body, status=status, empty=empty, private_source=source):
+                    self.new_text(body=body)
+                    mid = "stop%d%s" % (number, "p" if source else "")
+                    self.signed_copy = {"messageId": mid, **({"status": status} if status else {}),
+                                        **({} if empty == "missing" else {"to": empty, "from": empty})}
+                    posted = []
+
+                    def post(action, data, *args, **kwargs):
+                        posted.append((action, data))
+                        return {"decision": "record-only"}
+
+                    if source:
+                        os.environ["AD_TO_TEXT_READBACK_URL"] = source
+                    raw, signature = self.callback()
+                    self.calls.clear()
+                    with patch.object(connection, "post", post):
+                        receiver.enqueue(raw, signature, KID)
+                        self.assertTrue(receiver.maintain())
+                    os.environ.pop("AD_TO_TEXT_READBACK_URL", None)
+                    self.assertEqual([action for action, _ in posted], ["events/inbound"])
+                    self.assertEqual({k: posted[0][1][k] for k in ("optOut", "suppressed", "observationOnly",
+                                                                   "to", "messageId")},
+                                     {"optOut": True, "suppressed": True, "observationOnly": True,
+                                      "to": LINE, "messageId": mid})
+                    self.assertEqual(self.calls, [])  # nothing was read
+                    with closing(receiver.database()) as db:
+                        self.assertEqual(db.execute("SELECT state FROM webhook WHERE key=?", (receiver.event_key(
+                            {"locationId": "lab", "messageId": mid}),)).fetchall(), [("record-only",)])
+
+    def test_a_follow_up_without_a_code_stores_the_crm_side_opt_out(self):
+        # Observation-only: the body posted to Command Center carries what only the CRM knows.
+        receiver.initialize()
+        number = 0
+        for what, record, contact, expected in (
+                ("plain", {}, {}, (False, False)),
+                ("do not disturb", {}, {"dnd": True}, (True, False)),
+                ("opted out on the record", {"status": "opt_out"}, {}, (True, True))):
+            for measured in (False, True):  # False is the control: the copy names both parties
+                with self.subTest(what, measured=measured):
+                    number += 1
+                    mid, self.measured = "follow%d" % number, measured
+                    self.new_text(id=mid, body="hello there", **record)
+                    self.signed_copy, saved = {"messageId": mid}, dict(self.contact)
+                    self.contact.update(contact)
+                    posted = []
+
+                    def post(action, data, *args, **kwargs):
+                        posted.append(data)
+                        return {"decision": "record-only"}
+
+                    raw, signature = self.callback()
+                    with patch.object(connection, "post", post):
+                        receiver.enqueue(raw, signature, KID)
+                        try:
+                            receiver.maintain()
+                        except Exception as error:
+                            self.fail("the follow-up stored nothing: " + str(error))
+                        finally:
+                            self.contact = saved
+                    self.assertEqual([(d["suppressed"], d["optOut"], d["replyPermitted"], d["observationOnly"])
+                                      for d in posted], [(*expected, False, True)])
+
+    # ---- the automation's guard call, which has no message id and no conversation id ----------------
+
+    def guard(self, **changes):
+        request = {"campaignId": "offer", "revision": 1, "pilot": True, "to": LINE, "locationId": "lab",
+                   "contactId": "lead", "conversationId": "", "messageId": "", **changes}
+        posted = []
+
+        def submit(envelope):
+            posted.append(envelope["signedInbound"])
+            return {"decision": "claimed", "campaignId": "offer", "revision": 1, "code": "c", "variant": "A"}
+
+        with patch.object(ghl_ingress, "submit_signed_inbound", submit):
+            try:
+                answer = receiver.guard_response(request)["decision"]
+            except (ValueError, KeyError, InstallationBlocked):
+                answer = "refused"
+        return answer, [json.loads(body["rawBody"])["messageId"] for body in posted]
+
+    def test_a_blank_id_guard_call_claims_the_oldest_waiting_copy_for_exactly_that_scope(self):
+        self.measured = True
+        receiver.initialize()
+        raw, signature = self.callback()
+        receiver.enqueue(raw, signature, KID)
+        self.earlier = [self.record("hello2", self.at)]
+        self.signed_copy = {"messageId": "hello2"}
+        raw, signature = self.callback()
+        receiver.enqueue(raw, signature, KID)
+        for label, wrong in (("contact", {"contactId": "other"}), ("campaign", {"campaignId": "second"}),
+                             ("revision", {"revision": 2}), ("number", {"to": PHONE5}),
+                             ("thread", {"conversationId": "other"}), ("message", {"messageId": "other"}),
+                             ("location", {"locationId": "elsewhere"})):
+            with self.subTest(wrong=label):
+                answer, posted = self.guard(**wrong)
+                self.assertNotEqual(answer, "claimed")
+                self.assertEqual(posted, [])
+        self.assertEqual(self.guard(), ("claimed", ["hello"]))
+        self.assertEqual(self.guard(messageId=None, conversationId=None), ("claimed", ["hello2"]))
+        self.assertEqual(self.guard()[1], [])
+
+    def test_a_blank_thread_id_alone_is_ignored(self):
+        self.measured = True
+        receiver.initialize()
+        raw, signature = self.callback()
+        receiver.enqueue(raw, signature, KID)
+        self.assertEqual(self.guard(messageId="hello"), ("claimed", ["hello"]))
+
     # ---- the record itself (crm/inbound.py) --------------------------------------------------------
 
     def test_the_record_check_takes_the_shared_sample_and_refuses_each_fault(self):
@@ -444,6 +643,155 @@ class AppAccountTests(unittest.TestCase):
         self.assertEqual(outcome, "claim")
         self.assertIsNone(body.get("delivery"))
 
+
+    # ---- a STOP or a CRM opt-out record has no age limit and is retried until confirmed -------------
+
+    def clock(self):
+        """A clock the test can move; receiver.initialize() as the running receiver does at start."""
+        now = [NOW]
+        self.patched(patch("time.time", lambda: now[0]))
+        receiver.initialize()
+        return now
+
+    def aged(self, mid, age, **changes):
+        """A text `age` seconds old; its signed copy and CRM record agree."""
+        self.new_text(id=mid, dateAdded=iso(time.time() - age), **changes)
+        self.signed_copy = {"messageId": mid, **({"status": changes["status"]} if "status" in changes else {})}
+
+    def deliver(self, answers=()):
+        """Run the receiver's worker until it is idle. answers: what Command Center says, in order."""
+        posted, answers = [], list(answers)
+
+        def post(action, data, *args, **kwargs):
+            posted.append(data)
+            answer = answers.pop(0) if answers else "record-only"
+            if answer == "down":
+                raise ConnectionError("Command Center is down")
+            return {"decision": answer}
+
+        with patch.object(connection, "post", post):
+            for _ in range(5):
+                try:
+                    if not receiver.maintain():
+                        break
+                except (ValueError, InstallationBlocked, ConnectionError):
+                    pass
+        return posted
+
+    def arrive(self):
+        raw, signature = self.callback()
+        receiver.enqueue(raw, signature, KID)
+
+    def rows(self):
+        with closing(receiver.database()) as db:
+            return [r[0] for r in db.execute("SELECT state FROM webhook ORDER BY rowid")]
+
+    def test_a_late_stop_or_crm_opt_out_is_handed_on_however_old(self):
+        self.clock()
+        cases = (("app copy STOP", True, "managed", {"body": "STOP"}),
+                 ("opt_out status", True, "managed", {"body": "", "status": "opt_out"}),
+                 ("number STOP", False, "message", {"body": "STOP", "to": LINE, "messageType": "TYPE_SMS",
+                                                    "type": 2, "conversationProviderId": None}),
+                 ("CRM record only", True, "managed", {"body": "hello there"}))
+        for number, (what, measured, read, changes) in enumerate(cases):
+            with self.subTest(what):
+                self.configure(pilot=True, read=read)
+                self.measured = measured
+                self.aged("late%d" % number, 3 * 86400, **changes)
+                if what == "CRM record only":  # the signed copy shows nothing; only the record does
+                    self.hello["status"] = "opt_out"
+                if what == "number STOP":
+                    del self.hello["conversationProviderId"]
+                self.arrive()
+                posted = self.deliver()
+                self.assertEqual([(d["messageId"], d["optOut"], d["replyPermitted"], d["observationOnly"])
+                                  for d in posted], [("late%d" % number, True, False, True)])
+                self.assertEqual(self.rows()[-1], "record-only")
+
+    def test_a_late_ordinary_text_is_never_posted_or_claimed(self):
+        self.clock()
+        for number, (measured, age) in enumerate(((True, 121), (False, 3600))):
+            with self.subTest(age=age):
+                self.measured = measured
+                self.aged("old%d" % number, age)
+                self.arrive()
+                self.assertEqual(self.guard(messageId="old%d" % number, conversationId="thread")[1], [])
+                self.assertEqual(self.deliver(), [])
+                self.assertEqual(self.rows()[-1], "missed")
+                self.assertEqual(self.guard(messageId="old%d" % number, conversationId="thread")[1], [])
+
+    def test_a_stop_is_retried_until_confirmed_and_survives_a_restart(self):
+        now = self.clock()
+        self.measured = True
+        self.aged("stopped", 2, body="STOP")
+        self.arrive()
+        self.assertEqual(len(self.deliver(["down"])), 1)  # one attempt, then it waits
+        self.assertEqual(self.rows(), ["stop"])
+        for wait, answer in ((600, "review"), (3600, "down"), (40 * 86400, "down")):  # past every clean-up
+            now[0] += wait
+            self.key_record["expiresAt"] = int(now[0]) + 3600  # as the key refresh keeps it
+            self.private("keyring.json", {"keys": {KID: self.key_record}})
+            self.route.update(expiresAt=int(now[0]) + 3600, observedAt=int(now[0]))
+            self.private("routes.json", {"scope": feed.installation(), "campaigns": [self.route]})
+            receiver.initialize()
+            self.assertEqual(len(self.deliver([answer])), 1, answer)
+            self.assertEqual(self.rows(), ["stop"])
+        now[0] += 301
+        self.assertEqual([d["optOut"] for d in self.deliver()], [True])
+        self.assertEqual(self.rows(), [])  # confirmed, and past retention, so cleaned up
+        self.assertEqual(self.deliver(), [])
+
+    def test_a_crm_opt_out_found_on_a_follow_up_is_retried_after_the_window(self):
+        now = self.clock()
+        for number, first in enumerate(("down", "review")):
+            with self.subTest(first):
+                self.measured = True
+                self.aged("record%d" % number, 2, body="hello there", status="opt_out")
+                del self.signed_copy["status"]  # only the CRM record says opted out
+                self.arrive()
+                self.assertEqual(len(self.deliver([first])), 1)
+                self.assertEqual(self.rows()[-1], "stop")
+                now[0] += 600
+                self.assertEqual([d["optOut"] for d in self.deliver()], [True])
+                self.assertEqual(self.rows()[-1], "record-only")
+
+    def test_an_opted_out_record_on_the_guard_claim_is_retried(self):
+        now = self.clock()
+        self.measured = True
+        for number, answer in enumerate(("down", "review")):
+            with self.subTest(answer):
+                mid = "claim%d" % number
+                self.aged(mid, 2)
+                self.hello["status"] = "opt_out"
+                self.arrive()
+
+                def submit(envelope):
+                    if answer == "down":
+                        raise InstallationBlocked("Command Center is down")
+                    return {"decision": answer}
+
+                with patch.object(ghl_ingress, "submit_signed_inbound", submit):
+                    try:
+                        receiver.guard_response({"campaignId": "offer", "revision": 1, "pilot": True, "to": LINE,
+                                                 "locationId": "lab", "contactId": "lead",
+                                                 "conversationId": "thread", "messageId": mid})
+                    except InstallationBlocked:
+                        pass
+                self.assertEqual(self.rows()[-1], "stop")
+                now[0] += 10
+                self.assertEqual([(d["optOut"], d["observationOnly"]) for d in self.deliver()], [(True, True)])
+
+    def test_a_reused_id_never_drops_a_stop(self):
+        self.clock()
+        self.measured = True
+        for first, second in (("STOP", "hello there"), ("hello there", "STOP")):
+            with self.subTest(first=first):
+                mid = "reused-" + first.split()[0]
+                for body in (first, second, second):
+                    self.aged(mid, 2, body=body)
+                    self.arrive()
+                posted = self.deliver()
+                self.assertEqual([(d["messageId"], d["body"]) for d in posted if d["optOut"]], [(mid, "STOP")])
 
 if __name__ == "__main__":
     unittest.main()
