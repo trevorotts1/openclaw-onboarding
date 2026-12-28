@@ -380,7 +380,7 @@ class AppAccountTests(unittest.TestCase):
                 self.confirm({**DELIVERY, field: value})
         with self.subTest("evidence shared with the line"), self.assertRaises(REFUSED):
             self.confirm({**DELIVERY, "evidenceRef": "ghl:line:x"})
-        phone_like = "Store 2025550100"
+        phone_like = "Store 202-555-0100"
         with self.subTest("a name that looks like a phone"), self.assertRaises(REFUSED):
             self.confirm({**DELIVERY, "recipientLabel": phone_like}, {**SAMPLE["crmRecordAsRead"], "to": phone_like})
 
