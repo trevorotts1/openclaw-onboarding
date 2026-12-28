@@ -160,6 +160,12 @@ def _refresh_external_binding_digest(bindings):
 ARMABLE_RESPONDERS = ()
 
 
+def _require_armable(responder):
+    """The one refusal for every arming route: install and resume, and import adoption."""
+    if responder not in ARMABLE_RESPONDERS:
+        raise InstallationBlocked(f'{responder} cannot be armed: nothing here stops every text after an opt-out')
+
+
 def _require_external_install_responder(job, plan):
     """Re-read the operator responder files and require the frozen external plan."""
     responders = _external_responders()
@@ -179,9 +185,7 @@ def _require_external_install_responder(job, plan):
             or not isinstance(record.get("scope"), dict)):
         raise InstallationBlocked("Verified external responder binding is incomplete")
     _require_external_responder_binding(plan, record=record)
-    if record["conversationResponder"] not in ARMABLE_RESPONDERS:
-        raise InstallationBlocked(
-            f'{record["conversationResponder"]} cannot be armed: nothing here stops every text after an opt-out')
+    _require_armable(record["conversationResponder"])
     planned = plan.get("responderBinding")
     if planned is not None and (not isinstance(planned, dict) or digest(planned) != digest(record)):
         raise InstallationBlocked("Frozen responder binding does not match the verified operator binding")
@@ -404,6 +408,7 @@ def reconcile_import(bridge, plan, saved, observed):
     external = _is_external(plan, saved)
     if external:
         _require_external_responder_binding(plan)
+        _require_armable(plan["conversationResponder"])  # adoption opens the deployment
         for label, source in (("plan", plan), ("saved", saved)):
             if not isinstance(source, dict):
                 raise InstallationBlocked(f"External {label} binding must be a JSON object")

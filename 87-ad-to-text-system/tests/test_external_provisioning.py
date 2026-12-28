@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import crm
 import crm.activation
+import crm.captured
 import crm.plan
 import crm.provider
 import crm.publication
@@ -1434,9 +1435,9 @@ class ExternalLifecycleTests(unittest.TestCase):
             patch.object(crm, "attach_domain", return_value=None),
         )
 
-    def _run_install(self):
-        job = _external_job("openclaw")
-        bridge = FakeBridge(self.plan, self.record)
+    def _run_install(self, responder="openclaw", bridge=None):
+        job = _external_job(responder)
+        bridge = bridge or FakeBridge(self.plan, self.record)
         journal_path = self.root / "crm-journal.json"
         events = []
         patches = self._install_mocks(bridge)
@@ -1568,6 +1569,87 @@ class ExternalLifecycleTests(unittest.TestCase):
         self.assertIn("deployment-resume-ready", observed_names)
         self.assertNotIn("agent-arm", observed_names)
         self.assertFalse(any(name == "agent-arm" for name, *_ in bridge.mutate_calls))
+
+    def _use(self, responder):
+        self.state = _make_state(self.root, "route-" + responder, responder=responder)
+        self.plan, _ = _external_plan(self.state, responder)
+        self.record = _binding_record(responder)
+
+    def test_install_and_resume_refuse_to_arm_either_responder(self):
+        for responder in RESPONDERS:
+            self._use(responder)
+            saved = _external_bindings(
+                self.plan, responder, self.plan["responderDigest"], fragment=FRAGMENT,
+                mediaFolderId="media-folder-fixture", workflowFolderId="workflow-folder-fixture")
+            resume = _external_job(
+                responder, command="resume", commandRevision=2, runId="run-fixture", fence=FENCE,
+                sourceRunId="source-run-fixture", bindings=saved)
+            for route in ("install", "resume"):
+                bridge = FakeBridge(self.plan, self.record)
+                with self.subTest(responder=responder, route=route), \
+                        patch.object(crm, "ARMABLE_RESPONDERS", ()), \
+                        self.assertRaisesRegex(InstallationBlocked, "cannot be armed"):
+                    if route == "install":
+                        self._run_install(responder, bridge)
+                    else:
+                        with patch.dict(os.environ, _state_env(self.state)), \
+                                patch.object(crm, "HighLevel", return_value=Mock()), \
+                                patch.object(crm, "managed_client", return_value=bridge), \
+                                patch.object(crm, "require_fence", return_value=None), \
+                                patch.object(crm, "verify_domain", return_value=None), \
+                                patch.object(crm.publication, "ready", return_value=None):
+                            crm.command(resume, self.root / (responder + "-resume.json"), lambda *args: None)
+                names = [name for name, *_ in bridge.mutate_calls]
+                self.assertNotIn("deployment-open", names)
+                self.assertNotIn("page-publish" if route == "install" else "page-resume", names)
+
+    def test_import_adoption_refuses_to_arm_either_responder(self):
+        identity = {
+            "locationId": LOCATION, "companyId": COMPANY, "workspaceId": WORKSPACE,
+            "installationId": INSTALLATION, "permissionRevision": PERMISSION,
+            "tenantId": TENANT, "origin": ORIGIN,
+        }
+        worker_root = _private_dir(self.root / "worker-root")
+        for responder in RESPONDERS:
+            self._use(responder)
+            answers = {**_answers("guide"), "style": "3"}
+            approvals = {"plan": True, "crmWrites": True, "publish": True, "nativeTranslation": False}
+            plan, _ = _external_plan(self.state, responder, answers=answers, approvals=approvals,
+                                     goal="guide", prefix="EXT7")
+            saved = _external_bindings(
+                plan, responder, plan["responderDigest"], fragment=FRAGMENT, imported=True,
+                transferId="transfer-fixture", mediaFolderId="media-folder-fixture",
+                workflowFolderId="workflow-folder-fixture")
+            job = _base_job(
+                goal="guide", answers=answers, approvals=approvals, conversationResponder=responder,
+                responderDigest=plan["responderDigest"], version="ad-to-text.v1", command="install",
+                runId="run-worker-fixture", planDigest="plan-digest-fixture",
+                expires=int(time.time() * 1000) + 3_600_000, bindings=saved)
+            observed = dict(saved, published=True, singleResponder=True, contentDigest=plan["fragmentDigest"],
+                            planDigest="plan-digest-fixture", url=plan["url"])
+            for armable, opened in ((RESPONDERS, ["deployment-prepare", "deployment-open"]), ((), [])):
+                posts = []
+
+                def fake_post(action, data, signed=False, **kwargs):
+                    posts.append((action, data))
+                    if action == "claim":
+                        return {"job": copy.deepcopy(job), "fence": FENCE}
+                    return {"ok": True, "receipt": True}
+
+                with self.subTest(responder=responder, armable=bool(armable)), \
+                        patch.object(crm, "ARMABLE_RESPONDERS", armable), \
+                        patch.dict(os.environ, _full_identity_env(self.state)), \
+                        patch.object(worker, "state", return_value=worker_root), \
+                        patch.object(worker, "service_scope", return_value=identity), \
+                        patch.object(worker, "post", side_effect=fake_post), \
+                        patch.object(crm, "_verify_readiness", return_value=None), \
+                        patch.object(crm, "verify_domain", return_value=None), \
+                        patch.object(crm.provider, "managed_client",
+                                     return_value=FakeBridge(plan, self.record)), \
+                        patch.object(crm.captured, "run_capture", return_value=observed):
+                    self.assertIs(worker.install_one(), True)
+                    self.assertEqual(
+                        [data["operation"] for action, data in posts if action == "deployment"], opened)
 
     def test_reconcile_import_external_produces_external_bindings_without_agent_capture(self):
         plan = {**self.plan, "commandRevision": 1}
