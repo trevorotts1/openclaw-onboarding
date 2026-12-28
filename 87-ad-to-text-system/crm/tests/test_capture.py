@@ -45,19 +45,6 @@ ANSWERS = {"appOrigin": ORIGIN, "noOtherAutoReplies": True, "onlyRoute": True, "
            "workingHours": {"mon": ["09:00", "17:00"]}, "guardCredentialSha256": PIN}
 
 
-def settled():
-    """Stand in for gap A only: what the real end step must name is not known."""
-    real = templates._load
-
-    def load(name):
-        value = real(name)
-        if name == "workflow":
-            for role in ("claimedEnd", "declinedEnd"):
-                value["nodes"][role]["attributes"]["workflow_id"] = ["sample"]
-        return value
-    return patch.object(templates, "_load", load)
-
-
 class Crm:
     """Both CRM doors: the location key (public) and the signed-in session (managed)."""
 
@@ -147,8 +134,6 @@ class Base(unittest.TestCase):
                "AD_TO_TEXT_CRM_PERMISSION_REVISION": "grant-one",
                "AD_TO_TEXT_SKILL44_ROOT": str(Path(__file__).resolve().parents[3] / "44-convert-and-flow-operator")}
         engine = self.crm.engine()
-        self.end_steps = settled()
-        self.end_steps.start()
         self.addCleanup(patch.stopall)
         for patcher in (
                 patch.dict(os.environ, env),
@@ -264,13 +249,20 @@ class FullRunTests(Base):
                 self.assertTrue(seo["keyword_source"].startswith(source))
                 self.assertIn(f"Page keywords ({label}", text)
 
-    def test_unsettled_end_steps_keep_records_and_refuse(self):
-        self.end_steps.stop()
-        code = self.code_for()
-        result, text = self.run_tool("--approve", code, "--session")
+    def test_a_literal_end_step_id_keeps_records_and_refuses(self):
+        real = templates._load
+
+        def load(name):
+            value = real(name)
+            if name == "workflow":
+                value["nodes"]["claimedEnd"]["attributes"]["workflow_id"] = ["sample"]
+            return value
+        with patch.object(templates, "_load", load):
+            code = self.code_for()
+            result, text = self.run_tool("--approve", code, "--session")
         self.assertEqual(result, 1, text)
         self.assertIn("REFUSED:", text)
-        self.assertIn("end steps are not settled", text)
+        self.assertIn("this workflow only", text)
         self.assertIn("workflowCapture", self.profile_of())
 
     def test_external_responder_compiles(self):
