@@ -1,7 +1,7 @@
 """The owner's yes and the gate evidence for one draft page, through Skill 6's own gate.
 
-The install worker holds no Command Center token, so it only calls publish_approval,
-which refuses until the yes for this exact page is on file. The operator then runs
+The install worker holds no Command Center token. It names the record with binding
+and calls require_approval, which refuses until the yes for this exact page is on file. The operator then runs
 `python3 -m crm.page_evidence <review.json>` with the Command Center settings: it
 renders the draft with ghl_verify, asks through owner_approval.py and, after the
 owner's yes, copies that one verified decision into LAUNCH_APPROVAL_STORE.
@@ -48,10 +48,17 @@ def _binding(state_root, location, page_id, url, content_digest):
             Path(state_root) / "page-evidence" / fingerprint[:32])
 
 
-def publish_approval(client, plan, bindings):
-    """The approval ref and evidence root for exactly this draft, or InstallationBlocked."""
-    facts, fingerprint, ref, root = _binding(client.state_root, client.location, bindings.get("pageId"),
-                                             plan.get("url"), bindings.get("pageContentDigest"))
+def binding(state_root, location, page_id, url, content_digest):
+    """(approval_ref, evidence_root) for exactly this draft. Pure; both change with page, address or content."""
+    return _binding(state_root, location, page_id, url, content_digest)[2:]
+
+
+def require_approval(client, plan, capture):
+    """InstallationBlocked until the owner's yes for this capture's page, address and content is on file."""
+    facts, fingerprint, ref, root = _binding(client.state_root, client.location, capture.get("pageId"),
+                                             capture.get("url"), capture.get("pageContentDigest"))
+    if capture.get("approvalRef") != ref or capture.get("evidenceRoot") != str(root):
+        raise InstallationBlocked("This page record is not bound to the draft's page, address and content")
     _load_skill6()
     import ghl_evidence
     import ghl_publish_approval as gate
@@ -63,7 +70,6 @@ def publish_approval(client, plan, bindings):
         raise InstallationBlocked(
             "The owner has not approved this exact draft page. Run `python3 -m crm.page_evidence "
             f"'{root / 'review.json'}'` with the Command Center settings, then Retry.")
-    return {"approvalRef": ref, "evidenceRoot": str(root)}
 
 
 def _check_draft(root, facts, preview):
@@ -73,8 +79,8 @@ def _check_draft(root, facts, preview):
     if not gate.gate_refusals(str(root), facts["pageId"]):
         return
     (root / ghl_verify.SUMMARY_REL).unlink(missing_ok=True)  # verify_all refuses an old summary
-    # shortcut: the render proves the marker on this page id, not the approved words; pass copy_tokens
-    # here once the install hands this command the approved fragment.
+    # The approved words are not compared here: every Retry re-reads the saved draft against them before it
+    # publishes (native.draft_page).
     # No expected_location_id: a preview need not name its account, and Skill 6 refuses an unnamed pass when
     # one is given. The page id was read from this account's own editor.
     ghl_verify.verify_all(str(root), [{"step": "ad-to-text", "page_id": facts["pageId"],
