@@ -43,6 +43,7 @@ import json
 import os
 import re
 import sys
+import types
 from pathlib import Path
 
 import urllib.request
@@ -93,6 +94,45 @@ def _load_kie_prompt_enforcer():
 KPE = _load_kie_prompt_enforcer()
 
 # ---------------------------------------------------------------------------
+# Skill 74's one list (kie_live_adapter.py API) is where the image default model,
+# the credits-per-USD rate, the balance floor multiplier and the credit URL come
+# from. Same lookup as Skill 47 (KIE_SKILL74_DIR is the test hook, "" = absent);
+# the literal fallbacks keep the skill working when Skill 74 is not installed or
+# cannot load.
+# ---------------------------------------------------------------------------
+def _load_skill74():
+    """Skill 74's adapter module, or None when it is not installed or cannot load."""
+    override = os.environ.get("KIE_SKILL74_DIR")
+    if override is not None:
+        dirs = [Path(override)] if override else []
+    else:
+        roots = list(Path(__file__).resolve().parents)
+        if os.environ.get("OPENCLAW_SKILLS_DIR"):
+            roots.append(Path(os.environ["OPENCLAW_SKILLS_DIR"]))
+        roots += [Path.home() / ".openclaw" / "skills", Path("/data/.openclaw/skills")]
+        dirs = [r / name for r in roots for name in ("74-kie-live-adapter", "kie-live-adapter")]
+    for d in dirs:
+        f = d / "scripts" / "kie_live_adapter.py"
+        if f.is_file():
+            try:
+                mod = types.ModuleType("kie_live_adapter_skill74")
+                mod.__file__ = str(f)
+                exec(compile(f.read_text(encoding="utf-8"), str(f), "exec"), mod.__dict__)
+                return mod
+            except Exception:  # noqa: BLE001 — a broken Skill 74 leaves the literal fallbacks
+                return None
+    return None
+
+_SKILL74 = _load_skill74()
+
+def _skill74(pick, fallback):
+    """One fact from the Skill 74 module; the literal fallback when Skill 74 is absent or broken."""
+    try:
+        return pick(_SKILL74) if _SKILL74 is not None else fallback
+    except Exception:  # noqa: BLE001
+        return fallback
+
+# ---------------------------------------------------------------------------
 # Module constants (the secondary_py_symbols the manifest autofails reference).
 # ---------------------------------------------------------------------------
 REQUIRED_BRIEF_FIELDS = [
@@ -132,7 +172,8 @@ PROMPT_BUILD_ORDER = [
 ]
 # Prompt length is KIE prompt rule 12 (owner order 2026-10-05): 95 to 100 percent of the model maxLength, hard floor
 # 80 percent, hard ceiling 100 percent, measured by the shared enforcer (Skill 74 prompt-budget). No band lives here.
-IMAGE_MODEL_DEFAULT = "gpt-image-2-6/sunburst-text-to-image"  # the id this skill sends (Skill 66 registry)
+IMAGE_MODEL_DEFAULT = _skill74(lambda k: str(k.KNOWN_DEFAULTS["gpt-image"]),
+                               "gpt-image-2-6/sunburst-text-to-image")  # the id this skill sends (Skill 74 one list)
 
 # Image size (square feed ad) + the model family the generation must stay on.
 IMAGE_EDGE_PX = 1500
@@ -194,17 +235,21 @@ DELIVERABLES_REQUIRED = [
      "label": "PLAI-ready handoff package"},
 ]
 
-# Phase-0 Kie balance preflight constants (AF-FBAD-KIE-BALANCE).
-FBAD_KIE_CREDIT_URL = "https://api.kie.ai/api/v1/chat/credit"
+# Phase-0 Kie balance preflight constants (AF-FBAD-KIE-BALANCE). Read from the Skill 74
+# one list (kie_live_adapter.py API): API base, PREFLIGHT_MULT, and price evidence
+# usd_per_credit 0.005 (200 credits per USD); the old literals are the fallback.
+FBAD_KIE_CREDIT_URL = _skill74(lambda k: str(k.API).rstrip("/") + "/api/v1/chat/credit",
+                               "https://api.kie.ai/api/v1/chat/credit")
 # Owner rule (fleet-wide, 2026-10): required balance = estimated cost x 1.30. Same value in
-# Skill 47 (VID_KIE_BALANCE_FLOOR_MULTIPLIER). Canonical rule text:
-# 07-kie-setup/references/kie-common-rules.md.
-FBAD_KIE_BALANCE_FLOOR_MULTIPLIER = 1.30  # headroom over the bare estimate (re-dos)
-# ONE shared constant: credits per USD = 200. Verified 2026-10-05 from first-party KIE
-# sources: the kie.ai/pricing page header "1 credit ~= $0.005 USD" (200 credits per USD) and
-# the kie-models vendor reference example "160 credits (0.80 USD)" (also 200 per USD). Both
-# agree. The earlier value 100 under-required the balance by half.
-FBAD_CREDIT_PER_USD = 200
+# Skill 47 (VID_KIE_BALANCE_FLOOR_MULTIPLIER) and Skill 74 PREFLIGHT_MULT. Canonical rule
+# text: 07-kie-setup/references/kie-common-rules.md.
+FBAD_KIE_BALANCE_FLOOR_MULTIPLIER = _skill74(lambda k: float(k.PREFLIGHT_MULT), 1.30)  # headroom over the bare estimate (re-dos)
+# ONE shared constant: credits per USD = 200 (Skill 74 price evidence usd_per_credit
+# 0.005 -> 1 / 0.005). Verified 2026-10-05 from first-party KIE sources: the kie.ai/pricing
+# page header "1 credit ~= $0.005 USD" (200 credits per USD) and the kie-models vendor
+# reference example "160 credits (0.80 USD)" (also 200 per USD).
+FBAD_CREDIT_PER_USD = _skill74(
+    lambda k: int(round(1.0 / float(k.load_price_evidence()["usd_per_credit"]))), 200)
 
 # Tolerance between a scorecard's SELF-DECLARED average and the average COMPUTED from
 # its own category scores. A declared number can NEVER override the computed one; a
