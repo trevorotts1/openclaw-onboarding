@@ -332,6 +332,52 @@ class ConversationReadTests(unittest.TestCase):
 
 
 
+class ManagedContactSuppressionTests(unittest.TestCase):
+    """A labeled line forces managed reads; the contact's DND must still apply."""
+
+    def snapshot(self, contact):
+        identity = {"locationId": LOCATION, "contactId": CONTACT, "conversationId": THREAD,
+                    "messageId": MESSAGE, "to": TO}
+        route = {"locationId": LOCATION, "campaignId": "camp-a", "revision": 4,
+                 "number": TO, "pilot": True, "messageRead": "managed"}
+        permission = {"replyPermitted": True, "globalDnd": False, "smsDnd": False,
+                      "locationSuppressed": False, "smsOptOut": False}
+        answer = {"lookup": {**identity, "revision": 4}, "readback": {
+            "permission": permission, "conversation": {
+                "evidenceRef": "c", "observedAtMs": 1,
+                "record": {"id": THREAD, "locationId": LOCATION, "contactId": CONTACT}}}}
+
+        class API:
+            def request(self, method, path):
+                assert (method, path) == ("GET", "/contacts/" + CONTACT), path
+                return {"contact": contact}
+
+        with patch.object(source_reader, "allowed_contact", return_value=True), \
+                patch.object(source_reader, "scope_of", return_value={**route, "provider": "ghl"}), \
+                patch.object(source_reader, "registered_number", return_value=None), \
+                patch.object(source_reader, "HighLevel", return_value=API()), \
+                patch.object(source_reader, "request_read", return_value=answer), \
+                patch.dict(os.environ, {"GOHIGHLEVEL_API_KEY": "test-key"}):
+            return source_reader.snapshot(identity, route)["permission"]
+
+    def test_contact_dnd_adds_suppression(self):
+        contact = {"id": CONTACT, "locationId": LOCATION, "dnd": True,
+                   "dndSettings": {"SMS": {"status": "permanent"}}}
+        permission = self.snapshot(contact)
+        self.assertEqual((permission["globalDnd"], permission["smsDnd"]), (True, True))
+
+    def test_clear_contact_never_lifts_source_suppression(self):
+        contact = {"id": CONTACT, "locationId": LOCATION, "dnd": False, "dndSettings": {}}
+        self.assertIs(self.snapshot(contact)["globalDnd"], False)
+        source = {"globalDnd": True, "smsDnd": True}
+        self.assertEqual(source_reader.contact_suppression(
+            {**contact, "dndSettings": {"SMS": {"status": "inactive"}}}, source), source)
+
+    def test_another_contact_blocks_the_claim(self):
+        with self.assertRaises(ValueError):
+            self.snapshot({"id": "other", "locationId": LOCATION, "dnd": False})
+
+
 class ReceiverWiringTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"])

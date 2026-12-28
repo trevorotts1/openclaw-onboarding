@@ -118,6 +118,24 @@ def _checked_conversation(identity, observation):
     return observation
 
 
+def contact_record(api, location, contact_id):
+    raw = api.request("GET", "/contacts/" + contact_id)["contact"]
+    require(raw["id"] == contact_id and raw["locationId"] == location)
+    return raw
+
+
+def contact_suppression(raw, permission):
+    """The contact's DND can only add suppression to the policy source's answer."""
+    permission = dict(permission)
+    require(type(raw["dnd"]) is bool and type(permission["globalDnd"]) is bool)
+    permission["globalDnd"] = raw["dnd"] or permission["globalDnd"]
+    if "SMS" in raw.get("dndSettings", {}):
+        status = raw["dndSettings"]["SMS"]["status"]
+        require(status in ("active", "permanent", "inactive") and type(permission["smsDnd"]) is bool)
+        permission["smsDnd"] = status != "inactive" or permission["smsDnd"]
+    return permission
+
+
 def snapshot(identity, route, *, include_first_name=False):
     scope = scope_of({**route, "provider": "ghl"})
     require(allowed_contact(identity) and identity["locationId"] == scope["locationId"] and identity["to"] == route["number"])
@@ -141,6 +159,12 @@ def snapshot(identity, route, *, include_first_name=False):
         else:
             raise InstallationBlocked(
                 "Managed snapshot lacks an exact conversation observation; no claim")
+        if os.environ.get("GOHIGHLEVEL_API_KEY") or os.environ.get("CAF_API_KEY"):
+            # An opaque recipient label forces this mode. It must not lose the
+            # contact's own do-not-disturb, which the other modes read.
+            raw = contact_record(HighLevel(scope["locationId"]), scope["locationId"],
+                                 native_id(identity["contactId"]))
+            readback = {**readback, "permission": contact_suppression(raw, readback["permission"])}
         return readback
 
     contact_id = native_id(identity["contactId"])
@@ -160,8 +184,7 @@ def snapshot(identity, route, *, include_first_name=False):
         require(number["capabilities"]["sms"] is True)
     line = evidence("line", line_source, locationId=scope["locationId"], phoneNumber=number["phoneNumber"],
                     active=True, smsCapable=True)
-    raw = api.request("GET", "/contacts/" + contact_id)["contact"]
-    require(raw["id"] == contact_id and raw["locationId"] == scope["locationId"])
+    raw = contact_record(api, scope["locationId"], contact_id)
     contact = evidence("contact", raw, locationId=raw["locationId"], contactId=raw["id"],
                        verifiedSender=raw["phone"])
     # Only a mapped Skill 38 reply needs the optional contact name. Keep it
@@ -170,15 +193,9 @@ def snapshot(identity, route, *, include_first_name=False):
         contact["firstName"] = raw["firstName"]
     answer = request_read(scope, "policy", request)
     require(answer["lookup"] == request)
-    permission = dict(answer["readback"]["permission"])
     # The policy source must cover location suppression, actual consent and
     # live human/bot ownership. A contact read alone cannot establish these.
-    require(type(raw["dnd"]) is bool and type(permission["globalDnd"]) is bool)
-    permission["globalDnd"] = raw["dnd"] or permission["globalDnd"]
-    if "SMS" in raw.get("dndSettings", {}):
-        status = raw["dndSettings"]["SMS"]["status"]
-        require(status in ("active", "permanent", "inactive") and type(permission["smsDnd"]) is bool)
-        permission["smsDnd"] = status != "inactive" or permission["smsDnd"]
+    permission = contact_suppression(raw, answer["readback"]["permission"])
     conversation = conversation_read(api, identity)
     return {"message": message, "line": line, "contact": contact, "permission": permission,
             "ownership": answer["readback"]["ownership"], "conversation": conversation}
