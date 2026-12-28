@@ -1,7 +1,7 @@
 {
   "algo": "sha256(CRLF->LF normalized bytes)",
   "generator": "scripts/hash-universal-sops-manifest.py",
-  "generated_at": "2026-12-25T05:00:09Z",
+  "generated_at": "2026-12-28T14:47:23Z",
   "file_count": 126,
   "files": {
     "CLIENT-WEBINAR-DECK-SOP.md": {
@@ -189,8 +189,8 @@
       "bytes": 3690
     },
     "funnel-automation-build-quality-rubric.md": {
-      "sha256": "31b21a024db92aac834b9ac76685f54b82f985dcc234f485173a1bcd0bb1bb43",
-      "bytes": 9411
+      "sha256": "0686f7d3313b3aed20a01a7f10d99e551c96039653efa484704d34054ab7a513",
+      "bytes": 9810
     },
     "funnel-craft/FUNNEL-PIPELINE-MANIFEST.json": {
       "sha256": "863e41b53cff26dcf1441eb610474b7a902ba1b9c07223cd89550f05ce291d08",
