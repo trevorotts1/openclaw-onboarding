@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
+from .domain import page_record, recipe_values
 from .fence import require_fence
 from .highlevel import native_id
 from .journal import InstallationBlocked
@@ -123,7 +124,36 @@ def _public(plan, fragment, paused):
         raise InstallationBlocked("The approved URL does not expose exactly the expected live SMS or pause fragment")
 
 
+def _publish_approval(client, plan, bindings):
+    """The owner's real approval for this exact page. Never create or infer one here."""
+    try:
+        from .page_evidence import publish_approval
+    except ModuleNotFoundError:
+        raise InstallationBlocked(
+            f"Publishing needs the owner's publish approval for page {bindings.get('pageId')}; "
+            "nothing in this build can supply it yet") from None
+    return publish_approval(client, plan, bindings)
+
+
+def _build_page(client, name, plan, bindings):
+    location, page_id = native_id(client.location), native_id(bindings.get("pageId"))
+    known = {"url": plan.get("url"), "pageId": page_id, "pageContentDigest": bindings.get("pageContentDigest"),
+             "editorUrl": f"{client.origin}/v2/location/{location}/page-builder/{page_id}"}
+    # The recipe comes first: never ask the owner to approve a page whose controls cannot be built.
+    recipe = recipe_values(name, {**known, "scope": client.scope, "appOrigin": client.origin,
+                                  "funnelId": bindings.get("funnelId"), "stepId": bindings.get("stepId")})
+    approval = _publish_approval(client, plan, bindings)
+    return {**recipe, **known, "approvalRef": approval["approvalRef"], "evidenceRoot": approval["evidenceRoot"]}
+
+
 def ready(client, name, plan, bindings):
+    if name in ("page-publish", "page-pause"):
+        page_record(client, name, plan, lambda: _build_page(client, name, plan, bindings),
+                    lambda: _ready(client, name, plan, bindings))
+    _ready(client, name, plan, bindings)
+
+
+def _ready(client, name, plan, bindings):
     _, ui = _load_skill6()
     capture, _, _ = _validate(client, name, plan, bindings)
     _approve(client, plan, capture)

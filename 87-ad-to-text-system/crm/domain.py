@@ -7,8 +7,9 @@ take over a route, or treat an editor's canonical metadata as a route.
 from __future__ import annotations
 
 from contextlib import ExitStack
-from datetime import datetime
+from datetime import datetime, timezone
 import os
+from pathlib import Path
 import re
 import time
 
@@ -35,6 +36,119 @@ def write_intent(capture):
     if isinstance(fields.get("inventory"), dict):
         fields["inventory"] = {k: v for k, v in fields["inventory"].items() if k != "evidenceRef"}
     return digest(fields)
+
+
+_IN_RUN = "in-run:"
+
+
+def page_record(client, name, plan, build, check):
+    """Keep a stored page record. Save one from this run only when none was ever captured.
+
+    ``build`` returns the record value. ``check`` runs the ordinary record checks
+    against it; nothing is saved unless they pass.
+    """
+    try:
+        stored = client._section("pageOperations").get(name)
+    except InstallationBlocked:
+        stored = None
+    if stored is not None:
+        return
+    from . import registry
+    root = os.environ.get("AD_TO_TEXT_CRM_CAPTURE_REGISTRY")
+    if not root:
+        raise InstallationBlocked(f"No stored {name} record and no private capture registry to save one in")
+    permission = client.profile["permissionRevision"]
+    path = registry._record_path(Path(root), client.scope, permission)
+    revision = plan.get("commandRevision")
+    old = registry._record(path, client.scope, permission, create=True)["entries"].get(
+        registry._key("pageOperations", name, revision))
+    if old is not None and not old["value"].get("evidenceRef", "").startswith(_IN_RUN):
+        raise InstallationBlocked(f"Refresh the stored {name} record; a captured record is never rebuilt")
+    value = {**build(), "scope": client.scope, "observedAt": time.time()}
+    value["evidenceRef"] = _IN_RUN + digest([name, value.get("pageId"), value.get("url")])
+    if revision is not None:
+        value["commandRevision"] = revision
+    operations = client.profile.setdefault("pageOperations", {})
+    operations[name] = value
+    try:
+        check()
+        entry = {"section": "pageOperations", "operation": name, "value": value, "approved": True,
+                 **{key: value[key] for key in ("evidenceRef", "approvalRef", "observedAt")}}
+        if revision is not None:
+            entry["commandRevision"] = revision
+        if old is not None:
+            # The registry still refuses any change to the approved write controls.
+            entry["replacesDigest"] = digest(old["value"])
+        registry.assemble(Path(root), {"schema": registry.PATCH, "scope": client.scope,
+                                       "permissionRevision": permission, "observations": [entry]})
+    except BaseException:
+        operations.pop(name, None)
+        raise
+
+
+def recipe_values(name, values):
+    try:
+        from .templates import recipe
+    except ModuleNotFoundError:
+        raise InstallationBlocked(f"No stored {name} record and no shipped recipe to build one") from None
+    return recipe(name, values)
+
+
+def _unshared_routes(client, value, linked, root):
+    """Route checks that the complete inventory itself proves: no other site uses the host."""
+    if linked:
+        # shortcut: no reader for other sites' native lookups; capture routeChecks in a stored
+        # record (crm/README.md), or add that reader once their lookup rows are observed live.
+        raise InstallationBlocked(
+            "The chosen domain already serves other sites. Record their route lookups before connecting it")
+    now = datetime.now(timezone.utc).isoformat()
+    return {path: {
+        "schema": "ats.ghl.route-observation.v1", "locationId": client.location,
+        "providerCompanyId": client._section("target").get("providerCompanyId"),
+        "domainId": value["domainId"], "domain": value["host"], "path": path, "observedAt": now,
+        "evidenceRef": _IN_RUN + "no-other-site-on-domain", "lookupIdsDigest": digest([]),
+        "linkedInventory": {"website": 0, "funnel": 0}, "inventorySteps": 0, "stepsWithIdenticalLookupPath": 0,
+        "allLinkedObjectIdsCovered": True, "collisionObserved": False, "matchingRouteCount": 0,
+        "additionalRoutesCount": 0, "domainRegexCount": 0,
+    } for path in ("/" + str(root).lstrip("/"), value["path"])}
+
+
+def _build_domain(client, page, ui, plan, bindings):
+    """Fill the shipped recipe from this run's ids and the CRM's own answers."""
+    approval = client._section("target").get("setupApprovalRef")
+    if not isinstance(approval, str) or not approval.strip():
+        raise InstallationBlocked("Connecting the domain needs the saved setup approval")
+    url = https(plan.get("url"))
+    ids = {key: native_id(bindings.get(key)) for key in _IDS}
+    location = native_id(client.location)
+    settings = f"{client.origin}/v2/location/{location}/funnels-websites/funnels/{ids['funnelId']}/settings"
+    sources = {"domains": f"{_BACKEND}domain/?locationId={location}",
+               "funnel": f"{_BACKEND}funnel/fetch/{ids['funnelId']}"}
+    workspace = {"location_id": location, "location_name": client.location_name, "start_url": settings}
+    domains = _load(page, ui, workspace, sources)["domains"].get("domains")
+    matches = [row for row in domains or [] if isinstance(row, dict) and row.get("url") == url.hostname]
+    if len(matches) != 1:
+        raise InstallationBlocked("The approved host is not exactly one connected domain in this account")
+    domain_id = native_id(matches[0].get("id"))
+    rows = _inventory(client)
+    target = rows.get(ids["funnelId"]) or {}
+    root = target.get("url")
+    if not isinstance(root, str) or not root.strip("/"):
+        raise InstallationBlocked("The campaign funnel has no address of its own to check")
+    linked = [row for key, row in rows.items() if key != ids["funnelId"] and row.get("domainId") == domain_id]
+    evidence = _IN_RUN + "inventory"
+    values = {**ids, "scope": client.scope, "appOrigin": client.origin, "url": plan["url"],
+              "funnelPath": root, "domainId": domain_id, "approvalRef": approval, "evidenceRef": evidence,
+              "observedAt": time.time(), "permissionRevision": plan.get("permissionRevision"),
+              "installationId": plan.get("installationId"),
+              # Nothing is saved or written unless read_domain then confirms the inventory, redirects and
+              # no replacement. A save that exposes the draft is only reached with publication approval.
+              "inventoryReview": {"complete": True, "redirectsClear": True, "noReplacement": True,
+                                  "draftSafe": publication_permitted(plan), "evidenceRef": evidence}}
+    if not target.get("domainId"):
+        values["routeChecks"] = _unshared_routes(client, {**values, "host": url.hostname, "path": url.path},
+                                                 linked, root)
+    return recipe_values(_OPERATION, values)
 
 
 def domain_capture(client, plan, bindings):
@@ -159,15 +273,17 @@ def bind_domain(client, page, ui, plan, bindings, state):
         raise InstallationBlocked(
             "Binding a connected domain exposes the saved page and CTA at its approved URL; "
             "explicit publication approval is required")
-    capture = domain_capture(client, plan, bindings)
     if plan.get("commandRevision") is not None or state.state.get("scope") != identity(plan):
         raise InstallationBlocked("Domain assignment requires the original campaign installation journal")
-    mutation = _options(client, ui, capture, "mutation")
     operations = state.state["operations"]
     for name, key in (("step", "stepId"), ("page-shell", "pageId"), ("page-content", "pageId")):
         entry = operations.get(name, {})
         if entry.get("state") != "observed" or entry.get("id") != bindings[key]:
             raise InstallationBlocked("Only a newly journaled campaign page can be connected to a domain")
+    page_record(client, _OPERATION, plan, lambda: _build_domain(client, page, ui, plan, bindings),
+                lambda: read_domain(client, page, ui, plan, bindings))
+    capture = domain_capture(client, plan, bindings)
+    mutation = _options(client, ui, capture, "mutation")
     intent = write_intent(capture)
 
     def observe(_expected, _key):
