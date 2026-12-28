@@ -366,6 +366,19 @@ def test_the_real_page_adapter_saves_a_draft_with_a_hosted_picture_and_no_secret
             assert SECRET.encode() not in path.read_bytes() and b"key-that-must" not in path.read_bytes()
 
 
+def test_the_real_page_adapter_saves_the_shape_the_editor_opens(real_page, monkeypatch):
+    canvas = lane._skill06().canvas
+    real, sent = canvas.page_autosave, []
+    monkeypatch.setattr(canvas, "page_autosave",
+                        lambda *a, **k: sent.append(real(*a, **k)) or sent[-1])
+    assert real_page.go()[0] == installer.EXIT_OK
+    blob = sent[0]["body"]["pageData"]
+    assert canvas.editor_shape_refusals(blob) == []
+    section = blob["sections"][0]
+    assert (section["pageId"], section["funnelId"], section["locationId"]) == (
+        "page-1", "funnel-1", H.LOCATION)
+
+
 def test_the_real_page_adapter_never_makes_a_page_twice_and_refuses_a_live_or_changed_page(real_page):
     real_page.browser.fail = "/funnels/builder/autosave/page-1"
     assert real_page.go()[0] == installer.EXIT_BUILD_FAILED

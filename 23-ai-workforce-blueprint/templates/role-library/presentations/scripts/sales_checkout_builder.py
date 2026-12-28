@@ -1009,10 +1009,12 @@ def build_ghl_push_plan(*, location_id: str, funnel_name: str, deck_slug: str,
     sales_blob = rc.new_page_blob(
         sales_html, surface="funnel",
         primary_color=brand.get("primary"), secondary_color=brand.get("secondary"),
+        location_id=location_id,
     )
     checkout_blob = rc.new_page_blob(
         checkout_html, surface="funnel",
         primary_color=brand.get("primary"), secondary_color=brand.get("secondary"),
+        location_id=location_id,
     )
 
     return {

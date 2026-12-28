@@ -146,3 +146,53 @@ def test_lint_refuses_79_review_only_drafts():
         assert word in " ".join(res["errors"]).lower()
     clean = rc.lint_ghl_fragment("<section><h2>Testimonials</h2><p>Hello</p></section>", require_ghl_media=False)
     assert clean["ok"] is True
+
+
+# ── the page editor's full shape ─────────────────────────────────────────────
+def _full_blob():
+    return rc.new_page_blob("<p>MARK</p>", page_id="PAGEfake", funnel_id="FUNNELfake",
+                            location_id="LOCfake")
+
+
+def test_new_page_blob_writes_the_full_editor_shape():
+    blob = _full_blob()
+    assert rc.editor_shape_refusals(blob) == []
+    assert blob["settings"]["settings"]["background"]["bgImage"]["value"]["options"] == "bgCover"
+    section = blob["sections"][0]
+    assert (section["pageId"], section["funnelId"], section["locationId"]) == (
+        "PAGEfake", "FUNNELfake", "LOCfake")
+    row, col, _ = section["elements"]
+    assert row["classStr"] == "row-align-center" and row["tabletStyles"] == {}
+    assert col["tabletWrapper"] == {} and col["class"]["nestedColumn"] == {"value": ""}
+
+
+@pytest.mark.parametrize("break_it", [
+    lambda b: b["settings"]["settings"].pop("background"),
+    lambda b: b["sections"][0].update(pageId=""),
+    lambda b: b["sections"][0].update(funnelId=""),
+    lambda b: b["sections"][0].update(locationId=""),
+    lambda b: b["sections"][0]["metaData"].pop("tabletStyles"),
+    lambda b: b["sections"][0]["elements"][0].pop("classStr"),
+    lambda b: b["sections"][0]["elements"][0].pop("tabletStyles"),
+    lambda b: b["sections"][0]["elements"][1].pop("tabletWrapper"),
+])
+def test_editor_shape_refusals_name_the_thin_shape(break_it):
+    blob = _full_blob()
+    break_it(blob)
+    assert rc.editor_shape_refusals(blob)
+
+
+def test_editor_shape_refusals_name_a_page_with_no_sections():
+    assert rc.editor_shape_refusals({}) == ["page data has no sections"]
+
+
+def test_autosave_fills_only_the_empty_section_names():
+    blob = rc.new_page_blob("<p>MARK</p>")
+    blob["sections"].append({"pageId": "KEPT"})
+    step = rc.page_autosave("PAGEfake", blob, funnel_id="FUNNELfake", page_version=1,
+                            location_id="LOCfake")
+    first, second = step["body"]["pageData"]["sections"]
+    assert (first["pageId"], first["funnelId"], first["locationId"]) == (
+        "PAGEfake", "FUNNELfake", "LOCfake")
+    assert second == {"pageId": "KEPT"}
+    assert blob["sections"][0]["pageId"] == ""  # the caller's blob is untouched

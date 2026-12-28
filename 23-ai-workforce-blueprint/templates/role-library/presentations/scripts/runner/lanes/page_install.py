@@ -439,7 +439,8 @@ class Skill06PageAdapter(installer.PageInstallAdapter):
             name = self.skill.builder.ensure_zhc_prefix(page["name"])
             page_id = canvas.created_page_id(self._call(canvas.step_create(funnel_id, name, page["slug"]), 201))
             self._made(key, page_id=page_id)
-        self._call(canvas.page_autosave(page_id, blob, funnel_id=funnel_id, page_version=1), 201)
+        self._call(canvas.page_autosave(page_id, blob, funnel_id=funnel_id, page_version=1,
+                                        location_id=self.location), 201)
         self._made(key, words_sha256=_words_sha256(blob))
         return page_id
 
