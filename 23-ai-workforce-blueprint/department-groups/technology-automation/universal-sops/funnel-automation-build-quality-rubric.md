@@ -42,6 +42,8 @@ FAB-QC adds the six library-aware dimensions they are blind to and is itself the
 | **D5** | Flexibility honored (guide-not-rule) | 13 | The template never dominated the user's desire | recorded `intent_mode` + `flex_decision` in `routing/match-decision.json`. An **EXPLICIT** user spec that was NOT honored verbatim (overridden by a template) is a hard miss |
 | **D6** | Funnel↔automation link integrity | 12 | When a funnel implies follow-ups, the `_links` pairing was honored | `match-decision.json` → `funnel_template_id` + `linked_automations` vs `_links/funnel-to-automation.json`. **N/A → 10.** A primary follow-up silently dropped (not attached AND not user-overridden) is a hard miss |
 
+**One-action short-page standard** (applies to D2 for the one-action Ad to Text page: the registered `ad-to-text` template only, ratified 2026-12-28): the D2 floors are replaced by a headline and promise line (≥2 words each), the button label and disclosure wording in the template's `copyStandard`, no placeholder, ≤360 characters a slot, ≤250 words on exactly one page; a build whose template differs from the registered file is refused.
+
 **Weighted score** = Σ(dimension_score × weight ÷ 10) ÷ 10, on a 0–10 scale. **Pass** iff
 **score ≥ 8.5 AND no hard miss**.
 
