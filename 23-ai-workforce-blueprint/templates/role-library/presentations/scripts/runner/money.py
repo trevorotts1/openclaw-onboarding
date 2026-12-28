@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -188,6 +189,7 @@ class MoneyGuard:
         self.paused = False
         self.asked = 0
         self.answers_yes = 0
+        self._lock = threading.Lock()  # writer threads record spend beside the runner's own records
 
     @property
     def spend(self) -> float:
@@ -200,8 +202,9 @@ class MoneyGuard:
     def record(self, credits: float = 0.0, dollars: float = 0.0) -> None:
         if credits < 0 or dollars < 0:
             raise ValueError("reported cost cannot be negative")
-        self.dollars = round(self.dollars + float(dollars), 6)
-        self.credits = round(self.credits + float(credits), 6)
+        with self._lock:
+            self.dollars = round(self.dollars + float(dollars), 6)
+            self.credits = round(self.credits + float(credits), 6)
 
     def allows_new_paid(self) -> bool:
         """False once a question is open or the line is passed, and after a no."""

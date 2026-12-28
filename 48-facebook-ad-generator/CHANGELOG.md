@@ -1,5 +1,10 @@
 # Changelog — Skill 48 (Facebook & Instagram Ad Generator)
 
+## v2.0.21 - 2026-12-28 - model and price facts read from Skill 74
+
+- `scripts/ad_build_check.py`: the image default model id (`IMAGE_MODEL_DEFAULT`), the credits-per-USD rate (`FBAD_CREDIT_PER_USD`), the balance floor multiplier (`FBAD_KIE_BALANCE_FLOOR_MULTIPLIER`) and the credit URL (`FBAD_KIE_CREDIT_URL`) are read from Skill 74's one list (74-kie-live-adapter/scripts/kie_live_adapter.py: KNOWN_DEFAULTS, PREFLIGHT_MULT, API, price evidence usd_per_credit) through the same sibling-skill lookup Skill 47 uses (KIE_SKILL74_DIR is the test hook). Skill 74 absent or broken: the old literals apply unchanged. Commands, outputs, pins, gates and defaults are exactly the same.
+- New offline test `scripts/test_kie_skill74_source.py` (fake Skill 74 answer through KIE_SKILL74_DIR); `qc-facebook-ad-generator.sh` runs it.
+
 ## [2.0.17] - 2026-12-20
 
 - Export the ten reviewed S2 primary texts to the PLAI brief verbatim in selection order, including Unicode and line breaks. S7 rejects placeholders, missing text, altered text and reordering; a failed rebuild removes a stale brief. Older receipts must be repaired from the reviewed copy, without regenerating images or changing publish approval.

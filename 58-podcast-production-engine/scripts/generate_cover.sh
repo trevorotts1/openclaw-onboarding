@@ -35,7 +35,8 @@
 # ENVIRONMENT (all optional except the key; every knob mirrors furnace-design)
 #   KIE_API_KEY                Kie.ai key (required for generation; read, never printed)
 #   KIE_API_BASE               test hook only (localhost mock); the KIE host is owned by Skill 74
-#   KIE_COVER_MODEL            default gpt-image-2-6/sunburst-text-to-image
+#   KIE_COVER_MODEL            default gpt-image-2-6/sunburst-text-to-image (the N43 pin; when unset, Skill 74
+#                              latest-family picks the newest GPT Image text-to-image, and this pin is the fallback)
 #   KIE_COVER_ASPECT           default 1:1
 #   KIE_COVER_RESOLUTION       default 2K   (2048px; inside Podbean's 1500-3000 range, no upscale)
 #   KIE_COVER_RESOLUTION_FALLBACK  default 2K (used once if the API rejects the primary)
@@ -66,6 +67,7 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 # Config (env with defaults)
 # ---------------------------------------------------------------------------
+KIE_COVER_MODEL_OVERRIDE="${KIE_COVER_MODEL:-}"
 KIE_COVER_MODEL="${KIE_COVER_MODEL:-gpt-image-2-6/sunburst-text-to-image}"
 KIE_COVER_ASPECT="${KIE_COVER_ASPECT:-1:1}"
 KIE_COVER_RESOLUTION="${KIE_COVER_RESOLUTION:-2K}"
@@ -405,6 +407,14 @@ if [[ -n "${KIE_API_BASE:-}" && -z "${KIE_LIVE_API_BASE:-}" ]]; then export KIE_
 export KIE_API_KEY
 
 kie74() { python3 "$KIE74_PY" "$@" --mode active --json 2>/dev/null || true; }
+
+# Cover model: an explicit KIE_COVER_MODEL env wins. Otherwise Skill 74 answers with the newest GPT Image
+# text-to-image generation (`latest-family`, the same rule Skill 66 follows), so a KIE promotion needs no
+# edit here; no answer (offline, no key, older adapter) keeps the N43 pin set above.
+if [[ -z "$KIE_COVER_MODEL_OVERRIDE" ]]; then
+  COVER_MODEL_74="$(python3 "$(dirname "${BASH_SOURCE[0]}")/skill74_bridge.py" cover-model --current "$KIE_COVER_MODEL" 2>/dev/null || true)"
+  if [[ -n "$COVER_MODEL_74" ]]; then KIE_COVER_MODEL="$COVER_MODEL_74"; fi
+fi
 
 # Poll start: never faster than 5 seconds (furnace-design Guardrail 6); Skill 74 then backs off x1.5 up to 15s.
 read -r -a BACKOFF <<<"$KIE_BACKOFF_SCHEDULE"

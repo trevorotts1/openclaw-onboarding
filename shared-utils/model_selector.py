@@ -55,18 +55,44 @@ CLASS_TO_TIER = {
     CLASS_GENERATION: None,   # fixed pipeline — no LLM tier
 }
 
-# Generation roles → fixed pipeline targets (no LLM resolution)
+# Generation roles → fixed pipeline targets (no LLM resolution).
+# KIE image routes are marked "_kie_image": they read the model id from Skill 74's one list
+# (latest-family gpt-image -> Image to Image route) and use the pin below only when Skill 74 is absent.
+_KIE_IMAGE_VENDOR = "kie-ai/"
+_KIE_IMAGE_PIN = _KIE_IMAGE_VENDOR + "gpt-image-2-6/sunburst-image-to-image"
+
 GENERATION_PIPELINE = {
-    "ai-image-generator-specialist":    "kie-ai/gpt-image-2-6/sunburst-image-to-image",
+    "ai-image-generator-specialist":    "_kie_image",
     "ai-video-generator-specialist":    "video-pipeline/ai-video-generator",
     "music-and-audio-producer":         "fish-audio/text-to-audio",
-    "generation-operator":              "kie-ai/gpt-image-2-6/sunburst-image-to-image",
-    "role--generation-operator":        "kie-ai/gpt-image-2-6/sunburst-image-to-image",
-    "slide-image-creator":              "kie-ai/gpt-image-2-6/sunburst-image-to-image",
+    "generation-operator":              "_kie_image",
+    "role--generation-operator":        "_kie_image",
+    "slide-image-creator":              "_kie_image",
     "sound-design-sfx-specialist":      "fish-audio/text-to-audio",
     "audiobook-production-specialist":  "fish-audio/text-to-audio",
     "ai-voice-specialist-11-labs-play.ht": "fish-audio/elevenlabs-passthrough",
 }
+
+_KIE_IMAGE_CACHE: dict = {}
+
+
+def _kie_image_route() -> str:
+    """The Image to Image route from Skill 74 (latest-family gpt-image), or the pin when unreachable."""
+    if "v" not in _KIE_IMAGE_CACHE:
+        route = _KIE_IMAGE_PIN
+        try:
+            _md = _module_dir()
+            if _md not in sys.path:
+                sys.path.insert(0, _md)
+            import kie74_bridge  # noqa: PLC0415  (sibling module; optional Skill 74)
+            got = kie74_bridge.latest_family("gpt-image")
+            routes = (got or {}).get("routes") or {}
+            if routes.get("Image to Image"):
+                route = _KIE_IMAGE_VENDOR + routes["Image to Image"]
+        except Exception:  # noqa: BLE001  (an unreachable Skill 74 is the pin, never a crash)
+            pass
+        _KIE_IMAGE_CACHE["v"] = route
+    return _KIE_IMAGE_CACHE["v"]
 
 # ─── LAYER A: EXPLICIT OVERRIDE TABLE ─────────────────────────────────────────
 # Slugs whose names do not betray their class. First match wins over keyword rules.
@@ -476,6 +502,8 @@ def infer_class(slug: str, dept: str, role_type: str = "") -> dict:
     if raw in GENERATION_PIPELINE:
         result_class = CLASS_GENERATION
         pipeline = GENERATION_PIPELINE[raw]
+        if pipeline == "_kie_image":
+            pipeline = _kie_image_route()
         return {
             "capability_class": result_class,
             "vision_flag": False,

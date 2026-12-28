@@ -1,4 +1,10 @@
 # Changelog — Social Media in a Box (Skill 57)
+## v1.8.12 - 2026-12-28 - preflight reads Kie credits through Skill 74
+
+- `scripts/preflight_gate.py`: `_live_kie_credits` no longer calls `https://api.kie.ai/api/v1/chat/credit` itself; it reads the balance through Skill 74's `kie_live_adapter.py credits --json` via a new sibling `scripts/adapter_bridge.py` (same bridge pattern as Skills 66/67/68; `KIE_LIVE_ADAPTER_PATH` overrides, empty disables). Adapter absent, down, non-JSON or a fail state -> None (unverifiable, fail-closed). Body-code checking stays in Skill 74. Commands, outputs, credit floor/defaults and thresholds unchanged. `ENGINE-PIN.sha256` re-recorded.
+- `scripts/test_kie_credit_rule.py`: offline test drives `_live_kie_credits` through a fake Skill 74 CLI with a fake Kie answer (code 401/402 -> None, code 200 -> balance, legacy no-code -> balance, non-numeric/broken/absent -> None, zero -> blocks); existing credit-rule assertions unchanged.
+- `modules/0-preflight/README.md`: live endpoint cell names Skill 74 `credits --json` instead of the skill's own KIE URL.
+
 ## v1.8.8 - 2026-12-13 - re-pin drifted prompt hashes (B16)
 
 - Defect: `PROMPT-HASHES.json` still carried the pre-fold hashes for prompts 05, 11, 12 and 14 (GPT Image 2.6 Sunburst edits in the Nov 9 fold, commit 5263f7967) and prompt 17 (Drama-3 default edit, commit 130de13cd). `build_manifest.py` rejected every certifying run at P6 with `AF-SM-PROMPT-HASH`, so `verify.sh` failed golden-week, newsletter, blog, podcast and twitter through the entry, the golden-creative brief never certified, and the prompt-pin check failed — 7 failures on every fresh install.

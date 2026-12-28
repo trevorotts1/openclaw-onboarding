@@ -47,7 +47,26 @@ from typing import Optional
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kie_prompt_enforcer  # noqa: E402  (the one rule 12 enforcer; sits beside this file)
 
+# Pin used only when Skill 74 is absent. The live default route is Skill 74's one list
+# (latest-family gpt-image -> Text to Image), never a second copy of the model id.
 _DEFAULT_MODEL = "gpt-image-2-6/sunburst-text-to-image"
+_DEFAULT_MODEL_CACHE: dict = {}
+
+
+def _default_model() -> str:
+    """Skill 74 gpt-image Text to Image route (latest-family), or the pin when Skill 74 cannot be read."""
+    if "v" not in _DEFAULT_MODEL_CACHE:
+        model = _DEFAULT_MODEL
+        try:
+            import kie74_bridge
+            got = kie74_bridge.latest_family("gpt-image", current=_DEFAULT_MODEL)
+            routes = (got or {}).get("routes") or {}
+            if routes.get("Text to Image"):
+                model = routes["Text to Image"]
+        except Exception:  # noqa: BLE001  (an unreachable Skill 74 is the pin, never a crash)
+            pass
+        _DEFAULT_MODEL_CACHE["v"] = model
+    return _DEFAULT_MODEL_CACHE["v"]
 
 _EXIT_OK = 0
 _EXIT_FAIL = 2
@@ -575,7 +594,7 @@ def token_estimate(final_prompt: str) -> int:
 
 def _band(model: str, text: str, vendor_cap) -> dict:
     """The enforcer verdict for `text` on `model`: floor, target_min, max and the add/cut counts."""
-    return kie_prompt_enforcer.check(model or _DEFAULT_MODEL, text, "descriptive",
+    return kie_prompt_enforcer.check(model or _default_model(), text, "descriptive",
                                      fallback_max=int(vendor_cap) if vendor_cap else None)
 
 
@@ -795,7 +814,7 @@ def validate_final(final_prompt: str, provider: str = "", model: str = "",
     same receipt shape as compile_prompt (without brief-derived fields)."""
     policy = load_policy(policy_path)
     kie = policy.get("providers", {}).get("kie-gpt-image-2-6", {})
-    model = model or kie.get("model_id") or _DEFAULT_MODEL
+    model = model or _default_model() or kie.get("model_id")
     count = count_chars(final_prompt)
     v = _band(model, unicodedata.normalize("NFC", final_prompt).strip(), kie.get("vendor_cap_chars"))
     problems = _length_problems(v)

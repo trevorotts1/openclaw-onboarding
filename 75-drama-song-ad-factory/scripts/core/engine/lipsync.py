@@ -56,11 +56,11 @@ KEEP = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "10"]    # near lossle
 
 def _maker():
     """Its id, limits and price, or None when no list has it. Skill 74's list is the one the sender
-    checks a request against; the copy in this skill is for a computer without it."""
+    checks a request against (the one model list; this skill keeps no copy of it)."""
     from kie_dispatch import resolve_adapter
     model = timings._json(song.SKILL_ROOT / "references" / "quality-modes.json")["lipsync"]["model"]
     beside = [Path(path).resolve().parents[1] for path in [resolve_adapter()] if path]
-    for folder in beside + [song.SKILL_ROOT / "scripts" / "core" / "lip_sync"]:
+    for folder in beside + [Path(song.SKILL_ROOT).parent / "74-kie-live-adapter"]:
         rows = (timings._json(folder / "references" / "kie-model-registry.json") or {}).get("models") or ()
         row = next((r for r in rows if r.get("id") == model), None)
         if row:
