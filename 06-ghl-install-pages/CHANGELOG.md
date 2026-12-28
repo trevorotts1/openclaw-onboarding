@@ -1,4 +1,4 @@
-## [v27.1.140] - 2026-12-28 - Short-page standard for the one-action Ad to Text page
+## [v27.1.141] - 2026-12-28 - Short-page standard for the one-action Ad to Text page
 
 - `funnel-templates/lead/ad-to-text.json` declares `copyStandard` (button label, required disclosure wording). `shared-utils/fab_qc.py` D2 judges a build of exactly this registered file by it instead of the 350-word and 4-word-button floors. Other templates, weights and the 8.5 minimum are unchanged. Risk: LOW.
 
