@@ -4,11 +4,103 @@ from __future__ import annotations
 from datetime import datetime
 import re
 import time
+import unicodedata
 
 from .journal import InstallationBlocked
 
 E164 = re.compile(r"\+[1-9][0-9]{7,14}")
-STOP = re.compile(r"^\s*(?:stopall|stop|unsubscribe|cancel|end|quit)\b", re.IGNORECASE)
+# Opt-outs. The text is lower-cased, accents and invisible characters removed, apostrophes straightened
+# and spaces collapsed. It opts out when
+#   1. the whole text is an opt-out word, or one clause of it is "stop" or "unsubscribe";
+#   2. it starts with "stop" (but not "stop by", "stop asking" and the like);
+#   3. it contains a request below that is not negated ("don't stop texting me").
+# Ambiguous wording ("not interested", "cancel my appointment") is left to the bot's stop action.
+# English and Spanish only.
+_STOP = r"(?:sto+p+|stp|sotp)"
+_STRONG = rf"(?:{_STOP}(?: ?all)?|unsubscribe|unsuscribe|unsubcribe|unsubscibe|unsub)"
+_ALONE = re.compile(rf"{_STRONG}|(?:cancel|end)(?: all)?|quit|opt ?out|remove|alto|basta|para|parar|detener|baja|cancelar")
+_FILLER = re.compile(r"\b(?:thank you|por favor|please|pls|plz|porfa|gracias|thanks|ok|okay|hey|hi|yes|now|just)\b")
+_START = re.compile(rf"{_STOP}(?:all)?\b(?! (?:by|over|in|at|asking|saying|being)\b)")
+
+_QUIT = rf"(?:{_STOP}|quit)"
+_VERB = r"(?:text(?:ing|in)?|txt(?:ing|in)?|texing|messag(?:e|ing|in)|messege|msg(?:ing|in)?|contact(?:ing)?)"
+_ME = r"(?:me|us|this number|my (?:number|phone|cell))"
+_MSGS = r"(?:texts|text messages|messages|msgs|sms)"
+_CLAUSE_START = r"(?:^|(?<=[.!?,;] ))(?:(?:please|pls|plz),? )?"
+_CLAUSE_END = r"(?=[.!?,;]|$| please| pls| thanks)"
+
+
+def _any(*patterns):
+    return re.compile(r"\b(?:" + "|".join(patterns) + r")(?!\w)")
+
+
+# A negation in front of one of these cancels it.
+_REQUEST = _any(
+    rf"{_QUIT} {_VERB} {_ME}",
+    rf"(?:(?<=\byou )|(?<=\bu )|(?<=\bjust )){_QUIT} (?:texting|textin|txting|messaging|contacting)(?=[.!?]*$)",
+    rf"(?:please|pls|plz),? {_STOP}(?=[.!?]*$| (?:text|txt|messag|msg|send|contact))",
+    rf"{_QUIT} sending (?:(?:me|us) )?(?:(?:these|the|all|any|your|more) )*(?:{_MSGS}|stuff)",
+    rf"{_QUIT} sending (?:me|us)(?=[.!?]*$| (?:these|this|things))",
+    rf"{_QUIT} (?:these|the|all|your) {_MSGS}",
+    r"leave me alone",
+    r"(?:lose|delete) my number",
+    r"(?:take|remove) (?:me|my number) (?:off|from) (?:of )?(?:your|the|this|these) (?:\w+ )?(?:list|texts|messages)",
+    rf"(?:remove me|remove my number|take me off|take my number off){_CLAUSE_END}",
+    r"unsubscribe|unsuscribe|unsubcribe",
+    r"opt me out|(?:want|wish|like) to opt out|opt out of (?:these |the |your )?(?:texts|messages|sms|this list)",
+)
+# "why don't you stop texting me" is a request, so "why don't" is not a negation.
+_NEGATED = re.compile(r"\b(?:(?<!why )don'?t|do not|never|not|no need to)"
+                      r"(?: (?:ever|you|u|please|pls|just|want to|want you to|want u to))* $")
+# These carry their own "no".
+_REFUSAL = _any(
+    rf"{_CLAUSE_START}(?:do not|don'?t|never) {_VERB} {_ME}(?: (?:again|anymore|any more|ever|please))*(?=[.!?,;]|$)",
+    rf"(?:do not|don'?t|never) {_VERB} {_ME} (?:ever )?(?:again|anymore|any more)",
+    r"(?:told|asked) (?:you|u) not to (?:text|message|contact) me",
+    rf"(?:do not|don'?t) want (?:to (?:receive|get) )?(?:(?:any|more|anymore|these|your) )*{_MSGS}",
+    r"no longer (?:want|wish) to (?:receive|get)",
+    rf"{_CLAUSE_START}no more {_MSGS}",
+    r"no me (?:escribas?|escriban|mandes?|manden|envies?|envien|contactes?|contacten|molestes?|molesten|textees?|texteen)"
+    r"(?=[.!?,;]|$| mas\b| ya\b| mensajes| textos| nada| otra vez| de nuevo| por favor)",
+    r"no quiero (?:que me (?:escriban|manden|envien|contacten)|(?:recibir )?(?:(?:mas|sus|estos|tus) )*(?:mensajes|textos))",
+    rf"{_CLAUSE_START}(?:ya )?no mas (?:mensajes|textos)",
+)
+_SPANISH = _any(
+    r"(?:deja|deje|dejen|para|pare|paren) de (?:(?:escribir|mandar|enviar|textear|contactar)(?:me|nos)|molestar(?:me|nos)?"
+    r"|(?:mandar|enviar) (?:mas )?(?:mensajes|textos))",
+    r"(?:dejame|dejeme|dejenme|dejanos) en paz",
+    r"(?:borra|borre|borren|quita|quite|quiten|elimina|elimine|eliminen) mi numero",
+    r"(?:borra|borre|borren|quita|quite|quiten|elimina|elimine|eliminen)me"
+    r"(?=[.!?,;]|$| por favor| de (?:la|su|tu|esta|sus) (?:lista|mensajes|contactos))",
+    r"(?:darme|dame|denme|deme|dar) de baja",
+    r"cancel(?:ar|en|e) (?:la |mi )?suscripcion",
+)
+_NEGADO = re.compile(r"\b(?:no|nunca) $")
+
+
+def _bare(clause):
+    return " ".join(re.findall(r"[a-z0-9']+", _FILLER.sub(" ", clause)))
+
+
+def _asked(pattern, negation, text):
+    return any(not negation.search(text[max(0, m.start() - 60):m.start()]) for m in pattern.finditer(text))
+
+
+class _OptOut:
+    """`STOP.match(body)`, as the receiver, ingress and enrollment already call it."""
+
+    def match(self, body):
+        text = "".join(c for c in unicodedata.normalize("NFKD", body.casefold())
+                       if unicodedata.category(c) not in ("Mn", "Cf"))
+        text = re.sub("[\u2018\u2019\u02bc\u00b4`\u2032]", "'", text)
+        flat = " ".join(text.split())
+        return (bool(_ALONE.fullmatch(_bare(flat)))
+                or any(re.fullmatch(_STRONG, _bare(c)) for c in re.split(r"[.!?,;:\n]+", text))
+                or bool(_START.match(flat.lstrip(" \"'*-")) or _REFUSAL.search(flat))
+                or _asked(_REQUEST, _NEGATED, flat) or _asked(_SPANISH, _NEGADO, flat))
+
+
+STOP = _OptOut()
 OWNERS = {"none", "human", "native_ghl", "openclaw", "other-bot", "suppressed", "crm_sender_pro"}
 DELIVERY_KIND = "inbound-sms-destination"
 DELIVERY_CHANNEL = "SMS"

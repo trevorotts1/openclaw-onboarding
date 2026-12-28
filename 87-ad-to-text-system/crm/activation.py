@@ -6,6 +6,7 @@ import re
 from .captured import run_capture
 from .highlevel import native_id
 from .journal import InstallationBlocked, digest
+from .plan import CLOSING_MESSAGE, STOP_TRIGGER
 from .provider import native_agent_body, _matches, captured_working_hours
 
 
@@ -199,6 +200,10 @@ def check_actions(client, plan, readiness):
             or len({a.get("name") for a in actions}) != len(actions)
             or any(not isinstance(a.get("details"), dict) or not a["details"] for a in actions)):
         raise InstallationBlocked("The approved Skill 38 action set is incomplete or contains an extra writer")
+    stop = next(a["details"] for a in actions if a["type"] == "stopBot")
+    if stop.get("finalMessage") != CLOSING_MESSAGE or stop.get("stopBotTriggerCondition") != STOP_TRIGGER:
+        raise InstallationBlocked(
+            f'The stop action needs the closing message "{CLOSING_MESSAGE}" and the trigger "{STOP_TRIGGER}"')
     return capture
 
 
