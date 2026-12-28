@@ -98,6 +98,21 @@ if [[ "$rc" == "0" ]]; then pass "success: exit 0"; else fail "success: exit $rc
 [[ "$(wc -l < "$WORK/creates.log" | tr -d ' ')" == "1" ]] && pass "success: exactly one createTask" || fail "success: createTask count"
 [[ "$(jq -r '.input.aspect_ratio + " " + .input.output_format' "$WORK/creates.log" 2>/dev/null)" == "1:1 png" ]] && pass "success: request keeps the cover aspect and png output" || fail "success: request shape"
 
+# Cover model follows Skill 74: latest-family answers the GPT Image model (Skill 66's rule). A fake adapter
+# answering a newer id changes the model sent, with no edit to the script; an explicit KIE_COVER_MODEL wins.
+cat > "$WORK/fake74.py" <<'PY'
+class Adapter:
+    def cmd_latest_family(self, family="gpt-image", capabilities=None, current=None, refresh=False):
+        return {"state": "success", "data": {"routes": {"Text to Image": "gpt-image-9-9/sunburst-text-to-image"}}}
+PY
+rc=$(run success KIE_BACKOFF_SCHEDULE="5" KIE_LIVE_ADAPTER_PATH="$WORK/fake74.py")
+[[ "$rc" == "0" ]] && pass "skill74 model: exit 0" || fail "skill74 model: exit $rc"
+[[ "$(jq -r '.model' "$WORK/receipt.json" 2>/dev/null)" == "gpt-image-9-9/sunburst-text-to-image" ]] && pass "skill74 model: receipt names the Skill 74 answer" || fail "skill74 model: receipt model wrong ($(jq -r '.model' "$WORK/receipt.json" 2>/dev/null))"
+[[ "$(jq -r '.model' "$WORK/creates.log" 2>/dev/null)" == "gpt-image-9-9/sunburst-text-to-image" ]] && pass "skill74 model: the createTask request uses it" || fail "skill74 model: request model wrong"
+rc=$(run success KIE_BACKOFF_SCHEDULE="5" KIE_COVER_MODEL="caller/pinned-model" KIE_LIVE_ADAPTER_PATH="$WORK/fake74.py")
+[[ "$rc" == "0" ]] && pass "explicit KIE_COVER_MODEL: exit 0" || fail "explicit KIE_COVER_MODEL: exit $rc"
+[[ "$(jq -r '.model' "$WORK/receipt.json" 2>/dev/null)" == "caller/pinned-model" ]] && pass "explicit KIE_COVER_MODEL still wins over Skill 74" || fail "explicit KIE_COVER_MODEL lost ($(jq -r '.model' "$WORK/receipt.json" 2>/dev/null))"
+
 rc=$(run auth)
 [[ "$rc" == "3" ]] && pass "auth failure: exit 3 (createTask)" || fail "auth failure: exit $rc"
 [[ "$(wc -l < "$WORK/creates.log" | tr -d ' ')" == "1" ]] && pass "auth failure: not retried" || fail "auth failure: retried"

@@ -1,3 +1,10 @@
+## [1.3.69] - 2026-12-28 - a later look packet names its earlier round by exact bytes
+
+- `scripts/visual_repair.py`: when the repair loop narrows a packet to the failed lines, `make_packet` binds the one earlier `round-N.json` the kept marks come from into the packet as `prior_round` (`file`, `sha256` of its exact bytes), so the next look carries proof of where its scores came from.
+- `scripts/visual_check.py`: `prior_round_file` reads that named round only after its digest matches the packet; a round missing or changed since the packet was made is refused ("the earlier round this packet names is missing or changed since the packet was made; make a new packet and score every line") instead of trusting its marks. A packet with no `prior_round` keeps the existing behaviour.
+- `tests/test_visual_check.py`: one test - a packet naming the round it keeps passes, and a round edited after the packet named it is refused.
+- Version bump 1.3.68 -> 1.3.69: `VERSION`, `skill-version.txt`, `SKILL.md` frontmatter.
+
 ## [1.3.68] - 2026-12-28 - the measured model name matches through its version and cloud tag
 
 - `scripts/page_model.py`: `words_for` strips a `:tag` suffix (Ollama cloud tag) and a `v<digits>.` version before comparing, so `ollama/deepseek-v4.1-flash:cloud` and `openrouter/deepseek/deepseek-v4.1-flash` count as the proven `deepseek-flash`, and `ollama/deepseek-v4-pro:cloud` is refused like `deepseek-v4-pro`. Funnel Studio's `engine/host/page_models.py` changed the same way. No measurement, threshold or check changes.
