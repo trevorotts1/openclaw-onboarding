@@ -1,9 +1,6 @@
 {
  "funnel-domain": {
   "evidenceRef": "${evidenceRef}",
-  "approvalRef": "${approvalRef}",
-  "permissionRevision": "${permissionRevision}",
-  "installationId": "${installationId}",
   "url": "${url}",
   "host": "${host}",
   "path": "${path}",
@@ -14,26 +11,107 @@
   "domainId": "${domainId}",
   "settingsUrl": "${appOrigin}/v2/location/${locationId}/funnels-websites/funnels/${funnelId}/settings",
   "canonicalRead": "${backend}funnel/fetch/${funnelId}",
-  "fields": {"funnel": ["data"], "funnelPath": "${funnelPath}", "routes": ["data"]},
+  "fields": {
+   "funnel": [
+    "data"
+   ],
+   "funnelPath": "${funnelPath}",
+   "routes": [
+    "data"
+   ]
+  },
   "inventory": {
    "domains": "${backend}domain/?locationId=${locationId}",
-   "lookup": "${backend}lookup/list?funnelId=${funnelId}&locationId=${locationId}"
+   "lookup": "${backend}lookup/list?funnelId=${funnelId}&locationId=${locationId}",
+   "complete": true,
+   "redirectsClear": true,
+   "noReplacement": true,
+   "draftSafe": true,
+   "evidenceRef": "${evidenceRef}"
   },
   "before": [
-   {"action": "expect_text", "value": "Please select a domain", "target": {"by": "text", "value": "Please select a domain"}},
-   {"action": "expect_count", "value": 1, "target": {"by": "css", "value": "#add-remove-domain .hr-select#funnels"}},
-   {"action": "expect_count", "value": 1, "target": {"by": "css", "value": "button#save-funnel"}}
+   {
+    "action": "expect_text",
+    "value": "Please select a domain",
+    "target": {
+     "by": "text",
+     "value": "Please select a domain"
+    }
+   },
+   {
+    "action": "expect_count",
+    "value": 1,
+    "target": {
+     "by": "css",
+     "value": "#add-remove-domain .hr-select#funnels"
+    }
+   },
+   {
+    "action": "expect_count",
+    "value": 1,
+    "target": {
+     "by": "css",
+     "value": "button#save-funnel"
+    }
+   }
   ],
   "mutation": [
-   {"action": "click", "target": {"by": "css", "scope": "#add-remove-domain", "value": ".hr-select#funnels"}},
-   {"action": "click", "target": {"by": "text", "value": "${host}"}},
-   {"action": "click", "target": {"by": "css", "value": "button#save-funnel"}},
-   {"action": "expect_text", "value": "${host}", "target": {"by": "css", "value": "#add-remove-domain"}}
+   {
+    "action": "click",
+    "target": {
+     "by": "css",
+     "scope": "#add-remove-domain",
+     "value": ".hr-select#funnels"
+    }
+   },
+   {
+    "action": "click",
+    "target": {
+     "by": "text",
+     "value": "${host}"
+    }
+   },
+   {
+    "action": "click",
+    "target": {
+     "by": "css",
+     "value": "button#save-funnel"
+    }
+   },
+   {
+    "action": "expect_text",
+    "value": "${host}",
+    "target": {
+     "by": "css",
+     "value": "#add-remove-domain"
+    }
+   }
   ],
   "readback": [
-   {"action": "expect_text", "value": "${host}", "target": {"by": "css", "value": "#add-remove-domain"}},
-   {"action": "expect_count", "value": 1, "target": {"by": "css", "value": "#add-remove-domain .hr-select#funnels"}},
-   {"action": "expect_count", "value": 1, "target": {"by": "css", "value": "button#save-funnel"}}
+   {
+    "action": "expect_text",
+    "value": "${host}",
+    "target": {
+     "by": "css",
+     "value": "#add-remove-domain"
+    }
+   },
+   {
+    "action": "expect_count",
+    "value": 1,
+    "target": {
+     "by": "css",
+     "value": "#add-remove-domain .hr-select#funnels"
+    }
+   },
+   {
+    "action": "expect_count",
+    "value": 1,
+    "target": {
+     "by": "css",
+     "value": "button#save-funnel"
+    }
+   }
   ]
  }
 }

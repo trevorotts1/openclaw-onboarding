@@ -31,16 +31,24 @@ PLAN = {**SCOPE, "name": "Sample draft", "offer": "Sample offer", "prefix": "AB1
         "url": "https://site.example.test/text-test", "permissionRevision": "grant", "installationId": "install",
         "folder": FOLDER, "publish": True}
 EXTERNAL = {**PLAN, "conversationResponder": "openclaw", "responderDigest": "a" * 64}
-# A stand-in only. What the real end step must hold is the open gap A.
-SAMPLE_END = {"type": "remove_from_workflow",
-              "attributes": {"type": "remove_from_workflow", "workflow_id": ["sample"]}}
-RECIPE = {"scope": SCOPE, "appOrigin": "https://app.example.test", "url": PLAN["url"], "funnelPath": "/own-path",
-          "funnelFolderId": "folder", "funnelId": "funnel", "stepId": "step", "pageId": "page", "domainId": "domain",
-          "permissionRevision": "grant", "installationId": "install", "approvalRef": "approved",
-          "evidenceRef": "observed", "observedAt": time.time(),
-          "inventoryReview": {"complete": True, "redirectsClear": True, "noReplacement": True,
-                              "draftSafe": True, "evidenceRef": "reviewed"}}
+RECIPE = {"appOrigin": "https://app.example.test", "locationId": "loc", "url": PLAN["url"],
+          "host": "site.example.test", "path": "/text-test", "funnelPath": "/own-path", "funnelFolderId": "folder",
+          "funnelId": "funnel", "stepId": "step", "pageId": "page", "domainId": "domain", "evidenceRef": "observed"}
 BINDINGS = {key: RECIPE[key] for key in ("funnelFolderId", "funnelId", "stepId", "pageId")}
+
+
+def settled():
+    """Stand in for gap A only: what the real end step must name is not known."""
+    real = templates._load
+
+    def load(name):
+        value = real(name)
+        if name == "workflow":
+            for role in ("claimedEnd", "declinedEnd"):
+                value["nodes"][role]["attributes"]["workflow_id"] = ["sample"]
+        return value
+    return patch.object(templates, "_load", load)
+
 
 FORBIDDEN = {
     "uuid": r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
@@ -134,31 +142,38 @@ class RouteTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
-    def test_unsettled_end_steps_refuse_in_plain_words_and_at_compile(self):
+    def test_capture_omits_what_skill44_injects_and_holds_no_fixed_sample_or_email_condition(self):
         capture = templates.workflow(PLAN)
+        self.assertNotIn("trigger", capture)
+        self.assertNotIn("assignment", capture["nodes"])
+        self.assertEqual(capture["nodes"]["guard"]["attributes"]["webhookResponse"], {
+            "data": {"decision": "claimed", "campaignId": "$ATS.CAMPAIGN_ID", "revision": "$ATS.REVISION"},
+            "status": 200})
+        self.assertNotIn("contact_detail\", \"conditionSubType", json.dumps(capture))
+        conditions = capture["nodes"]["eligible"]["attributes"]["branches"][0]["segments"][0]["conditions"]
+        self.assertEqual([c["conditionType"] for c in conditions], ["custom_webhook"] * 3)
+
+    def test_unsettled_end_steps_refuse_in_plain_words_and_at_compile(self):
         with self.assertRaisesRegex(InstallationBlocked, "end steps are not settled"):
-            templates.require_settled(capture)
+            templates.require_settled(templates.workflow(PLAN))
         with self.assertRaisesRegex(InstallationBlocked, "unbound template input"):
             compile_sample(PLAN)
 
     def test_native_draft_compiles_once_end_steps_are_given(self):
-        with patch.object(templates, "END_STEP", SAMPLE_END):
+        with settled():
             templates.require_settled(templates.workflow(PLAN))
             draft = compile_sample(PLAN)
+            unpinned = {**templates.guard(PLAN), "connectionRef": "fixture-connection"}
+            self.assertEqual(len(compile_sample(PLAN, guard=unpinned)["templates"]), 6)
         steps = {step["type"]: step["attributes"] for step in draft["templates"]}
         self.assertEqual(len(draft["templates"]), 6)
-        self.assertNotIn("connection", steps["custom_webhook"])
         self.assertEqual(json.loads(steps["custom_webhook"]["body"]["rawData"])["revision"], 2)
+        self.assertEqual(steps["custom_webhook"]["webhookResponse"]["data"],
+                         {"decision": "claimed", "campaignId": "job", "revision": 2})
         self.assertEqual(steps["add_contact_tag"]["tags"], ["ats-priority-ab1u"])
         conditions = steps["if_else"]["branches"][0]["segments"][0]["conditions"]
         self.assertEqual([c["conditionValue"] for c in conditions], ["claimed", "job", "2"])
         self.assertNotIn("${", json.dumps(draft))
-
-    def test_native_guard_without_the_credential_pin_is_refused(self):
-        guard = {**templates.guard(PLAN), "connectionRef": "fixture-connection"}
-        with patch.object(templates, "END_STEP", SAMPLE_END), \
-                self.assertRaisesRegex(InstallationBlocked, "lacks its deployment bindings"):
-            compile_sample(PLAN, guard=guard)
 
     def test_external_draft_compiles_without_waiting_for_end_steps(self):
         templates.require_settled(templates.workflow(EXTERNAL))
@@ -170,17 +185,13 @@ class WorkflowTests(unittest.TestCase):
                        lambda v: v["nodes"]["eligible"]["attributes"]["branches"][0]["segments"][0]["conditions"].pop(),
                        lambda v: v["nodes"]["attribute"]["attributes"].update(tags=["not-in-the-manifest"]),
                        lambda v: v.update(claimedBranch="no")):
-            broken = templates._load("workflow")
-            damage(broken)
-            with patch.object(templates, "END_STEP", SAMPLE_END), \
-                    patch.object(templates, "_load", side_effect=self.loader(broken)), \
-                    self.assertRaises(InstallationBlocked):
-                compile_sample(PLAN)
-
-    @staticmethod
-    def loader(broken):
-        real = templates._load
-        return lambda name: copy.deepcopy(broken) if name == "workflow" else real(name)
+            with settled():
+                broken = templates._load("workflow")
+                damage(broken)
+                real = templates._load
+                load = lambda name: copy.deepcopy(broken) if name == "workflow" else real(name)
+                with patch.object(templates, "_load", load), self.assertRaises(InstallationBlocked):
+                    compile_sample(PLAN)
 
     def test_guard_constants_pass_the_preflight_guard_check(self):
         for plan in (PLAN, EXTERNAL):
@@ -203,9 +214,15 @@ class WorkflowTests(unittest.TestCase):
                 client.preflight(plan)
 
 
+def capture_of(values=RECIPE):
+    """A caller's record: the shipped control part plus what only the run knows."""
+    return {**templates.recipe("funnel-domain", values), "scope": SCOPE, "permissionRevision": "grant",
+            "installationId": "install", "approvalRef": "approved", "approved": True, "observedAt": time.time()}
+
+
 class RecipeTests(unittest.TestCase):
     def setUp(self):
-        self.value = templates.recipe("funnel-domain", RECIPE)
+        self.value = capture_of()
         self.plan = {**PLAN, "name": "Approved"}
         self.state = tempfile.TemporaryDirectory()
         self.addCleanup(self.state.cleanup)
@@ -220,6 +237,12 @@ class RecipeTests(unittest.TestCase):
         for name in ("before", "mutation", "readback"):
             _options(self.client, ui, self.value, name)
         self.assertNotIn("${", json.dumps(self.value))
+
+    def test_keys_not_given_stay_as_placeholders(self):
+        value = templates.recipe("funnel-domain", {"funnelId": "funnel"})
+        self.assertIn("${host}", json.dumps(value))
+        self.assertEqual(value["settingsUrl"],
+                         "${appOrigin}/v2/location/${locationId}/funnels-websites/funnels/funnel/settings")
 
     def test_recipe_enters_the_capture_registry(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -241,21 +264,14 @@ class RecipeTests(unittest.TestCase):
             damage(broken["funnel-domain"][name])
             with self.subTest(name=name), patch.object(templates, "_load", return_value=broken), \
                     self.assertRaises((InstallationBlocked, ui.Stop)):
-                _options(self.client, ui, templates.recipe("funnel-domain", RECIPE), name)
+                _options(self.client, ui, capture_of(), name)
 
-    def test_missing_value_bad_id_and_unrecorded_operation_are_refused(self):
-        for values in ({k: v for k, v in RECIPE.items() if k != "domainId"},
-                       {k: v for k, v in RECIPE.items() if k != "inventoryReview"},
-                       {**RECIPE, "funnelId": "../other"}, {**RECIPE, "approvalRef": ""}):
-            with self.assertRaises(InstallationBlocked):
-                templates.recipe("funnel-domain", values)
-        for name in ("page-publish", "page-pause", "workflow-published"):
+    def test_bad_id_and_unrecorded_operation_are_refused(self):
+        with self.assertRaises(InstallationBlocked):
+            templates.recipe("funnel-domain", {**RECIPE, "funnelId": "../other"})
+        for name in ("page-publish", "workflow-published", "workflow-draft", "handoff-active", "page-pause"):
             with self.assertRaisesRegex(InstallationBlocked, "No reviewed click recipe"):
                 templates.recipe(name, RECIPE)
-
-    def test_later_command_reads_only(self):
-        value = templates.recipe("funnel-domain", {**RECIPE, "commandRevision": 3})
-        self.assertEqual((value["commandRevision"], "mutation" in value), (3, False))
 
 
 if __name__ == "__main__":

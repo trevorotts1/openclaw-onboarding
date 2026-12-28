@@ -56,14 +56,12 @@
     "webhookResponse": {
      "data": {
       "decision": "claimed",
-      "campaignId": "sample",
-      "revision": "1"
+      "campaignId": "$ATS.CAMPAIGN_ID",
+      "revision": "$ATS.REVISION"
      },
-     "isSampleRequested": true,
-     "loading": false,
-     "recordType": "contact",
      "status": 200
-    }
+    },
+    "connection": "$ATS.CONNECTION_REF"
    }
   },
   "eligible": {
@@ -215,6 +213,25 @@
      "ats-priority-${prefix}"
     ]
    }
+  },
+  "claimedEnd": {
+   "type": "remove_from_workflow",
+   "attributes": {
+    "type": "remove_from_workflow",
+    "workflow_id": [
+     "$ATS.WORKFLOW_ID"
+    ]
+   }
+  },
+  "declinedEnd": {
+   "type": "remove_from_workflow",
+   "attributes": {
+    "type": "remove_from_workflow",
+    "workflow_id": [
+     "$ATS.WORKFLOW_ID"
+    ]
+   }
   }
- }
+ },
+ "terminalType": "remove_from_workflow"
 }
