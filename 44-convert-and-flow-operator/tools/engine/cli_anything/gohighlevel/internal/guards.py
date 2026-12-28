@@ -87,7 +87,7 @@ def snapshot_workflow(adapter: "InternalAdapter", wf_id: str, label: str = "") -
 
     The snapshot is written to:
       data_dir()/snapshots/<location_id>/<wf_id>/<utc-timestamp>[-label].json
-    as the raw (un-stripped) GET response, preserving a faithful pre-image.
+    as the un-stripped GET response with webhook security values redacted.
     strip_for_put() is applied at restore time.
     """
     result = adapter.get_workflow(wf_id)
@@ -104,7 +104,8 @@ def snapshot_workflow(adapter: "InternalAdapter", wf_id: str, label: str = "") -
     snap_path = snap_dir / filename
 
     import json
-    snap_path.write_text(json.dumps(raw, indent=2, default=str), encoding="utf-8")
+    from cli_anything.gohighlevel.utils.snapshot_manager import redact_secrets
+    snap_path.write_text(json.dumps(redact_secrets(raw), indent=2, default=str), encoding="utf-8")
     return snap_path
 
 

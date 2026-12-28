@@ -294,9 +294,19 @@ def _set_workflow(state, api, bridge, plan, bindings, active, api_route, *, prio
         current = api.workflow_definition(workflow_id)
         if current.get("warnings") or workflow_digest(current["definition"], bridge) != bindings["workflowDigest"]:
             raise InstallationBlocked("Remote workflow graph changed; reconcile the approved deployment")
-        return {"id": workflow_id, "status": status} if current.get("status") == status else None
+        if current.get("status") != status:
+            return None
+        if active and not _is_external(plan, bindings):  # published by hand counts too
+            from .routes import require_bound_guard
+            require_bound_guard(lambda: current["definition"].get("actions"), lambda: bridge._section("guard"),
+                                InstallationBlocked)
+        return {"id": workflow_id, "status": status}
 
     def mutate(_key):
+        if active and not _is_external(plan, bindings):
+            from .routes import require_bound_guard
+            require_bound_guard(lambda: api.workflow_definition(workflow_id)["definition"].get("actions"),
+                                lambda: bridge._section("guard"))
         result = api.workflow_status(workflow_id, status)
         if result.get("status") != status or result.get("workflowId") != workflow_id:
             raise InstallationBlocked("Workflow status mutation did not return the scoped target")

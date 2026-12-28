@@ -141,3 +141,6 @@ def sync_body(
         "oldTriggers": trigger_list,
         "newTriggers": trigger_list,
     }
+
+# Stands in for a bound security value in every snapshot on disk.
+SNAPSHOT_MARKER = "<redacted-by-caf-snapshot>"

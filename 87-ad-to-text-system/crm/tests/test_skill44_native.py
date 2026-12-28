@@ -448,6 +448,167 @@ class ScreenBoundCredentialTests(unittest.TestCase):
         with self.assertRaises(InstallationBlocked):
             publish()
 
+    def six(self, authorization="missing"):
+        templates = json.loads(json.dumps(self.draft["templates"]))
+        templates[0]["attributes"].pop("authorization", None)
+        if authorization != "missing":
+            templates[0]["attributes"]["authorization"] = authorization
+        return templates
+
+    def held(self, token=None):
+        return {"type": "BEARER_TOKEN", "data": {"token": token or self.token}}
+
+    def test_publish_gate_refuses_every_shape_without_the_approved_credential(self):
+        from crm.routes import require_bound_guard
+        guard = lambda: self.client._section("guard")
+        require_bound_guard(lambda: self.six(self.held()), guard)
+        for steps in (self.six(), self.six(None), self.six({"type": "NONE", "data": None}),
+                      self.six({"type": "NONE", "data": {}}), self.six({"type": "BEARER_TOKEN"}),
+                      self.six(self.held("another-invented-id")), self.six(self.held())[:5], None):
+            with self.assertRaisesRegex(InstallationBlocked, "Nothing was published"):
+                require_bound_guard(lambda: steps, guard)
+
+        def unreadable():
+            raise InstallationBlocked("read failed")
+
+        with self.assertRaisesRegex(InstallationBlocked, "Nothing was published"):
+            require_bound_guard(unreadable, guard)
+
+    def test_managed_publish_writes_only_with_the_credential_bound(self):
+        from crm.managed import ManagedClient
+        plan = dict(self.plan, publish=True)
+        bindings = {"workflowId": "saved", "workflowFolderId": "folder-id"}
+        for driver_name in ("skill44-draft", None):
+            for token, accepted in ((None, False), (self.token, True), ("another-invented-id", False)):
+                saved = advanced(self.draft["templates"]) if token is None else self.bound(token)
+                client, reader = self.managed(self.linked(saved))
+                client.routes["workflowDriver"] = driver_name
+                actions = self.six() if token is None else self.six(self.held(token))
+                writes = []
+
+                def run(_client, name, _plan, _bindings, *, mutate=False):
+                    if mutate:
+                        writes.append(name)
+                    return {"definition": {"actions": actions}}
+
+                with self.subTest(driver=driver_name, token=token), reader, patch("crm.managed.run_capture", run), \
+                        patch.object(ManagedClient, "observe", return_value={"id": "saved"}):
+                    if accepted:
+                        client.mutate("workflow-published", plan, bindings, "key")
+                    else:
+                        with self.assertRaisesRegex(InstallationBlocked, "Nothing was published"):
+                            client.mutate("workflow-published", plan, bindings, "key")
+                    self.assertEqual(writes, ["workflow-published"] if accepted else [])
+                    client.mutate("workflow-draft", plan, bindings, "key")  # pause is never gated
+                    self.assertEqual(writes[-1], "workflow-draft")
+
+    def test_refusal_after_arming_stays_unpublished_and_a_rerun_publishes(self):
+        import crm
+        from crm.journal import Journal
+        graph = definition(json.loads(json.dumps(self.draft["templates"])), self.draft["trigger"],
+                           self.draft["allowMultiple"])
+        unbound = dict(graph["actions"][0]["attributes"]["authorization"])
+        bindings = {"workflowId": "saved", "workflowDigest": crm.workflow_digest(graph)}
+        remote = {"status": "draft", "writes": []}
+
+        def change(_identifier, status):
+            remote["status"] = status
+            remote["writes"].append(status)
+            return {"status": status, "workflowId": "saved"}
+
+        api = SimpleNamespace(workflow_definition=lambda _: {"definition": graph, "status": remote["status"]},
+                              workflow_status=change)
+        bridge = SimpleNamespace(routes={"workflowApi": "v3"}, _section=self.client._section)
+        with tempfile.TemporaryDirectory() as temp:
+            journal = Journal(Path(temp) / "journal.json", {"scope": {}, "operations": {
+                "agent-arm": {"state": "observed"}}})
+
+            def publish(active=True):
+                return crm._set_workflow(journal, api, bridge, self.plan, bindings, active, "v3")
+
+            with self.assertRaisesRegex(InstallationBlocked, "Nothing was published"):
+                publish()
+            self.assertEqual((remote["writes"], remote["status"]), ([], "draft"))
+            self.assertNotIn("workflow-published", journal.state["operations"])
+            graph["actions"][0]["attributes"]["authorization"] = self.held()
+            self.assertEqual(publish()["status"], "published")
+            graph["actions"][0]["attributes"]["authorization"] = unbound
+            self.assertEqual(publish(False)["status"], "draft")  # pause needs no credential
+            journal.state["operations"].clear()
+            remote["status"] = "published"
+            crm._set_workflow(journal, api, bridge, self.plan, bindings, False, "v3", prior=True)  # rollback
+            self.assertEqual(remote["writes"], ["published", "draft", "draft"])
+
+    def test_a_workflow_published_by_hand_needs_the_credential_too(self):
+        import crm
+        from crm.managed import ManagedClient
+        bindings = {"workflowId": "saved", "workflowApi": "managed", "workflowFolderId": "folder-id",
+                    "workflowDigest": digest(self.wanted)}
+        for token, accepted in ((None, False), (self.token, True)):
+            saved = advanced(self.draft["templates"]) if token is None else self.bound(token)
+            provider = self.linked(saved, active=True)
+            provider.row["status"] = "published"
+            client, reader = self.managed(provider)
+            with self.subTest(token=token), reader, patch.object(ManagedClient, "check_workflow_graph",
+                                                                  return_value=({}, {})):
+                for name in ("workflow-published", "workflow-handoff"):
+                    if accepted:
+                        client.observe(name, self.plan, bindings, "key")
+                    else:
+                        with self.assertRaisesRegex(InstallationBlocked, "Nothing was published"):
+                            client.observe(name, self.plan, bindings, "key")
+                client.observe("workflow-draft", self.plan, bindings, "key")  # pause readback is never gated
+        client, reader = self.managed(self.linked(advanced(self.draft["templates"])))
+        with reader, patch.object(ManagedClient, "check_workflow_graph", return_value=({}, {})):
+            client.observe("workflow-handoff", self.plan, bindings, "key")  # an unbound draft may be handed off
+
+        graph = definition(json.loads(json.dumps(self.draft["templates"])), self.draft["trigger"],
+                           self.draft["allowMultiple"])
+        writes = []
+        api = SimpleNamespace(workflow_definition=lambda _: {"definition": graph, "status": "published"},
+                              workflow_status=lambda *a: writes.append(a))
+        bridge = SimpleNamespace(routes={"workflowApi": "v3"}, _section=self.client._section)
+        state = SimpleNamespace(apply=lambda op, data, mutate, observe, keys, wid: observe(wid, "key"))
+        v3 = {"workflowId": "saved", "workflowDigest": crm.workflow_digest(graph)}
+        with self.assertRaisesRegex(InstallationBlocked, "Nothing was published"):
+            crm._set_workflow(state, api, bridge, self.plan, v3, True, "v3")
+        self.assertEqual(writes, [])
+
+    def test_captured_create_journal_never_holds_the_saved_credential(self):
+        import crm
+        from crm.journal import Journal
+        from crm.managed import ManagedClient
+        client = ManagedClient.__new__(ManagedClient)
+        client.profile = {"guard": self.client._section("guard"), "nativeOperations": {"workflow-create": {}}}
+        client.scope, client.routes, client.location = self.client.scope, {}, self.plan["locationId"]
+        unbound = definition(self.draft["templates"], self.draft["trigger"], self.draft["allowMultiple"])
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "journal.json"
+            journal = Journal(path, {"scope": {}, "operations": {}})
+            # create, resume, refusal on resume
+            for token, accepted in ((self.token, True), (self.token, True), ("another-invented-id", False)):
+                seen = definition(self.six(self.held(token)), self.draft["trigger"], self.draft["allowMultiple"])
+                observed = {"id": "saved", "workflowFolderId": "folder", "definition": seen, "status": "draft"}
+                run = lambda *a, mutate=False: None if mutate or not journal.state["operations"] else observed
+                with patch("crm.captured.run_capture", run):
+                    if accepted:
+                        result = client.ensure_guarded_workflow(self.plan, {}, journal)
+                        self.assertEqual(result["workflowDigest"], crm.workflow_digest(unbound))
+                        self.assertNotIn(token, json.dumps(result))
+                    else:
+                        with self.assertRaises(InstallationBlocked) as refused:
+                            client.ensure_guarded_workflow(self.plan, {}, journal)
+                        self.assertNotIn(token, str(refused.exception))
+                self.assertNotIn(token, path.read_text())
+
+    def test_a_malformed_credential_pin_refuses(self):
+        from crm.routes import required_guard_bindings
+        for pin in ("zz", "A" * 64, " " + "a" * 64, "a" * 63, 5, ["a" * 64], ""):
+            with self.subTest(pin=pin), self.assertRaises(InstallationBlocked):
+                required_guard_bindings({"credentialSha256": pin})
+        self.assertIn("CONNECTION_REF", required_guard_bindings({}))
+        self.assertNotIn("CONNECTION_REF", required_guard_bindings({"credentialSha256": "a" * 64}))
+
 
 class Skill44NativeTests(unittest.TestCase):
     def setUp(self):
