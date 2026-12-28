@@ -1,4 +1,10 @@
 # Changelog — Cinematic and Web Funnel Engine (Skill 62)
+## v2.1.14 - 2026-12-28 - Skill 74's one list replaces the local copies
+
+- `providers/_kie_legacy.py` DELETED: Skill 62 has no local Kie client or fallback. `providers/kie.py` now refuses any media call when Skill 74 is absent (`path=missing`); every call goes through Skill 74 (`path=skill74`).
+- `providers/base.py` `ModelRegistry`: Skill 74's `references/kie-model-registry.json` is read as the PRIMARY source of model presence, availability and prices (a row missing or marked retired/unconfirmed_absent becomes deprecated; per-resolution prices and per-picture/clip prices are parsed from the Skill 74 pricing text). `providers/model-registry.json` keeps only Skill 62's policy (tiers, model ids, wire schema) and the fallback pins used when Skill 74 is absent (`ModelRegistry.source` = `skill74` or `local-pins`). Defaults, tiers, pins and commands unchanged.
+- Tests: `tests/unit/test_skill74_registry_source.py` proves a Skill 74 list change reaches Skill 62's price and state, and an absent Skill 74 falls back to the pins. `tests/unit/test_providers_kie.py` asserts the no-fallback refusal.
+
 ## v2.1.13 - 2026-12-28 - Model and price source moves to Skill 74's one list
 
 - `providers/adapter_bridge.py`: stdlib bridge to the sibling Skill 74 (`kie_live_adapter.py`, `references/kie-model-registry.json`), same shape as skills 66/67/68. Absent or broken -> None, local pins stay.

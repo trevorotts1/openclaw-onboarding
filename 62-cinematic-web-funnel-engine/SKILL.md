@@ -1,7 +1,7 @@
 ---
 name: cinematic-web-funnel-engine
 description: Builds conversion-focused cinematic websites, landing pages, squeeze pages, sales pages, and multi-step funnels with complete copy, AI-generated scroll-controlled scenes, frame-matched video transitions, responsive Next.js delivery, Vercel deployment, and GoHighLevel/Convert and Flow integrations. Use when a client asks for an animated website, immersive landing page, cinematic funnel, scroll-story page, premium interactive web experience, or a funnel that combines conversion content with AI-generated motion.
-version: v2.1.13
+version: v2.1.14
 ---
 
 # Cinematic and Web Funnel Engine (Skill 62)
@@ -63,8 +63,11 @@ work unit, not this skeleton.
   client any more: it calls Skill 74 per call in `active` mode for validate, prompt-budget,
   upload, createTask, wait, save and price, and keeps only this skill's policy (model
   registry, tiers, the Veo 3.1 Lite wire shape, the retired-model refusal). Each run logs
-  `path=skill74`. If Skill 74 is not installed the quarantined `providers/_kie_legacy.py`
-  fallback runs and logs `path=legacy`. Prompts: owner rule 12 applies (95 to 100 percent of the model maximum, never under 80 percent, a HARD REJECT below the floor via Skill 74 prompt-budget); the generators build their prompts from the templates plus `providers/prompt_depth.py` direction so real runs meet it; the length is carried by each scene's own `production_direction` (written by the planner), not by house rules. Video: every tier uses Veo 3.1 Lite
+  `path=skill74`; if Skill 74 is not installed the call refuses with a clear error
+  (`path=missing`) — Skill 62 keeps no Kie client of its own. Models and prices are read
+  from Skill 74's one list (`74-kie-live-adapter/references/kie-model-registry.json`);
+  `providers/model-registry.json` keeps only Skill 62's tiers and fallback pins.
+  Prompts: owner rule 12 applies (95 to 100 percent of the model maximum, never under 80 percent, a HARD REJECT below the floor via Skill 74 prompt-budget); the generators build their prompts from the templates plus `providers/prompt_depth.py` direction so real runs meet it; the length is carried by each scene's own `production_direction` (written by the planner), not by house rules. Video: every tier uses Veo 3.1 Lite
   (`kie-veo3-lite`: createTask model `veo-3-1`, input model `veo3_lite`; 4, 6 or 8 s; 16:9 or 9:16;
   first/last frame pinning). Price authority is the live catalog
   (`python3 74-kie-live-adapter/scripts/kie_live_adapter.py price --model veo-3-1`); the registry holds

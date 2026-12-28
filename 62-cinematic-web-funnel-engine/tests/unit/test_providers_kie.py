@@ -11,8 +11,8 @@ fake. RequestsTransport is never instantiated by this suite.
 
 Covers:
   - KieProvider submits through Skill 74 in ``active`` mode and logs
-    ``path=skill74``; without Skill 74 it logs ``path=legacy`` and uses the
-    quarantined fallback client.
+    ``path=skill74``; without Skill 74 it refuses with a clear error (Skill 62
+    keeps no local Kie client or fallback).
   - generate_image / generate_video submit the exact body shape (model slug
     resolved ONLY through ModelRegistry); image-to-image sends ``input_urls``
     and never the undeclared ``output_format``.
@@ -175,7 +175,7 @@ class _ProviderCase(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# Skill 74 is the transport (and the legacy fallback is the exception)
+# Skill 74 is the one transport (Skill 62 keeps no local client)
 # ---------------------------------------------------------------------------
 
 
@@ -264,27 +264,29 @@ class Skill74TransportTests(_ProviderCase):
         self.assertEqual(call["body"]["fileName"], "ref.png")
         self.assertEqual(call["headers"]["Authorization"], "Bearer FIXTURE-KEY")
 
-    def test_without_skill74_the_quarantined_fallback_runs_and_says_so(self) -> None:
+    def test_without_skill74_there_is_no_local_client_and_the_call_refuses(self) -> None:
         with patch.dict("os.environ", {"CWFE_SKILL74_DIR": ""}):
             provider = kie.KieProvider(transport=self.transport)
-            handle = provider.generate_image(
-                base.ImageGenerationRequest(model_id="kie-gpt-image-2-6/sunburst-text-to-image", prompt="a red barn")
-            )
-        self.assertEqual(provider.client_path, "legacy")
-        self.assertIn("path=legacy", self.stderr.getvalue())
-        self.assertEqual(handle.status, "queued")
-        self.assertEqual(self.transport.discovery_paths, [])  # no schema/catalog reads on the fallback
-        self.assertEqual(self.transport.post_calls[0]["body"]["model"], "gpt-image-2-6/sunburst-text-to-image")
+            with self.assertRaises(base.ProviderTaskError) as ctx:
+                provider.generate_image(
+                    base.ImageGenerationRequest(model_id="kie-gpt-image-2-6/sunburst-text-to-image", prompt="a red barn")
+                )
+        self.assertIn("Skill 74", str(ctx.exception))
+        self.assertEqual(provider.client_path, "missing")
+        self.assertIn("path=missing", self.stderr.getvalue())
+        self.assertEqual(self.transport.discovery_paths, [])
+        self.assertEqual(self.transport.post_calls, [])
 
-    def test_fallback_download_and_status_use_the_legacy_client(self) -> None:
+    def test_without_skill74_status_and_download_refuse_no_fallback(self) -> None:
         with patch.dict("os.environ", {"CWFE_SKILL74_DIR": ""}):
             provider = kie.KieProvider(transport=self.transport)
-            self.transport.queue_get(_resp(200, _load_fixture("record_info_success_video.json")))
-            self.assertEqual(provider.get_task("t").status, "success")
-            self.transport.queue_get(_resp(200, _load_fixture("record_info_success_video.json")))
+            with self.assertRaises(base.ProviderTaskError):
+                provider.get_task("t")
             with tempfile.TemporaryDirectory() as tmp:
-                paths = provider.download_results("t", str(Path(tmp) / "clip.mp4"))
-                self.assertEqual(Path(paths[0]).read_bytes(), b"FIXTURE-DOWNLOAD-BYTES")
+                with self.assertRaises(base.ProviderTaskError):
+                    provider.download_results("t", str(Path(tmp) / "clip.mp4"))
+        self.assertEqual(self.transport.get_calls, [])
+        self.assertEqual(self.transport.download_calls, [])
 
 
 class GenerateImageTests(_ProviderCase):

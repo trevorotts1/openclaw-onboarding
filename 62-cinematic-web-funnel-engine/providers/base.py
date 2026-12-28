@@ -243,7 +243,7 @@ class MediaProvider(ABC):
 
 
 class ModelRegistry:
-    """Loads and resolves ``providers/model-registry.json``.
+    """Loads and resolves Skill 62's model policy against Skill 74's one model list.
 
     Design rule (ADR-8): this class is the ONLY place in the skill permitted
     to know a provider wire slug or a price. Every caller elsewhere resolves
@@ -251,12 +251,19 @@ class ModelRegistry:
     slug or price string appearing anywhere else in this skill's Python is a
     defect.
 
+    SOURCE OF MODEL FACTS: Skill 74's one list
+    (74-kie-live-adapter/references/kie-model-registry.json) is read at load
+    time through ``adapter_bridge`` and decides model presence, availability and
+    prices. ``providers/model-registry.json`` is Skill 62's own policy (tiers,
+    model ids, wire schema) and the fallback pins used only when Skill 74 is
+    absent. ``self.source`` is "skill74" or "local-pins".
+
     The registry is re-read from disk on every instantiation (no
     process-lifetime caching), so "resolve at build time" means: whatever is
-    on disk in ``model-registry.json`` the moment a build/run starts is what
-    gets resolved. ``snapshot_id`` is a sha256 of the raw file bytes at load
-    time, so every resolution result can be traced to the exact registry
-    state that produced it (for the cost ledger, spec §10.4).
+    on disk in the model list the moment a build/run starts is what
+    gets resolved. ``snapshot_id`` is a sha256 of the raw policy file bytes at
+    load time, so every resolution result can be traced to the exact state
+    that produced it (for the cost ledger, spec §10.4).
     """
 
     def __init__(self, registry_path: "str | Path" = DEFAULT_REGISTRY_PATH) -> None:
@@ -265,14 +272,17 @@ class ModelRegistry:
         self.snapshot_id = hashlib.sha256(self._raw_bytes).hexdigest()
         self.data = self._parse(self._raw_bytes, self.registry_path)
         self.validate()
-        self._merge_skill74()
+        self.source = "local-pins"
+        if self.registry_path.resolve() == DEFAULT_REGISTRY_PATH.resolve():
+            self._apply_skill74_source()
 
-    # -- Skill 74 one-list overlay ------------------------------------------
+    # -- Skill 74 one list is the source of model facts and prices ----------
 
-    def _merge_skill74(self) -> None:
-        """Overlay model rows and prices from Skill 74's one list
-        (74-kie-live-adapter/references/kie-model-registry.json). Local pins stay
-        the fallback: no row, unknown field or unparseable text leaves them untouched."""
+    def _apply_skill74_source(self) -> None:
+        """Read Skill 74's one model list (74-kie-live-adapter/references/kie-model-registry.json)
+        as the primary source of model presence, availability and prices. The shipped
+        providers/model-registry.json is Skill 62 policy and the fallback pins used only when
+        Skill 74 is absent or a model's pricing text is not a per-picture/per-clip price."""
         try:
             from . import adapter_bridge
             rows = adapter_bridge.registry_models()
@@ -280,32 +290,29 @@ class ModelRegistry:
             rows = None
         if not rows:
             return
+        self.source = "skill74"
         by_id = {r.get("id"): r for r in rows if isinstance(r, dict) and r.get("id")}
         for entry in self.data["models"]:
             row = by_id.get(entry.get("provider_model_slug"))
             if not row:
+                if entry.get("status") == "active":
+                    entry["status"] = "deprecated"
                 continue
-            pricing = row.get("pricing") or {}
-            raw = pricing.get("raw") or ""
-            entry["skill74"] = {
-                "id": row.get("id"), "title": row.get("title"), "availability": row.get("availability"),
-                "price_unit": pricing.get("unit"), "credits_min": pricing.get("credits_min"),
-                "credits_max": pricing.get("credits_max"), "credits_estimate": pricing.get("credits_estimate"),
-                "price_raw": raw,
-            }
-            if row.get("availability") == "retired" and entry.get("status") == "active":
+            if row.get("availability") in ("retired", "unconfirmed_absent"):
                 entry["status"] = "deprecated"
-            self._overlay_skill74_price(entry, raw)
+            self._apply_skill74_price(entry, row)
 
     @staticmethod
-    def _overlay_skill74_price(entry: Dict[str, Any], raw: str) -> None:
+    def _apply_skill74_price(entry: Dict[str, Any], row: Dict[str, Any]) -> None:
         import re
 
         price = entry.get("price") or {}
         by_res = price.get("amount_by_resolution")
-        if not isinstance(by_res, dict) or not raw:
+        if not isinstance(by_res, dict):
+            return  # Skill 62's flat per-second pin stays until Skill 74 names a matching unit
+        raw = (row.get("pricing") or {}).get("raw") or ""
+        if not raw:
             return
-        # Per-mode pricing text ("Lite mode ...: 720P — 30 credits (≈ $0.15) per video; ...")
         live = price.get("live") if isinstance(price.get("live"), dict) else {}
         mode = str(live.get("mode") or "").lower()
         parsed: Dict[str, float] = {}
@@ -313,21 +320,27 @@ class ModelRegistry:
             m = re.match(r"\s*([A-Za-z]+) mode", line)
             if not m or (mode and m.group(1).lower() != mode):
                 continue
-            parsed = {f"{n}{u.lower()}": float(usd)
-                      for n, u, usd in re.findall(r"(\d+)\s*([PpKk])\s*—\s*[\d.]+\s*credits\s*\(≈\s*\$([0-9.]+)\)", line)}
+            parsed = {f"{n}{u.lower()}": float(usd) for n, u, usd in
+                      re.findall(r"(\d+)\s*([PpKk])\s*—\s*[\d.]+\s*credits\s*\(≈\s*\$([0-9.]+)\)", line)}
             if parsed:
                 break
-        # Per-image pricing text ("6 credits ($0.03) for 1 K, 10 credits ($0.05) for 2 K, ...")
         if not parsed:
             fig: Dict[str, float] = {}
-            for _n, usd, _k in re.findall(r"(\d+)\s*credits\s*\(\$([0-9.]+)\)\s*for\s*(\d+)\s*K", raw):
-                fig[f"{_k}k"] = float(usd)
-            for key, kkey in (("2K", "2k"), ("1080p", "1k"), ("720p", "1k"), ("4K", "4k"), ("4k", "4k")):
-                if key in by_res and kkey in fig:
-                    by_res[key] = fig[kkey]
-        for key in list(by_res.keys()):
-            if key.lower() in parsed:
-                by_res[key] = parsed[key.lower()]
+            for _c, usd, k in re.findall(r"(\d+)\s*credits\s*\(\$([0-9.]+)\)\s*for\s*(\d+)\s*K", raw):
+                fig[f"{k}k"] = float(usd)
+            if fig:
+                for key in by_res:
+                    lk = key.lower()
+                    if lk in fig:
+                        parsed[lk] = fig[lk]
+                    elif lk in ("1080p", "720p") and "1k" in fig:
+                        parsed[lk] = fig["1k"]
+        if not parsed:
+            return
+        for key in list(by_res):
+            val = parsed.get(key.lower())
+            if val is not None:
+                by_res[key] = val
 
     # -- loading -----------------------------------------------------------
 

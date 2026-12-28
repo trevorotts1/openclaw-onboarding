@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Skill 62 reads models and prices from Skill 74's one model list (offline, fake Kie answer)."""
+"""Skill 62 reads models and prices from Skill 74's one model list (offline, fake Kie answer).
+
+Skill 74 (74-kie-live-adapter/references/kie-model-registry.json) is the PRIMARY source:
+a change in that list reaches Skill 62's ModelRegistry (price, availability, model presence).
+Without Skill 74 the shipped providers/model-registry.json pins are the fallback.
+"""
 
 from __future__ import annotations
 
@@ -65,15 +70,19 @@ class Skill74RegistrySourceTests(unittest.TestCase):
             os.environ["KIE_LIVE_ADAPTER_PATH"] = self.saved
         self.tmp.cleanup()
 
-    def test_price_and_model_state_come_from_skill74_list(self) -> None:
+    def test_skill74_list_change_reaches_skill62_price(self) -> None:
         reg = base.ModelRegistry()
-        veo = reg.get_model("kie-veo3-lite")
-        self.assertEqual(veo["skill74"]["availability"], "listed")
+        self.assertEqual(reg.source, "skill74")
         self.assertEqual(reg.price_for("kie-veo3-lite", resolution="720p", strict=True)["resolved_amount"], 0.42)
         self.assertEqual(reg.price_for("kie-veo3-lite", resolution="1080p", strict=True)["resolved_amount"], 0.175)
-        # Skill 74 marks the legacy GPT Image 2 row retired -> refused with no substitute.
+        self.assertEqual(reg.estimate("kie-veo3-lite", 1, resolution="720p").estimated_total, 0.42)
+
+    def test_skill74_retired_or_missing_model_is_refused(self) -> None:
+        reg = base.ModelRegistry()
         with self.assertRaises(base.DeprecatedModelError):
-            reg.slug_for("kie-gpt-image-2-text-to-image")
+            reg.slug_for("kie-gpt-image-2-text-to-image")  # Skill 74 marks it retired
+        with self.assertRaises(base.DeprecatedModelError):
+            reg.slug_for("kie-gpt-image-2-6/sunburst-text-to-image")  # Skill 74 no longer lists it
 
     def test_skill74_price_command_answers_offline(self) -> None:
         got = adapter_bridge.price("veo-3-1")
@@ -83,8 +92,9 @@ class Skill74RegistrySourceTests(unittest.TestCase):
     def test_absent_skill74_keeps_local_pins(self) -> None:
         os.environ["KIE_LIVE_ADAPTER_PATH"] = ""
         reg = base.ModelRegistry()
-        self.assertNotIn("skill74", reg.get_model("kie-veo3-lite"))
+        self.assertEqual(reg.source, "local-pins")
         self.assertEqual(reg.price_for("kie-veo3-lite", resolution="720p", strict=True)["resolved_amount"], 0.15)
+        self.assertEqual(reg.slug_for("kie-gpt-image-2-image-to-image"), "gpt-image-2-image-to-image")
 
 
 if __name__ == "__main__":
