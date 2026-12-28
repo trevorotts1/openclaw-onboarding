@@ -1,4 +1,4 @@
-## [v27.1.144] - 2026-12-28 - Verify and publish refuse a page the editor cannot open
+## [v27.1.145] - 2026-12-28 - Verify and publish refuse a page the editor cannot open
 
 - Verify fails a funnel or website page whose saved shape was not checked: from `page_data`, or, LIVE only, read back by verify itself with `location_id` (`read_page_data`). Form, survey, quiz, course and community pages set `surface` and are exempt.
 - A publish save of a page the editor cannot open is refused (`editor_shape_refusals` with `page_id`, `funnel_id` and `location_id`: missing values, another page's or account's ids, no row or column).
