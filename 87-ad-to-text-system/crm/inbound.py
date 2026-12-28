@@ -339,15 +339,20 @@ def _sourced(db):
 
 
 def record_opt_out(db, location, contact, source="person"):
-    """`source` is "customer" only for a stop the contact texted. No source means a person; a person wins."""
-    if source not in ("customer", "person"):
+    """`source` is "customer" for a stop the contact texted, "person" for a person's explicit stop, or "flag"
+    for a record made only from the provider's Do Not Disturb or opt-out flag.
+
+    A person's explicit stop overwrites to "person"; nothing else replaces a stored source, so the flag our
+    own block turns on never takes a customer's stop away from them. With nothing stored, a flag is "person".
+    """
+    if source not in ("customer", "person", "flag"):
         raise ValueError("unknown stop source")
     db.execute("CREATE TABLE IF NOT EXISTS opt_out(contact TEXT PRIMARY KEY, at INTEGER NOT NULL, source TEXT)")
     if not _sourced(db):
         db.execute("ALTER TABLE opt_out ADD COLUMN source TEXT")
-    db.execute("INSERT INTO opt_out(contact,at,source) VALUES(?,?,?) ON CONFLICT(contact) DO UPDATE SET "
-               "source='person' WHERE excluded.source='person'",
-               (_holder(location, contact), int(time.time()), source))
+    db.execute("INSERT INTO opt_out(contact,at,source) VALUES(?,?,?) ON CONFLICT(contact) DO "
+               + ("UPDATE SET source='person'" if source == "person" else "NOTHING"),
+               (_holder(location, contact), int(time.time()), "person" if source == "flag" else source))
 
 
 def stop_source(db, location, contact):

@@ -147,9 +147,9 @@ def _screen(event, routes):
     with closing(database()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         if kind == "stop":
-            # Only the contact's own words count as theirs; a bare provider flag counts as a person's.
+            # Only the contact's own words count as theirs; a bare provider flag never changes a stored source.
             texted = isinstance(body, str) and held_kind(body, lines) == "stop"
-            record_opt_out(db, event["locationId"], contact, "customer" if texted else "person")
+            record_opt_out(db, event["locationId"], contact, "customer" if texted else "flag")
             return
         record_hold(db, event["locationId"], contact, kind, body)
         for route in lines:

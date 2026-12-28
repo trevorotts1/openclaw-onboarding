@@ -514,6 +514,24 @@ class DispatcherTests(TestCase):
         self._arrive('both-2','STOP')
         self.assertEqual(self._source(),'person')
 
+    def test_a_flag_on_a_later_text_never_changes_the_stored_source(self):
+        self._wire_line()
+        def flagged(message):
+            event=dict(self.event,messageId=message,body='what time?',status='opt_out',type='InboundMessage',
+                       messageType='SMS',dateAdded=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()))
+            receiver.enqueue(json.dumps(event).encode(),'sig','kid')
+        for name,first,expected in (('customer',lambda: self._arrive('c-stop','STOP'),'customer'),
+                                    ('person',lambda: self._command('person-test','--stop'),'person'),
+                                    ('flag',lambda: None,'person')):
+            with self.subTest(first=name):
+                first()
+                flagged(name+'-flag')
+                receiver.initialize()  # restart
+                self._arrive(name+'-start','START')  # releases a hold only; lifting a stop is not this unit's
+                self.assertEqual(self._source(),expected)
+                self.assertTrue(self._blocked())
+                self.assertEqual(self._command('person-test'),'cleared')
+
     def test_a_stop_table_from_before_sources_keeps_its_rows_as_a_persons(self):
         from crm.inbound import _holder,record_opt_out
         with closing(d.database()) as db,db:
