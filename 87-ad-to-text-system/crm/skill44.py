@@ -19,6 +19,7 @@ from uuid import NAMESPACE_URL, uuid5
 from .fence import require_fence
 from .highlevel import native_id
 from .journal import InstallationBlocked, digest
+from .guard_credential import redacted, without_pinned_credential
 from .routes import (reject_external_credentials, validate_external_guard_attributes,
                      verify_saved_graph, workflow_values)
 
@@ -188,6 +189,11 @@ def _check_dropped_carriers(templates):
 
 
 def saved_steps(client, row):
+    """Every managed readback: six-step form, with the approved screen credential read as unbound."""
+    return without_pinned_credential(_six_steps(client, row), lambda: client._section("guard"))
+
+
+def _six_steps(client, row):
     """Return saved steps in the six-step form; a stock save comes back unchanged."""
     templates = row.get("workflowData", {}).get("templates")
     if not (isinstance(templates, list)
@@ -408,6 +414,19 @@ def definition(templates, trigger, allow):
     return {"actions": actions, "edges": edges, "triggers": [trigger], "settings": {"allowReEntry": allow}}
 
 
+def _as_stored(role, attributes, revision_field):
+    """Write the two values the way the CRM screen saves them, so readback compares stay strict."""
+    body = attributes.get("body")
+    if role == "guard" and isinstance(body, dict) and isinstance(body.get("rawData"), dict):
+        body["rawData"] = json.dumps(body["rawData"], separators=(",", ":"), ensure_ascii=False)
+    if role == "eligible":
+        for branch in attributes.get("branches") or []:
+            for segment in branch.get("segments") or []:
+                for condition in segment.get("conditions") or []:
+                    if condition.get("conditionSubType") == revision_field:
+                        condition["conditionValue"] = str(condition["conditionValue"])
+
+
 def compile_draft(client, plan, bindings):
     if plan.get("reentry") == "pilot-every-message" and (plan.get("pilot") is not True or plan.get("pilotEveryMessage") is not True):
         raise InstallationBlocked("Every-message restart is restricted to a private pilot")
@@ -430,6 +449,7 @@ def compile_draft(client, plan, bindings):
                 and isinstance(node.get("attributes"), dict), "unsupported native action settings")
         step = dict(node, id=ids[role], order=order, parentKey=ids.get(parent),
                     attributes=render(node["attributes"], values))
+        _as_stored(role, step["attributes"], values["RESPONSE_REVISION_FIELD"])
         if role == "eligible":
             step["branches"] = {capture["claimedBranch"]: ids["attribute"], "no": ids["declinedEnd"]}
         elif not role.endswith("End"):
@@ -473,6 +493,7 @@ def _compile_external_draft(client, plan, bindings):
     guard_attrs = guard_node.get("attributes")
     require(isinstance(guard_attrs, dict), "the external guard attributes are malformed")
     rendered_guard = render(guard_attrs, values)
+    _as_stored("guard", rendered_guard, None)
     validate_external_guard_attributes(plan, guard, rendered_guard)
     rendered_end = render(end_attrs, values)
     reject_external_credentials(rendered_end)
@@ -741,6 +762,8 @@ class Workflow:
         def snapshot(identifier, row, label):
             # Avoid persisting provider-signed storage URLs or user profile data.
             snap = {k: row[k] for k in ("name", "version", "workflowData", "allowMultiple", "status") if k in row}
+            if "workflowData" in snap:
+                snap["workflowData"] = redacted(snap["workflowData"])
             self.snapshots.capture_payload(self.location, identifier, snap, label)
 
         def save_steps(identifier, row):

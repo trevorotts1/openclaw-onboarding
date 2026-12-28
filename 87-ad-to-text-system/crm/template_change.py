@@ -1,7 +1,7 @@
 """A presentation change revises one held workflow. No allocation or publication here."""
 from .highlevel import native_id
 from .journal import InstallationBlocked, digest
-from .provider import compile_workflow, workflow_digest
+from .provider import approved_form, compile_workflow, workflow_digest
 from .plan import identity
 
 
@@ -37,7 +37,7 @@ def verify_held(api, bridge, plan, bindings):
     else:
         raise InstallationBlocked("Reconcile this workflow before restoring")
     if (doc.get("status") != "draft" or doc.get("warnings") or
-            workflow_digest(doc["definition"]) not in (bindings["rollbackHeldDigest"], bindings["workflowDigest"])):
+            workflow_digest(doc["definition"], bridge) not in (bindings["rollbackHeldDigest"], bindings["workflowDigest"])):
         raise InstallationBlocked("Restore requires a recognized paused workflow")
 
 
@@ -64,7 +64,7 @@ def revise(api, journal, plan, bindings, bridge, prior):
         def read():
             doc = api.workflow_definition(workflow)
             check_inventory(api, doc, workflow, folder)
-            return doc
+            return dict(doc, definition=approved_form(doc["definition"], bridge))
     elif route == "managed" and prior.get("workflowDriver") == "skill44-draft":
         from .skill44 import Workflow, approval_intent, definition
         from .principal_binding import check_environment
@@ -99,15 +99,15 @@ def revise(api, journal, plan, bindings, bridge, prior):
         if doc.get("status") != "draft" or doc.get("warnings"):
             raise InstallationBlocked("Pause and reconcile this exact workflow before editing it")
         current = doc["definition"]
-        if workflow_digest(current) == prior["workflowDigest"]:
+        if workflow_digest(current, bridge) == prior["workflowDigest"]:
             if current.get("name") != plan["name"].rsplit(" R", 1)[0] + " R" + str(rev):
                 raise InstallationBlocked("Prior workflow does not belong to this campaign revision")
             return None
         compared = {k: v for k, v in current.items() if k != "version" and not (route == "v3" and k == "source")}
-        if (name not in journal.state["operations"] or digest(compared) != digest(graph)):
+        if (name not in journal.state["operations"] or workflow_digest(compared, bridge) != workflow_digest(graph)):
             raise InstallationBlocked("Unexpected workflow change. Leave enrollment paused and reconcile")
         bridge.check_workflow_graph(plan, values, current, saved_observed=doc)
-        return {"id": workflow, "workflowFolderId": folder, "workflowDigest": workflow_digest(current)}
+        return {"id": workflow, "workflowFolderId": folder, "workflowDigest": workflow_digest(current, bridge)}
 
     def write(key):
         from contextlib import nullcontext

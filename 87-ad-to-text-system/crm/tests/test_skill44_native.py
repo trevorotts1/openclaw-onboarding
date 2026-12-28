@@ -287,7 +287,8 @@ class AdvancedCanvasBuildTests(unittest.TestCase):
         reader.location = self.plan["locationId"]
         reader.degrade = SimpleNamespace(is_write_disabled=lambda: False)
         reader.gate = SimpleNamespace(check_write=lambda *_, **__: None, SafetyRefused=RuntimeError)
-        reader.snapshots = SimpleNamespace(capture_payload=lambda *_: None)
+        provider.snapshots = []
+        reader.snapshots = SimpleNamespace(capture_payload=lambda *args: provider.snapshots.append(args[2]))
         reader.contract = SimpleNamespace(save_steps_body=lambda name, templates, version: {},
                                           trigger_link_body=lambda tr, root: native_trigger(
                                               conditions=tr["conditions"], location_id=reader.location))
@@ -357,6 +358,95 @@ class AdvancedCanvasBuildTests(unittest.TestCase):
                 patch("crm.skill44.spec_from_file_location", side_effect=AssertionError("canvas reader loaded")):
             self.create(provider, temp)
         self.assertEqual(len(provider.triggers), 1)
+
+
+@patch.dict(os.environ, {"AD_TO_TEXT_SKILL44_ROOT": str(SKILL44)})
+class ScreenBoundCredentialTests(unittest.TestCase):
+    """The operator binds the approved credential in the screen; every later digest check still passes."""
+
+    create, saved = AdvancedCanvasBuildTests.create, AdvancedCanvasBuildTests.saved
+
+    def setUp(self):
+        from crm.tests.test_guard_credential import TOKEN, compile_screen, screen_fixture
+        f = screen_fixture()
+        self.client, self.bindings, self.draft = compile_screen(f)
+        self.plan, self.token = f.plan, TOKEN
+        self.wanted = dict(definition(self.draft["templates"], self.draft["trigger"], self.draft["allowMultiple"]),
+                           name=self.draft["name"], folderId="folder-id",
+                           targetActionId=self.draft["templates"][0]["id"])
+
+    def bound(self, token=None):
+        templates = advanced(self.draft["templates"])
+        templates[0]["attributes"]["authorization"] = {"type": "BEARER_TOKEN",
+                                                       "data": {"token": token or self.token}}
+        return templates
+
+    def linked(self, templates, **changes):
+        return self.saved(templates, [native_trigger(conditions=self.draft["trigger"]["conditions"], **changes)])
+
+    def test_create_recheck_and_resume_accept_the_pinned_binding(self):
+        for provider in (self.linked(self.bound()), self.saved(self.bound(), [])):
+            with tempfile.TemporaryDirectory() as temp:
+                self.assertEqual(self.create(provider, temp)["workflowDigest"], digest(self.wanted))
+            self.assertEqual(len(provider.triggers), 1)
+            self.assertEqual(provider.row["workflowData"]["templates"], self.bound())  # never written back
+            self.assertNotIn(self.token, json.dumps(provider.snapshots))
+
+    def test_create_refuses_another_credential(self):
+        provider = self.linked(self.bound("another-invented-id"))
+        with tempfile.TemporaryDirectory() as temp, self.assertRaises(InstallationBlocked):
+            self.create(provider, temp)
+
+    def managed(self, provider):
+        from crm.managed import ManagedClient
+        client = ManagedClient.__new__(ManagedClient)
+        client.profile = {name: self.client._section(name) for name in ("workflowCapture", "guard")}
+        client.scope, client.location = self.client.scope, self.plan["locationId"]
+        client.routes = {"workflowDriver": "skill44-draft", "workflowApi": "managed"}
+        reader = driver(provider, client)
+        reader.location = self.plan["locationId"]
+        return client, patch("crm.skill44.Workflow", lambda _client: reader)
+
+    def test_handoff_and_publish_rechecks_accept_only_the_pinned_binding(self):
+        from crm.managed import ManagedClient
+        bindings = {"workflowId": "saved", "workflowApi": "managed", "workflowFolderId": "folder-id",
+                    "workflowDigest": digest(self.wanted)}
+        for token, accepted in ((self.token, True), ("another-invented-id", False)):
+            provider = self.linked(self.bound(token))
+            client, reader = self.managed(provider)
+            with reader, patch.object(ManagedClient, "check_workflow_graph", return_value=({}, {})):
+                if accepted:
+                    client._workflow_handoff(self.plan, bindings, "key")
+                else:
+                    with self.assertRaises(InstallationBlocked):
+                        client._workflow_handoff(self.plan, bindings, "key")
+            provider = self.linked(self.bound(token), active=True)
+            provider.row["status"] = "published"
+            client, reader = self.managed(provider)
+            with reader:
+                if accepted:
+                    client.observe("workflow-published", self.plan, bindings, "key")
+                else:
+                    with self.assertRaises(InstallationBlocked):
+                        client.observe("workflow-published", self.plan, bindings, "key")
+
+    def test_official_api_publish_recheck(self):
+        import crm
+        graph = definition(self.draft["templates"], self.draft["trigger"], self.draft["allowMultiple"])
+        approved = crm.workflow_digest(graph)
+        graph["actions"][0]["attributes"]["authorization"] = {"type": "BEARER_TOKEN", "data": {"token": self.token}}
+        api = SimpleNamespace(workflow_definition=lambda _: {"definition": graph, "status": "published"})
+        bridge = SimpleNamespace(routes={"workflowApi": "v3"}, _section=self.client._section)
+        state = SimpleNamespace(apply=lambda op, data, mutate, observe, keys, wid: observe(wid, "key"))
+        bindings = {"workflowId": "saved", "workflowDigest": approved}
+
+        def publish():
+            return crm._set_workflow(state, api, bridge, self.plan, bindings, True, "v3")
+
+        self.assertEqual(publish()["status"], "published")
+        graph["actions"][0]["attributes"]["authorization"]["data"]["token"] = "another-invented-id"
+        with self.assertRaises(InstallationBlocked):
+            publish()
 
 
 class Skill44NativeTests(unittest.TestCase):
