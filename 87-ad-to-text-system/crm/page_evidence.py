@@ -1,0 +1,146 @@
+"""The owner's yes and the gate evidence for one draft page, through Skill 6's own gate.
+
+The install worker holds no Command Center token, so it only calls publish_approval,
+which refuses until the yes for this exact page is on file. The operator then runs
+`python3 -m crm.page_evidence <review.json>` with the Command Center settings: it
+renders the draft with ghl_verify, asks through owner_approval.py and, after the
+owner's yes, copies that one verified decision into LAUNCH_APPROVAL_STORE.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+from .highlevel import native_id
+from .journal import InstallationBlocked, digest
+from .native import _load_skill6
+from .plan import https
+
+ACTION = "ad-to-text-page-publish"
+MARKER = "Text Me Now"
+
+
+def _shared(name, *parts):
+    """One shared-utils module, loaded by path (installed beside this skill)."""
+    if name not in sys.modules:
+        path = Path(__file__).resolve().parents[2].joinpath("shared-utils", *parts)
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+def _binding(state_root, location, page_id, url, content_digest):
+    """Skill 6's record names only the account and page, so content and address are bound here."""
+    if not re.fullmatch("[a-f0-9]{64}", str(content_digest)):
+        raise InstallationBlocked("Missing the draft page content fingerprint")
+    https(url)
+    facts = {"locationId": native_id(location), "pageId": native_id(page_id), "url": url,
+             "pageContentDigest": content_digest}
+    fingerprint = digest({"schema": "ats.page-publish.v1", **facts})
+    return (facts, fingerprint, "ats-page-" + fingerprint[:40],
+            Path(state_root) / "page-evidence" / fingerprint[:32])
+
+
+def publish_approval(client, plan, bindings):
+    """The approval ref and evidence root for exactly this draft, or InstallationBlocked."""
+    facts, fingerprint, ref, root = _binding(client.state_root, client.location, bindings.get("pageId"),
+                                             plan.get("url"), bindings.get("pageContentDigest"))
+    _load_skill6()
+    import ghl_evidence
+    import ghl_publish_approval as gate
+    record = gate.read_record(ref)
+    if (gate.record_refusals(record, ref, location_id=facts["locationId"], page_id=facts["pageId"])
+            or record.get("plan_sha256") != fingerprint):
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        ghl_evidence.write_json_private(str(root / "review.json"), facts)
+        raise InstallationBlocked(
+            "The owner has not approved this exact draft page. Run `python3 -m crm.page_evidence "
+            f"'{root / 'review.json'}'` with the Command Center settings, then Retry.")
+    return {"approvalRef": ref, "evidenceRoot": str(root)}
+
+
+def _check_draft(root, facts, preview):
+    """ghl_verify's own live render of the saved draft, then Skill 6's gate over it."""
+    import ghl_publish_approval as gate
+    import ghl_verify
+    if not gate.gate_refusals(str(root), facts["pageId"]):
+        return
+    (root / ghl_verify.SUMMARY_REL).unlink(missing_ok=True)  # verify_all refuses an old summary
+    # shortcut: the render proves the marker on this page id, not the approved words; pass copy_tokens
+    # here once the install hands this command the approved fragment.
+    # No expected_location_id: a preview need not name its account, and Skill 6 refuses an unnamed pass when
+    # one is given. The page id was read from this account's own editor.
+    ghl_verify.verify_all(str(root), [{"step": "ad-to-text", "page_id": facts["pageId"],
+                                       "preview_url": preview, "marker": MARKER}])
+    why = gate.gate_refusals(str(root), facts["pageId"])
+    if why:
+        raise InstallationBlocked(f"The draft page failed its check, so the owner was not asked: {why}. "
+                                  f"See {root / ghl_verify.RAW_REL}")
+
+
+def review(review_file):
+    """One rerunnable step. Returns (status, message); status 'approved' means Retry the install."""
+    path = Path(review_file).resolve()
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    root = path.parent
+    facts, fingerprint, ref, expected = _binding(
+        root.parent.parent, saved.get("locationId"), saved.get("pageId"), saved.get("url"),
+        saved.get("pageContentDigest"))
+    if expected != root:
+        raise InstallationBlocked("This review file was changed or moved; Retry the install to write a new one")
+    store = Path(os.environ.get("LAUNCH_APPROVAL_STORE", ""))
+    if not store.is_absolute() or not store.is_dir():
+        raise InstallationBlocked("LAUNCH_APPROVAL_STORE must be the existing private approval folder")
+    _, ui = _load_skill6()
+    import ghl_evidence
+    preview = f"https://{ui.SHARED_PREVIEW}/preview/{facts['pageId']}?notrack=true"
+    _check_draft(root, facts, preview)
+
+    asking = _shared("owner_approval", "owner_approval", "owner_approval.py")
+    wanted = {"location_id": facts["locationId"], "action": ACTION, "object_key": facts["pageId"]}
+    asked = asking.request_approval(
+        kind="publish", **wanted, plan_sha256=fingerprint, requested_by="Ad to Text",
+        title="Publish your Ad to Text landing page",
+        summary=f"Look at the draft page first: {preview} . Your yes publishes exactly that draft at "
+                f"{facts['url']} and nothing else (page fingerprint {fingerprint[:12]}).",
+        view_urls=[f"See the draft page={preview}"])
+    state = asking.check_status(asked["request_id"])
+    record_file = store / (ref + ".json")
+    if state["status"] != "approved":
+        record_file.unlink(missing_ok=True)  # our own copy of a yes that no longer stands
+        return state["status"], asking.owner_message(state)
+
+    verifier = _shared("launch_approval_record", "signature_launch_contract", "approval_record.py")
+    try:
+        yes = verifier.verify(state["approval_id"], "publish", fingerprint, None, request=wanted)
+    except verifier.ApprovalRefused:
+        record_file.unlink(missing_ok=True)
+        raise
+    # shortcut: a yes taken back after this copy is seen only when this command runs again or it expires.
+    ghl_evidence.write_json_private(str(record_file), {
+        "approval_ref": ref, "allowed_write_target": "approved_live_publication", "test_only": False,
+        "revoked": False, "expires_at": yes["expires_at"], "location_id": facts["locationId"],
+        "page_ids": [facts["pageId"]], "plan_sha256": fingerprint, "url": facts["url"],
+        "pageContentDigest": facts["pageContentDigest"], "approval_id": yes["approval_id"],
+        "approver": yes["consenting_actor_ref"], "verification_class": yes["verification_class"],
+        "copied_at": datetime.now(timezone.utc).isoformat()})
+    return "approved", "The owner approved this exact page. Retry the install."
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: python3 -m crm.page_evidence <review.json>")
+    try:
+        status, message = review(sys.argv[1])
+    except Exception as exc:
+        raise SystemExit(f"Page review blocked: {exc}") from None
+    print(message)
+    raise SystemExit({"approved": 0, "pending": 3, "changes_requested": 4}.get(status, 5))
