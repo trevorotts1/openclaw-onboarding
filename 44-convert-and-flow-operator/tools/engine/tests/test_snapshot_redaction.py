@@ -14,7 +14,7 @@ from cli_anything.gohighlevel.internal.adapter import (
     AdapterResult, InternalAdapter, drop_read_only_triggers)
 from cli_anything.gohighlevel.utils import snapshot_manager as sm
 
-TOKEN, KEY = "fake-bearer-0123456789", "fake-header-key-9876543210"
+TOKEN, KEY = "fake-bearer-value-alpha", "fake-header-key-value-bravo"
 URL = "https://example.invalid/hook"
 
 
