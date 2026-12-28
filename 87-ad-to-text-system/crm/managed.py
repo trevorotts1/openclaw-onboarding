@@ -473,7 +473,7 @@ class ManagedClient:
                 or (observed["status"] != "draft" and "workflow-published" not in state.state["operations"])):
             raise InstallationBlocked("Captured workflow lacks the expected guard graph and scoped draft status")
         return {"id": observed["id"], "workflowFolderId": native_id(observed["workflowFolderId"]),
-                "workflowDigest": workflow_digest(observed["definition"])}
+                "workflowDigest": workflow_digest(observed["definition"], self)}
 
     def verify_agent(self, plan, bindings, readiness, *, armed):
         from .activation import verify_agent
@@ -528,7 +528,7 @@ class ManagedClient:
             observed = run_capture(self, "workflow-definition", plan, bindings)
             if not observed or observed.get("id") != workflow_id or not isinstance(observed.get("definition"), dict):
                 raise InstallationBlocked("Captured workflow lacks independent full native definition and identity readback")
-        if observed.get("warnings") or workflow_digest(observed["definition"]) != bindings["workflowDigest"]:
+        if observed.get("warnings") or workflow_digest(observed["definition"], self) != bindings["workflowDigest"]:
             raise InstallationBlocked("Skill 44 could not reconcile the complete installed workflow graph")
         if bindings.get("workflowApi") == "v3":
             folder_verified = self.workflow_folder(plan, bindings["workflowFolderId"])
@@ -727,7 +727,7 @@ class ManagedClient:
             if name.startswith("workflow-") or name == "prior-workflow-draft":
                 from .provider import workflow_digest
                 if (not isinstance(observed.get("definition"), dict)
-                        or workflow_digest(observed["definition"]) != bindings.get("workflowDigest")):
+                        or workflow_digest(observed["definition"], self) != bindings.get("workflowDigest")):
                     raise InstallationBlocked("Captured provider workflow graph differs from the approved deployment")
             if name == "handoff-active" and (observed.get("id") != bindings["agentId"]
                     or observed.get("automationPaused") is not True or observed.get("humanHandoff") is not True

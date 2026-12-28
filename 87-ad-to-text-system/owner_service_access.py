@@ -471,7 +471,7 @@ def _verify_access(folder, target, operator, post_activation=False):
                                 "seven required applications and 21 destinations. Record this report as "
                                 "post-activation access evidence; no change was made.")
     else:
-        report["nextAction"] = ("Access is bound and verified. Run owner_install.py bind, then provision.py; "
+        report["nextAction"] = ("Access is bound and verified. Run owner_install.py bind --receiver-settings, then provision.py; "
                                 "keep every service disabled until separate release approval.")
     return report
 

@@ -24,6 +24,142 @@ def require(value):
         raise ValueError("Incomplete or conflicting installation input")
 
 
+class SettingError(ValueError):
+    """A refusal whose message names settings only, never values, so it may be shown."""
+
+
+def private_0600(path):
+    """The conditions the pilot launcher puts on a private file."""
+    found = private(path).stat()
+    require(found.st_mode & 0o7777 == 0o600 and found.st_nlink == 1)
+    return Path(path)
+
+
+def keyring_path(receiver):
+    """The one keyring file the receiver writes and Command Center reads."""
+    try:
+        path = receiver["AD_TO_TEXT_GHL_KEYRING"]
+        private_0600(path)
+        require("\n" not in path)
+    except (KeyError, TypeError, OSError, ValueError):
+        raise SettingError("Set AD_TO_TEXT_GHL_KEYRING in the receiver settings to the absolute path "
+                           "of the existing private keyring file (mode 0600).") from None
+    return path
+
+
+def require_board_keyring(env_file, pilot, keyring):
+    """Command Center refuses every signed text unless it reads the receiver's keyring."""
+    env_file = private(env_file)
+    try:
+        if pilot:
+            # Pilot host settings are frozen byte for byte, so the path travels in this file.
+            pointer = private_0600(env_file.with_name("ghl-keyring-path.txt"))
+            require(pointer.read_bytes() == (keyring + "\n").encode())
+        else:
+            require(read_environment(env_file, keyring=True)["AD_TO_TEXT_GHL_KEYRING"] == keyring)
+    except (OSError, ValueError):
+        raise SettingError(
+            "registration/ghl-keyring-path.txt is missing, damaged or differs from the receiver's "
+            "AD_TO_TEXT_GHL_KEYRING. Remove that one file if it exists, then run owner_install.py "
+            "bind again with these receiver settings." if pilot else
+            "Add AD_TO_TEXT_GHL_KEYRING to the Command Center settings file (commandCenterEnvFile) "
+            "with the same path as the receiver's AD_TO_TEXT_GHL_KEYRING.") from None
+
+
+def guard_fields(value):
+    """The three merge tags, as the exact text Command Center reads. No default: none is confirmed yet."""
+    names = ("messageId", "contactId", "conversationId")
+    try:
+        if type(value) is str:
+            value = json.loads(value, object_pairs_hook=unique)
+        require(isinstance(value, dict) and set(value) == set(names)
+                and all(type(v) is str and v.strip() for v in value.values())
+                and len(set(value.values())) == 3)
+    except (TypeError, ValueError):
+        raise SettingError(
+            "AD_TO_TEXT_GUARD_MESSAGE_FIELDS is missing or malformed. For an external responder, correct "
+            "any value in Command Center's settings and set guardMessageFields in the provisioning input to the operator-reviewed merge tags: distinct "
+            "non-empty messageId, contactId and conversationId. There is no default.") from None
+    return encode({name: value[name] for name in names})
+
+
+def command_settings(config, profile, writer):
+    """Settings Command Center needs outside the signed packet. Writes nothing.
+
+    Returns (file, what it holds now, what to add). A different existing value refuses.
+    """
+    url = writer.get("AD_TO_TEXT_GUARD_URL")
+    external = profile.get("conversationResponder") in ("openclaw", "crm_sender_pro")
+    # Command Center accepts only the canonical form for the external responders it checks.
+    if not (type(url) is str and secure(url) and url.endswith("/v1/guard")
+            and (not external or url == "https://" + urlsplit(url).hostname + "/v1/guard")):
+        raise SettingError("Set AD_TO_TEXT_GUARD_URL in the writer settings to the receiver route, "
+                           "https://HOST/v1/guard with no port or query.")
+    target = private(config["commandCenterEnvFile"])
+    fields = "AD_TO_TEXT_GUARD_MESSAGE_FIELDS"
+    wanted = {"AD_TO_TEXT_GUARD_URL": url}
+    if profile["pilotOnly"]:
+        # Pilot host settings are frozen byte for byte, so these travel beside them.
+        target = target.with_name("server-settings.json")
+        present = read(target) if target.exists() else {}
+    else:
+        present = {}
+        for line in target.read_text(encoding="utf-8").splitlines():
+            key, sep, value = line.strip().removeprefix("export ").partition("=")
+            key, value = key.strip(), value.strip()
+            if key in ("AD_TO_TEXT_GUARD_URL", fields, "AD_TO_TEXT_GUIDE_LIBRARY"):
+                if not sep or key in present:
+                    raise SettingError(key + " is repeated or unreadable in Command Center's settings.")
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+                    value = value[1:-1]
+                present[key] = value
+    if external:
+        wanted[fields] = guard_fields(config.get("guardMessageFields", present.get(fields)))
+    elif "guardMessageFields" in config:
+        raise SettingError("Remove guardMessageFields: only an external responder uses "
+                           "AD_TO_TEXT_GUARD_MESSAGE_FIELDS.")
+    # Only a server that serves its own videos sets these, matching its release record.
+    if "guideRoot" in config or "guideSha256" in config:
+        try:
+            root = private(config["guideRoot"], True)
+            require(hashlib.sha256(private(root/"manifest.json").read_bytes()).hexdigest()
+                    == config["guideSha256"])
+        except (KeyError, TypeError, OSError, ValueError):
+            raise SettingError("AD_TO_TEXT_GUIDE_LIBRARY needs guideRoot, the private guide library folder, "
+                               "and guideSha256 of its manifest.json. Leave both out on a client box.") from None
+        wanted["AD_TO_TEXT_GUIDE_LIBRARY"] = str(root)
+    missing = {}
+    for name, value in wanted.items():
+        # The settings file is single-quoted literals, one per line.
+        if not value.isprintable() or "'" in value or "$" in value:
+            raise SettingError(name + " holds a quote, dollar sign or control character.")
+        if name not in present:
+            missing[name] = value
+            continue
+        if (guard_fields(present[name]) if name == fields else present[name]) != value:
+            raise SettingError(name + " already has a different value in Command Center's settings. "
+                               "Nothing was changed. Correct the installer input or that setting.")
+    return target, present, missing
+
+
+def add_command_settings(target, pilot, present, missing):
+    """Add only what is absent. Existing lines and values are never rewritten."""
+    if not missing:
+        return
+    if pilot:
+        partial = target.with_name(target.name + ".new")
+        partial.unlink(missing_ok=True)
+        save(partial, {**present, **missing})
+        os.replace(partial, target)
+        return
+    text = target.read_text(encoding="utf-8")
+    with target.open("a", encoding="utf-8") as stream:
+        stream.write(("\n" if text and not text.endswith("\n") else "")
+                     + "".join(f"{k}='{v}'\n" for k, v in missing.items()))
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
 def require_responder(value):
     from crm.responder import RESPONDERS
     require(type(value) is str and value in RESPONDERS)
@@ -225,6 +361,8 @@ def stage(config,root,*,check_only=False):
     if p["pilotOnly"]:
         pinned = read(profile.with_name("state-paths.json"))
         require(pinned == {"stateDir":str(state),"receiverSocket":socket_path})
+    require_board_keyring(config["commandCenterEnvFile"],p["pilotOnly"],keyring_path(inputs["receiver"]))
+    server_target, server_present, server_missing = command_settings(config,p,inputs.get("writer",{}))
     session_anchor = nonpilot_session_anchor(config,p,inputs,grant)
     for lane in ("writer","receiver","backfill"):
         require(inputs[lane].get("AD_TO_TEXT_CRM_STATE_DIR",str(state)) == str(state))
@@ -284,9 +422,8 @@ def stage(config,root,*,check_only=False):
     for lane in (writer,receiver):
         require(lane.get("GOHIGHLEVEL_API_KEY") and lane["GOHIGHLEVEL_LOCATION_ID"]==p["locationId"])
     for k in ("AD_TO_TEXT_CRM_CAPTURE_REGISTRY","AD_TO_TEXT_CHROME_PROFILE","GHL_MANAGED_CDP_URL",
-              "LAUNCH_APPROVAL_STORE","GHL_BROWSER_LOCK_DIR","AD_TO_TEXT_GUARD_URL"):
+              "LAUNCH_APPROVAL_STORE","GHL_BROWSER_LOCK_DIR"):
         require(writer.get(k))
-    require(secure(writer["AD_TO_TEXT_GUARD_URL"]) and writer["AD_TO_TEXT_GUARD_URL"].endswith("/v1/guard"))
     require(receiver["AD_TO_TEXT_PROVIDER"]=="ghl" and (not receiver.get("AD_TO_TEXT_READBACK_URL") or secure(receiver["AD_TO_TEXT_READBACK_URL"])))
     for k in ("AD_TO_TEXT_GHL_KEYRING","AD_TO_TEXT_GHL_ROUTES","AD_TO_TEXT_SYNC_SCOPES"):
         private(receiver[k])
@@ -314,6 +451,7 @@ def stage(config,root,*,check_only=False):
     server = {"AD_TO_TEXT_CENTRAL_ORIGIN":central,"AD_TO_TEXT_ENABLED":"0","AD_TO_TEXT_STOP_BUILDS":"1",
               "AD_TO_TEXT_LOCATIONS":encode([{**p,"enabled":False,"guideBase":""}]),
               "AD_TO_TEXT_SERVICE_KEYS":encode([{"scope":target,"keys":keys}])}
+    add_command_settings(server_target,p["pilotOnly"],server_present,server_missing)
     save(root/"server.json",server)
     save(root/"staged.json",{"schema":"ats.install.v2","scope":target,"pilot":p["pilotOnly"],
                              "sha256":hashlib.sha256(encode(server).encode()).hexdigest()})
@@ -343,8 +481,10 @@ def main():
         try:
             print(json.dumps(preflight(read(args.input)),sort_keys=True,separators=(",",":")))
         except Exception as exc:
-            print(json.dumps({"schema":"ats.provision-check.v1","ok":False,
-                              "error":type(exc).__name__},sort_keys=True,separators=(",",":")))
+            report = {"schema":"ats.provision-check.v1","ok":False,"error":type(exc).__name__}
+            if isinstance(exc,SettingError):
+                report["detail"] = str(exc)
+            print(json.dumps(report,sort_keys=True,separators=(",",":")))
             raise SystemExit(2)
         return
     if args.destination is None:
@@ -359,4 +499,5 @@ if __name__=="__main__":
     try:
         main()
     except Exception as exc:
-        sys.exit("Provisioning stopped. Discard incomplete staging after preserving state. "+type(exc).__name__)
+        sys.exit("Provisioning stopped. Discard incomplete staging after preserving state. "
+                 +(str(exc) if isinstance(exc,SettingError) else type(exc).__name__))
