@@ -5,10 +5,12 @@
     python3 tools/proof_runs.py --settings FILE --price      read the live price, show one number, open test_decks_go
     python3 tools/proof_runs.py --settings FILE --run        after the owner's go: run the six decks, write the rows
 
-The six runs (Spec 02 R44): a 10-slide simple deck, a 40-slide selling deck with pages and video,
-and a 100-slide Signature deck with everything - each through OpenClaw and through claude-nine,
-each in ultra. One of the six (signature-100-claude-nine) is forced onto OpenRouter only, so the
-402 path and the balance to keep are measured.
+The six runs (Spec 02 R44): a 10-slide simple deck, the selling deck with pages and video, and a
+100-slide Signature deck with everything - each through OpenClaw and through claude-nine, each in
+ultra. The selling deck is the shortest talk that builds one: 30 minutes gives 45 slides (the plan
+lane's floor from 20 to 45 minutes), which is the ~40-slide selling shape the spec names. One of
+the six (signature-100-claude-nine) is forced onto OpenRouter only, so the 402 path and the
+balance to keep are measured.
 
 The owner's go is the `test_decks_go` decision (person only: the 15 minute timer never answers it).
 It opens with the one price number in its question: "The six test decks will cost about $X. Go?".
@@ -27,12 +29,14 @@ Python 3.9; standard library only.
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import importlib.util
 import json
 import os
+import shlex
+import subprocess
 import sys
 import time
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional
@@ -44,7 +48,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from runner import decisions as decisions_module  # noqa: E402
-from runner import interview_helpers, ledger as ledger_module, money  # noqa: E402
+from runner import interview_helpers, ledger as ledger_module, money, writer_client  # noqa: E402
 from runner.decisions import Decisions  # noqa: E402
 from runner.run_folder import RunFolder, save as save_file  # noqa: E402
 from runner.unit_api import LANES  # noqa: E402
@@ -56,16 +60,18 @@ WHOLE_RUN_TARGET_SECONDS = 60 * 60      # 03 section 8: working goal, under 60 m
 EVERYTHING = "script,voice,video,sales_checkout,vsl_page,workbook,infographic,emails,motion"
 
 # The six runs of 02 R44, in their order. `minutes` is the talk length the plan lane turns into the
-# run's slides; `slides` is the count the spec names and the price is summed at.
+# run's slides (plan_lane.slide_count_from_minutes); `slides` is that count, so the price and the
+# plan lane build the same deck. 30 minutes gives 45 slides (the plan lane's floor for any talk
+# over 20 minutes), the closest the plan lane builds to the spec's ~40-slide selling deck.
 SIX = (
     {"run": "simple-10-openclaw", "slides": 10, "kind": "simple", "door": "openclaw",
      "mode": "ultra", "openrouter_only": False, "minutes": "8", "deliverables": ""},
     {"run": "simple-10-claude-nine", "slides": 10, "kind": "simple", "door": "claude-nine",
      "mode": "ultra", "openrouter_only": False, "minutes": "8", "deliverables": ""},
-    {"run": "selling-40-openclaw", "slides": 40, "kind": "selling", "door": "openclaw",
+    {"run": "selling-45-openclaw", "slides": 45, "kind": "selling", "door": "openclaw",
      "mode": "ultra", "openrouter_only": False, "minutes": "30",
      "deliverables": "video,sales_checkout,vsl_page"},
-    {"run": "selling-40-claude-nine", "slides": 40, "kind": "selling", "door": "claude-nine",
+    {"run": "selling-45-claude-nine", "slides": 45, "kind": "selling", "door": "claude-nine",
      "mode": "ultra", "openrouter_only": False, "minutes": "30",
      "deliverables": "video,sales_checkout,vsl_page"},
     {"run": "signature-100-openclaw", "slides": 100, "kind": "signature", "door": "openclaw",
@@ -113,9 +119,8 @@ def answers_for(spec: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def guess_for(spec: Mapping[str, Any], per_picture: float) -> float:
-    """One run's cost guess in dollars: the R7 formula, at the slide count the spec names."""
-    counts = interview_helpers.plan_counts(answers_for(spec))
-    return money.cost_guess(dataclasses.replace(counts, slides=int(spec["slides"])), float(per_picture))
+    """One run's cost guess in dollars: the R7 formula at the count the plan lane really builds."""
+    return money.cost_guess(interview_helpers.plan_counts(answers_for(spec)), float(per_picture))
 
 
 def price_of_six(reader: Optional[Callable[[], Any]] = None, today: Any = None) -> Dict[str, Any]:
@@ -245,6 +250,106 @@ def _seconds_between(first: str, last: str) -> Optional[float]:
         return None
 
 
+def _is_check_unit(unit: str) -> bool:
+    """A check unit's name: copy_check/..., picture_check/..., infographic_check/...."""
+    return unit.split("/", 1)[0].endswith("_check")
+
+
+def _unit_states(lines: List[Mapping[str, Any]]) -> Dict[str, str]:
+    """Each unit's state at the end of the ledger, by the ledger's own one rule."""
+    states: Dict[str, str] = {}
+    for line in lines:
+        unit = line.get("unit")
+        if unit:
+            states[str(unit)] = ledger_module.state_after(states.get(str(unit), "waiting"), line["event"])
+    return states
+
+
+def _usd_per_credit(run_dir: Path) -> float:
+    """The credit rate the run's plan/cost.json was written with (0.0 when it is missing)."""
+    try:
+        data = json.loads((run_dir / "plan" / "cost.json").read_text(encoding="utf-8"))
+        return float(data.get("usd_per_credit") or 0.0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0.0
+
+
+def openrouter_balance(openrouter_key: str, base: str = "https://openrouter.ai/api/v1",
+                       opener: Optional[Callable[..., Any]] = None) -> Optional[float]:
+    """The key's OpenRouter credit left, or None when it cannot be read. Reads nothing when no key."""
+    if not openrouter_key:
+        return None
+    url = base.rstrip("/") + "/credits"
+    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + openrouter_key}, method="GET")
+    try:
+        open_url = opener or writer_client._open_keyed   # shared safe_http: a key never follows a redirect
+        with open_url(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        inner = data.get("data") if isinstance(data, Mapping) else None
+        if isinstance(inner, Mapping):
+            total, used = inner.get("total_credits"), inner.get("total_usage")
+            if isinstance(total, (int, float)) and isinstance(used, (int, float)):
+                return round(float(total) - float(used), 4)
+            if isinstance(inner.get("balance"), (int, float)):
+                return round(float(inner["balance"]), 4)
+    except Exception:  # noqa: BLE001 -- a balance that cannot be read is None, never a failed run
+        return None
+    return None
+
+
+def router_token() -> str:
+    """The local router's sign-in token for the claude-nine door (R37: its plain-call door may ask
+    for it). Read at run time from the host's own helper; never printed, saved or logged."""
+    token = os.environ.get("NINEROUTER_API_KEY", "").strip()
+    if token:
+        return token
+    try:
+        settings = json.loads((Path.home() / ".claude-nine" / "settings.json").read_text(encoding="utf-8"))
+        helper = str(settings.get("apiKeyHelper") or "").strip()
+    except (OSError, ValueError, AttributeError, TypeError):
+        helper = ""
+    if not helper:
+        return ""
+    expanded = os.path.expanduser(helper)
+    if Path(expanded).is_file():
+        argv = ["sh", expanded]
+    else:
+        argv = shlex.split(helper)
+        if not argv or not Path(argv[0]).is_file():
+            return ""
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def _openclaw_door_box():
+    """The OpenClaw door's writer box even from inside a claude-nine session.
+
+    detect_box(host="openclaw") still answers claude-nine when ANTHROPIC_BASE_URL points at the
+    loopback router (R37), so the two claude-nine-only env names are left out for this door.
+    """
+    env = {key: value for key, value in os.environ.items()
+           if key not in ("ANTHROPIC_BASE_URL", "PRESENTATION_HOST")}
+    return writer_client.detect_box(host="openclaw", env=env)
+
+
+class _NotEnoughMoney:
+    """Wraps a writer transport and counts every 402 ('not enough money') reply it gets back."""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner, self.count = inner, 0
+
+    def open(self, request: Mapping[str, Any], timeout: Optional[float] = None) -> Any:
+        try:
+            return self.inner.open(request, timeout=timeout)
+        except Exception as exc:  # noqa: BLE001 -- counted, then handed on unchanged
+            if getattr(exc, "code", None) == 402:
+                self.count += 1
+            raise
+
+
 def facts_from_run(run_dir: Any, spec: Mapping[str, Any]) -> Dict[str, Any]:
     """What the run folder's ledger and delivery folder say about one finished run."""
     root = Path(run_dir)
@@ -255,37 +360,51 @@ def facts_from_run(run_dir: Any, spec: Mapping[str, Any]) -> Dict[str, Any]:
     cost_usd = credits = 0.0
     pictures: Dict[str, List[float]] = {}
     voice: List[float] = []
-    submitted: Dict[str, str] = {}
+    started_at: Dict[str, str] = {}
+    models: Dict[str, str] = {}
     for line in lines:
         event, unit = line.get("event"), str(line.get("unit") or "")
         if event == "started":
             active += 1
             top = max(top, active)
+            started_at[unit] = str(line.get("t") or "")
         elif event in ("done", "failed", "lost", "rung_up", "skipped_done"):
             active = max(0, active - 1)
         if event == "runner_restarted":
             restarts += 1
         elif event == "decision_opened":
             decisions += 1
-        elif event == "submitted" and line.get("tag"):
-            submitted[unit] = line["t"]
-        elif event == "done":
+        elif event in ("submitting", "submitted") and unit:
+            if line.get("model"):
+                models[unit] = str(line["model"])
+            # Pictures start their KIE clock at submitted; the voice lane answers in the same call as
+            # its submitting line (no submitted line at all), so its clock starts at submitting.
+            if event == "submitted" and line.get("tag"):
+                started_at[unit] = str(line.get("t") or "")
+            elif event == "submitting" and unit.startswith("voice/"):
+                started_at[unit] = str(line.get("t") or "")
+        elif event in ("done", "failed"):
+            # A failed try can still have spent (a picture re-sent then given up on): both carry the money.
             cost_usd = round(cost_usd + float(line.get("dollars") or 0.0), 6)
             credits = round(credits + float(line.get("credits") or 0.0), 6)
-            elapsed = _seconds_between(submitted.get(unit, ""), line.get("t", ""))
-            if elapsed is not None and unit.startswith("picture/"):
-                pictures.setdefault(str(line.get("model") or "the picture model"), []).append(elapsed)
-            elif elapsed is not None and unit.startswith("voice/"):
-                voice.append(elapsed)
+            if event == "done":
+                elapsed = _seconds_between(started_at.get(unit, ""), line.get("t", ""))
+                if elapsed is not None and unit.startswith("picture/"):
+                    pictures.setdefault(models.get(unit) or str(line.get("model") or "the picture model"),
+                                        []).append(elapsed)
+                elif elapsed is not None and unit.startswith("voice/"):
+                    voice.append(elapsed)
     slides = int(spec["slides"])
     delivery = root / "delivery"
     deliverables = [{"path": f"delivery/{p.name}", "bytes": p.stat().st_size}
                     for p in sorted(delivery.glob("*")) if p.is_file()] if delivery.is_dir() else []
-    checks_failed = sum(1 for line in lines if line.get("event") == "failed" and "check" in str(line.get("unit")))
+    states = _unit_states(lines)
+    checks_failed = sum(1 for unit, state in states.items() if _is_check_unit(unit) and state != "done")
+    usd = cost_usd + credits * _usd_per_credit(root)
     return {
         "deliverables": deliverables,
         "wall_time_seconds": _seconds_between(stamps[0], stamps[-1]) if len(stamps) > 1 else None,
-        "cost_usd": cost_usd or None,
+        "cost_usd": round(usd, 6) if usd else None,
         "restarts": restarts, "decisions": decisions, "top_width": top or None,
         "kie_seconds_per_picture": {name: round(sum(v) / len(v), 2) for name, v in pictures.items()},
         "credits_per_slide": round(credits / slides, 4) if credits and slides else None,
@@ -342,7 +461,7 @@ def run_one_real(spec: Mapping[str, Any], run_dir: Any) -> Dict[str, Any]:
     from runner.money import MoneyGuard
     from runner.runner import Runner, discover_lanes
     from runner.safe_width import SafeWidth
-    from runner.writer_client import Box, WriterClient, detect_box
+    from runner.writer_client import Box, HttpTransport, WriterClient
 
     root = make_run_folder(spec, run_dir)
     price = money.read_picture_price(interview_helpers.picture_price)
@@ -353,12 +472,19 @@ def run_one_real(spec: Mapping[str, Any], run_dir: Any) -> Dict[str, Any]:
         rate = 0.0
     save_file(root, "plan/cost.json", json.dumps(
         {"guess": guess, "usd_per_credit": rate, "line": ""}, indent=2) + "\n")
+    balance = None
     if spec["openrouter_only"]:
-        found = detect_box(host="openclaw")
+        found = _openclaw_door_box()
         box = Box(kind="openclaw", openrouter_key=found.openrouter_key, openrouter_base=found.openrouter_base)
+        balance = openrouter_balance(box.openrouter_key, box.openrouter_base)
+        transport: Any = _NotEnoughMoney(HttpTransport())
+        client = WriterClient(box=box, transport=transport, mode=spec["mode"])
+    elif spec["door"] == "claude-nine":
+        box = writer_client.detect_box(host="claude-nine")
+        box.router_token = box.router_token or router_token()   # R37: the router's plain-call door
+        client = WriterClient(box=box, mode=spec["mode"])
     else:
-        box = detect_box(host="claude-nine" if spec["door"] == "claude-nine" else "openclaw")
-    client = WriterClient(box=box, mode=spec["mode"])
+        client = WriterClient(box=_openclaw_door_box(), mode=spec["mode"])
     width = SafeWidth()
     runner = Runner(root, modules=discover_lanes(), writers=client, provider_limit=client,
                     safe_width=width, money=MoneyGuard(guess, usd_per_credit=rate))
@@ -366,6 +492,9 @@ def run_one_real(spec: Mapping[str, Any], run_dir: Any) -> Dict[str, Any]:
     facts = facts_from_run(root, spec)
     facts["cost_guess_usd"] = guess
     facts["peak_memory_bytes"] = width.report().get("peak_memory_bytes")
+    if spec["openrouter_only"]:
+        facts["balance_at_start"] = balance
+        facts["not_enough_money_replies"] = transport.count
     if spec["door"] == "claude-nine":
         widest = [getattr(m, "highest_clean", 0) for m in getattr(client, "_managers", {}).values()]
         facts["router_highest_clean_width"] = max(widest) if widest else None
