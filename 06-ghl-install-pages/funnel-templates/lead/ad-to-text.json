@@ -16,6 +16,17 @@
   "category": "Lead Funnels",
   "skill": "Skill 6",
   "lengthClass": "short-form",
+  "copyStandard": {
+    "cta": "Text Me Now",
+    "secondaryButtons": ["Copy text"],
+    "requiredText": [
+      "You must review the message",
+      "tap Send yourself",
+      "No message is sent automatically",
+      "Message and data rates may apply",
+      "Copy this text"
+    ]
+  },
   "libraryEntry": 39,
   "books": [],
   "whenToUse": {

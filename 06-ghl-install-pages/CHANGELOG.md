@@ -1,3 +1,7 @@
+## [v27.1.142] - 2026-12-28 - Short-page standard for the one-action Ad to Text page
+
+- `funnel-templates/lead/ad-to-text.json` declares `copyStandard` (button label, required disclosure wording). `shared-utils/fab_qc.py` D2 judges a build of exactly this registered file by it instead of the 350-word and 4-word-button floors. Other templates, weights and the 8.5 minimum are unchanged. Risk: LOW.
+
 ## [v27.1.141] - 2026-12-28 - Keyed Playwright recipe senders never follow a redirect
 
 - Playwright recipe transports (`tools/playwright_recipes/delivery.py`, `contact_field_dependencies.py`, `radio_dependencies.py`) use the hardened `ghl_client._SESSION` with `max_redirects = 0`, so a redirect no longer carries the GHL token to another address.
