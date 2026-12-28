@@ -8,6 +8,7 @@ import time
 from urllib.request import Request, ProxyHandler, build_opener
 
 from connection import RefuseRedirect
+from crm import owner_policy
 from crm.highlevel import HighLevel, native_id
 from crm.journal import InstallationBlocked, digest
 from crm.inbound import sms_kind
@@ -196,10 +197,19 @@ def snapshot(identity, route, *, include_first_name=False):
     # out of the normal signed event projection and the stored event queue.
     if include_first_name and isinstance(raw.get("firstName"), str):
         contact["firstName"] = raw["firstName"]
-    answer = request_read(scope, "policy", request)
+    # A configured private source wins. Without one, an owner statement lets the
+    # CRM be read here instead; with neither, a pushed policy is still required.
+    statement = (None if os.environ.get("AD_TO_TEXT_READBACK_URL")
+                 else owner_policy.load(scope["locationId"], route, contact_id))
+    if statement:
+        dnd = contact_suppression(raw, {"globalDnd": False, "smsDnd": False})
+        answer = {"lookup": request,
+                  "readback": owner_policy.read(api, statement, identity, raw, message["record"], dnd)}
+    else:
+        answer = request_read(scope, "policy", request)
     require(answer["lookup"] == request)
-    # The policy source must cover location suppression, actual consent and
-    # live human/bot ownership. A contact read alone cannot establish these.
+    # Consent, location suppression and live human/bot ownership need more than
+    # this contact read: the private source, or full reads plus the owner's word.
     permission = contact_suppression(raw, answer["readback"]["permission"])
     conversation = conversation_read(api, identity)
     return {"message": message, "line": line, "contact": contact, "permission": permission,
