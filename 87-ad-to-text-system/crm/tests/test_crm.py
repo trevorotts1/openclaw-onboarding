@@ -341,7 +341,7 @@ class StandardAnswerTests(unittest.TestCase):
         # (tests/fixtures/ad-to-text-optout-examples.json). Change both repos together.
         raw = Path(__file__).with_name("optout-examples.json").read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),
-                         "c2e78dc87d897b71beeebc038dd7770d345d9bce9f7dae09461dc7a58c938b32")
+                         "c1164e05d0c2bb71226ff2a426a28a492b1e185e50af7fa1362e4971a1a297d4")
         rows = json.loads(raw)
         for body in rows["optOut"]:
             with self.subTest(body=body):
