@@ -61,6 +61,7 @@ class Client:
                        "type": "funnel", "domainId": "", "parentId": "folder", "url": "root-abc",
                        "steps": [{"id": "step", "url": PATH, "pages": ["page"]}]}
         self.others, self.redirects, self.lookups, self.viewed = [], [], {}, []
+        self.answer, self.domains = {}, None
         self.api = Mock(request=self.request)
 
     def request(self, _method, route, query):
@@ -229,12 +230,14 @@ class PageRecordTests(unittest.TestCase):
             if site and site != "funnel":
                 if site not in client.lookups:
                     raise TimeoutError
-                return {"routes": {"data": client.lookups[site]}}
+                return {"routes": {"data": client.lookups[site], **client.answer}}
             data = {"domains": {"domains": [{"id": "domain", "url": HOST, "deleted": False,
                                              "locationId": "loc", "companyId": "agency"}]},
                     "funnel": {"data": client.funnel},
                     "routes": {"data": [{"locationId": "loc", "funnelId": "funnel", "type": "step",
                                          "typeId": "step", "domain": HOST, "path": PATH, "deleted": False}]}}
+            if client.domains is not None:
+                data["domains"] = client.domains
             return {name: data[name] for name in sources}
 
         observed = {name: {"state": "observed", "id": self.bindings[key]} for name, key in
@@ -297,7 +300,7 @@ class PageRecordTests(unittest.TestCase):
                  "domain": HOST, "path": PATH}),
             "route conflicts": lambda c: self.neighbour(c, path=PATH),
             "cannot be observed": lambda c: (self.neighbour(c), c.lookups.clear()),
-            "evidence requires": lambda c: self.neighbour(c, alias=PATH),
+            "already answers /text-test": lambda c: self.neighbour(c, alias=PATH),
             "route evidence requires": lambda c: (self.neighbour(c), c.lookups["near"].pop(0)),
             "identity, domain or step": lambda c: c.funnel.update(domainId="someone-else"),
         }
@@ -311,6 +314,67 @@ class PageRecordTests(unittest.TestCase):
         with self.assertRaisesRegex(InstallationBlocked, "connected domain"):
             self.bind(self.client())
         self.assertEqual(self.saved(), {})
+
+    def refused(self, client, message):
+        clicks = []
+        with self.assertRaisesRegex(InstallationBlocked, message):
+            self.bind(client, clicks=clicks)
+        self.assertEqual((clicks, self.saved()), ([], {}))
+
+    def test_unrecognised_lookup_answer_is_never_no_match(self):
+        row = {"locationId": "loc", "funnelId": "near", "deleted": False, "_id": "l9", "type": "step"}
+        rows = {"B null path": {**row, "path": None}, "blank path": {**row, "path": " "}, "missing path": row,
+                "C other key": {**row, "url": PATH}, "D catch-all": {**row, "path": "/o", "routeAllRequests": True}}
+        answers = {"K meta.total": {"meta": {"total": 50}}, "L next page": {"hasMore": True, "nextPageUrl": "x"},
+                   "M totalCount": {"totalCount": 50}, "count": {"count": 50}, "total": {"total": "1"}}
+        named = {"B null path": "path", "blank path": "path", "missing path": "path",
+                 "C other key": "unknown url", "D catch-all": "unknown routeAllRequests", "K meta.total": "unknown meta",
+                 "L next page": "unknown hasMore", "M totalCount": "unknown totalCount", "count": "count",
+                 "total": "total"}
+        for case, message in named.items():
+            with self.subTest(case):
+                client = self.client()
+                self.neighbour(client)
+                if case in rows:
+                    client.lookups["near"].append(rows[case])
+                client.answer = answers.get(case, {})
+                self.refused(client, f"unrecognised or missing fields: .*{message}")
+
+    def test_collision_names_the_site_and_path(self):
+        client = self.client()
+        self.neighbour(client, path=PATH)
+        self.refused(client, 'funnel "Approved" already answers /text-test')
+        client = self.client()
+        self.neighbour(client, path=PATH)
+        client.lookups["near"][0]["path"] = "/elsewhere"
+        self.refused(client, 'funnel "Approved" at /text-test')
+
+    def test_draft_safe_is_saved_as_an_assumption(self):
+        self.bind(self.client())
+        value = self.saved()["install/pageOperations/funnel-domain"]["value"]
+        self.assertEqual(value["inventory"]["draftSafe"], domain.ASSUMED)
+        captured = {**value, "evidenceRef": "captured-by-operator"}
+        with self.assertRaisesRegex(InstallationBlocked, "safe draft"):
+            domain._sources(self.client(), captured)
+        domain._sources(self.client(), {**captured, "inventory": {**value["inventory"], "draftSafe": True}})
+
+    def test_bad_recipe_saves_nothing_and_a_fixed_one_is_accepted(self):
+        for part, steps in (("mutation", [{"action": "click", "target": {"by": "text", "value": "Publish"}}]),
+                            ("before", [{"action": "click", "target": SEEN["target"]}])):
+            def made(name, values):
+                return {**recipe(name, values), part: steps}
+            with self.subTest(part), patch.dict(sys.modules, {"crm.templates": types.SimpleNamespace(recipe=made)}):
+                with self.assertRaises(Exception):
+                    self.bind(self.client())
+                self.assertEqual(self.saved(), {})
+        self.assertEqual(self.bind(self.client()), [1])
+
+    def test_domains_answer_of_the_wrong_type_is_refused(self):
+        for payload in ([], 5):
+            client = self.client()
+            client.domains = payload
+            with self.subTest(payload=payload):
+                self.refused(client, "Connected domain inventory is unavailable")
 
     def test_resume_after_interrupted_save_writes_and_records_once(self):
         client, clicks = self.client(), []

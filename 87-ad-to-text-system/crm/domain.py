@@ -41,6 +41,7 @@ def write_intent(capture):
 
 
 IN_RUN = "in-run:"
+ASSUMED = "assumed, not observed"
 
 
 def page_record(client, name, plan, build, check):
@@ -107,6 +108,39 @@ MAX_LINKED_SITES = 20
 MAX_LOOKUP_SECONDS = 300
 
 
+# The only lookup fields this reader understands. The live shape has not been seen, so anything else refuses.
+_ANSWER_FIELDS = {"data", "count", "total"}
+_ROW_FIELDS = {"_id", "id", "locationId", "funnelId", "type", "typeId", "domain", "path", "deleted"}
+
+
+def _text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _lookup_rows(site, data, location, identifier):
+    """The rows of a fully recognised lookup answer. A refusal names fields, never their values."""
+    found = data.get("data") if isinstance(data, dict) else None
+    wrong = set()
+    if not isinstance(found, list) or not all(isinstance(row, dict) for row in found):
+        wrong.add("data")
+    else:
+        wrong |= {f"unknown {key}" for key in set(data) - _ANSWER_FIELDS}
+        wrong |= {key for key in ("count", "total")
+                  if key in data and (type(data[key]) is not int or data[key] != len(found))}
+        for row in found:
+            wrong |= {f"unknown {key}" for key in set(row) - _ROW_FIELDS}
+            wrong |= {key for key in ("path", "type") if not _text(row.get(key))}
+            wrong |= {key for key, value in (("locationId", location), ("funnelId", identifier))
+                      if row.get(key) != value}
+            if not _text(row.get("_id") or row.get("id")):
+                wrong.add("id")
+            if type(row.get("deleted")) is not bool:
+                wrong.add("deleted")
+    if wrong:
+        raise InstallationBlocked(f"{_unobservable(site)}: unrecognised or missing fields: {', '.join(sorted(wrong))}")
+    return found
+
+
 def _unobservable(site):
     return InstallationBlocked(
         f"The route lookup for the {site.get('type')} \"{site.get('name')}\" on this domain cannot be observed")
@@ -146,12 +180,11 @@ def _observe_routes(client, page, ui, domain_id, host, paths, linked):
             raise
         except Exception:
             raise _unobservable(site) from None
-        found = data.get("data") if isinstance(data, dict) else None
-        if (not isinstance(found, list) or any(data.get(key, len(found)) != len(found) for key in ("count", "total"))
-                or any(not isinstance(row, dict) or row.get("locationId") != location
-                       or row.get("funnelId") != identifier or not (row.get("_id") or row.get("id"))
-                       for row in found)):
-            raise _unobservable(site)
+        found = _lookup_rows(site, data, location, identifier)
+        for row, path in ((row, path) for row in found if not row["deleted"] for path in paths):
+            if _path(row["path"]) == _path(path):
+                raise InstallationBlocked(
+                    f"A route conflicts with the approved path: the {kind} \"{site.get('name')}\" already answers {path}")
         rows += found
         steps += own
         identical += sum(any(row.get("typeId") == step.get("id") and row.get("deleted") is not True
@@ -193,8 +226,11 @@ def _build_domain(client, page, ui, plan, bindings):
     sources = {"domains": f"{_BACKEND}domain/?locationId={location}",
                "funnel": f"{_BACKEND}funnel/fetch/{ids['funnelId']}"}
     workspace = {"location_id": location, "location_name": client.location_name, "start_url": settings}
-    domains = _load(page, ui, workspace, sources)["domains"].get("domains")
-    matches = [row for row in domains or [] if isinstance(row, dict) and row.get("url") == url.hostname]
+    answer = _load(page, ui, workspace, sources)["domains"]
+    domains = answer.get("domains") if isinstance(answer, dict) else None
+    if not isinstance(domains, list):
+        raise InstallationBlocked("Connected domain inventory is unavailable")
+    matches = [row for row in domains if isinstance(row, dict) and row.get("url") == url.hostname]
     if len(matches) != 1:
         raise InstallationBlocked("The approved host is not exactly one connected domain in this account")
     domain_id = native_id(matches[0].get("id"))
@@ -211,6 +247,9 @@ def _build_domain(client, page, ui, plan, bindings):
     # no replaced domain before anything is saved; bind_domain has already required publication approval.
     value = {**recipe_values(_OPERATION, values), "approved": True, "approvalRef": approval,
              "permissionRevision": plan.get("permissionRevision"), "installationId": plan.get("installationId")}
+    # Nothing can observe before the Save that it keeps a draft and no other route, so record it as assumed.
+    if value.get("inventory", {}).get("draftSafe") is True:
+        value["inventory"] = {**value["inventory"], "draftSafe": ASSUMED}
     if not target.get("domainId"):
         value["routeChecks"] = _observe_routes(client, page, ui, domain_id, url.hostname,
                                                ("/" + root.lstrip("/"), url.path), linked)
@@ -346,8 +385,13 @@ def bind_domain(client, page, ui, plan, bindings, state):
         entry = operations.get(name, {})
         if entry.get("state") != "observed" or entry.get("id") != bindings[key]:
             raise InstallationBlocked("Only a newly journaled campaign page can be connected to a domain")
-    page_record(client, _OPERATION, plan, lambda: _build_domain(client, page, ui, plan, bindings),
-                lambda: read_domain(client, page, ui, plan, bindings))
+    def check():
+        built = domain_capture(client, plan, bindings)
+        for name in ("before", "readback", "mutation"):
+            _options(client, ui, built, name)
+        read_domain(client, page, ui, plan, bindings)
+
+    page_record(client, _OPERATION, plan, lambda: _build_domain(client, page, ui, plan, bindings), check)
     capture = domain_capture(client, plan, bindings)
     mutation = _options(client, ui, capture, "mutation")
     intent = write_intent(capture)
@@ -391,7 +435,10 @@ def _sources(client, capture):
             or inventory.get("lookup") != f"{_BACKEND}lookup/list?funnelId={funnel}&locationId={location}"
             or capture["fields"].get("routes") != ["data"] or capture["fields"].get("funnel") != ["data"]
             or inventory.get("complete") is not True or inventory.get("redirectsClear") is not True
-            or inventory.get("noReplacement") is not True or inventory.get("draftSafe") is not True
+            or inventory.get("noReplacement") is not True
+            # True is an operator's observation. A record built in the run can only carry the assumption.
+            or inventory.get("draftSafe") is not True and not (
+                inventory.get("draftSafe") == ASSUMED and capture["evidenceRef"].startswith(IN_RUN))
             or not inventory.get("evidenceRef")):
         raise InstallationBlocked("Review the exact connected domain, redirects and safe draft assignment first")
     return sources
@@ -459,7 +506,9 @@ def _conflicts(row, capture):
         clean = unquote(path).strip().strip("/").casefold()
         if (clean == capture["path"][1:].casefold() or any(c in clean for c in ("*", "?", "#", "%", "\\"))
                 or any(part in (".", "..") for part in clean.split("/"))):
-            raise InstallationBlocked("A native route conflicts with the approved path or needs independent review")
+            raise InstallationBlocked(
+                "A native route conflicts with the approved path or needs independent review: "
+                f"the {row.get('type') or 'redirect'} \"{row.get('name') or ''}\" at {path}")
 
 
 def _reconcile(client, plan, capture, record):
