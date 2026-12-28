@@ -445,6 +445,13 @@ class StoredFormAndPinTests(unittest.TestCase):
         elsewhere["actions"][3]["attributes"]["authorization"] = self.bound()["actions"][0]["attributes"]["authorization"]
         self.refused(elsewhere)
 
+    def test_disk_copy_holds_no_credential(self):
+        data = {"templates": self.bound()["actions"], "other": 1}
+        kept = guard_credential.redacted(data)
+        self.assertNotIn(TOKEN, json.dumps(kept))
+        self.assertEqual(kept["templates"][1:], data["templates"][1:])
+        self.assertIn(TOKEN, json.dumps(data))  # the caller's row is not edited
+
     def test_without_a_pin_the_connection_value_is_still_required(self):
         from crm.journal import InstallationBlocked
         with self.assertRaisesRegex(InstallationBlocked, "lacks its deployment bindings"):
@@ -456,7 +463,10 @@ class StoredFormAndPinTests(unittest.TestCase):
         approved = workflow_digest(self.graph)
         self.assertEqual(workflow_digest(self.bound(), self.client), approved)
         self.assertNotEqual(workflow_digest(self.bound()), approved)
-        self.assertNotEqual(workflow_digest(self.bound(data={"token": "another-invented-id"}), self.client), approved)
+        from crm.journal import InstallationBlocked
+        with self.assertRaisesRegex(InstallationBlocked, "approve it again") as refusal:
+            workflow_digest(self.bound(data={"token": "another-invented-id"}), self.client)
+        self.assertNotIn("another-invented-id", str(refusal.exception))
         changed = self.bound()
         changed["actions"][0]["attributes"]["url"] += "x"
         self.assertNotEqual(workflow_digest(changed, self.client), approved)

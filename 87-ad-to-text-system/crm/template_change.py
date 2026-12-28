@@ -1,7 +1,7 @@
 """A presentation change revises one held workflow. No allocation or publication here."""
 from .highlevel import native_id
 from .journal import InstallationBlocked, digest
-from .provider import compile_workflow, workflow_digest
+from .provider import approved_form, compile_workflow, workflow_digest
 from .plan import identity
 
 
@@ -64,7 +64,7 @@ def revise(api, journal, plan, bindings, bridge, prior):
         def read():
             doc = api.workflow_definition(workflow)
             check_inventory(api, doc, workflow, folder)
-            return doc
+            return dict(doc, definition=approved_form(doc["definition"], bridge))
     elif route == "managed" and prior.get("workflowDriver") == "skill44-draft":
         from .skill44 import Workflow, approval_intent, definition
         from .principal_binding import check_environment

@@ -287,7 +287,8 @@ class AdvancedCanvasBuildTests(unittest.TestCase):
         reader.location = self.plan["locationId"]
         reader.degrade = SimpleNamespace(is_write_disabled=lambda: False)
         reader.gate = SimpleNamespace(check_write=lambda *_, **__: None, SafetyRefused=RuntimeError)
-        reader.snapshots = SimpleNamespace(capture_payload=lambda *_: None)
+        provider.snapshots = []
+        reader.snapshots = SimpleNamespace(capture_payload=lambda *args: provider.snapshots.append(args[2]))
         reader.contract = SimpleNamespace(save_steps_body=lambda name, templates, version: {},
                                           trigger_link_body=lambda tr, root: native_trigger(
                                               conditions=tr["conditions"], location_id=reader.location))
@@ -389,6 +390,7 @@ class ScreenBoundCredentialTests(unittest.TestCase):
                 self.assertEqual(self.create(provider, temp)["workflowDigest"], digest(self.wanted))
             self.assertEqual(len(provider.triggers), 1)
             self.assertEqual(provider.row["workflowData"]["templates"], self.bound())  # never written back
+            self.assertNotIn(self.token, json.dumps(provider.snapshots))
 
     def test_create_refuses_another_credential(self):
         provider = self.linked(self.bound("another-invented-id"))

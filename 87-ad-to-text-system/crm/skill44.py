@@ -19,7 +19,7 @@ from uuid import NAMESPACE_URL, uuid5
 from .fence import require_fence
 from .highlevel import native_id
 from .journal import InstallationBlocked, digest
-from .guard_credential import without_pinned_credential
+from .guard_credential import redacted, without_pinned_credential
 from .routes import (reject_external_credentials, validate_external_guard_attributes,
                      verify_saved_graph, workflow_values)
 
@@ -762,6 +762,8 @@ class Workflow:
         def snapshot(identifier, row, label):
             # Avoid persisting provider-signed storage URLs or user profile data.
             snap = {k: row[k] for k in ("name", "version", "workflowData", "allowMultiple", "status") if k in row}
+            if "workflowData" in snap:
+                snap["workflowData"] = redacted(snap["workflowData"])
             self.snapshots.capture_payload(self.location, identifier, snap, label)
 
         def save_steps(identifier, row):

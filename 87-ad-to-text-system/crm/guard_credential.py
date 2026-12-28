@@ -18,6 +18,8 @@ import hashlib
 import json
 import urllib.parse
 
+from .journal import InstallationBlocked
+
 SCHEMA = "ats.workflow.guard-credential-readback.v1"
 GUARD_TYPE = "custom_webhook"
 NONE_AUTHORIZATION = {"type": "NONE", "data": None}
@@ -321,16 +323,35 @@ def saved_bearer_authorization_delta(before_attributes, after_attributes, pin):
 
 
 def unbound_guard(attributes, load_guard):
-    """Read the approved screen binding back as unbound; anything else is returned as is.
+    """Read the approved screen binding back as unbound; refuse any other saved credential.
 
-    load_guard is only called when the attributes carry a credential.
+    load_guard is only called when the attributes carry credential data.
     """
-    if not isinstance(attributes, dict) or attributes.get("authorization") in (None, NONE_AUTHORIZATION):
+    authorization = attributes.get("authorization") if isinstance(attributes, dict) else None
+    if authorization is None or (isinstance(authorization, dict) and not authorization.get("data")):
         return attributes
     unbound = dict(attributes, authorization=dict(NONE_AUTHORIZATION))
     if not saved_bearer_authorization_delta(unbound, attributes, load_guard().get("credentialSha256")):
-        return attributes
+        # Stops here so an unapproved saved value reaches no digest, receipt or later message.
+        raise InstallationBlocked("The guard step uses a saved credential that is not approved. Check which "
+                                  "credential it uses, then approve it again (guard credentialSha256)")
     return unbound
+
+
+def redacted(workflow_data):
+    """Copy of saved workflow data for disk, without any webhook credential.
+
+    Restoring such a copy leaves the guard unbound, so it fails closed until bound again.
+    """
+    if not isinstance(workflow_data, dict) or not isinstance(workflow_data.get("templates"), list):
+        return workflow_data
+    templates = []
+    for step in workflow_data["templates"]:
+        attributes = step.get("attributes") if isinstance(step, dict) else None
+        if isinstance(attributes, dict) and "authorization" in attributes:
+            step = dict(step, attributes=dict(attributes, authorization=dict(NONE_AUTHORIZATION)))
+        templates.append(step)
+    return dict(workflow_data, templates=templates)
 
 
 def without_pinned_credential(steps, load_guard):
