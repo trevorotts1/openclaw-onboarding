@@ -154,9 +154,13 @@ class PilotGateTests(unittest.TestCase):
 
     def test_pause_and_rollback_are_never_refused(self):
         for action in ("pause", "rollback"):
-            with self.subTest(action), patch.dict(os.environ, {**GUARD, "AD_TO_TEXT_PILOT_ONLY": "0"}, clear=True):
-                with self.assertRaises(Reached):
+            with self.subTest(action), patch.dict(os.environ, {**GUARD, "AD_TO_TEXT_PILOT_ONLY": "0"}, clear=True), \
+                    patch("crm._bot_off"):
+                # A pause wraps a later failure in its own report, so look at what caused it.
+                with self.assertRaises(Exception) as caught:
                     self.lifecycle(action, NOT_PILOT["client"])
+                reached = caught.exception.__cause__ if action == "pause" else caught.exception
+                self.assertIsInstance(reached, Reached)
 
     def test_import_adoption_for_a_pilot_only(self):
         ids = {k: k for k in ("agentId", "workflowId", "pageId", "funnelId", "stepId", "funnelFolderId",
