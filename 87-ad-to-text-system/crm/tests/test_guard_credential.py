@@ -346,10 +346,12 @@ def screen_fixture(pin=PIN, connection=False):
         "authorization": {"type": "NONE", "data": None}}}
     if connection:
         nodes["guard"]["attributes"]["connectionRef"] = "$ATS.CONNECTION_REF"
-    nodes["eligible"] = {"type": "if_else", "attributes": {"branches": [{"segments": [{"conditions": [
-        {"conditionSubType": "$ATS.DECISION_FIELD", "conditionValue": "$ATS.CLAIMED"},
-        {"conditionSubType": "$ATS.RESPONSE_CAMPAIGN_FIELD", "conditionValue": "$ATS.CAMPAIGN_ID"},
-        {"conditionSubType": "$ATS.RESPONSE_REVISION_FIELD", "conditionValue": "$ATS.REVISION"}]}]}]}}
+    nodes["eligible"] = {"type": "if_else", "attributes": {
+        "conditionName": "Condition", "operator": "and", "noneBranchName": "None",
+        "branches": [{"id": "claimed-arm", "name": "claimed", "segments": [{"conditions": [
+            {"conditionSubType": "$ATS.DECISION_FIELD", "conditionValue": "$ATS.CLAIMED"},
+            {"conditionSubType": "$ATS.RESPONSE_CAMPAIGN_FIELD", "conditionValue": "$ATS.CAMPAIGN_ID"},
+            {"conditionSubType": "$ATS.RESPONSE_REVISION_FIELD", "conditionValue": "$ATS.REVISION"}]}]}]}}
     return f
 
 
