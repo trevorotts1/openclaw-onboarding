@@ -107,6 +107,8 @@ class Writing(unittest.TestCase):
         name, asked = writing.picture_question("long-form")  # engine/host/compose.py of the app calls it so
         self.assertEqual(name, "page_pictures")
         self.assertIn("9 different ones at least and 15 at most", asked)
+        self.assertIn("writing too small to read on a phone", asked)
+        self.assertIn("pictures without writing", asked)
 
     def test_a_sign_up_page_whose_look_needs_ten_pictures_asks_for_ten_in_the_chat(self):
         lines = "\n".join(f"https://storage.googleapis.com/msgsndr/here/media/{n}.png Picture {n}" for n in range(12))
