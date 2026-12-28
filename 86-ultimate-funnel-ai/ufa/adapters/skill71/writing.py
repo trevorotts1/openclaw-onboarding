@@ -146,6 +146,8 @@ def picture_question(form, known={}):
                              f"and {most} at most, one on each line, each followed by a few words that say what it shows, and the words that stand in it, if any, in quotes. The page shows "
                              "each picture once and some layouts have more places than others, so send as many different ones as you can: you, your "
                              "place, what people get and people using it, not stock pictures. The page cuts the edges of a picture, so words in it stand in its middle. "
+                             "The look refuses a page whose pictures hold writing too small to read on a phone: send pictures whose writing reads on a phone, or pictures "
+                             "without writing. "
                              f"Send all of them in one answer: fewer than {FEWEST_PICTURES} sent later are added, {FEWEST_PICTURES} or more take the place of the earlier ones.")
 
 
