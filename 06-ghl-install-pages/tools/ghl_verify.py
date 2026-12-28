@@ -2050,6 +2050,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--run-id", default="")
     p.add_argument("--version", default="")
     p.add_argument("--brand", default="")
+    p.add_argument("--expected-location-id", default="",
+                   help="the account the run is gated for; a page that observes "
+                        "another account fails, and a funnel/website page reads "
+                        "its saved shape back from this account")
     p.add_argument("--mock", action="store_true",
                    help="MOCK mode (live=False): stamp trust=MOCK, write "
                         "MOCK-DO-NOT-SHIP sentinel. For CI/tests only.")
@@ -2079,6 +2083,7 @@ def main(argv: list[str] | None = None) -> int:
                 run_id=args.run_id,
                 version=args.version,
                 brand=args.brand,
+                expected_location_id=args.expected_location_id or None,
             )
         except SealedGateViolation as e:
             sys.stderr.write(f"SEALED GATE VIOLATION: {e}\n")

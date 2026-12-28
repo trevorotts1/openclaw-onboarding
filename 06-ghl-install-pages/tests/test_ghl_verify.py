@@ -554,3 +554,17 @@ class TestRenderManifestHashGuard:
         real_sha = _hashlib.sha256(art.read_bytes()).hexdigest()
         manifest_entry = {"file": str(art), "sha256": real_sha}
         validate_manifest([manifest_entry])  # must not raise
+
+def test_verify_all_cli_passes_the_expected_location_and_shape_keys(tmp_path, monkeypatch, capsys):
+    pages_file = tmp_path / "pages.json"
+    pages_file.write_text(json.dumps([{"step": "home", "page_id": "P1", "preview_url": "u1",
+                                       "marker": "m", "surface": "form"}]))
+    seen = {}
+    monkeypatch.setattr(gv, "verify_all", lambda run_dir, pages, **kw: seen.update(
+        pages=pages, **kw) or {"summary": {"overall_pass": True, "passed": 1, "total": 1,
+                                           "trust": "MOCK"}, "raw_path": "", "summary_path": ""})
+    assert gv.main(["verify-all", str(tmp_path), str(pages_file), "--mock",
+                    "--expected-location-id", "LOCfake"]) == 0
+    assert seen["expected_location_id"] == "LOCfake"
+    assert seen["pages"][0]["surface"] == "form"
+    capsys.readouterr()
