@@ -128,6 +128,9 @@ class AdvancedCanvasReadbackTests(unittest.TestCase):
             "explicit target": dict(targetActionId="elsewhere"),
             "empty target": dict(targetActionId=None),
             "active draft": dict(active=True),
+            "another workflow's trigger": dict(workflow_id="other"),
+            "another location's trigger": dict(location_id="other"),
+            "deleted trigger": dict(deleted=True),
             "missing sibling": dict(change=lambda t: t[2].pop("sibling")),
             "carrier condition": dict(change=lambda t: t[2]["attributes"].update(branches=[{"id": "hidden"}])),
             "execution order": dict(change=lambda t: (t[0].update(order=1), t[1].update(order=0))),
@@ -234,6 +237,14 @@ class AdvancedCanvasReadbackTests(unittest.TestCase):
             for value in ("stop", None):
                 with self.subTest(key=key, value=value), self.assertRaises(InstallationBlocked):
                     read(**{key: value})
+
+    def test_wrapped_export_reply_is_not_read_as_a_workflow(self):
+        # The reader asks for the bare GET; the includeTriggers wrapper must never pass as one.
+        provider = Provider([], [native_trigger()])
+        provider.row = {"workflowData": provider.row, "triggers": provider.triggers,
+                        "permissionMeta": {}, "dependentAssets": {}}
+        with self.assertRaisesRegex(InstallationBlocked, "identity or status"):
+            driver(provider).observed("saved")
 
     def test_older_skill44_names_the_version_to_install(self):
         with tempfile.TemporaryDirectory() as temp:
