@@ -3,11 +3,12 @@
 Part 1 checks the record in runner/results/u37-old-engine-green.json: every test_*.py under
 PRES/scripts (outside runner/tests) was run with PRESENTATION_ENGINE unset, set to old, and on the
 tree from before the switch existed, and every test outcome is the same in all three runs. A few
-real existing tests are also run again here, both ways, so the record is not merely believed.
+real existing tests are also run again here on old, so the record is not merely believed.
 
-Part 2 starts the switch itself. With the switch unset or set to old, the old engine is the one
-that starts. With it set to new, the new runner starts and no old-engine module is loaded by the
-launcher or by the runner. The new runner is a stand-in until U7 lands. No provider is called.
+Part 2 starts the switch itself. With the switch set to old, the old engine is the one
+that starts. With it unset or set to new, the new runner starts and no old-engine module is loaded
+by the launcher or by the runner. The new runner is a stand-in until U7 lands. No provider is
+called.
 """
 from __future__ import annotations
 
@@ -114,32 +115,28 @@ def test_every_outcome_is_the_same_unset_old_and_before_the_switch(record):
 
 
 @pytest.mark.parametrize("rel", SPOT_CHECKS)
-def test_a_real_existing_test_still_passes_with_the_switch_unset_and_on_old(record, rel):
-    """Run three of the existing tests from this tree under both settings and compare the
+def test_a_real_existing_test_still_passes_with_the_switch_on_old(record, rel):
+    """Run three of the existing tests from this tree with the switch on old and compare the
     outcome counts with the recorded ones. Each one calls the launcher or the poller, so a
-    switch that sent an unset or old setting to the new runner would fail it here."""
+    switch that sent an old setting to the new runner would fail it here."""
     row = record["file_results"][rel]
     recorded = {key: row[key] for key in COUNT_KEYS}
     assert row["exit"] == 0 and recorded["passed"] > 0
     assert recorded["failed"] == recorded["errors"] == recorded["timeouts"] == 0
-    for setting in (None, "old"):
-        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
-        env.pop("PRESENTATION_ENGINE", None)
-        if setting is not None:
-            env["PRESENTATION_ENGINE"] = setting
-        done = subprocess.run([sys.executable, "-m", "pytest", "-v", "--color=no",
-                               "-p", "no:cacheprovider", f"{SCRIPTS_REL}/{rel}"],
-                              cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=240)
-        assert done.returncode == 0, done.stdout + done.stderr
-        seen = {}
-        for line in done.stdout.splitlines():
-            found = VERBOSE.match(line)
-            if found:
-                seen[found.group(1)] = found.group(2)
-        assert count_outcomes(seen) == recorded, (setting, seen)
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PRESENTATION_ENGINE="old")
+    done = subprocess.run([sys.executable, "-m", "pytest", "-v", "--color=no",
+                           "-p", "no:cacheprovider", f"{SCRIPTS_REL}/{rel}"],
+                          cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=240)
+    assert done.returncode == 0, done.stdout + done.stderr
+    seen = {}
+    for line in done.stdout.splitlines():
+        found = VERBOSE.match(line)
+        if found:
+            seen[found.group(1)] = found.group(2)
+    assert count_outcomes(seen) == recorded, ("old", seen)
 
 
-# ---- U37-AT45, second part: unset/old start the old engine; new starts the new runner --------
+# ---- U37-AT45, second part: old starts the old engine; new starts the new runner -------------
 
 OLD_ENGINE = """import json, pathlib, sys
 run = pathlib.Path(sys.argv[sys.argv.index("--run-dir") + 1])
@@ -211,10 +208,9 @@ def box(tmp_path):
     return Box(tmp_path)
 
 
-@pytest.mark.parametrize("setting", [None, "", "old"])
-def test_switch_unset_or_old_starts_the_old_engine_and_never_the_new_runner(box, setting):
+def test_switch_old_starts_the_old_engine_and_never_the_new_runner(box):
     done = box.old_ready("-m", "presentation_job.launcher", "--new", "--run-dir",
-                         str(box.run_dir), "--foreground", setting=setting)
+                         str(box.run_dir), "--foreground", setting="old")
     assert done.returncode == 0, done.stdout + done.stderr
     assert box.old_started
     assert box.new_runner_said() is None
@@ -243,12 +239,12 @@ def test_with_new_from_the_command_line_the_new_runner_starts_and_no_old_module_
     assert runner["old_engine"] == []
 
 
-def test_the_switch_unset_or_old_asks_for_the_old_engine(monkeypatch):
+def test_the_switch_asks_for_the_old_engine_only_when_set_to_old(monkeypatch):
     if str(SCRIPTS) not in sys.path:
         sys.path.insert(0, str(SCRIPTS))
     from runner import engine_switch
 
-    for value, expected in ((None, "old"), ("", "old"), ("old", "old"), ("new", "new")):
+    for value, expected in ((None, "new"), ("", "new"), ("old", "old"), ("new", "new")):
         if value is None:
             monkeypatch.delenv(engine_switch.SETTING, raising=False)
         else:

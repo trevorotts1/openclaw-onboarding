@@ -99,12 +99,11 @@ def box(tmp_path):
 LAUNCHER = ("-m", "presentation_job.launcher")
 
 
-# ---- the switch unset, or old ----------------------------------------------------------------
+# ---- the switch set to old --------------------------------------------------------------------
 
-@pytest.mark.parametrize("setting", [None, "", "old"])
-def test_unset_or_old_starts_the_old_engine(box, setting):
+def test_old_starts_the_old_engine(box):
     done = box.old_ready(*LAUNCHER, "--new", "--run-dir", str(box.run_dir), "--foreground",
-                         setting=setting)
+                         setting="old")
     assert done.returncode == 0, done.stdout + done.stderr
     assert box.old_started
     assert box.new_starts() == []
@@ -132,17 +131,18 @@ def test_an_unknown_value_is_old_and_the_log_says_so(box, setting):
     assert repr(setting) in said[0] and "the old engine is used" in said[0]
 
 
-# ---- the switch set to new --------------------------------------------------------------------
+# ---- the switch unset, or set to new ----------------------------------------------------------
 
+@pytest.mark.parametrize("setting", [None, "", "new"])
 @pytest.mark.parametrize("line", [
     'launcher.dispatch_new(sys.argv[1], "operator", "no such deck type")',
     'launcher.dispatch_resume(sys.argv[1])',
     'launcher.dispatch(sys.argv[1])',
 ])
-def test_new_starts_the_new_runner_and_loads_no_old_engine_module(box, line):
+def test_new_starts_the_new_runner_and_loads_no_old_engine_module(box, line, setting):
     """Nothing here would let the old engine start: no way to send messages is set, the deck type
     is made up and the folder has no state.json. Its checks must not even be asked."""
-    answer, done = box.call(line)
+    answer, done = box.call(line, setting=setting)
     [start] = box.new_starts(wait=20)
     assert start["old_engine"] == []
     assert set(answer["loaded"]) <= DOOR, "the launcher loaded more than the door"
