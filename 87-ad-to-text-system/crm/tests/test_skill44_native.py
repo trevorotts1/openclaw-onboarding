@@ -534,7 +534,9 @@ class StoredFormSaveTests(unittest.TestCase):
         # "connection" names the managed connection and is required while no credential is pinned.
         self.assertEqual((set(sent) - stored, stored - set(sent)), ({"connection"}, set()))
         self.assertEqual(json.loads(sent["body"]["rawData"])["revision"], 2)  # a number there too
-        self.assertEqual(set(sent["webhookResponse"]), {"data", "status"})
+        # The stored sample also names a picked contact (selectedContact); the product ships no contact.
+        self.assertEqual(set(sent["webhookResponse"]),
+                         {"data", "status", "headers", "isSampleRequested", "loading", "recordType"})
         self.assertEqual(set(sent["webhookResponse"]["data"]), {"decision", "campaignId", "revision"})
 
     def test_the_external_two_steps_stay_guard_then_end(self):
