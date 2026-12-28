@@ -1,3 +1,17 @@
+## [v2.1.5] - 2026-12-28 - K-proof statement 10: duplicate / wrong-client callback and unsafe redirect tests
+
+- `test/security.test.mjs` (132 -> 156 assertions) adds the missing proof for "double, forged or
+  wrong-client callback and unsafe redirect refused": duplicate `/cb` for the same `taskId` is
+  idempotent (`idem:<taskId>`: one result write, first result kept, a second `submitId` for the
+  same `taskId` gets no result write); a forged wrong-client callback is refused 403 (another
+  client's derived key cannot mint `s=` for this slug; a valid callback re-addressed to another
+  client's slug fails) with a correct-client control; and an unsafe redirect is refused by
+  `KieKvPoller._fetch`/`_pollKv` and `KieSlideSubmitter._kiePost` (a loopback 302: the call
+  rejects, `_pollKv` returns null, and the redirect target receives nothing, so bearer/preimage/key
+  never travel to the new address).
+- No Worker or box code changed; the existing per-client validator, `idem:<taskId>` and
+  `redirect: 'error'` guards are exercised, not weakened.
+
 ## [v2.1.3] - 2026-11-09 - G3 lockstep roll for the batch fold (no behaviour change)
 
 - Version bumped so the folded content carries the version G3 requires above main. No functional change.
