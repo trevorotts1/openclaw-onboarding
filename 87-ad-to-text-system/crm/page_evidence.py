@@ -139,7 +139,8 @@ def review(review_file):
         title="Publish your Ad to Text landing page",
         summary=f"Look at the draft page first: {preview} . Your yes is for that draft's code block, at "
                 f"{facts['url']}. Publishing stops if its text has changed, or if another item, tracking code or "
-                f"custom CSS is found on the page (page fingerprint {fingerprint[:12]}).",
+                f"custom CSS is found on the page; tracking code set on the whole funnel is not checked "
+                f"(page fingerprint {fingerprint[:12]}).",
         view_urls=[f"See the draft page={preview}"])
     state = asking.check_status(asked["request_id"])
     if state["status"] != "approved":

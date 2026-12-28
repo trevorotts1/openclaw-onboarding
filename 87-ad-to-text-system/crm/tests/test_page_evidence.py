@@ -112,7 +112,9 @@ class PageEvidenceTests(unittest.TestCase):
         self.assertEqual(page_evidence.review(review_file)[0], "approved")
         self.assertEqual(len(self.renders), 1)  # passing evidence is reused
         self.require(self.capture())
-        _approve(self.client, self.plan, self.capture())
+        _approve(self.client, "page-publish", self.plan, self.capture())
+        self.assertIn("Publishing stops if its text has changed, or if another item, tracking code or custom CSS is "
+                      "found on the page; tracking code set on the whole funnel is not checked", self.asked["summary"])
 
     def test_another_page_changed_content_or_address_is_refused(self):
         review_file = self.review_file()
@@ -129,7 +131,8 @@ class PageEvidenceTests(unittest.TestCase):
             with self.assertRaisesRegex(InstallationBlocked, "not bound"):
                 self.require({**approved, **change})
         with self.assertRaisesRegex(ghl_publish_approval.PublishApprovalError, "does not name page"):
-            _approve(self.client, self.plan, {**approved, "pageId": "page2", "evidenceRef": "operator"})
+            # Skill 6's own gate, reached by the one operation that skips the hook.
+            _approve(self.client, "page-pause", self.plan, {**approved, "pageId": "page2"})
 
     def test_yes_for_other_words_or_taken_back_writes_no_record(self):
         review_file = self.review_file()
@@ -175,6 +178,37 @@ class PageEvidenceTests(unittest.TestCase):
             self.blocked()
         stored.write_text(json.dumps({**good, "copied_at": ago(59)}))
         self.require(self.capture())
+
+    def test_resume_needs_a_fresh_yes_and_the_hook_does_not_hold_a_pause(self):
+        review_file = self.review_file()
+        self.status = "approved"
+        page_evidence.review(review_file)
+        capture = {**self.capture(), "evidenceRef": "operator",
+                   "terminal": {"by": "role", "role": "button", "value": "Publish"}}
+        page, ui = fake_editor("draft")
+        self.client.browser = lambda _plan: contextlib.nullcontext(page)
+        stored = Path(os.environ["LAUNCH_APPROVAL_STORE"]) / (capture["approvalRef"] + ".json")
+
+        def clicks(name):
+            scope = {"_context": NothingElseOnThePageTests.SCOPE}
+            with patch.object(publication, "_validate", lambda *_: (capture, capture["pageContentDigest"], None)), \
+                    patch.object(publication, "_steps", lambda *_, **__: scope), \
+                    patch.object(publication, "_load_skill6", lambda: (None, ui)), \
+                    patch.object(publication, "terminal") as terminal, \
+                    patch("playwright_recipes.pages_checkout.resolve_code_target"):
+                try:
+                    publication.page_operation(self.client, name, self.plan, {"pageId": "page1"}, True)
+                except InstallationBlocked:
+                    terminal.assert_not_called()
+                    raise
+                return terminal.call_count
+
+        self.assertEqual(clicks("page-resume"), 1)
+        old = (datetime.now(timezone.utc) - timedelta(days=6)).isoformat()
+        stored.write_text(json.dumps({**json.loads(stored.read_text()), "copied_at": old}))
+        with self.assertRaisesRegex(InstallationBlocked, "has not approved"):
+            clicks("page-resume")
+        self.assertEqual(clicks("page-pause"), 1)
 
     def test_yes_for_another_location_is_refused(self):
         review_file = self.review_file()

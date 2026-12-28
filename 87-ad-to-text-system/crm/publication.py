@@ -67,14 +67,14 @@ def _validate(client, name, plan, bindings):
     return captured, expected, canonical
 
 
-def _approve(client, plan, capture):
+def _approve(client, name, plan, capture):
     from ghl_publish_approval import require_publish
     root = Path(capture.get("evidenceRoot", ""))
     if (not plan.get("publish") or not root.is_absolute() or root.is_symlink()
             or not root.resolve().is_relative_to(client.state_root.resolve())):
         raise InstallationBlocked("Missing scoped Skill 6 publication authority or evidence root")
-    if capture.get("evidenceRef", "").startswith(IN_RUN):
-        # A record this run built needs the owner's yes for exactly this page, address and content.
+    if name != "page-pause":
+        # Every publish, resume included, needs the owner's current yes for this page, address and content.
         _page_evidence(capture["pageId"]).require_approval(client, plan, capture)
     record = require_publish(capture["approvalRef"], location_id=client.location, page_id=capture["pageId"],
                              evidence_root=str(root))
@@ -174,7 +174,7 @@ def ready(client, name, plan, bindings):
 def _ready(client, name, plan, bindings):
     _, ui = _load_skill6()
     capture, _, _ = _validate(client, name, plan, bindings)
-    _approve(client, plan, capture)
+    _approve(client, name, plan, capture)
     _steps(client, ui, capture, "readback")
     _steps(client, ui, capture, "before")
     if capture.get("mutation"):
@@ -188,7 +188,7 @@ def page_operation(client, name, plan, bindings, mutate):
     ready(client, name, plan, bindings)
     _, ui = _load_skill6()
     capture, expected, source = _validate(client, name, plan, bindings)
-    _approve(client, plan, capture)
+    _approve(client, name, plan, capture)
     from ghl_publish_approval import require_published
     steps = _steps(client, ui, capture, "readback")
     scope = steps["_context"]
@@ -199,7 +199,7 @@ def page_operation(client, name, plan, bindings, mutate):
             ui.options(page, before)
             if capture.get("mutation"):
                 ui.options(page, _steps(client, ui, capture, "mutation", writable=True))
-            _approve(client, plan, capture)
+            _approve(client, name, plan, capture)
             if name != "page-pause":  # a pause takes the page down, so nothing here may hold it back
                 _require_saved_draft(ui, page, scope, bindings["pageId"], expected)
             terminal(ui, page, scope, capture.get("terminal"), frame="funnel-builder")
