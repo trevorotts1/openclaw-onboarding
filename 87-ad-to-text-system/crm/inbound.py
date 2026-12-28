@@ -342,8 +342,12 @@ _TOGETHER = tuple(tuple(frozenset(group.split()) for group in groups) for groups
 _STOP_SIGNS = frozenset("\U0001f6d1\U0001f6ab\u26d4\U0001f4f5\u270b\U0001f91a\U0001f590")
 
 
+# A discount is a price: "off" straight after a percentage or a money amount is not judged.
+_DISCOUNT = re.compile(r"((?:[$\u00a3\u20ac] ?[0-9][0-9.,]*|[0-9] ?(?:%|percent|dollars?|dolares|bucks)) ?)off(?![a-z0-9'])")
+
+
 def _signal(flat):
-    text = " ".join(re.findall(r"[a-z0-9']+", flat))
+    text = " ".join(re.findall(r"[a-z0-9']+", _DISCOUNT.sub(r"\1", flat)))
     for pattern, word in _SPELLING:
         text = pattern.sub(word, text)
     words = text.split()
@@ -420,16 +424,23 @@ def clear_opt_out(db, location, contact):
 _MARK = r"[!-/:-@\[-\x60{-~\u00a1\u00ab\u00b7\u00bb\u00bf\u2010-\u205e]"
 
 
+CODE_LABEL = "Here's my priority code:"  # the line the ad puts before its code
+
+
 def held_kind(body, routes):
     """The verdict on what the customer wrote: the ad's code excuses nothing. It is taken out, with the
-    punctuation around it, and the rest is judged as if no code had been there."""
+    punctuation around it and the fixed label, and the rest is judged as if neither had been there."""
     codes = "|".join(re.escape(route["prefix"]) for route in routes if route.get("prefix"))
     if not codes:
         return verdict(body)
     code = rf"(?<![^\W_])(?:{codes})-[ABCDU]-[A-HJ-NP-Z2-9]{{10}}(?![^\W_])"
     gap = r"[ \t\r\n\xa0]"  # spelled out: Python and JavaScript disagree on \s
     around = rf"(?:(?<![^ \t\r\n\xa0]){_MARK}+{gap}+)*{_MARK}*{code}{_MARK}*(?:{gap}+{_MARK}+(?![^ \t\r\n\xa0]))*"
-    return verdict(re.sub(around, " ", body, flags=re.IGNORECASE))
+    rest, found = re.subn(around, " ", body, flags=re.IGNORECASE)
+    if found:  # any apostrophe or none, colon or not
+        words = (word.replace("'", "['\u2018\u2019]?") for word in CODE_LABEL.rstrip(":").split())
+        rest = re.sub(f"{gap}+".join(words) + f"(?:{gap}*:)?", " ", rest, flags=re.IGNORECASE)
+    return verdict(rest)
 
 
 def resumes(body):

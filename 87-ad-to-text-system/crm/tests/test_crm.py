@@ -407,6 +407,38 @@ class StandardAnswerTests(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertNotEqual(held_kind(body, routes), "ordinary")
 
+    def test_the_ads_label_line_changes_no_answer(self):
+        held_kind = importlib.import_module("crm.inbound").held_kind
+        routes, code = [{"prefix": "BR7K"}], "BR7K-A-TEST234567"
+        labels = ("Here's my priority code: ", "HERE\u2019S MY PRIORITY CODE ", "heres my priority code:",
+                  "Here\u2018s my priority code - ", "here's my\npriority code : ")
+        for expected, words in (("stop", "stop texting me"), ("stop", "STOP"), ("asked", "please remove me"),
+                                ("unsure", "can I stop by?"), ("unsure", "done"), ("ordinary", "how much is it?"),
+                                ("ordinary", "see you Tuesday")):
+            for label in labels:
+                line = label + code
+                for body in (f"{words}\n{line}", f"{line}\n{words}", f"{words} {line}", f"{line} {words}",
+                             f"{words} ({line})", f"{line}. {words}"):
+                    with self.subTest(body=body):
+                        self.assertEqual(held_kind(body, routes), expected)
+
+    def test_a_discount_is_a_price_not_a_stop_signal(self):
+        verdict = importlib.import_module("crm.inbound").verdict
+        discounts = ("50% off?", "Is it 50 % off today?", "I saw 50 percent off", "Do I still get $20 off?",
+                     "20 dollars off, right?", "Hi! Me + you & 50% off?")
+        for body in discounts:
+            with self.subTest(body=body):
+                self.assertEqual(verdict(body), "ordinary")
+        # Before a discount the words read as they do alone; after one, as after any other sentence.
+        for words in ("stop texting me", "STOP", "please remove me", "take my number off", "these texts are harassment"):
+            for body, same in ((f"{words}. $20 off", words), (f"{words}, 20 dollars off", words),
+                               (f"50% off. {words}", f"Hello. {words}")):
+                with self.subTest(body=body):
+                    self.assertEqual(verdict(body), verdict(same))
+                    self.assertNotEqual(verdict(body), "ordinary")
+        # A bare number is no discount.
+        self.assertEqual(verdict("take 2 off"), "unsure")
+
     def test_the_verdict_command_answers_one_line_per_text_and_stays_fast(self):
         import subprocess
         import sys
