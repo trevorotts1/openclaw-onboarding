@@ -102,26 +102,42 @@ def _path(value):
     return unquote(str(value)).strip().strip("/").casefold()
 
 
+# Chosen, not measured: one page load per linked site, inside the 30-minute grant.
+MAX_LINKED_SITES = 20
+MAX_LOOKUP_SECONDS = 300
+
+
+def _unobservable(site):
+    return InstallationBlocked(
+        f"The route lookup for the {site.get('type')} \"{site.get('name')}\" on this domain cannot be observed")
+
+
 def _observe_routes(client, page, ui, domain_id, host, paths, linked):
     """Open every other site on the host and read the route lookup the app itself requests.
 
     One page load per linked site. A site whose lookup cannot be observed stops the build.
     """
-    refused = InstallationBlocked("A route lookup for another site on this domain cannot be observed")
+    if len(linked) > MAX_LINKED_SITES:
+        raise InstallationBlocked(
+            f"The domain serves {len(linked)} other sites; more than {MAX_LINKED_SITES} cannot be checked in one run")
+    started = time.monotonic()
     location = native_id(client.location)
     rows, steps = [], []
     identical = 0
     for site in linked:
+        if time.monotonic() - started > MAX_LOOKUP_SECONDS:
+            raise InstallationBlocked(
+                f"Checking the other sites on this domain took more than {MAX_LOOKUP_SECONDS} seconds")
         kind, identifier, own = site.get("type"), native_id(site.get("_id")), site.get("steps")
         if not isinstance(own, list) or not all(isinstance(step, dict) for step in own):
-            raise refused
+            raise _unobservable(site)
         view = f"{client.origin}/v2/location/{location}/funnels-websites/{kind}s/{identifier}"
         if kind == "funnel" and own:
             view += f"/steps/{native_id(own[0].get('id'))}/overview"
         elif kind == "website":
             view += "/pages"
         else:
-            raise refused
+            raise _unobservable(site)
         workspace = {"location_id": location, "location_name": client.location_name, "start_url": view}
         source = f"{_BACKEND}lookup/list?funnelId={identifier}&locationId={location}"
         try:
@@ -129,13 +145,13 @@ def _observe_routes(client, page, ui, domain_id, host, paths, linked):
         except InstallationBlocked:
             raise
         except Exception:
-            raise refused from None
+            raise _unobservable(site) from None
         found = data.get("data") if isinstance(data, dict) else None
         if (not isinstance(found, list) or any(data.get(key, len(found)) != len(found) for key in ("count", "total"))
                 or any(not isinstance(row, dict) or row.get("locationId") != location
                        or row.get("funnelId") != identifier or not (row.get("_id") or row.get("id"))
                        for row in found)):
-            raise refused
+            raise _unobservable(site)
         rows += found
         steps += own
         identical += sum(any(row.get("typeId") == step.get("id") and row.get("deleted") is not True

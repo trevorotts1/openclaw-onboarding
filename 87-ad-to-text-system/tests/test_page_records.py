@@ -272,6 +272,23 @@ class PageRecordTests(unittest.TestCase):
                 checks = self.saved()["install/pageOperations/funnel-domain"]["value"]["routeChecks"]
                 self.assertEqual(checks[PATH]["linkedInventory"][kind], 1)
 
+    def test_linked_site_limits_stop_before_loading(self):
+        for name, message in (("MAX_LINKED_SITES", "more than 0 cannot"), ("MAX_LOOKUP_SECONDS", "took more than")):
+            client = self.client()
+            self.neighbour(client)
+            with self.subTest(name), patch.object(domain, name, 0 if name == "MAX_LINKED_SITES" else -1), \
+                    self.assertRaisesRegex(InstallationBlocked, message):
+                self.bind(client)
+            self.assertFalse([url for url in client.viewed if "/near/" in url])
+            self.assertEqual(self.saved(), {})
+
+    def test_unobservable_website_is_named(self):
+        client = self.client()
+        self.neighbour(client, "website")
+        client.lookups.clear()
+        with self.assertRaisesRegex(InstallationBlocked, 'website "Approved" on this domain cannot be observed'):
+            self.bind(client)
+
     def test_domain_refusals_save_and_write_nothing(self):
         cases = {
             "setup approval": lambda c: c.profile["target"].pop("setupApprovalRef"),
