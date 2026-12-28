@@ -98,6 +98,7 @@ class AppAccountTests(unittest.TestCase):
         self.earlier = []               # other rows in the thread
         self.listed = {}                # changes to the conversation-list row only
         self.signed_copy = {}           # changes to the signed callback only
+        self.measured = False           # True: the signed copy as HighLevel really sends it
         self.contact = {"id": "lead", "locationId": "lab", "phone": SENDER, "dnd": False, "dndSettings": {}}
         self.calls = []
         for target in ("crm.highlevel.HighLevel", "source_reader.HighLevel"):
@@ -150,8 +151,9 @@ class AppAccountTests(unittest.TestCase):
         assert method == "GET", "read only: " + method + " " + path
         self.calls.append(path)
         rows = sorted([self.hello, *self.earlier], key=lambda r: r["dateAdded"], reverse=True)
-        if path == "/conversations/messages/hello":
-            return {"message": dict(self.hello)}
+        if path.startswith("/conversations/messages/"):
+            return {"message": dict(next(r for r in [self.hello, *self.earlier]
+                                         if r["id"] == path.rsplit("/", 1)[1]))}
         if path == "/contacts/lead":
             return {"contact": dict(self.contact)}
         if path == "/conversations/thread":
@@ -173,6 +175,9 @@ class AppAccountTests(unittest.TestCase):
             "locationId", "contactId", "conversationId", "direction", "from", "to", "dateAdded", "body",
             "conversationProviderId") if k in self.hello},
             "messageId": "hello", "messageType": "SMS", **self.signed_copy}
+        if self.measured:  # no `to`, no `from`, type "Custom"
+            event = {**SAMPLE["signedAsMeasured"], **{k: self.hello[k] for k in (
+                "dateAdded", "body", "conversationProviderId") if k in self.hello}, **self.signed_copy}
         raw = json.dumps(event, separators=(",", ":")).encode()
         return raw, base64.b64encode(self.key.sign(raw)).decode()
 
@@ -274,6 +279,11 @@ class AppAccountTests(unittest.TestCase):
         self.assertEqual(join(given), {"to": LINE})
         wrong = {**given, "delivery": {**body["delivery"], "recipientLabel": "Other Store"}}
         self.assertIn("blocked", join(wrong))  # the join really looked
+        self.measured = True
+        outcome, body, _ = self.intake()
+        self.assertEqual(outcome, "claim")
+        self.assertEqual(join({**given, **{k: body[k] for k in (
+            "rawBody", "signature", "kid", "message", "conversation", "delivery")}}), {"to": LINE})
 
     # ---- (b) no claim ------------------------------------------------------------------------------
 
@@ -364,6 +374,162 @@ class AppAccountTests(unittest.TestCase):
                 self.assertEqual(outcome, "claim")
                 self.assertEqual((body["permission"]["replyPermitted"], body["permission"][flag]),
                                  (False, True))
+
+    # ---- the signed copy as measured: "Custom", no `to`, no `from` ----------------------------------
+
+    def test_the_measured_copy_is_claimed_with_the_shared_record(self):
+        self.measured = True
+        outcome, body, _ = self.intake()
+        self.assertEqual(outcome, "claim")
+        self.assertEqual({**body["delivery"], "evidenceRef": None}, {**DELIVERY, "evidenceRef": None})
+        posted = body["message"]["record"]
+        self.assertEqual(posted, {k: SAMPLE["crmRecordAsPosted"][k] for k in posted})
+        raw = json.loads(body["rawBody"])
+        self.assertEqual((raw["messageType"], "to" in raw, "from" in raw), ("Custom", False, False))
+        for empty in (None, ""):
+            with self.subTest(not_given=empty):
+                self.signed_copy = {"to": empty, "from": empty}
+                self.assert_claimable()
+
+    def test_the_measured_copy_is_refused_for_each_fault(self):
+        self.measured = True
+
+        def both(**changes):
+            return lambda: self.hello.update(changes)
+
+        def signed(**changes):
+            return lambda: self.signed_copy.update(changes)
+
+        def no_provider():
+            self.hello["conversationProviderId"] = ""
+
+        def normal_record():
+            self.hello.update(to=LINE, messageType="TYPE_SMS", type=2)
+            del self.hello["conversationProviderId"]
+            self.signed_copy["conversationProviderId"] = APP
+
+        for label, change in (
+                ("empty provider id", no_provider), ("record not kind 20", normal_record),
+                ("name on a record not kind 20", both(messageType="TYPE_SMS", type=2)),
+                ("provider id differs", signed(conversationProviderId=OTHER_APP)),
+                ("reads disagree", lambda: self.listed.update(to="Other Store")),
+                ("reads disagree on sender", lambda: self.listed.update({"from": PHONE5})),
+                ("phone-like recipient", both(to="Store 2025550100")),
+                ("another number", both(to=PHONE5)),
+                ("sender is not the contact's phone", both(**{"from": PHONE5})),
+                ("signed to differs", signed(to="Other Store")),
+                ("signed from differs", signed(**{"from": PHONE5})),
+                ("two route numbers", lambda: self.configure(pilot=True, also=(("second", PHONE5, "EFGH"),))),
+                ("not managed", lambda: self.configure(pilot=True, read="conversation")),
+                ("plain SMS, no to", signed(messageType="SMS", **{"from": SENDER})),
+                ("plain SMS, no from", signed(messageType="SMS", to=NAME))):
+            with self.subTest(label):
+                self.configure(pilot=True)
+                self.new_text()
+                self.listed, self.signed_copy = {}, {}
+                self.refused_after(change)
+
+    def test_a_sender_other_than_the_contacts_phone_posts_nothing(self):
+        # Not merely reply-not-permitted: the signed copy names no sender, so nothing is posted at all.
+        self.measured = True
+        self.assert_claimable()
+        self.hello["from"] = PHONE5
+        self.assertNotEqual(self.intake()[0], "claim")
+
+    def test_the_old_kind_needs_a_signed_to(self):
+        record = SAMPLE["crmRecordAsRead"]
+        observed = {"message": {"evidenceRef": "ghl:message:x", "record": record},
+                    "line": {"evidenceRef": "ghl:line:x"}, "delivery": dict(DELIVERY)}
+        copy = SAMPLE["signedAsMeasured"]
+        confirm_delivery(copy, {**copy, "to": LINE}, observed, self.route)  # control
+        with self.assertRaises(REFUSED):
+            confirm_delivery(copy, {**copy, "to": LINE},
+                             {**observed, "delivery": {**DELIVERY, "kind": "inbound-sms-destination", "to": LINE}},
+                             self.route)
+
+    def test_a_measured_stop_is_stored_from_the_signed_copy_alone(self):
+        self.measured = True
+        cases = [(body, status, empty) for body, status in (("STOP", None), ("", "opt_out"))
+                 for empty in ("missing", None, "")]
+        if owner_policy:
+            owner_policy.withdraw("offer")  # no owner statement
+        receiver.initialize()
+        for number, (body, status, empty) in enumerate(cases):
+            for source in (None, "https://source.invalid/read"):
+                with self.subTest(body=body, status=status, empty=empty, private_source=source):
+                    self.new_text(body=body)
+                    mid = "stop%d%s" % (number, "p" if source else "")
+                    self.signed_copy = {"messageId": mid, **({"status": status} if status else {}),
+                                        **({} if empty == "missing" else {"to": empty, "from": empty})}
+                    posted = []
+
+                    def post(action, data, *args, **kwargs):
+                        posted.append((action, data))
+                        return {"decision": "record-only"}
+
+                    if source:
+                        os.environ["AD_TO_TEXT_READBACK_URL"] = source
+                    raw, signature = self.callback()
+                    self.calls.clear()
+                    with patch.object(connection, "post", post):
+                        receiver.enqueue(raw, signature, KID)
+                        self.assertTrue(receiver.maintain())
+                    os.environ.pop("AD_TO_TEXT_READBACK_URL", None)
+                    self.assertEqual([action for action, _ in posted], ["events/inbound"])
+                    self.assertEqual({k: posted[0][1][k] for k in ("optOut", "suppressed", "observationOnly",
+                                                                   "to", "messageId")},
+                                     {"optOut": True, "suppressed": True, "observationOnly": True,
+                                      "to": LINE, "messageId": mid})
+                    self.assertEqual(self.calls, [])  # nothing was read
+                    with closing(receiver.database()) as db:
+                        self.assertEqual(db.execute("SELECT state FROM webhook WHERE key=?", (receiver.event_key(
+                            {"locationId": "lab", "messageId": mid}),)).fetchall(), [("record-only",)])
+
+    # ---- the automation's guard call, which has no message id and no conversation id ----------------
+
+    def guard(self, **changes):
+        request = {"campaignId": "offer", "revision": 1, "pilot": True, "to": LINE, "locationId": "lab",
+                   "contactId": "lead", "conversationId": "", "messageId": "", **changes}
+        posted = []
+
+        def submit(envelope):
+            posted.append(envelope["signedInbound"])
+            return {"decision": "claimed", "campaignId": "offer", "revision": 1, "code": "c", "variant": "A"}
+
+        with patch.object(ghl_ingress, "submit_signed_inbound", submit):
+            try:
+                answer = receiver.guard_response(request)["decision"]
+            except (ValueError, KeyError, InstallationBlocked):
+                answer = "refused"
+        return answer, [json.loads(body["rawBody"])["messageId"] for body in posted]
+
+    def test_a_blank_id_guard_call_claims_the_oldest_waiting_copy_for_exactly_that_scope(self):
+        self.measured = True
+        receiver.initialize()
+        raw, signature = self.callback()
+        receiver.enqueue(raw, signature, KID)
+        self.earlier = [self.record("hello2", self.at)]
+        self.signed_copy = {"messageId": "hello2"}
+        raw, signature = self.callback()
+        receiver.enqueue(raw, signature, KID)
+        for label, wrong in (("contact", {"contactId": "other"}), ("campaign", {"campaignId": "second"}),
+                             ("revision", {"revision": 2}), ("number", {"to": PHONE5}),
+                             ("thread", {"conversationId": "other"}), ("message", {"messageId": "other"}),
+                             ("location", {"locationId": "elsewhere"})):
+            with self.subTest(wrong=label):
+                answer, posted = self.guard(**wrong)
+                self.assertNotEqual(answer, "claimed")
+                self.assertEqual(posted, [])
+        self.assertEqual(self.guard(), ("claimed", ["hello"]))
+        self.assertEqual(self.guard(messageId=None, conversationId=None), ("claimed", ["hello2"]))
+        self.assertEqual(self.guard()[1], [])
+
+    def test_a_blank_thread_id_alone_is_ignored(self):
+        self.measured = True
+        receiver.initialize()
+        raw, signature = self.callback()
+        receiver.enqueue(raw, signature, KID)
+        self.assertEqual(self.guard(messageId="hello"), ("claimed", ["hello"]))
 
     # ---- the record itself (crm/inbound.py) --------------------------------------------------------
 

@@ -122,6 +122,10 @@ def confirm_delivery(original, candidate, observed, route, *, now_ms=None):
             or not isinstance(original, dict)):
         raise InstallationBlocked("Independent inbound message readback is missing")
     target = candidate.get("to")
+    # HighLevel signs a texting app's text as "Custom" with no `to` and no `from`; the record names both.
+    if original.get("messageType") == "Custom" and (observed.get("delivery") or {}).get("kind") == APP_KIND:
+        original = {**original, **{key: record.get(key) for key in ("to", "from")
+                                   if original.get(key) in (None, "")}}
     parties = (original.get("to"), record.get("to"))
     if parties == (target, target):
         return observed
@@ -140,9 +144,10 @@ def confirm_delivery(original, candidate, observed, route, *, now_ms=None):
 def sms_kind(record, *, webhook):
     """Accept exact SMS labels only. A generic SMS webhook can have either subtype."""
     label = record.get("messageType")
-    if label not in ("SMS", "TYPE_SMS", "CUSTOM_SMS", "TYPE_CUSTOM_SMS"):
+    # "Custom" is a signed copy's label only; the CRM records must still say kind 20 themselves.
+    if label not in ("SMS", "TYPE_SMS", "CUSTOM_SMS", "TYPE_CUSTOM_SMS") and not (webhook and label == "Custom"):
         return None
-    subtype = {"TYPE_SMS": 2, "CUSTOM_SMS": 20, "TYPE_CUSTOM_SMS": 20}.get(label)
+    subtype = {"TYPE_SMS": 2, "CUSTOM_SMS": 20, "TYPE_CUSTOM_SMS": 20, "Custom": 20}.get(label)
     if record.get("messageTypeString") is not None:
         name = record["messageTypeString"]
         if name not in ("TYPE_SMS", "TYPE_CUSTOM_SMS"):
