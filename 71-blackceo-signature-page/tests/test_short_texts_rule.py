@@ -77,14 +77,34 @@ class ShortTextsRule(unittest.TestCase):
                 "copy": {"1": {"eyebrow": "A live class", "headline": "Own your week.",
                                "support": ["A long text. " * 6]}},
                 "parts": {"footer": {"name": "Walk Bakery"}}}), encoding="utf-8")
+            (run / "copy" / "internal-manuscript.md").write_text(
+                "## Section 1: Hero\n\n**[CTA BUTTON: Claim my week]**\n[CTA MICROCOPY: The workbook is yours.]\n",
+                encoding="utf-8")
             runner = swarm_runner.Runner(run, swarm_runner.DEFAULT_CONTRACT, {}, {}, "generic-shell",
                                          "custom-worker", stages=["copy"])
             brief = runner.render_brief(runner.nodes["copy:review:stage"])[0].read_text(encoding="utf-8")
-        for line in ("- section 1, button: Claim my week", "- section 1, eyebrow: A live class",
+        for line in ("- section 1, button: Claim my week", "- section 1, line under the button: The workbook is yours.",
+                     "- section 1, eyebrow: A live class",
                      "- section 1, headline: Own your week.", "- end of the page, footer, name: Walk Bakery"):
             self.assertIn(line, brief)
         self.assertNotIn("A long text.", brief, "a long text is not a short text")
         self.assertIn("references/short-texts-rule.md", brief)
+
+    def test_the_manifest_reassurance_line_is_also_a_short_text(self):
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            swarm_runner = load("swarm_runner_short_texts_reassurance", SCRIPTS / "swarm_runner.py")
+        finally:
+            sys.path.remove(str(SCRIPTS))
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            (run / "copy").mkdir()
+            (run / "copy" / "copy-manifest.json").write_text(json.dumps({
+                "ctas": [{"section": "2", "label": "Save my place", "reassurance": "The workbook is yours."}],
+                "copy": {}}), encoding="utf-8")
+            lines = swarm_runner.short_texts_from_manifest(run)
+        self.assertIn("- section 2, button: Save my place", lines)
+        self.assertIn("- section 2, line under the button: The workbook is yours.", lines)
 
 
 if __name__ == "__main__":
