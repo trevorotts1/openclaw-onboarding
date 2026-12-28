@@ -6,8 +6,8 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from .guard_credential import unbound_guard
-from .journal import InstallationBlocked, digest
+from .guard_credential import unbound_guard, without_pinned_credential
+from .journal import InstallationBlocked, WriteRefused, digest
 
 ROUTES = {
     "agentApi": ("search", "create", "read", "update"),
@@ -446,7 +446,30 @@ def _action_metadata(node):
 
 def required_guard_bindings(guard):
     """A credential pin proves the binding, so only then may the capture omit the connection value."""
-    return {"GUARD_BODY", "GUARD_URL"} | (set() if guard.get("credentialSha256") else {"CONNECTION_REF"})
+    pin = guard.get("credentialSha256")
+    if pin is None:
+        return {"GUARD_BODY", "GUARD_URL", "CONNECTION_REF"}
+    if not (type(pin) is str and re.fullmatch(r"[0-9a-f]{64}", pin)):
+        raise InstallationBlocked("The approved guard credential fingerprint must be 64 lowercase hex characters")
+    return {"GUARD_BODY", "GUARD_URL"}
+
+
+def require_bound_guard(load_steps, load_guard, refusal=WriteRefused):
+    """Publish gate: the saved guard step must hold the approved credential. Anything else refuses.
+
+    Readbacks of an already published workflow pass refusal=InstallationBlocked: no write is pending there.
+
+    An unbound guard publishes a campaign that never replies, because the receiver rejects its calls.
+    """
+    try:
+        steps = load_steps()
+        bound = without_pinned_credential(steps, load_guard) is not steps
+    except Exception:  # an unreadable step is not a bound one
+        bound = False
+    if not bound:
+        raise refusal("Nothing was published by this step: the reply safety check could not be confirmed to hold "
+                      "the approved saved credential, so the assistant cannot answer. In the workflow's guard step "
+                      "choose Authorization, Bearer Token and the saved key, save, then run again.")
 
 
 def verify_saved_graph(plan, bindings, capture, guard, definition, *, managed):

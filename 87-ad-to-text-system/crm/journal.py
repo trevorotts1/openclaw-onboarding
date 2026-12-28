@@ -56,6 +56,10 @@ def open_journal(path, scope, *, reconcile_only=False):
         yield Journal(path, stored, reconcile_only=reconcile_only)
 
 
+class WriteRefused(InstallationBlocked):
+    """A write refused before anything was sent, so there is nothing to reconcile."""
+
+
 class Journal:
     def __init__(self, path, state, *, reconcile_only=False):
         self.reconcile_only = reconcile_only
@@ -92,7 +96,12 @@ class Journal:
             if found is None:
                 operations[name] = {"state": "intent", "fingerprint": fingerprint}
                 write_json(self.path, self.state)
-                candidate_id = write(operation_key)
+                try:
+                    candidate_id = write(operation_key)
+                except WriteRefused:
+                    del operations[name]  # nothing was sent: a corrected rerun may try the write
+                    write_json(self.path, self.state)
+                    raise
                 if not isinstance(candidate_id, str) or not candidate_id:
                     raise InstallationBlocked(f"{name}: mutation did not return a resource ID")
                 operations[name]["id"] = candidate_id
