@@ -182,6 +182,9 @@ def identity(p):
         require(p.get("conversationResponder")=="openclaw"
                 and re.fullmatch("[a-zA-Z0-9_-]{1,160}",p["openclawAgentId"]))
     contacts = p.get("pilotContactIds",[])
+    # shortcut: without the opt-out screen a pilot is one test contact. Drop with the pilot-only commit once SC is in.
+    if p["pilotOnly"] and not (isinstance(contacts,list) and len(contacts)==1):
+        raise SettingError("Without the opt-out screen, a pilot can have only one contact.")
     require(isinstance(contacts,list) and bool(contacts)==p["pilotOnly"] and len(set(contacts))==len(contacts))
     require(not p.get("pilotEveryMessage", False) or len(contacts)==1)
     require(all(re.fullmatch("[a-zA-Z0-9_-]{1,100}",v) for v in contacts))
