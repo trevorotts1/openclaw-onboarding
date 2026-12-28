@@ -176,6 +176,30 @@ class PageEvidenceTests(unittest.TestCase):
         stored.write_text(json.dumps({**good, "copied_at": ago(59)}))
         self.require(self.capture())
 
+    def test_yes_for_another_location_is_refused(self):
+        review_file = self.review_file()
+        self.status = "approved"
+        page_evidence.review(review_file)
+        approved = self.capture()
+        stored = Path(os.environ["LAUNCH_APPROVAL_STORE"]) / (approved["approvalRef"] + ".json")
+        good = json.loads(stored.read_text())
+        stored.write_text(json.dumps({**good, "location_id": "other"}))
+        self.blocked()
+        stored.write_text(json.dumps(good))
+        self.require(approved)
+        self.client.location = "other"
+        with self.assertRaisesRegex(InstallationBlocked, "not bound"):
+            self.require(approved)
+
+    def test_expired_yes_writes_no_record(self):
+        review_file = self.review_file()
+        page_evidence.review(review_file)
+        self.status = "approved"
+        with patch.object(verifier, "_fetch", lambda *_: {**self.row, "expires_at": "2000-01-01T00:00:00Z"}):
+            with self.assertRaises(verifier.ApprovalRefused):
+                page_evidence.review(review_file)
+        self.blocked()
+
     def test_failed_gate_is_refused_and_owner_not_asked(self):
         review_file = self.review_file()
         self.http = 500
