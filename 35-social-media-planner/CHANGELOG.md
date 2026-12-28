@@ -1,3 +1,9 @@
+## [3.9.26] - 2026-12-28 - default image model read from Skill 74, not a second pin
+
+- `scripts/adapter_bridge.py` (same Skill 74 bridge pattern as Skills 66, 67 and 68): runs `kie_live_adapter.py latest-family --family gpt-image`; absent, slow or broken -> the static default stays.
+- `scripts/kie_media_plan.py` and `scripts/pregen_prompt_gate.py`: `default_image_models()` resolves the GPT Image text-to-image and image-to-image default from Skill 74 (rule 13); the old constants are the fallback pin only. Command strings, output keys and today's default (`gpt-image-2-6/sunburst-text-to-image`) are unchanged.
+- New offline test `scripts/test_skill74_single_source.py` with a fake Skill 74 answer.
+
 # Changelog - Social Media Planner (Skill 35)
 ## [3.9.22] - 2026-12-14 - scrub a client name from a changelog line
 
