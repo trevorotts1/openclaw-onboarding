@@ -17,7 +17,7 @@ import stat
 import threading
 import time
 
-from crm.inbound import MissingDeliveryReadback, _timestamp, inbound_sms_event
+from crm.inbound import STOP, MissingDeliveryReadback, _timestamp, inbound_sms_event, opted_out, record_opt_out
 from crm.journal import digest
 from ghl_ingress import IDENTITY, classify, identity_of, live_routes, lookup_event, process, verified_event
 from provider_feed import (MAX_PAYLOAD, allowed_contact, database, pilot_contacts, parse, receive, reference, require, retention,
@@ -122,6 +122,11 @@ def enqueue(raw, signature, kid):
         # The business may receive unrelated real SMS on the same account.
         # Acknowledge generically without storing any part of those deliveries.
         return
+    body, contact = event.get("body"), event.get("contactId")
+    if isinstance(contact, str) and (event.get("status") == "opt_out" or isinstance(body, str) and STOP.match(body)):
+        # Held before any route work: nothing later from this contact is dispatched until a person clears it.
+        with closing(database()) as db, db:
+            record_opt_out(db, event["locationId"], contact)
     routes = live_routes()
     original = event
     recipient_resolved = True
@@ -235,6 +240,11 @@ def dispatch(request, *, observe=False, continuing=False):
                 if row[0] != expected_state or row[2] <= time.time():
                     return {"decision": "review", "reason": "not-claimable"}
                 require(parse(row[1]) == request)
+                if not observe and opted_out(db, request["locationId"], request["contactId"]):
+                    # Held: no provider read, no claim, no handoff.
+                    db.execute("""UPDATE webhook SET state='record-only',raw=NULL,kid=NULL,signature=NULL,
+                                  request=NULL WHERE key=?""", (key,))
+                    return {"decision": "record-only"}
                 db.execute("UPDATE webhook SET state='processing' WHERE key=?", (key,))
                 break
         if time.monotonic() >= deadline:
@@ -259,6 +269,9 @@ def dispatch(request, *, observe=False, continuing=False):
             response = {"decision": decision}
         with closing(database()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            # An opt-out can arrive while this text is being checked; it wins.
+            if decision in ("claimed", "handoff") and opted_out(db, request["locationId"], request["contactId"]):
+                decision, response = "record-only", {"decision": "record-only"}
             if decision == "claimed":
                 import outcome_pending
                 queued = outcome_pending.enqueue_in_transaction(

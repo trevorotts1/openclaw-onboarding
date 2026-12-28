@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 import hashlib,hmac,json,os,tempfile,time
+from crm.inbound import clear_opt_out
 import receiver
 import skill38_dispatch as d
 
@@ -296,6 +297,12 @@ class DispatcherTests(TestCase):
                 self.assertEqual(result['playbookRef'],self.path)
                 self.assertEqual(result['hook'],'mock-route')
                 self.assertEqual(result['messageBody'],self.event['body'])
+                with closing(d.database()) as db,db:
+                    receiver.record_opt_out(db,'site-test','person-test')
+                self.assertEqual(check(),{'error':'unavailable'})  # Skill 38's turn check, before admit and reply
+                with closing(d.database()) as db,db:
+                    clear_opt_out(db,'site-test','person-test')
+                self.assertEqual(check()['messageBody'],self.event['body'])
                 self.assertEqual(check(agentId='other'),{'error':'unavailable'})
                 self.assertEqual(check(contactId='other'),{'error':'unavailable'})
                 with patch.object(host,'_peer',return_value=os.getuid()+1):
@@ -326,6 +333,118 @@ class DispatcherTests(TestCase):
             self.assertFalse((home/'state/skill87/skill38.sock').exists())
             with host.receiver_binding() as missing:
                 self.assertIsNone(missing)
+
+    # An opt-out holds the contact in our receiver. Only the provider reads and CC posts are stubbed.
+    def _wire_line(self):
+        import ghl_ingress as ingress
+        line=dict(self.request,number=self.request['to'],prefix='EXAM')
+        parsed=lambda raw,*_:(json.loads(raw),'proof')
+        for target,value in (('receiver.verified_event',parsed),('ghl_ingress.verified_event',parsed),
+                             ('receiver.live_routes',lambda:[line]),('ghl_ingress.live_routes',lambda:[line])):
+            p=patch(target,side_effect=value);p.start();self.addCleanup(p.stop)
+        observed={k:{} for k in ('message','contact','line','permission','ownership')}
+        self.reads=[]
+        for name,value in (('snapshot',lambda identity,route:self.reads.append(identity['messageId']) or observed),
+                           ('confirm_delivery',lambda *_:observed),
+                           ('receive',lambda *_,**__:{'decision':'record-only'})):
+            p=patch.object(ingress,name,side_effect=value);p.start();self.addCleanup(p.stop)
+
+    def _arrive(self,message,body):
+        event=dict(self.event,messageId=message,body=body,type='InboundMessage',messageType='SMS',
+                   dateAdded=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()))
+        receiver.enqueue(json.dumps(event).encode(),'sig','kid')
+
+    def _drain(self):
+        while receiver.maintain():
+            pass
+
+    def _state(self,message):
+        with closing(d.database()) as db:
+            return db.execute('SELECT state FROM webhook WHERE key=?',
+                              (receiver.event_key(dict(self.request,messageId=message)),)).fetchone()[0]
+
+    def _nothing_dispatched(self):
+        self.assertEqual((self.calls,self.turns),([],[]))
+        with closing(d.database()) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM skill87_skill38_queue').fetchone()[0],0)
+
+    def _native(self):
+        (d.state_dir()/'installation-responder.json').unlink()
+
+    def test_opt_out_holds_every_later_text_across_restarts_until_a_person_clears_it(self):
+        import subprocess,sys
+        self._wire_line()
+        for native in (False,True):
+            with self.subTest(native=native):
+                if native:self._native()
+                tag='native-' if native else 'external-'
+                self._arrive(tag+'1','please stop texting me')
+                self._drain()
+                receiver.initialize()  # restart
+                self.reads.clear()
+                for message,body in ((tag+'2','EXAM-A-TEST234567'),(tag+'3','actually what time?')):
+                    self._arrive(message,body)
+                    receiver.initialize()
+                    if native and message.endswith('2'):
+                        self.assertEqual(receiver.guard_response(dict(self.request,messageId=message)),
+                                         {'decision':'record-only'})
+                    self._drain()
+                self.assertEqual(self._state(tag+'2'),'record-only')
+                self.assertNotIn(tag+'2',self.reads)  # refused before any provider read or claim
+                self._nothing_dispatched()
+                done=subprocess.run([sys.executable,'-B','-m','crm.inbound','person-test'],capture_output=True,
+                                    text=True,cwd=Path(receiver.__file__).parent,timeout=30)
+                self.assertEqual(done.stdout.strip(),'cleared',done.stderr)
+                with closing(d.database()) as db:
+                    self.assertFalse(receiver.opted_out(db,'site-test','person-test'))
+
+    def test_texts_arriving_together_cannot_slip_past_the_opt_out(self):
+        import threading
+        self._wire_line()
+        for native in (False,True):
+            with self.subTest(native=native):
+                if native:self._native()
+                tag='native-' if native else 'external-'
+                together=[threading.Thread(target=self._arrive,args=(tag+n,body))
+                          for n,body in (('a','EXAM-A-TEST234567'),('b','STOP'))]
+                for thread in together:thread.start()
+                for thread in together:thread.join()
+                if native:  # the native workflow asks the guard for its own text
+                    self.assertEqual(receiver.guard_response(dict(self.request,messageId=tag+'a')),
+                                     {'decision':'record-only'})
+                self._drain()
+                self.assertEqual(self._state(tag+'a'),'record-only')
+                self._nothing_dispatched()
+                with closing(d.database()) as db,db:
+                    self.assertTrue(clear_opt_out(db,'site-test','person-test'))
+
+    def test_opt_out_that_lands_while_a_claim_is_in_flight_wins(self):
+        self._wire_line()
+        handoff=d.redeem(self.result,self.event,dict(self.request,number=self.request['to']))
+        self.calls.clear()
+        claimed=dict(decision='claimed',campaignId='offer-test',revision=3,code='EXAM-A-TEST234567',variant='A')
+        for native,outcome in ((False,handoff),(True,claimed)):
+            with self.subTest(native=native):
+                if native:self._native()
+                message='native-a' if native else 'external-a'
+                self._arrive(message,'EXAM-A-TEST234567')
+                def late_stop(*_,**__):
+                    self._arrive(message+'-stop','STOP')
+                    return outcome
+                with patch.object(receiver,'process',side_effect=late_stop):
+                    self.assertEqual(receiver.dispatch(dict(self.request,messageId=message)),
+                                     {'decision':'record-only'})
+                self.assertEqual(self._state(message),'record-only')
+                self._nothing_dispatched()
+                with closing(d.database()) as db,db:
+                    self.assertTrue(clear_opt_out(db,'site-test','person-test'))
+
+    def test_opt_out_after_the_turn_is_queued_stops_delivery(self):
+        self.queue()
+        self._wire_line()
+        self._arrive('message-stop','quit it')
+        self.assertEqual(d.dispatch_one(self.mapped),'blocked')
+        self.assertEqual(self.turns,[])
 
     def test_native_cannot_be_redeemed(self):
         with self.assertRaises(ValueError):

@@ -174,6 +174,9 @@ def _require_external_install_responder(job, plan):
             or not isinstance(record.get("scope"), dict)):
         raise InstallationBlocked("Verified external responder binding is incomplete")
     _require_external_responder_binding(plan, record=record)
+    if record["conversationResponder"] == "crm_sender_pro":
+        # It answers on its own: it has no stop action of ours and never asks our receiver.
+        raise InstallationBlocked("CRM Sender Pro cannot be armed: nothing here stops it when a customer opts out")
     planned = plan.get("responderBinding")
     if planned is not None and (not isinstance(planned, dict) or digest(planned) != digest(record)):
         raise InstallationBlocked("Frozen responder binding does not match the verified operator binding")

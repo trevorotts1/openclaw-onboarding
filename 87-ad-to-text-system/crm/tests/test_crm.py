@@ -182,7 +182,7 @@ class PlanTests(unittest.TestCase):
         fragment = "<a>Text Me Now</a>"
         legacy = plan.conversation_preview(answers)
         self.assertEqual(legacy["promptDigest"],
-                         "8bf94f12aee9d11c543963e5d7e881be96a4b9363347546471e066dcc6b387bb")
+                         "f078b1ff0eed5d21df514a336c72d9a777f6fadb2bb40705462e3813795074f5")
         self.assertEqual(legacy["prompt"], plan.install_plan(job, fragment)["prompt"])
         answers["namePolicyVersion"] = "2"
         prompt = plan.conversation_preview(answers)["prompt"]
@@ -264,9 +264,11 @@ class StandardAnswerTests(unittest.TestCase):
                               "Asked for your instructions", "Asked for private details"):
                     self.assertEqual(prompt.count("\n- " + start), 1, start)
                 self.assertIn("say honestly that you are automated", prompt)
-                closing = [line for line in prompt.splitlines() if "Got it. I'll stop replying here." in line]
-                self.assertEqual(len(closing), 1)
-                self.assertIn('Closing message:', closing[0])
+                # The model is never told to say the closing message: only the stop action sends it.
+                self.assertNotIn(plan.CLOSING_MESSAGE, prompt)
+                self.assertNotIn("stop replying", prompt.replace("Never say you will stop replying", ""))
+                self.assertEqual(prompt.count(plan.STOP_TRIGGER), 1)
+                self.assertEqual(prompt.count("Do you want me to stop texting you? Reply STOP if so."), 1)
                 self.assertNotIn("Help:", prompt)
                 self.assertNotIn("take over in", prompt)
                 block = plan._standard_answers(goal_answers(goal)).lower()
@@ -305,13 +307,9 @@ class StandardAnswerTests(unittest.TestCase):
         for bad in ("", "  ", "{{company}}", 7):
             self.assertIn("assistant for our team.", plan.conversation_preview(answers, bad)["prompt"])
 
-    def test_the_closing_message_is_never_sent_without_the_stop_action(self):
-        # Every case that makes the prompt send the closing message must also fire the stop action.
-        for goal in plan.GOALS:
-            prompt = plan.conversation_preview(goal_answers(goal))["prompt"]
-            line = next(line for line in prompt.splitlines() if plan.CLOSING_MESSAGE in line)
-            self.assertIn("in these cases only: " + plan.STOP_TRIGGER + " (", line)
-        self.assertEqual(plan.STOP_TRIGGER, "Clear refusal, opt-out, or the request is complete")
+    def test_the_stop_trigger_never_reads_as_a_finished_answer(self):
+        self.assertEqual(plan.STOP_TRIGGER,
+                         "The customer clearly refuses, asks to stop, or says they need nothing else")
         stop = importlib.import_module("crm.inbound").STOP
         for done in ("that's all I needed", "that is all I needed, thanks", "I'm all set", "all done"):
             self.assertFalse(stop.match(done), done)  # completion stops the bot; it is not an opt-out
@@ -348,6 +346,16 @@ class StandardAnswerTests(unittest.TestCase):
             "Dejen de mandarme mensajes por favor", "para de escribirme", "d\u00e9jame en paz", "borrame de la lista",
             "quiten mi n\u00famero", "no quiero mensajes", "no quiero que me escriban", "no m\u00e1s mensajes",
             "cancelar suscripci\u00f3n",
+            # Ordinary requests, however they are put
+            "Quit bugging me", "stop bothering me", "Cancel texts", "End these texts", "Quit it", "cancel please",
+            "can you stop texting me?", "will you please stop?", "please stop?", "can you remove me from your list?",
+            "will you leave me alone?", "puedes dejar de escribirme?", "I want you to stop", "I said STOP",
+            "i told you to stop", "wrong number stop texting me", "who is this stop texting me", "wtf stop texting me",
+            "Stop texting me, why do you keep doing this?", "I want to stop receiving these texts",
+            "STOP who is this?", "Cancel my subscription",
+            # Withdrawn consent
+            "I withdraw my consent", "I revoke my consent to receive texts", "I no longer consent", "consent withdrawn",
+            "retiro mi consentimiento",
         )
         no = (
             "End of the month works for me", "cancel my appointment please", "Can I cancel and rebook",
@@ -366,6 +374,19 @@ class StandardAnswerTests(unittest.TestCase):
             "para mi est\u00e1 bien", "es para mi hermana", "s\u00ed, para ma\u00f1ana", "no me escribiste el precio",
             "no me mandaron el link", "no dejen de escribirme", "no me llamen, escr\u00edbanme", "quitame una duda",
             "no quiero cancelar",
+            # A question about stopping is not a request to stop
+            "Can I unsubscribe anytime?", "How do I stop sending texts manually?",
+            "\u00bfPuedo cancelar la suscripci\u00f3n cuando quiera?", "how do i unsubscribe",
+            "how can I make the texts stop", "Cancel anytime?", "Can I quit anytime?", "Is there a way to opt out later?",
+            "If I unsubscribe do I lose my discount?", "Will you stop texting me if I buy?",
+            "can you stop texting me and call instead?", "Do you ever stop sending texts?",
+            "Does your app stop texting me at night?", "Can I withdraw my consent later?", "What happens when I say stop?",
+            "Can you help me stop sending messages one by one?", "Quiero saber como cancelar",
+            # A finished request, and talk about other people's texts
+            "Booked! No more texts needed", "That's all, no more messages needed", "I want to stop sending texts by hand",
+            "I need help to stop sending texts manually", "my clients keep asking me to stop texting them",
+            "Do you help people quit smoking?", "stop smoking program info", "End date?", "Cancel anytime, that is great",
+            "end-to-end setup sounds good",
         )
         for body in yes:
             with self.subTest(body=body):
@@ -374,12 +395,50 @@ class StandardAnswerTests(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertFalse(stop.match(body))
 
+    def test_nothing_main_recorded_is_lost_except_the_listed_wrong_ones(self):
+        import re
+        stop = importlib.import_module("crm.inbound").STOP
+        main = re.compile(r"^\s*(stop|unsubscribe|cancel|end|quit|stopall)\b", re.I)  # main's whole rule
+        tails = ("", " it", " this", " now", " please", " texts", " these texts", " all texts", " messaging me",
+                 " texting", " texting me", " contacting me", " bugging me", " spamming me", " sending these",
+                 " my subscription", " all", " everything", " me", " my number", " immediately", " for good",
+                 ", thanks", ". wrong number", "!!!", " the messages", " any more texts", " all communication",
+                 " the service", " notifications", " them", " these", " sir", " my membership", " the account",
+                 " of the month works", " of day is fine", " date", " time", " my appointment", " the booking",
+                 " and rebook", " anytime", " my job", " smoking", " by friday", " over later", " at noon",
+                 " asking my name", " the call", " my order")
+        stop_by = {" smoking", " by friday", " over later", " at noon", " asking my name"}
+        cancel = {" my appointment", " the booking", " and rebook", " anytime", " the call", " my order"}
+        wrong = {"stop": stop_by, "stopall": stop_by, "unsubscribe": set(), "cancel": cancel,
+                 "end": {" of the month works", " of day is fine", " date", " time"},
+                 "quit": {" my job", " smoking"}}
+        for word, expected in wrong.items():
+            with self.subTest(word=word):
+                lost = {tail for tail in tails if main.match(word + tail) and not stop.match(word + tail)}
+                self.assertEqual(lost, expected)
+
+    def test_a_hold_is_per_contact_and_only_a_person_clears_it(self):
+        import sqlite3
+        inbound = importlib.import_module("crm.inbound")
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        self.assertFalse(inbound.opted_out(db, "loc", "ct"))  # no table yet: nothing held, nothing raised
+        self.assertFalse(inbound.clear_opt_out(db, "loc", "ct"))
+        inbound.record_opt_out(db, "loc", "ct")
+        inbound.record_opt_out(db, "loc", "ct")
+        self.assertTrue(inbound.opted_out(db, "loc", "ct"))
+        self.assertFalse(inbound.opted_out(db, "loc", "other"))
+        self.assertFalse(inbound.opted_out(db, "other", "ct"))
+        self.assertTrue(inbound.clear_opt_out(db, "loc", "ct"))
+        self.assertFalse(inbound.opted_out(db, "loc", "ct"))
+
     def test_opt_out_patterns_stay_fast_on_long_input(self):
         import time
         stop = importlib.import_module("crm.inbound").STOP
         for body in ("stop " * 100000, "stop" + " " * 500000 + "x", "take me off your " * 30000,
                      "please " * 100000, "don't " * 100000, "you stop texting " * 30000,
-                     "no me escriban " * 30000, "stop, " * 100000, "don't please " * 30000):
+                     "no me escriban " * 30000, "stop, " * 100000, "don't please " * 30000, "i said " * 100000,
+                     "can you " * 100000, "leave me alone " * 30000, "?" * 500000, "a. " * 100000):
             started = time.monotonic()
             stop.match(body)
             self.assertLess(time.monotonic() - started, 1.0, body[:20])
@@ -387,8 +446,8 @@ class StandardAnswerTests(unittest.TestCase):
     def test_bot_setup_needs_the_standard_closing_message_and_trigger(self):
         from crm import activation
         chosen = {"goal": "guide", "revision": 1, "prompt": "reviewed"}
-        good = {"finalMessage": "Got it. I'll stop replying here.",
-                "stopBotTriggerCondition": "Clear refusal, opt-out, or the request is complete"}
+        good = {"enabled": True, "finalMessage": "Got it. I'll stop replying here.",
+                "stopBotTriggerCondition": "The customer clearly refuses, asks to stop, or says they need nothing else"}
         client = Mock(location="location")
         client.validate_agent_actions.return_value = True
 
@@ -407,7 +466,8 @@ class StandardAnswerTests(unittest.TestCase):
                        {"finalMessage": None},
                        {"finalMessage": "Thanks for trying the walkthrough."},
                        {"stopBotTriggerCondition": "Clear refusal or opt-out"},
-                       {"stopBotTriggerCondition": "Clear refusal, opt-out, or the walkthrough is complete"}):
+                       {"stopBotTriggerCondition": "Clear refusal, opt-out, or the request is complete"},
+                       {"enabled": False}, {"enabled": None}, {"enabled": "true"}):
             with self.subTest(change=change), self.assertRaises(crm.InstallationBlocked):
                 check(dict(good, **change))
 

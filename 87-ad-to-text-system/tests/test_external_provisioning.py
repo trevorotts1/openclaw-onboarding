@@ -1636,6 +1636,19 @@ class ExternalLifecycleTests(unittest.TestCase):
                         patch.object(crm, "verify_domain", return_value=None):
                     crm.reconcile_import(bridge, plan, changed_saved, changed_observed)
 
+    def test_only_a_responder_our_opt_out_hold_reaches_can_be_armed(self):
+        for responder, armed in (("openclaw", True), ("crm_sender_pro", False)):
+            state = _make_state(self.root, "arm-" + responder, responder=responder)
+            plan, job = _external_plan(state, responder)
+            job.pop("approvals", None)
+            plan.pop("approvals", None)
+            with self.subTest(responder=responder), patch.dict(os.environ, _state_env(state)):
+                if armed:
+                    crm._require_external_install_responder(job, plan)
+                else:
+                    with self.assertRaisesRegex(InstallationBlocked, "cannot be armed"):
+                        crm._require_external_install_responder(job, plan)
+
     def test_install_rejects_external_job_without_verified_files_before_provider(self):
         bad_state = _make_state(self.root, "bad-install-state", responder="openclaw")
         _write_private(bad_state / "installation-responder.json",

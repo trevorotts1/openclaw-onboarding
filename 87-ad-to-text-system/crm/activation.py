@@ -201,9 +201,10 @@ def check_actions(client, plan, readiness):
             or any(not isinstance(a.get("details"), dict) or not a["details"] for a in actions)):
         raise InstallationBlocked("The approved Skill 38 action set is incomplete or contains an extra writer")
     stop = next(a["details"] for a in actions if a["type"] == "stopBot")
-    if stop.get("finalMessage") != CLOSING_MESSAGE or stop.get("stopBotTriggerCondition") != STOP_TRIGGER:
+    if (stop.get("enabled") is not True or stop.get("finalMessage") != CLOSING_MESSAGE
+            or stop.get("stopBotTriggerCondition") != STOP_TRIGGER):
         raise InstallationBlocked(
-            f'The stop action needs the closing message "{CLOSING_MESSAGE}" and the trigger "{STOP_TRIGGER}"')
+            f'The stop action must be enabled, with the closing message "{CLOSING_MESSAGE}" and the trigger "{STOP_TRIGGER}"')
     return capture
 
 
