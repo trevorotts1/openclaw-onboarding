@@ -162,20 +162,70 @@ def test_dry_run_prints_no_secret(data_root, monkeypatch, command, flags):
     assert all(c.args[0] == "GET" for c in transport.request.call_args_list)
 
 
-@pytest.mark.parametrize("masked", ["", "********", "abcd***", "\u2022\u2022\u2022\u2022", "...", sm.SNAPSHOT_MARKER])
-@pytest.mark.parametrize("where", ["token", "key"])
-def test_patch_trigger_refuses_a_masked_read(data_root, monkeypatch, where, masked):
-    result, crm, written = _patch_trigger(data_root, monkeypatch, live=_workflow(**{where: masked}))
-    assert result.exit_code == 1 and "masked or empty login for: Guard" in result.output, result.output
-    assert crm["puts"] == 0 and written == []
+MASKED = {"stars": "********", "dots": "\u2022\u2022\u2022\u2022", "plain dots": "...",
+          "partial": "abcd****12", "redacted": "[REDACTED]", "empty": "", "marker": sm.SNAPSHOT_MARKER,
+          "null data": None, "empty data": {}, "no data": "absent"}
+REFUSED = "masked, empty or missing login value for: Guard"
 
 
-def test_patch_trigger_still_writes_a_webhook_that_has_no_login(data_root, monkeypatch):
+def _masked_workflow(form):
+    value = MASKED[form]
+    live = _workflow(token=value) if isinstance(value, str) else _workflow()
+    attributes = live["workflowData"]["templates"][0]["attributes"]
+    if form == "no data":
+        del attributes["authorization"]["data"]
+    elif not isinstance(value, str):
+        attributes["authorization"]["data"] = value
+    return live
+
+
+@pytest.mark.parametrize("form", MASKED)
+def test_patch_trigger_refuses_a_masked_read(data_root, monkeypatch, form):
+    result, crm, _ = _patch_trigger(data_root, monkeypatch, live=_masked_workflow(form))
+    assert result.exit_code == 1 and REFUSED in result.output, result.output
+    assert crm["puts"] == 0
+
+
+def test_a_masked_secret_header_is_refused(data_root, monkeypatch):
+    result, crm, _ = _patch_trigger(data_root, monkeypatch, live=_workflow(key="********"))
+    assert result.exit_code == 1 and REFUSED in result.output and crm["puts"] == 0, result.output
+
+
+@pytest.mark.parametrize("authorization", [{"type": "NONE", "data": None}, None])
+def test_patch_trigger_still_writes_a_webhook_that_has_no_login(data_root, monkeypatch, authorization):
     live = _workflow()
     live["workflowData"]["templates"][0]["attributes"].update(
-        authorization={"type": "NONE", "data": None}, headers=[{"key": "Content-Type", "value": ""}])
+        authorization=authorization, headers=[{"key": "Content-Type", "value": ""}])
     result, crm, _ = _patch_trigger(data_root, monkeypatch, live=live)
     assert result.exit_code == 0 and crm["puts"] == 1, result.output
+
+
+@pytest.mark.parametrize("command", ["patch-email", "update", "restore"])
+def test_every_other_write_back_refuses_a_masked_login(data_root, monkeypatch, command):
+    snapshot = sm.capture_payload("LOC001", "WF001", _workflow())
+    live = _masked_workflow("stars")
+    adapter = InternalAdapter.__new__(InternalAdapter)
+    adapter.location_id = "LOC001"
+    writes = []
+
+    def call(method, path, body, **_):
+        if method != "GET":
+            writes.append(body)
+        return AdapterResult(ok=True, data=json.loads(json.dumps(live)))
+
+    adapter._call = call
+    monkeypatch.setattr(cli_module, "_get_internal_client", lambda ctx: adapter)
+    monkeypatch.setattr(cli_module, "_loc", lambda ctx: "LOC001")
+    monkeypatch.setattr(cli_module, "_require_experimental", lambda ctx: None)
+    source = data_root / "source.json"
+    source.write_text(json.dumps(live), encoding="utf-8")
+    arguments = {"patch-email": ["--step-id", "s1", "--subject", "Invented"],
+                 "update": ["--from-json", str(source)],
+                 "restore": ["--snapshot", str(snapshot)]}[command]
+    result = CliRunner().invoke(cli_module.cli,
+                                ["workflows", command, "--workflow-id", "WF001"] + arguments)
+    assert result.exit_code == 1 and REFUSED in result.output, result.output
+    assert writes == []
 
 
 def test_patch_trigger_writes_nothing_when_the_live_read_fails(data_root, monkeypatch):

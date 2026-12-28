@@ -148,11 +148,14 @@ def _reenter(node) -> str:
             "CRM by hand for: %s. Nothing was written." % (", ".join(names) or "(unnamed step)"))
 
 
-# Empty, only stars/dots, or a masked run inside a value ("abc***", "••1234").
-_MASKED = re.compile(r"^[\s*.\u2022\u25cf\u00b7\u2026]*$|\*{3}|\.{3}|[\u2022\u25cf\u2026]")
+# Empty, only stars/dots, a masked run inside a value ("abc***", "••1234"), or "[REDACTED]".
+_MASKED = re.compile(r"^[\s*.\u2022\u25cf\u00b7\u2026]*$|\*{3}|\.{3}|[\u2022\u25cf\u2026]"
+                     r"|(?i:\[(redacted|masked|hidden|filtered)\]|^(redacted|masked|hidden)$)")
 
 
 def _masked(value) -> bool:
+    if isinstance(value, (dict, list)):
+        return not value or any(map(_masked, value.values() if isinstance(value, dict) else value))
     return value is None or (isinstance(value, str) and
                              bool(SNAPSHOT_MARKER in value or _MASKED.search(value)))
 
@@ -172,10 +175,8 @@ def masked_logins(node, name: str = "(unnamed step)") -> set:
     for key, value in node.items():
         if key.lower() == "authorization" and isinstance(value, dict):
             kind, data = str(value.get("type") or "").upper(), value.get("data")
-            if kind != "NONE" and (kind or data):
-                leaves = data.values() if isinstance(data, dict) else [data]
-                if not data or any(map(_masked, leaves)):
-                    found.add(name)
+            if kind != "NONE" and (kind or data) and _masked(data):
+                found.add(name)
         elif key.lower() == "authorization":
             if value and _masked(value):
                 found.add(name)
@@ -187,6 +188,15 @@ def masked_logins(node, name: str = "(unnamed step)") -> set:
         else:
             found |= masked_logins(value, name)
     return found
+
+
+def refuse_masked_login(body) -> None:
+    """The one gate for a workflow write: never replace a real login with a masked one."""
+    names = masked_logins(body)
+    if names:
+        raise ValueError(
+            f"masked, empty or missing login value for: {', '.join(sorted(names))}. Writing it "
+            "would replace the real one, so nothing was written. Change this in the CRM by hand.")
 
 
 def snapshot_dir(location_id: str, workflow_id: str) -> Path:
@@ -229,6 +239,7 @@ def _client_put(client, workflow_id: str, put_body: dict, workflow_name: str = "
     # Legacy InternalGHLClient — use endpoints.py as sole path source
     from cli_anything.gohighlevel.internal.endpoints import workflow_put
     loc = client.location_id
+    refuse_masked_login(put_body)
     result = client.request(
         "PUT", workflow_put(loc, workflow_id), put_body,
         workflow_name=workflow_name,

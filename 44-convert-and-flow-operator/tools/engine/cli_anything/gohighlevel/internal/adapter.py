@@ -75,6 +75,8 @@ def refuse_wrapped_export(body):
         raise ValueError(
             "this file is a wrapped ?includeTriggers=true reply, not a workflow "
             "body; export the workflow again. Nothing was written.")
+    from cli_anything.gohighlevel.utils.snapshot_manager import refuse_masked_login
+    refuse_masked_login(body)  # an export keeps whatever the read returned
 
 
 def drop_read_only_triggers(body):
@@ -158,6 +160,8 @@ class InternalAdapter:
     def put_workflow(self, wf_id: str, body: dict) -> AdapterResult:
         """PUT {name, version, workflowData:{templates}} — save/sync steps."""
         path = workflow_put(self.location_id, wf_id)
+        from cli_anything.gohighlevel.utils.snapshot_manager import refuse_masked_login
+        refuse_masked_login(body)
         return self._call("PUT", path, drop_read_only_triggers(body), is_write=True)
 
     def create_trigger(self, body: dict) -> AdapterResult:
