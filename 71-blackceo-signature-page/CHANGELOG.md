@@ -1,7 +1,13 @@
-## [1.3.67] - 2026-12-28 - the measured model name matches through its version and cloud tag
+## [1.3.68] - 2026-12-28 - the measured model name matches through its version and cloud tag
 
 - `scripts/page_model.py`: `words_for` strips a `:tag` suffix (Ollama cloud tag) and a `v<digits>.` version before comparing, so `ollama/deepseek-v4.1-flash:cloud` and `openrouter/deepseek/deepseek-v4.1-flash` count as the proven `deepseek-flash`, and `ollama/deepseek-v4-pro:cloud` is refused like `deepseek-v4-pro`. Funnel Studio's `engine/host/page_models.py` changed the same way. No measurement, threshold or check changes.
 - `tests/test_swarm_runner_session_id.py`: the model-case table adds the versioned flash names (go on, no words) and the tagged v4 pro name (stopped, cannot see pictures).
+- Version bump 1.3.67 -> 1.3.68: `VERSION`, `skill-version.txt`, `SKILL.md` frontmatter.
+
+## [1.3.67] - 2026-12-28 - Skill 71's own copy review sees the line under each button
+
+- `scripts/swarm_runner.py`: `short_texts_from_manifest` adds each manifest CTA's `reassurance` line and each `[CTA MICROCOPY: ...]` line under a section in `copy/internal-manuscript.md` to the copy review brief as "line under the button" short texts, so Skill 71's standalone copy review sees the same short texts without Skill 86's desk.
+- `tests/test_short_texts_rule.py`: the manuscript microcopy line and the manifest reassurance line are both in the review brief, and a long text stays out.
 - Version bump 1.3.66 -> 1.3.67: `VERSION`, `skill-version.txt`, `SKILL.md` frontmatter.
 
 ## [1.3.66] - 2026-12-28 - external authority re-pinned after the Skill 74 loader-path change
