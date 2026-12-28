@@ -439,6 +439,24 @@ class StandardAnswerTests(unittest.TestCase):
         # A bare number is no discount.
         self.assertEqual(verdict("take 2 off"), "unsure")
 
+    def test_each_line_and_sentence_is_judged_on_its_own_too(self):
+        verdict = importlib.import_module("crm.inbound").verdict
+        for words in ("stop texting me", "STOP", "please remove me", "take my number off", "can I stop by?", "I'm done."):
+            end = words if words[-1] in ".?" else words + "."
+            for body in (f"Hello there. {end}", f"{end} Thank you so much for all of your help today.",
+                         f"I saw the 50% off deal. {end}", f"{end} What time do you open on Saturday?",
+                         f"Hello there\n{words}\nthank you", f"Is it $20.00? {end} See www.example.com/a.html"):
+                with self.subTest(body=body):
+                    self.assertNotEqual(verdict(body), "ordinary")
+        # One sentence records a stop only where main records the whole text.
+        self.assertEqual(verdict("STOP. Thanks a lot for everything you did"), "stop")
+        self.assertEqual(verdict("Thanks a lot. STOP"), "asked")
+        for body in ("Hi there. How much is it? Thank you.", "Is Dr. Lee in? I want to book at 5 p.m. on Friday.",
+                     "It is $20.00 a session.\nSee you at 12 St. Paul St. tomorrow! Great.",
+                     "I filled out www.example.com/offer.html; can you check it?"):
+            with self.subTest(body=body):
+                self.assertEqual(verdict(body), "ordinary")
+
     def test_the_verdict_command_answers_one_line_per_text_and_stays_fast(self):
         import subprocess
         import sys

@@ -365,8 +365,30 @@ def _signal(flat):
             or any(c.isalpha() and not "a" <= c <= "z" for c in flat))  # a script the rule cannot read
 
 
+# A line or sentence ends at a break, or at . ! ? ; before a space: not inside a price or a web address, and not
+# after an abbreviation or an initial.
+_ABBREVIATED = "".join(rf"(?<!(?<![^\W_]){word}\.)" for word in
+                       "mr mrs ms dr dra lic st ave apt blvd rd sr jr sra srta vs etc approx [a-hj-z]".split())
+_BOUNDARY = re.compile(rf"[\r\n\u2028\u2029]+|(?<=[.!?;]){_ABBREVIATED}[ \t\xa0]+", re.IGNORECASE)
+_STRICTEST = ("stop", "asked", "unsure", "ordinary")
+
+
 def verdict(body):
-    """"stop" is recorded; "asked" and "unsure" hold the contact; "ordinary" is answered."""
+    """"stop" is recorded; "asked" and "unsure" hold the contact; "ordinary" is answered.
+
+    The whole text is judged, and each line and sentence on its own; the strictest answer wins.
+    A sentence alone records a stop only where main's own rule records the whole text."""
+    whole = _judge(body)
+    parts = _BOUNDARY.split(body)
+    if len(parts) == 1:
+        return whole
+    worst = min((_judge(part) for part in parts if part.strip()), key=_STRICTEST.index, default=whole)
+    if worst == "stop" and not MAIN.match(body):
+        worst = "asked"
+    return min(whole, worst, key=_STRICTEST.index)
+
+
+def _judge(body):
     wide, flat = STOP.match(body), _clean(body)[1]
     if wide:
         return "stop" if MAIN.match(body) or _ALONE.fullmatch(_bare(flat)) else "asked"
