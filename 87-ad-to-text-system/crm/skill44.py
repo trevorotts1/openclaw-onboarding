@@ -240,6 +240,56 @@ def _six_steps(client, row):
     return collapsed
 
 
+def stored_steps(templates):
+    """The form HighLevel stores and demands on a save: a step lists every step that names it as
+    ``parentKey`` in ``next``, so a yes/no step gets two branch steps. The inverse of ``_six_steps``;
+    the compiled form stays the one that is approved and compared."""
+    by_id = {item["id"]: item for item in templates}
+    saved, depths = [], []
+
+    def add(step, parent, arm, depth):
+        if parent:
+            step["parentKey"] = parent
+        if arm:
+            step["parent"] = arm    # every step inside a branch names its branch step
+        saved.append(step)
+        depths.append(depth)
+
+    def walk(identifier, parent, arm, depth):
+        source = by_id[identifier]
+        step = {key: value for key, value in source.items() if key not in ("order", "parentKey", "branches")}
+        add(step, parent, arm, depth)
+        targets = source.get("branches")
+        if not targets:
+            if source.get("next"):
+                walk(source["next"], identifier, arm, depth + 1)
+            return
+        own = source["attributes"]
+        chosen = own.get("branches")
+        require(isinstance(chosen, list) and len(chosen) == 1 and chosen[0].get("id")
+                and chosen[0]["id"] not in by_id and len(targets) == 2 and "no" in targets,
+                "the condition cannot be saved as a yes and a no branch")
+        yes, no = chosen[0]["id"], str(uuid5(NAMESPACE_URL, digest([identifier, "no"])))
+        claimed = next(label for label in targets if label != "no")
+        step.update(nodeType="condition-node", cat="conditions", comments=[], next=[yes, no])
+        repeated = {key: own[key] for key in ("conditionName", "operator") if key in own}
+        for own_id, kind, other, label, name, attributes in (
+                (yes, "branch-yes", no, claimed, chosen[0].get("name"), {"branches": [], "if": False, **repeated}),
+                (no, "branch-no", yes, "no", own.get("noneBranchName"), {"else": True})):
+            carrier = {"id": own_id, "type": "if_else", "nodeType": kind, "cat": "conditions", "comments": [],
+                       "sibling": [other], "next": targets[label], "attributes": attributes}
+            if name is not None:
+                carrier["name"] = name
+            add(carrier, identifier, identifier, depth + 1)
+            walk(targets[label], own_id, own_id, depth + 2)
+
+    walk(templates[0]["id"], None, None, 0)
+    # HighLevel lists branch by branch and numbers level by level.
+    for order, index in enumerate(sorted(range(len(saved)), key=depths.__getitem__)):
+        saved[index]["order"] = order
+    return saved
+
+
 def load_engine():
     root = Path(os.environ.get("AD_TO_TEXT_SKILL44_ROOT") or
                 Path(__file__).resolve().parents[2] / "44-convert-and-flow-operator")
@@ -768,7 +818,7 @@ class Workflow:
 
         def save_steps(identifier, row):
             snapshot(identifier, row, "before-steps")
-            body = self.contract.save_steps_body(draft["name"], draft["templates"], row["version"])
+            body = self.contract.save_steps_body(draft["name"], stored_steps(draft["templates"]), row["version"])
             body["allowMultiple"] = draft["allowMultiple"]
             require_fence()
             require(self.op.put_workflow(identifier, body).ok, "could not confirm guarded draft save")

@@ -289,7 +289,8 @@ class AdvancedCanvasBuildTests(unittest.TestCase):
         reader.gate = SimpleNamespace(check_write=lambda *_, **__: None, SafetyRefused=RuntimeError)
         provider.snapshots = []
         reader.snapshots = SimpleNamespace(capture_payload=lambda *args: provider.snapshots.append(args[2]))
-        reader.contract = SimpleNamespace(save_steps_body=lambda name, templates, version: {},
+        reader.contract = SimpleNamespace(save_steps_body=lambda name, templates, version: {
+                                              "workflowData": {"templates": templates}},
                                           trigger_link_body=lambda tr, root: native_trigger(
                                               conditions=tr["conditions"], location_id=reader.location))
         entry = {"fingerprint": digest(intent), "id": "saved", "state": "intent"}
@@ -358,6 +359,127 @@ class AdvancedCanvasBuildTests(unittest.TestCase):
                 patch("crm.skill44.spec_from_file_location", side_effect=AssertionError("canvas reader loaded")):
             self.create(provider, temp)
         self.assertEqual(len(provider.triggers), 1)
+
+
+class StrictProvider(Provider):
+    """Refuses a save as HighLevel does: a step's parentKey step must list that step in "next"."""
+
+    def __init__(self, *args, change=None):
+        super().__init__(*args)
+        self.change, self.refused = change, None
+
+    def put_workflow(self, _identifier, body):
+        steps = copy.deepcopy(body["workflowData"]["templates"])
+        by_id = {step["id"]: step for step in steps}
+        for step in steps:
+            parent = step.get("parentKey")
+            after = by_id[parent].get("next") if parent else None
+            if parent and step["id"] not in (after if isinstance(after, list) else [after]):
+                self.refused = ('Workflow structure is invalid: parentKey points to "%s" ("undefined") but that '
+                                "node's next does not contain \"%s\"" % (parent, step["id"]))
+                return SimpleNamespace(ok=False)
+        if self.change:
+            self.change(steps)
+        self.row["workflowData"] = {"templates": steps}
+        self.row["allowMultiple"] = body["allowMultiple"]
+        return SimpleNamespace(ok=True)
+
+
+@patch.dict(os.environ, {"AD_TO_TEXT_SKILL44_ROOT": str(SKILL44)})
+class StoredFormSaveTests(unittest.TestCase):
+    """The step save sends the eight stored steps, for every campaign goal."""
+
+    create = AdvancedCanvasBuildTests.create
+
+    def compiled(self, goal):
+        from crm.tests.test_templates import PLAN, compile_sample, settled, templates
+        self.plan = dict(PLAN, goal=goal)
+        with settled():
+            self.draft = compile_sample(self.plan)
+            capture = templates.workflow(self.plan)
+        self.bindings = {"agentId": "agent", "workflowApi": "managed", "workflowDriver": "skill44-draft"}
+        sections = {"workflowCapture": capture, "skill44": {"reference": {"version": 1}}}
+        self.client = SimpleNamespace(scope=None, _section=sections.__getitem__, check_location=lambda: None)
+
+    def empty(self, change=None):
+        provider = StrictProvider([], [], change=change)
+        provider.row.update(locationId=self.plan["locationId"], allowMultiple=self.draft["allowMultiple"],
+                            name=self.draft["name"], parentId=self.draft["folderId"])
+        return provider
+
+    def run_create(self, provider):
+        with tempfile.TemporaryDirectory() as temp:
+            return self.create(provider, temp)
+
+    def test_the_fake_crm_refuses_the_six_step_body(self):
+        self.compiled("book")
+        provider = self.empty()
+        body = {"workflowData": {"templates": self.draft["templates"]}, "allowMultiple": False}
+        self.assertFalse(provider.put_workflow("saved", body).ok)
+        self.assertRegex(provider.refused, "parentKey points to .* that node's next does not contain")
+
+    def test_every_goal_saves_the_stored_form_and_reads_back_as_the_approved_graph(self):
+        from crm.plan import GOALS
+        for goal in GOALS:
+            with self.subTest(goal=goal):
+                self.compiled(goal)
+                approved = copy.deepcopy(self.draft["templates"])
+                provider = self.empty()
+                result = self.run_create(provider)
+                self.assertIsNone(provider.refused)
+                self.assertEqual(self.draft["templates"], approved)  # the compared form is untouched
+                wanted = dict(definition(approved, self.draft["trigger"], self.draft["allowMultiple"]),
+                              name=self.draft["name"], folderId=self.draft["folderId"],
+                              targetActionId=approved[0]["id"])
+                self.assertEqual(result["workflowDigest"], digest(wanted))
+                self.assertEqual(len(provider.row["workflowData"]["templates"]), 8)
+
+    def test_stored_form_matches_the_saved_shape(self):
+        self.compiled("book")
+        guard, condition, tag, bot, claimed_end, declined_end = self.draft["templates"]
+        provider = self.empty()
+        self.run_create(provider)
+        saved = provider.row["workflowData"]["templates"]
+        root, cond, yes, tagged, assigned, done, no, declined = saved
+        self.assertEqual([step["order"] for step in saved], [0, 1, 2, 4, 6, 7, 3, 5])
+        self.assertNotIn("parentKey", root)
+        self.assertEqual(cond["next"], [yes["id"], no["id"]])
+        self.assertNotIn("branches", cond)
+        self.assertEqual((cond["nodeType"], cond["parentKey"]), ("condition-node", guard["id"]))
+        for arm, kind, other, first in ((yes, "branch-yes", no, tag), (no, "branch-no", yes, declined_end)):
+            self.assertEqual((arm["type"], arm["nodeType"], arm["parentKey"], arm["parent"], arm["sibling"],
+                              arm["next"]), ("if_else", kind, cond["id"], cond["id"], [other["id"]], first["id"]))
+        self.assertEqual(yes["id"], condition["attributes"]["branches"][0]["id"])
+        self.assertEqual(no["attributes"], {"else": True})
+        self.assertEqual([(step["parent"], step["parentKey"]) for step in (tagged, assigned, done, declined)],
+                         [(yes["id"], yes["id"]), (yes["id"], tag["id"]), (yes["id"], bot["id"]),
+                          (no["id"], no["id"])])
+        self.assertFalse(any("next" in step for step in (done, declined)))
+
+    def test_the_external_two_steps_stay_guard_then_end(self):
+        from crm.skill44 import normalize_external_templates, stored_steps
+        saved = stored_steps([{"id": "guard", "type": "custom_webhook", "attributes": {}, "order": 0,
+                               "parentKey": None, "next": "end"},
+                              {"id": "end", "type": "end", "attributes": {}, "order": 1, "parentKey": "guard"}])
+        self.assertEqual([step["order"] for step in normalize_external_templates(saved)], [0, 1])
+        self.assertNotIn("parentKey", saved[0])
+
+    def test_a_changed_branch_is_still_caught(self):
+        def swapped(steps):
+            yes, no, declined, tag = steps[2], steps[6], steps[7], steps[3]
+            yes["next"], no["next"] = declined["id"], tag["id"]
+            declined["parentKey"], tag["parentKey"] = yes["id"], no["id"]
+
+        def renamed(steps):
+            steps[1]["attributes"]["branches"][0]["segments"] = []
+
+        for change in (swapped, renamed):
+            with self.subTest(change=change.__name__):
+                self.compiled("guide")
+                provider = self.empty(change)
+                with self.assertRaisesRegex(InstallationBlocked, "trigger withheld"):
+                    self.run_create(provider)
+                self.assertEqual(provider.triggers, [])
 
 
 @patch.dict(os.environ, {"AD_TO_TEXT_SKILL44_ROOT": str(SKILL44)})
