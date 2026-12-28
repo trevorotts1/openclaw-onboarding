@@ -24,6 +24,48 @@ def require(value):
         raise ValueError("Incomplete or conflicting installation input")
 
 
+class SettingError(ValueError):
+    """A refusal whose message names settings only, never values, so it may be shown."""
+
+
+def private_0600(path):
+    """The conditions the pilot launcher puts on a private file."""
+    found = private(path).stat()
+    require(found.st_mode & 0o7777 == 0o600 and found.st_nlink == 1)
+    return Path(path)
+
+
+def keyring_path(receiver):
+    """The one keyring file the receiver writes and Command Center reads."""
+    try:
+        path = receiver["AD_TO_TEXT_GHL_KEYRING"]
+        private_0600(path)
+        require("\n" not in path)
+    except (KeyError, TypeError, OSError, ValueError):
+        raise SettingError("Set AD_TO_TEXT_GHL_KEYRING in the receiver settings to the absolute path "
+                           "of the existing private keyring file (mode 0600).") from None
+    return path
+
+
+def require_board_keyring(env_file, pilot, keyring):
+    """Command Center refuses every signed text unless it reads the receiver's keyring."""
+    env_file = private(env_file)
+    try:
+        if pilot:
+            # Pilot host settings are frozen byte for byte, so the path travels in this file.
+            pointer = private_0600(env_file.with_name("ghl-keyring-path.txt"))
+            require(pointer.read_bytes() == (keyring + "\n").encode())
+        else:
+            require(read_environment(env_file, keyring=True)["AD_TO_TEXT_GHL_KEYRING"] == keyring)
+    except (OSError, ValueError):
+        raise SettingError(
+            "registration/ghl-keyring-path.txt is missing, damaged or differs from the receiver's "
+            "AD_TO_TEXT_GHL_KEYRING. Remove that one file if it exists, then run owner_install.py "
+            "bind again with these receiver settings." if pilot else
+            "Add AD_TO_TEXT_GHL_KEYRING to the Command Center settings file (commandCenterEnvFile) "
+            "with the same path as the receiver's AD_TO_TEXT_GHL_KEYRING.") from None
+
+
 def require_responder(value):
     from crm.responder import RESPONDERS
     require(type(value) is str and value in RESPONDERS)
@@ -225,6 +267,7 @@ def stage(config,root,*,check_only=False):
     if p["pilotOnly"]:
         pinned = read(profile.with_name("state-paths.json"))
         require(pinned == {"stateDir":str(state),"receiverSocket":socket_path})
+    require_board_keyring(config["commandCenterEnvFile"],p["pilotOnly"],keyring_path(inputs["receiver"]))
     session_anchor = nonpilot_session_anchor(config,p,inputs,grant)
     for lane in ("writer","receiver","backfill"):
         require(inputs[lane].get("AD_TO_TEXT_CRM_STATE_DIR",str(state)) == str(state))
@@ -343,8 +386,10 @@ def main():
         try:
             print(json.dumps(preflight(read(args.input)),sort_keys=True,separators=(",",":")))
         except Exception as exc:
-            print(json.dumps({"schema":"ats.provision-check.v1","ok":False,
-                              "error":type(exc).__name__},sort_keys=True,separators=(",",":")))
+            report = {"schema":"ats.provision-check.v1","ok":False,"error":type(exc).__name__}
+            if isinstance(exc,SettingError):
+                report["detail"] = str(exc)
+            print(json.dumps(report,sort_keys=True,separators=(",",":")))
             raise SystemExit(2)
         return
     if args.destination is None:
@@ -359,4 +404,5 @@ if __name__=="__main__":
     try:
         main()
     except Exception as exc:
-        sys.exit("Provisioning stopped. Discard incomplete staging after preserving state. "+type(exc).__name__)
+        sys.exit("Provisioning stopped. Discard incomplete staging after preserving state. "
+                 +(str(exc) if isinstance(exc,SettingError) else type(exc).__name__))

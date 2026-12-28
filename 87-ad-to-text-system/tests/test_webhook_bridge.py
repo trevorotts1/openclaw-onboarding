@@ -10,7 +10,10 @@ import os
 from pathlib import Path
 import stat
 import tempfile
+import threading
+import time
 import unittest
+from unittest.mock import patch
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -18,6 +21,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import webhook_bridge as bridge
 
 KID = "SyntheticKid0001"
+T0 = 1_800_000_000
+DAY = 86400
 PAYLOAD = {
     "locationId": "lab", "messageId": "m-1", "contactId": "c-1",
     "conversationId": "t-1", "to": "+12025550100", "from": "+12025550111",
@@ -139,6 +144,147 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(str(caught.exception), "verification-key-inactive")
         self.assertEqual(calls, [])
         self.assertFalse(json.loads(self.keyring.read_text())["keys"][KID]["active"])
+
+    # --- expiry and renewal ---------------------------------------------------
+    def stored(self, *, expires=T0 + 30 * DAY, active=True, pem=None):
+        self.keyring.write_text(json.dumps({"keys": {KID: {
+            **record_for(KID, pem or self.pem), "active": active, "expiresAt": int(expires)}}}))
+        return self.keyring.read_bytes()
+
+    def key(self):
+        return json.loads(self.keyring.read_text())["keys"][KID]
+
+    def ring(self, day, fetch):
+        return bridge.VerifiedKeyring(self.keyring, fetch=fetch, now=lambda: T0 + day * DAY)
+
+    def test_expired_key_is_fetched_again_and_renewed(self):
+        for day, state in ((29, "present"), (30, "refreshed"), (31, "refreshed"), (365, "refreshed")):
+            with self.subTest(day=day):
+                self.stored()
+                fetch, calls = self.fetch_ok()
+                out = self.ring(day, fetch).ensure(KID, self.signature, self.raw)
+                self.assertEqual(out["state"], state)
+                self.assertEqual(len(calls), 0 if state == "present" else 1)
+                self.assertEqual(self.key()["expiresAt"], T0 + (30 if state == "present" else day + 30) * DAY)
+
+    def test_revoked_key_stays_refused_after_expiry(self):
+        before = self.stored(active=False)
+        fetch, calls = self.fetch_ok()
+        with self.assertRaisesRegex(bridge.BridgeRefused, "verification-key-inactive"):
+            self.ring(31, fetch).ensure(KID, self.signature, self.raw)
+        self.assertEqual((calls, self.keyring.read_bytes()), ([], before))
+
+    def test_changed_key_is_stored_only_if_the_signature_verifies_with_it(self):
+        def changed(kid, api_key):
+            return record_for(KID, self.other_pem)
+
+        before = self.stored()
+        with self.assertRaisesRegex(bridge.BridgeRefused, "webhook-signature-invalid"):
+            self.ring(31, changed).ensure(KID, self.signature, self.raw)
+        self.assertEqual(self.keyring.read_bytes(), before)
+        signature = make_signed(self.other_private)[2]
+        self.assertEqual(self.ring(31, changed).ensure(KID, signature, self.raw)["state"], "refreshed")
+        self.assertEqual(self.key()["publicKey"], self.other_pem)
+
+    def test_failed_or_wrong_fetch_keeps_the_expired_record(self):
+        def down(kid, api_key):
+            raise bridge.BridgeRefused("verification-key-lookup-unavailable")
+
+        for name, fetch in (("down", down), ("other kid", lambda *a: record_for("OtherKid", self.pem)),
+                            ("empty", lambda *a: {}), ("not a key", lambda *a: record_for(KID, "text"))):
+            with self.subTest(name):
+                before = self.stored()
+                with self.assertRaises(bridge.BridgeRefused):
+                    self.ring(31, fetch).ensure(KID, self.signature, self.raw)
+                self.assertEqual(self.keyring.read_bytes(), before)
+
+    def together(self, call):
+        errors = []
+
+        def run():
+            try:
+                call()
+            except Exception as error:
+                errors.append(error)
+
+        threads = [threading.Thread(target=run) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertEqual(errors, [])
+
+    def test_two_callbacks_renew_an_expired_key_once(self):
+        self.stored()
+        fetch, calls = self.fetch_ok()
+
+        def slow(kid, api_key):
+            time.sleep(0.2)
+            return fetch(kid, api_key)
+
+        self.together(lambda: self.ring(31, slow).ensure(KID, self.signature, self.raw))
+        self.assertEqual((len(calls), self.key()["expiresAt"]), (1, T0 + 61 * DAY))
+
+    def test_refresh_renews_only_an_unchanged_key_that_is_about_to_expire(self):
+        changed = lambda *a: record_for(KID, self.other_pem)
+        fetch, calls = self.fetch_ok()
+        for name, day, kwargs, source in (("too early", 22, {}, fetch), ("expired", 30, {}, fetch),
+                                          ("revoked", 29, {"active": False}, fetch),
+                                          ("changed key", 29, {}, changed)):
+            with self.subTest(name):
+                before = self.stored(**kwargs)
+                self.ring(day, source).refresh({})
+                self.assertEqual(self.keyring.read_bytes(), before)
+        self.assertEqual(calls, [])
+        for day in (23, 29):
+            with self.subTest(day=day):
+                self.stored()
+                self.ring(day, fetch).refresh({})
+                self.assertEqual(self.key()["expiresAt"], T0 + (day + 30) * DAY)
+
+    def test_failed_refresh_keeps_the_record_and_retries_hourly(self):
+        calls, attempts = [], {}
+
+        def down(kid, api_key):
+            calls.append(kid)
+            raise bridge.BridgeRefused("verification-key-lookup-unavailable")
+
+        before = self.stored()
+        for seconds in (0, 25, 3599, 3600):
+            self.ring(29 + seconds / DAY, down).refresh(attempts)
+        self.assertEqual((len(calls), self.keyring.read_bytes()), (2, before))
+
+    def test_two_refreshes_at_once_leave_one_renewed_record(self):
+        self.stored()
+        both = threading.Barrier(2, timeout=5)
+
+        def fetch(kid, api_key):
+            both.wait()
+            return record_for(KID, self.pem)
+
+        with patch.object(bridge.VerifiedKeyring, "_write", autospec=True,
+                          side_effect=bridge.VerifiedKeyring._write) as write:
+            self.together(lambda: self.ring(29, fetch).refresh({}))
+        self.assertEqual((write.call_count, self.key()["expiresAt"]), (1, T0 + 59 * DAY))
+
+    def test_route_report_renews_the_key_of_an_install_without_traffic(self):
+        import connection
+        import receiver
+
+        class Stop(BaseException):
+            pass
+
+        start = time.time()
+        self.stored(expires=start + DAY)
+        fetch, calls = self.fetch_ok()
+        with patch.dict(os.environ, {"AD_TO_TEXT_GHL_KEYRING": str(self.keyring)}), \
+                patch.object(bridge, "fetch_verification_key", fetch), \
+                patch.object(connection, "post"), \
+                patch.object(receiver.ROUTE_REPORT_WAKE, "wait", side_effect=Stop), \
+                self.assertRaises(Stop):
+            receiver.route_reports()
+        self.assertEqual(len(calls), 1)
+        self.assertGreaterEqual(self.key()["expiresAt"], int(start) + 30 * DAY)
 
     def test_existing_keys_are_preserved_when_adding_another(self):
         doc = {"keys": {"OtherKid": {**record_for("OtherKid", self.other_pem),
