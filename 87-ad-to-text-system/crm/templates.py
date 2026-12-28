@@ -14,7 +14,7 @@ from uuid import NAMESPACE_URL, uuid5
 from .captured import _resolve
 from .domain import _BACKEND
 from .highlevel import native_id
-from .journal import InstallationBlocked, digest
+from .journal import InstallationBlocked, NoRecipe, digest
 from .plan import identity, is_external
 from .routes import supported_routes
 
@@ -78,7 +78,7 @@ def recipe(name, values):
     """
     recipes = _load("recipes")
     if name not in recipes:
-        raise InstallationBlocked(
+        raise NoRecipe(
             f"No reviewed click recipe for {name} ships yet. Its screen steps have not been recorded and checked.")
     for key in _IDS:
         if key in values:

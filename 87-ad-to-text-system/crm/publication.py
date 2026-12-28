@@ -11,8 +11,8 @@ from urllib.parse import urlsplit
 from .domain import IN_RUN, page_record, recipe_values
 from .fence import require_fence
 from .highlevel import native_id
-from .journal import InstallationBlocked
-from .native import _load_skill6, read_draft
+from .journal import InstallationBlocked, NoRecipe, WriteRefused
+from .native import _load_skill6, managed_page, read_draft
 from .plan import https, identity, valid_page_fields
 
 
@@ -163,12 +163,93 @@ def _build_page(client, name, plan, bindings):
     return {**recipe, **known, "approvalRef": approval, "evidenceRoot": str(root)}
 
 
+def _by_hand(client, plan, bindings):
+    """No click recipe ships, so a person presses Publish. The owner's yes and Skill 6's gate still come first."""
+    _load_skill6()
+    location, page_id = native_id(client.location), native_id(bindings.get("pageId"))
+    url, content = plan.get("url"), bindings.get("pageContentDigest")
+    if not url or bindings.get("url") != url:
+        raise InstallationBlocked("The page is not bound to the approved address")
+    approval, root = _page_evidence(page_id).binding(client.state_root, location, page_id, url, content)
+    capture = {"pageId": page_id, "url": url, "pageContentDigest": content, "approvalRef": approval,
+               "evidenceRoot": str(root), "editorUrl": f"{client.origin}/v2/location/{location}/page-builder/{page_id}"}
+    _approve(client, "page-publish", plan, capture)
+    return capture
+
+
 def ready(client, name, plan, bindings):
+    """The checks before anything can make the page public. Returns the by-hand record when no recipe ships."""
     # Pause and resume need a recorded paused notice, so they stay capture-only.
     if name == "page-publish":
-        page_record(client, name, plan, lambda: _build_page(client, name, plan, bindings),
-                    lambda: _ready(client, name, plan, bindings))
+        try:
+            page_record(client, name, plan, lambda: _build_page(client, name, plan, bindings),
+                        lambda: _ready(client, name, plan, bindings))
+        except NoRecipe:
+            return _by_hand(client, plan, bindings)
     _ready(client, name, plan, bindings)
+    return None
+
+
+def _hand_publish(client, plan, bindings, capture):
+    """Read only: the editor's page record, its saved draft and the public address must all show this page live."""
+    _, ui = _load_skill6()
+    from ghl_publish_approval import require_published
+    from ghl_rest_canvas import page_type_at_pointer
+    page_id, location = capture["pageId"], client.location
+    click = (f'in the CRM open Sites, then Funnels, folder "{plan["folder"]}", funnel "{plan["name"]}", step '
+             f'"{plan["name"]} SMS", press Edit, press Publish, then press Retry in Command Center (the build '
+             "already connected your domain, so leave that as it is).")
+    path = f"/funnels/page/{page_id}"
+    hosts = ("backend.leadconnectorhq.com", "services.leadconnectorhq.com", urlsplit(client.origin).netloc)
+    seen = []
+
+    def keep(response):
+        # The editor's own GET; nothing here builds a private request.
+        url = urlsplit(response.url)
+        if response.request.method == "GET" and url.netloc in hosts and url.path == path:
+            seen.append(response)
+
+    scope = {"location_id": location, "location_name": client.location_name, "start_url": capture["editorUrl"]}
+    with managed_page(client, plan) as page:
+        page.on("response", keep)
+        try:
+            draft = read_draft(page, ui, scope, page_id)
+        finally:
+            page.remove_listener("response", keep)
+        try:
+            response = seen[-1]
+            if response.status != 200 or response.from_service_worker or response.request.redirected_from:
+                raise ValueError
+            record = response.json()
+            version = record["pageVersion"]
+            if type(version) is not int or version < 1:
+                raise ValueError
+        except Exception:
+            raise InstallationBlocked(
+                "The CRM's own record of this landing page could not be read, so nothing proves it is published; "
+                "press Retry in Command Center, and if it stops here again send this to your operator.") from None
+    expected = (("_id", page_id), ("id", page_id), ("locationId", location),
+                ("funnelId", bindings.get("funnelId")), ("stepId", bindings.get("stepId")))
+    if record.get("deleted") is True or any(key in record and record[key] != value for key, value in expected):
+        raise InstallationBlocked(
+            "The CRM's page record is for a deleted or different page, funnel or account, so it was not accepted.")
+    if draft is None or hashlib.sha256(draft[1].encode()).hexdigest() != capture["pageContentDigest"]:
+        raise InstallationBlocked(
+            "The page saved in the CRM is not the approved page, so do not press Publish; send this to your operator.")
+    page_type = page_type_at_pointer(record)
+    if page_type not in ("published", "live"):
+        raise InstallationBlocked(f"The newest saved version of your landing page is not published yet, so {click}")
+    try:
+        _public(plan, draft[1], False)
+    except Exception:
+        raise InstallationBlocked(
+            f"{plan['url']} does not serve exactly the approved text button and code yet, so {click}") from None
+    actual = {"page_id": page_id, "location_id": location, "page_version": version, "page_type": page_type,
+              "url": plan["url"], "source": "GET " + path, "observed_at": datetime.now(timezone.utc).isoformat()}
+    require_published(capture["approvalRef"], actual, location_id=location, page_id=page_id,
+                      evidence_root=capture["evidenceRoot"])
+    return {"url": plan["url"], "published": True, "pausedNotice": False,
+            "pageContentDigest": capture["pageContentDigest"], "pageVersion": version}
 
 
 def _ready(client, name, plan, bindings):
@@ -185,7 +266,11 @@ def _ready(client, name, plan, bindings):
 
 
 def page_operation(client, name, plan, bindings, mutate):
-    ready(client, name, plan, bindings)
+    hand = ready(client, name, plan, bindings)
+    if hand:
+        if mutate:
+            raise WriteRefused("Nothing here can press Publish; publish the page in the CRM, then press Retry.")
+        return _hand_publish(client, plan, bindings, hand)
     _, ui = _load_skill6()
     capture, expected, source = _validate(client, name, plan, bindings)
     _approve(client, name, plan, capture)

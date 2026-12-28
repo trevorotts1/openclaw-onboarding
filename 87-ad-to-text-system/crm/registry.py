@@ -368,8 +368,6 @@ def missing_inputs(profile, *, goal, phase, command=None):
                 or (command == "resume" and (type(command_revision) is not int or command_revision < 1
                                              or "mutation" in domain))):
             missing.add("pageOperations/funnel-domain")
-    if not command and phase == "publish" and "page-publish" not in profile.get("pageOperations", {}):
-        missing.add("pageOperations/page-publish")
     if command in ("pause", "archive", "restore", "rollback"):
         missing = {k for k in ("appOrigin", "locationName", "target", "routes") if k not in profile}
         if routes.get("workflowDriver") == "skill44-draft" and "skill44" not in profile:

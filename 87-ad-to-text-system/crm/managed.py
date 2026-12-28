@@ -735,6 +735,9 @@ class ManagedClient:
                 if (not isinstance(observed.get("definition"), dict)
                         or workflow_digest(observed["definition"], self) != bindings.get("workflowDigest")):
                     raise InstallationBlocked("Captured provider workflow graph differs from the approved deployment")
+            # Raise rather than return None: nothing is clicked on a state the CRM has not named.
+            if name == "workflow-draft" and observed.get("statusUnset"):
+                raise InstallationBlocked("The CRM shows no status for this automation, so it is not proven stopped")
             if (name == "workflow-published" and observed.get("status") == "published"
                     and not _is_external(plan, bindings)):
                 # A person can press Publish in the CRM, so an already published guard is checked too.
