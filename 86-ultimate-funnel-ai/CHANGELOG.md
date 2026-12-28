@@ -1,7 +1,12 @@
-## [v1.0.22] - December 28, 2026
+## [v1.0.23] - December 28, 2026
 
 ### Changed
 - The shared picture question (`ufa/adapters/skill71/writing.py` `picture_question`) now tells the owner before the yes that the look refuses a page whose pictures hold writing too small to read on a phone, and asks for pictures whose writing reads on a phone or pictures without writing. The rule itself is unchanged.
+
+## [v1.0.22] - December 28, 2026
+
+### Fixed
+- `INSTRUCTIONS.md` (section 7) and `SKILL.md`: if an answer is refused, tell the owner plainly what was not saved and why, and never say it was saved; a pending yes is not a refusal, so show its exact words and ask for the yes. Version bump 1.0.21 -> 1.0.22: `skill-version.txt`, `SKILL.md` frontmatter, `INSTALL.md`, `QC.md`, `CORE_UPDATES.md`.
 
 ## [v1.0.21] - December 26, 2026
 
