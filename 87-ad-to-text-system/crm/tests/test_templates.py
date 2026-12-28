@@ -18,6 +18,7 @@ from crm.journal import InstallationBlocked
 from crm.managed import ManagedClient
 from crm.native import _load_skill6
 from crm.plan import FOLDER, identity
+from crm.routes import verify_saved_graph
 
 ROOT = Path(__file__).resolve().parents[3]
 SKILL44 = ROOT / "44-convert-and-flow-operator"
@@ -37,17 +38,11 @@ RECIPE = {"appOrigin": "https://app.example.test", "locationId": "loc", "url": P
 BINDINGS = {key: RECIPE[key] for key in ("funnelFolderId", "funnelId", "stepId", "pageId")}
 
 
-def settled():
-    """Stand in for gap A only: what the real end step must name is not known."""
-    real = templates._load
-
-    def load(name):
-        value = real(name)
-        if name == "workflow":
-            for role in ("claimedEnd", "declinedEnd"):
-                value["nodes"][role]["attributes"]["workflow_id"] = ["sample"]
-        return value
-    return patch.object(templates, "_load", load)
+def workflow_ids(value):
+    """Every workflow_id held anywhere in a record."""
+    if isinstance(value, dict):
+        return ([value["workflow_id"]] if "workflow_id" in value else []) + workflow_ids(list(value.values()))
+    return [found for item in value for found in workflow_ids(item)] if isinstance(value, list) else []
 
 
 FORBIDDEN = {
@@ -148,25 +143,30 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("assignment", capture["nodes"])
         self.assertEqual(capture["nodes"]["guard"]["attributes"]["webhookResponse"], {
             "data": {"decision": "claimed", "campaignId": "$ATS.CAMPAIGN_ID", "revision": "$ATS.REVISION"},
-            "status": 200})
+            "status": 200, "headers": {}, "isSampleRequested": True, "loading": False, "recordType": "contact"})
         self.assertNotIn("contact_detail\", \"conditionSubType", json.dumps(capture))
         conditions = capture["nodes"]["eligible"]["attributes"]["branches"][0]["segments"][0]["conditions"]
         self.assertEqual([c["conditionType"] for c in conditions], ["custom_webhook"] * 3)
 
-    def test_unsettled_end_steps_refuse_in_plain_words_and_at_compile(self):
-        with self.assertRaisesRegex(InstallationBlocked, "end steps are not settled"):
-            templates.require_settled(templates.workflow(PLAN))
-        with self.assertRaisesRegex(InstallationBlocked, "unbound template input"):
-            compile_sample(PLAN)
+    def test_no_shipped_end_step_names_a_literal_workflow(self):
+        held = [ids for path in SHIPPED if path.suffix == ".json" for ids in workflow_ids(json.loads(path.read_text()))]
+        self.assertEqual(held, [["$ATS.THIS_WORKFLOW"]] * 2)
 
-    def test_native_draft_compiles_once_end_steps_are_given(self):
-        with settled():
-            templates.require_settled(templates.workflow(PLAN))
-            draft = compile_sample(PLAN)
-            unpinned = {**templates.guard(PLAN), "connectionRef": "fixture-connection"}
-            self.assertEqual(len(compile_sample(PLAN, guard=unpinned)["templates"]), 6)
+    def test_a_capture_naming_another_workflow_does_not_compile(self):
+        for named in (["sample"], ["$ATS.THIS_WORKFLOW", "sample"], [], "$ATS.THIS_WORKFLOW"):
+            capture = templates.workflow(PLAN)
+            capture["nodes"]["claimedEnd"]["attributes"]["workflow_id"] = named
+            with self.subTest(named=named), self.assertRaisesRegex(InstallationBlocked, "this workflow only"):
+                compile_sample(PLAN, capture=capture)
+
+    def test_native_draft_compiles_as_shipped(self):
+        templates.require_settled(templates.workflow(PLAN))
+        draft = compile_sample(PLAN)
+        unpinned = {**templates.guard(PLAN), "connectionRef": "fixture-connection"}
+        self.assertEqual(len(compile_sample(PLAN, guard=unpinned)["templates"]), 6)
         steps = {step["type"]: step["attributes"] for step in draft["templates"]}
         self.assertEqual(len(draft["templates"]), 6)
+        self.assertEqual(workflow_ids(draft["templates"]), [["$ATS.THIS_WORKFLOW"]] * 2)
         self.assertEqual(json.loads(steps["custom_webhook"]["body"]["rawData"])["revision"], 2)
         self.assertEqual(steps["custom_webhook"]["webhookResponse"]["data"],
                          {"decision": "claimed", "campaignId": "job", "revision": "2"})
@@ -174,6 +174,31 @@ class WorkflowTests(unittest.TestCase):
         conditions = steps["if_else"]["branches"][0]["segments"][0]["conditions"]
         self.assertEqual([c["conditionValue"] for c in conditions], ["claimed", "job", "2"])
         self.assertNotIn("${", json.dumps(draft))
+
+    def test_only_the_skill44_route_accepts_the_end_step_marker(self):
+        draft = compile_sample(PLAN)
+        capture = templates.workflow(PLAN)
+        capture["nodes"]["assignment"] = skill44.ASSIGNMENT
+        capture["trigger"] = skill44.TRIGGER
+        guard = {**templates.guard(PLAN), "connectionRef": "fixture-connection"}
+        for version, managed in (("managed", True), ("v3", False)):
+            route = {**capture, "version": version}
+            literal = copy.deepcopy(route)
+            for role in ("claimedEnd", "declinedEnd"):
+                literal["nodes"][role]["attributes"]["workflow_id"] = ["own"]
+            for named in ("$ATS.THIS_WORKFLOW", "own", "other"):
+                steps = copy.deepcopy(draft["templates"])
+                for step in steps:
+                    if step["type"] == "remove_from_workflow":
+                        step["attributes"]["workflow_id"] = [named]
+                    if step["type"] == skill44.ASSIGNMENT["type"]:
+                        step["attributes"]["status"] = "Active"  # what a route without the driver saves
+                graph = skill44.definition(steps, draft["trigger"], draft["allowMultiple"])
+                with self.subTest(version=version, named=named):
+                    with self.assertRaisesRegex(InstallationBlocked, "Unknown value"):
+                        verify_saved_graph(PLAN, {"agentId": "agent"}, route, guard, graph, managed=managed)
+                    if named == "own":  # control: nothing else in this graph is refused
+                        verify_saved_graph(PLAN, {"agentId": "agent"}, literal, guard, graph, managed=managed)
 
     def test_external_draft_compiles_without_waiting_for_end_steps(self):
         templates.require_settled(templates.workflow(EXTERNAL))
@@ -185,13 +210,12 @@ class WorkflowTests(unittest.TestCase):
                        lambda v: v["nodes"]["eligible"]["attributes"]["branches"][0]["segments"][0]["conditions"].pop(),
                        lambda v: v["nodes"]["attribute"]["attributes"].update(tags=["not-in-the-manifest"]),
                        lambda v: v.update(claimedBranch="no")):
-            with settled():
-                broken = templates._load("workflow")
-                damage(broken)
-                real = templates._load
-                load = lambda name: copy.deepcopy(broken) if name == "workflow" else real(name)
-                with patch.object(templates, "_load", load), self.assertRaises(InstallationBlocked):
-                    compile_sample(PLAN)
+            broken = templates._load("workflow")
+            damage(broken)
+            real = templates._load
+            load = lambda name: copy.deepcopy(broken) if name == "workflow" else real(name)
+            with patch.object(templates, "_load", load), self.assertRaises(InstallationBlocked):
+                compile_sample(PLAN)
 
     def test_readback_accepts_an_old_number_and_a_new_text_sample_reply(self):
         from crm.routes import by_meaning

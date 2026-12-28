@@ -70,6 +70,11 @@ def _beyond_the_code_block(data):
     return sorted(found)
 
 
+def editor_address(url):
+    """The page editor loads at /location/...; the same address under /v2 never loaded in the live CRM."""
+    return url.replace("/v2/location/", "/location/", 1).rstrip("/")
+
+
 def read_draft(page, ui, scope, page_id):
     """Read the saved draft from a fresh load of its editor (scope["start_url"]). None while it is still blank.
 
@@ -82,14 +87,12 @@ def read_draft(page, ui, scope, page_id):
         if response.request.method == "GET" and f"/page/{page_id}/page-data-" in unquote(response.url):
             loaded.append(response)
 
-    def plain(url):
-        return url.replace("/v2/location/", "/location/").rstrip("/")
-
     page.on("response", keep)
     try:
-        page.goto(scope["start_url"], wait_until="domcontentloaded", timeout=45000)
+        start = editor_address(scope["start_url"])  # an earlier run may have saved the /v2 form
+        page.goto(start, wait_until="domcontentloaded", timeout=45000)
         ui.page_builder_ready(page)
-        if plain(page.url) != plain(scope["start_url"]):
+        if editor_address(page.url) != start:
             raise InstallationBlocked("The reopened editor belongs to another native page")
         ui.assert_tenant(page, {**scope, "start_url": page.url})
         frame = ui.builder(page)

@@ -59,7 +59,11 @@
       "campaignId": "$ATS.CAMPAIGN_ID",
       "revision": "$ATS.REVISION"
      },
-     "status": 200
+     "status": 200,
+     "headers": {},
+     "isSampleRequested": true,
+     "loading": false,
+     "recordType": "contact"
     },
     "connection": "$ATS.CONNECTION_REF"
    }
@@ -219,7 +223,7 @@
    "attributes": {
     "type": "remove_from_workflow",
     "workflow_id": [
-     "$ATS.WORKFLOW_ID"
+     "$ATS.THIS_WORKFLOW"
     ]
    }
   },
@@ -228,7 +232,7 @@
    "attributes": {
     "type": "remove_from_workflow",
     "workflow_id": [
-     "$ATS.WORKFLOW_ID"
+     "$ATS.THIS_WORKFLOW"
     ]
    }
   }
