@@ -26,7 +26,7 @@
 # GUARANTEES
 #   * ONE accepted change: MC_API_TOKEN / WEBHOOK_SECRET now equal to the Command
 #     Center's .env.local (run-full-install.sh realigns them). Set
-#     PREFLIGHT_CC_ENV_LOCAL when that file is not under a default path.
+#     PREFLIGHT_CC_ENV_LOCAL when shared-utils/cc_paths.py cannot find that file.
 #   * FAIL-CLOSED everywhere: any read/parse error, a missing/corrupt snapshot,
 #     an unreadable store, or an unknown mode -> refuse (nonzero). Silence is
 #     never treated as success.
@@ -167,26 +167,13 @@ _fingerprint() {
 }
 
 # ---- the one accepted change -----------------------------------------------
-_cc_env_local() {
-  if [ -n "${PREFLIGHT_CC_ENV_LOCAL:-}" ]; then printf '%s' "$PREFLIGHT_CC_ENV_LOCAL"; return 0; fi
-  local home d
-  home="$(_default_home)"
-  for d in ${CC_APP_DIR:+"$CC_APP_DIR"} "$home/projects/command-center" "$home/projects/mission-control"; do
-    if [ -f "$d/.env.local" ] \
-       && grep -q '"name"[[:space:]]*:[[:space:]]*"mission-control"' "$d/package.json" 2>/dev/null; then
-      printf '%s' "$d/.env.local"; return 0
-    fi
-  done
-  return 0
-}
-
 # Puts the snapshot line back into the CURRENT manifest for a store whose only
 # change is the realign. Anything it cannot prove stays drift.
 _accept_cc_realign() {
   local cur="$1" storelist="$2" cc align label kind state hash line was path good
   align="$(dirname "${BASH_SOURCE[0]}")/../../shared-utils/cc_token_align.py"
-  cc="$(_cc_env_local)"
-  { [ -n "$cc" ] && [ -f "$align" ] && command -v python3 >/dev/null 2>&1; } || return 0
+  cc="${PREFLIGHT_CC_ENV_LOCAL:-}"   # empty: the helper asks shared-utils/cc_paths.py
+  { [ -f "$align" ] && command -v python3 >/dev/null 2>&1; } || return 0
   : > "$TMPDIR_G/accepted.manifest" || die "cannot write manifest"
   while IFS="$(printf '\t')" read -r label kind state hash; do
     line="$(printf '%s\t%s\t%s\t%s' "$label" "$kind" "$state" "$hash")"

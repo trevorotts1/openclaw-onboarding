@@ -132,8 +132,19 @@ def split(envf, files):
     return 1 if differ else 0
 
 
+def env_local(given):
+    """The given .env.local, else the one in the folder cc_paths resolves."""
+    if given:
+        return given
+    from cc_paths import cc_dir
+    home = os.environ.get("PREFLIGHT_HOME")
+    found = os.environ.get("CC_APP_DIR") or cc_dir(os.path.join(home, ".openclaw") if home else None)
+    folder = str(found) if found else os.path.join(os.path.expanduser("~"), "projects", "mission-control")
+    return os.path.join(folder, ".env.local")
+
+
 def guard_file(before, after, envf):
-    want = source(envf)
+    want = source(env_local(envf))
     old, new = (read(p).splitlines(keepends=True) for p in (before, after))
     if len(old) != len(new):
         return 1
@@ -148,7 +159,7 @@ def guard_file(before, after, envf):
 
 def guard_env(key, envf):
     live = os.environ.get(key, "").encode()
-    return 0 if key in KEYS and live and live == source(envf).get(key) else 1
+    return 0 if key in KEYS and live and live == source(env_local(envf)).get(key) else 1
 
 
 def main(argv):

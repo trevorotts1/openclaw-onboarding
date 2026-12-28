@@ -51,7 +51,6 @@ class Box:
         self.app = self.root / "projects" / "mission-control"
         (self.oc / "secrets").mkdir(parents=True)
         self.app.mkdir(parents=True)
-        (self.app / "package.json").write_text('{"name": "mission-control"}')
         self.cc = self.app / ".env.local"
         self.env = self.oc / "secrets" / ".env"
         self.secrets_env = self.oc / "secrets" / "secrets.env"
@@ -183,7 +182,7 @@ class Align(unittest.TestCase):
         box = self.box()
         box.guard("snapshot", live=OLD)
         self.assertEqual(box.guard("verify", live="invented-third-555")[0], 1)
-        (box.app / "package.json").unlink()
+        box.cc.unlink()
         self.assertEqual(box.guard("verify", live=NEW)[0], 1)
 
 
