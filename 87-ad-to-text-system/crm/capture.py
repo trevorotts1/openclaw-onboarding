@@ -169,15 +169,20 @@ def _workflow_needs(plan):
     return {kind: sorted(set(names)) for kind, names in needs.items() if names}
 
 
-def _names(rows):
+def _names(rows, keys=("name", "id", "fieldKey")):
     found = set()
     for row in rows:
-        if isinstance(row, dict):
-            for key in ("name", "id", "fieldKey"):
-                if isinstance(row.get(key), str):
-                    found.add(row[key])
-                    found.add(row[key].removeprefix("contact."))
+        for key in keys:
+            if isinstance(row.get(key), str):
+                found.add(row[key])
+                found.add(row[key].removeprefix("contact."))
     return found
+
+
+def _live(rows, loc):
+    """A deleted row, or one from another account, does not count."""
+    return [row for row in rows if isinstance(row, dict) and row.get("locationId", loc) == loc
+            and not row.get("deleted")]
 
 
 def crm_facts(api, plan, missing):
@@ -198,6 +203,14 @@ def crm_facts(api, plan, missing):
                 and calendar.get("isActive") is True and calendar.get("widgetSlug")
                 and type(calendar.get("slotDuration")) is int,
                 "The campaign's calendar is not active or complete in the CRM.")
+        require(not calendar.get("deleted"), "The campaign's calendar is deleted in the CRM. "
+                "Pick a current one, then run again.")
+        require(calendar["slotDuration"] >= 1, "The calendar's appointment length (slotDuration) must be "
+                "above zero. Fix it in the CRM, then run again.")
+        zone = plan["goalFields"]["timeZone"]
+        other = [str(calendar[k]) for k in ("timezone", "timeZone") if k in calendar and calendar[k] != zone]
+        require(not other, f"The calendar's time zone ({', '.join(other)}) differs from the campaign's "
+                f"({zone}). Fix it in the CRM, then run again.")
         link = plan["goalFields"]["bookingLink"]
         require(https(link).path.rstrip("/") == "/widget/bookings/" + calendar["widgetSlug"],
                 "The booking link does not belong to the campaign's calendar.")
@@ -221,10 +234,10 @@ def crm_facts(api, plan, missing):
         if not wanted:
             continue
         what, path, field, query = sources[kind]
-        rows = _get(api, what, path, field, **query)
-        if kind == "pipelines":
-            rows = [*rows, *(s for row in rows if isinstance(row, dict) for s in row.get("stages") or [])]
-        found = _names(rows)
+        rows = _live(_get(api, what, path, field, **query), loc)
+        if kind == "pipelines":  # only a stage counts, never a pipeline's own name
+            rows = _live([s for row in rows for s in row.get("stages") or []], loc)
+        found = _names(rows, ("name",)) if kind == "tags" else _names(rows)
         missing += [f'The workflow needs {labels[kind]} "{name}". Create it in the CRM, then run again.'
                     for name in wanted if name not in found]
         if kind == "custom_fields" and plan["goal"] == "qualify":
@@ -344,8 +357,8 @@ def _cut(text, limit):
 def _seo(plan, job, answers):
     offer = " ".join(plan["offer"].split())
     words = re.findall(r"[\w']+", offer)
-    keywords = answers.get("seoKeywords") or [plan["founder"], "text me",
-                                              offer if len(words) <= 6 else " ".join(words[:3])]
+    given = answers.get("seoKeywords")
+    keywords = given or [plan["founder"], "text me", offer if len(words) <= 6 else " ".join(words[:3])]
     require(isinstance(keywords, list) and all(isinstance(k, str) and k.strip() for k in keywords)
             and len({k.strip().casefold() for k in keywords}) >= 3,
             "Answer 'seoKeywords' with three different phrases that appear on the page.")
@@ -353,7 +366,8 @@ def _seo(plan, job, answers):
     return {"title": _cut(offer, 70), "description": _cut(facts, 155), "keywords": keywords,
             "author": plan["founder"], "canonical": plan["url"], "canonical_host": https(plan["url"]).hostname,
             "page_copy": f"{offer}. {facts}", "author_source": "campaign founder answer",
-            "keyword_source": "words from the approved campaign wording; no keyword research was done"}
+            "keyword_source": ("phrases the owner supplied; not checked against the page and not researched" if given
+                               else "words from the approved campaign wording; no keyword research was done")}
 
 
 def build(job, plan, facts, answers, missing):
@@ -487,7 +501,9 @@ def summary(records, plan, profile, value_digest=None):
                   f"A person takes over: {plan['owner']} (backup {plan['backupOwner']})."]
     seo = records["seo"]
     lines += ["", f"Page search title: {seo['title']}", f"Page search description: {seo['description']}",
-              "Page keywords (from your campaign wording, not researched): " + ", ".join(seo["keywords"]),
+              "Page keywords (" + ("the ones you supplied, not checked against the page"
+                                   if seo["keyword_source"].startswith("phrases the owner")
+                                   else "from your campaign wording, not researched") + "): " + ", ".join(seo["keywords"]),
               "", "This prepares one draft workflow" + (" and one assistant" if capture else "")
               + ". By itself it sends nothing and publishes nothing.",
               f"Attaching the domain makes the saved page reachable at its address: {plan['url']}",

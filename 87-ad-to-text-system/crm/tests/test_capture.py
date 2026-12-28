@@ -64,6 +64,7 @@ class Crm:
     def __init__(self):
         self.calls, self.fail, self.session_down = [], {}, False
         self.tags = [{"name": "ats-priority-ab1u"}]
+        self.calendar = {}  # changes to the calendar reply
         self.fields = [{"id": "fieldsample", "name": "Garden size", "fieldKey": "contact.garden_size"}]
         self.sample = [{"id": "sampleflow", "name": capture.SAMPLE, "locationId": LOC, "deleted": False}]
 
@@ -85,7 +86,8 @@ class Crm:
             body = {"pipelines": [{"name": "Sales", "stages": [{"name": "Interested"}]}]}
         elif url.path == "/calendars/calsample":
             body = {"calendar": {"id": "calsample", "locationId": LOC, "isActive": True,
-                                 "widgetSlug": "garden", "slotDuration": 30}}
+                                 "widgetSlug": "garden", "slotDuration": 30,
+                                 **self.calendar}}
         else:
             raise AssertionError("unexpected path " + url.path)
         return contextlib.closing(io.BytesIO(json.dumps(body).encode()))
@@ -249,6 +251,19 @@ class FullRunTests(Base):
         _, text = self.run_tool()
         self.assertIn("not assigned to a CRM user", text)
 
+    def test_keywords_are_labelled_by_where_they_came_from(self):
+        for given, label, source in (
+                (None, "from your campaign wording, not researched", "words from the approved campaign wording"),
+                (["garden plan", "small garden", "visit"], "the ones you supplied", "phrases the owner supplied")):
+            self.answers["seoKeywords"] = given
+            job = capture.job_from_board(self.board(), self.profile)
+            plan = install_plan(job, "scope only")
+            seo = capture._seo(plan, job, self.answers)
+            _, text = self.run_tool()
+            with self.subTest(given=given):
+                self.assertTrue(seo["keyword_source"].startswith(source))
+                self.assertIn(f"Page keywords ({label}", text)
+
     def test_unsettled_end_steps_keep_records_and_refuse(self):
         self.end_steps.stop()
         code = self.code_for()
@@ -397,6 +412,25 @@ class RefusalTests(Base):
         self.crm.tags = []
         self.refused('The workflow needs tag "ats-priority-ab1u". Create it in the CRM, then run again.')
 
+    def test_a_tag_that_is_deleted_or_from_another_account_is_refused(self):
+        name = "ats-priority-ab1u"
+        for row in ({"name": name, "locationId": "otherloc"}, {"name": name, "deleted": True},
+                    {"name": "another tag", "id": name}):
+            self.crm.tags = [row]
+            with self.subTest(row=row):
+                self.refused(f'The workflow needs tag "{name}".')
+
+    def test_a_bad_calendar_value_is_refused_by_name(self):
+        self.campaign.update(goal="book", timeZone="America/New_York", calendarId="calsample",
+                             bookingLink="https://book.example.test/widget/bookings/garden")
+        for change, message in (({"deleted": True}, "calendar is deleted"),
+                                ({"slotDuration": 0}, "appointment length (slotDuration)"),
+                                ({"slotDuration": -5}, "appointment length (slotDuration)"),
+                                ({"timezone": "America/Chicago"}, "calendar's time zone (America/Chicago)")):
+            self.crm.calendar = change
+            with self.subTest(change=change):
+                self.refused(message)
+
     def test_session_failures_save_nothing(self):
         code = self.code_for()
         self.crm.session_down = True
@@ -480,6 +514,11 @@ class GoalTests(Base):
         self.assertIn('The workflow needs field "Colour"', " ".join(self.missing))
         self.records_for(crmField="Garden size", **dict(goal, stage="Gone"))
         self.assertIn('The workflow needs stage "Gone"', " ".join(self.missing))
+        self.records_for(crmField="Garden size", **dict(goal, stage="Sales"))  # a pipeline, not a stage
+        self.assertIn('The workflow needs stage "Sales"', " ".join(self.missing))
+        self.crm.fields = [{**self.crm.fields[0], "locationId": "otherloc"}]
+        self.records_for(crmField="Garden size", **goal)
+        self.assertIn('The workflow needs field "Garden size"', " ".join(self.missing))
 
     def test_close_needs_the_owner_workflow(self):
         goal = dict(goal="close", price="10", terms="once", paymentSource="invoice", successEvent="paid")
