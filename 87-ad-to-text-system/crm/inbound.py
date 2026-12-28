@@ -296,15 +296,50 @@ _SIGNAL_STARTS = tuple(
     "stop unsub cancel quit cease desist halt discontinu terminat remov delet eras block report spam harass "
     "annoy bother pester consent permission lawyer attorney legal complain unwanted solicit anymore fuck fck "
     "fuk stfu basta baja borr elimin molest desuscri suscrip "
-    "disturb scam scram junk acos abogad demand denunci bloque fastidi equivocad".split())
+    "disturb scam scram junk acos abogad demand denunci bloque fastidi equivocad "
+    "refrain withdr revok revoc prohib forbid unauthoriz intrus invasi gdpr ccpa lawsuit litig violat illegal fraud "
+    "phish stalk disrespect irritat frustrat nuisance unwelcom uninvit inappropriat offens disgust deactivat unsu "
+    "unscri suspend expung exclud unlist decease insist rechaz anul retiren retirenme retireme saquen saqueme "
+    "approach warning sacame sacarme quiten quitame quitenme quiteme quitarme callate callense olviden olvidense olvidate olvidese "
+    "pierdan".split())
 _SIGNAL_WORDS = frozenset("opt optout opting sue dnc tcpa fcc wtf alto pare paren parar deja deje dejen dejame "
-                          "dejeme dejenme shut screw piss hate harto harta".split())
-_NO_WORDS = frozenset("no not never nunca without cannot dont cant wont didnt doesnt wouldnt shouldnt isnt".split())
+                          "dejeme dejenme shut screw piss hate harto harta dnd stp sotp stahp mute hush shush "
+                          "objecting objection bugging police ftc gtfo foh kys farewell ciao chao chau vete decline dealings pierda "
+                          "largate larguese larguense hell holla outta olvidalo".split())
+_NO_WORDS = frozenset("no not never nunca ni without cannot dont cant wont didnt doesnt wouldnt shouldnt isnt".split())
 _CONTACT_STARTS = tuple("text txt messag msg sms contact send writ reach call number phone list mensaje texto "
-                        "escrib mand envi numero lista llam".split())
+                        "escrib mand envi numero lista llam communicat correspond notif promo advert subscri inbox "
+                        "outreach follow comunic notific anunci publicidad recibir reciba".split())
 _WANT_WORDS = frozenset("more longer mas want need wish interested interest quiero deseo interesa interesado "
                         "interesada".split())
-_SHORT_WORDS = frozenset("done enough leave alone away lost off end forget lose bye adios".split())
+_SHORT_WORDS = frozenset("done enough leave alone away lost off end forget lose bye goodbye adios nah nope pass paso fuera".split())
+# Two words next to each other, apostrophes dropped.
+_PAIRS = tuple(f" {pair} " for pair in (
+    "no longer,no more,no further,not interested,no interest,never again,not again,please dont,please no,favor no,"
+    "leave me,leave us,enough of,sick of,tired of,fed up,go away,"
+    "back off,f off,the hint,a hint,kick rocks,pound sand,further contact,further messages,further communication,"
+    "further correspondence,further texts,these off,them off,this off,texts off,messages off,me off,us off,name off,"
+    "number off,drop me,keep getting,keep sending,keep texting,keep messaging,keep calling,still texting,"
+    "still messaging,still sending,still calling,getting these,receiving these,sending these,end these,end this,"
+    "end all,close my,rather not,prefer not,rather you,your list,your system,your database,your records,"
+    "your contacts,never signed,never asked,never agreed,never gave,never requested,never subscribed,"
+    "never registered,didnt sign,not sign,passed away,wrong person,wrong guy,wrong lady,too many,too often,"
+    "want nothing,another direction,ill pass,well pass,no soy,no mas,no deseo,su lista,tu lista,su sistema,su base,"
+    "sus contactos,hasta nunca,not for,all set,hard pass,my line,hit me,your distance,"
+    "good here,good thanks,leave my,number alone,close out,close our,ya no,mejor no,bien asi,de opinion,changed my,"
+    "dio mi,dieron mi,saber nada,quiero nada").split(","))
+# Words from every group, anywhere in the text.
+_TOGETHER = tuple(tuple(frozenset(group.split()) for group in groups) for groups in (
+    ("wrong", "number"),
+    ("dont never not no", "more", "these those them"),
+    ("why", "my", "phone number"),
+    ("done finished through", "with", "you your these this them texts messages company service services conversation"),
+    ("number numero", "gave got get dio dieron consiguio consiguieron sacaron obtuvo obtuvieron"),
+    ("number numero", "lose forget olvida"),
+    ("leave leaving count keep", "out", "me us number name"),
+    ("cansado cansada demasiado demasiados demasiadas tanto tantos", "mensaje mensajes texto textos llamadas"),
+))
+_STOP_SIGNS = frozenset("\U0001f6d1\U0001f6ab\u26d4\U0001f4f5\u270b\U0001f91a\U0001f590")
 
 
 def _signal(flat):
@@ -313,10 +348,15 @@ def _signal(flat):
         text = pattern.sub(word, text)
     words = text.split()
     negated = any(w in _NO_WORDS or w.endswith("n't") for w in words)
+    joined = f" {' '.join(words).replace(chr(39), '')} "
     return (any(w.startswith(_SIGNAL_STARTS) or w in _SIGNAL_WORDS for w in words)
             or negated and any(w.startswith(_CONTACT_STARTS) for w in words)
             or negated and len(words) <= 8 and not _WANT_WORDS.isdisjoint(words)
-            or "wrong" in words and "number" in words
+            or any(pair in joined for pair in _PAIRS)
+            or negated and any(f" {pair} " in joined for pair in ("me interesa", "hear from", "to hear", "to receive", "in touch"))
+            or any(all(not group.isdisjoint(joined.split()) for group in groups) for groups in _TOGETHER)
+            or joined in (" dont ", " please dont ")
+            or not _STOP_SIGNS.isdisjoint(flat)
             or len(short := _NOISE.sub(" ", text).split()) <= 6 and not _SHORT_WORDS.isdisjoint(short)
             or any(c.isalpha() and not "a" <= c <= "z" for c in flat))  # a script the rule cannot read
 
@@ -376,21 +416,20 @@ def clear_opt_out(db, location, contact):
 
 
 # A hold is not an opt-out: nothing sends to the contact, and it ends only when a person or START ends it.
-def held_kind(body, routes):
-    """`verdict` of a text on these live routes, where the ad's exact code excuses "unsure" only.
+# Punctuation and brackets; not emoji, which say something on their own.
+_MARK = r"[!-/:-@\[-\x60{-~\u00a1\u00ab\u00b7\u00bb\u00bf\u2010-\u205e]"
 
-    The ad wrote the words around its code, so what the customer added is also judged on its own:
-    every piece left after taking the code out, and the stricter answer wins.
-    """
-    kind = verdict(body)
+
+def held_kind(body, routes):
+    """The verdict on what the customer wrote: the ad's code excuses nothing. It is taken out, with the
+    punctuation around it, and the rest is judged as if no code had been there."""
     codes = "|".join(re.escape(route["prefix"]) for route in routes if route.get("prefix"))
     if not codes:
-        return kind
-    pieces = re.split(rf"(?<![\w-])(?:{codes})-[ABCDU]-[A-HJ-NP-Z2-9]{{10}}(?![\w-])", body, flags=re.IGNORECASE)
-    if len(pieces) == 1:
-        return kind
-    kinds = [kind] + [verdict(piece) for piece in (re.sub(r"^[\W_]+", "", p) for p in pieces) if piece]
-    return next((worst for worst in ("stop", "asked") if worst in kinds), "ordinary")
+        return verdict(body)
+    code = rf"(?<![^\W_])(?:{codes})-[ABCDU]-[A-HJ-NP-Z2-9]{{10}}(?![^\W_])"
+    gap = r"[ \t\r\n\xa0]"  # spelled out: Python and JavaScript disagree on \s
+    around = rf"(?:(?<![^ \t\r\n\xa0]){_MARK}+{gap}+)*{_MARK}*{code}{_MARK}*(?:{gap}+{_MARK}+(?![^ \t\r\n\xa0]))*"
+    return verdict(re.sub(around, " ", body, flags=re.IGNORECASE))
 
 
 def resumes(body):

@@ -590,11 +590,12 @@ class DispatcherTests(TestCase):
         self.assertTrue(self._blocked())
         self.assertEqual(self._command('--held'),'nobody is held')
 
-    def test_the_ads_own_code_excuses_an_unsure_text_only(self):
+    def test_the_ads_own_code_excuses_nothing(self):
         self._wire_line()
-        self.assertTrue(self._claimable('c-1','EXAM-A-TEST234567 can I stop by?',False))
+        self.assertTrue(self._claimable('c-1','EXAM-A-TEST234567 how much is it?',False))
         self.assertFalse(self._blocked())
-        for n,body in enumerate(('EXAM-A-TEST234567. please remove me','EXAM-A-TEST234567. stop texting me')):
+        for n,body in enumerate(('EXAM-A-TEST234567 can I stop by?','can I stop by? (exam-a-test234567)',
+                                 'EXAM-A-TEST234567. please remove me','EXAM-A-TEST234567. stop texting me')):
             with self.subTest(body=body):
                 self.assertFalse(self._claimable(f'c-{n+2}',body,False))
                 self.assertTrue(self._blocked())

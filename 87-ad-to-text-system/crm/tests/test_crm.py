@@ -380,7 +380,7 @@ class StandardAnswerTests(unittest.TestCase):
         # The same bytes and pin live in trevorotts1/blackceo-command-center
         # (tests/fixtures/ad-to-text-verdict-examples.json). Change both repos together.
         raw = Path(__file__).with_name("verdict-examples.json").read_bytes()
-        self.assertEqual(hashlib.sha256(raw).hexdigest(), "bd6d64ea3b97eee86ba9e2419e86da1e0b5a1bbad68a496196d993a65b055fdb")
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), "f5ce8644f690c3b451d6e469a7df0fea46ff3edc360bcf794dd70c53f9d0b9ff")
         rows = json.loads(raw)
         self.assertGreaterEqual(sum(map(len, rows.values())), 150)
         for answer, bodies in rows.items():
@@ -388,27 +388,24 @@ class StandardAnswerTests(unittest.TestCase):
                 with self.subTest(body=body):
                     self.assertEqual(verdict(body), answer)
 
-    def test_the_ad_code_never_hides_what_the_customer_added(self):
+    def test_the_ad_code_excuses_nothing_the_customer_wrote(self):
         held_kind = importlib.import_module("crm.inbound").held_kind
         routes, code = [{"prefix": "BR7K"}], "BR7K-A-TEST234567"
-        opening = "Hi, I saw the ad.\nHere's my priority code: "
-        for expected, added in (("asked", "please remove me"), ("asked", "do not text me"),
-                                ("asked", "no me manden mensajes"), ("asked", "borrenme de la lista"),
-                                ("stop", "stop texting me"), ("stop", "STOP"), ("stop", "basta")):
-            for body in (f"{code} {added}", f"{code}. {added}", f"{code}\n{added}", f"{code}, {added}!",
-                         f"{added} {code}", f"{added}. {code}", opening + f"{code} {added}", f"({code}) {added}",
-                         f"{code.lower()} - {added}"):
+        for expected, words in (("stop", "stop texting me"), ("asked", "please remove me"),
+                                ("unsure", "can I stop by?"), ("ordinary", "how much is it?")):
+            first, rest = words.split(" ", 1)
+            for body in (f"{code} {words}", f"{words} {code}", f"{first} {code} {rest}", f"{words} ({code})",
+                         f"[{code}] {words}", f"{words} #{code}", f"{words} - {code}", f"{words}-{code}",
+                         f"{words}\n{code}", f"{code.lower()} {words}", f"{code}: {words} {code}"):
                 with self.subTest(body=body):
                     self.assertEqual(held_kind(body, routes), expected)
-        for body in (code, f" {code}. ", opening + code, f"{code} how much is it?", f"{code} cuanto cuesta",
-                     f"{code} can I stop by?", f"Can I stop by? {code}"):
+        for body in (code, f" ({code}). ", f"#{code}", "Hi, I saw the ad.\nHere's my priority code: " + code):
             with self.subTest(body=body):
                 self.assertEqual(held_kind(body, routes), "ordinary")
-        # Only the exact code of a live route on this line excuses anything.
-        for body in ("BR7K-AB can I stop by?", "BR7K- can I stop by?", "ZZZZ-A-TEST234567 can I stop by?"):
+        # A look-alike is text like any other, and so is an emoji beside the code.
+        for body in ("BR7K-AB stop by?", "ZZZZ-A-TEST234567 stop by?", f"\U0001f6d1 {code}"):
             with self.subTest(body=body):
-                self.assertEqual(held_kind(body, routes), "unsure")
-        self.assertEqual(held_kind(f"{code} can I stop by?", []), "unsure")
+                self.assertNotEqual(held_kind(body, routes), "ordinary")
 
     def test_the_verdict_command_answers_one_line_per_text_and_stays_fast(self):
         import subprocess
