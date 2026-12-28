@@ -265,6 +265,69 @@ class ModelRegistry:
         self.snapshot_id = hashlib.sha256(self._raw_bytes).hexdigest()
         self.data = self._parse(self._raw_bytes, self.registry_path)
         self.validate()
+        self._merge_skill74()
+
+    # -- Skill 74 one-list overlay ------------------------------------------
+
+    def _merge_skill74(self) -> None:
+        """Overlay model rows and prices from Skill 74's one list
+        (74-kie-live-adapter/references/kie-model-registry.json). Local pins stay
+        the fallback: no row, unknown field or unparseable text leaves them untouched."""
+        try:
+            from . import adapter_bridge
+            rows = adapter_bridge.registry_models()
+        except Exception:  # noqa: BLE001
+            rows = None
+        if not rows:
+            return
+        by_id = {r.get("id"): r for r in rows if isinstance(r, dict) and r.get("id")}
+        for entry in self.data["models"]:
+            row = by_id.get(entry.get("provider_model_slug"))
+            if not row:
+                continue
+            pricing = row.get("pricing") or {}
+            raw = pricing.get("raw") or ""
+            entry["skill74"] = {
+                "id": row.get("id"), "title": row.get("title"), "availability": row.get("availability"),
+                "price_unit": pricing.get("unit"), "credits_min": pricing.get("credits_min"),
+                "credits_max": pricing.get("credits_max"), "credits_estimate": pricing.get("credits_estimate"),
+                "price_raw": raw,
+            }
+            if row.get("availability") == "retired" and entry.get("status") == "active":
+                entry["status"] = "deprecated"
+            self._overlay_skill74_price(entry, raw)
+
+    @staticmethod
+    def _overlay_skill74_price(entry: Dict[str, Any], raw: str) -> None:
+        import re
+
+        price = entry.get("price") or {}
+        by_res = price.get("amount_by_resolution")
+        if not isinstance(by_res, dict) or not raw:
+            return
+        # Per-mode pricing text ("Lite mode ...: 720P — 30 credits (≈ $0.15) per video; ...")
+        live = price.get("live") if isinstance(price.get("live"), dict) else {}
+        mode = str(live.get("mode") or "").lower()
+        parsed: Dict[str, float] = {}
+        for line in raw.splitlines():
+            m = re.match(r"\s*([A-Za-z]+) mode", line)
+            if not m or (mode and m.group(1).lower() != mode):
+                continue
+            parsed = {f"{n}{u.lower()}": float(usd)
+                      for n, u, usd in re.findall(r"(\d+)\s*([PpKk])\s*—\s*[\d.]+\s*credits\s*\(≈\s*\$([0-9.]+)\)", line)}
+            if parsed:
+                break
+        # Per-image pricing text ("6 credits ($0.03) for 1 K, 10 credits ($0.05) for 2 K, ...")
+        if not parsed:
+            fig: Dict[str, float] = {}
+            for _n, usd, _k in re.findall(r"(\d+)\s*credits\s*\(\$([0-9.]+)\)\s*for\s*(\d+)\s*K", raw):
+                fig[f"{_k}k"] = float(usd)
+            for key, kkey in (("2K", "2k"), ("1080p", "1k"), ("720p", "1k"), ("4K", "4k"), ("4k", "4k")):
+                if key in by_res and kkey in fig:
+                    by_res[key] = fig[kkey]
+        for key in list(by_res.keys()):
+            if key.lower() in parsed:
+                by_res[key] = parsed[key.lower()]
 
     # -- loading -----------------------------------------------------------
 

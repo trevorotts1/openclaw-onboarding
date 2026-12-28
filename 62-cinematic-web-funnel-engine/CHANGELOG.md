@@ -1,4 +1,10 @@
 # Changelog — Cinematic and Web Funnel Engine (Skill 62)
+## v2.1.13 - 2026-12-28 - Model and price source moves to Skill 74's one list
+
+- `providers/adapter_bridge.py`: stdlib bridge to the sibling Skill 74 (`kie_live_adapter.py`, `references/kie-model-registry.json`), same shape as skills 66/67/68. Absent or broken -> None, local pins stay.
+- `providers/base.py` `ModelRegistry`: overlays each model's Skill 74 row (availability, credits, pricing text) and its per-resolution prices from the one list; a row Skill 74 marks retired becomes deprecated and is refused. Local registry values remain the fallback wherever Skill 74 has no parseable figure; pins, tiers and defaults unchanged.
+- Tests: `tests/unit/test_skill74_registry_source.py` (offline fake Skill 74 answer: price and retired row read, absent Skill 74 keeps pins).
+
 ## v2.1.7 - 2026-11-09
 
 - `providers/model-registry.json`: corrected the `legacy_note` on both `kie-gpt-image-2-*` entries. It claimed the GPT-Image 2.6 route does not support aspect ratios 3:1, 1:3 and 9:21; per the vendor enum 2.6 supports those ratios natively, so the legacy entry is no longer required solely for them. Note text only: no model rows, aspect-ratio lists, tiers or prices changed.
