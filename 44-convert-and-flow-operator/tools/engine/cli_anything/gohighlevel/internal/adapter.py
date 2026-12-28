@@ -15,6 +15,8 @@ adapter-design §4.
 """
 from __future__ import annotations
 
+import json
+
 import os
 from typing import Optional, TYPE_CHECKING
 
@@ -40,6 +42,7 @@ from cli_anything.gohighlevel.internal.contract import (
     save_steps_body,
     sync_body,
 )
+from cli_anything.gohighlevel.internal.contract import SNAPSHOT_MARKER
 from cli_anything.gohighlevel.internal.guards import step_backoff
 from cli_anything.gohighlevel.internal import degrade
 
@@ -61,12 +64,19 @@ def _get_max_workers() -> int:
 
 
 def refuse_wrapped_export(body):
-    """The raw ``{workflowData: <workflow>, triggers}`` reply is not a body to write."""
+    """The raw ``{workflowData: <workflow>, triggers}`` reply, or a redacted
+    snapshot, is not a body to write."""
+    if SNAPSHOT_MARKER in json.dumps(body, default=str):
+        raise ValueError(
+            "this body holds redacted snapshot values; use 'workflows restore'. "
+            "Nothing was written.")
     workflow = body.get("workflowData") if isinstance(body, dict) else None
     if isinstance(workflow, dict) and isinstance(workflow.get("workflowData"), dict):
         raise ValueError(
             "this file is a wrapped ?includeTriggers=true reply, not a workflow "
             "body; export the workflow again. Nothing was written.")
+    from cli_anything.gohighlevel.utils.snapshot_manager import refuse_masked_login
+    refuse_masked_login(body)  # an export keeps whatever the read returned
 
 
 def drop_read_only_triggers(body):
@@ -150,6 +160,8 @@ class InternalAdapter:
     def put_workflow(self, wf_id: str, body: dict) -> AdapterResult:
         """PUT {name, version, workflowData:{templates}} — save/sync steps."""
         path = workflow_put(self.location_id, wf_id)
+        from cli_anything.gohighlevel.utils.snapshot_manager import refuse_masked_login
+        refuse_masked_login(body)
         return self._call("PUT", path, drop_read_only_triggers(body), is_write=True)
 
     def create_trigger(self, body: dict) -> AdapterResult:

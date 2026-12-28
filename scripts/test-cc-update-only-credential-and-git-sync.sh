@@ -121,7 +121,7 @@ extract_func() {
 
 FRAG="$(mktemp)"
 for fn in log cc_env_has_nonempty cc_env_set_if_absent cc_env_get \
-          cc_mirror_api_auth_to_agent_secrets cc_resolve_sovereign_model \
+          cc_mirror_api_auth_to_agent_secrets cc_realign_agent_secrets cc_resolve_sovereign_model \
           cc_resolve_judge_model cc_write_env_local cc_leave_non_default_branch cc_clear_branch_note cc_leftover_note_add cc_preserve_dir_ignore cc_leftover_return_to cc_recover_interrupted_state cc_merge_keep_client_edits cc_git_sync_to_default_branch \
           cc_zero_downtime_ready cc_resolve_pinned_target; do
   body="$(extract_func "$fn" "$INSTALLER")"
@@ -233,18 +233,18 @@ else
 fi
 rm -rf "$BOX"
 
-# T4 — FIXED cc_write_env_local, UPDATE_ONLY=true, secrets/.env already has
-# real values (state A) -> trivially preserved (sanity check, not the main bug)
-hdr "T4 — fixed: --update-only + already-provisioned agent secrets -> preserved"
+# T4 — UPDATE_ONLY=true, agent values DIFFER from .env.local -> realigned in
+# place (no line added), and every other line is left alone.
+hdr "T4 — --update-only + differing agent values -> realigned to .env.local"
 BOX="$(make_box)"
 printf 'MC_API_TOKEN=tok-value\nWEBHOOK_SECRET=whs-value\n' > "$BOX/dashboard/.env.local"
-printf 'MC_API_TOKEN=already-set-tok\nWEBHOOK_SECRET=already-set-whs\n' > "$BOX/oc-root/secrets/.env"
+printf 'MC_API_TOKEN=old-tok\nWEBHOOK_SECRET=old-whs\nSOME_OTHER=keep-me\n' > "$BOX/oc-root/secrets/.env"
 chmod 600 "$BOX/oc-root/secrets/.env" 2>/dev/null || true
-BEFORE_SHA="$(sha "$BOX/oc-root/secrets/.env")"
 run_write_env_local "$BOX" "true"
-AFTER_SHA="$(sha "$BOX/oc-root/secrets/.env")"
-[ "$BEFORE_SHA" = "$AFTER_SHA" ] && ok "T4: already-provisioned agent secrets stay byte-identical" \
-                                   || bad "T4: already-provisioned agent secrets CHANGED (unexpected)"
+printf 'MC_API_TOKEN=tok-value\nWEBHOOK_SECRET=whs-value\nSOME_OTHER=keep-me\n' > "$BOX/expected"
+[ "$(sha "$BOX/oc-root/secrets/.env")" = "$(sha "$BOX/expected")" ] \
+  && ok "T4: differing agent values realigned, other lines untouched" \
+  || bad "T4: agent secrets are not the expected realigned bytes"
 rm -rf "$BOX"
 
 # T5 — full install (UPDATE_ONLY=false): mirror STILL runs and provisions —
