@@ -45,6 +45,9 @@ def provision_lines(env, target, lines, role, pilot, contacts):
     payload = {"scope": target, "role": role, "pilotOnly": pilot, "channel": CHANNEL,
                "lines": lines if role != "HISTORY" else [],
                "contacts": digest(contacts) if role != "WRITER" else None}
+    if role == "WRITER" and pilot:
+        # Same digest Command Center puts in a job, so a list changed later needs provisioning again.
+        payload["pilotContacts"] = digest(sorted(contacts))
     signed = {"payload": payload, "signature": signing.sign(DOMAIN + _encode(payload)).hex()}
     # Neither the verification key nor the location of its pin can be supplied
     # by a campaign or overridden by the signed record or custom role settings.

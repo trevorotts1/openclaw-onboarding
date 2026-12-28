@@ -169,7 +169,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(len(draft["templates"]), 6)
         self.assertEqual(json.loads(steps["custom_webhook"]["body"]["rawData"])["revision"], 2)
         self.assertEqual(steps["custom_webhook"]["webhookResponse"]["data"],
-                         {"decision": "claimed", "campaignId": "job", "revision": 2})
+                         {"decision": "claimed", "campaignId": "job", "revision": "2"})
         self.assertEqual(steps["add_contact_tag"]["tags"], ["ats-priority-ab1u"])
         conditions = steps["if_else"]["branches"][0]["segments"][0]["conditions"]
         self.assertEqual([c["conditionValue"] for c in conditions], ["claimed", "job", "2"])
@@ -192,6 +192,13 @@ class WorkflowTests(unittest.TestCase):
                 load = lambda name: copy.deepcopy(broken) if name == "workflow" else real(name)
                 with patch.object(templates, "_load", load), self.assertRaises(InstallationBlocked):
                     compile_sample(PLAN)
+
+    def test_readback_accepts_an_old_number_and_a_new_text_sample_reply(self):
+        from crm.routes import by_meaning
+        def guard(revision):
+            return {"webhookResponse": {"data": {"revision": revision}, "status": 200}}
+        self.assertEqual(by_meaning("guard", guard(2), None), by_meaning("guard", guard("2"), None))
+        self.assertNotEqual(by_meaning("guard", guard(3), None), by_meaning("guard", guard("2"), None))
 
     def test_guard_constants_pass_the_preflight_guard_check(self):
         for plan in (PLAN, EXTERNAL):
