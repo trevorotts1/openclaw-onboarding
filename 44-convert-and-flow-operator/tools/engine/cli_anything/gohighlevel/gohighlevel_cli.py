@@ -1156,6 +1156,9 @@ def workflows_update(ctx, workflow_id, json_file, allow_deletions=False):
             public_approval,
             workflow_route,
         )
+        from cli_anything.gohighlevel.internal.adapter import refuse_wrapped_export
+        with open(json_file) as f:
+            refuse_wrapped_export(json.load(f))  # both rails, before any request
         v4, _route_reason = _get_public_v4(ctx)
         location_id = _loc(ctx)
         route = workflow_route(v4, "update", tenant=location_id)

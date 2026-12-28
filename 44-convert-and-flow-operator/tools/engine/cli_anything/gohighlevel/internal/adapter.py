@@ -60,12 +60,22 @@ def _get_max_workers() -> int:
         return _DEFAULT_MAX_WORKERS
 
 
+def refuse_wrapped_export(body):
+    """The raw ``{workflowData: <workflow>, triggers}`` reply is not a body to write."""
+    workflow = body.get("workflowData") if isinstance(body, dict) else None
+    if isinstance(workflow, dict) and isinstance(workflow.get("workflowData"), dict):
+        raise ValueError(
+            "this file is a wrapped ?includeTriggers=true reply, not a workflow "
+            "body; export the workflow again. Nothing was written.")
+
+
 def drop_read_only_triggers(body):
     """A workflow PUT never carries ``triggers``.
 
     It is read-only output of the ``?includeTriggers=true`` export; trigger
     writes use newTriggers. Only bodies with workflowData are workflow PUTs.
     """
+    refuse_wrapped_export(body)
     if isinstance(body, dict) and "workflowData" in body and "triggers" in body:
         return {k: v for k, v in body.items() if k != "triggers"}
     return body

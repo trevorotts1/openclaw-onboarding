@@ -968,7 +968,7 @@ def _stock_without_target():
 
 def _record(**over):
     return dict({"id": "T1", "type": "customer_reply", "workflow_id": "redacted-0",
-                 "active": False, "deleted": False}, **over)
+                 "belongs_to": "workflow", "active": False, "deleted": False}, **over)
 
 
 @pytest.mark.parametrize("case,expected", [
@@ -986,6 +986,9 @@ def _record(**over):
     ("other_workflow", "FAIL"),
     ("no_workflow_id", "FAIL"),
     ("deleted_with_target", "FAIL"),
+    ("no_belongs_to", "FAIL"),
+    ("other_belongs_to", "FAIL"),
+    ("no_active", "FAIL"),
 ])
 def test_wf24_on_advanced_canvas(tmp_path, case, expected):
     export = json.loads(ADVANCED.read_text(encoding="utf-8"))
@@ -1016,6 +1019,12 @@ def test_wf24_on_advanced_canvas(tmp_path, case, expected):
         del trigger["workflow_id"]
     elif case == "deleted_with_target":
         trigger.update(deleted=True, targetActionId="redacted-2")
+    elif case == "no_belongs_to":
+        del trigger["belongs_to"]
+    elif case == "other_belongs_to":
+        trigger["belongs_to"] = "campaign"
+    elif case == "no_active":
+        del trigger["active"]
     by_wf = _run_export(tmp_path, export)
     assert by_wf["WF-24"]["status"] == expected, by_wf["WF-24"]
     if case == "no_target":
@@ -1098,3 +1107,31 @@ def test_wf4_workflow_flag_never_passes_a_live_build(tmp_path, intent, top, expe
     del export["triggers"][0]["active"]
     by_wf = _run_export(tmp_path, export, "--publish-intent", intent)
     assert by_wf["WF-4"]["status"] == expected, by_wf["WF-4"]
+
+
+@pytest.mark.parametrize("workflow_data", [{"templates": []}, {}, {"templates": [{}]}])
+def test_no_rule_passes_on_an_export_with_no_steps(tmp_path, workflow_data):
+    export = json.loads(ADVANCED.read_text(encoding="utf-8"))
+    export["workflowData"] = workflow_data
+    (tmp_path / "deps.json").write_text("{}", encoding="utf-8")
+    by_wf = _run_export(tmp_path, export, "--deps", str(tmp_path / "deps.json"))
+    for item in ("WF-7", "WF-12", "WF-15", "WF-18", "WF-22", "WF-23", "WF-25"):
+        assert by_wf[item]["status"] != "PASS", (item, by_wf[item])
+
+
+@pytest.mark.parametrize("broken", [{"id": "b1"}, {"id": "b1", "type": ""}, "junk"])
+def test_one_broken_step_beside_a_good_one_cannot_pass(tmp_path, broken):
+    export = _stock_without_target()
+    export["workflowData"]["templates"].append(broken)
+    by_wf = _run_export(tmp_path, export)
+    assert by_wf["WF-7"]["status"] == "FAIL", by_wf["WF-7"]
+
+
+def test_an_empty_templates_list_is_not_replaced_by_another_key(tmp_path):
+    export = _stock_without_target()
+    export["steps"] = export["workflowData"]["templates"]
+    export["workflowData"] = {"templates": []}
+    (tmp_path / "deps.json").write_text("{}", encoding="utf-8")
+    by_wf = _run_export(tmp_path, export, "--deps", str(tmp_path / "deps.json"))
+    for item in ("WF-7", "WF-12", "WF-15", "WF-18", "WF-22", "WF-23", "WF-25"):
+        assert by_wf[item]["status"] != "PASS", (item, by_wf[item])

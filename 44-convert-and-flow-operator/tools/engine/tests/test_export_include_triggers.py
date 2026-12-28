@@ -3,6 +3,9 @@
 Offline: a real InternalGHLClient with a mocked transport records every request.
 """
 import json
+import subprocess
+import sys
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -113,3 +116,40 @@ def test_unrecognized_triggers_reply_writes_no_export(crm, tmp_path, shape):
     result = run("export", "--workflow-id", "WF001", "--out", str(out),
                  "--include-triggers", check=False)
     assert result.exit_code != 0 and not out.exists()
+
+
+SKILL = Path(__file__).resolve().parents[3]
+FIXTURE = SKILL / "tests" / "fixtures" / "advanced-canvas-guard-first.json"
+
+
+def _wrapped(flat):
+    """The live reply for a saved workflow, from the flat shape export writes."""
+    workflow = {k: v for k, v in flat.items() if k != "triggers"}
+    return {"workflowData": workflow, "permissionMeta": {},
+            "triggers": flat["triggers"], "dependentAssets": {}}
+
+
+def test_export_of_the_real_reply_shape_passes_the_graph_check(crm, tmp_path):
+    run, _calls = crm
+    flat = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    run.reply[0] = _wrapped(flat)
+    out = _export(run, tmp_path, "full.json", "--include-triggers")
+    assert json.loads(out.read_text()) == flat
+    result = subprocess.run(
+        [sys.executable, str(SKILL / "tools" / "validate_graph.py"), "graph",
+         "--export", str(out)], capture_output=True, text=True)
+    assert json.loads(result.stdout)["verdict"] == "PASS", result.stdout
+
+
+def test_update_refuses_a_wrapped_file_and_writes_nothing(crm, tmp_path):
+    run, calls = crm
+    wrapped = tmp_path / "wrapped.json"
+    wrapped.write_text(json.dumps(_wrapped(dict(WORKFLOW, triggers=TRIGGERS))), encoding="utf-8")
+    result = run("update", "--workflow-id", "WF001", "--from-json", str(wrapped), check=False)
+    assert result.exit_code != 0 and "wrapped" in result.output, result.output
+    assert not _puts(calls)
+
+
+def test_the_shared_put_guard_refuses_a_wrapped_body():
+    with pytest.raises(ValueError, match="wrapped"):
+        drop_read_only_triggers(_wrapped(dict(WORKFLOW, triggers=TRIGGERS)))

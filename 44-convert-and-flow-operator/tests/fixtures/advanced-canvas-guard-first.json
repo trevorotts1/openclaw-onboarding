@@ -1,6 +1,12 @@
 {
+  "_id": "redacted-0",
   "id": "redacted-0",
   "locationId": "redacted-1",
+  "name": "Synthetic guard first",
+  "status": "draft",
+  "version": 2,
+  "allowMultiple": true,
+  "deleted": false,
   "workflowData": {
     "templates": [
       {
@@ -114,9 +120,48 @@
     {
       "id": "redacted-10",
       "type": "customer_reply",
+      "masterType": "highlevel",
+      "name": "Synthetic reply",
+      "belongs_to": "workflow",
+      "location_id": "redacted-1",
+      "workflow_id": "redacted-0",
       "active": false,
       "deleted": false,
-      "workflow_id": "redacted-0"
+      "date_added": "2000-01-01T00:00:00Z",
+      "date_updated": "2000-01-01T00:00:00Z",
+      "last_conditions_change_at": "2000-01-01T00:00:00Z",
+      "advanceCanvasMeta": {
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      "schedule_config": {},
+      "conditions": [
+        {
+          "field": "message.type",
+          "operator": "==",
+          "title": "Channel",
+          "type": "select",
+          "value": 1
+        },
+        {
+          "field": "message.body",
+          "operator": "contains",
+          "title": "Body",
+          "type": "string",
+          "id": "redacted-11",
+          "value": [
+            "synthetic"
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "type": "add_to_workflow",
+          "workflow_id": "redacted-0"
+        }
+      ]
     }
   ]
 }

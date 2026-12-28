@@ -225,6 +225,14 @@ FAIL_COUNT=0
 
 record_pass() {
   local item="$1" observed="$2" expected="$3" notes="${4:-}"
+  # A rule that reads steps proves nothing on an export with no steps.
+  if [ "${STEP_TOTAL:-}" = "0" ]; then
+    case "$item" in
+      WF-12|WF-18|WF-22|WF-25)
+        record_human "$item" "No workflow steps found in this export, so nothing was checked."
+        return ;;
+    esac
+  fi
   ITEM_STATUS["$item"]="PASS"
   ITEM_OBSERVED["$item"]="$observed"
   ITEM_EXPECTED["$item"]="$expected"
@@ -453,28 +461,28 @@ else
   ACTION_PATTERN="$WF7_INLINE_FALLBACK"
   WF7_NAME_SOURCE="inline fallback (VERIFIED_ACTIONS v2.1.12 + legacy)"
 fi
-# Count workflow STEPS only (same step-list order as WF-12): a trigger's own
-# add_to_workflow action is not a step. The whole type must match: a name that merely
-# STARTS with a verified type (e.g. "add_contact_tag_extra") stays rejected.
-ACTION_COUNT=$(python3 -I - "$TMP" "$ACTION_PATTERN" <<'WF7COUNT' 2>/dev/null || echo 0
+# Count workflow STEPS only: a trigger's own add_to_workflow action is not a step.
+# The whole type must match: a name that merely STARTS with a verified type
+# (e.g. "add_contact_tag_extra") stays rejected. Prints "<steps> <actions> <untyped>".
+# workflowData.templates, when it is a list, is THE step list, even when empty.
+STEP_COUNTS=$(python3 -I - "$TMP" "$ACTION_PATTERN" <<'WF7COUNT' 2>/dev/null || echo "0 0 0"
 import json, re, sys
 d = json.load(open(sys.argv[1], encoding='utf-8'))
-steps = None
-for holder in (d, d.get('data'), d.get('workflow')):
-    if not isinstance(holder, dict):
-        continue
-    wd = holder.get('workflowData')
-    lists = [wd.get('templates') if isinstance(wd, dict) else None]
-    lists += [holder.get(k) for k in ('steps', 'actions', 'nodes', 'templates')]
-    steps = next((x for x in lists if isinstance(x, list)), None)
-    if steps is not None:
-        break
-print(sum(1 for x in steps or [] if isinstance(x, dict)
-          and re.fullmatch(sys.argv[2], str(x.get('type', '')), re.I)))
+wd = d.get('workflowData')
+lists = [wd.get('templates') if isinstance(wd, dict) else None]
+lists += [d.get(k) for k in ('steps', 'actions', 'nodes', 'templates')]
+entries = next((x for x in lists if isinstance(x, list)), [])
+steps = [x for x in entries
+         if isinstance(x, dict) and isinstance(x.get('type'), str) and x['type'].strip()]
+print(len(steps), sum(1 for x in steps if re.fullmatch(sys.argv[2], x['type'], re.I)),
+      len(entries) - len(steps))
 WF7COUNT
 )
+read -r STEP_TOTAL ACTION_COUNT STEP_UNTYPED <<< "$STEP_COUNTS"
 
-if [ "$ACTION_COUNT" -gt 0 ]; then
+if [ "${STEP_UNTYPED:-0}" -gt 0 ]; then
+  record_fail "WF-7" "${STEP_UNTYPED}_step(s)_without_a_type" "every step has a type" "A step without a type cannot be checked by any rule; open the workflow and repair it."
+elif [ "$ACTION_COUNT" -gt 0 ]; then
   record_pass "WF-7" "${ACTION_COUNT}_action_nodes_present" ">=1 action nodes" "Action-node names from $WF7_NAME_SOURCE. Node ordering and linkage are measured by WF-23/WF-15 from the saved graph, not asserted here."
 else
   record_fail "WF-7" "0_action_nodes_found" ">=1 action nodes" "No recognizable action nodes found in export (names from $WF7_NAME_SOURCE). Delivery chain may be empty."
@@ -494,9 +502,9 @@ live = os.environ.get('PUBLISH_INTENT','DRAFT').upper() == 'LIVE'
 try:
   obj = json.loads(data)
   # Steps may live at several keys depending on export shape.
-  steps = obj.get('steps') or obj.get('actions') or obj.get('nodes') or []
+  steps = obj.get('steps') or obj.get('actions') or obj.get('nodes') or obj.get('templates') or []
   wd = obj.get('workflowData') or {}
-  if isinstance(wd, dict) and wd.get('templates'):
+  if isinstance(wd, dict) and isinstance(wd.get('templates'), list):
     steps = wd['templates']
   if not isinstance(steps, list):
     steps = []
@@ -986,12 +994,14 @@ def has_target_key(obj):
 own = data.get('id') or data.get('_id')
 
 def refused(t):
-    return bool(t.get('deleted')) or ('workflow_id' in t and t['workflow_id'] != own)
+    return (bool(t.get('deleted')) or ('workflow_id' in t and t['workflow_id'] != own)
+            or ('belongs_to' in t and t['belongs_to'] != 'workflow'))
 
 # With no target, the record itself is the only proof the trigger enters here.
 def proven(t):
     return bool(own and t.get('id') and t.get('type')
-                and t.get('workflow_id') == own and t.get('deleted') is False)
+                and t.get('workflow_id') == own and t.get('belongs_to') == 'workflow'
+                and t.get('deleted') is False and isinstance(t.get('active'), bool))
 
 if any(refused(t) for _, t in triggers):
     print('REFUSED none %s %s trigger_record_refused' % (root, triggers[0][0]))
