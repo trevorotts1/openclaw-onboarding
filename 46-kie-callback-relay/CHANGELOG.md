@@ -1,7 +1,8 @@
-## [v2.1.5] - 2026-12-28 - proof 11: expiring link never called finished, several outputs kept
+## [v2.1.6] - 2026-12-28 - proof 11: expiring link never called finished, several outputs kept
 
-- `test/security.test.mjs`: new section drives the real `_downloadFirst` against a stubbed fetch: a 410 expired link -> `failed`, never `done`, no file; all links expired -> failed; one good link among several -> done with the good file on disk; a 200 with an empty body -> failed. No submitter behaviour changed. 132 -> 142 assertions.
-- Version v2.1.5.
+- `kie-slide-submitter.js`: `_downloadFirst` skips a 200 answer whose body is empty; a zero-byte body is not a saved output and must not count as 'done' (the file was written 0 bytes and reconciled as done).
+- `test/security.test.mjs`: new section drives the real `_downloadFirst` against a faithful stubbed fetch (`ok: status===200`): a 410 expired link -> `failed`, never `done`, no file; all links expired -> failed; one good link among several -> done with the good file on disk; a 200 with an empty body -> failed (fails on pre-fix code: got done). 132 -> 142 assertions.
+- Version v2.1.6.
 
 ## [v2.1.3] - 2026-11-09 - G3 lockstep roll for the batch fold (no behaviour change)
 

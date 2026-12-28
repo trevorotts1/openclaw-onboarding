@@ -589,7 +589,7 @@ await section('kie-slide-submitter: expiring link and several outputs (proof 11)
   const realFetch = globalThis.fetch;
   const fetchFor = (responses) => async (url) => {
     const r = responses[String(url)] || { status: 404, body: '' };
-    return { ok: r.status === 200 && r.body.length > 0, status: r.status,
+    return { ok: r.status === 200, status: r.status,
              arrayBuffer: async () => Buffer.from(r.body) };
   };
   try {
