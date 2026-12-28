@@ -1,1 +1,0 @@
-../../../../../../../../templates/role-library/presentations/scripts/presentation_job/launcher.py
