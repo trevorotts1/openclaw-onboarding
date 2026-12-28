@@ -12,7 +12,10 @@
 #
 # Call sites meter UNITS (tokens, calls, images, TTS characters). The ledger
 # converts units to dollars using config/cost-model.json (a static price table
-# the operator can restamp). Prices drifting never requires a code change.
+# the operator can restamp). Prices drifting never requires a code change. An
+# image price is asked of Skill 74 first (the one KIE price authority, via
+# skill74_bridge.py); config/cost-model.json and the embedded table are the
+# fallback when Skill 74 is absent or cannot price the cover model.
 #
 # Ceilings and caps live under podcast_engine.limits in the skill config and are
 # per-client overridable. Every refusal is a typed CostCeilingExceeded result
@@ -285,6 +288,18 @@ def _price(model_table, key, model_id):
     return float(fallback.get("default", 0.0))
 
 
+def _skill74_image_usd(model_id):
+    """One cover picture's USD from Skill 74 (the one KIE price authority); None when Skill 74 cannot answer."""
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import skill74_bridge
+        return skill74_bridge.image_usd(model_id)
+    except Exception:
+        return None
+
+
 def estimate_cost(kind, cost_model, input_tokens=0, output_tokens=0,
                   units=0, model_id=None):
     """Convert metered units into a dollar estimate for one call."""
@@ -296,7 +311,10 @@ def estimate_cost(kind, cost_model, input_tokens=0, output_tokens=0,
         return n * _price(cost_model, "usd_per_research_call", model_id)
     if kind == "image":
         n = units or 1
-        return n * _price(cost_model, "usd_per_image_gen", model_id)
+        usd = _skill74_image_usd(model_id)
+        if usd is None:
+            usd = _price(cost_model, "usd_per_image_gen", model_id)
+        return n * usd
     if kind == "tts":
         return units * _price(cost_model, "usd_per_tts_char", model_id)
     if kind == "smoke_probe":
