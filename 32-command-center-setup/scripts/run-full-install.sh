@@ -962,7 +962,8 @@ raise SystemExit(0 if values.get(sys.argv[3]) else 1)
 PYPRESENT
     return $?
   fi
-  grep -qE "^[[:space:]]*${key}=[^[:space:]]" "$file" 2>/dev/null
+  # `export KEY=v` is present too; missing it would append a second, competing line.
+  grep -qE "^[[:space:]]*(export[[:space:]]+)?${key}=[^[:space:]]" "$file" 2>/dev/null
 }
 
 # cc_env_set_if_absent — additive + idempotent env writer. Sets KEY=VALUE only
@@ -1059,8 +1060,9 @@ PYENV
 # secrets env so `$MC_API_TOKEN` actually resolves agent-side and the write-back
 # authenticates instead of 401ing.
 #
-# Additive + idempotent: an existing agent-side value is PRESERVED (never rotated),
-# the secret VALUE is never echoed to a log, and the file is 0600.
+# This function only fills what is missing; cc_realign_agent_secrets (below) then
+# corrects a value that differs from .env.local. The secret VALUE is never echoed
+# to a log, and the file is 0600.
 cc_mirror_api_auth_to_agent_secrets() {
   local envf="$1" secrets_dir secrets_env tok whs t_status w_status
   secrets_dir="$OC_ROOT/secrets"
@@ -1095,6 +1097,24 @@ cc_mirror_api_auth_to_agent_secrets() {
   tok=""; whs=""   # scrub from shell memory promptly
   chmod 600 "$secrets_env" 2>/dev/null || true
   log "INFO" "cc-env: dept-agent secrets MC_API_TOKEN ${t_status}; WEBHOOK_SECRET ${w_status} (dept agents can now auth CC task write-backs)"
+  return 0
+}
+
+# cc_realign_agent_secrets — .env.local is the source: the middleware accepts only
+# its value. Replaces a differing value on an existing agent-side line, adds no line,
+# creates no code. Runs on full AND --update-only; preflight-credential-guard.sh
+# accepts exactly this change.
+cc_realign_agent_secrets() {
+  local out
+  if ! out="$(python3 -I "$SKILL_DIR/../shared-utils/cc_token_align.py" realign "$1" \
+                "$OC_ROOT/secrets/.env" "$OC_ROOT/secrets/secrets.env" 2>&1)"; then
+    log "ERROR" "cc-env: agent secrets realign failed: ${out}"
+    return 0
+  fi
+  if [[ -n "$out" ]]; then log "INFO" "cc-env: agent secrets: ${out//$'\n'/; }"; fi
+  if [[ "$out" == *"realigned(to-cc-.env.local)"* ]]; then
+    log "WARN" "cc-env: GATEWAY RESTART NEEDED (once) — skills that read only their running environment keep the old value until then; this installer does not restart it"
+  fi
   return 0
 }
 
@@ -1205,9 +1225,15 @@ cc_write_env_local() {
     cc_env_set_if_absent "$envf" ALLOW_INSECURE_OPEN_API "true" >/dev/null
     api_status="set(ALLOW_INSECURE_OPEN_API=true; CF-Access box)"
   else
-    cc_env_has_nonempty "$envf" MC_API_TOKEN   || cc_env_set_if_absent "$envf" MC_API_TOKEN   "$(_cc_gen_secret)" >/dev/null
-    cc_env_has_nonempty "$envf" WEBHOOK_SECRET || cc_env_set_if_absent "$envf" WEBHOOK_SECRET "$(_cc_gen_secret)" >/dev/null
-    api_status="set(MC_API_TOKEN+WEBHOOK_SECRET provisioned)"
+    # Adopt what the agents already hold; generate only when neither side has one.
+    if python3 -I "$SKILL_DIR/../shared-utils/cc_token_align.py" adopt "$envf" \
+         "$OC_ROOT/secrets/.env" "$OC_ROOT/secrets/secrets.env" >>"$LOG_FILE" 2>&1; then
+      cc_env_has_nonempty "$envf" MC_API_TOKEN   || cc_env_set_if_absent "$envf" MC_API_TOKEN   "$(_cc_gen_secret)" >/dev/null
+      cc_env_has_nonempty "$envf" WEBHOOK_SECRET || cc_env_set_if_absent "$envf" WEBHOOK_SECRET "$(_cc_gen_secret)" >/dev/null
+      api_status="set(MC_API_TOKEN+WEBHOOK_SECRET provisioned)"
+    else
+      api_status="NOT provisioned (an agent-side value exists but could not be copied; nothing generated — see the log)"
+    fi
   fi
   log "INFO" "cc-env: API-auth ${api_status}"
 
@@ -1272,24 +1298,16 @@ cc_write_env_local() {
   # resolves and its task write-backs authenticate (else they 401 and finished
   # work freezes in_progress). Idempotent; preserves any existing agent value.
   #
-  # D6 credential-drift guard: the mirror WRITES into the guarded agent secrets
-  # store ($OC_ROOT/secrets/.env) whenever MC_API_TOKEN/WEBHOOK_SECRET are absent
-  # or empty there -- a genuine credential-store mutation (absent -> appended, or
-  # empty-placeholder -> filled in place). That is first-time PROVISIONING and
-  # must run on a FULL install only. During --update-only (the mode a code-only
-  # fleet roll drives via update-skills.sh's CC refresh) it must NEVER mutate the
-  # credential store, or scripts/fleet-roll/preflight-credential-guard.sh sees
-  # secrets/.env change between snapshot and verify and force-REVERTS the whole
-  # box (the revert then undoes the very write, so the box drifts/reverts every
-  # roll). A genuinely under-provisioned update-only box is still caught LOUDLY
-  # by the post-condition immediately below and remediated by a full install --
-  # never silently mutated mid-roll. The guard stays strict; we remove the
-  # CAUSE, not the detector.
+  # D6 credential-drift guard: first-time PROVISIONING (adding or filling a line in
+  # the guarded store) runs on a FULL install only; --update-only never adds one, or
+  # preflight-credential-guard.sh reverts the whole box. Realigning a DIFFERING value
+  # to .env.local runs in both modes: it is the one change that guard accepts.
   if [[ "$UPDATE_ONLY" == "true" ]]; then
-    log "INFO" "cc-env: --update-only — dept-agent secrets mirror is READ-ONLY this run (code-only roll must not write $OC_ROOT/secrets/.env). A missing MC_API_TOKEN is flagged by the post-condition below; provision it with a full install."
+    log "INFO" "cc-env: --update-only — no missing agent-side line is added (full install does that); differing values are realigned"
   else
     cc_mirror_api_auth_to_agent_secrets "$envf"
   fi
+  cc_realign_agent_secrets "$envf"
 
   # STALE-CHECKOUT POST-CONDITION (loud): a box running an OLD on-box installer
   # (predating cc_mirror_api_auth_to_agent_secrets, Skill-32 v12.9.31) writes the
@@ -1302,6 +1320,23 @@ cc_write_env_local() {
   if cc_env_has_nonempty "$envf" MC_API_TOKEN \
      && ! cc_env_has_nonempty "$OC_ROOT/secrets/.env" MC_API_TOKEN; then
     log "ERROR" "cc-env: POST-CONDITION FAILED — MC_API_TOKEN is in CC .env.local but was NOT mirrored to $OC_ROOT/secrets/.env. Dept-agent write-backs will 401 and finished tasks freeze in_progress. Likely a STALE on-box Skill-32 checkout: update Skill 32 to current (>= v12.9.31) and re-run this installer."
+  fi
+
+  # Present is not enough: a DIFFERENT value 401s exactly like a missing one.
+  local split_out parity split_rc=0
+  split_out="$(python3 -I "$SKILL_DIR/../shared-utils/cc_token_align.py" split "$envf" \
+                 "$OC_ROOT/secrets/.env" "$OC_ROOT/secrets/secrets.env" 2>&1)" || split_rc=$?
+  if [[ "$split_rc" -ne 0 ]]; then
+    log "ERROR" "cc-env: POST-CONDITION FAILED — agent-side values differ from CC .env.local (or could not be compared): ${split_out}"
+  fi
+  parity="$SKILL_DIR/../scripts/check-cc-token-parity.py"
+  [[ -f "$parity" ]] || parity="$OC_ROOT/scripts/check-cc-token-parity.py"
+  if [[ -f "$parity" ]]; then
+    split_rc=0
+    split_out="$(env -u MC_API_TOKEN python3 -I "$parity" --oc-root "$OC_ROOT" --cc-env "$envf" 2>&1)" || split_rc=$?
+    if [[ "$split_rc" -eq 1 ]]; then
+      log "ERROR" "cc-env: POST-CONDITION FAILED — ${split_out//$'\n'/; }"
+    fi
   fi
 
   # ---- (6) OPENCLAW_PLATFORM for the Command Center boundary ----

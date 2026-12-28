@@ -24,6 +24,9 @@
 #   restore  <backup_dir>   restore file stores from the snapshot copies.
 #
 # GUARANTEES
+#   * ONE accepted change: MC_API_TOKEN / WEBHOOK_SECRET now equal to the Command
+#     Center's .env.local (run-full-install.sh realigns them). Set
+#     PREFLIGHT_CC_ENV_LOCAL when that file is not under a default path.
 #   * FAIL-CLOSED everywhere: any read/parse error, a missing/corrupt snapshot,
 #     an unreadable store, or an unknown mode -> refuse (nonzero). Silence is
 #     never treated as success.
@@ -163,6 +166,50 @@ _fingerprint() {
   done < "$envkeys"
 }
 
+# ---- the one accepted change -----------------------------------------------
+_cc_env_local() {
+  if [ -n "${PREFLIGHT_CC_ENV_LOCAL:-}" ]; then printf '%s' "$PREFLIGHT_CC_ENV_LOCAL"; return 0; fi
+  local home d
+  home="$(_default_home)"
+  for d in ${CC_APP_DIR:+"$CC_APP_DIR"} "$home/projects/command-center" "$home/projects/mission-control"; do
+    if [ -f "$d/.env.local" ] \
+       && grep -q '"name"[[:space:]]*:[[:space:]]*"mission-control"' "$d/package.json" 2>/dev/null; then
+      printf '%s' "$d/.env.local"; return 0
+    fi
+  done
+  return 0
+}
+
+# Puts the snapshot line back into the CURRENT manifest for a store whose only
+# change is the realign. Anything it cannot prove stays drift.
+_accept_cc_realign() {
+  local cur="$1" storelist="$2" cc align label kind state hash line was path good
+  align="$(dirname "${BASH_SOURCE[0]}")/../../shared-utils/cc_token_align.py"
+  cc="$(_cc_env_local)"
+  { [ -n "$cc" ] && [ -f "$align" ] && command -v python3 >/dev/null 2>&1; } || return 0
+  : > "$TMPDIR_G/accepted.manifest" || die "cannot write manifest"
+  while IFS="$(printf '\t')" read -r label kind state hash; do
+    line="$(printf '%s\t%s\t%s\t%s' "$label" "$kind" "$state" "$hash")"
+    was="$(awk -F'\t' -v L="$label" '$1==L' "$BACKUP/manifest.snapshot")"
+    good=0
+    if [ "$state" = "SET" ] && [ "$was" != "$line" ] && [ "$(printf '%s' "$was" | cut -f3)" = "SET" ]; then
+      case "$label" in
+        env:MC_API_TOKEN|env:WEBHOOK_SECRET)
+          python3 -I "$align" guard-env "${label#env:}" "$cc" && good=1 ;;
+        file:*)
+          path="$(awk -F'\t' -v L="${label#file:}" '$2==L{print $3}' "$storelist")"
+          python3 -I "$align" guard-file "$BACKUP/stores/${label#file:}" "$path" "$cc" && good=1 ;;
+      esac
+    fi
+    if [ "$good" = "1" ]; then
+      printf 'accepted: %s now matches the Command Center .env.local\n' "$label"
+      line="$was"
+    fi
+    printf '%s\n' "$line" >> "$TMPDIR_G/accepted.manifest"
+  done < "$cur"
+  cp "$TMPDIR_G/accepted.manifest" "$cur" || die "cannot write manifest"
+}
+
 # ---- modes ------------------------------------------------------------------
 MODE="${1:-}"; BACKUP="${2:-}"
 [ -n "$MODE" ] || usage
@@ -216,6 +263,7 @@ do_verify() {
   _build_file_stores "$STORELIST"
   _build_env_keys "$ENVKEYS"
   _fingerprint "$STORELIST" "$ENVKEYS" > "$TMPDIR_G/current.manifest" || die "fingerprint failed"
+  _accept_cc_realign "$TMPDIR_G/current.manifest" "$STORELIST"
 
   # Compare current vs snapshot. Any difference in the set of lines = drift.
   # Sort both so ordering never causes a false drift.
