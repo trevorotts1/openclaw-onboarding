@@ -1,3 +1,7 @@
+## [v27.1.144] - 2026-12-28 - The -I preflight test compares the same Playwright visibility on both runs
+
+- `tests/test_s06_drive_click_and_instrument.py`: `test_dash_I_run_reports_playwright_ok_not_a_false_fail` put the user site-packages dir back on `sys.path` inside its child script. `-I` implies `-s` (no user site), so on a box whose Playwright lives only in the user site the isolated run reported Playwright not importable while the plain run reported importable — an install-layout fact, not the isolated-bootstrap fault the test guards. The verdict equality assertion is unchanged. Risk: LOW.
+
 ## [v27.1.143] - 2026-12-28 - Publish with the word the service accepts; write the page shape the editor opens
 
 - A publish save sends `pageType: "live"`. The service answered 422 to `published`. The publish gate and approval record are unchanged. The published page type is read by `page_type_at_pointer` from the NEWEST `versionHistory` entry, and only when the record points at it (`pageDataUrl` or the signed `pageDataDownloadUrl` path); a newer draft over an older `live` entry is not published. Capture: `tests/fixtures/publish-capture-20261228.json`.
