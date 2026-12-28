@@ -377,7 +377,7 @@ class Skill44Transport:
         if method != 'GET':
             self.client.check_write(method, url, body, location_id=location_id)
         try:
-            response = self.client.requests.request(method, url,
+            response = self.client._SESSION.request(method, url,
                 headers=self.client._headers(VERSION, path, method), json=body, timeout=30)
             response.raise_for_status()
             return response.json()
@@ -802,7 +802,7 @@ class CalendarHttpTransport:
         h=dict(headers)
         if version is not None:h['Version']=version
         try:
-            response=self.client.requests.request(method,full,params=query,json=body,
+            response=self.client._SESSION.request(method,full,params=query,json=body,
                 headers=h,timeout=timeout_s)
         except self.client.requests.exceptions.Timeout:
             return TransportResponse(status=None,headers={},body=b'',error_kind='timeout')

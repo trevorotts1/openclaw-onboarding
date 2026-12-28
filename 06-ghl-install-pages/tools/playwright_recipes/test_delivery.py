@@ -209,13 +209,13 @@ class DeliveryTests(unittest.TestCase):
     def test_real_transport_preserves_skill44_safety_gate_before_request(self):
         api=Skill44Transport()
         client=api.client
-        with patch.object(client,'check_write',side_effect=Stop('gate')), patch.object(client.requests,'request') as request:
+        with patch.object(client,'check_write',side_effect=Stop('gate')), patch.object(client._SESSION,'request') as request:
             with self.assertRaises(Stop):api.request('POST','/courses/products',location_id='fixture',body={'title':'A'})
             request.assert_not_called()
 
     def test_real_transport_uses_v3_and_query_location(self):
         api=Skill44Transport();client=api.client
-        with patch.object(client,'check_write') as gate, patch.object(client,'_headers',return_value={'Version':'v3'}) as headers, patch.object(client.requests,'request') as request:
+        with patch.object(client,'check_write') as gate, patch.object(client,'_headers',return_value={'Version':'v3'}) as headers, patch.object(client._SESSION,'request') as request:
             request.return_value.json.return_value={'id':'created'}
             api.request('POST','/courses/products',location_id='fixture',body={'title':'A'})
             self.assertEqual(request.call_args.args[:2],('POST','https://services.leadconnectorhq.com/courses/products?locationId=fixture'))
@@ -323,7 +323,7 @@ class CalendarProviderTests(unittest.TestCase):
     def test_calendar_http_transport_keeps_skill44_write_gate(self):
         client=Skill44Transport().client
         transport=CalendarHttpTransport(client,'fixture')
-        with patch.object(client,'check_write',side_effect=Stop('gate')),patch.object(client.requests,'request') as request:
+        with patch.object(client,'check_write',side_effect=Stop('gate')),patch.object(client._SESSION,'request') as request:
             with self.assertRaises(Stop):transport.request(method='PUT',url='/calendars/cal',version='v3',headers={},query={},body={'locationConfigurations':[]},timeout_s=30)
             request.assert_not_called()
 

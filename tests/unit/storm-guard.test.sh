@@ -125,7 +125,7 @@ class _Session:
         self._status = status
         self.calls = 0
         self._i = 0
-    def post(self, url, headers=None, json=None, timeout=None):
+    def post(self, url, headers=None, json=None, timeout=None, allow_redirects=None):
         self.calls += 1
         if isinstance(self._status, (list, tuple)):
             st = self._status[self._i % len(self._status)]
