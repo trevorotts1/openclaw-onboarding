@@ -1881,6 +1881,7 @@ async def call_ollama_cloud(session: aiohttp.ClientSession, model: str, system: 
                 headers=headers,
                 json=payload,
                 timeout=aiohttp.ClientTimeout(total=1800),
+                allow_redirects=False,
             ) as response:
                 if response.status == 200:
                     data = await response.json()
@@ -1959,7 +1960,8 @@ async def call_moonshot(session: aiohttp.ClientSession, system: str, user: str, 
                 "https://api.moonshot.ai/v1/chat/completions",
                 headers=headers,
                 json=payload,
-                timeout=aiohttp.ClientTimeout(total=1800)  # v9.5.2: 30 min for heavy reasoning
+                timeout=aiohttp.ClientTimeout(total=1800),  # v9.5.2: 30 min for heavy reasoning
+                allow_redirects=False,
             ) as response:
                 if response.status == 200:
                     data = await response.json()
@@ -2010,7 +2012,8 @@ async def call_openrouter(session: aiohttp.ClientSession, model: str, system: st
                 f"{OPENROUTER_BASE_URL}/chat/completions",
                 headers=headers,
                 json=payload,
-                timeout=aiohttp.ClientTimeout(total=1800)  # v9.5.2: 30 min for heavy reasoning
+                timeout=aiohttp.ClientTimeout(total=1800),  # v9.5.2: 30 min for heavy reasoning
+                allow_redirects=False,
             ) as response:
                 if response.status == 200:
                     data = await response.json()
@@ -2081,7 +2084,8 @@ async def call_codex(session: aiohttp.ClientSession, user: str, max_tokens: int 
                 f"{OPENAI_BASE_URL}/responses",
                 headers=headers,
                 json=payload,
-                timeout=aiohttp.ClientTimeout(total=3600)  # v9.5.2: 60 min — heavy synthesis can run long on large books
+                timeout=aiohttp.ClientTimeout(total=3600),  # v9.5.2: 60 min — heavy synthesis can run long on large books
+                allow_redirects=False,
             ) as response:
                 if response.status == 200:
                     data = await response.json()

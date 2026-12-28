@@ -220,7 +220,7 @@ class CourseConfigurationTests(unittest.TestCase):
         api = delivery.Skill44Transport()
         for query in ({'locationId':'FOREIGN'}, {'location_id':'FOREIGN'},
                       {'locationId':None}, ['invalid']):
-            with self.subTest(query=query), patch.object(api.client.requests,'request') as request:
+            with self.subTest(query=query), patch.object(api.client._SESSION,'request') as request:
                 with self.assertRaises(Stop):
                     api.request('GET','/courses/products',location_id='COURSE_LOCATION',query=query)
                 request.assert_not_called()
