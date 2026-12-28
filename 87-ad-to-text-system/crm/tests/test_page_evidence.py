@@ -325,7 +325,7 @@ class NothingElseOnThePageTests(unittest.TestCase):
         client = SimpleNamespace(location="loc", browser=lambda _plan: contextlib.nullcontext(page))
         capture = {"terminal": {"by": "role", "role": "button", "value": "Publish"}}
         digest = hashlib.sha256(self.APPROVED.encode()).hexdigest()
-        with patch.object(publication, "ready"), patch.object(publication, "_approve"), \
+        with patch.object(publication, "ready", return_value=None), patch.object(publication, "_approve"), \
                 patch.object(publication, "_validate", lambda *_: (capture, digest, None)), \
                 patch.object(publication, "_steps", lambda *_, **__: {"_context": self.SCOPE}), \
                 patch.object(publication, "_load_skill6", lambda: (None, ui)), \
