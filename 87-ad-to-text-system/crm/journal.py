@@ -60,6 +60,10 @@ class WriteRefused(InstallationBlocked):
     """A write refused before anything was sent, so there is nothing to reconcile."""
 
 
+class NoRecipe(InstallationBlocked):
+    """No shipped click recipe for a screen operation, so a person has to do it."""
+
+
 class Journal:
     def __init__(self, path, state, *, reconcile_only=False):
         self.reconcile_only = reconcile_only

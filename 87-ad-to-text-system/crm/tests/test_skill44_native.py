@@ -15,14 +15,19 @@ from crm.skill44 import ASSIGNMENT, TRIGGER, Workflow, bind_reference, compile_d
 
 SKILL44 = Path(__file__).resolve().parents[3] / "44-convert-and-flow-operator"
 FIXTURE = SKILL44 / "tests" / "fixtures" / "advanced-canvas-guard-first.json"
+STATE = tempfile.TemporaryDirectory()  # stands in for AD_TO_TEXT_CRM_STATE_DIR
 
 
 class Provider:
-    """One saved draft behind the two reads and two writes the driver uses."""
+    """One saved draft behind the two reads and the writes the driver uses.
+
+    Like the real CRM, an automation made through the API has no status key until the screen or a status
+    call sets one.
+    """
 
     def __init__(self, templates, triggers):
         self.row = {"id": "saved", "locationId": "location", "companyId": "company", "type": "workflow",
-                    "deleted": False, "status": "draft", "version": 1, "name": "Synthetic workflow",
+                    "deleted": False, "version": 1, "name": "Synthetic workflow",
                     "parentId": "folder-id", "allowMultiple": False, "stopOnResponse": False,
                     "autoMarkAsRead": False, "workflowData": {"templates": templates}}
         self.triggers = triggers
@@ -32,7 +37,14 @@ class Provider:
     def get_workflow(self, _identifier):
         return SimpleNamespace(ok=True, data=copy.deepcopy(self.row))
 
+    def create_workflow(self, name, parent_id):
+        self.row.pop("status", None)
+        self.row.update(name=name, parentId=parent_id, workflowData={"templates": []})
+        self.triggers = []
+        return SimpleNamespace(ok=True, data={"id": "saved"})
+
     def put_workflow(self, _identifier, body):
+        self.row.pop("status", None)
         self.row["workflowData"] = {"templates": self.on_put}
         self.row["allowMultiple"] = body["allowMultiple"]
         return SimpleNamespace(ok=True)
@@ -48,11 +60,16 @@ def native_trigger(**changes):
             "actions": [{"workflow_id": "saved", "type": "add_to_workflow"}], **changes}
 
 
-def driver(provider, client=None):
+def driver(provider, client=None, recorded=True):
+    """recorded: this installation's create() left its record of the automation."""
     reader = Workflow.__new__(Workflow)
     reader.client = client or SimpleNamespace(
         _section={"workflowCapture": {"claimedBranch": "claimed"}}.__getitem__, check_location=lambda: None)
-    reader.location, reader.company, reader.reference = "location", "company", "reference"
+    reader.location = provider.row.get("locationId", "location")
+    reader.company, reader.reference = "company", "reference"
+    reader.client.state_root = Path(tempfile.mkdtemp(dir=STATE.name))
+    if recorded:
+        reader.remember("saved", provider.row.get("name"))
     reader.principal_binding, reader.op = None, provider
     reader.paths = SimpleNamespace(trigger_create=lambda _location: "/trigger", BASE_URL="",
                                    workflow_create=lambda _location: "/workflow")
@@ -210,6 +227,7 @@ class AdvancedCanvasReadbackTests(unittest.TestCase):
         graph = driver(provider).observed("saved")["definition"]
         bridge = ManagedClient.__new__(ManagedClient)
         bridge.routes, bridge._section = {"workflowDriver": "skill44-draft"}, {}.get
+        provider.row["status"] = "draft"  # a Pause readback needs a status the CRM really set
         plan = {"locationId": "location", "campaignId": "campaign", "revision": 1}
         with patch("crm.skill44.Workflow", lambda _client: driver(provider)):
             receipt = bridge.observe("workflow-draft", plan,
@@ -281,9 +299,9 @@ class AdvancedCanvasBuildTests(unittest.TestCase):
         self.draft = compile_draft(client, f.plan, bindings)
         self.plan, self.bindings, self.client = f.plan, bindings, client
 
-    def create(self, provider, temp):
+    def create(self, provider, temp, fresh=False, recorded=True):
         intent = {"draft": self.draft}
-        reader = driver(provider, self.client)
+        reader = driver(provider, self.client, recorded=recorded and not fresh)
         reader.location = self.plan["locationId"]
         reader.degrade = SimpleNamespace(is_write_disabled=lambda: False)
         reader.gate = SimpleNamespace(check_write=lambda *_, **__: None, SafetyRefused=RuntimeError)
@@ -293,17 +311,18 @@ class AdvancedCanvasBuildTests(unittest.TestCase):
                                           trigger_link_body=lambda tr, root: native_trigger(
                                               conditions=tr["conditions"], location_id=reader.location))
         entry = {"fingerprint": digest(intent), "id": "saved", "state": "intent"}
-        journal = Journal(Path(temp) / "journal.json", {"scope": {}, "operations": {"workflow": entry}})
+        journal = Journal(Path(temp) / "journal.json",
+                          {"scope": {}, "operations": {} if fresh else {"workflow": entry}})
+        listed = [{"id": "saved", "name": self.draft["name"]}]
+        inventory = lambda *_: [] if fresh and "workflow" not in journal.state["operations"] else listed
         env = {"CAF_DATA_DIR": temp, "CAF_WRITE_ACTION": "workflow-create", "CAF_OBJECT_KEY": self.draft["name"],
                "CAF_PLAN_SHA256": digest(intent), "CAF_DRY_RUN": "", "AD_TO_TEXT_SKILL44_ROOT": str(SKILL44)}
         with patch.dict(os.environ, env), \
                 patch("crm.skill44.operator_input", return_value={"intent": intent}), \
                 patch("crm.skill44.require_fence"), patch("crm.principal_binding.check_environment"), \
-                patch("crm.workflow_inventory.bounded_inventory",
-                      return_value=[{"id": "saved", "name": self.draft["name"]}]), \
+                patch("crm.workflow_inventory.bounded_inventory", inventory), \
                 patch("crm.approval.draft_settings"), patch("crm.approval.request_draft", return_value="ok"), \
                 patch("crm.approval.live_reader", return_value=nullcontext()), \
-                patch("crm.journal.write_json"), \
                 patch("crm.skill44.read_reference", return_value={"version": 1}):
             return reader.create(self.plan, self.bindings, journal)
 
@@ -610,6 +629,101 @@ class ScreenBoundCredentialTests(unittest.TestCase):
         self.assertNotIn("CONNECTION_REF", required_guard_bindings({"credentialSha256": "a" * 64}))
 
 
+@patch.dict(os.environ, {"AD_TO_TEXT_SKILL44_ROOT": str(SKILL44)})
+class MissingStatusTests(unittest.TestCase):
+    """The CRM sends no status for an automation made through the API."""
+
+    setUp, create, saved = (ScreenBoundCredentialTests.setUp, ScreenBoundCredentialTests.create,
+                            ScreenBoundCredentialTests.saved)
+    linked, managed = ScreenBoundCredentialTests.linked, ScreenBoundCredentialTests.managed
+
+    def made(self):
+        return self.linked(advanced(self.draft["templates"]))
+
+    def reader(self, provider, **kwargs):
+        reader = driver(provider, self.client, **kwargs)
+        reader.location = self.plan["locationId"]
+        return reader
+
+    def test_create_accepts_its_own_new_draft(self):
+        provider = self.saved([], [])
+        provider.on_put = advanced(self.draft["templates"])
+        with tempfile.TemporaryDirectory() as temp:
+            self.assertEqual(self.create(provider, temp, fresh=True)["workflowDigest"], digest(self.wanted))
+        self.assertNotIn("status", provider.row)
+        self.assertEqual(len(provider.triggers), 1)
+
+    def test_retry_finishes_a_draft_the_journal_recorded(self):
+        # Stopped before this installation kept a record: the journaled id and approved name are enough.
+        for provider in (self.saved([], []), self.saved(advanced(self.draft["templates"]), [])):
+            provider.on_put = advanced(self.draft["templates"])
+            with tempfile.TemporaryDirectory() as temp:
+                self.create(provider, temp, recorded=False)
+            self.assertEqual(len(provider.triggers), 1)
+
+    def test_only_its_own_unpublished_automation_reads_as_draft(self):
+        row = self.reader(self.made()).read("saved")[0]
+        self.assertEqual((row["status"], row["statusUnset"]), ("draft", True))
+
+        def refused(change=lambda p: None, **kwargs):
+            provider = self.made()
+            reader = self.reader(provider, **kwargs)
+            change(provider)
+            with self.assertRaisesRegex(InstallationBlocked, "identity or status"):
+                reader.read("saved")
+
+        cases = {
+            "another name": lambda p: p.row.update(name="Someone else's"),
+            "publish date": lambda p: p.row.update(publishedAt="2026-01-01T00:00:00Z"),
+            "nested publish mark": lambda p: p.row.update(meta={"isPublished": True}),
+            "published trigger": lambda p: p.triggers[0].update(status="published"),
+            "live trigger": lambda p: p.triggers[0].update(active=True),
+            "unknown trigger state": lambda p: p.triggers[0].pop("active"),
+            **{f"status {value!r}": lambda p, value=value: p.row.update(status=value)
+               for value in (None, "", "archived", "Draft")},
+        }
+        for name, change in cases.items():
+            with self.subTest(name):
+                refused(change)
+        refused(recorded=False)  # not made by this installation
+
+    def test_a_named_draft_with_a_live_trigger_still_blocks(self):
+        provider = self.linked(advanced(self.draft["templates"]), active=True)
+        provider.row["status"] = "draft"
+        with self.assertRaisesRegex(InstallationBlocked, "trigger routing or status"):
+            self.reader(provider).observed("saved")
+
+    def test_pause_never_reads_a_missing_status_as_stopped(self):
+        import crm
+        client, reader = self.managed(self.made())
+        plan = dict(self.plan)
+        for key in crm.IDENTITY:
+            plan.setdefault(key, "x-" + key)
+        bindings = {"workflowId": "saved", "workflowApi": "managed", "workflowDriver": "skill44-draft",
+                    "workflowDigest": digest(self.wanted)}
+        with reader, tempfile.TemporaryDirectory() as temp, patch("crm.require_fence"), \
+                patch("crm.managed.run_capture", side_effect=AssertionError("clicked")):
+            journal = Journal(Path(temp) / "journal.json", {"scope": {}, "operations": {}})
+            with self.assertRaisesRegex(InstallationBlocked, "not proven stopped"):
+                crm._set_workflow(journal, None, client, plan, bindings, False, "managed")
+            self.assertEqual(journal.state["operations"], {})
+            # Not published either, and the publish approval can still read the saved guard.
+            self.assertEqual(client.observe("workflow-published", plan, bindings, "key")["status"], "draft")
+            self.assertEqual(len(client._saved_steps(plan, bindings)), 6)
+            # A revision switch is not a Pause: the never-live prior draft is a draft.
+            self.assertEqual(client.observe("prior-workflow-draft", plan, bindings, "key")["status"], "draft")
+
+    def test_rollback_does_not_take_a_missing_status_as_paused(self):
+        from crm.template_change import verify_held
+        client, reader = self.managed(self.made())
+        bindings = {"workflowId": "saved", "workflowFolderId": "folder-id", "workflowApi": "managed",
+                    "workflowDriver": "skill44-draft", "workflowDigest": digest(self.wanted),
+                    "rollbackHeldDigest": "held"}
+        api = SimpleNamespace(location=self.plan["locationId"])
+        with reader, self.assertRaisesRegex(InstallationBlocked, "recognized paused workflow"):
+            verify_held(api, client, self.plan, bindings)
+
+
 class Skill44NativeTests(unittest.TestCase):
     def setUp(self):
         self.ref = {"schema": "ats.skill44.reference.v1", "workflowId": "reference",
@@ -654,6 +768,23 @@ class Skill44NativeTests(unittest.TestCase):
     def test_expired_reference_refused(self, _clock):
         with self.assertRaises(InstallationBlocked):
             bind_reference(self.client, self.plan, self.capture)
+
+
+class StaleApprovalTests(unittest.TestCase):
+    def test_only_a_refused_old_approval_says_that_retry_will_not_clear_it(self):
+        from io import BytesIO
+        from urllib.error import HTTPError
+        from crm.approval import decision
+        older = "Review this workflow in Command Center before installing it."
+        for code, words, edit in ((409, older, True), (409, "Your work session has ended.", False),
+                                  (409, "Review the current plan.", False), (409, None, False), (503, older, False)):
+            body = BytesIO(json.dumps({"error": words}).encode() if words else b"<html>")
+            error = HTTPError("https://cc.example", code, "refused", {}, body)
+            with self.subTest(code=code, words=words), patch("connection.post", side_effect=error), \
+                    self.assertRaises(InstallationBlocked) as stopped:
+                decision({"runId": "run", "fence": "fence"}, {})
+            self.assertIn("current draft approval", str(stopped.exception))
+            self.assertEqual("press Edit campaign" in str(stopped.exception), edit)
 
 
 class ApprovalReaderTests(unittest.TestCase):
