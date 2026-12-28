@@ -1,3 +1,7 @@
+## [v27.1.141] - 2026-12-28 - Keyed Playwright recipe senders never follow a redirect
+
+- Playwright recipe transports (`tools/playwright_recipes/delivery.py`, `contact_field_dependencies.py`, `radio_dependencies.py`) use the hardened `ghl_client._SESSION` with `max_redirects = 0`, so a redirect no longer carries the GHL token to another address.
+
 ## [v27.1.140] - 2026-12-28 - Restore the zero-lanes fail-closed rule in the SKILL.md ENGINE block
 
 - `SKILL.md` ENGINE block: restore the sentence that the run stops only when the capability probe verifies zero lanes (fail closed). The probe and QC code still fail closed on zero lanes; the doc had lost the sentence.
