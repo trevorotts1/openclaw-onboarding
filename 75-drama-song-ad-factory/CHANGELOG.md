@@ -4,6 +4,13 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.271 - 2026-12-28 - the duplicate copy of the Kie model registry goes; the readers use Skill 74's one list
+
+- `scripts/core/lip_sync/references/kie-model-registry.json`: deleted. It was a byte-identical copy of `74-kie-live-adapter/references/kie-model-registry.json`; Skill 74 is the one place that learns a Kie model or price.
+- `scripts/core/engine/tv_drama.py` `voice_model`: the Skill 68 fallback reads `74-kie-live-adapter/references/kie-model-registry.json`.
+- `scripts/core/engine/lipsync.py` `_maker`: the fallback reads the sibling `74-kie-live-adapter` registry.
+- Tests: `tests/test_skill74_registry_only.py`.
+
 ## v2.9.269 - 2026-12-26 - Seedance leaves the card; Veo 3.1 Lite replaces Veo 3.1
 
 - `scripts/core/catalog_calculator/card_render.py` `price_fn_default`: for ai-music-api models the price call passes `--no-max-mode`, so the card quotes the request the factory really sends (12 credits, plain) instead of the Max Mode tier (24). `song_usd` stays 0.06; EXPECT tables untouched.
