@@ -543,7 +543,10 @@ def ensure_run_from_interview(run_dir: Union[str, Path]) -> Path:
         title = (sp.get("answers") or {}).get("q1")
     title = str(title).strip() if title not in (None, "") else ""
     picture_word = _answer_of(intake, sp, "picture_model")
-    models = {"picture_model": str(picture_word).strip()} if picture_word not in (None, "") else {}
+    # 02 R21/R61: the picture reader is the writer client's checker pick, chosen at run time from
+    # the live list; its role name is recorded here, never a typed model id.
+    models = ({"picture_model": str(picture_word).strip(), "picture_reader": "checker"}
+              if picture_word not in (None, "") else {})
     session = _json_obj(root / "session.json") or {}
     run_id = ""
     for value in (intake.get("run_id"), session.get("run_id"), intake.get("intake_session_id"),
