@@ -485,6 +485,39 @@ class AppAccountTests(unittest.TestCase):
                         self.assertEqual(db.execute("SELECT state FROM webhook WHERE key=?", (receiver.event_key(
                             {"locationId": "lab", "messageId": mid}),)).fetchall(), [("record-only",)])
 
+    def test_a_follow_up_without_a_code_stores_the_crm_side_opt_out(self):
+        # Observation-only: the body posted to Command Center carries what only the CRM knows.
+        receiver.initialize()
+        number = 0
+        for what, record, contact, expected in (
+                ("plain", {}, {}, (False, False)),
+                ("do not disturb", {}, {"dnd": True}, (True, False)),
+                ("opted out on the record", {"status": "opt_out"}, {}, (True, True))):
+            for measured in (False, True):  # False is the control: the copy names both parties
+                with self.subTest(what, measured=measured):
+                    number += 1
+                    mid, self.measured = "follow%d" % number, measured
+                    self.new_text(id=mid, body="hello there", **record)
+                    self.signed_copy, saved = {"messageId": mid}, dict(self.contact)
+                    self.contact.update(contact)
+                    posted = []
+
+                    def post(action, data, *args, **kwargs):
+                        posted.append(data)
+                        return {"decision": "record-only"}
+
+                    raw, signature = self.callback()
+                    with patch.object(connection, "post", post):
+                        receiver.enqueue(raw, signature, KID)
+                        try:
+                            receiver.maintain()
+                        except Exception as error:
+                            self.fail("the follow-up stored nothing: " + str(error))
+                        finally:
+                            self.contact = saved
+                    self.assertEqual([(d["suppressed"], d["optOut"], d["replyPermitted"], d["observationOnly"])
+                                      for d in posted], [(*expected, False, True)])
+
     # ---- the automation's guard call, which has no message id and no conversation id ----------------
 
     def guard(self, **changes):

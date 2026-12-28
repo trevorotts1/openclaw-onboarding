@@ -146,6 +146,9 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
         # Observation-only never claims. Keep its old path: the new CC signed
         # inbound route has no observationOnly flag (the joined event would
         # otherwise be an ordinary claimable message).
+        # A "Custom" copy names no sender; the confirmed record does. A signed one is still compared as given.
+        if original.get("messageType") == "Custom":
+            event = {**event, "from": event.get("from") or observed["message"]["record"]["from"]}
         readback = {key: observed[key] for key in ("message", "contact", "line", "permission", "ownership")}
         readback.update(schema="ats.ghl.inbound-readback.v1", providerWebhookVerified=True,
                         webhookEvidenceRef=evidence)
