@@ -90,7 +90,7 @@ import shlex
 import uuid
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 # The funnels/builder + workflow routes live on the backend origin. These calls
 # are issued from inside the agent-browser (which already carries the Cloudflare
@@ -799,8 +799,8 @@ def autosave_body(
         page_version: The numeric ``pageVersion`` read from the page record; the
             body sends ``page_version + 1``.
         integrations: Passthrough integrations object from the read (preserved).
-        publish: When True, ``pageType`` is ``published``; default draft. A
-            published body needs ``approval`` (a launcher approval_ref that
+        publish: When True, ``pageType`` is ``live`` (the service answers 422
+            to ``published``); default draft. A publish body needs ``approval`` (a launcher approval_ref that
             resolves to a live-publication record for ``location_id`` /
             ``page_id``) plus a passed ``ghl_gate`` over ``evidence_root``;
             otherwise ``ghl_publish_approval.PublishApprovalError`` is raised.
@@ -868,7 +868,7 @@ def _autosave_body_with_record(
         "funnelId": funnel_id,
         "pageData": page_data,
         "pageVersion": n + 1,
-        "pageType": "published" if publish else "draft",
+        "pageType": "live" if publish else "draft",
         "manualSave": True,
         "integrations": integrations or {},
     }
@@ -1786,6 +1786,33 @@ _CC_COL_TEMPLATE = {'type': 'col', 'child': [], 'class': {}, 'styles': {'boxShad
 
 _CC_ELEMENT_TEMPLATE = {'extra': {'nodeId': '', 'visibility': {'value': {'hideDesktop': False, 'hideMobile': False}}, 'customCode': {'value': {'rawCustomCode': ''}}, 'customClass': {'value': []}}, 'class': {}, 'styles': {}, 'wrapper': {'marginTop': {'unit': 'px', 'value': 0}, 'marginBottom': {'unit': 'px', 'value': 0}, 'marginLeft': {'unit': 'px', 'value': 0}, 'marginRight': {'unit': 'px', 'value': 0}, 'width': {'value': 'auto', 'unit': ''}, 'height': {'value': 'auto', 'unit': ''}}, 'customCss': [], 'type': 'element', 'child': [], 'meta': 'custom-code', 'tagName': 'c-custom-code', 'title': 'Custom Code', 'tag': ''}
 
+# ── Keys the page editor itself writes ───────────────────────────────────────
+# A blob without them saves, but the editor crashes on it ("Cannot destructure
+# property 'bgImage'", "Error while creating page!"). Names and default values
+# come from pages the editor saved.
+_EDITOR_ANIMATION_CLASS = {'entranceAnimation': {'value': None}, 'animationScale': {'value': 1}, 'animationDuration': {'value': 1}, 'animationDelay': {'value': 0}, 'animationEasing': {'value': 'linear'}, 'disableAnimationsOnMobile': {'value': True}}
+
+_EDITOR_PAGE_SETTINGS = {
+    'typography': {'fonts': {
+        'headlineFont': {'id': 'headlinefont', 'text': 'Headline font', 'value': {'text': 'Inter', 'value': 'var(--inter)'}},
+        'contentFont': {'id': 'contentfont', 'text': 'Content font', 'value': {'text': 'Inter', 'value': 'var(--inter)'}}},
+        'colors': _FLAT_TYPOGRAPHY_COLORS},
+    'background': {'bgImage': {'value': {'url': '', 'options': 'bgCover'}}, 'backgroundColor': {'value': 'var(--white)'}},
+    'percentWidth': [{'text': f'{n} Percent', 'value': f'progress{n}'} for n in range(0, 101, 10)],
+    'offsetColor': [{'text': t, 'value': 'progressbarOffset' + t.replace(' ', '')} for t in ('White', 'Transparent White', 'Black', 'Transparent Black')],
+    'progressBarSize': [{'text': t, 'value': f'progressbar{t}'} for t in ('Small', 'Medium', 'Large')],
+}
+
+_SECTION_NAME_KEYS = ("pageId", "funnelId", "locationId")
+
+
+def _add_editor_keys(node: dict) -> None:
+    """Give one section ``metaData`` / row / col the tablet and animation keys."""
+    node["tabletStyles"], node["tabletWrapper"] = {}, {}
+    node["class"].update(copy.deepcopy(_EDITOR_ANIMATION_CLASS))
+    node["extra"]["visibility"]["value"]["hideTablet"] = False
+
+
 # ── Native full-width policy — CREATE and EDIT (W3-4) ────────────────────────
 # The ONE native width switch is the section metadata
 # ``extra.allowRowMaxWidth.value``. Nothing else here is the switch. The captured
@@ -2438,6 +2465,9 @@ def new_page_blob(
     require_ghl_media: bool | None = None,
     media_hosts: tuple[str, ...] = (),
     base_dir: "str | os.PathLike | None" = None,
+    page_id: str = "",
+    funnel_id: str = "",
+    location_id: str = "",
 ) -> dict:
     """Build a complete native ``pageData`` blob for a freshly-created page.
 
@@ -2510,6 +2540,8 @@ def new_page_blob(
         media_hosts: extra allowed GHL media hosts (custom media domain).
         base_dir: folder of the source html, so local head stylesheets/scripts
             are inlined by ``html_fragment`` (see its docstring).
+        page_id, funnel_id, location_id: written on the section. The editor needs
+            all three; ``page_autosave`` fills any left empty that it was given.
 
     Returns:
         A complete ``pageData`` blob ASSEMBLED FROM THE INLINED ``_FLAT_*`` /
@@ -2587,6 +2619,12 @@ def new_page_blob(
     metadata = copy.deepcopy(_FLAT_SECTION_METADATA)
     metadata["id"] = section_id
     metadata["child"] = [row_id]
+    metadata["classStr"] = "fullSection"
+    row["classStr"] = "row-align-center"
+    col["class"]["nestedColumn"] = {"value": ""}
+    for node in (metadata, row, col):
+        _add_editor_keys(node)
+    cc["extra"]["visibility"]["value"]["hideTablet"] = False
     # "Allow Rows to take entire width" (section-level) — full width is the
     # DEFAULT policy; ``allow_row_max_width=False`` is the deliberate opt-out and
     # leaves the legacy render-verified centered ~1170px column.
@@ -2624,16 +2662,16 @@ def new_page_blob(
                 "metaData": metadata,
                 "elements": [row, col, cc],
                 "sequence": 0,
-                "pageId": "",
-                "funnelId": "",
-                "locationId": "",
+                "pageId": page_id,
+                "funnelId": funnel_id,
+                "locationId": location_id,
                 "general": section_general,
             }
         ],
-        "settings": {
-            "settings": {"typography": {"colors": copy.deepcopy(_FLAT_TYPOGRAPHY_COLORS)}}
-        },
-        "general": {"general": {"colors": theme_colors}},
+        "settings": {"settings": copy.deepcopy(_EDITOR_PAGE_SETTINGS)},
+        "general": {"general": {"colors": theme_colors, "fontsToLoad": [],
+                                "fontsToLoadForPreview": [], "pageStyles": "",
+                                "customFonts": []}},
         "pageStyles": page_styles,
         # Clean tracking code — never leak header/footer/body HTML from a template.
         "trackingCode": {"head": head_code or "", "body": "", "headerCode": "", "footerCode": ""},
@@ -3154,6 +3192,21 @@ def assert_published_readback(readback: Any, *, page_id: str,
     return readback  # type: ignore[return-value]
 
 
+def page_type_at_pointer(page_record: dict) -> str:
+    """``pageType`` of the NEWEST ``versionHistory`` entry (newest first), only
+    when the record points at it; otherwise ``""``.
+
+    A newer draft over an older ``live`` entry is not proof of publication. The
+    pointer is ``pageDataUrl``, or the decoded path of ``pageDataDownloadUrl``."""
+    history = page_record.get("versionHistory") or []
+    newest = history[0] if history and isinstance(history[0], dict) else {}
+    path = str(newest.get("pageDownloadPath") or "")
+    signed = unquote(urlsplit(str(page_record.get("pageDataDownloadUrl") or "")).path)
+    if path and (path == page_record.get("pageDataUrl") or signed.endswith(path)):
+        return str(newest.get("pageType") or "")
+    return ""
+
+
 def publish_readback_step(page_id: str, location_id: str | None = None, *,
                           session: str | None = None,
                           token_global: str = TOKEN_JS_GLOBAL) -> dict:
@@ -3162,7 +3215,8 @@ def publish_readback_step(page_id: str, location_id: str | None = None, *,
     Emits ``GET /funnels/page/<id>`` (the record carries the live
     ``pageVersion`` and the signed ``pageDataDownloadUrl``). The agent fetches
     that URL too, then fills ``published_readback_refusals``'s required fields
-    from what it OBSERVED: the page URL and, when the run created one, the
+    from what it OBSERVED: the page type (``page_type_at_pointer``; the record's
+    own ``pageType`` is empty), the page URL and, when the run created one, the
     workflow id. Nothing here is read from the local run.
     """
     step = page_read(page_id, location_id, session=session,
@@ -3170,7 +3224,7 @@ def publish_readback_step(page_id: str, location_id: str | None = None, *,
     step["purpose"] = "publication read-back"
     step["expect"] = {
         "required_readback_fields": list(PUBLISH_READBACK_REQUIRED),
-        "page_type": "published",
+        "page_type": "live",
         "url": "the public https page URL read back from the record",
         "workflow_id": "the observed workflow id when this run installed one",
         "refuses": "a save click, a draft response or a local 'published' field",
@@ -3537,6 +3591,15 @@ def page_autosave(page_id: str, page_data: dict, *, funnel_id: str, page_version
         this save was VALIDATED against, read once — not a new approval.
     """
     path = page_autosave_path(page_id)
+    # A new_page_blob() section has empty names until the ids exist. Fill only
+    # empty ones, on a copy: a name already there is never overwritten.
+    if isinstance(page_data, dict):
+        page_data = copy.deepcopy(page_data)
+        names = dict(zip(_SECTION_NAME_KEYS, (page_id, funnel_id, location_id)))
+        for section in page_data.get("sections") or []:
+            if isinstance(section, dict):
+                section.update({k: v for k, v in names.items()
+                                if v and section.get(k) == ""})
     body, authorization = _autosave_body_with_record(
         funnel_id, page_data, page_version, integrations, publish,
         approval=approval, page_id=page_id, location_id=location_id,
@@ -3592,7 +3655,7 @@ def page_autosave(page_id: str, page_data: dict, *, funnel_id: str, page_version
         }
         expect["published_readback"] = {
             "read": "GET " + page_read_path(page_id, location_id),
-            "require_page_type": "published",
+            "require_page_type": "live",
             "require_live_pointer_moved": True,
             "report_page_url": (
                 "the page URL exactly as the re-read record returns it — never a "
@@ -3600,7 +3663,7 @@ def page_autosave(page_id: str, page_data: dict, *, funnel_id: str, page_version
             ),
             "failure": (
                 "a save click, a 201 with pageType draft, or a locally assumed "
-                "'published' value is NOT publication"
+                "'live' value is NOT publication"
             ),
         }
     step: dict[str, Any] = {
@@ -3616,7 +3679,7 @@ def page_autosave(page_id: str, page_data: dict, *, funnel_id: str, page_version
         step["expect"]["published_readback"] = {
             "route": PUBLISH_READBACK_ROUTES[0] + "<id>",
             "required": list(PUBLISH_READBACK_REQUIRED),
-            "page_type": "published",
+            "page_type": "live",
             "refuses": "a save click, a draft response or a local 'published' field",
             "verify": "assert_published_readback(readback, page_id=..., "
                       "location_id=...)",
@@ -4035,6 +4098,7 @@ __all__ = [
     "PUBLISH_READBACK_ROUTES",
     "PUBLISH_READBACK_REQUIRED",
     "published_readback_refusals",
+    "page_type_at_pointer",
     "assert_published_readback",
     "publish_readback_step",
     "page_seo_autosave",
