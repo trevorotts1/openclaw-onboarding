@@ -22,7 +22,9 @@ PROBES (balance endpoints ONLY; every one a zero-token metadata/balance GET):
                                                             limit/limit_remaining null = PAYG/unlimited) = funded
   gemini        GET .../v1beta/models (x-goog-api-key hdr)  200 + non-empty models = funded
   minimax       GET https://api.minimax.io/v1/token_plan/remains  200 + remaining>0 = funded  [OPTIONAL]
-  kie.ai        GET https://api.kie.ai/api/v1/chat/credit  200 code=200 data>0 = funded; 402 = unfunded
+  kie.ai        Skill 74 `credits` (74-kie-live-adapter/scripts/kie_live_adapter.py credits --json):
+                200 code=200 data>0 = funded; 402 = unfunded. When Skill 74 is not installed the
+                direct GET https://api.kie.ai/api/v1/chat/credit fallback below applies.
 
   MiniMax host (W0.9 flagged MEDIUM-confidence -- RE-CONFIRMED at W1.22 against the
   live docs): the programmatic host is api.minimax.io (global default), NOT
@@ -753,7 +755,76 @@ def report_dir(explicit=None):
 
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
+KIE_ADAPTER_SKILL = "74-kie-live-adapter"
 
+# ---------------------------------------------------------------------------
+# Skill 74 bridge (one KIE path): the Kie balance is read through Skill 74's
+# `credits` CLI when the sibling skill is installed (KIE_LIVE_ADAPTER_PATH
+# overrides; "" disables). The direct GET probe stays the fallback.
+# ---------------------------------------------------------------------------
+def _find_kie_adapter(environ=None):
+    """Skill 74 CLI as a sibling skill folder (or KIE_LIVE_ADAPTER_PATH; '' disables), else None."""
+    env = environ if environ is not None else os.environ
+    override = env.get("KIE_LIVE_ADAPTER_PATH", os.environ.get("KIE_LIVE_ADAPTER_PATH"))
+    if override is not None:
+        return Path(override) if override and os.path.isfile(override) else None
+    envd = env.get("OPENCLAW_SKILLS_DIR") or os.environ.get("OPENCLAW_SKILLS_DIR")
+    roots = [SCRIPTS_DIR.parent.parent] + ([Path(envd)] if envd else []) + [
+        Path.home() / ".openclaw" / "skills", Path("/data/.openclaw/skills")]
+    for root in roots:
+        cand = Path(root) / KIE_ADAPTER_SKILL / "scripts" / "kie_live_adapter.py"
+        if cand.is_file():
+            return cand
+    return None
+
+def _kie74_verdict(res):
+    """Skill 74 `credits` JSON -> (verdict, detail); same classes and wording as _parse_kie."""
+    if not isinstance(res, dict):
+        return R_UNREACHABLE, "transport failure"
+    err = res.get("error") if isinstance(res.get("error"), dict) else {}
+    if res.get("state") == "fail":
+        code = err.get("code")
+        if code in (402, "402"):
+            return R_UNFUNDED, "insufficient credits (402)"
+        if code in (401, "401"):
+            return R_UNAUTHORIZED, "key rejected (401)"
+        if code == "network":
+            return R_UNREACHABLE, "transport failure"
+        if isinstance(code, int) or (isinstance(code, str) and code.isdigit()):
+            return R_UNREACHABLE, "HTTP %s" % code
+        return R_UNREACHABLE, "body code=%s" % code
+    data = res.get("data") if isinstance(res.get("data"), dict) else {}
+    data = data.get("credits")
+    if data is None:
+        return R_OK, "reachable (credit field absent, treated funded)"
+    try:
+        dataf = float(data)
+    except (TypeError, ValueError):
+        return R_OK, "reachable (credit unparseable, treated funded)"
+    if dataf > 0:
+        return R_OK, "credit remaining"
+    return R_UNFUNDED, "credit balance zero"
+
+def _kie_credits_via_skill74(key, environ=None):
+    """Run Skill 74 `credits --json` -> (verdict, detail), or None when Skill 74 cannot answer."""
+    env = environ if environ is not None else os.environ
+    adapter = _find_kie_adapter(env)
+    if adapter is None:
+        return None
+    child = dict(os.environ)
+    child.update(env)
+    child["KIE_API_KEY"] = key
+    child["PYTHONDONTWRITEBYTECODE"] = "1"
+    try:
+        p = subprocess.run([sys.executable, str(adapter), "credits", "--json"],
+                           capture_output=True, text=True, timeout=HTTP_TIMEOUT, env=child, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    try:
+        res = json.loads(p.stdout)
+    except (TypeError, ValueError):
+        return None
+    return _kie74_verdict(res)
 
 # ---------------------------------------------------------------------------
 # The run: assert spend ceiling, probe each provider, age the hold queue, decide.
@@ -791,7 +862,15 @@ def run_smoke(opener=None, environ=None, rdir=None, scripts_dir=None,
             results.append(row)
             continue
         try:
-            verdict, detail, hit = probe_provider(prov, key, opener, environ)
+            if prov["id"] == "kie":
+                via74 = _kie_credits_via_skill74(key, environ)
+                if via74 is not None:
+                    verdict, detail = via74
+                    hit = prov["endpoints"][0]
+                else:
+                    verdict, detail, hit = probe_provider(prov, key, opener, environ)
+            else:
+                verdict, detail, hit = probe_provider(prov, key, opener, environ)
         except ProbeError as exc:
             verdict, detail, hit = R_ERROR, str(exc), None
         except Exception as exc:  # noqa: BLE001 -- unexpected probe fault, fail-soft to ERROR
@@ -932,6 +1011,8 @@ def _scripted_opener(mapping, default=(500, b"{}")):
 def self_test():
     passed = []
     failed = []
+    _saved_adapter = os.environ.get("KIE_LIVE_ADAPTER_PATH")
+    os.environ["KIE_LIVE_ADAPTER_PATH"] = ""  # hermetic: the opener-driven runs stay offline
 
     def check(name, cond):
         (passed if cond else failed).append(name)
@@ -1190,6 +1271,10 @@ def self_test():
     check("no foreign-vendor id in provider/allowlist surface",
           not any(b in blob.lower() for b in banned))
 
+    if _saved_adapter is None:
+        os.environ.pop("KIE_LIVE_ADAPTER_PATH", None)
+    else:
+        os.environ["KIE_LIVE_ADAPTER_PATH"] = _saved_adapter
     total = len(passed) + len(failed)
     sys.stdout.write("anthology-smoke-test self-test: %d/%d passed\n" % (len(passed), total))
     for f in failed:
