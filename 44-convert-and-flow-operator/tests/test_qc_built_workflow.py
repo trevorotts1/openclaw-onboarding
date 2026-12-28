@@ -931,13 +931,19 @@ ADVANCED = Path(__file__).parent / "fixtures/advanced-canvas-guard-first.json"
 
 
 def _run_export(tmp_path, export):
-    """Run the script with a stub `caf` that serves *export*; return its items."""
+    """Run the script with a stub `caf` that serves *export*; return its items.
+
+    Like the CRM, the stub returns triggers[] only for --include-triggers.
+    """
     fixture = tmp_path / "export.json"
     fixture.write_text(json.dumps(export), encoding="utf-8")
+    bare = {k: v for k, v in export.items() if k != "triggers"}
+    (tmp_path / "export.json.bare").write_text(json.dumps(bare), encoding="utf-8")
     caf = tmp_path / "caf"
     caf.write_text(
         '#!/bin/bash\n'
-        'while [ $# -gt 0 ]; do [ "$1" = --out ] && { cp "$QC_FIXTURE" "$2"; exit 0; }; shift; done\n'
+        'case " $* " in *" --include-triggers "*) f=$QC_FIXTURE ;; *) f=$QC_FIXTURE.bare ;; esac\n'
+        'while [ $# -gt 0 ]; do [ "$1" = --out ] && { cp "$f" "$2"; exit 0; }; shift; done\n'
         'exit 2\n',
         encoding="utf-8",
     )
@@ -967,6 +973,7 @@ def _stock_without_target():
     ("empty_target", "FAIL"),
     ("nested_target", "FAIL"),
     ("no_trigger", "FAIL"),
+    ("record_without_triggers", "FAIL"),
     ("two_triggers", "FAIL"),
     ("stock_no_target", "FAIL"),
 ])
@@ -983,6 +990,8 @@ def test_wf24_on_advanced_canvas(tmp_path, case, expected):
         trigger["actions"] = [{"targetActionId": "redacted-5"}]
     elif case == "no_trigger":
         export["triggers"] = []
+    elif case == "record_without_triggers":
+        del export["triggers"]
     elif case == "two_triggers":
         export["triggers"].append(dict(trigger, id="redacted-11"))
     elif case == "stock_no_target":

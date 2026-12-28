@@ -1,6 +1,7 @@
 ## [v2.1.62] - 2026-12-27 - the workflow check reads what the Advanced Builder saves
 
 - `tools/validate_graph.py graph` failed a correct saved workflow: the Advanced Builder stores a branch as a condition step plus `branch-yes` / `branch-no` steps, and ends a path with "remove from this workflow". `normalize_advanced_canvas` now reads that form before the unchanged graph checks, the report names the `format`, and a malformed branch fails as `ADVANCED_CANVAS_MALFORMED`.
+- The quality check now reads the workflow with its triggers: `caf workflows export --include-triggers` (private rail, `?includeTriggers=true`). The default export, `get` and the other readers are unchanged, and no workflow write sends a `triggers` key back.
 - `qc-built-workflow.sh` WF-24 passes as `entry=default_root` for such a workflow when its one trigger carries no entry target (the CRM stores one only for a Go-To override). Every other case is as before.
 
 ## [v2.1.61] - 2026-12-25 - word choices {a|b|c} are resolved before an SMS or email is sent

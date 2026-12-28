@@ -166,7 +166,8 @@ TMP=$(mktemp "${TMPDIR:-/tmp}/qc-wf-export-XXXXXX")
 trap 'rm -f "$TMP"' EXIT
 
 EXPORT_ERR=""
-if ! EXPORT_ERR=$(caf workflows export --workflow-id "$WORKFLOW_ID" --out "$TMP" 2>&1); then
+# --include-triggers: the bare read has no triggers[], so WF-3/4/24 could not see them.
+if ! EXPORT_ERR=$(caf workflows export --workflow-id "$WORKFLOW_ID" --out "$TMP" --include-triggers 2>&1); then
   # `caf workflows export` routes through the INTERNAL Firebase client (NOT the Tier-0
   # PIT). If the failure is a missing/expired Firebase token, this is a Tier-4 build whose
   # mechanical QC CANNOT run — fail-closed "no-token = NOT DONE" (never a silent pass).
