@@ -23,6 +23,17 @@ class MissingDeliveryReadback(InstallationBlocked):
     """The independent per-message destination proof was not supplied."""
 
 
+class OutsideWindow(InstallationBlocked):
+    """An ordinary text past the two-minute claim window."""
+
+
+def opted_out(webhook, record=None, permission=None):
+    """A STOP or a CRM opt-out record. It has no age limit: it is handed on however late."""
+    return (bool(STOP.match(str(webhook.get("body") or ""))) or webhook.get("status") == "opt_out"
+            or isinstance(record, dict) and record.get("status") == "opt_out"
+            or isinstance(permission, dict) and permission.get("smsOptOut") is True)
+
+
 def labeled_recipient(value):
     """An opaque recipient label has letters but no phone digits or plus sign."""
     return (isinstance(value, str) and value == value.strip() and 0 < len(value) < 256
@@ -213,8 +224,9 @@ def highlevel_sms(job, webhook, capture, *, now_ms=None):
     if not isinstance(body, str) or len(body) >= 16_000:
         raise InstallationBlocked("Convert and Flow Go High Level message body violates the scope limit")
     at = _timestamp(webhook.get("dateAdded"))
-    if not now - 120_000 <= at <= now + 5_000:
-        raise InstallationBlocked("Convert and Flow Go High Level inbound SMS is outside the live claim window")
+    late = "Convert and Flow Go High Level inbound SMS is outside the live claim window"
+    if at > now + 5_000:
+        raise InstallationBlocked(late)
 
     _field(capture.get("webhookEvidenceRef"), "authenticated webhook reference")
     native_message = _fresh(capture.get("message"), "message", now, at).get("record")
@@ -251,10 +263,11 @@ def highlevel_sms(job, webhook, capture, *, now_ms=None):
     if not isinstance(owner, str) or owner not in OWNERS:
         raise InstallationBlocked("Verified provider conversation ownership is unknown")
 
-    opted_out = (permission["smsOptOut"] or webhook.get("status") == "opt_out"
-                 or native_message.get("status") == "opt_out" or bool(STOP.match(body)))
+    optout = opted_out(webhook, native_message, permission)
+    if not optout and at < now - 120_000:
+        raise OutsideWindow(late)
     suppressed = (permission["globalDnd"] or permission["smsDnd"] or permission["locationSuppressed"]
-                  or owner == "suppressed" or opted_out)
+                  or owner == "suppressed" or optout)
     if not suppressed and owner == "none" and ownership.get("activeAgentId") is not None:
         raise InstallationBlocked("Inbound conversation ownership conflicts with an active agent")
     if not body and not suppressed:
@@ -269,4 +282,4 @@ def highlevel_sms(job, webhook, capture, *, now_ms=None):
             "messageId": message, "atMs": at, "to": to, "body": body, "direction": "inbound", "channel": "SMS",
             "pilot": job["pilot"], "provider": job["provider"], "owner": owner,
             "replyPermitted": permission["replyPermitted"] and not suppressed,
-            "suppressed": suppressed, "optOut": opted_out}
+            "suppressed": suppressed, "optOut": optout}
