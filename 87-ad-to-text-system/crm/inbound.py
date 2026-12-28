@@ -104,7 +104,7 @@ _OPENING = _any(
 # A negation just in front cancels a request. "why don't you stop" loses its "why don't you" to _LEAD first.
 _NEGATED = re.compile(r"\b(?:don'?t|do not|never|not|no need to)"
                       r"(?: (?:ever|you|u|please|pls|just|want to|want you to|want u to))* $")
-_NEGADO = re.compile(r"\b(?:no|nunca) $")
+_NEGADO = re.compile(r"\b(?:no|nunca)(?: quiero que)? $")
 
 
 def _bare(clause):

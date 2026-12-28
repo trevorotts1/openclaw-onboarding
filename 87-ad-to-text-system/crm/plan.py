@@ -385,8 +385,13 @@ def _voice(answers):
 
 
 def _optional(answers, field):
+    """One line, capped, no double quotes (it is quoted inside the prompt). "N/A" or punctuation is no answer."""
     value = answers.get(field)
-    return " ".join(value.split()) if resolved_text(value) else ""
+    value = " ".join(value.split())[:80].replace('"', "'") if resolved_text(value) else ""
+    word = value.strip(" .!?'-").casefold()
+    if word in ("", "n/a", "na"):
+        return ""
+    return "none" if word in ("none", "no") else value
 
 
 def _standard_answers(answers, company_name=None):

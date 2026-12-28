@@ -110,7 +110,10 @@
   "END.",
   "who is this? stop texting me",
   "I don't care stop texting me",
-  "ok please quit it"
+  "ok please quit it",
+  "cancel my texts",
+  "quit texting",
+  "end messages"
  ],
  "notOptOut": [
   "End of the month works for me",
@@ -192,6 +195,8 @@
   "stop smoking program info",
   "End date?",
   "Cancel anytime, that is great",
-  "end-to-end setup sounds good"
+  "end-to-end setup sounds good",
+  "no quiero que dejen de escribirme",
+  "no quiero que paren de mandarme mensajes"
  ]
 }
