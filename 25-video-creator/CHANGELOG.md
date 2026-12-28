@@ -1,4 +1,11 @@
 # Changelog — video-creator (Skill 25)
+## [7.1.9] - 2026-12-28 - I2V model facts and prices read from Skill 74's one model list
+
+- `scripts/ai_providers.py` no longer keeps its own copy of the KIE I2V input-field table or input spec table. `KIE_I2V_IMAGE_FIELD` and `KIE_INPUT_SPECS` are derived at import from Skill 74's one model list (`74-kie-live-adapter/references/kie-model-registry.json`; `KIE_LIVE_REGISTRY` overrides the path, as in Skill 74). Skill 25 keeps only its policy: the 13 model ids it maps (`KIE_I2V_MODELS`) and the rules its own docs pin (`KIE_INPUT_POLICY`: Wan 3.0 duration 2 to 30 or -1, Gemini Omni seed range, Kling 3.0 required inputs). The derived tables equal the old hardcoded ones exactly.
+- New `kie_model_price(model)` returns Skill 74's registry price record (`price_units`) for a model; Skill 25 keeps no price table. Skill 74 `price`/`preflight` stays the paid-request authority.
+- `tests/test_skill74_source.py`: one offline test with a fake Skill 74 registry (no network, no key).
+- No command, output, pin or default model changed.
+
 ## [7.1.7] - 2026-12-25 - keyed Runway and Pika calls never follow a redirect
 
 - `scripts/ai_providers.py`: the Runway and Pika submit calls and the job poll use a `requests.Session` with `max_redirects = 0`, so a redirect no longer sends the Bearer key to the new address. The result download still follows a redirect without a key.
