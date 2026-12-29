@@ -717,6 +717,7 @@ class KieSlideSubmitter {
         const res = await fetch(url);
         if (!res.ok) continue;
         const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length === 0) continue; // an empty 200 body is not a saved output
         fs.mkdirSync(path.dirname(targetPath), { recursive: true });
         fs.writeFileSync(targetPath, buf);
         console.log(`[kie-submit] downloaded to ${targetPath}`);

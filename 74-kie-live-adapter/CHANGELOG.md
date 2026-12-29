@@ -1,4 +1,9 @@
 # Changelog - Skill 74 KIE Live Adapter
+## [1.1.41] - 2026-12-28 - K-proof 11: several outputs kept, no expiring link called finished
+
+- `tests/test_kproof11_download_outputs.py` (5 tests): two valid result URLs both saved on disk as distinct files (`T1_0.png`/`T1_1.png`, distinct bytes); a 410 expired link driven through a full `cmd_run` ends `fail`/`download_failed` with no file and no output dir; a refresh returning no link is `bad_response`; two URLs where one is expired refresh once and keep both files. Existing `save` already handled this; no adapter behaviour changed.
+- `qc-74-kie-live-adapter.sh` present list adds `tests/test_kproof11_download_outputs.py`. Version v1.1.41.
+
 ## [1.1.40] - 2026-12-28 - K-proof 13: existing guards still pass (one named offline test)
 
 - `tests/test_kproof13_guards.py` (2 tests): runs the deterministic offline Kie-related guards as subprocesses and fails if any one fails - 46 qc-kie-callback-relay, 75 qc-no-direct-kie, 75 kie_dispatch, kie-owner-cap-2-6, kie-prompt-enforcer-embedded-lock, kie-prompt-adapter-resolution, check-kie-image-defaults, check-owner-prompt-cap, check_default_image_model, embed-kie-prompt-enforcer --check, and qc-74 (the whole class skips when already inside a unittest discover so qc-74's own discover cannot recurse). No Docker, no network, no key, no paid call.

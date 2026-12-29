@@ -19,6 +19,7 @@ for f in SKILL.md INSTALL.md INSTRUCTIONS.md CORE_UPDATES.md QC.md CHANGELOG.md 
          tests/test_catalog_single_source.py tests/test_price_engine_k3.py tests/test_request_checks_k4.py tests/test_k7_proof.py \
          tests/test_kproof12_fake_full_runs.py \
          tests/test_kproof13_guards.py \
+         tests/test_kproof11_download_outputs.py \
          references/adapter-contract.md references/integration-policy.md references/vendor-research.md references/decision-log.md \
          tests/test_adapter_contract.py tests/test_shadow_mode.py tests/test_no_chat_agent_mutation.py tests/test_registry_commands.py tests/test_consumer_options.py \
          scripts/check_default_image_model.py references/kie-default-price-evidence.json tests/test_default_image_model.py; do
