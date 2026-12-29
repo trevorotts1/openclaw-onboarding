@@ -16,7 +16,7 @@ from crm.routes import ROUTES, supported_routes
 from isolation import private
 from owner_binding import require
 from owner_install import prepared_inputs, line_receipt, read_db
-from pilot_permissions import reconcile
+from pilot_permissions import PILOT_OBSERVATION_SECONDS, reconcile
 from pilot_scope import checked_edge, digest, reference
 from provision import read, save
 
@@ -70,7 +70,7 @@ def compile_grant(owner, plan, account, contact, setup, permissions, route_evide
            'scope':scope,'installationId':plan['installationId'],'tenantId':plan['tenantId'],
            'ownerSubject':owner['ownerSubject'],'contactId':owner['pilotContactIds'][0],
            'receivingNumber':owner['lines'][0],'restartEveryMatchingText':True,
-           'expiresAt':min(permissions['expiresAt'],permissions['independent']['observedAt']+1800,decision['expiresAt'],route_evidence['expiresAt'],
+           'expiresAt':min(permissions['expiresAt'],permissions['independent']['observedAt']+PILOT_OBSERVATION_SECONDS,decision['expiresAt'],route_evidence['expiresAt'],
                            *(routes['operations'][f+'.'+op]['expiresAt'] for f,ops in ROUTES.items() for op in ops)),
            'permissionEvidenceSha256':digest(permissions),'routeEvidenceSha256':digest(route_evidence),
            'ownerDecisionSha256':digest(decision),'setupReceiptSha256':digest(setup),

@@ -1,6 +1,9 @@
 """Client-only Command Center handoff and existing Skill 6 board integration."""
 
+import os
 import re
+import sys
+import time
 
 from connection import post
 
@@ -29,6 +32,59 @@ def drain():
                 or item.get("receipt") != "kanban:" + item["taskId"] + ":" + item["role"]):
             raise RuntimeError("Command Center returned an invalid internal notice receipt")
     return len(response["notices"])
+
+
+AUTOMATION_CHECK_SECONDS = 300
+_next_check = 0.0
+
+
+def _named_status(job, bindings):
+    """The automation status the CRM itself names, else None; no status at all proves nothing."""
+    from crm.highlevel import native_id
+    from crm.provider import managed_client
+    bridge = managed_client(job)
+    bridge.check_location()
+    identifier = native_id(bindings.get("workflowId"))
+    if bridge.routes.get("workflowDriver") == "skill44-draft":
+        from crm.skill44 import Workflow
+        row = Workflow(bridge).read(identifier)[0]
+        return None if row.get("statusUnset") else row["status"]
+    return bridge.api.workflow_definition(identifier).get("status")
+
+
+def check_automations():
+    """Every five minutes, report each live campaign's automation: unpublished by hand, or read as published.
+
+    Never raises, and a failed read says nothing about that campaign. shortcut: the Skill 44 read works for 30
+    minutes after a sign-in approval, the other driver for 24 hours; after that Command Center shows Not checked.
+    """
+    global _next_check
+    if time.monotonic() < _next_check:
+        return
+    _next_check = time.monotonic() + AUTOMATION_CHECK_SECONDS
+    try:
+        live = post("notices", {"automations": True}, signed=True).get("automations", [])
+    except Exception as error:
+        print("Automation status check pending. " + type(error).__name__, file=sys.stderr)
+        return
+    checked = []
+    for item in live:
+        try:
+            job = item["job"]
+            if job.get("locationId") != os.environ.get("AD_TO_TEXT_LOCATION_ID"):
+                continue
+            status = _named_status(job, item["bindings"])
+            if status == "draft":
+                post("notices", {"unpublished": job["runId"]}, signed=True)
+            elif status == "published":
+                checked.append(job["runId"])
+        except Exception as error:  # one unreadable campaign must not hide the others
+            print("Automation status check pending. " + type(error).__name__, file=sys.stderr)
+    if checked:
+        try:
+            post("notices", {"automations": True, "checked": checked}, signed=True)
+        except Exception as error:
+            print("Automation status check pending. " + type(error).__name__, file=sys.stderr)
 
 
 def bind_page_task(job, bindings):
