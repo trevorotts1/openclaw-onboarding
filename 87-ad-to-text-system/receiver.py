@@ -212,8 +212,9 @@ def _external():
 
 
 def _given(request):
-    """The automation leaves {{message.id}} and {{conversation.id}} empty: a blank one is no condition."""
-    return {k: v for k, v in request.items() if k not in ("messageId", "conversationId") or v not in (None, "")}
+    """The CRM leaves {{message.id}} and {{conversation.id}} empty or unfilled: neither is a condition."""
+    blank = {"messageId": (None, "", "{{message.id}}"), "conversationId": (None, "", "{{conversation.id}}")}
+    return {k: v for k, v in request.items() if v not in blank.get(k, ())}
 
 
 def _validate_request(request):
