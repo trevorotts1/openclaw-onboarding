@@ -121,12 +121,15 @@ def _load_prompt_policy():
 
 POLICY = _load_prompt_policy()
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kie_model_source  # noqa: E402  the default model id, read from Skill 74's model list
+
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 GRADE_BLOCK_FILE = SKILL_ROOT / "assets" / "brand" / "signature-grade-block.txt"
 POLICY_FILE = SKILL_ROOT / "references" / "prompt-budget-policy.json"
 TRAITS_DIR = SKILL_ROOT / "references" / "style-traits"
 
-IMAGE_MODEL_DEFAULT = "gpt-image-2-6/sunburst-text-to-image"  # Skill 66 registry id; override with --model
+IMAGE_MODEL_DEFAULT = kie_model_source.default_model("Text to Image")  # Skill 74 list; override with --model
 
 # Verbatim texts mandated by Image Guide v5 (see full-read notes R1):
 NO_TEXT_SENTENCE = "No text, no letters, no words anywhere in the image."

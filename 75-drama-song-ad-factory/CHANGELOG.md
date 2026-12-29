@@ -4,7 +4,7 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
-## v2.9.272 - 2026-12-28 - the Drama Studio switch ships ON
+## v2.9.273 - 2026-12-28 - the Drama Studio switch ships ON
 
 - `references/engine-settings.json`: `engine_enabled` is `true` (Trevor's 3:33 PM order, 2026-12-28). A fresh chat now opens on the 16-question Studio card; the old 10-question purpose-flow card stays reachable when the operator sets the switch off on the box.
 - Tests updated for the ON default: `tests/unit/s75-switch-survives.test.py` (shipped default asserts ON; added `test_install_keeps_the_switch_off` / `test_update_keeps_the_switch_off` so a box copy still survives OFF), `scripts/ds_tests/test_ds_u40.py` (A2 ships-ON assert; old-flow baseline runs with an explicit OFF copy), `scripts/ds_tests/test_ds_u18.py` and `test_ds_u24a.py` (fixture pins the switch OFF to walk the legacy purpose-flow card).
@@ -17,6 +17,10 @@ frontmatter `version:` field).
 - `scripts/core/engine/tv_drama.py` `voice_model`: the Skill 68 fallback reads `74-kie-live-adapter/references/kie-model-registry.json`.
 - `scripts/core/engine/lipsync.py` `_maker`: the fallback reads the sibling `74-kie-live-adapter` registry.
 - Tests: `tests/test_skill74_registry_only.py`.
+## v2.9.272 - 2026-12-28 - Skill 75 workspace binds to the active company (Z08)
+
+- `scripts/core/cc_workspace.py`: workspace resolution is company-scoped (identity wins, archived never answers, two companies with no identity hold instead of picking a row).
+- `scripts/core/test_z08_workspace_company_scope.py` (new, 6 tests) plus the shared s75 isolation entry prelude.
 
 ## v2.9.269 - 2026-12-26 - Seedance leaves the card; Veo 3.1 Lite replaces Veo 3.1
 

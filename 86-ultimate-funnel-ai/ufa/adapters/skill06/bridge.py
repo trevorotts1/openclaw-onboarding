@@ -94,7 +94,7 @@ def _readback(a):
     with ghl_verify._live_browser_session("skill6-verify"):
         # Skill 6's one canonical verify step: it writes the log its publish gate reads.
         result = ghl_verify.verify_all(run_dir, [{"step": step, "page_id": a["page_id"], "preview_url": url,
-                                                  "marker": markers[0]}])["raw"][0]
+                                                  "marker": markers[0], "location_id": a["location_id"]}])["raw"][0]
         shots = {}
         for view, width, height in (("phone", 390, 844), ("desktop", 1440, 900)):
             out = os.path.join(run_dir, "render", "live-" + view + ".png")
@@ -345,11 +345,11 @@ class Skill6Bridge:
                            "evidence_root": str(evidence_root), "input_dir": str(input_dir)},
                           timeout=timeout, optional_settings=BROWSER_SETTINGS, folder=folder)
 
-    def readback(self, client_id, run_id, preview_url, markers, run_dir, step, page_id):
+    def readback(self, client_id, run_id, preview_url, markers, run_dir, step, page_id, location_id):
         folder = str(self.host.run_folder(client_id, run_id))
         return self._call(client_id, run_id, "readback",
                           {"preview_url": preview_url, "markers": list(markers), "run_dir": str(run_dir), "step": step,
-                           "page_id": page_id},
+                           "page_id": page_id, "location_id": location_id},
                           timeout=600, optional_settings=BROWSER_SETTINGS, folder=folder)
 
     def visit(self, client_id, run_id, address, allowed, folder):

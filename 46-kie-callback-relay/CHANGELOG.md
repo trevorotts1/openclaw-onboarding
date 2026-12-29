@@ -1,3 +1,13 @@
+## [v2.1.8] - 2026-12-28 - proof 11: expiring link never called finished, several outputs kept
+
+- `kie-slide-submitter.js`: `_downloadFirst` skips a 200 answer whose body is empty; a zero-byte body is not a saved output and must not count as 'done' (the file was written 0 bytes and reconciled as done).
+- `test/security.test.mjs`: new section drives the real `_downloadFirst` against a faithful stubbed fetch (`ok: status===200`): a 410 expired link -> `failed`, never `done`, no file; all links expired -> failed; one good link among several -> done with the good file on disk; a 200 with an empty body -> failed (fails on pre-fix code: got done).
+- Version v2.1.8.
+
+## [v2.1.7] - 2026-12-28 - stale 9,000-18,000 wording and old labels follow Skill 74 rule 12
+
+- `SUBMITTER-SOP.md`, `SKILL.md`, `kie-slide-submitter.js`: the legacy-route labels now state rule 11 (`gpt-image-2-6` serves 3:1, 1:3, 9:21 natively; the retained legacy route is not dispatched by necessity); the status-query rate reads 10 per second per taskId (rule 3, `kie-common-rules.md`); the `MODEL_TIMEOUTS` comments are labelled against rule 11; the opt-in presentations prompt gate band moves from the retired 9,000/18,000 to rule 12 for the 20,000-character pin (floor 16,000, ceiling 20,000, target 19,000 to 20,000). Wording and the opt-in gate constants only: no callback, signature, replay, identity or polling behaviour changed; `test/security.test.mjs` unchanged, 132 assertions PASS.
+
 ## [v2.1.5] - 2026-12-28 - K-proof statement 10: duplicate / wrong-client callback and unsafe redirect tests
 
 - `test/security.test.mjs` (132 -> 156 assertions) adds the missing proof for "double, forged or
@@ -11,7 +21,6 @@
   never travel to the new address).
 - No Worker or box code changed; the existing per-client validator, `idem:<taskId>` and
   `redirect: 'error'` guards are exercised, not weakened.
-
 ## [v2.1.3] - 2026-11-09 - G3 lockstep roll for the batch fold (no behaviour change)
 
 - Version bumped so the folded content carries the version G3 requires above main. No functional change.

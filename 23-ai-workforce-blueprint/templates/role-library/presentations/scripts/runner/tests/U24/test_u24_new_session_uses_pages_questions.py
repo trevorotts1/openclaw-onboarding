@@ -74,6 +74,7 @@ class FakeWorker:
 def test_new_mints_a_session_with_has_look_stamped(tmp_path, monkeypatch):
     pages = json.loads((APP / "pages" / "questions.json").read_text(encoding="utf-8"))
     monkeypatch.setenv("INTAKE_ADMIN_TOKEN", ADMIN)
+    monkeypatch.setenv("PRESENTATION_ENGINE", "old")
     worker = FakeWorker()
     try:
         runs = tmp_path / "runs"

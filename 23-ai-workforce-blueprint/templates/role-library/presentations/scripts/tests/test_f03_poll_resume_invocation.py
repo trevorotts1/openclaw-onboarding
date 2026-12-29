@@ -52,6 +52,7 @@ code executes.
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -95,9 +96,13 @@ def _run_resume_dispatch(script_src: str, run_dir: Path) -> subprocess.Completed
     cmd = cmd.replace('"$LAUNCHER"', f'"{LAUNCHER}"')
     cmd = cmd.replace('"$SCRIPTS_DIR"', f'"{_SCRIPTS_DIR}"')
     cmd = cmd.replace('"$run_dir"', f'"{run_dir}"')
+    # This file asserts old-engine messages; pin the switch like the other
+    # old-engine tests so the new default cannot redirect the launcher.
+    env = dict(os.environ, PRESENTATION_ENGINE="old")
     return subprocess.run(
         ["bash", "-c", cmd],
         cwd=str(_SCRIPTS_DIR),
+        env=env,
         capture_output=True,
         text=True,
         timeout=30,

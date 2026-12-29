@@ -16,6 +16,8 @@ import os
 import re
 import sys
 
+sys.dont_write_bytecode = True
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TIERS = ("1K", "2K", "4K")
 ID_RE = re.compile(r"^gpt-image-\d+-\d+/sunburst-(?:text|image)-to-image$")

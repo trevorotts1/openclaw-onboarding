@@ -44,6 +44,7 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import ghl_verify as gv  # noqa: E402  (the canonical verifier under test)
+import ghl_rest_canvas  # noqa: E402  (page shape fixture)
 
 MATRIX_PATH = SF / "structure" / "funnel_structure.json"
 PAGE_TYPES_PATH = SF / "structure" / "page_types.json"
@@ -103,12 +104,16 @@ def _approved_pages(size: int) -> list[dict]:
     by_slug = _page_types_by_slug()
     out = []
     for i, slug in enumerate(slugs):
+        page_id = f"PAGEID-{size}-{i}"
         out.append({
             "step": slug,
             "page_key": by_slug.get(slug, slug),
-            "page_id": f"PAGEID-{size}-{i}",
+            "page_id": page_id,
             "preview_url": f"{BASE_URL}/{size}/{slug}",
             "marker": MARKER,
+            # the saved blob verify demands of a funnel page
+            "page_data": ghl_rest_canvas.new_page_blob(
+                "<p>x</p>", page_id=page_id, funnel_id="f", location_id="LOCwfefake"),
         })
     return out
 

@@ -911,8 +911,8 @@ def _verify_community(session: str, plan: dict, identity: dict, evidence_root: s
     try:
         import ghl_verify  # type: ignore
         rec = ghl_verify.verify_page(
-            {"step": "community", "name": plan["community_name"], "page_id": plan["slug"],
-             "preview_url": portal_url, "marker": plan["community_name"]},
+            {"step": "community", "surface": "community", "name": plan["community_name"],
+             "page_id": plan["slug"], "preview_url": portal_url, "marker": plan["community_name"]},
             run_dir=evidence_root, live=True)
         block.update({"http": rec.get("http"),
                       "marker_in_rendered_dom": rec.get("marker_in_rendered_dom"),

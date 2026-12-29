@@ -31,6 +31,7 @@ for p in (str(_TOOLS_DIR), str(_TESTS_DIR)):
 
 import ghl_auth  # noqa: E402
 import ghl_auth_fallback as fb  # noqa: E402
+import ghl_rest_canvas  # noqa: E402
 from mocks.mock_ghl import build_driver  # noqa: E402
 from mocks.mock_gmail import MockGmailClient, build_probe  # noqa: E402
 from mocks.mock_secret_store import fully_provisioned_store  # noqa: E402
@@ -249,7 +250,9 @@ class TestEvidenceNoSecretSweep:
             str(run_dir),
             [{"step": "s1", "page_id": "p1",
               "preview_url": "https://x/preview", "marker": "M",
-              "copy_fidelity": False}],
+              "copy_fidelity": False,
+              "page_data": ghl_rest_canvas.new_page_blob(
+                  "<p>x</p>", page_id="p1", funnel_id="f", location_id=LOC)}],
             live=False, fetcher=fetcher, run_id="sweep-run",
             expected_location_id=LOC, secret_values=values)
         assert out["summary"]["overall_pass"] is True

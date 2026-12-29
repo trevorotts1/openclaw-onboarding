@@ -13,9 +13,9 @@ fleet KIE transport), loaded from the sibling skill folder and called in
 ``active`` mode per call. This file keeps only Skill 62's own policy: the model
 registry, tier selection, the Veo 3.1 Lite wire shape, the planned-model refusal, the
 per-resolution price-table parsing, and the 46-kie-callback-relay HMAC wiring.
-When Skill 74 is not installed the provider falls back to the quarantined
-``providers/_kie_legacy.py`` client and logs ``path=legacy``; every other run
-logs ``path=skill74``.
+Skill 74 is required: Skill 62 keeps no Kie client of its own (no local fallback).
+Every run logs ``path=skill74``; with Skill 74 absent every media call refuses
+with a clear ProviderTaskError and ``path=missing`` is logged.
 
 This module is SKILL-LOCAL (62-cinematic-web-funnel-engine/providers/) and
 has NO dependency on OpenMontage's ``tools.base_tool``. Skill 47's OpenMontage
@@ -77,8 +77,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qsl, quote, urlparse
-
-from . import _kie_legacy
 
 from .base import (
     AssetUploadRequest,
@@ -529,7 +527,7 @@ class KieProvider(MediaProvider):
         self.transport: KieTransport = transport or RequestsTransport()
         self._skill74: Any = _UNSET
         self._scratch: Optional[str] = None
-        self.client_path: Optional[str] = None  # "skill74" or "legacy" once the first call has chosen
+        self.client_path: Optional[str] = None  # "skill74" or "missing" once the first call has chosen
         self._api_key_env = api_key_env
         self._callback_worker_url_env = callback_worker_url_env
         self._callback_hmac_key_env = callback_hmac_key_env
@@ -613,12 +611,20 @@ class KieProvider(MediaProvider):
     def _use_skill74(self) -> bool:
         if self._skill74 is _UNSET:
             self._skill74 = load_skill74()
-            self.client_path = "skill74" if self._skill74 is not None else "legacy"
+            self.client_path = "skill74" if self._skill74 is not None else "missing"
             if self._skill74 is not None:
                 self._log("path=skill74 mode=active (Skill 74 is the KIE transport)")
             else:
-                self._log("WARNING path=legacy: Skill 74 (74-kie-live-adapter) is not installed; using the quarantined fallback client")
+                self._log("ERROR path=missing: Skill 74 (74-kie-live-adapter) is not installed; Skill 62 keeps no Kie client of its own")
         return self._skill74 is not None
+
+    def _require_skill74(self) -> None:
+        """Skill 74 is the one KIE transport; Skill 62 has no local client or fallback."""
+        if not self._use_skill74():
+            raise ProviderTaskError(
+                "kie provider: Skill 74 (74-kie-live-adapter) is required and is not installed; "
+                "Skill 62 keeps no local Kie client of its own (see INSTALL.md)"
+            )
 
     @staticmethod
     def _log(message: str) -> None:
@@ -681,8 +687,7 @@ class KieProvider(MediaProvider):
         path = Path(request.path)
         if not path.exists():
             raise ProviderTaskError(f"kie provider: local asset not found: {path}")
-        if not self._use_skill74():
-            return _kie_legacy.upload_asset(self.transport, self._api_key(), path, request.purpose)
+        self._require_skill74()
         r = self._adapter().cmd_upload(
             file=str(path), upload_path=f"images/cinematic-web-funnel-engine/{request.purpose}"
         )
@@ -755,9 +760,7 @@ class KieProvider(MediaProvider):
         return handle
 
     def _submit(self, body: Dict[str, Any], *, model_id: str) -> TaskHandle:
-        if not self._use_skill74():
-            task_id = _kie_legacy.submit(self.transport, self._api_key(), body, model_id)
-            return TaskHandle(task_id=task_id, provider=self.name, model_id=model_id, status="queued")
+        self._require_skill74()
         adapter = self._adapter()
         self._check_prompt(adapter, body["model"], (body.get("input") or {}).get("prompt"), model_id)
         r = adapter.cmd_submit(body)  # validates against the live schema, then createTask (never retried on a network error)
@@ -769,9 +772,7 @@ class KieProvider(MediaProvider):
         return TaskHandle(task_id=r["task_id"], provider=self.name, model_id=model_id, status="queued")
 
     def get_task(self, task_id: str) -> TaskHandle:
-        if not self._use_skill74():
-            status, detail = _kie_legacy.task_state(self.transport, self._api_key(), task_id)
-            return TaskHandle(task_id=task_id, provider=self.name, model_id="", status=status, detail=detail)
+        self._require_skill74()
         r = self._adapter().cmd_wait(task_id, timeout=0)  # one poll: a zero deadline returns after the first read
         data = r.get("data") or {}
         if r["state"] == "fail" and "state_raw" not in data:  # an API/transport error, not a task verdict
@@ -793,10 +794,7 @@ class KieProvider(MediaProvider):
         if into_dir:
             dest = dest / task_id
         dest.parent.mkdir(parents=True, exist_ok=True)
-        if not self._use_skill74():
-            url = _kie_legacy.poll_result_url(self.transport, self._api_key(), task_id, timeout=_POLL_TIMEOUT_SECONDS)
-            _kie_legacy.download(self.transport, url, dest)
-            return [str(dest)]
+        self._require_skill74()
         adapter = self._adapter()
         waited = adapter.cmd_wait(task_id, timeout=_POLL_TIMEOUT_SECONDS)
         if waited["state"] != "success":

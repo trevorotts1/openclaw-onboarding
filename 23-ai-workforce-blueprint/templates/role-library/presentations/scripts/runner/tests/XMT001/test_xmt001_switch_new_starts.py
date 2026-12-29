@@ -126,13 +126,13 @@ def test_switch_new_starts_the_new_builder_for_a_new_run(tmp_path):
     assert not (run / "old-engine-note.json").exists(), "the old engine ran on a new switch"
 
 
-def test_switch_off_starts_the_old_engine_as_before(tmp_path):
+def test_switch_old_starts_the_old_engine_as_before(tmp_path):
     scripts = _fake_scripts(tmp_path)
     run = _run_dir(tmp_path)
-    r = _run_entry(run, scripts, None)
+    r = _run_entry(run, scripts, "old")
     assert r.returncode == 0, f"rc={r.returncode}\nstdout:\n{r.stdout}\nstderr:\n{r.stderr}"
-    assert (run / "old-engine-note.json").is_file(), "the old engine did not run with the switch off"
-    assert not (run / "new-runner-note.json").exists(), "the new builder ran with the switch off"
+    assert (run / "old-engine-note.json").is_file(), "the old engine did not run with the switch set to old"
+    assert not (run / "new-runner-note.json").exists(), "the new builder ran with the switch set to old"
 
 
 def test_switch_new_leaves_an_old_started_run_on_the_old_engine(tmp_path):
