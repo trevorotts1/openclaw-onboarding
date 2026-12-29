@@ -39,15 +39,16 @@ _TRACKING = {"head", "body", "headerCode", "footerCode"}
 
 def _css_rules(styles):
     """A page stylesheet without its :root variable blocks (those hold the theme's colours)."""
-    return " ".join(re.sub(r":root\s*\{(?:\s*--[\w-]+\s*:[^;{}]*;)*\s*\}", "", styles).split())
+    return " ".join(re.sub(r":root\s*\{(?:\s*--[\w-]+\s*:[^;{}<]*;)*\s*\}", "", styles).split())
 
 
 @lru_cache(maxsize=None)
 def _recorded_pages(root):
-    """({path: field names}, {stylesheet rules}) from Skill 6's two recorded pages."""
-    known, styles = {}, {""}
+    """({path: field names}, {path: value types}, {stylesheet rules}) from Skill 6's two recorded pages."""
+    known, kinds, styles = {}, {}, {""}
 
     def walk(node, path):
+        kinds.setdefault(path, set()).add(type(node))
         if isinstance(node, dict):
             known.setdefault(path, set()).update(node)
             for key, value in node.items():
@@ -60,18 +61,21 @@ def _recorded_pages(root):
         page = json.loads((root / "references" / "golden" / f"{name}.page-data.json").read_text())
         walk(page, "")
         styles.add(_css_rules(page["pageStyles"]))
-    return known, styles
+    return known, kinds, styles
 
 
-def _unknown_fields(node, known, path=""):
+def _unknown_fields(node, known, kinds, path=""):
+    seen = kinds.get(path, set())
+    if seen & {dict, list} and type(node) not in seen:  # a block of settings replaced by something else
+        yield path.lstrip(".")
     if isinstance(node, list):
         for value in node:
-            yield from _unknown_fields(value, known, path + "[]")
+            yield from _unknown_fields(value, known, kinds, path + "[]")
     elif isinstance(node, dict):
         for key, value in node.items():
             if key in known.get(path, ()):
-                yield from _unknown_fields(value, known, f"{path}.{key}")
-            elif not (key.startswith("--") and isinstance(value, str)):  # a theme's own colour variable
+                yield from _unknown_fields(value, known, kinds, f"{path}.{key}")
+            elif not (key.startswith("--") and isinstance(value, str) and "<" not in value):  # a theme colour
                 yield f"{path}.{key}".lstrip(".")
 
 
@@ -96,8 +100,8 @@ def _beyond_the_code_block(data):
         items = None
     if not isinstance(sections, list) or len(sections) != 1 or items != [("element", "custom-code")]:
         found.add("sections or items other than the one code block")
-    known, styles = _recorded_pages(_skill6_root())
-    found |= {f"an unknown field ({name})" for name in _unknown_fields(data, known)}
+    known, kinds, styles = _recorded_pages(_skill6_root())
+    found |= {f"an unknown field ({name})" for name in _unknown_fields(data, known, kinds)}
     if not isinstance(data["pageStyles"], str) or _css_rules(data["pageStyles"]) not in styles:
         found.add("page styles the build did not write")
     nodes = [data]

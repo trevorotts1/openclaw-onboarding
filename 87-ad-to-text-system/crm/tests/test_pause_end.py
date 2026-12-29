@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import crm
 from crm import managed, publication
+from crm import plan as plan_module
 from crm.journal import InstallationBlocked, digest
 from crm.native import _beyond_the_code_block
 from crm.registry import missing_inputs
@@ -97,7 +98,7 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual((run.api.mode, run.row["status"], run.trigger["active"]), ("off", "draft", False))
         self.assertEqual(run.api.log.count("status draft"), 1)
         self.assertEqual(run.journal["workflow-draft"]["state"], "observed")
-        self.assertEqual((str(run.ended), run.ended.pause_state), (STILL_UP, "bot_off_unfinished"))
+        self.assertEqual((str(run.ended), run.ended.pause_state), (STILL_UP, "bot_off_page_up"))
         self.assertEqual(run.stages[-1], ("page", "blocked"))
 
     def test_a_proven_page_pause_and_handoff_need_no_hand_step(self):
@@ -242,3 +243,77 @@ class NestedFieldTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReportedCodeTests(unittest.TestCase):
+    """The board gets its own code for a page left up, and an external responder gets one too."""
+
+    def test_page_left_up_and_paused_page_send_different_codes(self):
+        for page_down, code in ((False, "bot_off_page_up"), (True, "bot_off_unfinished")):
+            def lifecycle(job, journal, emit):
+                emit("workflow", "review")
+                if page_down:
+                    emit("page", "review")
+                raise InstallationBlocked("later step")
+            for external in (False, True):
+                with self.subTest(page_down=page_down, external=external), \
+                        patch.object(crm, "_lifecycle", lifecycle), patch.object(crm, "_bot_off") as bot_off, \
+                        patch.object(plan_module, "external_requested", return_value=external), \
+                        self.assertRaises(InstallationBlocked) as ended:
+                    crm.command({"command": "pause"}, None, lambda *a: None)
+                self.assertEqual(ended.exception.pause_state, code)
+                self.assertEqual(bot_off.called, not external)
+
+    def test_an_external_pause_that_left_the_automation_sends_no_code(self):
+        with patch.object(crm, "_lifecycle", side_effect=InstallationBlocked("no")), \
+                patch.object(plan_module, "external_requested", return_value=True), \
+                self.assertRaises(InstallationBlocked) as ended:
+            crm.command({"command": "pause"}, None, lambda *a: None)
+        self.assertFalse(hasattr(ended.exception, "pause_state"))
+
+
+class PageShapeTests(unittest.TestCase):
+    def test_markup_in_a_theme_value_or_a_replaced_block_is_refused(self):
+        from crm import native
+        _, kinds, _ = native._recorded_pages(native._skill6_root())
+        known = {"": {"general", "settings"}, ".settings": set()}
+        breakout = ":root{--a:</style><script src=//x.example/a.js></script>;}"
+        self.assertTrue(native._css_rules(breakout))
+        self.assertEqual(native._css_rules(":root{--a:#fff;}"), "")
+        self.assertIn(dict, kinds[".general"])
+        for data, names in (({"general": "text"}, ["general"]),
+                            ({"settings": {"--z": "<script></script>"}}, ["settings.--z"]),
+                            ({"settings": {"--z": "#fff"}}, [])):
+            self.assertEqual(list(native._unknown_fields(data, known, kinds)), names)
+
+
+class AutomationCheckTests(unittest.TestCase):
+    """The writer reports a hand unpublish, and only a status the CRM actually names."""
+
+    def run_check(self, row, driver="skill44-draft"):
+        import notices
+        sent = []
+
+        def post(action, data, signed=False):
+            sent.append(data)
+            job = {"runId": "run", "locationId": "demo"}
+            return {"automations": [{"job": job, "bindings": {"workflowId": "workflow"}}]}
+
+        bridge = type("Bridge", (), {"routes": {"workflowDriver": driver},
+                                     "check_location": lambda self: None,
+                                     "api": type("Api", (), {"workflow_definition": lambda self, i: row})()})()
+        workflow = type("Workflow", (), {"__init__": lambda self, b: None,
+                                         "read": lambda self, i: (row, [])})
+        notices._next_check = 0.0
+        with patch.object(notices, "post", post), patch.dict(os.environ, {"AD_TO_TEXT_LOCATION_ID": "demo"}), \
+                patch("crm.provider.managed_client", return_value=bridge), patch("crm.skill44.Workflow", workflow):
+            notices.check_automations()
+            notices.check_automations()  # throttled: no second poll
+        return sent
+
+    def test_only_a_named_draft_is_reported(self):
+        ask = {"automations": True}
+        for driver in ("skill44-draft", None):
+            self.assertEqual(self.run_check({"status": "draft"}, driver), [ask, {"unpublished": "run"}])
+            self.assertEqual(self.run_check({"status": "published"}, driver), [ask])
+        self.assertEqual(self.run_check({"status": "draft", "statusUnset": True}), [ask])

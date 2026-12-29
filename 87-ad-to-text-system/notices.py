@@ -1,6 +1,9 @@
 """Client-only Command Center handoff and existing Skill 6 board integration."""
 
+import os
 import re
+import sys
+import time
 
 from connection import post
 
@@ -29,6 +32,48 @@ def drain():
                 or item.get("receipt") != "kanban:" + item["taskId"] + ":" + item["role"]):
             raise RuntimeError("Command Center returned an invalid internal notice receipt")
     return len(response["notices"])
+
+
+AUTOMATION_CHECK_SECONDS = 300
+_next_check = 0.0
+
+
+def _reads_unpublished(job, bindings):
+    """True only when the CRM names the automation a draft; no status at all proves nothing."""
+    from crm.highlevel import native_id
+    from crm.provider import managed_client
+    bridge = managed_client(job)
+    bridge.check_location()
+    identifier = native_id(bindings.get("workflowId"))
+    if bridge.routes.get("workflowDriver") == "skill44-draft":
+        from crm.skill44 import Workflow
+        row = Workflow(bridge).read(identifier)[0]
+        return row["status"] == "draft" and not row.get("statusUnset")
+    return bridge.api.workflow_definition(identifier).get("status") == "draft"
+
+
+def check_automations():
+    """Every five minutes, report a live campaign whose automation was unpublished by hand. Never raises.
+
+    shortcut: the CRM read needs the current 24 hour capture, like every command; without it nothing is reported.
+    """
+    global _next_check
+    if time.monotonic() < _next_check:
+        return
+    _next_check = time.monotonic() + AUTOMATION_CHECK_SECONDS
+    try:
+        live = post("notices", {"automations": True}, signed=True).get("automations", [])
+    except Exception as error:
+        print("Automation status check pending. " + type(error).__name__, file=sys.stderr)
+        return
+    for item in live:
+        try:
+            job = item["job"]
+            if (job.get("locationId") == os.environ.get("AD_TO_TEXT_LOCATION_ID")
+                    and _reads_unpublished(job, item["bindings"])):
+                post("notices", {"unpublished": job["runId"]}, signed=True)
+        except Exception as error:  # one unreadable campaign must not hide the others
+            print("Automation status check pending. " + type(error).__name__, file=sys.stderr)
 
 
 def bind_page_task(job, bindings):

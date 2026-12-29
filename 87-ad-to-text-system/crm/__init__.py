@@ -704,13 +704,14 @@ NOT_PROVEN = ("Bot off. The automation is not proven stopped and the page was no
 def command(job: dict, journal: Path, emit) -> dict:
     """Run a lifecycle command. A pause switches the CRM bot off before anything that needs a record.
 
-    A pause that cannot finish tells Command Center how far it got by the last blocked stage:
-    "agent" NOT stopped, "workflow" automation not proven stopped, "page" both off. An external responder
-    has no CRM bot to switch off.
+    A pause that cannot finish tells Command Center how far it got by a fixed code: not_stopped,
+    bot_off_published (automation not proven stopped), bot_off_page_up, bot_off_unfinished (page read paused).
+    An external responder has no CRM bot to switch off.
     """
     from .plan import external_requested
-    if job.get("command") != "pause" or external_requested(job):
+    if job.get("command") != "pause":
         return _lifecycle(job, journal, emit)
+    external = external_requested(job)
     unpublished = page_down = False
 
     def seen(name, status, details=None):
@@ -725,8 +726,12 @@ def command(job: dict, journal: Path, emit) -> dict:
         error.pause_state = code  # worker.py sends this code, never the words or a provider error
         raise error from cause
 
+    def bot_off():
+        if not external:
+            _bot_off(job)
+
     try:
-        _bot_off(job)  # first; the fresh read below decides what gets reported
+        bot_off()  # first; the fresh read below decides what gets reported
     except Exception:
         pass
     failed = result = None
@@ -735,15 +740,17 @@ def command(job: dict, journal: Path, emit) -> dict:
     except Exception as exc:
         failed = exc
     try:
-        _bot_off(job)  # never report stopped on an old read: the bot may have been turned on since
+        bot_off()  # never report stopped on an old read: the bot may have been turned on since
     except Exception as exc:
         ended("agent", "not_stopped", "NOT stopped. The CRM bot could not be shown off, so it may still answer "
-              "texts. Turn the bot off and unpublish the automation by hand now.", exc)
+              "texts. Turn the bot off, unpublish the automation and take the page down by hand now.", exc)
     if failed and not unpublished:
+        if external:
+            raise failed  # no fixed code: Command Center keeps its by-hand notice
         ended("workflow", "bot_off_published", NOT_PROVEN, failed)
     if failed and not page_down:
         # No page-pause click recipe ships, so this is where a shipped pause of a published page ends.
-        ended("page", "bot_off_unfinished", PAGE_STILL_UP, failed)
+        ended("page", "bot_off_page_up", PAGE_STILL_UP, failed)
     if failed:
         ended("page", "bot_off_unfinished", "Bot off and automation unpublished, but the pause did not finish", failed)
     return result
