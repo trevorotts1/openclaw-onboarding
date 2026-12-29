@@ -23,6 +23,7 @@ if _TOOLS not in sys.path:
     sys.path.insert(0, _TOOLS)
 
 import ghl_builder  # noqa: E402
+import ghl_rest_canvas  # noqa: E402
 import ghl_gate  # noqa: E402
 import ghl_verify  # noqa: E402
 
@@ -81,12 +82,18 @@ def _stub_render(dom_by_step):
     return render_check
 
 
+def _shape(page_id):
+    """The saved blob verify_all demands of a funnel page."""
+    return ghl_rest_canvas.new_page_blob("<p>x</p>", page_id=page_id, funnel_id="f",
+                                         location_id="loc")
+
+
 def _genuine(run, monkeypatch, marker=MARKER, pages=None):
     monkeypatch.setattr(ghl_builder, "render_check",
                         _stub_render((_dom(marker, COPY), [])))
     pages = pages or [{"step": "home", "page_id": "p1",
                        "preview_url": "https://example.invalid/p1", "marker": marker,
-                       "copy_fidelity": False}]
+                       "copy_fidelity": False, "page_data": _shape("p1")}]
     out = ghl_verify.verify_all(str(run), pages, live=True, run_id="r1")
     assert out["summary"]["overall_pass"] is True
     return out
@@ -212,7 +219,8 @@ def test_nonce_dir_inside_evidence_tree_is_refused(env, monkeypatch):
     with pytest.raises(ghl_verify.VerifyContradiction):
         ghl_verify.verify_all(str(run), [{"step": "home", "page_id": "p1",
                                           "preview_url": "https://example.invalid/p1",
-                                          "marker": MARKER, "copy_fidelity": False}],
+                                          "marker": MARKER, "copy_fidelity": False,
+                                          "page_data": _shape("p1")}],
                               live=True)
 
 
@@ -235,7 +243,7 @@ def _repair_steps(monkeypatch, repaired_dom):
 
 def _page(**extra):
     return {"step": "home", "page_id": "p1", "preview_url": "https://example.invalid/p1",
-            "marker": MARKER, **extra}
+            "marker": MARKER, "page_data": _shape("p1"), **extra}
 
 
 @pytest.mark.parametrize("branch", ["explicit_tokens", "run_dir_copy_fallback"])
@@ -303,7 +311,8 @@ def test_verify_page_passes_with_marker_taken_from_the_page_result(env, monkeypa
     dom = f"<html {marker}><body><h1>{COPY}</h1></body></html>"
     monkeypatch.setattr(ghl_builder, "render_check", _stub_render((dom, [])))
     page = {"step": "home", "page_id": "P1", "preview_url": "https://example.invalid/p1",
-            "page_result": PAGE_RESULT, "copy_fidelity": False}  # NO hand-typed marker
+            "page_result": PAGE_RESULT, "copy_fidelity": False,
+            "page_data": _shape("P1")}  # NO hand-typed marker
     out = ghl_verify.verify_all(str(run), [page], live=True)
     assert out["raw"][0]["marker"] == marker and out["raw"][0]["PASS"] is True
     assert ghl_gate.require_pass(str(run)) == 0
@@ -324,7 +333,7 @@ def _verify_with_img(env, monkeypatch, src, **extra):
     dom = f'<p>{MARKER}</p><img src="{src}">'
     monkeypatch.setattr(ghl_builder, "render_check", _stub_render((dom, [])))
     page = {"step": "s", "page_id": "p1", "preview_url": "https://x/preview/p1",
-            "marker": MARKER, **extra}
+            "marker": MARKER, "page_data": _shape("p1"), **extra}
     return ghl_verify.verify_page(page, run_dir=str(run), live=True)
 
 

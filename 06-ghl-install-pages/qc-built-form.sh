@@ -169,7 +169,8 @@ except Exception as exc:  # noqa: BLE001
     sys.exit(2)
 
 page = {"step": "form-embed", "name": built.get("form_name", "form"),
-        "page_id": page_id, "preview_url": preview_url, "marker": marker}
+        "page_id": page_id, "preview_url": preview_url, "marker": marker,
+        "surface": "form"}
 
 # LIVE render_check — the ONLY accepted pass criterion (fetcher MUST be None).
 rec = ghl_verify.verify_page(page, run_dir=root, live=True)

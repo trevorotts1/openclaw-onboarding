@@ -141,6 +141,7 @@ class TestSeveralBlocks(unittest.TestCase):
             readback = w.readbacks()[0]
             self.assertEqual([b["marker"] for b in expected["blocks"]], readback["markers"])
             self.assertTrue(readback["preview_url"].startswith("https://"))
+            self.assertEqual("location-a", readback["location_id"])  # Skill 6 reads the saved page with it
             pictures = res["details"]["pictures"]
             self.assertEqual(["phone", "desktop"], [p["view"] for p in pictures])
             self.assertIn(b"phone", w.host.fetch_file("client-a", "run-a", pictures[0]["file"]))

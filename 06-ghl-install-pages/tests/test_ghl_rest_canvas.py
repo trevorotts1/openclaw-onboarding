@@ -110,6 +110,12 @@ def _customcode_blob(raw: str = "<img src='old.png'>") -> dict:
     }
 
 
+def _full_blob() -> dict:
+    """A page the editor can open; only such a page may be published."""
+    return rc.new_page_blob("<p>x</p>", page_id=FAKE_PAGE_ID,
+                            funnel_id=FAKE_FUNNEL_ID, location_id=FAKE_LOC)
+
+
 def _trigger_record(name: str = "Old Trigger", ttype: str = "contact_created") -> dict:
     return {
         "id": FAKE_TRIGGER,
@@ -167,7 +173,7 @@ class TestAutosaveBody:
         assert body["integrations"] == {}
 
     def test_publish_flag_sets_published(self, publish_auth):
-        body = rc.autosave_body(FAKE_FUNNEL_ID, _customcode_blob(), page_version=4,
+        body = rc.autosave_body(FAKE_FUNNEL_ID, _full_blob(), page_version=4,
                                 publish=True, **publish_auth)
         assert body["pageType"] == "live"
         assert body["pageVersion"] == 5
@@ -463,7 +469,7 @@ class TestPageAutosaveStep:
         assert exp["live_pointer_unchanged"] is True   # draft never moves the pointer
 
     def test_publish_marks_pointer_will_move(self, publish_auth):
-        step = rc.page_autosave(FAKE_PAGE_ID, _customcode_blob(),
+        step = rc.page_autosave(FAKE_PAGE_ID, _full_blob(),
                                 funnel_id=FAKE_FUNNEL_ID, page_version=1, publish=True,
                                 **{k: v for k, v in publish_auth.items() if k != "page_id"})
         assert step["body"]["pageType"] == "live"

@@ -1,3 +1,8 @@
+## [v1.0.24] - December 28, 2026
+
+### Changed
+- The Skill 6 read-back now sends the location id, so Skill 6's verify can read the saved page back and refuse a shape the page editor cannot open.
+
 ## [v1.0.23] - December 28, 2026
 
 ### Changed

@@ -50,9 +50,8 @@ in the front door or orchestrator.
 - Never add another hand-rolled Kie HTTP call, GHL REST call, or mail sender inside this
   skill. `providers/kie.py` calls Skill 74 (`74-kie-live-adapter`, the one fleet KIE
   transport) in `active` mode and keeps only this skill's model and tier policy; route
-  any new media work through it. It logs `path=skill74` per run; `path=legacy` means
-  Skill 74 is missing on the box and the quarantined fallback ran, which is a defect to
-  report. Delegate all GHL work to Skill 6 (`06-ghl-install-pages`) / Skill 44
+  any new media work through it. It logs `path=skill74` per run; `path=missing` means
+  Skill 74 is missing on the box and the call was refused (Skill 62 has no local client). Delegate all GHL work to Skill 6 (`06-ghl-install-pages`) / Skill 44
   (`44-convert-and-flow-operator`).
 - Never author sacred copy here. Consume a locked content manifest from Skill 49
   (`49-signature-funnel`) or Skill 56 (`56-sales-page-assets`) per ADR-10.

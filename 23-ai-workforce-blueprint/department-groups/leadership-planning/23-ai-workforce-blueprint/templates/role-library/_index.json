@@ -556,8 +556,8 @@
         "slide-submitter",
         "typography-architect"
       ],
-      "content_sha": "sha256:204467cf6c96ff44f56b472b675684d8c4ab2b545b9e907077f669213a03ecd5",
-      "content_hashed_at": "2026-12-24T20:08:46.011259+00:00"
+      "content_sha": "sha256:9b06987b33f29de2c927b154e374943a74aed27d1988874dc39f6ac11861595e",
+      "content_hashed_at": "2026-12-28T20:43:29.213296+00:00"
     },
     "product-production": {
       "count": 4,
@@ -9616,10 +9616,10 @@
       "path": "templates/role-library/presentations/infographic-checklist.md",
       "capability_class": "WRITING",
       "vision_flag": false,
-      "content_sha": "sha256:d2735c11915ca1d1b727bc949b30cf44d1e0b2fe374a49753042824969964fb2",
-      "render_sha": "sha256:d2735c11915ca1d1b727bc949b30cf44d1e0b2fe374a49753042824969964fb2",
-      "content_version": "1.0.1",
-      "content_hashed_at": "2026-12-24T20:08:46.011259+00:00"
+      "content_sha": "sha256:0c32bd7bf57f37b5e6d8f2fb83e0e6e7bff4a1c002f0fcc5c5b2baf95659bf03",
+      "render_sha": "sha256:0c32bd7bf57f37b5e6d8f2fb83e0e6e7bff4a1c002f0fcc5c5b2baf95659bf03",
+      "content_version": "1.0.2",
+      "content_hashed_at": "2026-12-28T20:43:29.213296+00:00"
     }
   ],
   "sops": [
@@ -12640,7 +12640,7 @@
       "path": "templates/role-library/presentations/00-START-HERE.md",
       "department": "creative-media",
       "specialty": "presentations",
-      "hash": "sha256:49e661e3e88e5e14e2cf54619970e2a01d91a7d373c8f04b106a737bf4ec47a8",
+      "hash": "sha256:a835fb0fabc5d3044a358bccc09c25bf8513a2e3ffa69cd20c6a159bfc0f6ae5",
       "status": "supporting-document"
     },
     {
@@ -12731,21 +12731,21 @@
       "path": "templates/role-library/presentations/roles/infographic-checklist.md",
       "department": "creative-media",
       "specialty": "presentations",
-      "hash": "sha256:d2735c11915ca1d1b727bc949b30cf44d1e0b2fe374a49753042824969964fb2",
+      "hash": "sha256:0c32bd7bf57f37b5e6d8f2fb83e0e6e7bff4a1c002f0fcc5c5b2baf95659bf03",
       "status": "supporting-document"
     },
     {
       "path": "templates/role-library/presentations/scripts/INFOGRAPHIC-PROMPT-TEMPLATE.md",
       "department": "creative-media",
       "specialty": "presentations",
-      "hash": "sha256:98811b7b51013c3c23fcf7454db21511961794a0b6b7c408136b2add93b8665c",
+      "hash": "sha256:ca791d817033685c34344462502c44ff4d7e0b16479b4fd16695cbf71675edfe",
       "status": "supporting-document"
     },
     {
       "path": "templates/role-library/presentations/scripts/WORKBOOK-PAGE-PROMPT-TEMPLATE.md",
       "department": "creative-media",
       "specialty": "presentations",
-      "hash": "sha256:c7406fe40c9813090e14b21ad8ff4352d1805279e7e13fd0fd93e4c295a68c93",
+      "hash": "sha256:0c4b2a060845248b65c717284e74e9ac9369c99d866eaa2f52dec974e1f25229",
       "status": "supporting-document"
     },
     {

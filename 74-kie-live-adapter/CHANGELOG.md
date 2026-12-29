@@ -1,4 +1,16 @@
 # Changelog - Skill 74 KIE Live Adapter
+## [1.1.41] - 2026-12-28 - K-proof 11: several outputs kept, no expiring link called finished
+
+- `tests/test_kproof11_download_outputs.py` (5 tests): two valid result URLs both saved on disk as distinct files (`T1_0.png`/`T1_1.png`, distinct bytes); a 410 expired link driven through a full `cmd_run` ends `fail`/`download_failed` with no file and no output dir; a refresh returning no link is `bad_response`; two URLs where one is expired refresh once and keep both files. Existing `save` already handled this; no adapter behaviour changed.
+- `qc-74-kie-live-adapter.sh` present list adds `tests/test_kproof11_download_outputs.py`. Version v1.1.41.
+
+## [1.1.40] - 2026-12-28 - K-proof 13: existing guards still pass (one named offline test)
+
+- `tests/test_kproof13_guards.py` (2 tests): runs the deterministic offline Kie-related guards as subprocesses and fails if any one fails - 46 qc-kie-callback-relay, 75 qc-no-direct-kie, 75 kie_dispatch, kie-owner-cap-2-6, kie-prompt-enforcer-embedded-lock, kie-prompt-adapter-resolution, check-kie-image-defaults, check-owner-prompt-cap, check_default_image_model, embed-kie-prompt-enforcer --check, and qc-74 (the whole class skips when already inside a unittest discover so qc-74's own discover cannot recurse). No Docker, no network, no key, no paid call.
+- Not covered, named in the test: kie-prompt-enforcer-and-gates.test.py and 07 test_official_docs_port.py are pre-existing red on main (K8-PREP.md) and fixed on other branches; fast-guards.d shells that pip install are not offline-deterministic.
+- `qc-74-kie-live-adapter.sh` present list adds `tests/test_kproof13_guards.py`. No adapter behaviour changed.
+- `scripts/check_default_image_model.py`: `sys.dont_write_bytecode = True` so `python3 -I` (which ignores `PYTHONDONTWRITEBYTECODE`) no longer leaves `scripts/__pycache__/kie_live_adapter...pyc` and trips qc-74's "skill folder unchanged" check on a pristine checkout.
+
 ## [1.1.39] - 2026-12-28 - K-proof 12: fake full runs (image, video, speech, special route, lip-sync, long task, downstream skill)
 
 - `tests/test_kproof12_fake_full_runs.py` (7 tests, offline fake transport / loopback stub, no paid call): a fake full run (validate -> submit -> recordInfo poll -> save) for image (gpt-image-2-6/sunburst-text-to-image), video (wan/3-0-video), speech (elevenlabs/text-to-speech-turbo-2-5), the special sync route (gemini-omni-audio, /api/v1/omni/audio/create, never createTask, registry and catalog name the endpoint), lip-sync (volcengine/video-to-video-lip-sync), a long task (8 generating polls with backoff 3, 3, 4.5, 6.75, 10.125, 15... and one submit only), and Skill 59 cover_render driving the real Skill 74 CLI submit/wait/save against a loopback stub (portrait 1024x1536 PNG read back, Bearer-only auth).
