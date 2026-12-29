@@ -15,7 +15,7 @@ import time
 from provider_feed import installation, parse, pilot_contacts, private_file, require, signed, source_key, state_dir
 
 from .highlevel import native_id
-from .inbound import E164, STOP, _timestamp, sms_kind
+from .inbound import E164, MAIN, _timestamp, sms_kind
 from .journal import digest, write_json
 
 SCHEMA = "ats.owner-statement.v1"
@@ -117,7 +117,7 @@ def read(api, statement, identity, contact, message, dnd):
             and conversation["locationId"] == identity["locationId"])
     # Main's opt-out rules: the first word, or an opted-out status on any record.
     stopped = any(str(row.get("status")).strip().lower() in ("opt_out", "opt-out")
-                  or row.get("direction") != "outbound" and STOP.match(row.get("body") or "")
+                  or row.get("direction") != "outbound" and MAIN.match(row.get("body") or "")
                   for row in (message, *rows))  # the by-id read can say more than the list
     # An exact stop is reported as an opt-out. Anything that only might be one gives no claim.
     require(stopped or not any(row.get("direction") != "outbound" and _might_be_stop(row.get("body") or "")

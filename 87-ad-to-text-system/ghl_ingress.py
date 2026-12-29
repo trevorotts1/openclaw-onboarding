@@ -11,8 +11,8 @@ from urllib.error import HTTPError
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from crm.inbound import (E164, STOP, MissingDeliveryReadback, confirm_delivery,
-                        inbound_sms_event, labeled_recipient, opted_out, sms_kind, _fresh, _timestamp)
+from crm.inbound import (E164, MissingDeliveryReadback, confirm_delivery, held_kind,
+                         inbound_sms_event, labeled_recipient, sms_kind, stop_event, _fresh, _timestamp)
 from crm.journal import InstallationBlocked
 from provider_feed import allowed_contact, installation, parse, private_file, receive, reference, require, scope_of, scopes, signed
 from source_reader import snapshot
@@ -95,7 +95,7 @@ def classify(event, routes):
     lines = [r for r in routes if r["number"] == event["to"]]
     if not lines:
         return "unrouted", None
-    if STOP.match(body) or event.get("status") == "opt_out":
+    if held_kind(body, lines) != "ordinary" or event.get("status") == "opt_out":
         return "observe", lines[0]
     matched = [r for r in lines if r["prefix"] + "-" in body.upper()]
     if not matched:
@@ -133,7 +133,7 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
     body = event.get("body", "")
     if (observe and (original.get("messageType") == "Custom"
                      or under_a_name(original) and not os.environ.get("AD_TO_TEXT_READBACK_URL"))
-            and (STOP.match(body) or event.get("status") == "opt_out")):
+            and (held_kind(body, [route]) == "stop" or event.get("status") == "opt_out")):
         from crm.guard import claim_inbound
         return claim_inbound(route, {**identity, "to": event["to"], "body": body, "atMs": _timestamp(event["dateAdded"]),
                                      "channel": "SMS", "direction": "inbound", "pilot": route["pilot"],
@@ -141,8 +141,8 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
                                      "suppressed": True, "optOut": True, "revision": route["revision"],
                                      "observationOnly": True})
     observed = read_snapshot(identity) if read_snapshot else snapshot(identity, route)
-    if found is not None and opted_out(original, (observed.get("message") or {}).get("record"),
-                                       observed.get("permission")):
+    if found is not None and stop_event(original, (observed.get("message") or {}).get("record"),
+                                        observed.get("permission"), [route]):
         found.append(True)
     observed = confirm_delivery(original, event, observed, route)
     require(lookup_event(original, live_routes()) == event and select_route(event, campaign_id) == route)
@@ -157,6 +157,7 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
         readback.update(schema="ats.ghl.inbound-readback.v1", providerWebhookVerified=True,
                         webhookEvidenceRef=evidence)
         payload = {key: route[key] for key in DEPLOYMENT}
+        payload.update({"adText": route["adText"]} if "adText" in route else {})
         payload.update(sentAt=int(time.time()), verified=True, provider="ghl", kind="inbound",
                        evidenceRef=evidence, event=event, readback=readback, observationOnly=True)
         return receive(signed(payload), allow_inbound=True)

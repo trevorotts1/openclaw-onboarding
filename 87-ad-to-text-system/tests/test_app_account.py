@@ -30,7 +30,7 @@ import ghl_ingress
 import provider_feed as feed
 import receiver
 import source_reader
-from crm.inbound import confirm_delivery
+from crm.inbound import blocked, confirm_delivery
 from crm.journal import InstallationBlocked
 
 try:
@@ -134,7 +134,8 @@ class AppAccountTests(unittest.TestCase):
         self.route = {"locationId": "lab", "campaignId": "offer", "revision": 1, "number": LINE,
                       "pilot": pilot, "messageRead": read, "prefix": "ABCD", "enabled": True,
                       "expiresAt": int(time.time()) + 3600, "observedAt": int(time.time()),
-                      "evidenceRef": "route-evidence"}
+                      "evidenceRef": "route-evidence",
+                      "adText": "Hi! I saw your ad. Can you tell me more?"}
         routes = [self.route, *({**self.route, "campaignId": c, "number": n, "prefix": x} for c, n, x in also)]
         self.private("scopes.json", [{"locationId": "lab", "provider": "ghl", "campaignId": r["campaignId"],
                                       "pilot": pilot} for r in routes])
@@ -517,6 +518,22 @@ class AppAccountTests(unittest.TestCase):
                             self.contact = saved
                     self.assertEqual([(d["suppressed"], d["optOut"], d["replyPermitted"], d["observationOnly"])
                                       for d in posted], [(*expected, False, True)])
+
+    def test_the_observed_copy_of_the_approved_ad_text_holds_nobody(self):
+        ad = "Hi! I saw your ad about zzqx roofing."
+        self.route["adText"] = ad
+        self.private("routes.json", {"scope": feed.installation(), "campaigns": [self.route]})
+        receiver.initialize()
+        self.measured = True
+        for mid, body, held in (("ad", ad, False), ("other", "buzz somebody else", True)):
+            with self.subTest(mid):
+                self.new_text(id=mid, body=body + "\nHere's my priority code: ABCD-A-TEST234567")
+                self.signed_copy = {"messageId": mid}
+                raw, signature = self.callback()
+                with patch.object(connection, "post", lambda *a, **k: {"decision": "record-only"}):
+                    ghl_ingress.process(raw, signature, KID, "offer", observe=True)
+                with closing(feed.database()) as db:
+                    self.assertEqual(blocked(db, "lab", "lead"), held)
 
     # ---- the automation's guard call, which has no message id and no conversation id ----------------
 
