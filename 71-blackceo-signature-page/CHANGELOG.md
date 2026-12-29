@@ -1,3 +1,7 @@
+## [1.3.72] - 2026-12-29 - HappyWan replaces Gemini Omni
+
+- Owner order 2026-12-29: Gemini Omni is no longer used; HappyWan at 480P, 720P at most. `references/BlackCEO-Page-Brand-Law.md`: rule 5 is a word-for-word quote, so it is unchanged and the order is written under it.
+
 ## [1.3.71] - 2026-12-28 - Require model evidence when a default is needed
 
 - Missing or unreadable Skill 74 lists stop default selection with a plain reason. Image Editing selects the listed route; explicit model choices continue to work.

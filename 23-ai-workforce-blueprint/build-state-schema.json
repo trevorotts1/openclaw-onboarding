@@ -482,7 +482,7 @@
         "string",
         "null"
       ],
-      "description": "KIE.AI-returned URL for the celebration video (Gemini Omni Video, model id gemini-omni-video; Veo 3.1 fallback). This is the EPHEMERAL vendor CDN URL (aiquickdraw) -- not durable. The bytes are downloaded to celebrationVideoLocalPath and, where GHL is present, re-hosted to a durable public URL in ghlVideoPublicUrl."
+      "description": "KIE.AI-returned URL for the celebration video (MiniMax H3, then happywan/video). This is the EPHEMERAL vendor CDN URL (aiquickdraw) -- not durable. The bytes are downloaded to celebrationVideoLocalPath and, where GHL is present, re-hosted to a durable public URL in ghlVideoPublicUrl."
     },
     "celebrationVideoLocalPath": {
       "type": [
@@ -496,7 +496,7 @@
         "string",
         "null"
       ],
-      "description": "The KIE model that actually produced the celebration video (minimax-h3/reference-to-video | minimax-h3/text-to-video | gemini-omni-video)."
+      "description": "The KIE model that actually produced the celebration video (minimax-h3/reference-to-video | minimax-h3/text-to-video | happywan/video)."
     },
     "infographic1LocalPath": {
       "type": [

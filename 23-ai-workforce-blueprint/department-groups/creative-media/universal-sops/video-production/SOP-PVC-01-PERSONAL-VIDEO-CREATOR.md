@@ -61,7 +61,7 @@ This SOP is designed around the following stack. Each capability lists a **prima
 
 - **Video generation**
   - Primary: Agnes Video V2.0 — Model ID `agnes-video-v2.0`
-  - Fallback (only if Agnes is down and the client approves a substitute in writing): Kie `gemini-omni-video` default / `veo3_fast` fallback via Skill 47. Record the substitution. Do **not** silently swap to a native provider; the Movie Producer provider-audit gate (`AF-VID-PROVIDER-AUDIT`) requires Kie-only sovereignty on client boxes. Model choice on the Kie route is owned by Skill 67 `kie-video`. Before any Kie call, run the credit preflight (estimated cost x 1.30 against `GET /api/v1/chat/credit`) and persist every result file the moment it is ready. The shared Kie rules (live endpoints, rate limits, retention, key handling) live in `07-kie-setup/references/kie-common-rules.md`.
+  - Fallback (only if Agnes is down and the client approves a substitute in writing): Kie `happywan/video` default (480P, 720P at most) / `veo3_fast` fallback via Skill 47. Record the substitution. Do **not** silently swap to a native provider; the Movie Producer provider-audit gate (`AF-VID-PROVIDER-AUDIT`) requires Kie-only sovereignty on client boxes. Model choice on the Kie route is owned by Skill 67 `kie-video`. Before any Kie call, run the credit preflight (estimated cost x 1.30 against `GET /api/v1/chat/credit`) and persist every result file the moment it is ready. The shared Kie rules (live endpoints, rate limits, retention, key handling) live in `07-kie-setup/references/kie-common-rules.md`.
 
 - **Voice generation**
   - Primary: Fish Audio S2.1-Pro — production model ID `s2.1-pro`
@@ -248,7 +248,7 @@ models:
 # v2.0 — fallback hierarchies recorded so a substitution is explicit, never silent
 fallbacks:
   image: ["gpt-image-2", "agnes-image-2.1-flash", "kie-ai"]
-  video: ["agnes-video-v2.0", "kie-gemini-omni-video", "kie-veo3_fast"]
+  video: ["agnes-video-v2.0", "kie-happywan/video", "kie-veo3_fast"]
   voice: ["s2.1-pro", "s2.1-pro-free", "elevenlabs"]
   lip_sync: ["lipsync-2-pro", "sync-3", "lipsync-2", "musetalk-1.5"]
   substitutions_used: []            # append {capability, from, to, reason, approved_by}
@@ -875,7 +875,7 @@ The project is complete only when all 14 v1.0 conditions hold **and** every clus
 |---|---|---|---|---|---|
 | Script/orchestration | OpenClaw | ChatGPT | other tool-using agent | — | record in log |
 | Likeness image | `gpt-image-2` | `agnes-image-2.1-flash` (img2img) | Kie.ai | other img2img | re-run reference QC + prompt-band probe |
-| Video | `agnes-video-v2.0` | Kie `gemini-omni-video` | Kie `veo3_fast` | — | written client approval; provider-audit gate; re-run clip QC |
+| Video | `agnes-video-v2.0` | Kie `happywan/video` | Kie `veo3_fast` | — | written client approval; provider-audit gate; re-run clip QC |
 | Voice | `s2.1-pro` | `s2.1-pro-free` | ElevenLabs (Skill 30) | — | re-run full audio QC + regenerate timestamps |
 | Lip-sync | `lipsync-2-pro` | `sync-3` | `lipsync-2` | MuseTalk 1.5 (self-host) | re-run lip-sync QC; benchmark MuseTalk first |
 | Music | Suno (licensed) | other licensed service | none (drop music) | — | record license in `08_music/license_notes.md` |
