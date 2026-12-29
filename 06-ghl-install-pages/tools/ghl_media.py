@@ -195,7 +195,61 @@ TEXT_ABSENT_PIN = (
 # ``enforce_floor=True`` and a prompt is outside the band (the message names the exact characters to add or cut),
 # so a weak prompt physically cannot reach the paid generator. The build path
 # (``ghl_image_stage.run_image_pipeline``) always enforces it. No number lives here: the limit comes from Skill 74.
-IMAGE_MODEL_DEFAULT = "gpt-image-2-6/sunburst-text-to-image"
+
+def _skill74_registry_path():
+    """Skill 74's one model list (74-kie-live-adapter/references/kie-model-registry.json) or None.
+
+    KIE_LIVE_REGISTRY (Skill 74's own override) wins; otherwise the same search
+    prompt_policy.find_adapter and Skill 71's kie_model_source use."""
+    env = os.environ.get("KIE_LIVE_REGISTRY")
+    if env:
+        return Path(env) if Path(env).is_file() else None
+    roots = list(Path(__file__).resolve().parents)
+    if os.environ.get("OPENCLAW_SKILLS_DIR"):
+        roots.append(Path(os.environ["OPENCLAW_SKILLS_DIR"]))
+    roots += [Path.home() / ".openclaw" / "skills", Path("/data/.openclaw/skills")]
+    for root in roots:
+        for name in ("74-kie-live-adapter", "kie-live-adapter"):
+            candidate = root / name / "references" / "kie-model-registry.json"
+            if candidate.is_file():
+                return candidate
+    return None
+
+def _skill74_default_image_model(capability="Text to Image", fallback="gpt-image-2-6/sunburst-text-to-image"):
+    """Skill 74's newest GPT Image generation in the Sunburst variant (AGENTS.md N43), or the pin.
+
+    Same answer Skill 74 ``latest-family --family gpt-image`` gives. An unreadable
+    list, a missing row or any error returns the pinned fallback; no id is invented."""
+    try:
+        path = _skill74_registry_path()
+        if path is None:
+            return fallback
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+        rows = doc.get("models") if isinstance(doc, dict) else None
+        if not isinstance(rows, list):
+            return fallback
+
+        def _key(m):
+            v = m.get("version")
+            if not isinstance(v, list) or not all(isinstance(x, int) for x in v):
+                return ()
+            while v and v[-1] == 0:
+                v = v[:-1]
+            return tuple(v)
+
+        candidates = [m for m in rows if isinstance(m, dict)
+                      and m.get("family") == "gpt-image" and m.get("variant") == "sunburst"
+                      and capability in (m.get("taskType") or [])
+                      and (m.get("schema") or {}).get("readable") is not False
+                      and m.get("availability", "listed") == "listed"]
+        if not candidates:
+            return fallback
+        model_id = max(candidates, key=_key).get("id")
+        return model_id if isinstance(model_id, str) and model_id.strip() else fallback
+    except Exception:  # noqa: BLE001 — an unreadable list is the pinned fallback, never a crash
+        return fallback
+
+IMAGE_MODEL_DEFAULT = _skill74_default_image_model()
 
 # PNG magic bytes — a real raster starts with these. A non-PNG download is a hard
 # FAIL (never stubbed). Mirrors the verify in kie_generate.py.
