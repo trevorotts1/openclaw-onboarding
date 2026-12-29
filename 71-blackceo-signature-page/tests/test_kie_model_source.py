@@ -2,14 +2,14 @@
 """Skill 71's default KIE model ids come from Skill 74's one model list, not a local copy.
 
 Offline: a fake Skill 74 list (the fake Kie answer) stands in for the live catalog; no network,
-no key. The real Skill 74 list must still give today's default, and a missing list must fall
-back to the same pinned default.
+no key. The real Skill 74 list must still give today's default, and missing model evidence must stop cleanly.
 """
-import argparse
 import importlib.util
 import json
 import os
 import tempfile
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -56,44 +56,79 @@ class KieModelSource(unittest.TestCase):
         src = load("kms_fake", "kie_model_source.py")
         self.assertEqual(src.default_model("Text to Image"), "gpt-image-9/sunburst-text-to-image")
         self.assertEqual(src.default_model("Image to Image"), "gpt-image-9/sunburst-image-to-image")
-        self.assertEqual(load("vp_fake", "validate_prompt.py").IMAGE_MODEL_DEFAULT,
+        self.assertEqual(load("vp_fake", "validate_prompt.py").inspect("sample")["telemetry"]["model"],
                          "gpt-image-9/sunburst-text-to-image")
-        self.assertEqual(load("e2e_fake", "verify_installed_e2e.py").MODEL,
-                         "gpt-image-9/sunburst-image-to-image")
 
-    def test_build_production_request_model_default_comes_from_the_list(self):
-        os.environ["KIE_LIVE_REGISTRY"] = str(self.fake)
-        builder = load("bpr_fake", "build_production_request.py")
-        got = {}
-        orig = argparse.ArgumentParser.parse_args
+    def test_missing_list_and_unknown_capability_stop_without_traceback(self):
+        for path, cap, message in ((self.fake.with_name("missing.json"), "Text to Image", "Cannot read Skill 74"),
+                                   (self.fake, "Unsupported", "no listed Sunburst model")):
+            proc = subprocess.run([sys.executable, str(SCRIPTS / "kie_model_source.py"), cap],
+                                  env=dict(os.environ, KIE_LIVE_REGISTRY=str(path)),
+                                  capture_output=True, text=True, check=False)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertEqual(proc.stdout, "")
+            self.assertIn(message, proc.stderr)
+            self.assertNotIn("Traceback", proc.stderr)
 
-        def grab(parser, args=None, namespace=None):
-            got["model"] = next(a.default for a in parser._actions if a.dest == "model")
-            raise SystemExit(0)
-        argparse.ArgumentParser.parse_args = grab
-        try:
-            with self.assertRaises(SystemExit):
-                builder.main(["--copy-version", "standard", "--manuscript", "m", "--stage",
-                              "visual-mockup", "--out", "o"])
-        finally:
-            argparse.ArgumentParser.parse_args = orig
-        self.assertEqual(got.get("model"), "gpt-image-9/sunburst-image-to-image")
-
-    def test_missing_list_falls_back_to_the_pinned_default(self):
-        os.environ["KIE_LIVE_REGISTRY"] = str(Path(self.tmp.name) / "absent.json")
-        src = load("kms_absent", "kie_model_source.py")
-        self.assertEqual(src.default_model("Text to Image"), TODAY_T2I)
-        self.assertEqual(src.default_model("Image to Image"), TODAY_I2I)
-        self.assertEqual(load("vp_absent", "validate_prompt.py").IMAGE_MODEL_DEFAULT, TODAY_T2I)
+    def test_editing_capability_uses_the_list(self):
+        os.environ.pop("KIE_LIVE_REGISTRY", None)
+        self.assertEqual(load("kms_edit", "kie_model_source.py").default_model("Image Editing"), TODAY_I2I)
 
     def test_the_real_skill74_list_gives_todays_default(self):
         os.environ.pop("KIE_LIVE_REGISTRY", None)
         src = load("kms_real", "kie_model_source.py")
         self.assertEqual(src.default_model("Text to Image"), TODAY_T2I)
         self.assertEqual(src.default_model("Image to Image"), TODAY_I2I)
-        self.assertEqual(load("vp_real", "validate_prompt.py").IMAGE_MODEL_DEFAULT, TODAY_T2I)
         self.assertEqual(load("bpr_real", "build_production_request.py")
                          .kie_model_source.default_model("Image to Image"), TODAY_I2I)
+
+    def _run_fixture(self, name):
+        vie = load(name, "verify_installed_e2e.py")
+        run = Path(self.tmp.name) / name
+        vie.build_fixture(run)
+        (run / "copy" / "internal-manuscript.md").write_text(
+            (ROOT / "tests" / "fixtures" / "copy_examples" / "standard-path-b.md").read_text(encoding="utf-8"),
+            encoding="utf-8")
+        return vie, run
+
+    def test_build_production_request_main_resolves_the_default_model_from_the_list(self):
+        _, run = self._run_fixture("bpr_main")
+        os.environ["KIE_LIVE_REGISTRY"] = str(self.fake)
+        out = run / "production-request.json"
+        rc = load("bpr_list", "build_production_request.py").main([
+            "--copy-version", "standard", "--manuscript", str(run / "copy" / "internal-manuscript.md"),
+            "--stage", "visual-mockup", "--out", str(out)])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["model"],
+                         "gpt-image-9/sunburst-image-to-image")
+
+    def test_build_production_request_main_refuses_without_a_list(self):
+        _, run = self._run_fixture("bpr_nolist")
+        os.environ["KIE_LIVE_REGISTRY"] = str(self.fake.with_name("missing.json"))
+        out = run / "production-request.json"
+        rc = load("bpr_nolist", "build_production_request.py").main([
+            "--copy-version", "standard", "--manuscript", str(run / "copy" / "internal-manuscript.md"),
+            "--stage", "visual-mockup", "--out", str(out)])
+        self.assertEqual(rc, 1)
+        self.assertFalse(out.exists())
+
+    def test_verify_installed_e2e_build_resolves_the_model_from_the_list(self):
+        vie, run = self._run_fixture("e2e_list")
+        os.environ["KIE_LIVE_REGISTRY"] = str(self.fake)
+        chk = vie.Check()
+        vie.check_build(ROOT, run, chk, Path(self.tmp.name) / "home")
+        self.assertTrue(chk.ok, chk.report())
+        self.assertEqual(json.loads((run / "production-request.json").read_text(encoding="utf-8"))["model"],
+                         "gpt-image-9/sunburst-image-to-image")
+
+    def test_verify_installed_e2e_build_stops_without_a_list(self):
+        vie, run = self._run_fixture("e2e_nolist")
+        os.environ["KIE_LIVE_REGISTRY"] = str(self.fake.with_name("missing.json"))
+        chk = vie.Check()
+        self.assertIsNone(vie.check_build(ROOT, run, chk, Path(self.tmp.name) / "home"))
+        self.assertEqual(chk.rows, [(False, "build: resolve the Skill 74 image model",
+                                     "Cannot read Skill 74's model list. Install or update Skill 74.")])
+        self.assertFalse((run / "production-request.json").exists())
 
 if __name__ == "__main__":
     unittest.main()

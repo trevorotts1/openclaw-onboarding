@@ -28,6 +28,7 @@
  *     - unsafe redirect refused: _kiePost stops at a 3xx, redirect target untouched
  */
 
+import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -43,7 +44,7 @@ const skillDir = path.resolve(here, '..');
 const workerMod = await import(path.join(skillDir, 'worker/src/index.js'));
 const worker    = workerMod.default;
 const { KieKvPoller }      = require(path.join(skillDir, 'box-kv-poller.js'));
-const { KieSlideSubmitter, normalizeAdapterTask } = require(path.join(skillDir, 'kie-slide-submitter.js'));
+const { KieSlideSubmitter, normalizeAdapterTask, gateSlidePrompt } = require(path.join(skillDir, 'kie-slide-submitter.js'));
 
 // ── tiny assert harness ───────────────────────────────────────────────────────
 let passed = 0;
@@ -1017,6 +1018,35 @@ await section('F21 item 11: state lives under the ONE durable root, never in the
   finally { if (prevEnv === undefined) delete process.env.OPENCLAW_DATA_ROOT; else process.env.OPENCLAW_DATA_ROOT = prevEnv; }
   ok(refused && /durable data root did not resolve/.test(refused),
      'a non-existent root pin is REFUSED by name instead of silently writing elsewhere');
+});
+
+await section('The presentations gate uses Skill 74 for the authored and final prompts', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kie-band-'));
+  const oldGate = process.env.KIE_PROMPT_GATE, oldAdapter = process.env.KIE_LIVE_ADAPTER_PATH;
+  try {
+    const fake = path.join(root, 'budget.py');
+    fs.writeFileSync(fake, `import json, sys
+assert sys.argv[1:] == ['prompt-budget', '--model', 'test-model', '--check', '--prompt-file', '-', '--json']
+n = len(sys.stdin.read())
+status = 'BELOW_FLOOR' if n < 300 else 'ABOVE_MAX' if n > 600 else 'PASS'
+print(json.dumps({'state': 'validated' if status == 'PASS' else 'fail', 'data': {'status': status}}))
+`);
+    process.env.KIE_PROMPT_GATE = 'presentations';
+    process.env.KIE_LIVE_ADAPTER_PATH = fake;
+    const gate = n => gateSlidePrompt({ slideId: 'test-slide', prompt: 'x'.repeat(n) }, 'test-model');
+    assert.throws(() => gate(299), /AF-P1/);
+    assert.match(gate(300), /Latin alphabet ONLY/);
+    assert.throws(() => gate(599), /AF-P2/);
+    process.env.KIE_LIVE_ADAPTER_PATH = '';
+    assert.throws(() => gate(300), /Skill 74 prompt band unavailable/);
+    delete process.env.KIE_PROMPT_GATE;
+    assert.equal(gate(3), 'xxx');
+    ok(true, 'changed band, appended pin, unavailable adapter and opt-out all honored');
+  } finally {
+    if (oldGate === undefined) delete process.env.KIE_PROMPT_GATE; else process.env.KIE_PROMPT_GATE = oldGate;
+    if (oldAdapter === undefined) delete process.env.KIE_LIVE_ADAPTER_PATH; else process.env.KIE_LIVE_ADAPTER_PATH = oldAdapter;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 console.log(`\n${'='.repeat(60)}`);

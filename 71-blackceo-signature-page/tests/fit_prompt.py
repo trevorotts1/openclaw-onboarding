@@ -32,7 +32,7 @@ def _gword(n):
 def _target_chars(model):
     """97 percent of the policy maximum for the model, or None when
     no character maximum is recorded (nothing to fit to)."""
-    cap = vp.cap_for_model(model or vp.IMAGE_MODEL_DEFAULT, vp.load_policy())
+    cap = vp.cap_for_model(model or vp.kie_model_source.default_model(), vp.load_policy())
     if cap.get("unit") != "chars" or not cap.get("max_chars"):
         return None
     return int(cap["max_chars"] * 97 / 100)

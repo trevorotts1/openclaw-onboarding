@@ -215,41 +215,30 @@ def _skill74_registry_path():
                 return candidate
     return None
 
-def _skill74_default_image_model(capability="Text to Image", fallback="gpt-image-2-6/sunburst-text-to-image"):
-    """Skill 74's newest GPT Image generation in the Sunburst variant (AGENTS.md N43), or the pin.
-
-    Same answer Skill 74 ``latest-family --family gpt-image`` gives. An unreadable
-    list, a missing row or any error returns the pinned fallback; no id is invented."""
+def _skill74_default_image_model(capability="Text to Image"):
+    """Resolve the listed Sunburst model when a prompt is checked, not at import."""
+    path = _skill74_registry_path()
     try:
-        path = _skill74_registry_path()
-        if path is None:
-            return fallback
-        doc = json.loads(Path(path).read_text(encoding="utf-8"))
-        rows = doc.get("models") if isinstance(doc, dict) else None
-        if not isinstance(rows, list):
-            return fallback
+        doc = json.loads(path.read_text(encoding="utf-8")) if path else None
+    except (OSError, ValueError):
+        doc = None
+    rows = doc.get("models") if isinstance(doc, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("Cannot read Skill 74's model list. Install or update Skill 74.")
 
-        def _key(m):
-            v = m.get("version")
-            if not isinstance(v, list) or not all(isinstance(x, int) for x in v):
-                return ()
-            while v and v[-1] == 0:
-                v = v[:-1]
-            return tuple(v)
+    def _key(m):
+        version = m.get("version")
+        return tuple(version) if isinstance(version, list) and all(type(v) is int for v in version) else ()
 
-        candidates = [m for m in rows if isinstance(m, dict)
-                      and m.get("family") == "gpt-image" and m.get("variant") == "sunburst"
-                      and capability in (m.get("taskType") or [])
-                      and (m.get("schema") or {}).get("readable") is not False
-                      and m.get("availability", "listed") == "listed"]
-        if not candidates:
-            return fallback
-        model_id = max(candidates, key=_key).get("id")
-        return model_id if isinstance(model_id, str) and model_id.strip() else fallback
-    except Exception:  # noqa: BLE001 — an unreadable list is the pinned fallback, never a crash
-        return fallback
-
-IMAGE_MODEL_DEFAULT = _skill74_default_image_model()
+    candidates = [m for m in rows if isinstance(m, dict)
+                  and m.get("family") == "gpt-image" and m.get("variant") == "sunburst"
+                  and isinstance(m.get("taskType"), list) and capability in m["taskType"]
+                  and isinstance(m.get("schema"), dict) and m["schema"].get("readable") is True
+                  and m.get("availability") == "listed"
+                  and isinstance(m.get("id"), str) and m["id"].strip()]
+    if not candidates:
+        raise ValueError(f"Skill 74's model list has no listed Sunburst model for {capability!r}.")
+    return max(candidates, key=_key)["id"]
 
 # PNG magic bytes — a real raster starts with these. A non-PNG download is a hard
 # FAIL (never stubbed). Mirrors the verify in kie_generate.py.
@@ -673,9 +662,10 @@ def build_prompts_json(
 
         if enforce_floor:
             # The floor (and a first ceiling check) on the creative CONTENT, then the ceiling again with the pin.
-            verdict = KPE.check(IMAGE_MODEL_DEFAULT, prompt_content, fallback_max=KPE.last_known(IMAGE_MODEL_DEFAULT))
+            model = _skill74_default_image_model("Image to Image" if mode == "i2i" else "Text to Image")
+            verdict = KPE.check(model, prompt_content, fallback_max=KPE.last_known(model))
             if verdict["ok"]:
-                verdict = KPE.check(IMAGE_MODEL_DEFAULT, prompt, fallback_max=KPE.last_known(IMAGE_MODEL_DEFAULT))
+                verdict = KPE.check(model, prompt, fallback_max=KPE.last_known(model))
             if not verdict["ok"]:
                 raise ValueError(
                     f"copy_specs[{i}] ({slide_id}): {verdict['message']} (floor measured before the pin, "

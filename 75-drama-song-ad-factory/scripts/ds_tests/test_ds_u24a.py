@@ -277,6 +277,8 @@ def install(tmp_path_factory):
     reg.mkdir(parents=True)
     shutil.copy(REGISTRY, reg / "kie-model-registry.json")
     skill = skills / SKILL.name
+    (skill / "references" / "engine-settings.json").write_text(
+        '{"engine_enabled": false}\n', encoding="utf-8")  # quickstart walks legacy purpose-flow
     core = str(skill / "scripts" / "core")
     if core not in sys.path:
         sys.path.insert(0, core)

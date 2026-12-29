@@ -36,6 +36,8 @@
 const fs     = require('fs');
 const path   = require('path');
 const crypto = require('crypto');
+const os = require('os');
+const { spawnSync } = require('child_process');
 const { KieKvPoller } = require('./box-kv-poller');
 const { resolveDataRoot, ensureDirs } = require('./data-root');
 
@@ -80,12 +82,7 @@ const MODEL_TIMEOUTS = {
 // KIE_PROMPT_GATE=presentations (mirrors prompt_gate.presentations_gate_enabled). Forcing
 // the deck band / English-only pin on a movie frame or a portrait book cover would break
 // those skills, so by DEFAULT this relay enforces only the universal-safe floor
-// (dead-endpoint + empty-prompt refusal). The band numbers below are rule 12 for the
-// current 20,000-character pin (owner cap, 66-kie-image): hard floor 80 percent, ceiling
-// 100 percent; target 19,000 to 20,000. The Python path reads the limit live through
-// shared-utils/kie_prompt_enforcer.py; keep these constants in step with it.
-const PROMPT_CHAR_FLOOR   = 16000;  // rule 12 hard floor (80 percent of the 20,000 pin, AF-P1)
-const PROMPT_CHAR_CEILING = 20000;  // rule 12 hard ceiling (100 percent of the 20,000 pin, AF-P2)
+// (dead-endpoint + empty-prompt refusal). Skill 74 judges the model's rule 12 band.
 // Both i2i routes are valid image-to-image dispatch targets: the default
 // GPT Image 2.6 Sunburst i2i route, and the retained legacy GPT Image 2 i2i
 // route (rule 11: 2.6 serves 3:1, 1:3, 9:21 natively; the legacy route is
@@ -105,6 +102,27 @@ function _normWs(s) { return String(s).replace(/\s+/g, ' ').trim().toLowerCase()
 function _presentationsGateEnabled() {
   const v = String(process.env.KIE_PROMPT_GATE || '').trim().toLowerCase();
   return v === 'presentations' || v === 'full' || v === '1' || v === 'on' || v === 'true';
+}
+
+function checkPromptBand(prompt, model, id) {
+  const roots = [path.resolve(__dirname, '..'), process.env.OPENCLAW_SKILLS_DIR,
+    path.join(os.homedir(), '.openclaw', 'skills'), '/data/.openclaw/skills'].filter(Boolean);
+  const adapter = process.env.KIE_LIVE_ADAPTER_PATH ?? roots.flatMap(root =>
+    ['74-kie-live-adapter', 'kie-live-adapter'].map(name => path.join(root, name, 'scripts', 'kie_live_adapter.py'))
+  ).find(p => fs.existsSync(p));
+  let result;
+  if (adapter) {
+    const run = spawnSync('python3', [adapter, 'prompt-budget', '--model', model, '--check', '--prompt-file', '-', '--json'], {
+      input: prompt, encoding: 'utf8', timeout: 90000,
+      env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
+    });
+    try { result = JSON.parse(run.stdout); } catch (_) { /* no usable budget */ }
+  }
+  const status = result?.data?.status;
+  if (result?.state === 'validated' && ['PASS', 'BELOW_TARGET'].includes(status)) return;
+  if (status === 'BELOW_FLOOR') throw new Error(`slide ${id}: AF-P1: ${result.error?.msg || 'prompt below model floor'}`);
+  if (status === 'ABOVE_MAX') throw new Error(`slide ${id}: AF-P2: ${result.error?.msg || 'prompt above model maximum'}`);
+  throw new Error(`slide ${id}: Skill 74 prompt band unavailable for ${model}; no image submitted`);
 }
 
 /**
@@ -132,14 +150,6 @@ function gateSlidePrompt(slide, model) {
     return raw;  // shared callers: universal-safe only, behavior unchanged
   }
 
-  // ── PRESENTATIONS gate (opt-in) ──
-  const len = stripped.length;
-  if (len < PROMPT_CHAR_FLOOR) {
-    throw new Error(`slide ${id}: prompt is ${len} chars, UNDER the ${PROMPT_CHAR_FLOOR}-char floor (AF-P1) — a thin/garbled prompt is NOT submitted to the paid kie.ai API. Re-author the rich prompt.`);
-  }
-  if (len > PROMPT_CHAR_CEILING) {
-    throw new Error(`slide ${id}: prompt is ${len} chars, OVER the ${PROMPT_CHAR_CEILING}-char ceiling (AF-P2) — tighten redundant phrasing (never delete the negative block or spelling-lock).`);
-  }
   // Mode consistency: reference images present => model MUST be image-to-image, or the
   // references are ignored and the model invents its own logo/portrait.
   if (slide.inputImages?.length && !GATE_MODELS_I2I.has(model)) {
@@ -149,9 +159,10 @@ function gateSlidePrompt(slide, model) {
   if (slide.logoBearing && !(slide.inputImages?.length)) {
     throw new Error(`slide ${id}: logo-bearing slide with empty inputImages — a text-to-image call invents a NEW mark each render (logo-mutation defect). Pass the real logo via inputImages and use '${GATE_MODEL_I2I}'.`);
   }
-  // Make the English/Latin anti-garble pin REAL: append it if the author omitted it.
-  if (_normWs(raw).includes(_normWs(ENGLISH_PIN))) return raw;
-  return raw.replace(/\s+$/, '') + '\n\n' + ENGLISH_PIN;
+  const final = _normWs(raw).includes(_normWs(ENGLISH_PIN)) ? raw : raw.replace(/\s+$/, '') + '\n\n' + ENGLISH_PIN;
+  checkPromptBand(raw, model, id);
+  if (final !== raw) checkPromptBand(final, model, id);
+  return final;
 }
 
 
@@ -824,4 +835,4 @@ class KieSlideSubmitter {
   }
 }
 
-module.exports = { KieSlideSubmitter, normalizeAdapterTask };
+module.exports = { KieSlideSubmitter, normalizeAdapterTask, gateSlidePrompt };

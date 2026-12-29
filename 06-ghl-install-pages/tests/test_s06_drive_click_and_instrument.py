@@ -382,25 +382,29 @@ class TestPreflightUnderIsolatedInterpreter:
             "the tools/ dir must be bootstrapped BEFORE the sibling imports")
 
     def test_dash_I_run_reports_playwright_ok_not_a_false_fail(self):
-        """THE TRAP: `python3 -I` used to report pass=False. Under the fix it must
-        agree with the non-isolated run. Skips honestly when this box has no
-        Playwright at all (then both runs agree on fail — also correct)."""
+        """THE TRAP: `python3 -I` used to report pass=False on a box that has
+        Playwright. Each run must report exactly what its own interpreter can
+        import: -I also drops the user site, so a Playwright installed only there
+        is truly out of reach of the -I run, and F-P9 must say so. Nothing is put
+        on sys.path here: the module is loaded by its file, so its own bootstrap
+        is what finds the siblings."""
         script = (
-            "import json, sys, os, site;"
-            # -I implies -s (no user site), so a user-site-only Playwright would
-            # be invisible to the isolated run on a box that installed it with
-            # `pip install --user`. Put the same user site back on sys.path so
-            # the comparison isolates THIS module's sys.path bootstrap, which is
-            # what the test is about.
-            "usp = site.getusersitepackages();"
-            "(os.path.isdir(usp) and usp not in sys.path) and sys.path.append(usp);"
-            f"sys.path.insert(0, {str(_TOOLS_DIR)!r});"
-            "import ghl_form_builder as fb;"
+            "import importlib.util, json, sys\n"
+            "try:\n"
+            "    import playwright.sync_api\n"
+            "    visible = True\n"
+            "except ImportError:\n"
+            "    visible = False\n"
+            "spec = importlib.util.spec_from_file_location("
+            f"'ghl_form_builder', {str(_TOOLS_DIR / 'ghl_form_builder.py')!r});"
+            "fb = importlib.util.module_from_spec(spec);"
+            "sys.modules['ghl_form_builder'] = fb;"
+            "spec.loader.exec_module(fb);"
             "t={'location_id':'TESTLOCATION12345678','form_name':'ZHC Test Form'};"
             "f=fb._resolve_fields(t);"
             "d=fb.plan_dependencies(f,t,existing_field_keys=[],existing_tags=[]);"
             "p=fb._run_preflight(t,f,d,live=True);"
-            "print(json.dumps({'pass':p['pass'],"
+            "print(json.dumps({'pass':p['pass'], 'visible':visible,"
             "'isolated':fb._isolated_mode(),"
             "'fp9':[c for c in p['checks'] "
             "if c['check']=='F-P9:playwright_interpreter'][0]}))"
@@ -415,8 +419,8 @@ class TestPreflightUnderIsolatedInterpreter:
         assert plain.returncode == 0, f"plain run crashed: {plain.stderr[-600:]}"
         a = json.loads(iso.stdout.strip().splitlines()[-1])
         b = json.loads(plain.stdout.strip().splitlines()[-1])
-        assert a["fp9"]["pass"] == b["fp9"]["pass"], (
-            "F-P9 must reach the SAME verdict with and without -I "
+        assert (a["fp9"]["pass"], b["fp9"]["pass"]) == (a["visible"], b["visible"]), (
+            "F-P9 must report what each run can import, with and without -I "
             f"(isolated={a['fp9']['detail']!r} vs plain={b['fp9']['detail']!r})")
 
     def test_isolated_mode_detects_isolation_and_reports_it_honestly(self, monkeypatch):

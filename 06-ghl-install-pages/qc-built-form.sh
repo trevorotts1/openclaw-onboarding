@@ -16,7 +16,9 @@
 #   { "form_id", "form_name", "form_url",
 #     "verify": { "preview_url": "<rendered form/host page URL>",
 #                 "marker": "zhc_<key>  (a zhc_ token guaranteed in the rendered DOM)",
-#                 "page_id": "<GHL page id or form id>" } }
+#                 "page_id": "<GHL page id or form id>" },
+#     "location_id": "<the account>" }   needed when preview_url is a host page:
+#                                         its saved page is read back and checked
 # The gate loads that, calls verify_page(page, live=True), and PASSES only when
 # http==200 AND render_errors==[] AND the marker is in the rendered DOM.
 #
@@ -170,7 +172,9 @@ except Exception as exc:  # noqa: BLE001
 
 page = {"step": "form-embed", "name": built.get("form_name", "form"),
         "page_id": page_id, "preview_url": preview_url, "marker": marker,
-        "surface": "form"}
+        # A form spliced into a funnel or website page is checked as that page.
+        "surface": "form", "location_id": v.get("location_id") or built.get("location_id")
+        or os.environ.get("GHL_LOCATION_ID")}
 
 # LIVE render_check — the ONLY accepted pass criterion (fetcher MUST be None).
 rec = ghl_verify.verify_page(page, run_dir=root, live=True)

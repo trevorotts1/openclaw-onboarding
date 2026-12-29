@@ -55,7 +55,7 @@ from pathlib import Path
 _EXIT_USAGE = 3
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ghl_contracts  # noqa: E402  (F09 — one shared documented-contract layer)
-import adapter_bridge  # noqa: E402  (Skill 74 bridge; optional at runtime)
+import kie_credit_bridge  # noqa: E402  (Skill 74 bridge; optional at runtime)
 
 import urllib.request
 
@@ -518,7 +518,7 @@ def _live_kie_credits(cfg):
     except _CredentialConflict:
         raise
     try:
-        res = adapter_bridge.credits(key)
+        res = kie_credit_bridge.credits(key)
         if not isinstance(res, dict) or res.get("state") != "success":
             return None
         v = (res.get("data") or {}).get("credits")
