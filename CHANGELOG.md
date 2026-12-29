@@ -1,3 +1,10 @@
+## [Unreleased]  -  2026-12-29  -  Presentations runner: a slow disk no longer delays starting ready units
+
+
+
+- `23-ai-workforce-blueprint/templates/role-library/presentations/scripts/runner/ledger.py`: `Ledger.post()` queues an event without writing it; `drain()` writes the turn's lines in one save.
+- `.../runner/runner.py`: a turn's `ready` and the selected `started` lines are written as one durable batch before any selected unit's thread starts (previously one fsynced save waited before each start, so a 20 ms disk made 100 starts take minutes and fewer than 100 were ever in flight). Every other event still waits for its own line as before, and no paid intent is batched. `tests/U7/test_u7_runner.py`: `test_at9_a_slow_disk_does_not_delay_starting_ready_prompt_units` fails on the old code (18 of 100 in flight) and passes now. The original at9 test is unchanged. Skill 23's skill-version is the root release marker (unchanged by runner-only fixes; no release bump here).
+
 ## [Unreleased]  -  2026-12-29  -  Skill 6 (v27.1.149) draft save refuses another funnel or account
 
 - `06-ghl-install-pages/tools/ghl_rest_canvas.py`: a draft save (`page_autosave`, `autosave_body`) refuses a page whose sections name another `funnelId` or `locationId`, with the same message a publish save gives, before anything is written. Empty ids still fill on a copy.
