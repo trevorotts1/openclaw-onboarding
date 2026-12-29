@@ -93,48 +93,10 @@ def _cwd(pid):
     return next((line[1:] for line in out.splitlines() if line.startswith("n/")), "")
 
 
-def _environ(pid):
-    """A process's environment, or None when it cannot be read."""
-    if os.path.isdir("/proc/self"):
-        try:
-            raw = Path("/proc", pid, "environ").read_bytes()
-            return dict(kv.split("=", 1) for kv in raw.decode("utf-8", "replace").split("\0") if "=" in kv)
-        except OSError:
-            return None
-    try:
-        out = subprocess.run(["ps", "eww", "-p", pid, "-o", "command="],
-                             capture_output=True, timeout=30).stdout.decode("utf-8", "replace")
-    except (OSError, subprocess.SubprocessError):
-        return None
-    # ps prints the command, then the raw environment; a value with spaces runs to the next NAME=.
-    env = dict(re.findall(r"(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=(.*?)(?=\s+[A-Za-z_][A-Za-z0-9_]*=|\s*$)", out))
-    return env or None
-
-
-def _module_from_folder(pid, folder):
-    """Could a `python -m presentation_job...` process be using this folder's copy? Doubt counts as yes."""
-    cwd = _cwd(pid)
-    if not cwd:
-        return True
-    if _inside(cwd, folder):
-        return True
-    env = _environ(pid)
-    if env is None:
-        return True
-    for entry in [cwd] + (env.get("PYTHONPATH") or "").split(os.pathsep):
-        if not entry:
-            continue
-        if not os.path.isabs(entry):
-            entry = os.path.join(cwd, entry)
-        package = os.path.join(entry, "presentation_job")
-        if os.path.isdir(package):
-            return _inside(package, folder)  # Python imports the first presentation_job it finds
-    return True  # not on a path we can see: cannot prove it is another copy
-
-
 def _linked_engine(pid, command, folder, engine):
     """A python process whose script path, through a link, is this folder's old engine."""
-    names = {os.path.basename(e) for e in engine}
+    targets = {os.path.realpath(os.path.join(folder, e)) for e in engine
+               if os.path.isfile(os.path.join(folder, e))}
     cwd = None
     for word in re.finditer(r"(?<!\S)\S", command):
         if "python" not in command[:word.start()].lower():
@@ -146,11 +108,7 @@ def _linked_engine(pid, command, folder, engine):
             path = os.path.join(cwd, tail[:end])
             if not os.path.isfile(path):
                 continue
-            real = os.path.realpath(path)
-            if os.path.basename(real) not in names:
-                continue
-            mine = os.path.join(folder, os.path.basename(real))
-            if os.path.exists(mine) and os.path.samefile(real, mine):
+            if os.path.islink(path) and any(os.path.samefile(path, target) for target in targets):
                 return True
     return False
 
@@ -162,10 +120,11 @@ def running_from(folder, listed):
     script = re.compile(r"(?:^|(?<=[\s/]))(%s)(?=\s|$)" % "|".join(map(re.escape, engine)))
     module = re.compile(r"(?i:python)\S*\s(?:.*\s)?-m\s+presentation_job(?:\.(?:%s))?(?=\s|$)" % "|".join(modules))
     for pid, command in _processes():
+        # A module name does not identify the copy already loaded by Python.
+        if module.search(command):
+            return pid
         found = script.search(command)
         if not found or "python" not in command[:found.start()].lower():
-            if module.search(command) and _module_from_folder(pid, folder):
-                return pid
             if _linked_engine(pid, command, folder, engine):
                 return pid
             continue
@@ -246,7 +205,7 @@ def clean_install(home, folders, release, listed, links):
         say("left alone: could not see which programs are running (%s)" % exc)
         return
     if pid:
-        say("left alone: the old slide maker is still running from %s (process %s); "
+        say("left alone: the old slide maker is still running or may be using %s (process %s); "
             "the next update removes its files" % (folders[0], pid))
         return
     for folder in folders:

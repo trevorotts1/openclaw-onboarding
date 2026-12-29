@@ -229,8 +229,7 @@ class Box(unittest.TestCase):
 
     def test_a_module_launch_from_outside_the_folder_keeps_its_files(self):
         sleep = [sys.executable, "-c", "import time; time.sleep(120)"]
-        # Launched as `python -m presentation_job.launcher` from another folder, the old engine is found
-        # through PYTHONPATH; when that cannot be told, the files stay too (doubt counts as running).
+        # An outside-directory module launch keeps files with or without PYTHONPATH.
         for env, cwd in ((dict(os.environ, PYTHONPATH=str(self.scripts)), self.home),
                          ({k: v for k, v in os.environ.items() if k != "PYTHONPATH"}, self.home)):
             process = subprocess.Popen(sleep + ["-m", "presentation_job.launcher"], cwd=str(cwd), env=env)
@@ -254,16 +253,19 @@ class Box(unittest.TestCase):
         finally:
             process.kill()
             process.wait()
-        # A module launch from another folder that has its own copy is not this box's old slide maker.
+        # Another package directory is not proof of which copy a live process loaded.
         other = self.home / "other"
         (other / "presentation_job").mkdir(parents=True)
         process = subprocess.Popen(sleep + ["-m", "presentation_job.launcher"], cwd=str(other),
                                    env=dict(os.environ, PYTHONPATH=str(other)))
         try:
-            self.update()
+            out = self.update()
+            self.assertEqual(self.left(), sorted(GONE), out)
+            self.assertIn("process %d" % process.pid, out)
         finally:
             process.kill()
             process.wait()
+        self.update()
         self.assertEqual(self.left(), [])
 
     def test_a_missing_shared_utils_keeps_everything_without_a_traceback(self):
