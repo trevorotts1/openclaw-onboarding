@@ -808,6 +808,36 @@ def test_a_script_that_talks_too_long_is_written_shorter_and_kept_lines_are_paid
     assert abs(end.items["voice-track"]["master_length_s"] - 60) <= 6
 
 
+@needs_ffmpeg
+def test_a_tv_drama_without_a_voice_list_stops_with_plain_words(studio, capsys):
+    """Neither Skill 68's list nor Skill 74's can be read: each way in stops by the engine's own error
+    path (a new order as not ready, the engine's turn as the item's own error) and no voice is paid."""
+    a, plain = studio.at, "No voice list can be read"
+    new_order = lambda name: studio.page(name, answers(studio.at, {"video_kind": 2}, CAST))
+    a.tv.voice_model.cache_clear()
+    assert new_order("r_0a1b2c3d")[0] == 0
+    run = studio.runs / "r_0a1b2c3d"
+    with studio.patch.context() as gone:
+        gone.setattr(a.tv, "_load_voice_model", lambda path, kind: None)
+        a.tv.voice_model.cache_clear()
+        capsys.readouterr()
+        assert new_order("r_0b1b2c3d") == (0, None)
+        assert plain in capsys.readouterr().err
+        halted = json.loads((studio.runs / "r_0b1b2c3d/control/replay-halted.json").read_text(encoding="utf-8"))
+        assert halted.get("reason_code") == "ENGINE_NOT_READY"
+        code, told = studio.resume("--run-dir", run, talk=1)
+        end = studio.read(run)
+        assert end.trouble is None and end.items["voice-track"]["status"] != "done"
+        assert plain in end.items["voice-track"]["error"]
+        assert not [j for j in studio.kie.jobs.values() if j["model"] == a.tv.MODEL_VOICE]
+        assert code in (0, 1) and (code == 0 or told["reason_code"] == "engine-run-failed")
+        assert end.items["voice-track"]["status"] == "ready"
+    a.tv.voice_model.cache_clear()
+    studio.resume("--run-dir", run, talk=1)
+    end = studio.read(run)
+    assert end.items["voice-track"].get("error") is None
+    assert end.items["voice-track"]["status"] == "done"
+
 def test_the_plain_lines_of_a_writer_become_the_script_that_is_voiced(install):
     told = install.factory._script_doc("""**TITLE: The Tin**
 ACT 1: Before dawn

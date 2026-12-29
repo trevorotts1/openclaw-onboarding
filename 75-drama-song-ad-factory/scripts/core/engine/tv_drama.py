@@ -69,7 +69,7 @@ import wave
 from array import array
 from pathlib import Path
 
-from . import ledger
+from . import decisions, ledger
 
 MODEL_VOICE = "elevenlabs/text-to-dialogue-v3"
 MODEL_SCORE = "ai-music-api/generate"
@@ -89,6 +89,9 @@ VOICES_FILE = "sound/voices.json"
 
 class ScriptError(ValueError):
     """The script text is not scenes and lines in the shape this part can voice."""
+
+class VoiceListError(ValueError):
+    """Neither model list beside this skill names the voice model, so no voice can be picked."""
 
 
 # ── the script: scenes, lines, word budget (R-SCORE-1) ──────────────────────
@@ -264,8 +267,7 @@ def voice_model():
             voices, labels, limit = got
             return {"model": MODEL_VOICE, "voices": voices, "labels": labels,
                     "max_chars": limit, "source": label}
-    raise RuntimeError("the elevenlabs/text-to-dialogue-v3 entry is not in any model list "
-                       "beside this skill")
+    raise VoiceListError(decisions.client_line("voice-list-missing"))
 
 
 def assign_voices(speakers, fixed=None, info=None, avoid=()):
@@ -933,6 +935,7 @@ def _voice_stage(run, track, sound):
     run.land("voice-track", file=str(track_path), length_s=round(track_length, 3),
              master_length_s=round(master_length, 3), words=str(words_path),
              script=script_file, trim_round=round_no, real_length_s=round(master_length, 3),
+             error=None,
              price_rework=price_rework,
              **({"master": str(master_path)} if master_path else {}))
     return True
@@ -989,7 +992,12 @@ def work(run):
             going = True
     track = run.items.get("voice-track")
     if track is not None and track["status"] == "ready":
-        going = _voice_stage(run, track, sound) or going
+        try:
+            going = _voice_stage(run, track, sound) or going
+        except VoiceListError as why:
+            if _note_if(run, "voice-track", error=str(why)):
+                run.log("tv_drama", stage="no_voice_list", why=str(why))
+                going = True
     mix = run.items.get("mix")
     if mix is not None and mix["status"] == "ready":
         going = _mix_stage(run, mix, sound) or going

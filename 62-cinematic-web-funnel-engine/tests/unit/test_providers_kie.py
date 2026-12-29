@@ -553,8 +553,8 @@ class EstimateCostTests(_ProviderCase):
             base.VideoGenerationRequest(model_id="kie-gemini-omni-video", prompt="x", duration_seconds=8)
         )
         self.assertEqual(estimate.unit, "usd_per_second")
-        self.assertEqual(estimate.unit_price, 0.10)
-        self.assertEqual(estimate.estimated_total, 0.80)
+        self.assertEqual(estimate.unit_price, 0.045)  # from Skill 74 per-second price, 720P
+        self.assertEqual(estimate.estimated_total, 0.36)
 
 
 # ---------------------------------------------------------------------------

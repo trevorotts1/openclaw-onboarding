@@ -1,3 +1,7 @@
+## [v27.1.147] - 2026-12-28 - Resolve the image prompt model at use time
+
+- Prompt checks and rewrites read the current Skill 74 list; missing model evidence stops the gate.
+
 ## [v27.1.146] - 2026-12-28 - Default KIE image model read from Skill 74's one model list
 
 - `tools/ghl_media.py`: `IMAGE_MODEL_DEFAULT` is read from Skill 74's registry (`74-kie-live-adapter/references/kie-model-registry.json`, `KIE_LIVE_REGISTRY` override) — the newest GPT Image generation in the Sunburst variant (AGENTS.md N43) with a readable schema; the literal pin is the fallback when the list is absent or unreadable.

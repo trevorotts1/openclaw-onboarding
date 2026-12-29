@@ -65,7 +65,12 @@ def registry_models():
     except (OSError, ValueError):
         return None
     rows = d.get("models") if isinstance(d, dict) else None
-    return rows if isinstance(rows, list) else None
+    if not isinstance(rows, list) or not rows:
+        return None
+    ids = [row.get("id") if isinstance(row, dict) else None for row in rows]
+    if not all(isinstance(model_id, str) and model_id.strip() for model_id in ids) or len(set(ids)) != len(ids):
+        return None
+    return rows
 
 
 def catalog_model(model):

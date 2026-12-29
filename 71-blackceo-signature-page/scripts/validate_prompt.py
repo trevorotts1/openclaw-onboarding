@@ -129,8 +129,6 @@ GRADE_BLOCK_FILE = SKILL_ROOT / "assets" / "brand" / "signature-grade-block.txt"
 POLICY_FILE = SKILL_ROOT / "references" / "prompt-budget-policy.json"
 TRAITS_DIR = SKILL_ROOT / "references" / "style-traits"
 
-IMAGE_MODEL_DEFAULT = kie_model_source.default_model("Text to Image")  # Skill 74 list; override with --model
-
 # Verbatim texts mandated by Image Guide v5 (see full-read notes R1):
 NO_TEXT_SENTENCE = "No text, no letters, no words anywhere in the image."
 STYLE_REFERENCE_DIRECTIVE = (
@@ -1349,8 +1347,9 @@ def verbatim_checks(text, sections, ctx, errors, notes):
 
 # ------------------------------------------------------- inspect / main
 
-def inspect(text, model=IMAGE_MODEL_DEFAULT, sauce_only=False, ctx=None,
+def inspect(text, model=None, sauce_only=False, ctx=None,
             policy=None, max_chars=None, review_ref=None):
+    model = model or kie_model_source.default_model()
     text = unicodedata.normalize("NFC", text)
     stripped = text.strip()
     chars = len(stripped)  # guide convention: NFC, trimmed, code points (N3)
@@ -1624,9 +1623,9 @@ def main():
                     "selection record and trait extraction (Part B), padding, "
                     "placeholders, verbatim blocks.")
     parser.add_argument("prompt_file", type=Path)
-    parser.add_argument("--model", default=IMAGE_MODEL_DEFAULT,
+    parser.add_argument("--model",
                         help="KIE image model id (band policy + ratio enum; "
-                             "default %(default)s).")
+                             "default from Skill 74).")
     parser.add_argument("--max-chars", type=_opt_int, default=None,
                         help="The model's live prompt-field maximum as the run's production "
                              "request records it; tightens the policy maximum, never loosens it. "
@@ -1662,8 +1661,8 @@ def main():
                              "prompt fails (F18: a review never authorizes a different request).")
     parser.add_argument("--json", action="store_true", help="Emit JSON result.")
     args = parser.parse_args()
-    if args.model.startswith("{"):  # an unresolved {model} placeholder: no model was declared
-        args.model = IMAGE_MODEL_DEFAULT
+    if args.model and args.model.startswith("{"):
+        args.model = None
 
     try:
         text = args.prompt_file.read_text(encoding="utf-8")
@@ -1697,9 +1696,16 @@ def main():
                   "validated as a supplied-asset record; no prompt "
                   "validation performed.")
         return 1 if errors else 0
-    result = inspect(text, args.model, sauce_only=args.sauce_only, ctx=ctx,
-                     policy=policy, max_chars=args.max_chars,
-                     review_ref=args.review_sha256)
+    try:
+        result = inspect(text, args.model, sauce_only=args.sauce_only, ctx=ctx,
+                         policy=policy, max_chars=args.max_chars,
+                         review_ref=args.review_sha256)
+    except kie_model_source.ModelSourceError as exc:
+        if args.json:
+            print(json.dumps({"errors": [str(exc)], "warnings": [], "notes": []}))
+        else:
+            print(f"FAIL: {exc}")
+        return 2
     result["errors"] = ctx_errors + result["errors"]
     if args.strict_runtime and result["warnings"]:
         result["errors"].extend(result["warnings"])

@@ -734,6 +734,11 @@
       "what_to_do": "Pick one of the event words the command lists.",
       "what_went_wrong": "That event word is not one the engine knows."
     },
+    "voice-list-missing": {
+      "getting_back_on_track": "Your work is safe. We try again when the voice list opens.",
+      "what_to_do": "You do not need to do anything.",
+      "what_went_wrong": "No voice list can be read, so no voice can be chosen."
+    },
     "waiting-for-answer": {
       "getting_back_on_track": "Your video carries on as soon as you answer. The work so far is safe.",
       "what_to_do": "Pick an answer on the card we sent you.",

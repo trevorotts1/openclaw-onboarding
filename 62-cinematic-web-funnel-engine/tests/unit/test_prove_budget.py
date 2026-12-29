@@ -293,6 +293,14 @@ class PaidCallGateEightPreconditionsTests(ProveBudgetTestCase):
         self.assertFalse(result.passed)
         self.assertFalse(self._names(result)["cost_estimate_exists"])
 
+    def test_cost_estimate_exists_accepts_listed_per_second_rate(self) -> None:
+        self._lock_intake()
+        self._write_scene_plan(model_id="kie-gemini-omni-video")
+        self._approve()
+        result = self._call(model_id="kie-gemini-omni-video", resolution="720p")
+        self.assertTrue(self._names(result)["cost_estimate_exists"])
+        self.assertAlmostEqual(result.estimated_cost_usd, 0.36)
+
     def test_budget_cap_exists_precondition_specifically(self) -> None:
         self._lock_intake()
         self._write_scene_plan()
