@@ -38,7 +38,6 @@ in each table.
 | Hailuo 02 Standard | 768P (no 720p) | 4 | $1.64 | $3.22 | +$0.32 |
 | Kling 3.0 Omni | 720p | 4 | $4.34 | $8.62 | +$0.86 |
 | Kling 3.0 Omni | 1080p | 4 | $5.54 | $11.02 | +$1.10 |
-| Gemini Omni Flash 1.1 | 720p and 1080p (same price) | 6 | $3.96 | $7.86 | +$0.78 |
 | Wan 3.0 | 720p | 4 | $4.94 | $9.82 | +$0.98 |
 | Wan 3.0 | 1080p | 4 | $9.74 | $19.42 | +$1.94 |
 | Kling 3.0 | 720p (std) | 4 | $4.34 | $8.62 | +$0.86 |
@@ -55,7 +54,6 @@ in each table.
 | Hailuo 02 Standard | 768P (no 720p) | 6 | $2.43 | $4.80 | +$0.47 |
 | Kling 3.0 Omni | 720p | 6 | $6.48 | $12.90 | +$1.28 |
 | Kling 3.0 Omni | 1080p | 6 | $8.28 | $16.50 | +$1.64 |
-| Gemini Omni Flash 1.1 | 720p and 1080p (same price) | 9 | $5.91 | $11.76 | +$1.17 |
 | Wan 3.0 | 720p | 6 | $7.38 | $14.70 | +$1.46 |
 | Wan 3.0 | 1080p | 6 | $14.58 | $29.10 | +$2.90 |
 | Kling 3.0 | 720p (std) | 6 | $6.48 | $12.90 | +$1.28 |
@@ -65,8 +63,7 @@ in each table.
 
 New (F15, owner order 2026-10-08): computed with the same published rates
 and the same formula as every table above - per-second models at 120 s x
-their "Rates used" rate, Veo at ceil(120/8) = 15 clips, Gemini Omni Flash at
-ceil(120/10) = 12 clips, one Imagen 4 Fast keyframe ($0.02) per shot, one
+their "Rates used" rate, Veo at ceil(120/8) = 15 clips, one Imagen 4 Fast keyframe ($0.02) per shot, one
 Suno V6 generation ($0.06) shared - so the same rate that prices the 90 s
 rows prices these; the live card still reads Skill 74.
 
@@ -79,7 +76,6 @@ rows prices these; the live card still reads Skill 74.
 | Hailuo 02 Standard | 768P (no 720p) | 8 | $3.22 | $6.38 | +$0.63 |
 | Kling 3.0 Omni | 720p | 8 | $8.62 | $17.18 | +$1.71 |
 | Kling 3.0 Omni | 1080p | 8 | $11.02 | $21.98 | +$2.19 |
-| Gemini Omni Flash 1.1 | 720p and 1080p (same price) | 12 | $7.86 | $15.66 | +$1.56 |
 | Wan 3.0 | 720p | 8 | $9.82 | $19.58 | +$1.95 |
 | Wan 3.0 | 1080p | 8 | $19.42 | $38.78 | +$3.87 |
 | Kling 3.0 | 720p (std) | 8 | $8.62 | $17.18 | +$1.71 |
@@ -96,7 +92,6 @@ rows prices these; the live card still reads Skill 74.
 | Hailuo 02 Standard | 768P (no 720p) | 12 | $4.80 | $9.54 | +$0.95 |
 | Kling 3.0 Omni | 720p | 12 | $12.90 | $25.74 | +$2.57 |
 | Kling 3.0 Omni | 1080p | 12 | $16.50 | $32.94 | +$3.29 |
-| Gemini Omni Flash 1.1 | 720p and 1080p (same price) | 18 | $11.76 | $23.46 | +$2.34 |
 | Wan 3.0 | 720p | 12 | $14.70 | $29.34 | +$2.93 |
 | Wan 3.0 | 1080p | 12 | $29.10 | $58.14 | +$5.81 |
 | Kling 3.0 | 720p (std) | 12 | $12.90 | $25.74 | +$2.57 |
@@ -113,7 +108,6 @@ rows prices these; the live card still reads Skill 74.
 | Hailuo 02 Standard | 768P (no 720p) | 20 | $7.96 | $15.86 | +$1.58 |
 | Kling 3.0 Omni | 720p | 20 | $21.46 | $42.86 | +$4.28 |
 | Kling 3.0 Omni | 1080p | 20 | $27.46 | $54.86 | +$5.48 |
-| Gemini Omni Flash 1.1 | 720p and 1080p (same price) | 30 | $19.56 | $39.06 | +$3.90 |
 | Wan 3.0 | 720p | 20 | $24.46 | $48.86 | +$4.88 |
 | Wan 3.0 | 1080p | 20 | $48.46 | $96.86 | +$9.68 |
 | Kling 3.0 | 720p (std) | 20 | $21.46 | $42.86 | +$4.28 |
@@ -124,7 +118,7 @@ rows prices these; the live card still reads Skill 74.
 New in version 2 (decision 32). Computed with the same published rates and
 the same formula as every table above, so the columns line up; the live card
 still reads Skill 74. Shot counts follow the same rule: 15-second shots for
-the per-second models, 8-second clips for Veo, 10-second clips for Gemini.
+the per-second models, 8-second clips for Veo.
 
 | Model | Resolution | Shots per shape | One shape | Both shapes | +20% retakes (one shape) |
 |---|---|---|---|---|---|
@@ -135,7 +129,6 @@ the per-second models, 8-second clips for Veo, 10-second clips for Gemini.
 | Hailuo 02 Standard | 768P (no 720p) | 40 | $15.86 | $31.66 | +$3.16 |
 | Kling 3.0 Omni | 720p | 40 | $42.86 | $85.66 | +$8.56 |
 | Kling 3.0 Omni | 1080p | 40 | $54.86 | $109.66 | +$10.96 |
-| Gemini Omni Flash 1.1 | 720p and 1080p (same price) | 60 | $39.06 | $78.06 | +$7.80 |
 | Wan 3.0 | 720p | 40 | $48.86 | $97.66 | +$9.76 |
 | Wan 3.0 | 1080p | 40 | $96.86 | $193.66 | +$19.36 |
 | Kling 3.0 | 720p (std) | 40 | $42.86 | $85.66 | +$8.56 |
@@ -150,7 +143,6 @@ the per-second models, 8-second clips for Veo, 10-second clips for Gemini.
 | Hailuo 02 Standard (hailuo/02-image-to-video-standard;hailuo/02-image-to-video-*) | 768P $0.025/s (720p not offered) | 1080p not offered (Hailuo 02 Pro is a separate model) | 6 s | Yes, both |
 | MiniMax H3 (minimax-h3/image-to-video; minimax-h3/*) | **image-to-video measured (N-55): 32/40/48/56/64 credits for 4/5/6/7/8 s**; 768P per KIE pricing (owner directive 2026-10-22) | **reference-to-video measured: 32/56/64/72/64 credits for 4/5/6/7/8 s** (the 8 s reading is lower than the 7 s reading exactly as measured - recorded, not smoothed); 2K per KIE pricing | 15 s (4-15) | Yes, both |
 | Kling 3.0 Omni (kling-3.0-omni/*) | 720p $0.07/s | 1080p $0.09/s | 15 s (3-15) | Yes, both |
-| Gemini Omni Flash 1.1 (google/gemini-omni-flash-1-1) | 720p $0.63 per 10 s clip (126 cr) | 1080p same $0.63 | 10 s (4, 6, 8 or 10) | Yes, both |
 | Wan 3.0 (wan/3-0-video) | 720p $0.08/s | 1080p $0.16/s | 30 s (2-30) | Yes, both |
 | Kling 3.0 (kling-3.0/video; std=720p, pro=1080p) | 720p $0.07/s | 1080p $0.09/s | 15 s (3-15) | Yes, both |
 | HappyWan (happywan/video) | 480P $0.05/s, 720P $0.10/s | 1080P $0.20/s | 45 s (2-45) | Yes, both |
@@ -306,9 +298,9 @@ total before approval. Books and authors are never mixed.
   quality has not been compared side by side for sung drama, so equal quality
   is not promised. Veo 3.1 Lite is cheapest because its clips are priced per
   clip, not per second.
-- **Balanced.** Kling 3.0 or Kling 3.0 Omni at 1080p ($0.09/s), Wan 3.0 at
-  720p, or Gemini Omni Flash 1.1. A 90-second single-shape ad is about $5.90
-  to $8.30; a 3-minute ad is $11.80 to $16.50.
+- **Balanced.** Kling 3.0 or Kling 3.0 Omni at 1080p ($0.09/s), or Wan
+  3.0 at 720p. A 90-second single-shape ad is about $5.90 to $8.30; a
+  3-minute ad is $11.80 to $16.50.
 - Whichever tier: do both shapes only when the client needs both, and treat
   the retake column as the realistic spare budget.
 
@@ -323,7 +315,7 @@ total before approval. Books and authors are never mixed.
   672 credits = 336 cents, so 1 credit = $0.005.
 - Live cross-checks that matched the registry: kie.ai/veo-3-1,
   kie.ai/happyhorse-1-1, kie.ai/minimax-h3, kie.ai/kling-o3,
-  kie.ai/gemini-omni-flash-1-1, kie.ai/seedance-2-5, kie.ai/wan-3-0,
+  kie.ai/seedance-2-5, kie.ai/wan-3-0,
   kie.ai/kling-3-0, kie.ai/seedance-2-mini.
 - HappyWan: https://kie.ai/happywan and
   https://docs.kie.ai/market/happywan/video.md, read 2026-12-23. It has a rate
@@ -347,7 +339,7 @@ total before approval. Books and authors are never mixed.
 ### Assumptions
 
 - Shot length = the model's maximum clip length, capped at 15 s (Veo 8 s,
-  Gemini Omni 10 s, everything else 15 s). Veo needs ceil(length / 8) clips:
+  everything else 15 s). Veo needs ceil(length / 8) clips:
   8 for 60 s, 12 for 90 s, 23 for 3 min, 38 for 5 min, 75 for 10 min.
 - One candidate per shot; FFmpeg assembly $0; KIE list prices, no top-up
   bonus (a bonus would lower every figure about 10%).
@@ -363,8 +355,6 @@ total before approval. Books and authors are never mixed.
 - Seedance 2.0 Mini 1080p and Hailuo 02 720p/1080p do not exist: Mini
   offers 480p/720p; Hailuo 02 Standard offers 768P. Both are shown with
   their nearest tiers.
-- Gemini Omni Flash 1.1 is billed per clip by length (126 credits for 10 s),
-  so 720p and 1080p cost the same and one row covers both.
 
 ### Undetermined
 

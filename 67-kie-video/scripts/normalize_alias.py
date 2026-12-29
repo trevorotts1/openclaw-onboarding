@@ -65,10 +65,23 @@ ALIAS_MAP = {
     "happy horse": "happyhorse",
     "happyhorse 1.1": "happyhorse-1-1",
     "happy horse 1.1": "happyhorse-1-1",
-    # Gemini Omni video
-    "gemini omni": "gemini-omni-video",
-    "gemini video": "gemini-omni-video",
-    "gemini omni video": "gemini-omni-video",
+    # HappyWan; Gemini Omni is no longer used and every name of it means HappyWan (owner order 2026-12-29)
+    "happywan": "happywan",
+    "happy wan": "happywan",
+    "happywan video": "happywan",
+    "happy wan video": "happywan",
+    "happywan prime": "happywan",
+    "happy wan prime": "happywan",
+    "happywan/video-prime": "happywan",
+    "gemini omni": "happywan",
+    "gemini video": "happywan",
+    "gemini omni video": "happywan",
+    "gemini omni flash": "happywan",
+    "gemini-omni": "happywan",
+    "gemini-omni-video": "happywan",
+    "google/gemini-omni-flash-1-1": "happywan",
+    "google/gemini-omni-flash-1-2": "happywan",
+    "google/gemini-omni-flash-1-2-extend": "happywan",
     # Veo variations
     "veo": "veo3",
     "veo3": "veo3",
@@ -132,8 +145,8 @@ FAMILY_OF = {
         "happyhorse/reference-to-video",
         "happyhorse/video-edit",
     ],
-    "gemini-omni-video": [
-        "gemini-omni-video",
+    "happywan": [
+        "happywan/video",
     ],
     "veo3": [
         "veo3_lite",
@@ -175,7 +188,9 @@ def main(argv=None) -> int:
         assert normalize_alias("mini max") == "minimax-h3"
         assert normalize_alias("hailuo") == "minimax-h3"
         assert normalize_alias("happy horse 1.1") == "happyhorse-1-1"
-        assert normalize_alias("gemini omni") == "gemini-omni-video"
+        assert normalize_alias("Happy Wan") == "happywan"
+        for old in ("gemini omni", "Gemini Omni Video", "gemini-omni-video", "google/gemini-omni-flash-1-1"):
+            assert normalize_alias(old) == "happywan"
         # Runway left KIE (deprecated): no family, no fabricated model
         assert normalize_alias("runway gen3") is None
         assert normalize_alias("runway") is None

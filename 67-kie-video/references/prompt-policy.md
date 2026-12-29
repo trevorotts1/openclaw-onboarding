@@ -22,7 +22,7 @@ When legal under vendor model limits, the system operates in the following stand
 The runtime selects the model first, evaluates its hard constraints, and enforces the appropriate operational band:
 
 - **Rule A: Verified Character Cap ≥ 20,000**
-  - Models: `wan/3-0-video`, `wan/3-0-video-prime`, `gemini-omni-video`.
+  - Models: `wan/3-0-video`, `wan/3-0-video-prime`, `happywan/video`.
   - Rule 12 budget applies (95-100% of the verified maximum, floor 80%). Full descriptive detail, beat-by-beat timing, lighting, camera choreography, and soundscapes are mandatory.
 - **Rule B: Verified Character Cap Between 5,000 and 19,999**
   - Models: `minimax-h3/*` (7,000 cap), `pixverse-v6/*` (5,000 cap), `wan/2-7-*` (5,000 cap), `happyhorse-1-1/*` (5,000 non-CN cap), `happyhorse/*` (5,000 non-CN cap).

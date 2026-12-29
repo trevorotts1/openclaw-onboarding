@@ -145,7 +145,7 @@ TWO_FRAME = {
                                "last_frame_image_url"),
     "hailuo/02-image-to-video-standard": ("image_url", "end_image_url"),
     "hailuo/02-image-to-video-pro": ("image_url", "end_image_url"),
-    "google/gemini-omni-flash-1-1": ("first_frame_url", "last_frame_url"),
+    "happywan/video": ("first_frame_url", "last_frame_url"),
 }
 
 #: model id -> (start field, reason). The start picture is kept.
@@ -165,7 +165,6 @@ UNDETERMINED = {
         "image_urls with maxItems 1"),
     "pixverse-v6/image-to-video": (
         "image_urls[0]", "'up to 2 images' but no named end field"),
-    "gemini-omni-video": ("image_urls[0]", "no frame fields published"),
 }
 
 #: Prefix families that take one picture only.

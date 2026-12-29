@@ -4,6 +4,15 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.276 - 2026-12-29 - Gemini Omni off the menu
+
+- `references/price-menu.md`: the `google/gemini-omni-flash-1-1` row and its length-table rows are gone.
+- `scripts/core/kie_dispatch/model_lock.py`: the menu allowlist no longer carries Gemini Omni; `current_model()` reads a saved Gemini Omni lock as `happywan/video` (never crashes on it).
+- `scripts/core/engine/reference_planner.py` and `scripts/core/engine/ladder.py`: an old Gemini Omni order is made with HappyWan Video; the model lock and engine never pass a Gemini Omni id on.
+- `scripts/core/frame_support/frame_support.py` and `references/agnes-path.md`: `happywan/video` takes `first_frame_url` + `last_frame_url`; Gemini Omni rows removed.
+- `scripts/core/catalog_calculator/extensions/fixtures/`: Gemini Omni fixture rows replaced by `happywan/video`.
+- Tests updated: `scripts/core/kie_dispatch/test_model_lock_f14.py`, `scripts/core/frame_support/test_frame_support.py`, `scripts/core/style_defaults/test_card_gate_f15.py`, `scripts/core/choice_card/video_models/test_video_model_registry_r3.py`.
+
 ## v2.9.275 - 2026-12-28 - Hold incomplete workspace lookups and missing voice lists
 
 - A partial board schema does not use the unscoped lookup. A missing voice list stops voice planning with a plain reason and no voice request.

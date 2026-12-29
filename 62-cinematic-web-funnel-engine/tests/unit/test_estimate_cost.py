@@ -9,7 +9,7 @@ Covers:
     unrecognized unit.
   - estimate_scene() against the REAL shipped registry: a verified model
     (kie-veo3-lite) resolves a real dollar figure; an unverified/unpriced
-    model (kie-gemini-omni-video) resolves=False rather than
+    size (kie-happywan-video above 720p) resolves=False rather than
     crashing or silently pricing at $0; a scene with
     expected_generation_count=0 short-circuits to a free, resolved forecast;
     an unknown generation_model fails closed with resolved=False.
@@ -124,7 +124,7 @@ class EstimateSceneRealRegistryTests(unittest.TestCase):
 
     def test_unverified_unpriced_model_fails_closed_not_free(self) -> None:
         forecast = ec.estimate_scene(
-            _scene(generation_model="kie-gemini-omni-video"), self.registry
+            _scene(generation_model="kie-happywan-video"), self.registry, resolution="1080p"
         )
         self.assertFalse(forecast.resolved)
         self.assertIsNone(forecast.estimated_cost_usd)
@@ -172,10 +172,10 @@ class EstimateScenePlanAggregationTests(unittest.TestCase):
         plan = _scene_plan(
             [
                 _scene(scene_id="s1", generation_model="kie-veo3-lite"),
-                _scene(scene_id="s2", generation_model="kie-gemini-omni-video"),
+                _scene(scene_id="s2", generation_model="kie-happywan-video"),
             ]
         )
-        forecast = ec.estimate_scene_plan(plan, self.registry)
+        forecast = ec.estimate_scene_plan(plan, self.registry, resolutions={"s2": "1080p"})
         self.assertFalse(forecast.complete)
         self.assertEqual(forecast.unresolved_scene_ids, ["s2"])
         # total still reflects the resolvable scene(s) for visibility.

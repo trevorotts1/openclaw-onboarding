@@ -188,6 +188,8 @@ def _road(run, item):
     model = ((item.get("request") or {}).get("model")) or ""
     if model == VIDEO_BEST:
         return "best"
+    if "gemini-omni" in model:
+        return "best"                            # Gemini Omni is HappyWan now (owner order 2026-12-29)
     if model == VIDEO_PRIME:
         return "ultra"
     if model.startswith("minimax-h3/"):

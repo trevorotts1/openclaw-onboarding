@@ -223,8 +223,12 @@ def _quality(run):
 
 
 def video_model(run):
-    """The video maker of this run: the client's own pick, else the one of the quality answer."""
-    return run.order.get("video_model") or _quality(run).get("video_model")
+    """The video maker of this run: the client's own pick, else the one of the quality answer.
+    An old Gemini Omni order is made with HappyWan (owner order 2026-12-29)."""
+    model = run.order.get("video_model") or _quality(run).get("video_model")
+    if "gemini-omni" in str(model or ""):
+        return ladder.VIDEO_BEST
+    return model
 
 
 def most(model):

@@ -144,7 +144,7 @@ class VideoGenerationRequest:
     prompt: str
     duration_seconds: int
     aspect_ratio: str = "16:9"
-    resolution: str = "720p"
+    resolution: Optional[str] = None
     input_urls: Tuple[str, ...] = field(default_factory=tuple)  # 0-2 frame-pin images
     generate_audio: bool = False
     metadata: Dict[str, Any] = field(default_factory=dict)
@@ -324,8 +324,11 @@ class ModelRegistry:
             return
         parsed = {}
         if unit == "usd_per_second" and listed.get("unit") == "per-second":
-            parsed = {f"{n}{u.lower()}": float(usd) for n, u, usd in
-                      re.findall(r"(\d+)\s*([PpKk]):\s*[\d.]+\s*credits/s\s*\(\$(\d+(?:\.\d+)?)\)", raw)}
+            rates = re.findall(r"(\d+)\s*([PpKk]):\s*[\d.]+\s*credits/s\s*\(\$(\d+(?:\.\d+)?)\)", raw)
+            rates += [(n, u, usd) for usd, n, u in re.findall(
+                r"[\d.]+\s*credits\s*\(\$(\d+(?:\.\d+)?)\)/s\s*at\s*(\d+)\s*([PpKk])\b", raw)]
+            sizes = entry.get("output_resolutions") or []  # a size this skill does not offer gets no price
+            parsed = {f"{n}{u.lower()}": float(usd) for n, u, usd in rates if f"{n}{u.lower()}" in sizes}
             if parsed:
                 price.pop("amount", None)
                 price.update(amount_by_resolution=parsed, verified=True, source="Skill 74 model list",
@@ -498,8 +501,10 @@ class ModelRegistry:
     # -- lookup --------------------------------------------------------------
 
     def get_model(self, model_id: str) -> Dict[str, Any]:
-        """Return the raw registry entry for ``model_id``. Raises
-        ModelNotFoundError if absent."""
+        """Return the raw registry entry for ``model_id``. A replaced id in
+        ``model_aliases`` (a saved scene plan) gives its replacement's entry.
+        Raises ModelNotFoundError if absent."""
+        model_id = (self.data.get("model_aliases") or {}).get(model_id, model_id)
         for entry in self.data["models"]:
             if entry["model_id"] == model_id:
                 return entry
@@ -636,6 +641,8 @@ class ModelRegistry:
         """
         entry = self.get_model(model_id)
         price = dict(entry["price"])
+        if entry.get("wire_schema") == "happywan" and isinstance(resolution, str):
+            resolution = resolution.lower()
         amount = price.get("amount")
         if amount is None and "amount_by_resolution" in price:
             by_res = price["amount_by_resolution"]

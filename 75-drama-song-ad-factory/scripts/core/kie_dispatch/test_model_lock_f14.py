@@ -243,6 +243,18 @@ def test_drift():
           DEFAULT)
 
 
+def test_gemini_omni_is_happywan_now():
+    tmp = tempfile.mkdtemp(prefix="f14-")
+    old = "google/gemini-omni-flash-1-1"
+    env, fake, _ = disp(BASE_SCRIPT, "omni", old, lock=old, tmp=tmp)
+    check("f14: a saved Gemini Omni lock reads as HappyWan",
+          ML.read_locked_model(os.path.join(tmp, "state-omni.db"), "run-f14")
+          == "happywan/video")
+    check("f14: a Gemini Omni job is refused and nothing is sent",
+          env["reason_code"] == "MODEL_NOT_ON_MENU" and fake.order() == [],
+          str(env["reason_code"]))
+
+
 def test_no_lock_fail_closed():
     tmp = tempfile.mkdtemp(prefix="f14-")
     env, fake, _ = disp(BASE_SCRIPT, "nolock", "hailuo/02-image-to-video-standard",
@@ -350,6 +362,7 @@ def test_qc_no_direct_kie():
 
 def main():
     test_seedance_refused()
+    test_gemini_omni_is_happywan_now()
     test_mismatch_refused()
     test_retired_lock_refused_as_model_retired()
     test_locked_model_passes()

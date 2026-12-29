@@ -171,6 +171,8 @@ def by_id_get(model_id):
 
 
 def validate_prompt(prompt, model_id, strict=False):
+    if "gemini-omni" in str(model_id):  # no longer used (owner order 2026-12-29): HappyWan takes its place
+        model_id = "happywan/video"
     return validate_body(prompt, model_id, strict)
 
 
@@ -196,6 +198,7 @@ def selftest():
         ("pixverse 5000 = max ok", "x" * 5000, "pixverse-v6/text-to-video", True, "PASS", None, False),
         ("pixverse 5001 above max", "x" * 5001, "pixverse-v6/text-to-video", False, "ABOVE_MAX", "CUT exactly 1 chars", True),
         ("pixverse 3999 below floor", "x" * 3999, "pixverse-v6/text-to-video", False, "BELOW_FLOOR", None, False),
+        ("an old gemini omni id is judged as happywan (20000)", "x" * 19000, "gemini-omni-video", True, "PASS", None, False),
         ("minimax 7000 = max ok", "x" * 7000, "minimax-h3/text-to-video", True, "PASS", None, False),
         ("minimax 7001 above max", "x" * 7001, "minimax-h3/text-to-video", False, "ABOVE_MAX", None, True),
         ("kling 3.0 video not published: UNKNOWN, no floor", "x" * 800, "kling-3.0/video", True, "UNKNOWN", None, False),

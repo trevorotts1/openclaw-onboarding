@@ -99,6 +99,7 @@ _KIE_HOSTS = ("api.kie.ai", "kieai.redpandaai.co")  # hosts that are the KIE API
 # one KIE still sells; it is selected by input ``model``. The registry flags
 # such models with ``"wire_schema": "veo-3-1"``.
 _VEO_WIRE_SCHEMA = "veo-3-1"
+_HAPPYWAN_WIRE_SCHEMA = "happywan"
 _VEO_RESOLUTIONS = ("720p", "1080p", "4k")
 _VEO_ASPECT_RATIOS = ("16:9", "9:16", "Auto")
 _VEO_DURATIONS = (4, 6, 8)
@@ -111,7 +112,7 @@ def _veo_3_1_input(request: VideoGenerationRequest) -> Dict[str, Any]:
     {16:9,9:16,Auto}, ``generation_type`` enum. There is no audio field (clips
     carry audio by default), so ``generate_audio`` is never sent. 1 image =
     image-to-video, 2 = first/last frame, order significant."""
-    resolution = str(request.resolution).lower()
+    resolution = "720p" if request.resolution is None else str(request.resolution).lower()
     if resolution not in _VEO_RESOLUTIONS:
         raise ProviderTaskError(
             f"kie provider: veo-3-1 resolution must be one of {_VEO_RESOLUTIONS}, got {request.resolution!r}"
@@ -136,6 +137,36 @@ def _veo_3_1_input(request: VideoGenerationRequest) -> Dict[str, Any]:
         task_input["image_urls"] = list(request.input_urls)
     return task_input
 
+
+def _happywan_input(request: VideoGenerationRequest, entry: Dict[str, Any]) -> Dict[str, Any]:
+    """Build the createTask ``input`` for ``happywan/video`` per its schema: the
+    size in CAPITALS (KIE refuses "720p" with code 422), a whole-number
+    ``duration``, ``audio``, and the frame pins as ``first_frame_url`` /
+    ``last_frame_url``. Sizes and lengths come from the registry entry."""
+    sizes, limits = entry["output_resolutions"], entry["duration_limits"]
+    resolution = entry["preferred_resolution"] if request.resolution is None else str(request.resolution).lower()
+    if resolution not in sizes:
+        raise ProviderTaskError(
+            f"kie provider: happywan/video resolution must be one of {sizes}, got {request.resolution!r}"
+        )
+    if request.aspect_ratio not in entry["aspect_ratios"]:
+        raise ProviderTaskError(
+            f"kie provider: happywan/video aspect_ratio must be one of {entry['aspect_ratios']}, got {request.aspect_ratio!r}"
+        )
+    if type(request.duration_seconds) is not int or not limits["min"] <= request.duration_seconds <= limits["max"]:
+        raise ProviderTaskError(
+            f"kie provider: happywan/video duration must be {limits['min']} to {limits['max']} seconds, "
+            f"got {request.duration_seconds!r}"
+        )
+    task_input: Dict[str, Any] = {
+        "prompt": request.prompt,
+        "aspect_ratio": request.aspect_ratio,
+        "resolution": resolution.upper(),
+        "duration": int(request.duration_seconds),
+        "audio": request.generate_audio,
+    }
+    task_input.update(zip(("first_frame_url", "last_frame_url"), request.input_urls))
+    return task_input
 
 def _urls_from(value: Any) -> List[str]:
     """Normalise a ``resultUrls`` value: a list, or (callback docs type it as
@@ -739,19 +770,10 @@ class KieProvider(MediaProvider):
             )
         if entry.get("wire_schema") == _VEO_WIRE_SCHEMA:
             task_input = _veo_3_1_input(request)
+        elif entry.get("wire_schema") == _HAPPYWAN_WIRE_SCHEMA:
+            task_input = _happywan_input(request, entry)
         else:
-            task_input = {
-                "prompt": request.prompt,
-                "aspect_ratio": request.aspect_ratio,
-                "resolution": request.resolution,
-                "duration": str(request.duration_seconds),  # STRING (422-fix pattern)
-                "generate_audio": request.generate_audio,
-            }
-            if request.input_urls:
-                # ORDER-SIGNIFICANT for frame-pinning models: index 0 = first
-                # frame, index 1 = last frame (spec §10.1/§10.2). Never
-                # re-sorted or de-duplicated — passed through exactly as given.
-                task_input["input_urls"] = list(request.input_urls)
+            raise ProviderTaskError(f"kie provider: {request.model_id} has no video request shape in this skill")
         body: Dict[str, Any] = {"model": slug, "input": task_input}
         ticket = self._maybe_attach_callback(body, use_callback=use_callback)
         handle = self._submit(body, model_id=request.model_id)
@@ -824,7 +846,7 @@ class KieProvider(MediaProvider):
 
         The quantity multiplied against ``price.amount`` depends on the
         registry's own declared ``price.unit`` for this model — a
-        ``usd_per_second`` model (e.g. gemini-omni-video) is
+        ``usd_per_second`` model (e.g. happywan/video) is
         priced by ``duration_seconds``; a ``usd_per_clip`` model (Veo 3.1
         Lite) or a ``usd_per_image`` model is priced per unit
         regardless of duration. Reading the unit from the registry (instead
@@ -843,8 +865,8 @@ class KieProvider(MediaProvider):
         else:
             quantity = 1.0
         resolution = request.resolution
-        if entry.get("wire_schema") == _VEO_WIRE_SCHEMA:
-            resolution = str(resolution).lower()
+        if entry.get("wire_schema") and resolution is not None:
+            resolution = resolution.lower()
         estimate = self.registry.estimate(
             request.model_id, quantity, resolution=resolution, strict=False
         )
@@ -874,7 +896,8 @@ class KieProvider(MediaProvider):
             if r["state"] == "fail" or not str(data.get("price_source", "")).startswith("catalog"):
                 return None
             table = parse_pricing_desc(data.get("pricing_desc") or "")
-            unit_price = table[str(live["mode"]).lower()][str(request.resolution).lower()]
+            size = request.resolution if request.resolution is not None else (entry.get("price") or {}).get("default_resolution")
+            unit_price = table[str(live["mode"]).lower()][str(size).lower()]
         except Exception:  # fail soft to the labeled fallback constants
             return None
         return CostEstimate(
