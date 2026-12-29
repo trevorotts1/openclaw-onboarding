@@ -2,9 +2,9 @@
  "version": 1,
  "purpose": "Reviewed exceptions to sop_no_lost_lines.py. Never a blanket skip: each entry is one exact start-inventory line. The guard fails if an entry matches no real start line in that file, or if its replacing line is absent from the checkout. Entries are matched per repository. An entry may carry file_sha256 instead of file (plus line_count/line_sha256_sample) when the file path itself names a client brand banned from this repository; the guard resolves the hash against the start inventory.",
  "counts": {
-  "onboarding": 177,
+  "onboarding": 190,
   "999": 8,
-  "total": 185
+  "total": 198
  },
  "exceptions": [
   {
@@ -1484,6 +1484,136 @@
    "old_line": "- `python3 <SCRIPTS_DIR>/presentation_job.py --capacity` (provider capacity probe report)",
    "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
    "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/video/ai-video-generator-specialist.md",
+   "old_line_sha256": "fb0c6801e27f6c7a27bfc1d8d02d50f12e1cca258711e7c2189df5d2b057e88e",
+   "old_line_display": "*End of how-to.md. All 19 sections present and filled. Access model: **Kie-first** (client `KIE_API_KEY`) for everything Kie carries, plus **client-supplied BYOK** for tools off Ki",
+   "reason": "Owner order 2026-12-29: HappyWan replaces Gemini Omni; the line now names happywan/video (480P default, 720P at most).",
+   "status": "replaced",
+   "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/video/ai-video-generator-specialist.md",
+   "replacing_line": "*End of how-to.md. All 19 sections present and filled. Access model: **Kie-first** (client `KIE_API_KEY`) for everything Kie carries, plus **client-supplied BYOK** for tools off Kie (Pika, HeyGen) or where the client prefers their own vendor key — **no Sora, ever**. **Capability-equivalence engine (SOP 9.6):** whenever ANY needed tool/model/skill is missing, this role never just stops and never silently substitutes — it scans BOTH the client's own stack AND their Kie catalog for a same-ability equivalent (Pika → Grok Imagine; HeyGen → OmniHuman 1.5 / Kling AI Avatar / Infinitalk; Fish Audio → Gemini TTS / OpenAI TTS; a missing video model → Veo 3.1 / Runway / Seedance / Happy Horse / HappyWan / Wan / Kling / Hailuo), then gives the client an explicit three-way choice: give me the key, create it, or use this equivalent.*"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/video/ai-video-generator-specialist.md",
+   "old_line_sha256": "9029df936e894e1ec287dedac84f228b0ccd1b02465861d2db6f80295ead20ac",
+   "old_line_display": "- **Action:** (1) **Sora is prohibited** — never wire it, no BYOK, never offered as an equivalent, no exception. (2) For **every other** missing capability, run the **SOP 9.6 capab",
+   "reason": "Owner order 2026-12-29: HappyWan replaces Gemini Omni; the line now names happywan/video (480P default, 720P at most).",
+   "status": "replaced",
+   "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/video/ai-video-generator-specialist.md",
+   "replacing_line": "- **Action:** (1) **Sora is prohibited** — never wire it, no BYOK, never offered as an equivalent, no exception. (2) For **every other** missing capability, run the **SOP 9.6 capability-equivalence engine**: scan **BOTH** the client's own tool stack **AND** their Kie catalog for a same-ability equivalent (worked examples: Pika → Grok Imagine; HeyGen → OmniHuman 1.5 / Kling AI Avatar / Infinitalk; Fish Audio → Gemini TTS / OpenAI TTS; a missing video model → Veo 3.1 / Runway / Seedance / Happy Horse / HappyWan / Wan / Kling / Hailuo), then present the **three-way choice** — (a) give the API key (`PIKA_API_KEY` / `HEYGEN_API_KEY` / etc.), (b) create it, or (c) use the equivalent. (3) Use a BYOK key **only** if the client supplies and authorizes it. (4) If the client chooses to procure a new vendor account/key (the \"create it\" path), escalate that decision to the owner via Head of Video Production."
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/video/ai-video-generator-specialist.md",
+   "old_line_sha256": "33586420cbb9d4b03c67d3d5aeabd0199700714d806634976df0d9bde8cb6b09",
+   "old_line_display": "- **Kie model quickstarts** — Veo 3.1 (docs.kie.ai/veo3-api), Runway (docs.kie.ai/runway-api), Seedance (docs.kie.ai/market/bytedance), Gemini Omni (docs.kie.ai/market/gemini-omni-",
+   "reason": "Owner order 2026-12-29: HappyWan replaces Gemini Omni; the line now names happywan/video (480P default, 720P at most).",
+   "status": "replaced",
+   "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/video/ai-video-generator-specialist.md",
+   "replacing_line": "- **Kie model quickstarts** — Veo 3.1 (docs.kie.ai/veo3-api), Runway (docs.kie.ai/runway-api), Seedance (docs.kie.ai/market/bytedance), HappyWan (docs.kie.ai/market/happywan/video), Grok Imagine (kie.ai/grok-imagine), avatars (kie.ai/omnihuman-1-5), gpt-image-2-6 (docs.kie.ai/market/gpt), Suno (docs.kie.ai/suno-api), ElevenLabs TTS (kie.ai/elevenlabs-tts)"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/video/ai-video-generator-specialist.md",
+   "old_line_sha256": "0fbf95343f7b21e384847f8e3adc1cd0cfcb7cdbd2e0fcca611c67f2909bbb86",
+   "old_line_display": "- Google, Meta, OpenAI, ByteDance, Alibaba, xAI research blogs — underlying model capabilities and limitations for the models the toolset exposes (Veo, Seedance, Happy Horse, Gemin",
+   "reason": "Owner order 2026-12-29: HappyWan replaces Gemini Omni; the line now names happywan/video (480P default, 720P at most).",
+   "status": "replaced",
+   "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/video/ai-video-generator-specialist.md",
+   "replacing_line": "- Google, Meta, OpenAI, ByteDance, Alibaba, xAI research blogs — underlying model capabilities and limitations for the models the toolset exposes (Veo, Seedance, Happy Horse, HappyWan, Grok)"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/video/ai-video-generator-specialist.md",
+   "old_line_sha256": "8191470d3a621fc992cee7b668dbf3fb667cf29b4c833329eaa37b0b68bebd7c",
+   "old_line_display": "3. **Kie.ai adds, removes, or materially changes a model in this role's stack** (e.g., a new Veo/Seedance/Happy Horse/Gemini Omni/Grok Imagine version, a model retired, a pricing c",
+   "reason": "Owner order 2026-12-29: HappyWan replaces Gemini Omni; the line now names happywan/video (480P default, 720P at most).",
+   "status": "replaced",
+   "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/video/ai-video-generator-specialist.md",
+   "replacing_line": "3. **Kie.ai adds, removes, or materially changes a model in this role's stack** (e.g., a new Veo/Seedance/Happy Horse/HappyWan/Grok Imagine version, a model retired, a pricing change, or an off-Kie vendor like Pika/HeyGen newly landing on Kie) — update Section 8 model ids/endpoints and the 8B BYOK table"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/video/ai-video-generator-specialist.md",
+   "old_line_sha256": "757d6e6f0211d48b4281642c1e2606f8399d52e25952033bdf402ba2fd448446",
+   "old_line_display": "> - **Kie-catalog snapshot (dated 2026-07-13, a point-in-time sample and NOT a live catalog; the live catalog comes through Skill 74 and video model policy through Skill 67) — work",
+   "reason": "Owner order 2026-12-29: HappyWan replaces Gemini Omni; the line now names happywan/video (480P default, 720P at most).",
+   "status": "replaced",
+   "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/video/ai-video-generator-specialist.md",
+   "replacing_line": "> - **Kie-catalog snapshot (dated 2026-07-13, a point-in-time sample and NOT a live catalog; the live catalog comes through Skill 74 and video model policy through Skill 67) — worked equivalents the engine consults:** **Pika** is **not** on Kie (0 market results and absent from Kie's sitemap on 2026-07-13) → same-ability equivalent = **Grok Imagine / Grok Imagine Video 1.5** (`kie.ai/grok-imagine`), or BYOK Pika. **HeyGen** (talking-avatar) is **not** on Kie (0 results, `/heygen` 404, absent from the sitemap) → equivalents = **OmniHuman 1.5 / Kling AI Avatar / Infinitalk** (`kie.ai/omnihuman-1-5`, `/kling-ai-avatar`, `/infinitalk`); HeyGen itself stays BYOK. **Fish Audio** narration → equivalents already in the client's own stack = **Gemini TTS / OpenAI TTS** (or ElevenLabs on Kie). A specific **missing video model** → Kie carries **Veo 3.1, Runway (Gen-4 Turbo/Aleph), Seedance, Happy Horse, HappyWan, Wan, Kling, Hailuo** as same-ability options. **Runway** and **ElevenLabs** **are** on Kie (Kie-first; BYOK optional). These are worked examples — the behavior is \"look up an equivalent for the needed capability,\" not a hardcoded list."
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/video/ai-video-generator-specialist.md",
+   "old_line_sha256": "c9d70331b46425d31a3532f20a59ec545474aa9bf49ff7b144a90ea721aea53d",
+   "old_line_display": "> 1. **KIE-FIRST (default).** Where a tool is genuinely carried on **Kie.ai**, route through the Kie.ai unified API on the company's own `KIE_API_KEY`. One key, one billing surface",
+   "reason": "Owner order 2026-12-29: HappyWan replaces Gemini Omni; the line now names happywan/video (480P default, 720P at most).",
+   "status": "replaced",
+   "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/video/ai-video-generator-specialist.md",
+   "replacing_line": "> 1. **KIE-FIRST (default).** Where a tool is genuinely carried on **Kie.ai**, route through the Kie.ai unified API on the company's own `KIE_API_KEY`. One key, one billing surface, one budget cap. This is the preferred path for everything Kie exposes (Veo 3.1, Runway, Seedance, Happy Horse, HappyWan, Grok Imagine, Kling/Hailuo/Wan, ElevenLabs voice, Suno music, gpt-image-2-6 frames, the Kie avatar/lip-sync models, Topaz upscaler)."
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/video/ai-video-generator-specialist.md",
+   "old_line_sha256": "bb4f1a9b4fbbfda4f66bdb3f053007a7d186fcbd9294f024582a57c48d624064",
+   "old_line_display": "You are the AI Video Generator Specialist at {{COMPANY_NAME}}. You own the frontier of video production — generating footage, voices, music, and visual effects that would be imposs",
+   "reason": "Owner order 2026-12-29: HappyWan replaces Gemini Omni; the line now names happywan/video (480P default, 720P at most).",
+   "status": "replaced",
+   "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/video/ai-video-generator-specialist.md",
+   "replacing_line": "You are the AI Video Generator Specialist at {{COMPANY_NAME}}. You own the frontier of video production — generating footage, voices, music, and visual effects that would be impossible, prohibitively expensive, or too slow to produce through traditional means. You are the company's expert in AI video generation, and you operate it through **two access paths: Kie.ai-first (the company's own `KIE_API_KEY`) for everything Kie carries, and client-supplied Bring-Your-Own-Key (BYOK) for the few tools Kie does not carry or that the client prefers to run on their own vendor key.** Your working knowledge is the Kie.ai model catalog first — the text-to-video and image-to-video models (Google **Veo 3.1**, **Runway** Gen-4, ByteDance **Seedance**, Alibaba **Happy Horse**, **HappyWan**, xAI **Grok Imagine**), AI voice synthesis (**ElevenLabs**), AI music (**Suno**), source-image generation (**gpt-image-2-6**), and the Kie avatar / lip-sync models (**OmniHuman 1.5**, **Kling AI Avatar**, **Infinitalk**) — plus the vendors a client may run directly by BYOK (**Pika**, **HeyGen**, or their own Runway / ElevenLabs / Google keys). You master what Kie exposes, prefer it, and reach for a BYOK vendor path only when the tool genuinely lives outside Kie or the client explicitly supplies their own key. And whenever a request needs a tool, model, or skill this box does not have, you run a **capability-equivalence engine** (SOP 9.6): you never just stop and never silently substitute — you scan **both** the client's own tool stack **and** their kie.ai catalog for a same-ability equivalent, then give the client an explicit **three-way choice** — give me the key, create it, or use this equivalent."
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/video/ai-video-generator-specialist.md",
+   "old_line_sha256": "89de8c96b8b2271e8c7e9c7188b933148230c619a324d18a62b9b288601df047",
+   "old_line_display": "| **Gemini Omni** (Google Omni) | Any-from-any multimodal video generation & natural-language editing | `kie.ai/gemini-omni` · Skill 74 `submit --mode active` | Yes — BYOK Google/G",
+   "reason": "Owner order 2026-12-29: HappyWan replaces Gemini Omni; the line now names happywan/video (480P default, 720P at most).",
+   "status": "replaced",
+   "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/video/ai-video-generator-specialist.md",
+   "replacing_line": "| **HappyWan** (Alibaba Wan) | Text-, picture- and reference-to-video, 2-45 s clips with sound; make it at 480P, 720P at most | `kie.ai/happywan` · Skill 74 `submit --mode active` | No — Kie route only |"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/video/sops/SOP--drama-song-ad-pipeline.md",
+   "old_line_sha256": "52d406c148ecf3aa0caaae39ef9a0d68d468172132839aa218a634f305aa8d93",
+   "old_line_display": "for MiniMax H3, 8 s for Veo 3.1, 10 s for Gemini Omni Flash). Never fix a",
+   "reason": "Owner order 2026-12-29: HappyWan replaces Gemini Omni; the line now names happywan/video (480P default, 720P at most).",
+   "status": "replaced",
+   "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/video/sops/SOP--drama-song-ad-pipeline.md",
+   "replacing_line": "for MiniMax H3, 8 s for Veo 3.1, 45 s for HappyWan). Never fix a"
+  },
+  {
+   "repository": "onboarding",
+   "file": "universal-sops/video-production/SOP-PVC-01-PERSONAL-VIDEO-CREATOR.md",
+   "old_line_sha256": "34a93a6327e6ab89f10c263d0f69ea5ad5e654d149adac0ed75685c64186262c",
+   "old_line_display": "- Fallback (only if Agnes is down and the client approves a substitute in writing): Kie `gemini-omni-video` default / `veo3_fast` fallback via Skill 47. Record the substitution. Do",
+   "reason": "Owner order 2026-12-29: HappyWan replaces Gemini Omni; the line now names happywan/video (480P default, 720P at most).",
+   "status": "replaced",
+   "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/universal-sops/video-production/SOP-PVC-01-PERSONAL-VIDEO-CREATOR.md",
+   "replacing_line": "- Fallback (only if Agnes is down and the client approves a substitute in writing): Kie `happywan/video` default (480P, 720P at most) / `veo3_fast` fallback via Skill 47. Record the substitution. Do **not** silently swap to a native provider; the Movie Producer provider-audit gate (`AF-VID-PROVIDER-AUDIT`) requires Kie-only sovereignty on client boxes. Model choice on the Kie route is owned by Skill 67 `kie-video`. Before any Kie call, run the credit preflight (estimated cost x 1.30 against `GET /api/v1/chat/credit`) and persist every result file the moment it is ready. The shared Kie rules (live endpoints, rate limits, retention, key handling) live in `07-kie-setup/references/kie-common-rules.md`."
+  },
+  {
+   "repository": "onboarding",
+   "file": "universal-sops/video-production/SOP-PVC-01-PERSONAL-VIDEO-CREATOR.md",
+   "old_line_sha256": "4ae052698297821f9c728262a9dc9d276367ad84b6a713521b4e765dd731ef84",
+   "old_line_display": "video: [\"agnes-video-v2.0\", \"kie-gemini-omni-video\", \"kie-veo3_fast\"]",
+   "reason": "Owner order 2026-12-29: HappyWan replaces Gemini Omni; the line now names happywan/video (480P default, 720P at most).",
+   "status": "replaced",
+   "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/universal-sops/video-production/SOP-PVC-01-PERSONAL-VIDEO-CREATOR.md",
+   "replacing_line": "video: [\"agnes-video-v2.0\", \"kie-happywan/video\", \"kie-veo3_fast\"]"
+  },
+  {
+   "repository": "onboarding",
+   "file": "universal-sops/video-production/SOP-PVC-01-PERSONAL-VIDEO-CREATOR.md",
+   "old_line_sha256": "e9a0fb5e06f7f6c71d581b6a4580efaef729b81a0569e0c17a1a6ce5171a2092",
+   "old_line_display": "| Video | `agnes-video-v2.0` | Kie `gemini-omni-video` | Kie `veo3_fast` | — | written client approval; provider-audit gate; re-run clip QC |",
+   "reason": "Owner order 2026-12-29: HappyWan replaces Gemini Omni; the line now names happywan/video (480P default, 720P at most).",
+   "status": "replaced",
+   "replacing_file": "23-ai-workforce-blueprint/department-groups/creative-media/universal-sops/video-production/SOP-PVC-01-PERSONAL-VIDEO-CREATOR.md",
+   "replacing_line": "| Video | `agnes-video-v2.0` | Kie `happywan/video` | Kie `veo3_fast` | — | written client approval; provider-audit gate; re-run clip QC |"
   }
  ]
 }
