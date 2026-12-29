@@ -350,6 +350,19 @@ class _NotEnoughMoney:
             raise
 
 
+def with_guard_cost(facts: Mapping[str, Any], guard: Any) -> Dict[str, Any]:
+    """The run's cost from its money guard: the ledger's done/failed spend plus writer usage.
+
+    WriterClient records each paid writing call's dollars in the same guard, so the guard's
+    spend is the one run total. Do not add it to the ledger total as well.
+    """
+    out = dict(facts)
+    spend = round(float(getattr(guard, "spend", 0.0) or 0.0), 6)
+    if spend:
+        out["cost_usd"] = spend
+    return out
+
+
 def facts_from_run(run_dir: Any, spec: Mapping[str, Any]) -> Dict[str, Any]:
     """What the run folder's ledger and delivery folder say about one finished run."""
     root = Path(run_dir)
@@ -486,10 +499,11 @@ def run_one_real(spec: Mapping[str, Any], run_dir: Any) -> Dict[str, Any]:
     else:
         client = WriterClient(box=_openclaw_door_box(), mode=spec["mode"])
     width = SafeWidth()
+    guard = MoneyGuard(guess, usd_per_credit=rate)
     runner = Runner(root, modules=discover_lanes(), writers=client, provider_limit=client,
-                    safe_width=width, money=MoneyGuard(guess, usd_per_credit=rate))
+                    safe_width=width, money=guard)
     runner.run()
-    facts = facts_from_run(root, spec)
+    facts = with_guard_cost(facts_from_run(root, spec), guard)
     facts["cost_guess_usd"] = guess
     facts["peak_memory_bytes"] = width.report().get("peak_memory_bytes")
     if spec["openrouter_only"]:

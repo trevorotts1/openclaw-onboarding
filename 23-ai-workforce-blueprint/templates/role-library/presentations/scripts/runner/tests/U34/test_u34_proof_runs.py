@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import types
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -289,3 +290,40 @@ def test_openclaw_door_box_ignores_a_claude_nine_loopback_env(tool, monkeypatch)
     monkeypatch.setenv("PRESENTATION_HOST", "claude-nine")
     box = tool._openclaw_door_box()
     assert box.kind == "openclaw"
+
+# --- writer spend: the guard's total is the run total ---------------------------------------------
+
+def test_guard_cost_adds_writer_spend_once_to_the_runs_ledger_total(tool, tmp_path):
+    """The ledger's done/failed dollars omit writer usage; MoneyGuard holds both, so the run total is its spend."""
+    from runner.money import MoneyGuard
+    from runner.runner import Runner
+    from runner.unit_api import Answer, Unit
+
+    run_dir = tmp_path / "run"
+    RunFolder.create(run_dir, run="run-1", title="Test run", asked=["deck"])
+
+    class Room:
+        def room(self, in_flight):
+            return 100
+        def heavy_fits(self, kind, in_flight):
+            return True
+
+    class FakeWriter:
+        money = None
+
+        def write(self, shared, own, pictures=()):
+            self.money.record(dollars=0.09)  # writer usage: guard only, not a ledger line
+            return Answer("the words")
+
+    unit = Unit("copy/slide-001", "deck", "bulk", "copy/slide-001.json",
+                lambda given: given.save(given.writer.write("shared", "own").text, dollars=0.25))
+    guard = MoneyGuard(10.0)
+    runner = Runner(run_dir, modules=[types.SimpleNamespace(AFTER=(), units=lambda r, a: [unit])],
+                    writer=FakeWriter(), provider_limit=10, safe_width=Room(), money=guard,
+                    tick_seconds=0.01, idle_seconds=0.05)
+    runner.run()
+    facts = tool.facts_from_run(run_dir, {"slides": 1})
+    assert facts["cost_usd"] == pytest.approx(0.25, abs=1e-9)   # ledger alone misses the writer spend
+    total = tool.with_guard_cost(facts, guard)["cost_usd"]
+    assert total == pytest.approx(0.34, abs=1e-9)               # 0.25 ledger + 0.09 writer, counted once
+    assert guard.spend == pytest.approx(0.34, abs=1e-9)
