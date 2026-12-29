@@ -21,7 +21,7 @@ from crm.inbound import (MissingDeliveryReadback, OutsideWindow, _timestamp, blo
                          note_claim, opted_out, record_hold, record_opt_out, release, resumes, screen, stop_event,
                          release_stop, start_note, stop_overdue, stop_source)
 from crm.journal import digest
-from ghl_ingress import IDENTITY, classify, identity_of, live_routes, lookup_event, process, routes_for_stop, verified_event
+from ghl_ingress import IDENTITY, classify, identity_of, live_routes, lookup_event, process, routes_for_stop, stop_routes, verified_event
 from provider_feed import (MAX_PAYLOAD, allowed_contact, database, pilot_contacts, parse, receive, reference, require, retention,
                            source_key, state_dir)
 from isolation import private
@@ -144,7 +144,7 @@ def _resume(event):
 def _entries_on_line(event):
     """Route entries on this text's line, even off or run out, so the owner's notice can name the campaign."""
     try:
-        known = routes_for_stop(event)
+        known = stop_routes()  # naming only: every entry on the line, live or off, so a shared line names the off campaign too.
         number = lookup_event(event, known).get("to")
         return [r for r in known if r["number"] == number]
     except Exception:
@@ -166,7 +166,7 @@ def _screen(event, routes):
         # Only the contact's own words count as theirs; a bare provider flag never changes a stored source.
         texted = kind != "stop" or isinstance(body, str) and held_kind(body, lines) == "stop"
         # A text on no known line still reaches the owner, under every live campaign.
-        screen(db, event["locationId"], contact, kind, body, lines or _entries_on_line(event) or routes,
+        screen(db, event["locationId"], contact, kind, body, _entries_on_line(event) or lines or routes,
                "customer" if texted else "flag")
     STOP_WAKE.set()
 
@@ -723,7 +723,7 @@ def route_reports():
             issues = [{"campaignId": c, "revision": live[c], "reason": reason, "observed": at}
                       for (c, reason), at in told.items()]
             post("receiver-status",{"observed":int(now*1000),"pilot":bool(contacts),"inboundIssues":issues,
-                                    "held":[{"campaignId":c,"observed":at} for c, at in held.items()],
+                                    "held":[{"campaignId":c or "no campaign is live on that line","observed":at} for c, at in held.items()],
                                     "contactDigest":hashlib.sha256(json.dumps(contacts,separators=(",",":")).encode()).hexdigest(),
                                     "routes":routes},timeout=10)
         except Exception:
