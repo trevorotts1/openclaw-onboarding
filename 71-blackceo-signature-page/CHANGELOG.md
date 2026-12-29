@@ -1,3 +1,8 @@
+## [1.3.75] - 2026-12-29 - kie-prompt-enforcer pin re-stamped after HappyWan core (batch resolution)
+
+- `references/external-authorities.json`: the `kie-prompt-enforcer` pin now holds the blob SHA of `shared-utils/kie_prompt_enforcer.py` after HappyWan core (#5135); value computed by `git hash-object` / `blob_sha`, never typed; `checked_on` 2026-12-29. Every other pin is unchanged. Strict pin test passes.
+- Version bump 1.3.74 -> 1.3.75: `VERSION`, `skill-version.txt`, `SKILL.md` frontmatter.
+
 ## [1.3.74] - 2026-12-29 - Skill 74 pin re-stamped for adapter v1.1.42 (Gemini Omni video runs as happywan/video)
 
 - `references/external-authorities.json`: the `skill-74-kie-live-adapter` pin now holds the blob SHA of `74-kie-live-adapter/scripts/kie_live_adapter.py` at v1.1.42 (Skill 74 pull request #5134: a Gemini Omni video request runs as `happywan/video`, 480P default, 720P at most, or is refused before any spend). Value computed by `scripts/check_authority_pins.py` `blob_sha`, never typed; `checked_on` 2026-12-29. Every other pin is unchanged. Verified against that adapter: `tests/run_tests.py` passes every module that runs offline in a plain checkout (test_validate_page.py needs a Playwright browser, not installed under the empty test HOME); the strict pin test passes after this re-stamp.
