@@ -155,7 +155,7 @@ Re-read the WPM section of the blueprint and the master SOP close and hook regio
 - working/copy/hook_package.json (read: the hook variants and the scheduled hook beats to sing)
 - working/copy/price_ladder.json (read: the drops, their earned reasons, the value added at each)
 - soffice / LibreOffice headless OR a Markdown-to-PDF path (PDF render; reuse pptx-assembly-specialist.md:262)
-- Notion publish chain (Notion API -> Google Docs -> text fallback)
+- Notion (only when the client's box has a Notion connection; no Google Docs or hosted-text fallback)
 - Delivery Concierge (ROLE-13) dispatch contract (verified last-mile; never self-report)
 
 ---
@@ -621,6 +621,10 @@ This role is a specialist and does not manage sub-specialists directly. Close co
 - **Delivery Concierge** -- executes and ground-truth verifies the last-mile delivery of your PDF + Notion link.
 - **Director of Presentations** -- gates the build on Phase 6 QC + the talk track and confirms DELIVERABLE_SET scope.
 *End of how-to.md. All 19 sections present and filled.*
+Today: a paid voice recording is produced only when the owner ticked voice or video (runner/lanes/speech.py _wants_voice); this role does not synthesize. The demo-FAIL lines below are superseded — no demo is required, and none may be rendered, when voice/video was not ticked.
+
+Today: Notion only when the client's box has a Notion connection (lines 88, 147, 151); there is no Google Docs or hosted-text fallback — never publish the speech anywhere else.
+
 ## Restored SOP wording (append-only; worker-consolidation loss recovery)
 
 You verified the pacing standard and chose the number. The general public-speaking band is 130 to 160 words per minute, with about 140 wpm associated with peak perceived credibility, and 120 to 140 recommended when the audience must absorb and retain (this deck is exactly that: belief shifts, an emotional pitch, and deliberate dramatic pauses on every price drop). You budget the spoken script at 130 words per minute. That number sits in the verified 120-to-140 absorption band, leaves headroom for the mandatory 2-to-3-second pauses the pitch doctrine requires on drops, and prevents a rushed-feeling delivery. You expose the chosen rate so it can be tuned per owner.
