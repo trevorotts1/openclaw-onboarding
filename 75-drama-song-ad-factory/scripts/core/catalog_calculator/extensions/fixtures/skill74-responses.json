@@ -21,9 +21,9 @@
   "tier_credits": 67,
   "source": "catalog:live"
  },
- "google/gemini-omni-flash-1-1": {
-  "unit": "per-job",
-  "tier_credits": 252,
+ "happywan/video": {
+  "unit": "per-second",
+  "tier_credits": 10,
   "source": "catalog:live"
  },
  "wan/3-0-video": {

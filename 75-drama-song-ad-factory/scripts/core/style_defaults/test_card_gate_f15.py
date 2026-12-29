@@ -317,7 +317,7 @@ def test_price_menu_has_2minute_section():
           or "New (F15, owner order 2026-10-08)" in text, "")
     data = CG.parse_price_menu(text)
     rows = data.get("2 minutes") or []
-    check("2-minute table parsed with 12 model rows", len(rows) == 12,
+    check("2-minute table parsed with 11 model rows", len(rows) == 11,
           str(len(rows)))
 
 # ------------------------------------- 2-minute rows derive from 90 s rate --
@@ -325,13 +325,10 @@ def test_price_menu_has_2minute_section():
 def _recompute(kind, rate, res):
     """Same published formula every table uses (menu's own assumptions):
     per-second models: 120 s x rate; Veo: ceil(120/8) clips x clip price;
-    Gemini: ceil(120/10) clips; keyframes = shots x $0.02; one Suno V6
-    generation $0.06; both shapes doubles video+keyframes, music once;
-    retakes = 20% of one shape's video+keyframes."""
+    keyframes = shots x $0.02; one Suno V6 generation $0.06; both shapes
+    doubles video+keyframes, music once; retakes = 20% of one shape's video+keyframes."""
     if kind == "veo":
         shots = math.ceil(120 / 8); video = shots * rate
-    elif kind == "gemi":
-        shots = math.ceil(120 / 10); video = shots * rate
     else:
         shots = math.ceil(120 / 15); video = 120 * rate
     kf = shots * 0.02
@@ -344,19 +341,16 @@ def test_2min_rows_equal_90s_rate_derivation():
              "HappyHorse 1.1 720p": ("ps", 0.1125), "HappyHorse 1.1 1080p": ("ps", 0.145),
              "Hailuo 02 Standard 768P": ("ps", 0.025),
              "Kling 3.0 Omni 720p": ("ps", 0.07), "Kling 3.0 Omni 1080p": ("ps", 0.09),
-             "Gemini Omni Flash 1.1": ("gemi", 0.63),
              "Wan 3.0 720p": ("ps", 0.08), "Wan 3.0 1080p": ("ps", 0.16),
              "Kling 3.0 720p": ("ps", 0.07), "Kling 3.0 1080p": ("ps", 0.09)}
     resmap = {"Hailuo 02 Standard 768P": "768P (no 720p)",
-              "Gemini Omni Flash 1.1": "720p and 1080p (same price)",
               "Veo 3.1 Lite 720p": "720p", "Veo 3.1 Lite 1080p": "1080p",
               "HappyHorse 1.1 720p": "720p", "HappyHorse 1.1 1080p": "1080p",
               "Kling 3.0 Omni 720p": "720p", "Kling 3.0 Omni 1080p": "1080p",
               "Wan 3.0 720p": "720p", "Wan 3.0 1080p": "1080p",
               "Kling 3.0 720p": "720p (std)", "Kling 3.0 1080p": "1080p (pro)"}
     data = CG.parse_price_menu(text)
-    got2 = {((r["model"]) + " " + r["resolution"].split(" (")[0] if r["model"] != "Gemini Omni Flash 1.1"
-             else r["model"]): r for r in data["2 minutes"]}
+    got2 = {r["model"] + " " + r["resolution"].split(" (")[0]: r for r in data["2 minutes"]}
     bad = []
     for key, (kind, rate) in rates.items():
         want_one, want_both, want_ret, want_shots = _recompute(kind, rate, None)
@@ -414,7 +408,7 @@ def test_card_renders_plain_sentences_and_recommended():
           au[0].startswith("Soul Ballad (RECOMMENDED) = "), repr(au[0]))
     vm = card["video_model"]
     check("video-model menu lists every approved model for 60 seconds",
-          len(vm) == 12, repr(vm))
+          len(vm) == 11, repr(vm))
     check("Hailuo 02 Standard 768P present and NOT marked RECOMMENDED",
           any(l.startswith("Hailuo 02 Standard") and "768P" in l
               and "(RECOMMENDED)" not in l for l in vm), repr(vm[6]))
@@ -428,8 +422,8 @@ def test_card_renders_plain_sentences_and_recommended():
           not any("(RECOMMENDED)" in l for l in vm), repr(vm))
     check("every model line carries a price and one plain sentence",
           all("$" in l and l.rstrip().endswith(".") for l in vm), repr(vm[:2]))
-    check("no retired Seedance row is on the video-model menu",
-          not any("Seedance" in l for l in vm), repr(vm))
+    check("no retired Seedance or Gemini Omni row is on the video-model menu",
+          not any("Seedance" in l or "Gemini" in l for l in vm), repr(vm))
     check("card note records the 24.3 ruling",
           "three-question cap applies to the story questions only"
           in card["note"], repr(card["note"]))

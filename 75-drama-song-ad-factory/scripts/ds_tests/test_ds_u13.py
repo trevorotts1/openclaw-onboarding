@@ -774,6 +774,8 @@ def test_r_kie_6_step_5_follows_the_road_and_prime_is_used_only_when_priced(tmp_
     no_h3.write_text(json.dumps(video), encoding="utf-8")
     monkeypatch.setitem(ladder.LISTS, "video", no_h3)
     assert ladder.step5_target(best, {"request": {"model": BEST, "input": {}}})["model"] == PRIME
+    today = SimpleNamespace(order={"quality": "best", "quality_card_version": ladder.CARD_VERSION})
+    assert ladder.step5_target(today, {"request": {"model": BEST, "input": {}}}) is None     # never on today's card
     row = next(m for m in video["models"] if m.get("canonical_model_id") == PRIME)
     row["pricing"]["credits_per_second"] = {}
     row["pricing"]["usd_per_second"] = {}

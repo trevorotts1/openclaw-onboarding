@@ -618,7 +618,7 @@ def test_an_episode_that_is_not_written_yet_can_not_be_gone_on_from(root):
 
 def test_a_first_episode_is_planned_as_it_was(root):
     run = planner.plan(root / "other", u26.ORDER, clock)
-    assert run.order == u26.ORDER and run.items["check-bible"]["waits_for"] == ["bible"]
+    assert run.order == dict(u26.ORDER, quality_card_version=3) and run.items["check-bible"]["waits_for"] == ["bible"]
     assert "brief" not in run.items["bible"]
     planner.work(run)
     assert ledger.Ledger(root / "other", clock).items == run.items

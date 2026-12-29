@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """U35: Ultra, two takes of every piece on HappyWan Prime (scripts/core/engine/video_happywan.py).
 
+Since 2026-12-29 Ultra is on the old quality card alone: a new client is never offered it, and an order that
+was approved with it is made as it was approved.
 R-VID-6  no Prime price in the list: Ultra is not on the card and nothing fails. A 1080P price and no 4K
          price: an Ultra run is made at 1080P and one line says so. With both, 4 pieces are 8 requests in
          one window. Of two takes the one with more passed checks is in the film; on a tie the one that
@@ -75,7 +77,7 @@ class Run(u33.Run):
 
     def __init__(self, folder, monkeypatch, length, script=None, **order):
         super().__init__(folder, monkeypatch, length, script, **dict(
-            {"quality": "ultra", "takes_per_clip": 2}, **order))
+            {"quality": "ultra", "takes_per_clip": 2, "quality_card_version": 2}, **order))
         self.before_beat = self.plant
 
     def plant(self, run):
@@ -138,13 +140,22 @@ def on_the_card(path):
     (None, {}), ({}, {}), ({"720P": 0.1}, {}), ({"4K": 0}, {}), (BOTH_SIZES, {"link": None}),
     (BOTH_SIZES, {"link": "to be read"}), (BOTH_SIZES, {"row": False})])
 def test_u35_a1_with_no_real_price_ultra_is_not_on_the_card(tmp_path, monkeypatch, usd, more):
+    monkeypatch.setattr(video_happywan, "TODAY", u33.OLD_CARD)       # the rule of the card that has Ultra
     path = plant_price(tmp_path, monkeypatch, usd, **more)
     assert video_happywan.ultra(60) is None
     if usd != {"4K": 0}:                                   # shortcut: the card's own look lets a zero pass
         assert not on_the_card(path)
 
 
+def test_u35_a1_todays_card_has_no_ultra_whatever_is_priced(tmp_path, monkeypatch):
+    path = plant_price(tmp_path, monkeypatch, BOTH_SIZES)
+    assert video_happywan.ultra(60) is None and not on_the_card(path)
+    monkeypatch.setattr(video_happywan, "TODAY", u33.OLD_CARD)       # and this check can go red
+    assert video_happywan.ultra(60) and on_the_card(path)
+
+
 def test_u35_a1_the_price_line_is_of_two_takes_and_one_line_says_1080p(tmp_path, monkeypatch):
+    monkeypatch.setattr(video_happywan, "TODAY", u33.OLD_CARD)       # the rule of the card that has Ultra
     path = plant_price(tmp_path, monkeypatch, {"1080P": 0.3})
     told = video_happywan.ultra(60)
     assert told == {"size": "1080P", "usd": 36.0, "price_line":
@@ -188,7 +199,7 @@ def test_u35_a1_an_ultra_run_is_made_at_a_size_that_has_a_price(
     assert end.finished() and run.money() == []            # the price of that size is known: no question
     sent = [s["input"] for s in run.kie.sends if s["model"] == PRIME]
     assert [asks["resolution"] for asks in sent] == [size, size] and end.order["resolution"] == size
-    assert u33.list_problems(PRIME, sent[0], tmp_path) == []
+    assert u33.list_problems(PRIME, sent[0], tmp_path, old_approved=True) == []   # an old-card Ultra order
     # both takes are in the price that was looked at before the first picture
     clips = 2 * 20 * usd[size]
     others = end.items["library"]["run_price_usd"] / 1.15 - clips

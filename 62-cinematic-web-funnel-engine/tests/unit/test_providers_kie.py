@@ -53,7 +53,7 @@ _SKILL_DIR = _TESTS_DIR.parent.parent
 if str(_SKILL_DIR) not in sys.path:
     sys.path.insert(0, str(_SKILL_DIR))
 
-from providers import base, kie  # noqa: E402
+from providers import adapter_bridge, base, kie  # noqa: E402
 
 _FIXTURES_DIR = _TESTS_DIR.parent / "fixtures" / "kie"
 
@@ -433,6 +433,43 @@ class GenerateVideoVeoCreateTaskTests(_ProviderCase):
         self.assertEqual(kie.result_urls_from_callback({"code": 501, "data": {"taskId": "t"}}), [])
 
 
+class GenerateVideoHappyWanTests(_ProviderCase):
+    FRAMES = ("https://fixtures.example/a.png", "https://fixtures.example/b.png")
+
+    def _submit(self, **kw: Any) -> Dict[str, Any]:
+        self.transport.prompt_max = len("a dog in a park")
+        self.provider.generate_video(
+            base.VideoGenerationRequest(prompt="a dog in a park", **kw), use_callback=False
+        )
+        return self.transport.post_calls[-1]["body"]
+
+    def test_body_matches_the_happywan_schema_with_capital_size(self) -> None:
+        for model_id in ("kie-happywan-video", "kie-gemini-omni-video"):  # an old id sends HappyWan too
+            body = self._submit(model_id=model_id, duration_seconds=6, input_urls=self.FRAMES)
+            self.assertEqual(body["model"], "happywan/video")
+            self.assertEqual(body["input"], {
+                "prompt": "a dog in a park", "aspect_ratio": "16:9", "resolution": "480P", "duration": 6,
+                "audio": False, "first_frame_url": self.FRAMES[0], "last_frame_url": self.FRAMES[1],
+            })
+
+    def test_body_fields_are_all_in_skill74s_happywan_schema(self) -> None:
+        listed = next(m for m in adapter_bridge.registry_models() if m["id"] == "happywan/video")["input_fields"]
+        sent = self._submit(model_id="kie-happywan-video", duration_seconds=45, resolution="720p", input_urls=self.FRAMES)["input"]
+        self.assertLessEqual(set(sent), set(listed))
+        self.assertIn(sent["resolution"], listed["resolution"]["enum"])
+        self.assertIn(sent["aspect_ratio"], listed["aspect_ratio"]["enum"])
+        self.assertLessEqual(sent["duration"], listed["duration"]["maximum"])
+
+    def test_out_of_range_values_raise_before_any_http_call(self) -> None:
+        for kw in ({"duration_seconds": 1}, {"duration_seconds": 46}, {"duration_seconds": -1},
+                   {"duration_seconds": 8, "resolution": "1080p"}, {"duration_seconds": 8, "resolution": "4k"},
+                   {"duration_seconds": 8, "aspect_ratio": "2:1"},
+                   {"duration_seconds": 8, "input_urls": self.FRAMES * 2}):
+            with self.assertRaises(base.ProviderTaskError):
+                self.provider.generate_video(
+                    base.VideoGenerationRequest(model_id="kie-happywan-video", prompt="x", **kw))
+        self.assertEqual(len(self.transport.post_calls), 0)
+
 # ---------------------------------------------------------------------------
 # get_task / download_results: Skill 74 wait + save
 # ---------------------------------------------------------------------------
@@ -545,16 +582,16 @@ class EstimateCostTests(_ProviderCase):
         table = kie.parse_pricing_desc(_VEO_PRICING_DESC)
         self.assertEqual(self.provider.registry.get_model("kie-veo3-lite")["price"]["amount_by_resolution"], table["lite"])
 
-    def test_gemini_omni_video_estimate_is_priced_per_second(self) -> None:
-        # gemini-omni-video IS usd_per_second, so duration_seconds must
+    def test_happywan_video_estimate_is_priced_per_second(self) -> None:
+        # happywan/video IS usd_per_second, so duration_seconds must
         # actually multiply the unit price here (the opposite case from
         # Veo above -- proves the unit-aware branch both ways).
         estimate = self.provider.estimate_cost(
-            base.VideoGenerationRequest(model_id="kie-gemini-omni-video", prompt="x", duration_seconds=8)
+            base.VideoGenerationRequest(model_id="kie-happywan-video", prompt="x", duration_seconds=8, resolution="480P")
         )
         self.assertEqual(estimate.unit, "usd_per_second")
-        self.assertEqual(estimate.unit_price, 0.045)  # from Skill 74 per-second price, 720P
-        self.assertEqual(estimate.estimated_total, 0.36)
+        self.assertEqual(estimate.unit_price, 0.05)  # from Skill 74 per-second price, 480P
+        self.assertEqual(estimate.estimated_total, 0.40)
 
 
 # ---------------------------------------------------------------------------

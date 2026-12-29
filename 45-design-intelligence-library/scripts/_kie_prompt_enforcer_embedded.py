@@ -182,10 +182,6 @@ LAST_KNOWN_MAX = {
     "flux-2/pro-text-to-image": 5000,
     "flux-3/klein-edit-image": 5000,
     "flux-3/klein-text-to-image": 5000,
-    "gemini-omni-video": 20000,
-    "google/gemini-omni-flash-1-1": 20000,
-    "google/gemini-omni-flash-1-2": 20000,
-    "google/gemini-omni-flash-1-2-extend": 20000,
     "google/imagen4": 5000,
     "google/imagen4-fast": 5000,
     "google/imagen4-ultra": 5000,
@@ -345,5 +341,6 @@ LAST_KNOWN_MAX = {
 
 def last_known(model):
     """Last-known prompt maxLength for a model id, or None when the id is not in the table."""
-    return LAST_KNOWN_MAX.get(model)
+    # an old Gemini Omni id is made with HappyWan now
+    return LAST_KNOWN_MAX.get("happywan/video" if "gemini-omni" in str(model) else model)
 # <<< END LAST-KNOWN LIMITS

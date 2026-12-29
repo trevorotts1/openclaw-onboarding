@@ -3,11 +3,11 @@
 The client turns on "Make a quick test first" under question 14 and picks 15 or 30 seconds. The run then
 makes the start of the real video before the full spend: the same story, the same pictures, the same
 sound, cut by cut_plan.py at the last gap between lines at or before the asked seconds (R-CUT-2), at the
-test's own road and size (the R-VID-8 table, read from references/quality-modes.json and the model list):
+test's own road and size (the R-VID-8 table, read from the quality card of the order and the model list):
 
     Best (HappyWan)          480P, pieces of 45 s at most      1 piece both sizes
     Lower cost (MiniMax H3)  768P, pieces of 15 s at most      1 piece for 15 s, 2 for 30 s
-    Ultra                    standard HappyWan at 480P, 45 s  1 piece both sizes; the card says the test
+    Ultra (old card alone)   standard HappyWan at 480P, 45 s  1 piece both sizes; the card says the test
                                                                is a preview of the story, not of the 4K sharpness
     Own plan / other maker   the smallest size in its entry, pieces of its longest clip
 
@@ -101,10 +101,6 @@ def wanted(order):
     return {"seconds": said} if said in _sizes() else None
 
 
-def _modes():
-    return timings._json(song.SKILL_ROOT / "references" / "quality-modes.json") or {}
-
-
 def _road(run):
     """The road the full video is made on: its video maker decides, else the quality answer."""
     model, said = reference_planner.video_model(run), ladder._road(run, {})
@@ -132,9 +128,8 @@ def _smallest(row):
 
 def config(run, seconds):
     """What the test is made of on this run's road: {"road", "model", "size", "longest_s", "note"}."""
-    road, modes = _road(run), _modes()
-    mode = next((m for m in list(modes.get("modes") or ()) + [modes.get("ultra") or {}]
-                 if m.get("id") == road), {})
+    road = _road(run)
+    mode = next((m for m in ladder.quality_rows(run.order) if m["id"] == road), {})
     qt = mode.get("quick_test") or {}
     lists = ladder._catalogs()
     if qt.get("model"):

@@ -18,7 +18,8 @@ R-KIE-6, the steps (one ladder per kind, round 0 unless written):
     step 4  clip: split the piece into two shorter pieces on the next line gap; send both
     step 5  clip: the other video model in the list. Best -> MiniMax H3 in 15-second pieces
                  (768P); Ultra -> standard HappyWan at 1080P. No step 5 on the Lower cost and
-                 own-plan roads. HappyWan Prime at step 5 only when its price is in the list.
+                 own-plan roads. HappyWan Prime at step 5 only for an order of the old quality card,
+                 when its price is in the list.
                  Step 5 never changes price or look without asking: a problem card in the three
                  plain parts (R-ERR-1) is opened once per piece and the client's Yes is waited
                  for. On No we keep trying the best one (a 15-minute wait, then step 2 again).
@@ -184,10 +185,36 @@ def _order(run):
     return getattr(run, "order", None) or {}
 
 
+#: The quality card that made an order. Version 3 (2026-12-29): Best is HappyWan at 480P,
+#: 720P at most; Ultra is not offered. An order saved before that (no version, or 2) keeps
+#: the card it was approved on: Best 720P (1080P if saved), Ultra HappyWan Prime.
+CARD_VERSION = 3
+LEGACY_CARD_VERSION = 2
+
+def quality_card_version(order):
+    """The card version of an order; an old order with no version is legacy."""
+    value = (order or {}).get("quality_card_version")
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return LEGACY_CARD_VERSION
+
+def is_legacy_quality(order):
+    """True for an order approved before the 2026-12-29 card change."""
+    return quality_card_version(order) < CARD_VERSION
+
+def quality_rows(order):
+    """The quality choices of the card this order was approved on, Ultra last where it has one."""
+    name = "quality-modes-legacy.json" if is_legacy_quality(order) else "quality-modes.json"
+    card = json.loads((Path(__file__).resolve().parents[3] / "references" / name).read_text(encoding="utf-8"))
+    return card["modes"] + ([card["ultra"]] if "ultra" in card else [])
+
 def _road(run, item):
     model = ((item.get("request") or {}).get("model")) or ""
     if model == VIDEO_BEST:
         return "best"
+    if "gemini-omni" in model:
+        return "best"                            # Gemini Omni is HappyWan now (owner order 2026-12-29)
     if model == VIDEO_PRIME:
         return "ultra"
     if model.startswith("minimax-h3/"):
@@ -234,7 +261,7 @@ def step5_target(run, item, catalogs=None):
     cats = catalogs or _catalogs()
     if _row(cats, "video", VIDEO_OTHER) is not None:
         return {"model": VIDEO_OTHER, "resolution": "768P", "max_s": 15, "card": "lower-cost"}
-    prime = _prime_offer(cats)
+    prime = _prime_offer(cats) if is_legacy_quality(_order(run)) else None
     if prime:
         return dict(prime, card="other")
     return None

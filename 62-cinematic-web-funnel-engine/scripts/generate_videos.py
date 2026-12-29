@@ -193,6 +193,8 @@ def _nearest_valid_duration(target: float, model_entry: Dict[str, Any]) -> int:
 
 
 def _pick_final_resolution(model_entry: Dict[str, Any]) -> str:
+    if model_entry.get("preferred_resolution"):
+        return model_entry["preferred_resolution"]
     available = model_entry.get("output_resolutions") or []
     for pref in _FINAL_RESOLUTION_PREFERENCE:
         if pref in available:
@@ -511,7 +513,7 @@ def generate_draft_clips(
             asset = _paid_video_call(
                 run_dir, state, provider,
                 model_id=model_id, prompt=prompt, aspect_ratio=aspect_ratio,
-                resolution=_DEFAULT_DRAFT_RESOLUTION, duration_seconds=duration,
+                resolution=model_entry.get("preferred_resolution", _DEFAULT_DRAFT_RESOLUTION), duration_seconds=duration,
                 input_urls=(first_url, last_url), purpose="draft_scene",
                 sections=prompt_depth.video_sections(anchor["style_contract"], scene),
                 scene_id=scene_id, from_scene_id=None, to_scene_id=None,
@@ -673,6 +675,7 @@ def generate_final_scene_clips(
             vledger["updated_at"] = _now()
             state.save("video-asset-ledger", vledger)
             return False, f"scene {scene_id!r}: scene-plan generation_model {model_id!r} does not resolve in the registry: {exc}"
+        model_id = model_entry["model_id"]  # a replaced id in an old scene plan is billed and recorded under its new one
 
         try:
             first_url = provider.upload_asset(
@@ -818,6 +821,7 @@ def generate_connector_clips(
             vledger["updated_at"] = _now()
             state.save("video-asset-ledger", vledger)
             return False, f"connector {asset_id!r}: model_id {model_id!r} does not resolve in the registry: {exc}"
+        model_id = model_entry["model_id"]
 
         try:
             # ADR-9 + spec 12.2: input_urls[0] = actual LAST encoded frame of
