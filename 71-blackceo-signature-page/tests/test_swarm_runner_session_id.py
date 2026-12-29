@@ -20,6 +20,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+import page_model  # noqa: E402
 import swarm_runner  # noqa: E402
 
 CLAUDE_RUNTIMES = ("claude-nine", "claude-code")
@@ -264,6 +265,18 @@ class SwarmSessionIdTest(unittest.TestCase):
         self.assertEqual((code, self.noted("openclaw.args")), (2, []), out)
         self.assertIn("update OpenClaw to 2026.8.1 or newer", out)
 
+    def test_a_dated_model_id_is_its_family_and_an_unknown_name_is_not(self):
+        for dated, family in (
+                ("deepseek-v4.1-flash-20261017", "deepseek-flash"), ("deepseek-v4.1-flash-2026-10-17", "deepseek-flash"),
+                ("deepseek-v4.1-flash-1017", "deepseek-flash"), ("deepseek-v4-flash-260423", "deepseek-flash"),
+                ("deepseek-flash-20261224", "deepseek-flash"), ("deepseek-chat-0324", "deepseek-chat"),
+                ("deepseek-v4-" + "pro-20260423:cloud", "deepseek-" + "pro")):
+            self.assertEqual(page_model._family(dated), family, dated)
+        for name in ("deepseek-v4.1-flash-lite-20261017", "deepseek-v4.1-flash-9999", "deepseek-v4.1-flash-20261017-x",
+                     "deepseek-v4.1-flash-2", "deepseek-v5-mini-20261017", "other-flash-20261017"):
+            self.assertNotIn(page_model._family(name), {page_model.PROVEN, *page_model.CANNOT}, name)
+            self.assertIn("is not proven for pages yet", page_model.words_for(name)[1])
+
     def test_a_model_that_cannot_make_a_page_is_named_before_the_first_worker(self):
         def box(model, **more):
             return {"OPENCLAW_MODELS": json.dumps({"resolvedDefault": model, **more})}
@@ -280,7 +293,9 @@ class SwarmSessionIdTest(unittest.TestCase):
             ("claude-nine", {}, "deepseek-chain[1m]", 0, "deepseek-chain, is not proven for pages yet"),
             ("openclaw", box("ollama/deepseek-v4.1-flash:cloud"), None, 0, None),
             ("openclaw", box("openrouter/deepseek/deepseek-v4.1-flash"), None, 0, None),
-            ("openclaw", box("ollama/deepseek-v4-" + "pro:cloud"), None, 2, "cannot see pictures"))
+            ("openclaw", box("ollama/deepseek-v4-" + "pro:cloud"), None, 2, "cannot see pictures"),
+            ("openclaw", box("deepseek/deepseek-v4-" + "pro-20260423"), None, 2, "cannot see pictures"),
+            ("openclaw", box("openrouter/deepseek/deepseek-v4.1-flash-2026-10-17"), None, 0, None))
         for number, (runtime, env, own, expected, words) in enumerate(cases):
             with self.subTest(runtime=runtime, env=env, own=own):
                 (self.machine / ".claude" / "settings.json").write_text(json.dumps({"model": own}), encoding="utf-8")

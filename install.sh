@@ -4354,6 +4354,9 @@ fi
 mkdir -p "$ONBOARDING_DIR"
 _oc_prepare_overlay_links "$TEMP_EXTRACT/openclaw-onboarding-main" "$ONBOARDING_DIR"
 cp -R "$TEMP_EXTRACT/openclaw-onboarding-main/"* "$ONBOARDING_DIR/"
+# This copy only adds, so a re-install kept the retired slide maker here and Step 5 put it back.
+python3 "$TEMP_EXTRACT/openclaw-onboarding-main/23-ai-workforce-blueprint/scripts/remove_old_slide_maker.py" \
+    --skill-dir "$ONBOARDING_DIR/23-ai-workforce-blueprint" || true
 rm -rf "$_OC_DL_DIR"
 _OC_DL_DIR=""
 
@@ -4624,6 +4627,11 @@ for SKILL_DIR in "$ONBOARDING_DIR"/[0-9]*/; do
                 ;;
         esac
     done
+
+    if [ "$SKILL_NAME" = "23-ai-workforce-blueprint" ]; then
+        # The copy above only adds: take out the retired slide maker an older install left here.
+        python3 "${SKILL_DIR%/}/scripts/remove_old_slide_maker.py" --skill-dir "$SKILLS_DIR/$SKILL_NAME" || true
+    fi
 
     if [ "$SKILL_NAME" = "75-drama-song-ad-factory" ]; then
         # Note what this release ships, so a later update can tell an old shipped
