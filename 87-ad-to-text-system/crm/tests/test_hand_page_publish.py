@@ -4,15 +4,19 @@ The journal, the managed client, the owner's yes, Skill 6's gate and the saved-d
 editor, Command Center, the render and the public address are fakes. Nothing live.
 """
 import contextlib
+from datetime import datetime, timedelta, timezone
 import hashlib
+import io
+import json
 import os
+import shutil
 from unittest.mock import MagicMock, patch
 import unittest
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 
 import crm
-from crm import native, publication, page_evidence, registry
+from crm import native, publication, page_evidence, page_seen, registry
 from crm.journal import InstallationBlocked, WriteRefused, open_journal
 from crm.managed import ManagedClient
 from crm.tests import test_page_evidence as base
@@ -23,7 +27,9 @@ ORIGIN, URL = "https://app.example.test", "https://example.test/sms"
 CODE = '<a href="sms:+1-555-010-0100">Text Me Now</a><p>Code ZX1</p>'
 RECORD_URL = "https://backend.leadconnectorhq.com/funnels/page/page1?locationId=loc"
 EDITOR = ORIGIN + "/location/loc/page-builder/page1"  # the address that loads; /v2 never did
-STUCK = "did not clear for the build's browser.*pressing Publish again will not help"
+STUCK = (f"Cloudflare's browser check stopped the build from reading {URL}, so a person must look. Open {URL} on "
+         'your phone. If you see the Text Me Now button, tell your operator "I see the page", then press Retry in '
+         "Command Center.")
 CLICKS = ('in the CRM open Sites, then Funnels, folder "Folder", funnel "Name", step "Name SMS", press Edit, '
           "press Publish, then press Retry")
 
@@ -354,6 +360,160 @@ class HandPagePublishTests(unittest.TestCase):
         capture = {"editorUrl": stored, "evidenceRef": "e", "readback": [{"action": "expect_text"}]}
         self.assertEqual(publication._steps(self.client, self.ui, capture, "readback")["_context"]["start_url"],
                          EDITOR)
+
+    def stuck(self, **editor):
+        """The plain fetch meets Cloudflare's check and it never clears for the managed browser."""
+        self.editor(**editor)
+        self.served = refused()
+        self.browser_receives(answer(**CHECK))
+
+    def statement(self, **changes):
+        facts = {"location": "loc", "page_id": "page1", "url": URL,
+                 "content_digest": self.bindings["pageContentDigest"], "page_version": 2, "stated_by": "Owner",
+                 "approval_ref": "ledger line 1", **changes}
+        return page_seen.record(self.client.state_root, **facts)
+
+    def path(self, page="page1", url=URL, content=None):
+        content = content or self.bindings["pageContentDigest"]
+        return page_evidence.binding(self.client.state_root, "loc", page, url, content)[1] / "owner-seen.json"
+
+    def check(self):
+        return publication.page_operation(self.client, "page-publish", self.plan, self.bindings, False)
+
+    def refuses(self, words=STUCK):
+        with self.assertRaises(InstallationBlocked) as raised:
+            self.step()
+        self.assertIn(words, str(raised.exception))
+        self.assertIsNone(self.kept)
+
+    def test_a_stuck_check_finishes_on_the_owners_own_word(self):
+        self.yes()
+        self.statement()
+        self.stuck()
+        done = self.check()
+        self.assertEqual((done["published"], done["publicRead"], done["pageVersion"]), (True, "owner-seen", 2))
+        self.stuck()
+        self.assertEqual(self.step()["id"], "page1")
+        saved = json.loads(self.path().read_text())
+        self.assertEqual((saved["machineRead"], saved["publicRead"], self.path().stat().st_mode & 0o777),
+                         (False, "blocked by Cloudflare browser check", 0o600))
+
+    def test_a_stuck_check_with_no_statement_says_what_to_do(self):
+        self.yes()
+        self.stuck()
+        self.refuses()
+        self.stuck()
+        with self.assertRaisesRegex(InstallationBlocked, "crm.page_seen record --review .*review.json.*"
+                                                         "--page-version 2 "):
+            self.step()
+
+    def test_a_statement_for_anything_else_is_refused(self):
+        self.yes()
+        other = hashlib.sha256(b"other").hexdigest()
+        cases = {"page": (dict(page_id="page2"), dict(page="page2")),
+                 "address": (dict(url=URL + "x"), dict(url=URL + "x")),
+                 "content": (dict(content_digest=other), dict(content=other)),
+                 "version": (dict(page_version=3), {})}
+        for case, (changes, where) in cases.items():
+            with self.subTest(case):
+                self.path().unlink(missing_ok=True)
+                self.statement(**changes)
+                self.stuck()
+                self.refuses()
+                if where:  # and the same file carried into this page's folder is still refused
+                    shutil.copy(self.path(**where), self.path())
+                    self.stuck()
+                    self.refuses()
+
+    def test_an_old_future_or_altered_statement_is_refused(self):
+        self.yes()
+        now = datetime.now(timezone.utc)
+        cases = {"61 minutes old": dict(statedAt=(now - timedelta(minutes=61)).isoformat()),
+                 "in the future": dict(statedAt=(now + timedelta(minutes=5)).isoformat()),
+                 "no time zone": dict(statedAt=now.replace(tzinfo=None).isoformat()),
+                 "no time": dict(statedAt=None),
+                 "other schema": dict(schema="ats.page-owner-seen.v0"),
+                 "other words": dict(statement="ok"),
+                 "nobody": dict(statedBy=" "),
+                 "no reference": dict(approvalRef=""),
+                 "name not text": dict(statedBy=1),
+                 "version as text": dict(pageVersion="2")}
+        for case, changes in cases.items():
+            with self.subTest(case):
+                document = self.statement()
+                self.path().write_text(json.dumps({**document, **changes}))
+                self.stuck()
+                self.refuses()
+
+    def test_the_statement_is_not_used_when_the_fetch_failed_any_other_way(self):
+        self.yes()
+        self.statement()
+        cases = {"missing": refused(404), "blocked, not a check": refused(mark=None), "redirect": refused(301, None),
+                 "check mark on another status": refused(503), "down": URLError("down"),
+                 "wrong content": CODE.replace("ZX1", "OLD9")}
+        for case, served in cases.items():
+            with self.subTest(case):
+                self.editor()
+                self.served = served
+                self.refuses(CLICKS)
+        for case, after in {"browser reads wrong content": answer(CODE.replace("ZX1", "OLD9")),
+                            "browser gets 404": answer(status=404)}.items():
+            with self.subTest(case):
+                self.stuck()
+                self.browser_receives(answer(**CHECK), after)
+                self.refuses(CLICKS)
+
+    def test_the_crm_record_and_the_saved_draft_are_checked_before_the_statement_is_read(self):
+        self.yes()
+        self.statement()
+        for case, (words, editor) in {"draft": (CLICKS, dict(answer=record("draft"))),
+                                      "other draft": ("do not press Publish", dict(saved=CODE + "<p>x</p>"))}.items():
+            with self.subTest(case), patch.object(page_seen, "seen", return_value=True) as read:
+                self.stuck(**editor)
+                self.refuses(words)
+                read.assert_not_called()
+
+    def test_a_linked_or_shared_statement_file_is_refused(self):
+        self.yes()
+        self.statement()
+        self.path().chmod(0o640)
+        self.stuck()
+        self.refuses()
+        self.path().chmod(0o600)
+        elsewhere = self.path().with_name("elsewhere.json")
+        self.path().rename(elsewhere)
+        self.path().symlink_to(elsewhere)
+        self.stuck()
+        self.refuses()
+        self.statement()  # a new statement replaces the link and leaves its target alone
+        self.assertFalse(self.path().is_symlink())
+
+    def test_a_page_the_build_can_read_ignores_the_statement(self):
+        self.yes()
+        self.statement()
+        done = self.check()
+        self.assertTrue(done["published"])
+        self.assertNotIn("publicRead", done)
+
+    def test_the_operator_command_records_and_shows_the_statement(self):
+        self.yes()
+        review = self.path().with_name("review.json")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            page_seen.main(["record", "--review", str(review), "--page-version", "2", "--stated-by", "Owner",
+                            "--approval-ref", "ledger line 1"])
+            page_seen.main(["show", "--review", str(review)])
+        said = (f"OWNER STATEMENT (what the owner said, not a machine read)\n{URL}\n")
+        self.assertEqual(out.getvalue().count(said), 2)
+        self.assertEqual(out.getvalue().count("page version 2\ncounts now: yes"), 2)
+        self.stuck()
+        self.assertEqual(self.check()["publicRead"], "owner-seen")
+        moved = self.client.state_root / "page-evidence" / "elsewhere"
+        moved.mkdir(mode=0o700)
+        shutil.copy(review, moved / "review.json")
+        with self.assertRaisesRegex(InstallationBlocked, "changed or moved"):
+            page_seen.main(["show", "--review", str(moved / "review.json")])
+        with self.assertRaisesRegex(InstallationBlocked, "all required"):
+            page_seen.main(["record", "--review", str(review), "--page-version", "2"])
 
     def test_it_never_clicks_and_still_needs_the_owner(self):
         with self.assertRaisesRegex(InstallationBlocked, "has not approved"):

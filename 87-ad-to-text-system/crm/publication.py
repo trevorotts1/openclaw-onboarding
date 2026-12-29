@@ -6,6 +6,7 @@ import hashlib
 import importlib
 from pathlib import Path
 import re
+import shlex
 from urllib.parse import urljoin, urlsplit
 
 from .domain import IN_RUN, page_record, recipe_values
@@ -298,20 +299,29 @@ def _hand_publish(client, plan, bindings, capture):
     types = [page_type_at_pointer(record) for record in records]
     if any(kind not in ("published", "live") for kind in types):
         raise InstallationBlocked(f"The newest saved version of your landing page is not published yet, so {click}")
+    version, page_type, owner_seen = records[-1]["pageVersion"], types[-1], {}
     try:
         _public(client, plan, draft[1], False)
-    except _CheckStuck:  # publishing again cannot clear the check
-        raise
+    except _CheckStuck:  # publishing again cannot clear the check: only the owner's own eyes can answer
+        from .page_seen import seen
+        url = plan["url"]
+        if not seen(client.state_root, location, page_id, url, capture["pageContentDigest"], version):
+            review = shlex.quote(str(Path(capture["evidenceRoot"]) / "review.json"))
+            raise InstallationBlocked(
+                f"Cloudflare's browser check stopped the build from reading {url}, so a person must look. Open {url} "
+                'on your phone. If you see the Text Me Now button, tell your operator "I see the page", then press '
+                "Retry in Command Center. Operator, only after the owner has said it: python3 -m crm.page_seen record "
+                f"--review {review} --page-version {version} --stated-by NAME --approval-ref TEXT") from None
+        owner_seen = {"publicRead": "owner-seen"}
     except Exception:
         raise InstallationBlocked(
             f"{plan['url']} does not serve exactly the approved text button and code yet, so {click}") from None
-    version, page_type = records[-1]["pageVersion"], types[-1]
     actual = {"page_id": page_id, "location_id": location, "page_version": version, "page_type": page_type,
               "url": plan["url"], "source": "GET " + path, "observed_at": datetime.now(timezone.utc).isoformat()}
     require_published(capture["approvalRef"], actual, location_id=location, page_id=page_id,
                       evidence_root=capture["evidenceRoot"])
     return {"url": plan["url"], "published": True, "pausedNotice": False,
-            "pageContentDigest": capture["pageContentDigest"], "pageVersion": version}
+            "pageContentDigest": capture["pageContentDigest"], "pageVersion": version, **owner_seen}
 
 
 def _ready(client, name, plan, bindings):
