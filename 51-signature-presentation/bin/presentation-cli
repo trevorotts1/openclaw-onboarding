@@ -791,29 +791,42 @@ def _run_questions(run_dir: Path) -> list[dict]:
             unit = rec.get("unit") if isinstance(rec.get("unit"), str) else "run"
             latest[(rec["id"], unit)] = rec
     out = []
-    for rec in latest.values():
+    for (_, unit), rec in latest.items():
         if rec.get("state") != "open":
             continue
         choices = [{"key": c.get("key"), "label": c.get("label")}
                    for c in (rec.get("choices") or []) if isinstance(c, dict)]
-        out.append({"id": rec.get("id"), "unit": rec.get("unit"),
+        out.append({"id": rec.get("id"), "unit": unit,
                     "question": rec.get("question"), "choices": choices,
                     "recommended": rec.get("recommended")})
     return out
 
 def _run_newest_error(run_dir: Path) -> dict | None:
-    """The newest errors.log row a person should see: {t, message}. Never the code or the detail."""
+    """The newest parseable errors.log row: {t, message}. Never the code or the detail."""
     try:
-        row = json.loads((run_dir / "errors.log").read_text(encoding="utf-8").splitlines()[-1])
-    except (OSError, ValueError, IndexError):
+        lines = (run_dir / "errors.log").read_text(encoding="utf-8").splitlines()
+    except OSError:
         return None
-    return {"t": row.get("t"), "message": row.get("message")} if isinstance(row, dict) else None
+    for line in reversed(lines):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            return {"t": row.get("t"), "message": row.get("message")}
+    return None
 
 def _run_running(run_dir: Path) -> bool:
-    """True while a runner holds the run's lock (the system frees it when its owner dies)."""
-    import fcntl
+    """True while a runner holds the run's lock. Reads only: never creates runner.lock."""
     try:
-        fd = os.open(run_dir / "runner.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        import fcntl
+    except ImportError:
+        return False
+    lock = run_dir / "runner.lock"
+    if not lock.is_file():
+        return False
+    try:
+        fd = os.open(lock, os.O_RDONLY)
     except OSError:
         return False
     try:
