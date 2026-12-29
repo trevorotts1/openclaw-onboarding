@@ -21,6 +21,20 @@ Keep the visit relay on loopback with its own restricted service. Terminate TLS 
 
 Use [EVENTS.md](EVENTS.md) for the receiver socket, signed source, guard, retention and independent reader. Monitor the four service identities, private status counts, daily cursor freshness and durable write receipts. On interruption close intake, reconnect the state volume and reconcile previous writes before restarting the affected worker. Never clear a journal to restart a stalled action.
 
+## Keep a route answering
+
+A route entry stops being claimed 23 hours after it is stamped. `route_keep.py` stamps it again, one campaign per command, only while the entry is enabled and Command Center's own record still has that campaign live at the same revision with enrollment open. Pause, stop, archive and a new revision leave the file untouched, so the entry runs out. It never enables an entry and changes only `observedAt` and `expiresAt`.
+
+Schedule it every hour with the host's scheduler, after the campaign is published, with absolute paths, under the receiver's service account:
+
+```
+17 * * * * /ABSOLUTE/python3 -B /ABSOLUTE/87-ad-to-text-system/route_keep.py /ABSOLUTE/receiver.json /ABSOLUTE/command-center.db CAMPAIGN_ID
+```
+
+The second path is the Command Center database (its `DATABASE_PATH`), opened read only, so this runs on the box that holds it. The command prints `renewed` and exits 0, or prints `disabled`, `not-live` or `changed` and exits 1 without writing; any other failure also writes nothing. Alert on repeated non-zero exits: a live campaign stops answering 23 hours after its last renewal. The box, Command Center, the receiver, its front door and the sending line must all stay up as well. A campaign on a private source also needs that source to keep answering.
+
+After editing the routes file by hand, read it back: an hourly run that lands in the same instant as the save can replace it.
+
 ## Dedicated visitor relay
 
 The public visitor hostname serves one business. Use an unused, proxied hostname separate from the landing page, Command Center, the central app and every other installation. The dedicated Cloudflare Tunnel hostname forwards to the visits process on **127.0.0.1 only**. Keep the machine and loopback namespace private to the trusted connector and service identities. The relay trusts the tunnel to supply the genuine client address and HTTPS indicator. Never publish its port or route other apps through it.
