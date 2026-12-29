@@ -20,10 +20,13 @@ import pytest
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parents[2]
 
-OLD_ENGINE = """import json, pathlib, sys
+OLD_ENGINE = """import json, pathlib, sys, time
 run = pathlib.Path(sys.argv[sys.argv.index("--run-dir") + 1])
 run.mkdir(parents=True, exist_ok=True)
 (run / "old-engine.json").write_text(json.dumps(sys.argv[1:]))
+give_up = time.time() + 30
+while (run / "stay").exists() and time.time() < give_up:
+    time.sleep(0.05)
 """
 
 # Runs one line of launcher code and says what it gave back and what is loaded afterwards.
@@ -68,8 +71,7 @@ class Box:
 
     def old_ready(self, *arguments, setting=None):
         """The same, on a box where the old engine's own start checks let it start."""
-        return self.python(*arguments, setting=setting, PRESENTATION_NOTIFY_CMD="/usr/bin/true",
-                           PRESENTATION_OCR_VERIFY="0", PRESENTATION_ENV_STORE="0")
+        return self.python(*arguments, setting=setting, **OLD_READY)
 
     def call(self, line, setting="new", **more):
         done = self.python("-c", CALL.format(line), str(self.run_dir), setting=setting, **more)
@@ -90,6 +92,12 @@ class Box:
     def old_started(self):
         return (self.run_dir / "old-engine.json").exists()
 
+    def wait_old_started(self, wait=20.0):
+        until = time.time() + wait
+        while not self.old_started and time.time() < until:
+            time.sleep(0.05)
+        return self.old_started
+
 
 @pytest.fixture
 def box(tmp_path):
@@ -98,13 +106,16 @@ def box(tmp_path):
 
 LAUNCHER = ("-m", "presentation_job.launcher")
 
+# What a box needs for the old engine's own start checks to let it start.
+OLD_READY = {"PRESENTATION_NOTIFY_CMD": "/usr/bin/true", "PRESENTATION_OCR_VERIFY": "0",
+             "PRESENTATION_ENV_STORE": "0"}
 
-# ---- the switch unset, or old ----------------------------------------------------------------
 
-@pytest.mark.parametrize("setting", [None, "", "old"])
-def test_unset_or_old_starts_the_old_engine(box, setting):
+# ---- the switch set to old --------------------------------------------------------------------
+
+def test_old_starts_the_old_engine(box):
     done = box.old_ready(*LAUNCHER, "--new", "--run-dir", str(box.run_dir), "--foreground",
-                         setting=setting)
+                         setting="old")
     assert done.returncode == 0, done.stdout + done.stderr
     assert box.old_started
     assert box.new_starts() == []
@@ -132,17 +143,18 @@ def test_an_unknown_value_is_old_and_the_log_says_so(box, setting):
     assert repr(setting) in said[0] and "the old engine is used" in said[0]
 
 
-# ---- the switch set to new --------------------------------------------------------------------
+# ---- the switch unset, or set to new ----------------------------------------------------------
 
+@pytest.mark.parametrize("setting", [None, "", "new"])
 @pytest.mark.parametrize("line", [
     'launcher.dispatch_new(sys.argv[1], "operator", "no such deck type")',
     'launcher.dispatch_resume(sys.argv[1])',
     'launcher.dispatch(sys.argv[1])',
 ])
-def test_new_starts_the_new_runner_and_loads_no_old_engine_module(box, line):
+def test_new_starts_the_new_runner_and_loads_no_old_engine_module(box, line, setting):
     """Nothing here would let the old engine start: no way to send messages is set, the deck type
     is made up and the folder has no state.json. Its checks must not even be asked."""
-    answer, done = box.call(line)
+    answer, done = box.call(line, setting=setting)
     [start] = box.new_starts(wait=20)
     assert start["old_engine"] == []
     assert set(answer["loaded"]) <= DOOR, "the launcher loaded more than the door"
@@ -192,25 +204,44 @@ def test_a_second_start_does_not_make_a_second_runner(box):
         stay.unlink()
 
 
-def test_a_folder_the_old_engine_made(box):
-    """It holds the old engine's state.json with the number of a program that has ended. That file
-    is left alone, no old module is loaded to read it, and the new runner is still seen running."""
+@pytest.mark.parametrize("setting", [None, "", "new", "old"])
+@pytest.mark.parametrize("line", [
+    'launcher.dispatch_resume(sys.argv[1])',
+    'launcher.dispatch(sys.argv[1], resume=True)',
+    'launcher.dispatch(sys.argv[1])',
+])
+def test_a_folder_the_old_engine_made_stays_on_the_old_engine(box, line, setting):
+    """It holds the old engine's state.json: whatever the switch says it finishes on the old engine
+    (the same guard as the canonical entry door), never the new runner. A second resume while it
+    is alive is refused with -2."""
     ended = subprocess.Popen([sys.executable, "-c", ""])
     ended.wait()
     state = box.run_dir / "state.json"
-    state.write_text(json.dumps({"engine_pid": ended.pid, "terminal": "BLOCKED"}))
-    before = state.read_bytes()
+    state.write_text(json.dumps({"engine_pid": ended.pid, "terminal": "BLOCKED",
+                                 "job_id": "pj_old"}))
     stay = box.run_dir / "stay"
     stay.touch()
     try:
-        first, _ = box.call('launcher.dispatch_resume(sys.argv[1])')
-        [start] = box.new_starts(wait=20)
-        assert first["back"] == start["pid"] and set(first["loaded"]) <= DOOR
-        assert state.read_bytes() == before
-        assert box.call('launcher.dispatch_resume(sys.argv[1])')[0]["back"] == -2
-        assert not box.old_started
+        answer, done = box.call(line, setting=setting, **OLD_READY)
+        assert answer["back"] > 0 and box.wait_old_started(), done.stdout + done.stderr
+        assert box.new_starts() == [], "the new runner started on an old state.json folder"
+        kept = json.loads(state.read_text())
+        assert kept["job_id"] == "pj_old" and kept["terminal"] == "BLOCKED"
+        assert box.call('launcher.dispatch_resume(sys.argv[1])', setting=setting,
+                        **OLD_READY)[0]["back"] == -2
     finally:
         stay.unlink()
+
+
+def test_a_folder_the_old_engine_made_and_is_gone_resumes_the_old_engine_foreground(box):
+    ended = subprocess.Popen([sys.executable, "-c", ""])
+    ended.wait()
+    (box.run_dir / "state.json").write_text(json.dumps({"engine_pid": ended.pid,
+                                                        "terminal": "BLOCKED"}))
+    done = box.old_ready(*LAUNCHER, "--resume", "--run-dir", str(box.run_dir), "--foreground",
+                         setting=None)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert box.old_started and box.new_starts() == []
 
 
 @pytest.mark.parametrize("code", [0, 3])
