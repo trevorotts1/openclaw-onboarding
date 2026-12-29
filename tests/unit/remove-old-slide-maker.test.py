@@ -148,7 +148,7 @@ class Box(unittest.TestCase):
     def test_every_older_shipped_version_is_recognised(self):
         rel = "presentation_job/dispatcher.py"
         path = "%s/%s/%s" % (SKILL, SCRIPTS, rel)
-        first = git("log", "--diff-filter=A", "--format=%H", OLD, "--", path).decode().split()[-1]
+        first = git("log", "--full-history", "--diff-filter=A", "--format=%H", OLD, "--", path).decode().split()[-1]
         data = git("show", "%s:%s" % (first, path))
         self.assertNotEqual(data, (self.scripts / rel).read_bytes())
         (self.scripts / rel).write_bytes(data)
@@ -226,6 +226,46 @@ class Box(unittest.TestCase):
             process.wait()
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.left(), [], out)
+
+    def test_a_module_launch_from_outside_the_folder_keeps_its_files(self):
+        sleep = [sys.executable, "-c", "import time; time.sleep(120)"]
+        # Launched as `python -m presentation_job.launcher` from another folder, the old engine is found
+        # through PYTHONPATH; when that cannot be told, the files stay too (doubt counts as running).
+        for env, cwd in ((dict(os.environ, PYTHONPATH=str(self.scripts)), self.home),
+                         ({k: v for k, v in os.environ.items() if k != "PYTHONPATH"}, self.home)):
+            process = subprocess.Popen(sleep + ["-m", "presentation_job.launcher"], cwd=str(cwd), env=env)
+            try:
+                out = self.update()
+                self.assertEqual(self.left(), sorted(GONE), out)
+                self.assertIn("still running", out)
+                self.assertIn("process %d" % process.pid, out)
+            finally:
+                process.kill()
+                process.wait()
+        # A module launch from another folder that has its own copy is not this box's old slide maker.
+        other = self.home / "other"
+        (other / "presentation_job").mkdir(parents=True)
+        process = subprocess.Popen(sleep + ["-m", "presentation_job.launcher"], cwd=str(other),
+                                   env=dict(os.environ, PYTHONPATH=str(other)))
+        try:
+            self.update()
+        finally:
+            process.kill()
+            process.wait()
+        self.assertEqual(self.left(), [])
+
+    def test_a_missing_shared_utils_keeps_everything_without_a_traceback(self):
+        shutil.rmtree(self.skills / "shared-utils")
+        tool = self.skills / SKILL / "scripts/remove_old_slide_maker.py"
+        run = subprocess.run([sys.executable, "-B", str(tool), "--skill-dir", str(self.skills / SKILL),
+                              "--workspace", str(self.home / ".openclaw/workspace")],
+                             env={"PATH": os.environ["PATH"], "HOME": str(self.home), "TMPDIR": str(WORK)},
+                             cwd=str(WORK), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out = run.stdout.decode("utf-8", "replace")
+        self.assertEqual(run.returncode, 0, out)
+        self.assertNotIn("Traceback", out)
+        self.assertIn("cannot load", out)
+        self.assertEqual(self.left(), sorted(GONE))
 
     def test_a_reinstall_cleans_the_saved_copy_and_the_skills_folder(self):
         saved = self.home / ".openclaw/onboarding"

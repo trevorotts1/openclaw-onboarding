@@ -12,7 +12,8 @@ A file is removed only when ALL of this is true:
   3. it really sits inside that folder (nothing is reached through a link that leaves it);
   4. its bytes are a version this repo shipped. A link is judged by its own text, never followed.
 Anything else stays; a listed file with other contents is named, because a person may have
-edited it. Folders are never removed. While the old slide maker is running, everything stays.
+edited it. Folders are never removed. While an old slide maker process is seen using this folder
+(or cannot be told apart from one), everything stays.
 
 reconcile-orphan-library-files.py is not used for this: it reports only by default, knows
 only .md files, and by design cannot reach a department folder.
@@ -92,6 +93,45 @@ def _cwd(pid):
     return next((line[1:] for line in out.splitlines() if line.startswith("n/")), "")
 
 
+def _environ(pid):
+    """A process's environment, or None when it cannot be read."""
+    if os.path.isdir("/proc/self"):
+        try:
+            raw = Path("/proc", pid, "environ").read_bytes()
+            return dict(kv.split("=", 1) for kv in raw.decode("utf-8", "replace").split("\0") if "=" in kv)
+        except OSError:
+            return None
+    try:
+        out = subprocess.run(["ps", "eww", "-p", pid, "-o", "command="],
+                             capture_output=True, timeout=30).stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    # ps prints the command, then the raw environment; a value with spaces runs to the next NAME=.
+    env = dict(re.findall(r"(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=(.*?)(?=\s+[A-Za-z_][A-Za-z0-9_]*=|\s*$)", out))
+    return env or None
+
+
+def _module_from_folder(pid, folder):
+    """Could a `python -m presentation_job...` process be using this folder's copy? Doubt counts as yes."""
+    cwd = _cwd(pid)
+    if not cwd:
+        return True
+    if _inside(cwd, folder):
+        return True
+    env = _environ(pid)
+    if env is None:
+        return True
+    for entry in [cwd] + (env.get("PYTHONPATH") or "").split(os.pathsep):
+        if not entry:
+            continue
+        if not os.path.isabs(entry):
+            entry = os.path.join(cwd, entry)
+        package = os.path.join(entry, "presentation_job")
+        if os.path.isdir(package):
+            return _inside(package, folder)  # Python imports the first presentation_job it finds
+    return True  # not on a path we can see: cannot prove it is another copy
+
+
 def running_from(folder, listed):
     """The pid of an old slide maker process using this folder, or None. Doubt counts as running."""
     engine = [rel for rel in listed if not rel.startswith("tests/")]
@@ -101,10 +141,8 @@ def running_from(folder, listed):
     for pid, command in _processes():
         found = script.search(command)
         if not found or "python" not in command[:found.start()].lower():
-            if module.search(command):
-                cwd = _cwd(pid)
-                if not cwd or _inside(cwd, folder):
-                    return pid
+            if module.search(command) and _module_from_folder(pid, folder):
+                return pid
             continue
         # ps does not quote, and folders have spaces: try every word start as the path's start.
         cwd, resolved = _cwd(pid), False
@@ -151,9 +189,21 @@ def clean(folder, home, listed, links):
         say("removed %d old slide maker file(s) from %s" % (removed, folder))
 
 
+def _load_crw():
+    """create_role_workspaces from this skill folder, or None (named in one line) when it cannot load."""
+    try:
+        import create_role_workspaces
+    except Exception as exc:
+        say("nothing done: create_role_workspaces cannot load (%s); the next update tries again" % exc)
+        return None
+    return create_role_workspaces
+
+
 def clean_install(home, folders, release, listed, links):
     """`folders[0]` holds the real scripts; the others hold links to them."""
-    import create_role_workspaces as crw
+    crw = _load_crw()
+    if crw is None:
+        return
     if not any(os.path.lexists(Path(f, rel)) for f in folders for rel in listed):
         return
     if not (release / "runner" / "scheduled.py").is_file() or \
@@ -244,10 +294,11 @@ def main(argv=None):
         if (skill / SCRIPTS).is_dir():
             clean_install(skill, [skill / SCRIPTS, skill / OLD_LINKS], release, listed, links)
     if args.workspace:
-        import create_role_workspaces as crw
-        dept = crw.resolve_dept_dir(Path(args.workspace) / "departments", "presentations")
-        if dept and (dept / "scripts").is_dir():
-            clean_install(dept, [dept / "scripts"], release, listed, links)
+        crw = _load_crw()
+        if crw is not None:
+            dept = crw.resolve_dept_dir(Path(args.workspace) / "departments", "presentations")
+            if dept and (dept / "scripts").is_dir():
+                clean_install(dept, [dept / "scripts"], release, listed, links)
     return 0
 
 
