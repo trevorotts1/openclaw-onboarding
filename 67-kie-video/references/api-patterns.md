@@ -6,7 +6,7 @@ Authoritative Source: First-party research dated 2026-08-26 (`docs.kie.ai`, curl
 
 ## 1. Unified Market API (`api_family: "kie-market"`)
 
-All generic KIE video models (Wan, Kling, PixVerse, MiniMax, HappyHorse, Gemini Omni) share a standardized asynchronous job protocol.
+All generic KIE video models (Wan, Kling, PixVerse, MiniMax, HappyHorse, HappyWan) share a standardized asynchronous job protocol.
 
 ### A. Create Task: `POST https://api.kie.ai/api/v1/jobs/createTask`
 - **Headers:**

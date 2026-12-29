@@ -203,7 +203,7 @@ def kinds(run):
 
 # ── BOTH-1: the plan ────────────────────────────────────────────────────────
 
-ORDER = dict(u33.ORDER, video="music", length_s=60)
+ORDER = dict(u33.ORDER, video="music", length_s=60, quality_card_version=3)
 
 
 @pytest.mark.parametrize("more", [{}, {"takes_per_clip": 2}, {"video": "tv", "see": ["pictures"]}],
@@ -235,7 +235,8 @@ def test_both_1_the_plan_has_one_more_clip_for_every_clip_and_one_more_join(tmp_
     run = planner.plan(tmp_path / "both", dict(order, shape="both"))
     assert planner.items(run.order) == both and list(run.items) == [row["id"] for row in both]
     assert run.order["takes_per_clip"] == 2 * order["takes_per_clip"]
-    assert planner.plan(tmp_path / "one", dict(order, shape="16:9")).order == dict(order, shape="16:9")
+    assert planner.plan(tmp_path / "one", dict(order, shape="16:9")).order == dict(
+        order, shape="16:9", quality_card_version=3)                   # today's quality card, and nothing else
 
 
 # ── BOTH-1: two finished videos ─────────────────────────────────────────────
@@ -400,7 +401,7 @@ def test_both_1_one_long_scene_goes_on_from_the_piece_before_in_the_same_shape(s
 
 @needs_ffmpeg
 def test_both_1_the_better_take_is_picked_in_each_shape_by_itself(studio):
-    run = studio(20, quality="ultra", takes_per_clip=2, shape="both").song(20, u33.sung(20))
+    run = studio(20, quality="ultra", quality_card_version=2, takes_per_clip=2, shape="both").song(20, u33.sung(20))
     fine, bad = {"pass": True, "failed": [], "mouth": []}, {"pass": True, "failed": ["place"], "mouth": []}
     for name, look in {"clip-01": bad, "clip-01-take-2": fine, "clip-01-wide": fine,
                        "clip-01-wide-take-2": bad}.items():
@@ -490,7 +491,7 @@ def test_both_1_mouths_and_a_change_stay_in_their_shape_and_a_change_is_one_prom
 
 @needs_ffmpeg
 def test_both_1_after_a_change_the_better_take_is_picked_again_in_each_shape(tmp_path, monkeypatch):
-    run = u39.Run(tmp_path, monkeypatch, quality="ultra", takes_per_clip=2, shape="both")
+    run = u39.Run(tmp_path, monkeypatch, quality="ultra", quality_card_version=2, takes_per_clip=2, shape="both")
     try:
         run.kie.on(u33.PRIME, data=u33.video(41, 41, "red"), ext=".mp4")
         run.kie.rules.insert(0, run.kie.rules.pop())
@@ -510,7 +511,7 @@ def test_both_1_after_a_change_the_better_take_is_picked_again_in_each_shape(tmp
 def test_both_1_two_takes_in_two_shapes_are_two_choices_for_the_mouths(tmp_path, monkeypatch):
     """lipsync.py picks the better take of each shape: with the four in one heap it would pick two of one take."""
     monkeypatch.setenv("OPENCLAW_HOME", str(tmp_path))
-    run = planner.plan(tmp_path / "run", dict(ORDER, length_s=20, quality="ultra", takes_per_clip=2, shape="both"))
+    run = planner.plan(tmp_path / "run", dict(ORDER, length_s=20, quality="ultra", quality_card_version=2, takes_per_clip=2, shape="both"))
     (run.folder / "cut-plan.json").write_text(json.dumps({"length_s": 20, "pieces": [
         {"piece": 1, "start": 0.0, "end": 20.0, "length_s": 20.0, "ask_s": 20, "lines": []}]}))
     clips = [name for name, item in run.items.items() if item["kind"] == "clip"]
@@ -594,7 +595,7 @@ def test_both_2_the_second_set_of_clips_is_in_the_estimate_and_in_the_limit(stud
         price[shape] = end.items["library"]["run_price_usd"]
         assert len(run.kie.sends) == 2 * (1 + (shape == "both"))
     second = ladder.twin_price_usd(None, {"request": {"model": u33.STANDARD, "input": {
-        "duration": 60, "resolution": "720P"}}})
+        "duration": 60, "resolution": "480P"}}})
     assert price["both"] - price["9:16"] == pytest.approx(1.15 * second, abs=0.02)
 
     limit = limit_shown("9:16")                                        # enough for one set and not for two

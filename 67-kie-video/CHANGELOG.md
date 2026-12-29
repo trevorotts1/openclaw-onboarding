@@ -4,6 +4,14 @@ All notable changes to this skill are documented here.
 
 ---
 
+## [v2.1.22] - 2026-12-29 - Gemini Omni is no longer used: every HappyWan name and old Gemini Omni name is happywan/video
+
+- `models.json`: removed the `gemini-omni-video` row; 35 -> 34 models. The `happywan/video` row now carries `default_resolution` 480P, `max_resolution` 720P, its size rule and its `input_fields` list. KIE's own list is unchanged.
+- `scripts/select_video_model.py`: the `happywan` family replaces `gemini-omni-video`; any HappyWan or Gemini Omni name (Prime, flash, 1.1, 1.2, slash ids) resolves to `happywan/video`, the character-consistency route too; HappyWan Prime is never selected. The result's `resolution` is 480P unless a size is asked for, 720P at most (a dearer size is brought down and a note says so). Self-test 56 -> 72 cases.
+- `scripts/normalize_alias.py`: HappyWan and Gemini Omni aliases normalise to `happywan`; `FAMILY_OF` maps `happywan` to `happywan/video`.
+- `scripts/validate_payload.py`: Gemini Omni payloads are refused with the HappyWan replacement named; a HappyWan payload must carry 480P or 720P in capitals, a whole-second duration, and only its own field names, and never a frame with references. 32 -> 43 cases.
+- `scripts/validate_prompt.py`: an old Gemini Omni id is judged as `happywan/video` (20,000). Docs, `wire.sh` and `CORE_UPDATES.md` updated to 34 models.
+
 ## [v2.1.21] - 2026-12-26 - Runway retired from the picker; veo3_lite carries the 5,000 owner prompt cap
 
 - `models.json`: removed the `runway` (Runway Dedicated) row (docs.kie.ai/runway-api/generate-ai-video says "Runway is no longer available on Kie.ai", deprecated: true). 36 -> 35 models. Added `"owner_prompt_cap_chars": 5000` to the `veo3_lite` row (same value the retired `veo3_fast` row carried; KIE says use veo3_lite, so the owner cap follows it). A live probe is no longer needed: no LIVE_PROBE_REQUIRED row remains.

@@ -1,4 +1,11 @@
 # Changelog — Cinematic and Web Funnel Engine (Skill 62)
+## v2.1.16 - 2026-12-29 - Gemini Omni is no longer used: HappyWan Video, 480P by default, 720P at most
+
+- `providers/model-registry.json`: `kie-gemini-omni-video` replaced by `kie-happywan-video` (`happywan/video`, wire schema `happywan`). Sizes 480p (preferred) and 720p only, priced $0.05/s and $0.10/s from Skill 74's listed rates; duration 2-45 s; first and last frame fields. `model_aliases` maps `kie-gemini-omni-video` and `gemini-omni-video` to it, so a saved scene plan keeps working.
+- `providers/kie.py` `_happywan_input`: the HappyWan createTask body (capital size, whole-second duration, `audio`, `first_frame_url` / `last_frame_url`); an unlisted size, out-of-range length or unknown aspect ratio refuses before any HTTP call. `providers/base.py` `price_for`: a size outside the model's offered sizes gets no price, so 1080p (a size KIE sells and this skill does not use) still fails the paid gate.
+- `scripts/generate_videos.py`: draft and final clips use the model entry's `preferred_resolution` (480p); a scene plan naming the old id is billed and recorded as `kie-happywan-video`. Final video is now priced and passes the gate.
+- Tests: draft and final both priced and sent as `happywan/video` 480P; an unlisted size refused; old alias resolves; body fields all in Skill 74's HappyWan schema.
+
 ## v2.1.15 - 2026-12-28 - Use listed Skill 74 rates and availability
 
 - Unlisted rows are deprecated. Missing lists cannot verify a local price. Read exact per-image and per-second rates; token-billed images remain unverified for paid calls.

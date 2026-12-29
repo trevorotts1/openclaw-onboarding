@@ -215,16 +215,20 @@ def library(bible_text, plan_text="", order=None):
 # ── the pictures of one piece (R-REF-3) ─────────────────────────────────────
 
 def _quality(run):
-    """What quality-modes.json says about the quality this client picked."""
-    modes = json.loads((song.SKILL_ROOT / "references" / "quality-modes.json").read_text(
-        encoding="utf-8"))
-    return next((mode for mode in modes["modes"] + [modes["ultra"]]
+    """What the quality card of this order says about the quality this client picked."""
+    return next((mode for mode in ladder.quality_rows(run.order)
                  if mode["id"] == ladder._road(run, {})), {})
 
 
 def video_model(run):
-    """The video maker of this run: the client's own pick, else the one of the quality answer."""
-    return run.order.get("video_model") or _quality(run).get("video_model")
+    """The video maker of this run: the client's own pick, else the one of the quality answer.
+    An old Gemini Omni order is made with HappyWan, and HappyWan Prime is only for an order of the
+    old quality card (owner order 2026-12-29)."""
+    model = run.order.get("video_model") or _quality(run).get("video_model")
+    if "gemini-omni" in str(model or "") or (
+            model == ladder.VIDEO_PRIME and not ladder.is_legacy_quality(run.order)):
+        return ladder.VIDEO_BEST
+    return model
 
 
 def most(model):

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""U08, rule R-VID-1: the quality data file holds Best, Lower cost and Ultra.
+"""U08, rule R-VID-1: the quality data file holds Best and Lower cost.
 
-Best is HappyWan at 720P (1080P one tap away under Which tools?; 480P only for
-a quick test), Lower cost is MiniMax H3, and Ultra is HappyWan Prime, shown
-only when the model list holds its price. The card comes from the data file
+Best is HappyWan at 480P (720P at most), Lower cost is MiniMax H3, and Ultra is
+not offered (owner order 2026-12-29). The old card, quality-modes-legacy.json,
+is kept for the orders that were approved on it: Best at 720P, and Ultra on
+HappyWan Prime, shown only when the model list holds its price. The card comes from the data file
 through the skill's own reader (quality_modes.mode_gate); changing the data
 file changes the card with no code edit. No Kling id is in the data. The
 5,000-character prompt floor and the 5,000 to 6,800 band are gone. Every
@@ -36,6 +37,7 @@ import pytest
 SKILL = Path(__file__).resolve().parents[2]
 SKILLS = SKILL.parent
 DATA = SKILL / "references" / "quality-modes.json"
+OLD = SKILL / "references" / "quality-modes-legacy.json"          # the card of the orders before 2026-12-29
 TIME_BUDGETS = SKILL / "references" / "time-budgets.json"
 RUNBOOK = SKILL / "references" / "stage-runbook.md"
 READER = SKILL / "scripts" / "core" / "quality_modes" / "mode_gate.py"
@@ -53,14 +55,14 @@ def _write(path, doc):
     path.write_text(json.dumps(doc, indent=1), encoding="utf-8")
 
 
-def _install(tmp_path):
+def _install(tmp_path, data=DATA):
     """A clean install: the quality data file, the one reader that reads it and
     Skill 67's model list, freshly copied into a new scratch folder."""
     skills = tmp_path / "skills"
     (skills / DATA_REL).parent.mkdir(parents=True)
     (skills / READER_REL).parent.mkdir(parents=True)
     (skills / LIST_REL).parent.mkdir(parents=True)
-    shutil.copy(DATA, skills / DATA_REL)
+    shutil.copy(data, skills / DATA_REL)
     shutil.copy(READER, skills / READER_REL)
     shutil.copy(LIST67, skills / LIST_REL)
     return skills
@@ -159,8 +161,20 @@ def test_r_vid_1_card_shows_best_and_lower_cost(tmp_path):
     assert rows[1]["video_model"] == "minimax-h3/reference-to-video"
 
 
-def test_r_vid_1_ultra_only_when_its_price_is_in_the_model_list(tmp_path):
+def test_r_vid_1_todays_card_never_has_ultra_or_prime(tmp_path):
     skills = _install(tmp_path)
+    MG = _reader(skills)
+    doc, models_doc = _data(skills), _models(skills)
+    _set_prime_price(models_doc, "4K", 0.40, 80)            # a full price brings it back on no card
+    _write(skills / LIST_REL, models_doc)
+    assert "ultra" not in doc and ultra_on_card(doc, skills) is None
+    assert [r["label"] for r in card(MG, doc, skills)] == ["Best", "Lower cost"]
+    assert "happywan/video-prime" not in model_ids(doc)
+    assert doc["quality_card_version"] == 3 and "quality_card_version" not in json.loads(OLD.read_text())
+
+
+def test_r_vid_1_ultra_only_when_its_price_is_in_the_model_list(tmp_path):
+    skills = _install(tmp_path, OLD)
     MG = _reader(skills)
     doc, models_doc = _data(skills), _models(skills)
 
@@ -192,7 +206,7 @@ def test_r_vid_1_ultra_only_when_its_price_is_in_the_model_list(tmp_path):
 
 
 def test_r_vid_1_the_ultra_price_rule_comes_from_the_data_file(tmp_path):
-    skills = _install(tmp_path)
+    skills = _install(tmp_path, OLD)
     doc, models_doc = _data(skills), _models(skills)
     _set_prime_price(models_doc, "4K", 0.40, 80)
     _write(skills / "alt" / "models.json", models_doc)
@@ -211,20 +225,22 @@ def test_r_vid_1_the_ultra_price_rule_comes_from_the_data_file(tmp_path):
     assert ultra_on_card(doc, skills)["resolution"] == "4K"
 
 
-# ── R-VID-1: Best sends resolution 720P when nothing else is picked ──────────
-def test_r_vid_1_best_sends_720P_when_nothing_else_is_picked(tmp_path):
-    skills = _install(tmp_path)
+# ── R-VID-1: Best sends resolution 480P when nothing else is picked ──────────
+@pytest.mark.parametrize("data, size, most", [(DATA, "480P", "720P"), (OLD, "720P", "1080P")])
+def test_r_vid_1_best_sends_the_size_of_its_card_when_nothing_else_is_picked(tmp_path, data, size, most):
+    skills = _install(tmp_path, data)
     MG = _reader(skills)
     doc = _data(skills)
     best = next(m for m in doc["modes"] if m["id"] == "best")
-    # nothing picked -> the default / recommended mode is Best on HappyWan at 720P
+    # nothing picked -> the default / recommended mode is Best on HappyWan at the card's size
     row = MG.resolve_mode("default")
     assert (row["id"], row["video_model"], row["resolution"]) == (
-        "best", "happywan/video", "720P")
+        "best", "happywan/video", size)
     for picked in ("Best", "best", "Best (recommended)", "1. Best"):
-        assert MG.resolve_mode(picked)["resolution"] == "720P"
-    # 1080P is one tap away behind Which tools?, never the default; 480P is quick-test only
-    assert best["one_tap_away"] == {"resolution": "1080P", "behind": "which_tools"}
+        assert MG.resolve_mode(picked)["resolution"] == size
+    # nothing above the most; the old card had 1080P one tap away behind Which tools?, never the default
+    assert (best["max_resolution"], best["sizes"][-1]) == (most, most)
+    assert best.get("one_tap_away") == ({"resolution": "1080P", "behind": "which_tools"} if data == OLD else None)
     assert best["quick_test"]["size"] == "480P"
     assert [m["id"] for m in doc["modes"] if m.get("default")] == ["best"]
     assert [m["id"] for m in doc["modes"] if m.get("recommended")] == ["best"]
@@ -252,8 +268,26 @@ def test_r_vid_1_changing_the_data_file_changes_the_card(tmp_path):
 
 
 # ── R-VID-1: ids, sizes and quick tests ──────────────────────────────────────
-def test_r_vid_1_sizes_come_from_the_model_list_and_quick_tests_use_the_lowest(tmp_path):
+def test_r_vid_1_todays_sizes_stop_at_the_most_the_model_list_allows(tmp_path):
     skills = _install(tmp_path)
+    doc = _data(skills)
+    rows = {m["canonical_model_id"]: m for m in _models(skills)["models"]}
+    for row in doc["modes"]:
+        listed = rows[row["video_model"]]
+        made, top = listed["resolutions"], listed.get("max_resolution")
+        assert row["sizes"] == made[:made.index(top) + 1 if top else None], row["id"]
+        assert row["quick_test"]["size"] == rows[row["quick_test"]["model"]]["resolutions"][0], row["id"]
+        if row["id"] == "best":                              # every size of HappyWan has a listed price
+            usd = listed["pricing"]["usd_per_second"]
+            assert listed["pricing"]["source_url"] and all(usd[size] > 0 for size in row["sizes"])
+            assert usd[row["resolution"]] == min(usd.values())         # and the usual one is the cheapest
+    assert [(r["video_model"], r["resolution"], r["quick_test"]["size"]) for r in doc["modes"]] == [
+        ("happywan/video", "480P", "480P"), ("minimax-h3/reference-to-video", "768P", "768P")]
+    assert [r["quick_test"]["pieces"] for r in doc["modes"]] == [{"15": 1, "30": 1}, {"15": 1, "30": 2}]
+
+
+def test_r_vid_1_sizes_come_from_the_model_list_and_quick_tests_use_the_lowest(tmp_path):
+    skills = _install(tmp_path, OLD)
     doc = _data(skills)
     rows = {m["canonical_model_id"]: m for m in _models(skills)["models"]}
     modes = doc["modes"] + [doc["ultra"]]
@@ -279,7 +313,7 @@ def test_r_vid_1_sizes_come_from_the_model_list_and_quick_tests_use_the_lowest(t
 def model_ids(doc):
     """Every video model id the quality data can hand the engine."""
     ids = set()
-    for row in doc["modes"] + [doc["ultra"]]:
+    for row in doc["modes"] + ([doc["ultra"]] if "ultra" in doc else []):
         if row.get("video_model"):
             ids.add(row["video_model"])
         qt = row.get("quick_test") or {}
@@ -296,8 +330,9 @@ def kling_ids(doc):
     return named
 
 
-def test_r_vid_1_no_kling_id_can_be_sent(tmp_path):
-    skills = _install(tmp_path)
+@pytest.mark.parametrize("data", [DATA, OLD])
+def test_r_vid_1_no_kling_id_can_be_sent(tmp_path, data):
+    skills = _install(tmp_path, data)
     MG = _reader(skills)
     doc = _data(skills)
     assert kling_ids(doc) == []
@@ -311,7 +346,7 @@ def test_r_vid_1_no_kling_id_can_be_sent(tmp_path):
     planted["modes"][0]["video_model"] = "kling-3.0/video"
     assert "kling-3.0/video" in kling_ids(planted)
     planted = copy.deepcopy(doc)
-    planted["ultra"]["quick_test"]["model"] = "kling/v2-5-turbo-image-to-video-pro"
+    planted.get("ultra", planted["modes"][1])["quick_test"]["model"] = "kling/v2-5-turbo-image-to-video-pro"
     assert "kling/v2-5-turbo-image-to-video-pro" in kling_ids(planted)
 
 

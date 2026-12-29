@@ -1,9 +1,9 @@
 # QC Checklist: KIE Video (Skill 67)
 
 ## 1. Purpose
-Enables the agent to generate videos through the KIE.ai API across 35 video models
+Enables the agent to generate videos through the KIE.ai API across 34 video models
 (Wan 3.0/2.7, Kling 3.0 Omni/3.0/2.6/2.5 Turbo,
-PixVerse V6, MiniMax H3, HappyHorse 1.1/1.0, Gemini Omni Video,
+PixVerse V6, MiniMax H3, HappyHorse 1.1/1.0, HappyWan,
 Veo 3.1 Lite Dedicated), with machine-readable registry, model-aware prompt validation
 (Rules A–E), payload validation before dispatch, async createTask/dedicated dispatch,
 recordInfo/callback waiting, and MANDATORY multi-frame visual QC (Frame 0, Midpoint, Final Frame).
@@ -13,7 +13,7 @@ recordInfo/callback waiting, and MANDATORY multi-frame visual QC (Frame 0, Midpo
       `INSTRUCTIONS.md`, `EXAMPLES.md`, `CORE_UPDATES.md`, `CHANGELOG.md`,
       `QC.md`, `PREREQS.json`, `models.json`, `references/`, `scripts/`,
       `wire.sh`, `skill-version.txt`.
-- [ ] `models.json` parses as valid JSON; exactly 37 models; no duplicate canonical_model_id;
+- [ ] `models.json` parses as valid JSON; exactly 34 models; no duplicate canonical_model_id;
       every entry has `source_url`, `last_verified_at`, and `cap_status`.
 - [ ] The skill package zip does NOT contain `wire.sh` (installers are not shipped in the bundle).
 - [ ] `skill-version.txt` reads `v2.1.1`.

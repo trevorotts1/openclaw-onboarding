@@ -126,10 +126,10 @@ REGISTRY = {
         },
         "default": "t2v",
     },
-    "gemini-omni-video": {
-        "name": "Gemini Omni Video",
+    "happywan": {
+        "name": "HappyWan Video",
         "routes": {
-            "all": {"canonical_model_id": "gemini-omni-video", "task": "multimodal-video"},
+            "all": {"canonical_model_id": "happywan/video", "task": "multimodal-video"},
         },
         "default": "all",
     },
@@ -240,11 +240,8 @@ ALIASES = {
     "happyhorse 1.0": "happyhorse",
     "happyhorse": "happyhorse",
     "happy horse": "happyhorse",
-    # Gemini Omni Video
-    "gemini-omni-video": "gemini-omni-video",
-    "gemini omni video": "gemini-omni-video",
-    "gemini omni": "gemini-omni-video",
-    "gemini video": "gemini-omni-video",
+    # Gemini Omni is no longer used (HAPPYWAN_NAMES catches its other names)
+    "gemini video": "happywan",
     # Veo Dedicated
     "veo3_fast": "veo3",
     "veo3_lite": "veo3",
@@ -259,6 +256,9 @@ ALIASES = {
     "veo lite": "veo3",
     "veo": "veo3",
 }
+
+# Owner order 2026-12-29: any HappyWan or old Gemini Omni name is happywan/video, never Prime.
+HAPPYWAN_NAMES = re.compile(r"\b(?:happy ?wan|gemini[ _-]omni)\b")
 
 MODEL_TO_FAMILY = {}
 for fam, spec in REGISTRY.items():
@@ -361,6 +361,9 @@ def family_from_text(text):
     model_id = match_canonical(norm)
     if model_id:
         return MODEL_TO_FAMILY[model_id], model_id, model_id
+    happywan = HAPPYWAN_NAMES.search(norm)
+    if happywan:
+        return "happywan", "happywan/video", happywan.group(0)
     alias, fam = match_alias(norm)
     if fam:
         return fam, None, alias
@@ -392,7 +395,7 @@ def autonomous_route(request):
 
     # 5. Character consistency / character slots
     if re.search(r"\b(character slot|character slots|character[- ]consistent|char_id)\b", norm):
-        return "gemini-omni-video", "gemini-omni-video"
+        return "happywan", "happywan/video"
 
     # 6. High resolution 2K native
     if res == "2k" or re.search(r"\b2k\b", norm):
@@ -429,6 +432,12 @@ def choose_answer(family, request, explicit_model_id):
     task = detect_task(request)
     res = detect_resolution(request)
     dur = detect_duration(request)
+
+    # --- HappyWan ---
+    if family == "happywan":
+        old = re.search(r"gemini|prime", norm)
+        return _ok(routes["all"]["canonical_model_id"], "HappyWan Video route" + (
+            "; Gemini Omni and HappyWan Prime are no longer used" if old else ""))
 
     # If explicit canonical model id matched in request, check validity and return it
     if explicit_model_id:
@@ -513,10 +522,6 @@ def choose_answer(family, request, explicit_model_id):
         if task == "image-to-video" or re.search(r"\b(image to video|i2v|image)\b", norm):
             return _ok(routes["i2v"]["canonical_model_id"], "HappyHorse 1.0 image-to-video route")
         return _ok(routes["t2v"]["canonical_model_id"], "HappyHorse 1.0 text-to-video route")
-
-    # --- Gemini Omni Video ---
-    if family == "gemini-omni-video":
-        return _ok(routes["all"]["canonical_model_id"], "Gemini Omni Video route")
 
     # --- Veo Dedicated: KIE sells only the Lite tier (veo3/veo3_fast unavailable since 2026-12-09) ---
     if family == "veo3":
@@ -720,9 +725,21 @@ def clip_plan_note(model_id, dur):
     n = int(-(-dur // max_dur))  # ceil without importing math
     return (
         f"target {dur}s exceeds {model_id} max {int(max_dur) if max_dur == int(max_dur) else max_dur}s; "
-        f"plan {n} clips (N = ceil({dur}/{int(max_dur) if max_dur == int(max_dur) else max_dur})) or choose a "
-        f"longer-max model (Wan 3.0 reaches 30s)"
+        f"plan {n} clips (N = ceil({dur}/{int(max_dur) if max_dur == int(max_dur) else max_dur}))"
+        + (" or choose a longer-max model (HappyWan reaches 45s)" if max_dur < 45 else "")
     )
+
+
+def happywan_size(model_id, asked):
+    """(size to send, note) for a model with an owner size limit in models.json; other models pass through."""
+    entry = registry_by_id().get(model_id) or {}
+    top = entry.get("max_resolution")
+    if not top:
+        return asked, None
+    number = {"2k": 1440, "4k": 2160}.get(asked) or int(re.sub(r"\D", "", asked or "") or 0)
+    size = top if number >= int(top[:-1]) else entry["default_resolution"]
+    note = "%s is made at %s at most: %s brought down to %s" % (model_id, top, asked, size)
+    return size, note if number > int(top[:-1]) else None
 
 
 def _refuse_unknown_model(mid):
@@ -787,13 +804,16 @@ def select(request):
     note = clip_plan_note(ans["selected_model_id"], dur)
     if note:
         notes.append(note)
+    size, size_note = happywan_size(ans["selected_model_id"], detect_resolution(request))
+    if size_note:
+        notes.append(size_note)
 
     return {
         "request": request,
         "selected_model_id": ans["selected_model_id"],
         "selected_family": family,
         "task": detect_task(request),
-        "resolution": detect_resolution(request),
+        "resolution": size,
         "duration": dur,
         "compatibility": "full" if ans["valid"] else "conflict",
         "reason": ans["reason"],
@@ -868,8 +888,15 @@ SELFTEST_CASES = [
     ("happyhorse text to video scene", "happyhorse/text-to-video", True, None),
     # 30. HappyHorse 1.0 Edit
     ("happyhorse video edit modification", "happyhorse/video-edit", True, None),
-    # 31. Gemini Omni Video
-    ("gemini omni video with character slots and voice sync", "gemini-omni-video", True, None),
+    # 31. Every HappyWan and old Gemini Omni name, and character work, is happywan/video
+    ("happywan video of a dancer", "happywan/video", True, None),
+    ("happy wan prime at 4k", "happywan/video", True, None),
+    ("use happywan/video-prime", "happywan/video", True, None),
+    ("gemini omni video with character slots and voice sync", "happywan/video", True, None),
+    ("gemini-omni-video clip", "happywan/video", True, None),
+    ("use google/gemini-omni-flash-1-1 for the trailer", "happywan/video", True, None),
+    ("gemini omni flash 1.2 trailer", "happywan/video", True, None),
+    ("a character-consistent walk through a market", "happywan/video", True, None),
     # 32. Runway left KIE (deprecated): named request is refused, never swapped silently
     ("cinematic sequence via runway gen 3", None, False, None),
     # 32b. a plain Runway request (no generation number) is refused the same way
@@ -907,6 +934,8 @@ def note_cases():
         ("90-second epic opening sequence", "wan/3-0-video", "target 90s exceeds"),
         # 60s target on wan 3.0 (max 30s) -> 2 clips
         ("generate a 60 second cinematic trailer", "wan/3-0-video", "plan 2 clips"),
+        # HappyWan above its 720P limit is brought down, and says so
+        ("happywan clip at 1080p", "happywan/video", "1080p brought down to 720P"),
     ]
 
 
@@ -1026,6 +1055,13 @@ def selftest():
             print("  " + f, file=sys.stderr)
         return 1
 
+    for req, size in (("happywan clip", "480P"), ("happywan clip at 480p", "480P"), ("happywan clip at 360p", "480P"),
+                      ("happywan clip at 720p", "720P"), ("happywan clip at 1080p", "720P"),
+                      ("gemini omni clip in 4k", "720P"), ("wan 3.0 clip at 1080p", "1080p"), ("wan 3.0 clip", None)):
+        got = select(req)["resolution"]
+        if got != size:
+            failures.append(f"FAIL size {req!r}: expected {size} got {got}")
+
     for req, exp_id, expect_note in note_cases():
         res = select(req)
         if res["selected_model_id"] != exp_id:
@@ -1045,7 +1081,7 @@ def selftest():
         for f in failures:
             print("  " + f, file=sys.stderr)
         return 1
-    total = len(SELFTEST_CASES) + len(note_cases()) + 10
+    total = len(SELFTEST_CASES) + len(note_cases()) + 18
     print(f"select_video_model.py --self-test: {total}/{total} passed")
     return 0
 

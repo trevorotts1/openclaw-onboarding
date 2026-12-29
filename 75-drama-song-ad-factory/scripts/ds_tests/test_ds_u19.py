@@ -237,7 +237,8 @@ class Studio:
             (skills / rel).parent.mkdir(parents=True)
             shutil.copy(SKILL.parent / rel, skills / rel)
         (self.skill / "references").mkdir()
-        shutil.copy(SKILL / "references" / "quality-modes.json", self.skill / "references")
+        for card in ("quality-modes.json", "quality-modes-legacy.json"):
+            shutil.copy(SKILL / "references" / card, self.skill / "references")
         self.skills, self.runs = skills, itertools.count()
         self.env, self.hosts = {"DS_ADMIN_KEY": ADMIN}, {}
         self.world = self.new_world()
@@ -828,6 +829,11 @@ def fake_prices(studio):
         studio.change(rel, edit)
 
 
+def old_card(studio):
+    """This install as it was before 2026-12-29: the quality card that has Ultra."""
+    shutil.copy(SKILL / "references" / "quality-modes-legacy.json", studio.skill / "references" / "quality-modes.json")
+
+
 def by_the_formula(studio, seconds, pictures, mode="best", shapes=1):
     """R-PRICE-1 worked out here from this install's lists: (dollars, what is left out)."""
     image, video, audio = (studio.read(rel) for rel in LISTS)
@@ -894,7 +900,9 @@ def check_the_price_line(studio):
     assert shape["Tall, for phones"] == words_for(one, left)
     assert shape["Both"] == "about $%s more" % (two - one)
     quality = prices_of(seen["quality"])
-    for text, mode in (("Best", "best"), ("Lower cost", "lower-cost"), ("Ultra", "ultra")):
+    ultra = "ultra" in studio.read("75-drama-song-ad-factory/references/quality-modes.json")
+    assert ("Ultra" in quality) == ultra                      # today's card does not have it
+    for text, mode in (("Best", "best"), ("Lower cost", "lower-cost")) + (("Ultra", "ultra"),) * ultra:
         assert quality[text] == words_for(*by_the_formula(studio, 60, 8, mode)), text
     rate = Decimal(str(row(studio.read(LISTS[1]), "happywan/video")["pricing"]["usd_per_second"]["480P"]))
     test = prices_of(seen["test"])
@@ -910,8 +918,15 @@ def test_with_fake_prices_the_line_matches_the_formula_to_the_cent(studio):
     fake_prices(studio)
     seen = check_the_price_line(studio)
     assert "plus" not in seen["last"]["running"]              # every part has a price
+    # one by hand: (60 x .031 + 8 x .083 + 2 x .071 + 3 x .0035 + .053) x 1.15 = 3.138925
+    assert prices_of(seen["length"])["1 minute"] == "about $3.14"
+
+
+def test_the_old_card_still_prices_every_choice_it_had(studio):
+    fake_prices(studio)
+    old_card(studio)
     # one by hand: (60 x .113 + 8 x .083 + 2 x .071 + 3 x .0035 + .053) x 1.15 = 8.796925
-    assert prices_of(seen["length"])["1 minute"] == "about $8.80"
+    assert prices_of(check_the_price_line(studio)["length"])["1 minute"] == "about $8.80"
 
 
 def test_the_shipped_lists_make_no_number_up(studio):
@@ -923,8 +938,8 @@ def test_with_the_picture_price_gone_the_line_says_plus_pictures(studio):
     studio.change(LISTS[0], lambda doc: [r["pricing"].update(usd_per_image=None) for r in doc["models"]
                                          if "usd_per_image" in (r.get("pricing") or {})])
     seen = check_the_price_line(studio)
-    assert prices_of(seen["length"])["1 minute"] == "about $8.03, plus pictures"
-    assert seen["last"]["running"] == "Your video: about $8.03 so far, plus pictures"
+    assert prices_of(seen["length"])["1 minute"] == "about $2.38, plus pictures"
+    assert seen["last"]["running"] == "Your video: about $2.38 so far, plus pictures"
 
 
 @pytest.mark.parametrize("rel, name, left", [(LISTS[0], None, "plus pictures"), (LISTS[2], "suno-generate", "plus songs"),
@@ -944,6 +959,8 @@ def test_a_price_without_the_link_it_came_from_is_no_price(studio, rel, name, le
 
 def test_ultra_is_not_a_choice_without_its_price(studio):
     ask = "if (look().h1.startsWith('Welcome')) await start(); await goTo('quality'); return look();"
+    assert "Ultra" not in [c["text"] for c in studio.browse(ask)["choices"]]      # not on today's card
+    old_card(studio)
     shown = [c["text"] for c in studio.browse(ask)["choices"]]
     assert "Ultra" in shown
     studio.change(LISTS[1], lambda doc: row(doc, "happywan/video-prime").pop("pricing"))

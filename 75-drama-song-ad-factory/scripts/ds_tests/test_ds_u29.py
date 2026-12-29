@@ -595,7 +595,7 @@ def prices(tmp_path, monkeypatch):
         for row in doc.get("models") or doc["entries"]:
             pricing, name = row.get("pricing"), row["canonical_model_id"]
             if name == "happywan/video":
-                pricing["usd_per_second"]["720P"] = 0.113
+                pricing["usd_per_second"]["480P"] = 0.113
             elif name == ladder.GPT_MODELS[0]:
                 pricing["usd_per_image"] = 0.083
             elif name == "suno-generate":
