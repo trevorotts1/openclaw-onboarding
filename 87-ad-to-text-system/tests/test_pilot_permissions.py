@@ -26,6 +26,17 @@ class ManagedPermissionsTests(TestCase):
         return reconcile(self.owner,self.plan,self.account,self.loc,"user",self.user,
                          self.independent,self.contact,self.pilot)
 
+    def test_observation_lasts_two_hours_and_not_one_second_more(self):
+        now=int(time.time())
+        def at(age):
+            self.independent["observedAt"]=now-age
+            return reconcile(self.owner,self.plan,self.account,self.loc,"user",self.user,
+                             self.independent,self.contact,self.pilot,now=now)
+        at(45*60); at(2*60*60)
+        for age in (2*60*60+1,-1):
+            with self.subTest(age=age), self.assertRaises(ValueError):
+                at(age)
+
     def test_is_a_stable_version_not_a_write_receipt(self):
         result=self.reconcile()
         self.assertFalse(any(result[k] for k in ("crmWritesVerified","releaseAuthorized","messagingAuthorized")))
@@ -44,7 +55,7 @@ class ManagedPermissionsTests(TestCase):
             (self.user,"scopesAssignedToOnly",["workflows.publish"]),(self.user,"scopes",[]),
             (self.user["permissions"],"workflowsReadOnly",True),
             (self.independent,"observedAt",True),
-            (self.independent,"observedAt",int(time.time())-1801),
+            (self.independent,"observedAt",int(time.time())-7201),
             (self.independent,"observedAt",int(time.time())+600),
             (self.independent,"observedAt",None),
             (self.independent,"locationInRoles",False),(self.independent,"scopes",[]),
