@@ -343,6 +343,7 @@ case "\${1:-} \${2:-}" in
       echo "rehearsal-paths live_refs=\$(grep -c "\"$home/clawd\|\"$home/.openclaw/" "\$OPENCLAW_STATE_DIR/openclaw.json") ext_refs=\$(grep -c '/opt/ext-ws' "\$OPENCLAW_STATE_DIR/openclaw.json") clone_refs=\$(grep -c "\$OPENCLAW_STATE_DIR/agents/main/agent" "\$OPENCLAW_STATE_DIR/openclaw.json")" >> "$st/calls"
       echo "rehearsal-db rows=\$(python3 -I -c 'import sqlite3,sys;print(sqlite3.connect(sys.argv[1]).execute("select count(*) from t").fetchone()[0])' "\$OPENCLAW_STATE_DIR/state/openclaw.sqlite" 2>&1) snap_left=\$(ls "\$OPENCLAW_STATE_DIR"/state/*.snap 2>/dev/null | wc -l | tr -d ' ')" >> "$st/calls"
       [ -f "$st/slow" ] && { echo "Database engines ..."; sleep 20; }
+      [ -f "$st/writes" ] && for i in \$(seq 1 40); do mkdir -p "\$OPENCLAW_STATE_DIR"; echo fake-sign-in > "\$OPENCLAW_STATE_DIR/late"; sleep 0.5; done
     else echo "doctor live gateway_stopped=\$([ -f "$st/loaded" ] && echo no || echo yes)" >> "$st/calls"; fi
     echo "doctor: ok" ;;
 esac
@@ -390,6 +391,34 @@ ls -d "$H10/.openclaw.rehearsal."* >/dev/null 2>&1 && SAW_CLONE=1 || SAW_CLONE=0
 pkill -TERM -f "oc-atomic-upgrade.sh --upgrade --target-version $NEW_V"; wait
 ok_if "U3m the clone existed during the rehearsal and a killed run left none behind; the gateway is still serving" \
   '[ "$SAW_CLONE" = 1 ] && ! ls -d "$H10/.openclaw.rehearsal."* >/dev/null 2>&1 && [ -f "$H10/.state/loaded" ]'
+# The same, with the signal sent to the upgrader alone while a doctor keeps writing: the clone (sign-ins included) is gone within
+# seconds, not after the doctor's own time, and the doctor is not left behind to write it again. KILL cannot be caught by a
+# shell; the bounded runner sees its caller is gone. Signal dispositions start at the default, as the login shell gives a top-level script.
+for sig in TERM INT HUP PIPE KILL; do
+  HS="$SB/sig-$sig"; make_npm_box "$HS" clean; touch "$HS/.state/writes"; mkdir -p "$HS/tmp" "$HS/.openclaw/credentials"; echo fake-sign-in > "$HS/.openclaw/credentials/oauth.json"
+  HOME="$HS" TMPDIR="$HS/tmp" PATH="$HS/.stubs:/usr/bin:/bin:/usr/sbin:/sbin" HEALTH_FILE="$HS/.state/health" OC_ATOMIC_QUIESCE_PROOF_SECONDS=1 \
+    python3 -I -c 'import os, signal, sys
+signal.signal(signal.SIGINT, signal.SIG_DFL); signal.signal(signal.SIGPIPE, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' bash "$ATOMIC" --upgrade --target-version "$NEW_V" >/dev/null 2>&1 &
+  UP=$!; SEEN_MODES=""
+  for _i in $(seq 1 600); do
+    for d in "$HS/.openclaw.rehearsal."*; do [ -d "$d" ] && SEEN_MODES="$SEEN_MODES $(stat -f %Lp "$d" 2>/dev/null)"; done
+    ls "$HS/.openclaw.rehearsal."*/late >/dev/null 2>&1 && break; sleep 0.1
+  done
+  kill -"$sig" "$UP"; sleep 5
+  ok_if "U3n $sig: the clone was the owner's alone each time it was looked at (modes:$(echo "$SEEN_MODES" | tr ' ' '\n' | sort -u | tr '\n' ' '))" \
+    '[ -n "$SEEN_MODES" ] && ! echo "$SEEN_MODES" | tr " " "\n" | grep -v "^700$" | grep -q .'
+  ok_if "U3o $sig: 5 s later the upgrader is gone, no clone and no doctor output is left, and the gateway is still serving" \
+    '! kill -0 "$UP" 2>/dev/null && ! ls -d "$HS/.openclaw.rehearsal."* >/dev/null 2>&1 && ! ls "$HS/tmp"/oc-rehearsal* >/dev/null 2>&1 && [ -f "$HS/.state/loaded" ]'
+  wait "$UP" 2>/dev/null
+done
+# The next run clears what an earlier one left, by the names this script gives; anything else beside the state folder is not its own.
+H11="$SB/h11"; make_npm_box "$H11" clean; R="$H11/.openclaw.rehearsal"
+mkdir -p "$R.aB3dE9/credentials" "$R.oc-atomic.Zz12ab/credentials" "$R.backup" "$R.oc-atomic.backup" "$R.MyDocs" "$H11/kept"
+for old_clone in "$R.aB3dE9" "$R.oc-atomic.Zz12ab" "$R.backup" "$R.oc-atomic.backup" "$R.MyDocs"; do echo mine > "$old_clone/mine"; done
+echo '{}' > "$R.aB3dE9/openclaw.json"; echo mine > "$H11/kept/mine"; echo mine > "$R.notes"; ln -s "$H11/kept" "$R.oc-atomic.Link00"
+OUT="$(run_npm "$H11" --upgrade --target-version "$NEW_V")"; RC=$?
+ok_if "U3p the next run removes a clone left by this version and by the one before it (rc=$RC)" '[ "$RC" -eq 0 ] && [ ! -e "$R.aB3dE9" ] && [ ! -e "$R.oc-atomic.Zz12ab" ]'
+ok_if "U3q ...and leaves a person's own folder, file and link with a similar name (including a plain word and an old-style name with no config)" '[ -f "$R.backup/mine" ] && [ -f "$R.oc-atomic.backup/mine" ] && [ -f "$R.MyDocs/mine" ] && [ -f "$R.notes" ] && [ -L "$R.oc-atomic.Link00" ] && [ -f "$H11/kept/mine" ]'
 H7="$SB/h7"; make_npm_box "$H7" clean; touch "$H7/.state/slow"
 OUT="$(OC_ATOMIC_DOCTOR_REHEARSAL_SECONDS=2 run_npm "$H7" --upgrade --target-version "$NEW_V")"; RC=$?
 ok_if "U3i a migration that does not fit the budget refuses (rc 78) BEFORE any stop: gateway still loaded and healthy, previous build back, live doctor never ran (rc=$RC)" \
