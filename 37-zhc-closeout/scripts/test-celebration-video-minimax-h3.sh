@@ -6,7 +6,7 @@
 #     for that model (74-kie-live-adapter/references/kie-model-registry.json).
 #  2. The H3 prompt passes the adapter's own length rule (kie_live_adapter.py prompt-budget,
 #     which is policy_band at :611-626 applied by cmd_prompt_budget).
-#  3. The attempt order is H3 reference -> H3 text -> Gemini Omni, and an operator override
+#  3. The attempt order is H3 reference -> H3 text -> HappyWan, and an operator override
 #     keeps the old order.
 #
 # Every request is captured by a local mock of the KIE transport, reached through the
@@ -224,16 +224,43 @@ first_model=$(head -1 "$WORK/requests.jsonl" | jq -r '.model // empty')
 grep -q 'attempt 3: falling back to minimax-h3/reference-to-video' "$LOG" \
   && pass "override keeps H3_PRIMARY (minimax-h3/reference-to-video) as the last attempt" \
   || fail "override no longer falls back to H3_PRIMARY: $(grep -c 'attempt' "$LOG") attempt lines"
-# Field TYPES per builder: the H3 builder passes a JSON number, the Gemini builder a JSON string
-# (Gemini Omni's schema enum is ["4","6","8","10"], and KIE answers 4xx to a number).
+# Field TYPES per builder: both builders pass duration as a JSON number.
 h3_builder=$(sed -n '/^build_request_h3()/,/^}/p' "$TARGET")
-gem_builder=$(sed -n '/^build_request_gemini_omni()/,/^}/p' "$TARGET")
+hw_builder=$(sed -n '/^build_request_happywan()/,/^}/p' "$TARGET")
 printf '%s' "$h3_builder" | grep -q -- '--argjson dur' \
   && pass "H3 builder passes duration as a number (--argjson)" \
   || fail "H3 builder no longer passes duration as a number"
-printf '%s' "$gem_builder" | grep -q -- '--arg dur' \
-  && pass "Gemini builder still passes duration as a string (--arg)" \
-  || fail "Gemini builder no longer passes duration as a string"
+printf '%s' "$hw_builder" | grep -q -- '--argjson dur' \
+  && pass "HappyWan builder passes duration as a number (--argjson)" \
+  || fail "HappyWan builder no longer passes duration as a number"
+
+echo "=== 3b. HappyWan: a saved Gemini Omni setting runs as happywan/video at 480P, with the pictures and the sound ==="
+# KIE_PROMPT_POLICY_TEST_OFF is Skill 74's transport-test hook: it lets this mock see the body. The
+# prompt itself is under HappyWan's floor; section 4 proves the real rule still refuses it.
+for old in gemini-omni-video google/gemini-omni-flash-1-2 "Gemini Omni"; do
+  write_state refs; : > "$LOG"
+  rc=$(run_script ZHC_CELEBRATION_VIDEO_MODEL="$old" ZHC_CELEBRATION_AUDIO_URL="$AUDIO" KIE_PROMPT_POLICY_TEST_OFF=1)
+  [[ "$rc" == "0" ]] && pass "setting '$old' exits 0" || { fail "setting '$old' exited $rc"; tail -6 "$WORK/run.out"; }
+  jq -e -s 'length == 1 and .[0].model == "happywan/video" and (.[0].input | del(.prompt, .reference_image_urls, .reference_audio_urls)
+      == {aspect_ratio: "16:9", duration: 8, resolution: "480P", audio: true}
+      and (.reference_image_urls | length) == 2 and (.reference_audio_urls | length) == 1)' "$WORK/requests.jsonl" >/dev/null 2>&1 \
+    && pass "setting '$old' sent one happywan/video job: 480P, 8 s, both pictures, the clip" \
+    || fail "setting '$old' sent: $(jq -c 'del(.input.prompt)' "$WORK/requests.jsonl")"
+  grep -q "$old is no longer used" "$LOG" && pass "setting '$old' is named in the log" || fail "no notice for '$old'"
+  if check_requests_against_registry > "$WORK/reg3.out" 2>&1; then pass "HappyWan field names, types and values match the registry"
+  else fail "HappyWan fields did not match"; cat "$WORK/reg3.out"; fi
+done
+for pair in 2:2 45:45 46:8 1:8 08:8 ten:8; do
+  write_state norefs
+  rc=$(run_script ZHC_CELEBRATION_VIDEO_MODEL=happywan/video ZHC_VIDEO_DURATION="${pair%%:*}" KIE_PROMPT_POLICY_TEST_OFF=1)
+  jq -e --argjson d "${pair##*:}" '.input.duration == $d and (.input | has("reference_image_urls") | not)' "$WORK/requests.jsonl" >/dev/null 2>&1 \
+    && pass "duration '${pair%%:*}' is sent as ${pair##*:}" || fail "duration '${pair%%:*}': $(jq -c '.input.duration' "$WORK/requests.jsonl")"
+done
+write_state refs; : > "$LOG"; echo hard-fail > "$MODE_FILE"
+rc=$(run_script KIE_PROMPT_POLICY_TEST_OFF=1); echo success > "$MODE_FILE"
+order=$(jq -r '.model' "$WORK/requests.jsonl" | paste -sd, -)
+[[ "$order" == "minimax-h3/reference-to-video,minimax-h3/text-to-video,happywan/video" ]] \
+  && pass "default order ends on happywan/video" || fail "default order was $order"
 
 echo "=== 4. prompt passes the adapter's own length rule ==="
 for m in minimax-h3/reference-to-video minimax-h3/text-to-video; do
@@ -258,6 +285,13 @@ out=$(KIE_POLICY_ROOT="$POLICY_ROOT" timeout 90 python3 "$ADAPTER" prompt-budget
 st=$(printf '%s' "$out" | jq -r '.data.status // empty')
 [[ "$st" == "BELOW_FLOOR" ]] && pass "control: the old 2,011-char prompt is still refused (BELOW_FLOOR)" \
   || fail "control failed: old prompt returned '$st', expected BELOW_FLOOR"
+
+# Known limit, unchanged by the switch: the same prompt is under HappyWan's floor, so nothing is sent.
+write_state refs
+rc=$(run_script ZHC_CELEBRATION_VIDEO_MODEL=happywan/video)
+[[ "$rc" == "0" && "$(jq -r '.model' "$WORK/requests.jsonl" | paste -sd, -)" == "minimax-h3/reference-to-video" ]] \
+  && pass "with the real prompt rule on, HappyWan sends nothing and H3 makes the video" \
+  || fail "real prompt rule: rc=$rc, sent $(jq -r '.model' "$WORK/requests.jsonl" | paste -sd, -)"
 
 echo
 echo "PASS=$PASS FAIL=$FAIL"

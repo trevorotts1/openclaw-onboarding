@@ -1,3 +1,7 @@
+## [3.9.28] - 2026-12-29 - HappyWan replaces Gemini Omni in the video model table
+
+- Owner order 2026-12-29: Gemini Omni is no longer used; HappyWan at 480P, 720P at most. `references/playbook.md`: the table row is now HappyWan Video.
+
 ## [3.9.27] - 2026-12-28 - Read the default model only when needed
 
 - Help, argument errors and explicit model choices no longer ask Skill 74 for a default.
