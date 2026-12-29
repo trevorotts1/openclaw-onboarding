@@ -16,8 +16,7 @@ answer zones stay visually quiet for the AcroForm overlay. The wireframe directi
 `AF-WORKBOOK-PROMPT-NO-CONTENT` gate refuses any prompt that carries it or any page with
 zero content strings — the content-empty regression can never spend a paid render.
 
-**Band:** **9,000–18,000 stripped chars** (the Presentations rich-prompt gate; author to
->=9,000; the verbatim content blocks naturally exceed it).
+**Band:** the Presentations rich-prompt gate (KIE rule 12, `shared-utils/kie_prompt_enforcer.py`): 95 to 100 percent of the pinned model's maxLength, hard floor 80 percent; for the 20,000-character pin floor 16,000, target 19,000 to 20,000. The old 9,000 to 18,000 band is retired.
 
 ---
 
@@ -42,7 +41,7 @@ zero content strings — the content-empty regression can never spend a paid ren
 
 ---
 
-## 1. THE TEMPLATE (author to >=9,000 chars; repeat verbatim structure per page)
+## 1. THE TEMPLATE (author to the rule 12 prompt budget; repeat verbatim structure per page)
 
 ```
 [ARCHETYPE WORKBOOK-PAGE-<id>]
@@ -184,7 +183,7 @@ Every workbook page prompt MUST clear:
      (whitespace-normalised) — mirrors build_deck's AF-P-VERBATIM.
    Wired at the top of `submit_page()` (transport) AND in `main()` before design.
 2. **`prompt_gate.verify_prompt(prompt, slide_id=...)`** — the shared Presentations rich
-   gate: >=9,000 and <=18,000 stripped chars, structural blocks (`[ARCHETYPE ...]` /
+   gate: the rule 12 prompt budget for the pinned model, structural blocks (`[ARCHETYPE ...]` /
    `DO-NOT BLOCK` / `Do not `), 8-class negative block, spelling-lock, HEX palette,
    type-size token, composition token, >=220 distinct words. The `[ARCHETYPE ...]` line is
    the structural-block anchor.
@@ -226,7 +225,7 @@ PY
 - a prompt missing one content string verbatim → raises (mirrors AF-P-VERBATIM).
 
 **Stripped-char counting:** strip code fences and Markdown backticks before measuring the
-9,000–18,000 band; a rendered prompt (the JSON-escaped string actually sent to kie.ai) is
+rule 12 band; a rendered prompt (the JSON-escaped string actually sent to kie.ai) is
 measured raw.
 
 ---

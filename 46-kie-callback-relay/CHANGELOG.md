@@ -11,6 +11,9 @@
   never travel to the new address).
 - No Worker or box code changed; the existing per-client validator, `idem:<taskId>` and
   `redirect: 'error'` guards are exercised, not weakened.
+## [v2.1.7] - 2026-12-28 - stale 9,000-18,000 wording and old labels follow Skill 74 rule 12
+
+- `SUBMITTER-SOP.md`, `SKILL.md`, `kie-slide-submitter.js`: the legacy-route labels now state rule 11 (`gpt-image-2-6` serves 3:1, 1:3, 9:21 natively; the retained legacy route is not dispatched by necessity); the status-query rate reads 10 per second per taskId (rule 3, `kie-common-rules.md`); the `MODEL_TIMEOUTS` comments are labelled against rule 11; the opt-in presentations prompt gate band moves from the retired 9,000/18,000 to rule 12 for the 20,000-character pin (floor 16,000, ceiling 20,000, target 19,000 to 20,000). Wording and the opt-in gate constants only: no callback, signature, replay, identity or polling behaviour changed; `test/security.test.mjs` unchanged, 132 assertions PASS.
 
 ## [v2.1.3] - 2026-11-09 - G3 lockstep roll for the batch fold (no behaviour change)
 

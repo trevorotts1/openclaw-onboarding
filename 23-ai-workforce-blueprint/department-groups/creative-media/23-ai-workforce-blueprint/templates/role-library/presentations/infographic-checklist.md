@@ -70,7 +70,7 @@ The three inputs and the one output file are listed next, then the boundaries.
 
 ## Inputs (what you READ)
 
-1. `working/prompts/infographic-prompt.txt` — the 9,000-char-floor prompt that
+1. `working/prompts/infographic-prompt.txt` — the rule 12 prompt-budget prompt that
    drove the render (P4-PROMPT's fanout extra unit authored it).
 2. `working/deliverables/infographic.png` — Fix 2's rendered artifact.
 3. `working/checkpoints/infographic_status.json` — build_infographic's own

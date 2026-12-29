@@ -13,7 +13,7 @@
  *
  * Rate limits observed (source: https://docs.kie.ai/, verified 2026-06-14):
  *   Creation: 20 requests per 10 seconds per account
- *   Status query: 10 requests per second per API key (in-repo kie-setup-full.md)
+ *   Status query: 10 requests per second per taskId (kie-common-rules.md rule 3)
  *
  * Usage:
  *   const submitter = new KieSlideSubmitter({
@@ -54,16 +54,17 @@ const RATE_LIMIT_WINDOW = 10000; // ms
 const DEFAULT_CALLBACK_THRESHOLD = 5;
 
 // MODEL TIMEOUTS -- primary model is GPT Image 2.6 Sunburst (operator ruling 2026-09-09,
-// supersedes GPT Image 2 as the default). GPT Image 2 (legacy) is RETAINED, not retired --
-// it is still the required route for aspect ratios 3:1, 1:3, 9:21, so its timeout keys stay
-// live below. nano-banana-pro is FALLBACK-ONLY.
+// supersedes GPT Image 2 as the default). GPT Image 2.6 serves every ratio natively
+// (rule 11, kie-common-rules.md: no ratio requires the legacy route). GPT Image 2
+// (legacy) is RETAINED but nothing dispatches to it by necessity; its timeout keys
+// stay live below. nano-banana-pro is FALLBACK-ONLY.
 // Per-model callback timeout defaults (ms) before falling back to Kie poll
 const MODEL_TIMEOUTS = {
   'gpt-image-2-6/sunburst-text-to-image':  300000,  // 5 minutes (default model for all client presentations)
   'gpt-image-2-6/sunburst-image-to-image': 300000,  // 5 minutes (default model with reference images)
-  // LEGACY -- retained by operator ruling 2026-09-09 for aspect ratios 3:1, 1:3, 9:21 only.
-  'gpt-image-2-text-to-image':  300000,  // 5 minutes (legacy route, 3:1/1:3/9:21 only)
-  'gpt-image-2-image-to-image': 300000,  // 5 minutes (legacy route with reference images, 3:1/1:3/9:21 only)
+  // LEGACY -- retained; not dispatched by necessity (rule 11: 2.6 serves 3:1, 1:3, 9:21 natively).
+  'gpt-image-2-text-to-image':  300000,  // 5 minutes (legacy, retained; no ratio requires it)
+  'gpt-image-2-image-to-image': 300000,  // 5 minutes (legacy with reference images, retained)
   // FALLBACK-ONLY: nano-banana-pro fires only on hard API failure of the primary. Never use as primary.
   'nano-banana-pro': 120000,  // 2 minutes (fast model -- FALLBACK-ONLY)
   'default':         180000   // 3 minutes fallback
@@ -75,18 +76,20 @@ const MODEL_TIMEOUTS = {
 // This relay used to POST any `slide.prompt` to the paid kie.ai API with ZERO quality
 // checks. It is SHARED across skills — Skill 47 (movie frames), Skill 59 (Anthology book
 // covers), and the video roles all submit through it — so the PRESENTATIONS-specific
-// 9,000–18,000-char floor + English/Latin pin + gpt-image-2-6 mode-pin are OPT-IN via
+// rule 12 prompt-length band + English/Latin pin + gpt-image-2-6 mode-pin are OPT-IN via
 // KIE_PROMPT_GATE=presentations (mirrors prompt_gate.presentations_gate_enabled). Forcing
 // the deck band / English-only pin on a movie frame or a portrait book cover would break
 // those skills, so by DEFAULT this relay enforces only the universal-safe floor
-// (dead-endpoint + empty-prompt refusal). Keep these constants in lockstep with prompt_gate.py.
-const PROMPT_CHAR_FLOOR   = 9000;   // HARD floor (AF-P1)  — mirror of prompt_gate.PROMPT_CHAR_FLOOR
-const PROMPT_CHAR_CEILING = 18000;  // HARD ceiling (AF-P2)— mirror of prompt_gate.PROMPT_CHAR_CEILING
+// (dead-endpoint + empty-prompt refusal). The band numbers below are rule 12 for the
+// current 20,000-character pin (owner cap, 66-kie-image): hard floor 80 percent, ceiling
+// 100 percent; target 19,000 to 20,000. The Python path reads the limit live through
+// shared-utils/kie_prompt_enforcer.py; keep these constants in step with it.
+const PROMPT_CHAR_FLOOR   = 16000;  // rule 12 hard floor (80 percent of the 20,000 pin, AF-P1)
+const PROMPT_CHAR_CEILING = 20000;  // rule 12 hard ceiling (100 percent of the 20,000 pin, AF-P2)
 // Both i2i routes are valid image-to-image dispatch targets: the default
 // GPT Image 2.6 Sunburst i2i route, and the retained legacy GPT Image 2 i2i
-// route (operator ruling 2026-09-09 -- 3:1/1:3/9:21 requests are routed there
-// upstream by the selector and must not be flagged as a mode-consistency
-// violation here).
+// route (rule 11: 2.6 serves 3:1, 1:3, 9:21 natively; the legacy route is
+// retained but nothing dispatches to it by necessity).
 const GATE_MODEL_I2I        = 'gpt-image-2-6/sunburst-image-to-image';
 const GATE_MODEL_I2I_LEGACY = 'gpt-image-2-image-to-image';
 const GATE_MODELS_I2I       = new Set([GATE_MODEL_I2I, GATE_MODEL_I2I_LEGACY]);
@@ -140,7 +143,7 @@ function gateSlidePrompt(slide, model) {
   // Mode consistency: reference images present => model MUST be image-to-image, or the
   // references are ignored and the model invents its own logo/portrait.
   if (slide.inputImages?.length && !GATE_MODELS_I2I.has(model)) {
-    throw new Error(`slide ${id}: inputImages present but model is '${model}'; a reference-bearing render MUST use '${GATE_MODEL_I2I}' (or the retained legacy '${GATE_MODEL_I2I_LEGACY}' for 3:1/1:3/9:21) (image-to-image).`);
+    throw new Error(`slide ${id}: inputImages present but model is '${model}'; a reference-bearing render MUST use '${GATE_MODEL_I2I}' (or the retained legacy '${GATE_MODEL_I2I_LEGACY}') (image-to-image).`);
   }
   // A logo-bearing slide with no reference image invents a NEW mark each render.
   if (slide.logoBearing && !(slide.inputImages?.length)) {
@@ -345,7 +348,7 @@ class KieSlideSubmitter {
       this._writeRegistry(submitId, regRow);
 
       try {
-        // SHARED-GATE PARITY: enforce the 9,000–18,000-char floor + model/reference
+        // SHARED-GATE PARITY: enforce the rule 12 char band + model/reference
         // mode-consistency and append the mandatory English/Latin pin BEFORE the paid
         // createTask. A violation throws here and the slide is marked failed (never
         // submitted ungated). See gateSlidePrompt / prompt_gate.py.

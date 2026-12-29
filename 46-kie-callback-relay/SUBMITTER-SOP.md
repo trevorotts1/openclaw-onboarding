@@ -138,11 +138,11 @@ callback mode:
 }
 ```
 
-> **LEGACY ROUTE (operator ruling 2026-09-09):** aspect ratios 3:1, 1:3, and
-> 9:21 are not served by GPT Image 2.6 Sunburst. For those three ratios only,
-> submit with `"model": "gpt-image-2-text-to-image"` (or
-> `gpt-image-2-image-to-image` for a reference-bearing render) instead --
-> GPT Image 2 is retained specifically for this case, not retired.
+> **RATIO ROUTING (rule 11 of `07-kie-setup/references/kie-common-rules.md`):**
+> GPT Image 2.6 Sunburst serves every ratio natively, including 3:1, 1:3 and
+> 9:21; no ratio requires the legacy route. The retained legacy
+> `gpt-image-2-*` models are still wired, but nothing dispatches to them by
+> necessity. NO LEGACY ROUTE (SOP-IMG-01).
 
 The URL carries `s=` (the callback validator) and `h=` (the per-task-secret HMAC).
 It NEVER carries the raw `perTaskSecret`.
@@ -210,8 +210,8 @@ Per-model callback timeouts (ms), from `kie-slide-submitter.js` MODEL_TIMEOUTS:
 |-------|---------|
 | `gpt-image-2-6/sunburst-text-to-image` (default) | 300000 (5 min) |
 | `gpt-image-2-6/sunburst-image-to-image` (default, reference images) | 300000 (5 min) |
-| `gpt-image-2-text-to-image` (legacy, 3:1/1:3/9:21 only) | 300000 (5 min) |
-| `gpt-image-2-image-to-image` (legacy, reference images, 3:1/1:3/9:21 only) | 300000 (5 min) |
+| `gpt-image-2-text-to-image` (legacy, retained; not dispatched by necessity) | 300000 (5 min) |
+| `gpt-image-2-image-to-image` (legacy, reference images; not dispatched by necessity) | 300000 (5 min) |
 | `nano-banana-pro` (FALLBACK-ONLY) | 120000 (2 min) |
 | default | 180000 (3 min) |
 
@@ -300,7 +300,7 @@ request file and must be http or https.
 | Operation          | Limit                     | Source                          |
 |--------------------|---------------------------|---------------------------------|
 | Create task        | 20 per 10 seconds/account | docs.kie.ai (verified 2026-06-14) |
-| Status query (Kie) | 10 per second/API key     | 07-kie-setup/kie-setup-full.md  |
+| Status query (Kie) | 10 per second/taskId      | 07-kie-setup/references/kie-common-rules.md rule 3 |
 | KV read (Worker)   | No Kie budget consumed    | operator-owned infra            |
 
 ---
