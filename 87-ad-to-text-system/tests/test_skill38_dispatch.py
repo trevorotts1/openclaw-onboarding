@@ -465,9 +465,9 @@ class DispatcherTests(TestCase):
                     self._arrive(tag+'0',body)
                     self._drain()
                     receiver.initialize()
-                    with closing(d.database()) as db:  # the CRM's own switch is still to be turned on
+                    with closing(d.database()) as db:  # an unclear text from somebody the bot never had leaves the CRM switch alone
                         self.assertEqual(db.execute("SELECT state FROM stop_enforce WHERE contact='person-test'")
-                                         .fetchall()[0][0],'pending')
+                                         .fetchall()[0][0],'done' if kind=='unsure' else 'pending')
                     for i,later in enumerate(('EXAM-A-TEST234567','what time?','EXAM-A-TEST234567'),1):
                         read=self._claimable(tag+str(i),later,native)
                         if later.startswith('EXAM'):
