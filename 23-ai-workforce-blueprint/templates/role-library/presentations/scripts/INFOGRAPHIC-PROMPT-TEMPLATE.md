@@ -20,9 +20,7 @@ verifies the PNG magic + 102,400-byte floor, writes the deliverable, and records
 Kie task id in `working/checkpoints/pending_tasks.json`. **The producer never composes
 its own prompt. The renderer never silently falls back to a thin prompt.**
 
-**Band:** **9,000–18,000 stripped chars** — the same hard floor (AF-P1) and ceiling
-(AF-P2) slide prompts carry. Author to at least 9,000; the spelling-locked checklist
-body + full 8-class negative block naturally exceed it. Target: the pinned model's prompt budget (rule 12 of `07-kie-setup/references/kie-common-rules.md`, read with `kie_live_adapter.py prompt-budget --check`), which is 16,000 to 18,000 characters while the 9,000 to 18,000 gate above stands.
+**Band:** the pinned model's prompt budget (KIE rule 12 of `07-kie-setup/references/kie-common-rules.md`, read with `kie_live_adapter.py prompt-budget --check`): 95 to 100 percent of maxLength (target), hard floor 80 percent, hard ceiling 100 percent — for the current 20,000-character pin floor 16,000, target 19,000 to 20,000. The spelling-locked checklist body + full 8-class negative block naturally fill the band. The old 9,000 to 18,000 renderer band is retired.
 
 **Orientation (the one deliberate override):** this output is **9:16 portrait
 1440x2560 at 2K — NOT a slide.** SOP 9.10 element (a): "Create a 9:16 portrait image at
@@ -57,7 +55,7 @@ does not invent copy.
 
 ## 1. THE TEMPLATE — the 15-element contract (SOP 9.1 elements 1–15, with the SOP 9.10 infographic-specific rules)
 
-Author to >=9,000 chars. Every element present, in this exact order. Each verbatim
+Author to the rule 12 prompt budget. Every element present, in this exact order. Each verbatim
 string carries its spelling-lock sentence immediately after it.
 
 ```
@@ -150,7 +148,7 @@ Render this exact string, letter-for-letter, correctly spelled, with no added, d
 doubled, or substituted characters: "{CHECKLIST_ITEM_1}". Do not alter, misspell,
 duplicate, abbreviate, translate, or garble any character of it.
 (Repeat the spelling-lock sentence after every checklist item. Never skip them to save
-space — the structured body is what expands the prompt past the 9,000-char floor.)
+space — the structured body is what expands the prompt into the rule 12 band.)
 
 === 13. MOOD (one felt beat) ===
 {A MOOD: aspirational / clarifying / confident}. This one-page infographic carries the
@@ -209,11 +207,11 @@ or upscale-compress the page. Do not add a second page, a fold line, or a QR pla
 Two gates, both mechanically enforced by `build_infographic.py`:
 
 1. **`resolve_prompt()` (SOP 9.10 step 4/5)** — the file must exist at
-   `working/prompts/infographic-prompt.txt`, be >=9,000 chars, and be read VERBATIM.
+   `working/prompts/infographic-prompt.txt`, be inside the rule 12 band, and be read VERBATIM.
 2. **`prompt_gate.prompt_problems()` (SOP 9.10 step 5 — the SHARED rich-prompt gate).**
    The SAME accumulating gate slide prompts pass. A prompt that would be refused for a
    slide is refused for the infographic — one gate, both formats. It checks:
-   - length band 9,000–18,000 stripped chars (AF-P1 / AF-P2),
+   - length inside the rule 12 prompt budget (AF-P1 / AF-P2),
    - structural blocks: `[ARCHETYPE` / `DO-NOT BLOCK` / `Do not ` (AF-P1),
    - the 8-class paired negative block, one imperative each (AF-P13),
    - a per-string spelling-lock directive on every verbatim string (AF-P14),
@@ -235,7 +233,7 @@ import prompt_gate as pg
 import build_infographic as bi
 
 prompt = open("working/prompts/infographic-prompt.txt").read().strip()
-assert len(prompt) >= bi.PROMPT_CHAR_FLOOR, "under the 9,000-char hard floor (AF-P1)"
+assert len(prompt) >= bi.PROMPT_CHAR_FLOOR, "under the rule 12 hard floor (AF-P1)"
 problems = pg.prompt_problems(prompt)   # empty list = clears the whole gate
 assert not problems, "rich-prompt gate: " + "; ".join(problems)
 print("PASS: infographic prompt clears the shared rich-prompt gate",
@@ -247,7 +245,7 @@ prohibition inside the negative block. Check with a human eye, then run the one-
 above.
 
 **Stripped-char counting:** strip code fences and Markdown backticks before measuring the
-9,000–18,000 band; a rendered prompt (the JSON-escaped string actually sent to kie.ai) is
+rule 12 band; a rendered prompt (the JSON-escaped string actually sent to kie.ai) is
 measured raw.
 
 ---
@@ -265,7 +263,7 @@ design: promise headline (upper third), the five checklist rows with gold check 
 third).
 
 The prompt above, with those {braces} filled and the five per-item spelling-lock
-sentences, lands ~10,500 chars — comfortably inside the 9,000–18,000 band, carrying every
+sentences, lands ~10,500 chars (illustrative) — inside the rule 12 band for the model, carrying every
 verbatim string with its lock, the full 8-class negative block, the `#RRGGBB` hexes,
 `24-28pt` type-size tokens, thirds-grid composition tokens, and >400 distinct words. It
 clears `prompt_gate.prompt_problems()` with an empty list and is submitted VERBATIM by
@@ -289,7 +287,7 @@ LOGO_ON_SLIDES=true).
 - Authoring SOP: role `slide-image-creator.md` SOP 9.1 (15-element spec, elements 1–15)
   and `sops/slide-image-creator-sops.md` SOP 9.10 (one-page infographic: elements a–e,
   steps 1–9) + SOP 9.8 (the paired 8-class negative block).
-- Shared gate: `scripts/prompt_gate.py` (PROMPT_CHAR_FLOOR=9000, PROMPT_CHAR_CEILING=18000,
+- Shared gate: `scripts/prompt_gate.py` (rule 12 band via shared-utils/kie_prompt_enforcer.py; no band constant of its own,
   REQUIRED_STRUCTURAL_BLOCKS, NEGATIVE_BLOCK_CLASS_TOKENS, SPELLING_LOCK_TOKENS,
   PROMPT_COMPOSITION_TOKENS, FORBIDDEN_DEMOGRAPHIC_DEFAULTS, verify_prompt/prompt_problems).
 - Renderer precedence: `scripts/build_deck.py` (the canonical slide path this mirrors) —
