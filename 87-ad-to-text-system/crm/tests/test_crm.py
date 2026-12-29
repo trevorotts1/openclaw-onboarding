@@ -328,7 +328,7 @@ class HarmlessWordTests(unittest.TestCase):
                 self.assertEqual(self.inbound.held_kind(f"{body}\n{self.CODE}", [{"prefix": "BR7K"}]), "unsure")
 
     def test_a_made_up_code_lifts_nothing_from_an_unknown_word(self):
-        for suffix in ("ZZZZZZZZZZ", "2222222222"):
+        for suffix in ("ZZZZZZZZZZ", "2" * 10):
             body = f"zzqx BR7K-B-{suffix}"
             self.assertEqual(self.inbound.held_kind(body, [{"prefix": "BR7K"}]), "unsure")
 
