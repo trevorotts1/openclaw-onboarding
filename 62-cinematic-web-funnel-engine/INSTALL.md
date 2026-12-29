@@ -14,8 +14,9 @@ repository's Python/Bash baseline already requires.
 - `python3` on `PATH` (checked fail-closed by `cinematic-web-funnel-entry.sh`).
 - `bash` (the front door itself).
 - Skill 74 (`74-kie-live-adapter`) installed beside this skill: it is the KIE transport that
-  `providers/kie.py` calls. Without it the provider logs `path=legacy` and uses the
-  quarantined `providers/_kie_legacy.py` fallback.
+  `providers/kie.py` calls and the one model list (`references/kie-model-registry.json`)
+  Skill 62 reads models and prices from. Without it every media call refuses
+  (`path=missing`) and ModelRegistry falls back to its own pins.
 - No third-party Python packages are required by the skeleton (`run_cinematic_web_funnel.py`
   and the entry shell use only the Python/Bash standard library). Later build units that
   add FFmpeg processing, the Next.js template, or provider SDKs will extend this section

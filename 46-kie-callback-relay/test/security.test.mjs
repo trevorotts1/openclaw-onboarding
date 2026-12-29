@@ -726,6 +726,83 @@ await section('kie-slide-submitter: a RESUMED slide is reconciled against disk (
   }
 });
 
+// =============================================================================
+// Proof statement 11 — download checked, several outputs kept, no expiring link
+// called finished. The real `_downloadFirst` runs against a stubbed fetch: a 410
+// (expired link) and an emptied body both fail the slide, never 'done'.
+// =============================================================================
+await section('kie-slide-submitter: expiring link and several outputs (proof 11)', async () => {
+  const mk = () => {
+    const ws = tmpWorkspace();
+    return { ws, s: new KieSlideSubmitter({ clientSlug: SLUG, kieApiKey: 'k',
+      kvWorkerUrl: 'https://relay.invalid', callbackHmacKey: hmacHex(SLUG, MASTER_CB),
+      kvReadToken: hmacHex(SLUG, MASTER_KVR) }) };
+  };
+  const realFetch = globalThis.fetch;
+  const fetchFor = (responses) => async (url) => {
+    const r = responses[String(url)] || { status: 404, body: '' };
+    return { ok: r.status === 200, status: r.status,
+             arrayBuffer: async () => Buffer.from(r.body) };
+  };
+  try {
+    // 1. A single expired (410) link, no retry possible here: never 'done'.
+    {
+      const { ws, s } = mk();
+      const target = path.join(ws, 'out', 'expired.png');
+      globalThis.fetch = fetchFor({ 'https://tempfile.aiquickdraw.com/old.png': { status: 410 } });
+      const r = await s._resolveSlideOutcome(
+        { status: 'done', resultUrls: ['https://tempfile.aiquickdraw.com/old.png'], code: 200 },
+        target, 's1', { alwaysDownload: true });
+      ok(r.status === 'failed', `410 link -> failed, never 'done' (got ${r.status})`);
+      ok(r.localPath === null, '410 link reports localPath null');
+      ok(!fs.existsSync(target), 'no file written for an expired link');
+    }
+
+    // 2. Every link of several expires -> failed, nothing saved.
+    {
+      const { ws, s } = mk();
+      const target = path.join(ws, 'out', 'all-expired.png');
+      globalThis.fetch = fetchFor({
+        'https://a.example/1.png': { status: 410 }, 'https://b.example/2.png': { status: 403 } });
+      const r = await s._resolveSlideOutcome(
+        { status: 'done', resultUrls: ['https://a.example/1.png', 'https://b.example/2.png'], code: 200 },
+        target, 's2', { alwaysDownload: true });
+      ok(r.status === 'failed', `all links expired -> failed (got ${r.status})`);
+      ok(r.localPath === null && !fs.existsSync(target), 'no file on disk after all links expired');
+    }
+
+    // 3. Several outputs: first expires, second answers 200 -> the good file is kept and the
+    //    slide is 'done' because a real file is on disk (anti-false-fail control).
+    {
+      const { ws, s } = mk();
+      const target = path.join(ws, 'out', 'kept.png');
+      globalThis.fetch = fetchFor({
+        'https://a.example/1.png': { status: 410 },
+        'https://b.example/2.png': { status: 200, body: 'PNG-BYTES' } });
+      const r = await s._resolveSlideOutcome(
+        { status: 'done', resultUrls: ['https://a.example/1.png', 'https://b.example/2.png'], code: 200 },
+        target, 's3', { alwaysDownload: true });
+      ok(r.status === 'done', `one good link among several -> done (got ${r.status})`);
+      ok(r.localPath === target && fs.existsSync(target), 'the good file is on disk at the target');
+      ok(fs.readFileSync(target, 'utf8') === 'PNG-BYTES', 'the saved bytes are the good link body');
+    }
+
+    // 4. A 200 with an EMPTY body is not a saved file -> failed, never 'done'.
+    {
+      const { ws, s } = mk();
+      const target = path.join(ws, 'out', 'empty.png');
+      globalThis.fetch = fetchFor({ 'https://a.example/empty.png': { status: 200, body: '' } });
+      const r = await s._resolveSlideOutcome(
+        { status: 'done', resultUrls: ['https://a.example/empty.png'], code: 200 },
+        target, 's4', { alwaysDownload: true });
+      ok(r.status === 'failed', `empty 200 body -> failed, never 'done' (got ${r.status})`);
+      ok(r.localPath === null && !fs.existsSync(target), 'no empty file left on disk');
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 // ── summary ───────────────────────────────────────────────────────────────────
 
 // =============================================================================

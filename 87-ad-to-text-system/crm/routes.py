@@ -69,6 +69,11 @@ def guard_contract(plan, guard):
             "to": plan["number"], "pilot": plan["pilot"], **expressions}
 
 
+# An end step removes the contact from its own workflow, whose id exists only after create. The approved
+# graph holds this marker; the managed save writes the real id and every read-back turns it back.
+THIS_WORKFLOW = "$ATS.THIS_WORKFLOW"
+
+
 def workflow_values(plan, bindings, guard):
     if _is_external(plan, bindings):
         values = {"PREFIX": plan["prefix"], "LINE": plan["number"], "GUARD_URL": plan["guard"],
@@ -498,6 +503,7 @@ def verify_saved_graph(plan, bindings, capture, guard, definition, *, managed):
     values = workflow_values(plan, bindings, guard)
     if managed and capture.get("driver") == "skill44-draft":
         values["ACTIVE"] = "active"
+        values["THIS_WORKFLOW"] = THIS_WORKFLOW  # only this route's read-back turns a real id into it
     roles = ("guard", "eligible", "attribute", "assignment", "declinedEnd", "claimedEnd")
     used = {}
 

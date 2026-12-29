@@ -113,8 +113,10 @@ def _evidence(tmp_path, *, page=PAGE, passed=True):
 
 
 def _page_data():
-    return {"sections": [{"elements": [{"id": "e", "type": "custom-code", "extra": {
-        "customCode": {"value": {"rawCustomCode": "x"}}}}]}], "settings": {}}
+    blob = rc.new_page_blob("<p>x</p>", page_id=PAGE, funnel_id=FUNNEL, location_id=LOC)
+    # code element first, so the locator below stays [0][0]
+    blob["sections"][0]["elements"].sort(key=lambda e: e["type"] in ("row", "col"))
+    return blob
 
 
 def _save_kwargs(**over):
@@ -263,6 +265,17 @@ def test_the_pointer_also_matches_through_the_signed_url():
     record = _page_record(None, "live")
     record["pageDataDownloadUrl"] = "https://blob.invalid/o/path%2F0?alt=media"
     assert rc.page_type_at_pointer(record) == "live"
+
+
+def test_a_thin_page_is_never_published_even_with_record_and_gate(store, tmp_path):
+    thin = _page_data()
+    del thin["settings"]["settings"]["background"]
+    ref, evidence = store(), _evidence(tmp_path)
+    kw = dict(funnel_id=FUNNEL, page_version=1, location_id=LOC, approval=ref,
+              evidence_root=evidence)
+    with pytest.raises(ValueError, match="bgImage"):
+        b.page_autosave(PAGE, thin, publish=True, **kw)
+    assert b.page_autosave(PAGE, thin, publish=False, **kw)["body"]["pageType"] == "draft"
 
 
 def test_page_autosave_default_is_draft(store):

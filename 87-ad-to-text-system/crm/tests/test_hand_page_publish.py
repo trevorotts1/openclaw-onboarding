@@ -21,6 +21,7 @@ SCOPE = {"companyId": "company", "workspaceId": "workspace", "locationId": "loc"
 ORIGIN, URL = "https://app.example.test", "https://example.test/sms"
 CODE = '<a href="sms:+1-555-010-0100">Text Me Now</a><p>Code ZX1</p>'
 RECORD_URL = "https://backend.leadconnectorhq.com/funnels/page/page1?locationId=loc"
+EDITOR = ORIGIN + "/location/loc/page-builder/page1"  # the address that loads; /v2 never did
 CLICKS = ('in the CRM open Sites, then Funnels, folder "Folder", funnel "Name", step "Name SMS", press Edit, '
           "press Publish, then press Retry")
 
@@ -28,7 +29,7 @@ CLICKS = ('in the CRM open Sites, then Funnels, folder "Folder", funnel "Name", 
 def record(*newest_first, pointer=0, **changes):
     """The page record in the shape Skill 6 reads back: its own pageType is empty."""
     return {"_id": "page1", "locationId": "loc", "funnelId": "funnel", "stepId": "step", "pageVersion": 2,
-            "pageType": "", "pageDataUrl": f"path/{pointer}",
+            "pageType": "", "deleted": False, "pageDataUrl": f"path/{pointer}",
             "versionHistory": [{"pageType": kind, "pageDownloadPath": f"path/{index}"}
                                for index, kind in enumerate(newest_first or ("live",))], **changes}
 
@@ -64,17 +65,22 @@ class HandPagePublishTests(unittest.TestCase):
             if patcher.attribute == "terminal":
                 self.click = patched
 
-    def editor(self, answer=None, *, saved=CODE, status=200, asks=True):
+    def editor(self, answer=None, *, saved=CODE, status=200, asks=True, replies=None):
+        replies = replies or [(status, record() if answer is None else answer)]
         self.page, self.ui = base.fake_editor(saved)
         page, open_page = self.page, self.page.goto.side_effect
 
         def goto(url, **options):
             open_page(url, **options)
-            response = MagicMock(status=status, url=RECORD_URL, from_service_worker=False)
-            response.request.method, response.request.redirected_from = "GET", None
-            response.json.return_value = record() if answer is None else answer
-            for listener in page.on.call_args_list if asks else ():
-                listener.args[1](response)
+            for code, body in replies if asks else ():
+                response = MagicMock(status=code, url=RECORD_URL, from_service_worker=False)
+                response.request.method, response.request.redirected_from = "GET", None
+                if isinstance(body, Exception):
+                    response.json.side_effect = body
+                else:
+                    response.json.return_value = body
+                for listener in page.on.call_args_list:
+                    listener.args[1](response)
 
         page.goto.side_effect = goto
 
@@ -153,6 +159,53 @@ class HandPagePublishTests(unittest.TestCase):
                 with self.assertRaisesRegex(InstallationBlocked, words):
                     self.step()
                 self.assertIsNone(self.kept)
+
+    def test_one_complete_matching_reply_is_enough_whatever_else_the_editor_read(self):
+        self.yes()
+        part = {"_id": "page1", "pageVersion": 9}
+        self.editor(replies=[(401, {}), (200, record()), (200, part), (200, OSError("body gone"))])
+        self.assertEqual(self.step()["id"], "page1")
+
+    def test_a_missing_partial_or_wrong_reply_is_never_read_as_published(self):
+        self.yes()
+        unread, other = "could not be read", "deleted or different page"
+        live, draft = (200, record()), (200, record("draft"))
+        def without(key):
+            return (200, {name: value for name, value in record().items() if name != key})
+        cases = {name: (unread, [without(name)]) for name in
+                 ("_id", "locationId", "funnelId", "stepId", "deleted", "versionHistory")}
+        cases.update({
+            "empty history": (unread, [(200, record(versionHistory=[]))]),
+            "body is not a record": (unread, [(200, [record()])]),
+            "only a partial live claim": (unread, [(200, {"versionHistory": record()["versionHistory"]})]),
+            "draft, then a partial live claim": (CLICKS, [draft, without("stepId")]),
+            "published, then a draft": (CLICKS, [live, draft]),
+            "draft, then published": (CLICKS, [draft, live]),
+            "published, then another page": (other, [live, (200, record(_id="page2"))]),
+            "published, then deleted": (other, [live, (200, record(deleted=True))]),
+            "published, then missing": (other, [live, (404, {})]),
+        })
+        for case, (words, replies) in cases.items():
+            with self.subTest(case):
+                self.editor(replies=replies)
+                with self.assertRaisesRegex(InstallationBlocked, words):
+                    self.step()
+                self.assertIsNone(self.kept)
+
+    def test_every_editor_open_uses_the_address_that_loads(self):
+        self.yes()
+        self.assertEqual(publication.ready(self.client, "page-publish", self.plan, self.bindings)["editorUrl"], EDITOR)
+        self.step()
+        self.assertEqual({call.args[0] for call in self.page.goto.call_args_list}, {EDITOR})
+        stored = EDITOR.replace("/location/", "/v2/location/")  # saved by an earlier build or by the CRM's own tab
+        self.editor()
+        native.read_draft(self.page, self.ui, {"location_id": "loc", "location_name": "Account",
+                                               "start_url": stored}, "page1")
+        self.assertEqual(self.page.goto.call_args.args[0], EDITOR)
+        self.ui.validate_job.return_value = {"steps": [{}]}
+        capture = {"editorUrl": stored, "evidenceRef": "e", "readback": [{"action": "expect_text"}]}
+        self.assertEqual(publication._steps(self.client, self.ui, capture, "readback")["_context"]["start_url"],
+                         EDITOR)
 
     def test_it_never_clicks_and_still_needs_the_owner(self):
         with self.assertRaisesRegex(InstallationBlocked, "has not approved"):

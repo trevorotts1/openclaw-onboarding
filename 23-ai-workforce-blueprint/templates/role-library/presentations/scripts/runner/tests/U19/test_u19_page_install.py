@@ -380,6 +380,8 @@ def test_the_real_page_adapter_saves_the_shape_the_editor_opens(real_page, monke
     row, col, _ = section["elements"]
     assert row["classStr"] == "row-align-center" and row["tabletStyles"] == {}
     assert col["tabletWrapper"] == {} and section["metaData"]["classStr"] == "fullSection"
+    assert canvas.editor_shape_refusals(sent[0]["body"]["pageData"], page_id="page-1",
+                                        funnel_id="funnel-1", location_id=H.LOCATION) == []
 
 
 def test_the_real_page_adapter_never_makes_a_page_twice_and_refuses_a_live_or_changed_page(real_page):

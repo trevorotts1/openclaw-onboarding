@@ -33,6 +33,7 @@ import pytest
 
 import v2_dispatcher as disp
 import ghl_verify as gv
+import ghl_rest_canvas
 import persona_bundle_ladder  # noqa: E402 — U22/B-U8 CC/local-rung dispatcher-integration tests
 
 
@@ -177,6 +178,10 @@ class TestWithRealVerifier:
         # network happens — proves the dispatcher + canonical verifier compose.
         pages = [{"step": "optin", "page_id": "P1", "preview_url": "u1", "marker": "m"},
                  {"step": "home", "page_id": "P2", "preview_url": "u2", "marker": "m"}]
+        for p in pages:  # the saved blob the real verifier demands
+            p["page_data"] = ghl_rest_canvas.new_page_blob(
+                "<p>x</p>", page_id=p["page_id"], funnel_id="f",
+                location_id=FAKE_TASK["location_id"])
         results = {"u1": {"ok": True, "http": 200, "marker_found": True, "url": "u1"},
                    "u2": {"ok": False, "http": 200, "marker_found": False, "url": "u2"}}
 
@@ -197,6 +202,28 @@ class TestWithRealVerifier:
         raw = json.load(open(os.path.join(tmp_path, "logs", "final-preview-verify.json")))
         summary = json.load(open(os.path.join(tmp_path, "scorecard", "verify-summary.json")))
         gv.assert_consistent(summary, raw)
+
+
+class TestShapeSurfaceReachesVerifier:
+    def test_form_survey_and_community_tasks_mark_their_pages_exempt(self, tmp_path):
+        seen = []
+
+        def _cap(evidence_root, pages, **kw):
+            seen.append([dict(p) for p in pages])
+            return _fake_verifier(True)(evidence_root, pages, **kw)
+
+        res = disp.dispatch_one(
+            {**FAKE_TASK, "job_type": "form"}, str(tmp_path),
+            builder=_builder_ok(pages=[{"step": "form", "preview_url": "u", "marker": "m"}]),
+            verifier=_cap)
+        assert res.state == disp.STATE_VERIFIED
+        assert seen[-1][0].get("surface") == "form"
+
+        seen.clear()
+        disp.dispatch_one(FAKE_TASK, str(tmp_path / "funnel"),
+                          builder=_builder_ok(pages=[{"step": "optin", "preview_url": "u", "marker": "m"}]),
+                          verifier=_cap)
+        assert seen[-1][0].get("surface") is None
 
 
 # ── B6 ADDITIONS: gate-tamper and MOCK-trust assertions ──────────────────────

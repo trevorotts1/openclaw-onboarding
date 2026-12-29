@@ -138,6 +138,28 @@ def render_check(url, marker, run_dir, step, timeout):
 def browser_cmd(*argv):
     shot = "import sys; sys.argv[1] == 'screenshot' and open(sys.argv[2], 'wb').write(b'PNG')"
     return " ".join([shlex.join([sys.executable, "-c", shot]), *argv])
+# The account's side of Skill 6's read of the saved page: the signed-in browser and the signed download are played.
+# The read itself and the editor shape check are Skill 6's own.
+import io, json, re, types, urllib.request
+def signed_in(session, location_id, folder):
+    Path(folder, "auth").mkdir()
+    seed = {{"indexeddb": {{"entry": {{"value": {{"stsTokenManager": {{"accessToken": "played"}}}}}}}}}}
+    Path(folder, "auth", "ghl-auth-seed.json").write_text(json.dumps(seed))
+def evaluate(session, js, timeout=20):
+    asked_for = re.search(r"/funnels/page/([\\w-]+)\\?locationId=([\\w-]+)", js)
+    if not asked_for:
+        return ""
+    return json.dumps({{"status": 200, "body": {{"pageDataDownloadUrl": "https://saved.invalid/%s/%s" % asked_for.groups()}}}})
+fetch = urllib.request.urlopen
+def download(url, *more, **named):
+    if not str(getattr(url, "full_url", url)).startswith("https://saved.invalid/"):
+        return fetch(url, *more, **named)
+    import ghl_rest_canvas
+    page_id, location_id = url.split("/")[3:5]
+    blob = ghl_rest_canvas.new_page_blob("<p>saved</p>", page_id=page_id, funnel_id="funnel-1", location_id=location_id)
+    return io.BytesIO(json.dumps(blob).encode())
+urllib.request.urlopen = download
+sys.modules["ghl_form_builder"] = types.SimpleNamespace(_seed_and_land=signed_in, _eval=evaluate, _close_session=lambda location_id: None)
 '''
 
 
