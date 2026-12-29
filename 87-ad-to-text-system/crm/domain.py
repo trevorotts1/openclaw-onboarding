@@ -108,9 +108,15 @@ MAX_LINKED_SITES = 20
 MAX_LOOKUP_SECONDS = 300
 
 
-# The only lookup fields this reader understands. The live shape has not been seen, so anything else refuses.
-_ANSWER_FIELDS = {"data", "count", "total"}
-_ROW_FIELDS = {"_id", "id", "locationId", "funnelId", "type", "typeId", "domain", "path", "deleted"}
+# The only lookup fields this reader understands, the CRM's saved answer included. Anything else refuses.
+_ANSWER_FIELDS = {"data", "count", "total", "traceId"}
+_ROW_FIELDS = {"_id", "id", "locationId", "funnelId", "type", "typeId", "domain", "path", "deleted",
+               "pathLowercase", "steps", "dateAdded", "dateUpdated", "updatedAt", "publishStatus",
+               "publishStatusUpdatedAt", "publishStatusUpdatedBy", "action", "target"}
+
+
+def _uses(row, path):
+    return any(_path(row[key]) == _path(path) for key in ("path", "pathLowercase") if row.get(key) is not None)
 
 
 def _text(value):
@@ -136,8 +142,14 @@ def _lookup_rows(site, data, location, identifier):
                 wrong.add("id")
             if type(row.get("deleted")) is not bool:
                 wrong.add("deleted")
+            if row.get("pathLowercase") is not None and not _text(row["pathLowercase"]):
+                wrong.add("pathLowercase")
     if wrong:
         raise InstallationBlocked(f"{_unobservable(site)}: unrecognised or missing fields: {', '.join(sorted(wrong))}")
+    # No action value has been shown to be harmless. "target" alone was plain text on ordinary saved rows.
+    if any(row.get("action") is not None or "redirect" in row["type"].lower() for row in found):
+        raise InstallationBlocked(
+            f"The {site.get('type')} \"{site.get('name')}\" on this domain has a route row that could be a redirect")
     return found
 
 
@@ -181,8 +193,8 @@ def _observe_routes(client, page, ui, domain_id, host, paths, linked):
         except Exception:
             raise _unobservable(site) from None
         found = _lookup_rows(site, data, location, identifier)
-        for row, path in ((row, path) for row in found if not row["deleted"] for path in paths):
-            if _path(row["path"]) == _path(path):
+        for row, path in ((row, path) for row in found for path in paths):
+            if _uses(row, path):
                 raise InstallationBlocked(
                     f"A route conflicts with the approved path: the {kind} \"{site.get('name')}\" already answers {path}")
         rows += found
@@ -575,10 +587,10 @@ def _lookup(page, ui, client, capture):
     if not isinstance(rows, list) or any(not isinstance(row, dict) or row.get("locationId") != client.location
                                         or row.get("funnelId") != funnel for row in rows):
         raise InstallationBlocked("The independently reopened campaign route is unavailable")
-    selected = [row for row in rows if row.get("type") == "step" and (row.get("typeId") == step or (
-        str(row.get("domain", "")).lower() == capture["host"]
-        and str(row.get("path", "")).rstrip("/").lower() == capture["path"].lower()))]
+    selected = [row for row in rows if row.get("type") == "step" and row.get("typeId") == step
+                or str(row.get("domain", "")).lower() == capture["host"] and _uses(row, capture["path"])]
     if (len(selected) != 1 or selected[0].get("deleted") is not False or selected[0].get("typeId") != step
+            or selected[0].get("type") != "step" or selected[0].get("action") is not None
             or selected[0].get("domain") != capture["host"] or selected[0].get("path") != capture["path"]):
         raise InstallationBlocked("Native step lookup did not return the exact selected hostname and path")
 
