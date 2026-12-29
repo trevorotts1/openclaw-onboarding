@@ -49,7 +49,8 @@ class PauseReportTests(unittest.TestCase):
     def test_unpublished_but_unfinished_says_so(self):
         def fails_after_unpublishing(job, journal, emit):
             emit("workflow", "review")
-            raise InstallationBlocked("the page did not come down")
+            emit("page", "review")  # a page not read as paused reports bot_off_page_up instead (test_pause_end)
+            raise InstallationBlocked("the pause stopped after the page came down")
 
         self.assertEqual(self.paused(pause.Api(), fails_after_unpublishing).pause_state, "bot_off_unfinished")
 

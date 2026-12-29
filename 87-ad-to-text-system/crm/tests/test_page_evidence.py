@@ -134,8 +134,8 @@ class PageEvidenceTests(unittest.TestCase):
                        {"evidenceRoot": str(self.client.state_root)}):
             with self.assertRaisesRegex(InstallationBlocked, "not bound"):
                 self.require({**approved, **change})
-        with self.assertRaisesRegex(ghl_publish_approval.PublishApprovalError, "does not name page"):
-            # Skill 6's own gate, reached by the one operation that skips the hook.
+        with self.assertRaisesRegex(InstallationBlocked, "not bound"):
+            # A pause needs no yes, and is still held to this page, address and content.
             _approve(self.client, "page-pause", self.plan, {**approved, "pageId": "page2"})
 
     def test_yes_for_other_words_or_taken_back_writes_no_record(self):
@@ -261,7 +261,7 @@ def page_data(**changes):
     items = [{"type": "row", "meta": "row", "extra": {"bgImage": image}}, {"type": "col", "meta": "col"},
              {"type": "element", "meta": "custom-code", "customCss": []}]
     return {"sections": [{"metaData": {"extra": {"bgImage": image}}, "elements": items}],
-            "settings": {"settings": {"background": {"bgImage": {"url": ""}}}}, "general": {}, "pageStyles": ":root{}",
+            "settings": {"settings": {"background": {"bgImage": {"value": {"url": ""}}}}}, "general": {}, "pageStyles": ":root{}",
             "trackingCode": {"head": "", "body": ""}, "fontsForPreview": [],
             "popups": [{"child": [], "customCss": []}], "popupsList": [], **changes}
 
@@ -391,7 +391,7 @@ class MeasuredDraftReadTests(unittest.TestCase):
         self.assertEqual(self.read(download=page_data()), ("code", self.SAVED))
         self.assertEqual(self.read(record_reply(), builder_reply(), download=page_data()), ("code", self.SAVED))
         self.refused("two copies .* disagree", record_reply(), builder_reply(),
-                     download=page_data(pageStyles=":root{a:b}"))
+                     download=page_data(pageStyles=":root{--a:b;}"))
         self.refused("different page", record_reply(), builder_reply(builder_data(funnelId="other")),
                      download=page_data())
 
@@ -448,7 +448,10 @@ class NothingElseOnThePageTests(unittest.TestCase):
                 self.publish(**editor)
         with self.assertRaisesRegex(InstallationBlocked, "nothing was published"):
             self.publish(saved=self.APPROVED + "<p>added</p>")
-        self.assertEqual(self.publish("page-pause", others=1), 1)  # taking the page down is never held back
+        # A takedown publishes too: it re-reads the saved page like every other click.
+        self.assertEqual(self.publish("page-pause"), 1)
+        with self.assertRaisesRegex(InstallationBlocked, "another item"):
+            self.publish("page-pause", others=1)
 
 
 class SavedDraftComparedOnRetryTests(unittest.TestCase):

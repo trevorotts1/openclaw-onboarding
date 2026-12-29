@@ -167,6 +167,8 @@ def install_one():
                 stopped.set()
     def final_report(pause_state, reason=None, **payload):
         # pauseState and reason: the fixed codes Command Center reads (only these, never free text).
+        if job.get("botsOff"):
+            payload["botsOff"] = job["botsOff"]  # which of job["bots"] a pause read back off
         codes = {k: v for k, v in (("pauseState", pause_state), ("reason", reason)) if v}
         if codes:
             try:
@@ -328,11 +330,12 @@ def main():
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             while True:
                 if action=="serve":
-                    from notices import drain
+                    from notices import check_automations, drain
                     try:
                         drain()
                     except Exception as exc:
                         print("Internal reminder pending. "+type(exc).__name__,file=sys.stderr)
+                    check_automations()
                 worked = install_one()
                 if action=="once":
                     return

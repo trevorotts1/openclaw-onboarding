@@ -795,6 +795,14 @@ class ManagedClient:
                     "deployment-archive", "deployment-restore"):
             result = self._deployment(name, plan, bindings, key, "mutate")
             return result.get("id") if isinstance(result, dict) else None
+        if (name == "workflow-draft" and self.routes.get("workflowDriver") == "skill44-draft"
+                and not self.profile.get("nativeOperations", {}).get(name)):
+            # No screen recipe: the CRM's documented status call. The driver's read is the proof.
+            self.api.workflow_status(native_id(bindings["workflowId"]), "draft")
+            receipt = self.observe(name, plan, bindings, key)
+            if not receipt:
+                raise InstallationBlocked(f"{name}: could not independently reconcile the native operation")
+            return receipt["id"]
         if name in ("workflow-draft", "workflow-published", "handoff-active", "deployment-rollback", "prior-workflow-draft") or (
                 name == "agent-arm" and self._section("routes").get("agentApi") != "v3"):
             if name == "deployment-rollback":

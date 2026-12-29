@@ -74,14 +74,17 @@ def _validate(client, name, plan, bindings):
 
 
 def _approve(client, name, plan, capture):
+    if name == "page-pause":
+        # A takedown needs no yes: the hook only binds its record to this page, address and content.
+        _page_evidence(capture["pageId"]).require_approval(client, plan, capture, takedown=True)
+        return
     from ghl_publish_approval import require_publish
     root = Path(capture.get("evidenceRoot", ""))
     if (not plan.get("publish") or not root.is_absolute() or root.is_symlink()
             or not root.resolve().is_relative_to(client.state_root.resolve())):
         raise InstallationBlocked("Missing scoped Skill 6 publication authority or evidence root")
-    if name != "page-pause":
-        # Every publish, resume included, needs the owner's current yes for this page, address and content.
-        _page_evidence(capture["pageId"]).require_approval(client, plan, capture)
+    # Every publish, resume included, needs the owner's current yes for this page, address and content.
+    _page_evidence(capture["pageId"]).require_approval(client, plan, capture)
     record = require_publish(capture["approvalRef"], location_id=client.location, page_id=capture["pageId"],
                              evidence_root=str(root))
     if record.get("location_id") != client.location:
@@ -331,7 +334,7 @@ def page_operation(client, name, plan, bindings, mutate):
     _, ui = _load_skill6()
     capture, expected, source = _validate(client, name, plan, bindings)
     _approve(client, name, plan, capture)
-    from ghl_publish_approval import require_published
+    from ghl_publish_approval import readback_refusals, require_published
     steps = _steps(client, ui, capture, "readback")
     scope = steps["_context"]
     with client.browser(plan) as page:
@@ -342,8 +345,7 @@ def page_operation(client, name, plan, bindings, mutate):
             if capture.get("mutation"):
                 ui.options(page, _steps(client, ui, capture, "mutation", writable=True))
             _approve(client, name, plan, capture)
-            if name != "page-pause":  # a pause takes the page down, so nothing here may hold it back
-                _require_saved_draft(ui, page, scope, bindings, expected)
+            _require_saved_draft(ui, page, scope, bindings, expected)
             terminal(ui, page, scope, capture.get("terminal"), frame="funnel-builder")
             return bindings["pageId"]
 
@@ -372,10 +374,15 @@ def page_operation(client, name, plan, bindings, mutate):
         ui.options(page, steps)
         actual.update(source="GET " + urlsplit(response.url).path,
                       observed_at=datetime.now(timezone.utc).isoformat())
-        require_published(capture["approvalRef"], actual, location_id=client.location, page_id=bindings["pageId"],
-                          evidence_root=capture["evidenceRoot"])
+        paused = name == "page-pause"
+        if paused:  # the same live readback, without asking for the publish yes
+            refused = readback_refusals(actual, page_id=bindings["pageId"], location_id=client.location)
+            if refused:
+                raise InstallationBlocked("The paused page was not read back live: " + "; ".join(refused))
+        else:
+            require_published(capture["approvalRef"], actual, location_id=client.location,
+                              page_id=bindings["pageId"], evidence_root=capture["evidenceRoot"])
     # Outside the editor's browser lease: behind a browser check, this read takes the same lease again.
-    paused = name == "page-pause"
     _public(client, plan, fragment, paused)
     return {"url": actual["url"], "published": True, "pausedNotice": paused,
             "pageContentDigest": expected, "pageVersion": actual["page_version"]}

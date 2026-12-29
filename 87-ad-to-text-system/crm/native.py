@@ -1,7 +1,9 @@
 """Native Skill 6 funnel creation in an authenticated managed browser."""
 from contextlib import contextmanager
+from functools import lru_cache
 from html import escape
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -14,10 +16,13 @@ from .journal import InstallationBlocked, digest
 from .plan import https, identity, resolved_text
 
 
-def _load_skill6():
+def _skill6_root():
     configured = os.environ.get("AD_TO_TEXT_SKILL6_ROOT")
-    root = Path(configured) if configured else Path(__file__).resolve().parents[2] / "06-ghl-install-pages"
-    tools = root.resolve() / "tools"
+    return (Path(configured) if configured else Path(__file__).resolve().parents[2] / "06-ghl-install-pages").resolve()
+
+
+def _load_skill6():
+    tools = _skill6_root() / "tools"
     if not (tools / "playwright_recipes" / "page_folders.py").is_file():
         raise InstallationBlocked("The installed Skill 6 native funnel recipes are unavailable")
     if str(tools) not in sys.path:
@@ -32,6 +37,48 @@ _PAGE_DATA = {"sections", "settings", "general", "pageStyles", "trackingCode", "
 _TRACKING = {"head", "body", "headerCode", "footerCode"}
 # The hosts whose GETs the editor's own answers are taken from, besides the CRM's own.
 CRM_API_HOSTS = ("backend.leadconnectorhq.com", "services.leadconnectorhq.com")
+
+
+def _css_rules(styles):
+    """A page stylesheet without its :root variable blocks (those hold the theme's colours)."""
+    return " ".join(re.sub(r":root\s*\{(?:\s*--[\w-]+\s*:[^;{}<]*;)*\s*\}", "", styles).split())
+
+
+@lru_cache(maxsize=None)
+def _recorded_pages(root):
+    """({path: field names}, {path: value types}, {stylesheet rules}) from Skill 6's two recorded pages."""
+    known, kinds, styles = {}, {}, {""}
+
+    def walk(node, path):
+        kinds.setdefault(path, set()).add(type(node))
+        if isinstance(node, dict):
+            known.setdefault(path, set()).update(node)
+            for key, value in node.items():
+                walk(value, f"{path}.{key}")
+        elif isinstance(node, list):
+            for value in node:
+                walk(value, path + "[]")
+
+    for name in ("funnel-optin", "website-page"):
+        page = json.loads((root / "references" / "golden" / f"{name}.page-data.json").read_text())
+        walk(page, "")
+        styles.add(_css_rules(page["pageStyles"]))
+    return known, kinds, styles
+
+
+def _unknown_fields(node, known, kinds, path=""):
+    seen = kinds.get(path, set())
+    if seen & {dict, list} and type(node) not in seen:  # a block of settings replaced by something else
+        yield path.lstrip(".")
+    if isinstance(node, list):
+        for value in node:
+            yield from _unknown_fields(value, known, kinds, path + "[]")
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            if key in known.get(path, ()):
+                yield from _unknown_fields(value, known, kinds, f"{path}.{key}")
+            elif not (key.startswith("--") and isinstance(value, str) and "<" not in value):  # a theme colour
+                yield f"{path}.{key}".lstrip(".")
 
 
 def _beyond_the_code_block(data):
@@ -55,6 +102,10 @@ def _beyond_the_code_block(data):
         items = None
     if not isinstance(sections, list) or len(sections) != 1 or items != [("element", "custom-code")]:
         found.add("sections or items other than the one code block")
+    known, kinds, styles = _recorded_pages(_skill6_root())
+    found |= {f"an unknown field ({name})" for name in _unknown_fields(data, known, kinds)}
+    if not isinstance(data["pageStyles"], str) or _css_rules(data["pageStyles"]) not in styles:
+        found.add("page styles the build did not write")
     nodes = [data]
     while nodes:
         node = nodes.pop()

@@ -765,6 +765,8 @@ class ScreenBoundCredentialTests(unittest.TestCase):
                 client.routes["workflowDriver"] = driver_name
                 actions = self.six() if token is None else self.six(self.held(token))
                 writes = []
+                # With no screen record, a Skill 44 unpublish is the CRM's status call.
+                client.api = SimpleNamespace(workflow_status=lambda _id, status: writes.append("workflow-" + status))
 
                 def run(_client, name, _plan, _bindings, *, mutate=False):
                     if mutate:
