@@ -62,7 +62,7 @@ def check_lipsync_model(model_id):
 
 
 #: Every resolution a mode may name, cheapest first.
-RESOLUTIONS = ("720p", "768P", "1080p", "2K", "4K")
+RESOLUTIONS = ("480P", "720P", "720p", "768P", "1080p", "2K", "4K")
 
 
 class ModeGateError(ValueError):

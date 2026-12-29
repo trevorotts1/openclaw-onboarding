@@ -103,7 +103,8 @@ TASHA | three-quarter view of the face | scene 2 | she turns from the door to th
 KITCHEN | seen from the back door | scene 3 | the rain on the window shows from there
 COOKIE KIT | held in a hand | scene 4 | it is what she hands over"""
 ORDER = {"video": "music", "length_s": 90, "longest_clip_s": 45, "takes_per_clip": 1,
-         "takes_per_request": 2, "characters": 2, "places": 2, "products": 1, "see": []}
+         "takes_per_request": 2, "characters": 2, "places": 2, "products": 1, "see": [],
+         "quality_card_version": 3}
 
 
 # ── a clean install, and a run on it ────────────────────────────────────────
@@ -698,12 +699,16 @@ def test_u26_a6_r_ref_9_thirty_pictures_cost_more_than_ten(install, tmp_path, mo
 
     def rows(count, shot="view", **more):
         return [refs._row("x-%02d" % n, shot, ["MAYA"], "MAYA %d" % n, **more) for n in range(count)]
-    # R-PRICE-1 by hand from the lists: 90 s at 720P, 2 song requests, 3 word times, 1 voice split
-    others = Decimal("0.10") * 90 + 2 * Decimal("0.06") + 3 * Decimal("0.0025") + Decimal("0.05")
+    # R-PRICE-1 by hand from the lists: 90 s at 480P, 2 song requests, 3 word times, 1 voice split
+    others = Decimal("0.05") * 90 + 2 * Decimal("0.06") + 3 * Decimal("0.0025") + Decimal("0.05")
     for count in (10, 30):
         told = refs.price(run, rows(count))
         assert told == {"usd": cents((others + count * Decimal("0.083")) * Decimal("1.15")), "left": []}
     assert refs.price(run, rows(30))["usd"] > refs.price(run, rows(10))["usd"]
+    # an order approved before 2026-12-29 names no card version: it is priced at the 720P it was shown
+    old = SimpleNamespace(order={k: v for k, v in ORDER.items() if k != "quality_card_version"}, items=items)
+    assert refs.price(old, rows(10))["usd"] == cents(
+        (others + Decimal("0.05") * 90 + 10 * Decimal("0.083")) * Decimal("1.15"))
     # the picture maker the client picked, and the one that makes a picture of people together
     nano = SimpleNamespace(order=dict(ORDER, picture_maker="nano-banana-3"), items=items)
     want = cents((others + 30 * Decimal("0.02")) * Decimal("1.15"))

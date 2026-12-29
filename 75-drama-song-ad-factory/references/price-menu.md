@@ -145,7 +145,7 @@ the per-second models, 8-second clips for Veo.
 | Kling 3.0 Omni (kling-3.0-omni/*) | 720p $0.07/s | 1080p $0.09/s | 15 s (3-15) | Yes, both |
 | Wan 3.0 (wan/3-0-video) | 720p $0.08/s | 1080p $0.16/s | 30 s (2-30) | Yes, both |
 | Kling 3.0 (kling-3.0/video; std=720p, pro=1080p) | 720p $0.07/s | 1080p $0.09/s | 15 s (3-15) | Yes, both |
-| HappyWan (happywan/video) | 480P $0.05/s, 720P $0.10/s | 1080P $0.20/s | 45 s (2-45) | Yes, both |
+| HappyWan (happywan/video) | 480P $0.05/s, 720P $0.10/s | not used (720P at most) | 45 s (2-45) | Yes, both |
 
 ### Measured prices (N-55; a cost estimate refuses only a model with no price)
 

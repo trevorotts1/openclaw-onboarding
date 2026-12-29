@@ -1484,6 +1484,7 @@ def test_every_choice_of_every_question_makes_an_order(studio):
     assert get("shape", "shape") == ["9:16", "16:9", "both"]
     assert get("quality", "quality") == ["best", "lower-cost", "ultra"]
     assert get("quality", "takes_per_clip") == [1, 1, 2]
+    assert get("quality", "quality_card_version") == [3, 3, 2]  # a saved Ultra was approved on the old card
     assert get("checkpoints", "see") == [["script", "sound", "pictures"], ["script"], [],
                                          ["script", "sound", "pictures"]]
     assert [song["vocal_gender"] for song in get("voice", "song")] == ["f", "m", None]
@@ -1498,7 +1499,7 @@ def test_every_choice_of_every_question_makes_an_order(studio):
 
 
 #: What engine_order() writes.
-WRITTEN = set("""video length_s quality takes_per_clip characters places products shape title profile video_model
+WRITTEN = set("""video length_s quality quality_card_version takes_per_clip characters places products shape title profile video_model
     resolution picture_maker longest_clip_s quick_test see people product_photos star_photos music voices
     score_style takes_per_request song answers episode_after deliverables spend_limit_usd""".split())
 #: What the engine can read from an order besides, and why no answer fills it.
@@ -1614,7 +1615,7 @@ def test_the_next_episode_is_only_after_an_order_of_the_same_client(studio):
 
 
 def test_ultra_is_on_the_chats_card_only_when_the_engine_can_price_it(studio, monkeypatch):
-    """U35-D1: a price of zero is no price. The chat asks the engine's own judge."""
+    """U35-D1: a price of zero is no price. The chat asks the engine's own judge. Today's card has no Ultra."""
     a, path = studio.at, studio.tmp / "video-list.json"
 
     def offered(usd, credits=10, link="https://kie.example.com/prime"):
@@ -1627,6 +1628,8 @@ def test_ultra_is_on_the_chats_card_only_when_the_engine_can_price_it(studio, mo
         shown = "Ultra" in [o["text"] for o in card.options_for(card.by_id["quality"], {})]
         assert a.card.ultra_priced({"models_list": str(path)}) == shown == bool(a.happy.ultra(60))
         return shown
+    assert offered(0.47) is False                               # since 2026-12-29, whatever its price
+    monkeypatch.setattr(a.happy, "TODAY", {"quality_card_version": 2})       # the card that has it
     assert offered(0.47) is True
     assert not any((offered(0), offered(0.47, 0), offered(None), offered(0.47, link=""), offered(0.47, link=None)))
 
@@ -1660,6 +1663,8 @@ def test_the_page_that_ships_locks_in_an_order_the_engine_takes_and_shows_its_li
         (tmp_path / way).mkdir()
         page = u19.Studio(tmp_path / way)
         u19.fake_prices(page)
+        if way == "ultra":                                      # sent from a page of before 2026-12-29
+            u19.old_card(page)
         for kind, rel in zip(("image", "video", "audio"), u19.LISTS):
             monkeypatch.setitem(a.ladder.LISTS, kind, page.skills / rel)
         got = page.browse(steps % says)
@@ -1671,7 +1676,9 @@ def test_the_page_that_ships_locks_in_an_order_the_engine_takes_and_shows_its_li
         shown = re.search(r"Never over \$([\d.]+) without asking you", got["recap"])
         assert shown and float(shown[1]) == made["spend_limit_usd"] > 0, (way, got["recap"][-400:], made["spend_limit_usd"])
     limit = {way: order["spend_limit_usd"] for way, order in orders.items()}
-    assert min(limit["both"], limit["ultra"]) > limit["recommended"] > limit["lower"] and limit["full"] == 45
+    # Best at 480P is today's cheapest road; Lower cost is dearer at 768P; Both is two shapes of the
+    # same size, and a saved Ultra is still the old card's 4K Prime with two takes
+    assert limit["ultra"] > limit["both"] > limit["lower"] > limit["recommended"] > 0 and limit["full"] == 45
     assert orders["ultra"]["takes_per_clip"] == 2 and orders["silent"]["music"] is False
     assert orders["tv"]["people"] == [{"name": "Maya"}, {"name": "Tasha"}] and "MAYA" in orders["tv"]["voices"]
     full = orders["full"]

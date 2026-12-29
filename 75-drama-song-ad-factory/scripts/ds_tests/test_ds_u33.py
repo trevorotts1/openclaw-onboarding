@@ -58,6 +58,7 @@ from engine.testing.fake_kie import FakeClock, FakeKie                          
 from kie_dispatch import model_lock                                             # noqa: E402
 
 STANDARD, PRIME = "happywan/video", "happywan/video-prime"
+OLD_CARD = {"quality_card_version": 2}                     # an order from before 2026-12-29
 LOOK_S = 10                                                # how long a look at a clip takes here
 PARTS = ("clips", "cut_plan", "decisions", "ladder", "pauses", "reference_planner", "sender",
          "tv_drama", "video_happywan")
@@ -348,7 +349,7 @@ def test_u33_a1_r_vid_2_every_field_of_the_request(studio, tmp_path):
             Path(p["file"]).name for p in clip["reference_pictures"]] and clip["reference_pictures"]
         assert names(asks.pop("reference_audio_urls")) == ["voice-piece-%02d.wav" % n]    # not the mix
         assert send["model"] == STANDARD and asks == {
-            "duration": piece["ask_s"], "resolution": "720P", "aspect_ratio": "9:16",
+            "duration": piece["ask_s"], "resolution": "480P", "aspect_ratio": "9:16",
             "reference_task_type": "reference", "audio": True, "output_format": "mp4",
             "return_last_frame": True}
     # the lists can say no
@@ -358,12 +359,18 @@ def test_u33_a1_r_vid_2_every_field_of_the_request(studio, tmp_path):
 
 
 @pytest.mark.parametrize("order, model, size, shape", [
-    ({}, STANDARD, "720P", "9:16"),
-    ({"resolution": "1080p", "shape": "Wide, for YouTube and TV"}, STANDARD, "1080P", "16:9"),
+    ({}, STANDARD, "480P", "9:16"),
+    ({"resolution": "720p"}, STANDARD, "720P", "9:16"),
+    ({"resolution": "1080p", "shape": "Wide, for YouTube and TV"}, STANDARD, "720P", "16:9"),    # the most
+    ({"video_model": PRIME, "resolution": "4K"}, STANDARD, "480P", "9:16"),                      # never Prime
     ({"resolution": "480P", "shape": "16:9"}, STANDARD, "480P", "16:9"),
-    ({"quality": "lower-cost", "video_model": STANDARD, "shape": "Tall, for phones"}, STANDARD, "720P", "9:16"),
-    ({"quality": "ultra", "takes_per_clip": 2}, PRIME, "4K", "9:16"),
-    ({"quality": "ultra", "resolution": "1080P", "shape": "Both"}, PRIME, "1080P", "9:16 and 16:9")])
+    ({"quality": "lower-cost", "video_model": STANDARD, "shape": "Tall, for phones"}, STANDARD, "480P", "9:16"),
+    # an order approved on the old quality card is made as it was approved
+    (dict(OLD_CARD), STANDARD, "720P", "9:16"),
+    (dict(OLD_CARD, resolution="1080p", shape="Wide, for YouTube and TV"), STANDARD, "1080P", "16:9"),
+    (dict(OLD_CARD, quality="lower-cost", video_model=STANDARD), STANDARD, "720P", "9:16"),
+    (dict(OLD_CARD, quality="ultra", takes_per_clip=2), PRIME, "4K", "9:16"),
+    (dict(OLD_CARD, quality="ultra", resolution="1080P", shape="Both"), PRIME, "1080P", "9:16 and 16:9")])
 def test_u33_a1_r_vid_2_the_answers_of_the_client(studio, tmp_path, order, model, size, shape):
     run = studio(20, **order).song(20, sung(20))
     run.engine()
@@ -375,6 +382,19 @@ def test_u33_a1_r_vid_2_the_answers_of_the_client(studio, tmp_path, order, model
         asks = send["input"]
         assert (send["model"], asks["resolution"]) == (model, size)
         assert list_problems(model, asks, tmp_path) == []
+
+
+def test_a_run_planned_before_the_new_card_keeps_the_card_it_was_approved_on(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCLAW_HOME", str(tmp_path))
+    order = dict(ORDER, video="music", length_s=20, quality="ultra", takes_per_clip=2)
+    ledger.start(tmp_path / "old", order, planner.items(order))          # what the engine wrote before the update
+    old = planner.plan(tmp_path / "old", order)                          # and the same start comes in once more
+    assert old.order == order and ladder.is_legacy_quality(old.order)
+    assert reference_planner.video_model(old) == PRIME
+    new = planner.plan(tmp_path / "new", dict(ORDER, video="music", length_s=20))
+    card = json.loads((SKILL / "references" / "quality-modes.json").read_text(encoding="utf-8"))
+    assert new.order["quality_card_version"] == ladder.CARD_VERSION == card["quality_card_version"]
+    assert reference_planner.video_model(new) == STANDARD
 
 
 def test_u33_a1_r_vid_2_a_piece_with_no_voice_gets_the_full_mix(studio):
@@ -753,7 +773,7 @@ def test_the_menu_lets_standard_happywan_through_with_the_prices_of_the_model_li
     row = card_gate.parse_price_menu()["rates"]["HappyWan"]
     said = dict(re.findall(r"(\d+P) \$([\d.]+)/s", row["low"] + ", " + row["high"]))
     listed = ladder._row(ladder._catalogs(), "video", STANDARD)["pricing"]["usd_per_second"]
-    assert {size: float(usd) for size, usd in said.items()} == listed
+    assert {size: float(usd) for size, usd in said.items()} == {size: listed[size] for size in ("480P", "720P")}
     text = (SKILL / "references" / "price-menu.md").read_text(encoding="utf-8")
     assert not [line for line in text.splitlines() if "prime" in line.lower() and "$" in line]
     monkeypatch.setenv("PRICE_MENU_MD", str(menu_without_happywan(tmp_path)))

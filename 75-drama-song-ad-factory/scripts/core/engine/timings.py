@@ -167,9 +167,7 @@ def _to_wav(source, target):
 def price(run, length_s):
     """{"usd": the estimate or None, "left": what the lists have no price for}."""
     lists, road = ladder._catalogs(), ladder._road(run, {})
-    modes = _json(song.SKILL_ROOT / "references" / "quality-modes.json") or {}
-    mode = next((m for m in modes.get("modes", []) + [modes.get("ultra", {})]
-                 if m.get("id") == road), {})
+    mode = next((m for m in ladder.quality_rows(run.order) if m["id"] == road), {})
 
     def ask(model, **given):
         return ladder.twin_price_usd(run, {"request": {"model": model, "input": given}}, lists)

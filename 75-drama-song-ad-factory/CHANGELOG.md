@@ -4,13 +4,19 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
-## v2.9.276 - 2026-12-29 - Gemini Omni off the menu
+## v2.9.276 - 2026-12-29 - Gemini Omni off the menu, HappyWan at 480P
 
 - `references/price-menu.md`: the `google/gemini-omni-flash-1-1` row and its length-table rows are gone.
 - `scripts/core/kie_dispatch/model_lock.py`: the menu allowlist no longer carries Gemini Omni; `current_model()` reads a saved Gemini Omni lock as `happywan/video` (never crashes on it).
 - `scripts/core/engine/reference_planner.py` and `scripts/core/engine/ladder.py`: an old Gemini Omni order is made with HappyWan Video; the model lock and engine never pass a Gemini Omni id on.
 - `scripts/core/frame_support/frame_support.py` and `references/agnes-path.md`: `happywan/video` takes `first_frame_url` + `last_frame_url`; Gemini Omni rows removed.
 - `scripts/core/catalog_calculator/extensions/fixtures/`: Gemini Omni fixture rows replaced by `happywan/video`.
+- `references/quality-modes.json` (card version 3): Best is HappyWan at 480P, 720P at most. Ultra (HappyWan Prime) is no longer offered in the chat or the mini app, whatever its price. `mini-app/ui/questions.json` says 480P.
+- `references/quality-modes-legacy.json` (new): the card before 2026-12-29. An order with no `quality_card_version` was approved on it and keeps its model, size, takes and price. `ladder.quality_rows(order)` is the one reader of both; `planner.plan` and `factory.engine_order` write the version into a new order.
+- `scripts/core/engine/video_happywan.py`, `reference_planner.py`, `ladder.py`: a new order is never made above 720P and never with HappyWan Prime, step 5 included.
+- `scripts/core/quality_modes/mode_gate.py`: 480P and 720P are known sizes.
+- `scripts/core/intake_preflight/factory.py`: the recommended spending limit rounds half a cent up, as the page does, so the engine holds the number the client was shown ($3.63, not $3.62).
+- Tests moved to the new card, with the old card kept as cases of its own: `test_ds_u08`, `u13`, `u19`, `u20`, `u26`, `u29`, `u33`, `u33_both`, `u35`, `u40`, `u49`, `u51`, `u59`.
 - Tests updated: `scripts/core/kie_dispatch/test_model_lock_f14.py`, `scripts/core/frame_support/test_frame_support.py`, `scripts/core/style_defaults/test_card_gate_f15.py`, `scripts/core/choice_card/video_models/test_video_model_registry_r3.py`.
 
 ## v2.9.275 - 2026-12-28 - Hold incomplete workspace lookups and missing voice lists

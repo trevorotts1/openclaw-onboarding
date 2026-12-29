@@ -978,7 +978,8 @@ def build_master(folder):
     for part in ("shared-bridge", "mini-app/ui", "mini-app/service/src", "scripts/core"):
         shutil.copytree(SKILL / part, skill / part, ignore=junk)
     (skill / "references").mkdir(parents=True)
-    shutil.copy(SKILL / "references" / "quality-modes.json", skill / "references" / "quality-modes.json")
+    for card in ("quality-modes.json", "quality-modes-legacy.json"):
+        shutil.copy(SKILL / "references" / card, skill / "references" / card)
     for name in LISTS:
         (skills / name).mkdir(parents=True)
         shutil.copy(SKILLS / name / "models.json", skills / name / "models.json")
