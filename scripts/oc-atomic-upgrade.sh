@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# oc-atomic-upgrade.sh — v1.10.0
+# oc-atomic-upgrade.sh — v1.11.1
 #
 # v1.10.0 (Big Fleet Roll 2026-12-16: three layouts refused or rolled back the pinned upgrader):
 #   * CONTAINER BOXES. `--container <name>` (or OC_ATOMIC_CONTAINER) targets exactly one container: it is the only
@@ -460,6 +460,7 @@ PLUGIN_RECORD=""        # <root>/oc-atomic-plugin-quarantine.jsonl, the durable 
 
 # ─── v1.8.0 down-time measurement and lock discipline. Set BEFORE the thing they describe. ───
 REHEARSAL_DIR=""         # the private doctor-rehearsal clone while it exists (removed by every exit path)
+REHEARSAL_PID=""         # the rehearsal command running now, stopped before the clone is removed
 DOWN_STARTED=""         # epoch seconds when the gateway was STOPPED ("" = this run never stopped it)
 DOWN_SECONDS=""         # measured stop -> first /healthz 200, in seconds; written by _down_record
 MODE_WORD="detect"      # detect | upgrade | rebind | rebind-container, for the result file
@@ -1356,7 +1357,12 @@ _down_record() {
 # ─────────────────────────────────────────────────────────────────────────────
 _trap_exit() {
   local rc=$?
-  trap - EXIT TERM INT HUP
+  trap - EXIT
+  # The clone holds sign-ins, so it goes first and a second signal must not cut that short. (Nothing is stopped yet while it exists.)
+  trap '' TERM INT HUP
+  [ -z "$REHEARSAL_PID" ] || { kill -TERM "$REHEARSAL_PID" 2>/dev/null; wait "$REHEARSAL_PID" 2>/dev/null; }
+  [ -z "$REHEARSAL_DIR" ] || rm -rf "$REHEARSAL_DIR"
+  trap - TERM INT HUP
   # Belt and braces, and ONLY when this run is the one that took the box down: a
   # gateway that was loaded at the start, a window this run opened (STATE_QUIESCED),
   # a job that is not loaded now, and a package that is complete to start on. A box
@@ -1373,7 +1379,6 @@ _trap_exit() {
       _down_mark_serving
     fi
   fi
-  [ -z "$REHEARSAL_DIR" ] || rm -rf "$REHEARSAL_DIR"
   _lock_release
   _down_record >/dev/null 2>&1 || true
   _shim_cleanup
@@ -2271,9 +2276,11 @@ _reap_state_holders() {
 _run_bounded() {
   local t="$1" out="$2"
   shift 2
-  python3 -I - "$t" "$out" "$@" <<'PY'
-import os, re, signal, subprocess, sys, time
+  # OC_BOUNDED_SCRATCH: a private folder that must not outlive the caller (see _rehearsal_step). `exec`, so the caller's $! is this runner.
+  ${OC_BOUNDED_SCRATCH:+exec} python3 -I - "$t" "$out" "$@" <<'PY'
+import os, re, shutil, signal, subprocess, sys, time
 t, out, cmd = int(sys.argv[1]), sys.argv[2], sys.argv[3:]
+scratch, caller, p = os.environ.pop("OC_BOUNDED_SCRATCH", ""), os.getppid(), None
 lre, ln = os.environ.get("OC_BOUNDED_LOOP_RE", ""), int(os.environ.get("OC_BOUNDED_LOOP_N") or 0)
 rx = re.compile(lre) if lre and ln > 0 else None
 
@@ -2283,6 +2290,21 @@ def reap():
         p.wait(timeout=5)
     except subprocess.TimeoutExpired:
         pass
+
+def drop(*_):
+    # Told to stop, or the caller was killed: the command goes first so it cannot write the folder again.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the trap in the caller TERMs this runner again: never half-way
+    if p is not None:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        reap()
+    shutil.rmtree(scratch, ignore_errors=True)
+    os._exit(143)
+
+if scratch:
+    signal.signal(signal.SIGTERM, lambda *_: drop())
 
 def looping():
     seen = {}
@@ -2309,6 +2331,8 @@ with open(out, "wb") as fh:
             break
         except subprocess.TimeoutExpired:
             pass
+        if scratch and os.getppid() != caller:
+            drop()
         if rx is not None and looping():
             os.killpg(p.pid, signal.SIGKILL)
             reap()
@@ -2566,6 +2590,17 @@ _fts_prescan() {
 # back with the gateway still running). Any other outcome (no clone, doctor refuses on the copy) is UNDETERMINED: the
 # in-window doctor decides, exactly as before.
 # rc 0 = proceed; rc 1 = does not fit (DOCTOR_WHY set); the caller refuses.
+# The clone holds the box's sign-ins and has to: doctor's own steps read and convert them (auth-profiles.json, auth.json, the OAuth
+# files under credentials/, the agent databases), so leaving them out would time a smaller migration than the real one. It is the
+# owner's alone from the first moment (mktemp -d) and goes with this run, however the run ends.
+# Bash holds a signal back until a foreground command returns (here: doctor, for minutes), so each step runs beside it and is waited for.
+_rehearsal_step() {
+  local rc
+  "$@" & REHEARSAL_PID=$!
+  wait "$REHEARSAL_PID"; rc=$?
+  REHEARSAL_PID=""
+  return "$rc"
+}
 _doctor_rehearsal() {
   local rh out rc t0 el bound name ent snap
   [ "${OC_ATOMIC_DOCTOR_REHEARSAL:-1}" = "1" ] || return 0
@@ -2573,15 +2608,26 @@ _doctor_rehearsal() {
   # would be killed at the rule inside the window anyway, so nothing that used to fit is refused here.
   bound=$(( DOWN_BUDGET - QUIESCE_PROOF_SECONDS )); [ "$bound" -lt 30 ] && bound=30
   bound="$(_uint "${OC_ATOMIC_DOCTOR_REHEARSAL_SECONDS:-}" "$bound")"; [ "$bound" -ge 1 ] || bound=1
-  # A killed earlier run left its clone behind: the maintenance lock is ours, so any such directory is stale.
-  rm -rf "${OC_ROOT_DIR}".rehearsal.* 2>/dev/null
-  rh="$(mktemp -d "${OC_ROOT_DIR}.rehearsal.XXXXXX" 2>/dev/null)" || { _warn "doctor rehearsal UNDETERMINED: no private directory beside $OC_ROOT_DIR"; return 0; }
+  # A killed earlier run left its clone behind: the maintenance lock is ours, so any such directory is stale. Only names this script
+  # gives: .rehearsal.oc-atomic.<random>, and v1.11.0's bare six random characters (a plain word there is a person's own folder).
+  for ent in "$OC_ROOT_DIR".rehearsal.*; do
+    { [ -d "$ent" ] && [ ! -L "$ent" ] && [ -O "$ent" ]; } || continue
+    name="${ent#"$OC_ROOT_DIR".rehearsal.}"
+    case "$name" in
+      oc-atomic.??????) case "${name#oc-atomic.}" in *[!A-Za-z0-9]*) continue ;; *[ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789]*) ;; *) continue ;; esac ;;
+      ??????) case "$name" in *[ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789]*) ;; *) continue ;; esac
+        [ -f "$ent/openclaw.json" ] || continue ;;  # a bare name from v1.11.0 only when it is a clone (a config inside)
+      *) continue ;;
+    esac
+    rm -rf "$ent" 2>/dev/null
+  done
+  rh="$(mktemp -d "${OC_ROOT_DIR}.rehearsal.oc-atomic.XXXXXX" 2>/dev/null)" || { _warn "doctor rehearsal UNDETERMINED: no private directory beside $OC_ROOT_DIR"; return 0; }
   REHEARSAL_DIR="$rh"
   _say "doctor rehearsal (gateway still serving, private clone of the state, bound ${bound}s = the ${DOWN_BUDGET}s rule minus the ${QUIESCE_PROOF_SECONDS}s quiesce proof) ..."
   for ent in "$OC_ROOT_DIR"/* "$OC_ROOT_DIR"/.[!.]*; do
     [ -e "$ent" ] || continue; name="${ent##*/}"
     case "$name" in git-install|logs|scratch-upg|backups|media|workspace*|*.rehearsal.*|*.update-captures|.git*) continue ;; esac
-    if ! cp -cR "$ent" "$rh/" >/dev/null 2>&1; then
+    if ! _rehearsal_step cp -cR "$ent" "$rh/" >/dev/null 2>&1; then
       rm -rf "$rh"; REHEARSAL_DIR=""; _warn "doctor rehearsal UNDETERMINED: could not clone $name (APFS clone only, never a full copy that could fill the disk) - the in-window doctor decides"; return 0
     fi
   done
@@ -2592,15 +2638,14 @@ _doctor_rehearsal() {
   #     so the new doctor would walk the LIVE directories. Every path under the state dir or HOME moves into the clone;
   #     any other absolute workspace/cwd/agentDir moves to a private empty directory. (OpenClaw's own candidate rehearsal
   #     rewrites the same three keys for every agent.)
-  snap="$(mktemp "${TMPDIR:-/tmp}/oc-rehearsal-snap.XXXXXX")" || { rm -rf "$rh"; REHEARSAL_DIR=""; return 0; }
-  if ! _run_bounded 120 "$snap" python3 -I -c "$REHEARSAL_PREP_PY" "$OC_ROOT_DIR" "$rh" "$HOME"; then
+  snap="$rh/.oc-rehearsal-snap"   # inside the clone, so what removes the clone removes this too
+  if ! OC_BOUNDED_SCRATCH="$rh" _rehearsal_step _run_bounded 120 "$snap" python3 -I -c "$REHEARSAL_PREP_PY" "$OC_ROOT_DIR" "$rh" "$HOME"; then
     tail -n 5 "$snap" | _mask_secrets | sed 's/^/    snapshot| /'
-    rm -f "$snap"; rm -rf "$rh"; REHEARSAL_DIR=""
+    rm -rf "$rh"; REHEARSAL_DIR=""
     _warn "doctor rehearsal UNDETERMINED: the private clone could not be made consistent (SQLite snapshot or config path rewrite failed) - the in-window doctor decides"
     return 0
   fi
-  rm -f "$snap"
-  out="$(mktemp "${TMPDIR:-/tmp}/oc-rehearsal.XXXXXX")" || { rm -rf "$rh"; REHEARSAL_DIR=""; return 0; }
+  out="$rh/.oc-rehearsal-out"
   t0="$(_now)"
   # The posture OpenClaw's own rehearsal recognises (buildUpdateRehearsalPathEnv + the three refusals of live access).
   OPENCLAW_HOME="$rh" HOME="$rh" TMPDIR="$rh" USERPROFILE="$rh" OPENCLAW_STATE_DIR="$rh" OPENCLAW_CONFIG_PATH="$rh/openclaw.json" \
@@ -2608,11 +2653,11 @@ _doctor_rehearsal() {
     OPENCLAW_SKIP_CHANNELS=1 OPENCLAW_SKIP_PROVIDERS=1 OPENCLAW_SKIP_CRON=1 OPENCLAW_SKIP_GMAIL_WATCHER=1 OPENCLAW_SKIP_CANVAS_HOST=1 \
     OPENCLAW_SKIP_BROWSER_CONTROL_SERVER=1 OPENCLAW_SKIP_STARTUP_MODEL_PREWARM=1 OPENCLAW_NO_AUTO_UPDATE=1 NODE_DISABLE_COMPILE_CACHE=1 \
     OPENCLAW_UPDATE_IN_PROGRESS=1 OPENCLAW_SERVICE_REPAIR_POLICY=external OPENCLAW_UPDATE_PARENT_ALLOWS_GATEWAY_SERVICE_REPAIR=0 \
-    OPENCLAW_UPDATE_PARENT_ALLOWS_GATEWAY_ACTIVATION=0 \
-    _run_bounded "$bound" "$out" openclaw doctor --fix --non-interactive; rc=$?
+    OPENCLAW_UPDATE_PARENT_ALLOWS_GATEWAY_ACTIVATION=0 OC_BOUNDED_SCRATCH="$rh" \
+    _rehearsal_step _run_bounded "$bound" "$out" openclaw doctor --fix --non-interactive; rc=$?
   el=$(( $(_now) - t0 ))
   tail -n 12 "$out" | _mask_secrets | sed 's/^/    rehearsal| /'
-  rm -f "$out"; rm -rf "$rh"; REHEARSAL_DIR=""
+  rm -rf "$rh"; REHEARSAL_DIR=""
   if [ "$rc" -eq 124 ]; then
     DOCTOR_WHY="the doctor rehearsal on a private clone was still migrating after ${el}s (bound ${bound}s = the ${DOWN_BUDGET}s rule minus the quiesce proof); the real window would be killed at the rule too, so the gateway was NOT stopped (last rehearsal lines above name the step it was in)"
     return 1

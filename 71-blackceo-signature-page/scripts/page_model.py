@@ -17,6 +17,7 @@ from pathlib import Path
 
 PROVEN = "deepseek-flash"  # December 24, 2026: written, checked and passed by the look
 _FAMILY = re.compile(r"^deepseek-v[\d.]+-(flash|pro)$")  # a provider version tag: deepseek-v4.1-flash -> deepseek-flash
+_DATE = re.compile(r"-(?:(?:20)?\d\d-?)?(?:0[1-9]|1[0-2])-?(?:0[1-9]|[12]\d|3[01])$")  # a release date: -20261017, -2026-10-17, -1017
 CANNOT = {  # measured the same day
     "deepseek-chat": "in 12 tries its words never passed the page checks",
     "deepseek-pro": "it writes the words, but it cannot see pictures, and every page is looked at before the client gets it",
@@ -25,8 +26,8 @@ BLIND = ("deepseek-pro",)  # an OpenClaw box can give these a second model that 
 
 
 def _family(name):
-    """The measured family of a model id: drop a :tag suffix and a v<digits>. version, keep flash or pro."""
-    base = name.split(":", 1)[0]
+    """The measured family of a model id: drop a :tag suffix, a release date and a v<digits>. version, keep flash or pro."""
+    base = _DATE.sub("", name.split(":", 1)[0])
     match = _FAMILY.match(base)
     return "deepseek-" + match.group(1) if match else base
 
