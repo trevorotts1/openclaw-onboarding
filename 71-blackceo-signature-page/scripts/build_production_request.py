@@ -970,7 +970,7 @@ def main(argv=None) -> int:
     p.add_argument("--slots", type=Path)
     p.add_argument("--design-prose", type=Path)
     p.add_argument("--references", default="")
-    p.add_argument("--model", default=kie_model_source.default_model("Image to Image"))
+    p.add_argument("--model", help="image model (default from Skill 74)")
     p.add_argument("--style", default="")
     p.add_argument("--style-card-id", default=None,
                    help="a registered Skill 45 style card; default: style_card_id in the run's intake.json. "
@@ -994,6 +994,7 @@ def main(argv=None) -> int:
                             if source.resolve().parent.name == "copy"
                             else a.out.resolve().parent)
     try:
+        model = a.model or kie_model_source.default_model("Image to Image")
         # Skill 45, read-only: every build reads the rules (a missing file refuses by name, AF-DI-ABSENT)
         # and the requested card; the receipt is written only after the request is built.
         card_id = a.style_card_id or di.run_style_card_id(run_dir)
@@ -1008,7 +1009,7 @@ def main(argv=None) -> int:
             sections = sections_from_copy_json(load(a.copy_json), load(a.bundle), spec, load(a.slots))
         request = build(a.stage, a.copy_version, "" if (structure or upsell) else a.manuscript.read_text(encoding="utf-8"),
                         load(a.slots), load(a.design_prose),
-                        [r for r in a.references.split(",") if r], a.model, a.style, run_dir,
+                        [r for r in a.references.split(",") if r], model, a.style, run_dir,
                         a.page_role, sections=sections, structure=structure, page_doc=page_doc,
                         page_kind=a.page_kind, order_bump=False if a.no_bump else None,
                         style_card=style_card)

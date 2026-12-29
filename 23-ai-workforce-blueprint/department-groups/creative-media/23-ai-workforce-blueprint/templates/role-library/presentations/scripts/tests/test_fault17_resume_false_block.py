@@ -1,1 +1,0 @@
-../../../../../../../../templates/role-library/presentations/scripts/tests/test_fault17_resume_false_block.py

@@ -12,7 +12,10 @@
 #
 # Exit codes:
 #   0 - scan completed (may or may not have found jobs to launch)
-#   2 - launcher module not found
+#   2 - no scripts dir, or the switch says old and the old engine is not installed
+#   9 - scan completed, but a deck the older slide maker started cannot finish and must be
+#       started again (the number canonical entry gives it). Every other folder was still
+#       handled. Move that folder to a shelf (_parked/) or start it again to clear this.
 #   The engine's own exit code does NOT affect this script -- it spawns the engine
 #   in the background and returns immediately.
 #
@@ -135,18 +138,20 @@ _pres35_init_interpreter() {
     fi
     return 1
 }
+# A scripts dir holds the new runner, or the old engine on a box not updated yet.
+_has_engine() { [ -f "$1/runner/engine_switch.py" ] || [ -f "$1/presentation_job.py" ]; }
 # Resolve SCRIPTS_DIR relative to this script, via the canonical OC workspace
 _resolve_scripts_dir() {
     local candidate
     # 1) This script's own dir (when already in the dept workspace)
     candidate="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
-    if [ -f "$candidate/presentation_job.py" ]; then echo "$candidate"; return 0; fi
+    if _has_engine "$candidate"; then echo "$candidate"; return 0; fi
     # 2) Canonical agent workspace (OC_WS_RESOLVED is set by openclaw)
     candidate="${OC_WS_RESOLVED:-${HOME}/.openclaw/workspace}/departments/Presentations/scripts"
-    if [ -f "$candidate/presentation_job.py" ]; then echo "$candidate"; return 0; fi
+    if _has_engine "$candidate"; then echo "$candidate"; return 0; fi
     # 3) OC config root fallback
     candidate="${OPENCLAW_CONFIG_ROOT:-${HOME}/.openclaw}/workspace/departments/Presentations/scripts"
-    if [ -f "$candidate/presentation_job.py" ]; then echo "$candidate"; return 0; fi
+    if _has_engine "$candidate"; then echo "$candidate"; return 0; fi
     return 1
 }
 SCRIPTS_DIR="$(_resolve_scripts_dir)" || { log "cannot resolve scripts dir"; exit 2; }
@@ -333,11 +338,6 @@ fi
 
 LAUNCHER="$SCRIPTS_DIR/presentation_job/launcher.py"
 ENGINE_ENTRY="$SCRIPTS_DIR/presentation_job.py"
-
-if [ ! -f "$LAUNCHER" ]; then
-    log "engine launcher not found at $LAUNCHER -- cannot dispatch jobs"
-    exit 2
-fi
 
 # PRES-035: pin the interpreter now that SCRIPTS_DIR, the env store and
 # RUNS_ROOT all exist. Refusing the tick here (rather than running helpers
@@ -575,6 +575,8 @@ LEASE_TTL_S="${PRESENTATION_INTAKE_LEASE_TTL:-900}"
 # exits the moment lease_write returns (a lease pinned to that pid is takeover
 # bait for every later acquire; see lease_write above).
 
+# PYTHONPATH below: launchd and cron start this script outside SCRIPTS_DIR, where
+# presentation_job does not import and every dispatch reads as "lease held".
 # lease_write <run_dir> -- atomically write working/.lease.json naming this
 # bridge as holder. Returns 0 when written, 1 when refused (live foreign
 # holder), so the caller must re-check rather than dispatch.
@@ -592,7 +594,7 @@ lease_write() {
     # dispatch window (acquire -> spawn engine -> release), so its pid is the
     # real liveness anchor. lease_release (below) removes the lease by holder
     # name on every exit path, so no path leaks a lease pinned to a dead pid.
-    python3 -c '
+    PYTHONPATH="$SCRIPTS_DIR" python3 -c '
 from presentation_job import lease
 from pathlib import Path
 import json, sys
@@ -642,7 +644,7 @@ lease_release() {
     # FIX 14: use the shared lease module for release. Removes the lease
     # iff this holder (intake-poll-bridge) still owns it. Never fights a
     # successor: if the holder name differs (takeover happened), the file stays.
-    python3 -c '
+    PYTHONPATH="$SCRIPTS_DIR" python3 -c '
 from presentation_job import lease
 from pathlib import Path
 import sys
@@ -754,6 +756,16 @@ except Exception:
     print("old")
 ' 2>/dev/null)" || return 1
     [ "$_kind" = "new" ]
+}
+
+# old_deck_words <run_dir> -- the plain words for a deck the older slide maker
+# started, or "" for any other folder. OLD_DECKS counts them for the exit code.
+OLD_DECKS=0
+old_deck_words() {
+    (cd "$SCRIPTS_DIR" && python3 -c '
+import sys
+from runner import engine_switch
+print(engine_switch.old_deck_words(sys.argv[1]))' "$1") 2>/dev/null
 }
 
 # file_mtime <path> -- epoch seconds, or 0 when absent/unreadable. BSD stat
@@ -939,6 +951,12 @@ auto_resume_refund() {
 }
 # <<< POLLER-LAUNCH-VERIFY-END
 
+# Only the old engine needs its launcher; the new runner starts without it.
+if [ ! -f "$LAUNCHER" ] && ! _engine_is_new; then
+    log "engine launcher not found at $LAUNCHER and the engine switch (runner/engine_switch.py) is not new -- cannot dispatch jobs"
+    exit 2
+fi
+
 # ---------------------------------------------------------------------------
 # F4 -- the walk must not descend into the PARK SHELF.
 #
@@ -979,7 +997,7 @@ while IFS= read -r run_dir; do
     # and .engine.pid names it: skip while alive instead of dispatching again.
     # After the watchdog twin restarts the runner, .engine.pid names the dead
     # first spawn; runner.lock/runner.pid name the live runner, so check those too.
-    if [ ! -f "$STATE_JSON" ] && [ -f "$run_dir/RUN.json" ] && _engine_is_new; then
+    if [ -f "$run_dir/RUN.json" ] && _engine_is_new; then
         PID="$(read_engine_pid "$run_dir")"
         if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
             SKIPPED_RUNNING=$((SKIPPED_RUNNING + 1))
@@ -1058,8 +1076,9 @@ except Exception:
         log "  no run mode declared in the intake -- the launcher default (standard) applies"
     fi
 
-    # Check if the engine has already been launched for this run
-    if [ -f "$STATE_JSON" ] && command -v python3 >/dev/null 2>&1; then
+    # Check if the engine has already been launched for this run. A folder with RUN.json
+    # belongs to the new builder, whatever else is in it (engine_switch.may_start).
+    if [ -f "$STATE_JSON" ] && [ ! -f "$run_dir/RUN.json" ] && command -v python3 >/dev/null 2>&1; then
         TERMINAL=$(python3 -c "
 import json, sys
 try:
@@ -1108,6 +1127,15 @@ except Exception:
         if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
             # Already running
             SKIPPED_RUNNING=$((SKIPPED_RUNNING + 1))
+            continue
+        fi
+
+        # state.json is the old engine's. With that engine removed nothing can
+        # resume this run, so say so, take no lease, and end the tick with 9.
+        if [ ! -f "$LAUNCHER" ]; then
+            log "  NOT RESUMED: $run_dir: $(old_deck_words "$run_dir") Nothing was changed and nothing was spent."
+            OLD_DECKS=$((OLD_DECKS + 1))
+            REFUSED_DISPATCH=$((REFUSED_DISPATCH + 1))
             continue
         fi
 
@@ -1473,12 +1501,12 @@ for phase_id, cap in router.PHASE_CAPABILITY.items():
         elif [ "$CREATE_RC" -ne 0 ]; then
             log "  NOT LAUNCHED: engine --new exited $CREATE_RC for $run_dir -- no job was created. Counted as REFUSED, never as a launch."
             REFUSED_DISPATCH=$((REFUSED_DISPATCH + 1))
-        elif [ ! -f "$run_dir/state.json" ] && _engine_is_new; then
+        elif { [ -f "$run_dir/RUN.json" ] || [ ! -f "$run_dir/state.json" ]; } && _engine_is_new; then
             # U42: the box switch is new and the old engine never started this
-            # run, so the new builder makes it. Start through the launcher, the
-            # one place every start passes, whose own switch calls runner.runner.
+            # run, so the new builder makes it. Start through the runner's own
+            # OpenClaw door, which needs no old-engine file.
             LOCK_MTIME_BEFORE="$(file_mtime "$run_dir/.job.lock")"
-            ( cd "$SCRIPTS_DIR" && python3 -m presentation_job.launcher --new --run-dir "$run_dir" ${RUN_MODE:+--mode "$RUN_MODE"} ) 2>&1 | while IFS= read -r line; do
+            ( cd "$SCRIPTS_DIR" && python3 -m runner.doors.openclaw start --run-dir "$run_dir" ${RUN_MODE:+--mode "$RUN_MODE"} ) 2>&1 | while IFS= read -r line; do
                 log "  [new-builder] $line"
             done
             DISPATCH_RC=${PIPESTATUS[0]}
@@ -1487,12 +1515,12 @@ for phase_id, cap in router.PHASE_CAPABILITY.items():
                     log "  LAUNCHED: $VERIFY_WHY"
                     NEW_LAUNCHES=$((NEW_LAUNCHES + 1))
                 else
-                    log "  NOT LAUNCHED: the new builder launcher exited 0 but no engine is RUNNING for $run_dir after ${LAUNCH_VERIFY_S}s -- $VERIFY_WHY. A spawn that dies is not a launch. Counted as REFUSED, never as a launch."
+                    log "  NOT LAUNCHED: the new builder start exited 0 but no engine is RUNNING for $run_dir after ${LAUNCH_VERIFY_S}s -- $VERIFY_WHY. A spawn that dies is not a launch. Counted as REFUSED, never as a launch."
                     engine_stderr_tail "$run_dir"
                     REFUSED_DISPATCH=$((REFUSED_DISPATCH + 1))
                 fi
             else
-                log "  NOT LAUNCHED: the launcher refused this new-builder dispatch (exit $DISPATCH_RC) -- see the launcher lines above. Counted as REFUSED, never as a launch."
+                log "  NOT LAUNCHED: the new builder refused to start (exit $DISPATCH_RC) -- see the [new-builder] lines above. Counted as REFUSED, never as a launch."
                 REFUSED_DISPATCH=$((REFUSED_DISPATCH + 1))
             fi
         elif [ -f "$run_dir/state.json" ]; then
@@ -1576,4 +1604,5 @@ mkdir -p "$TELEMETRY_DIR"
 printf '{"event":"poller_scan","generated_at":"%s","new_launches":%d,"refused":%d,"skipped_running":%d,"skipped_no_intake":%d,"skipped_terminal":%d,"skipped_crash_refused":%d,"skipped_lease_held":%d,"skipped_refused_sticky":%d,"lease_takeovers":%d,"run_dirs_seen":%d}\n'     "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$NEW_LAUNCHES" "$REFUSED_DISPATCH" "$SKIPPED_RUNNING" "$SKIPPED_NO_INTAKE" "$SKIPPED_TERMINAL" "$SKIPPED_CRASH_REFUSED" "$SKIPPED_LEASE_HELD" "$SKIPPED_REFUSED_STICKY" "$LEASE_TAKEOVERS" "$RUN_DIRS_SEEN"     >> "$TELEMETRY_DIR/events.jsonl"
 
 log "scan complete: $NEW_LAUNCHES launched, $REFUSED_DISPATCH refused ($SKIPPED_RUNNING skipped already-running, $SKIPPED_NO_INTAKE skipped no-completed-intake, $SKIPPED_TERMINAL skipped terminal, $SKIPPED_CRASH_REFUSED skipped on crash-decider refusal, $SKIPPED_LEASE_HELD skipped on lease, $SKIPPED_REFUSED_STICKY skipped on an unchanged refused ledger, $LEASE_TAKEOVERS lease takeovers, $RUN_DIRS_SEEN run dirs seen)"
+[ "$OLD_DECKS" -eq 0 ] || exit 9
 exit 0

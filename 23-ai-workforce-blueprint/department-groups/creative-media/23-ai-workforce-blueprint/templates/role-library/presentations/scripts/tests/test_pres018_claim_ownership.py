@@ -1,1 +1,0 @@
-../../../../../../../../templates/role-library/presentations/scripts/tests/test_pres018_claim_ownership.py

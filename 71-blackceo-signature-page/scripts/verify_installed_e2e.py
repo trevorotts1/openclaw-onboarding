@@ -106,7 +106,6 @@ import kie_model_source  # noqa: E402  the default model id, read from Skill 74'
 STAGE = "visual-mockup"
 # stage_executor.LAYOUT[STAGE] -- one output template per platform slice.
 TEMPLATE_COUNT = 2
-MODEL = kie_model_source.default_model("Image to Image")  # the recorded band: floor 16000, target 19000, max 20000
 SEQUENCE = [str(i) for i in range(1, 13)]       # references/copy-specs/standard-v6.json `sequence`
 
 # The two refusal literals the skill treats as a legitimate fail-closed stop on missing
@@ -342,11 +341,16 @@ def snapshot(path: Path):
 
 def check_build(root: Path, run_dir: Path, chk: Check, home: Path):
     out = run_dir / "production-request.json"
+    try:
+        model = kie_model_source.default_model("Image to Image")
+    except kie_model_source.ModelSourceError as exc:
+        chk.add(False, "build: resolve the Skill 74 image model", str(exc))
+        return
     cmd = [sys.executable, "-B", "-I", str(root / "scripts" / "build_production_request.py"),
            "--copy-version", "standard",
            "--manuscript", str(run_dir / "copy" / "internal-manuscript.md"),
            "--stage", STAGE,
-           "--model", MODEL,
+           "--model", model,
            "--design-prose", str(run_dir / "design-prose.json"),
            "--out", str(out)]
     proc = sh(cmd, cwd=root, env=child_env(home))

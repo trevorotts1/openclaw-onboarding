@@ -54,104 +54,9 @@ def _phase(m: dict, pid: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Seed a stubbed run: state.json pins the REAL deployed manifest (the same
-# resolution path load_manifest_for_run reads); slides.json + intake.json are
-# the upstream artifacts P-STYLE-SPEC declares in its manifest consumes[].
-# ---------------------------------------------------------------------------
-def _seed_run(tmp_path: Path) -> Path:
-    run_dir = tmp_path / "run"
-    (run_dir / "working" / "copy").mkdir(parents=True)
-    slides = [
-        {"ordinal": 1, "slide": 1, "slide_id": "s1", "archetype": "cover",
-         "copy": ["Hook"], "design_tokens": {"palette": "#223"},
-         "research_anchors": [], "negative_requirements": []},
-        {"ordinal": 2, "slide": 2, "slide_id": "s2", "archetype": "data",
-         "copy": ["Chart"], "design_tokens": {"palette": "#445"},
-         "research_anchors": [], "negative_requirements": []},
-        {"ordinal": 3, "slide": 3, "slide_id": "s3", "archetype": "people",
-         "copy": ["Team"], "design_tokens": {"palette": "#667"},
-         "research_anchors": [], "negative_requirements": []},
-    ]
-    (run_dir / "working" / "copy" / "slides.json").write_text(json.dumps(slides))
-    (run_dir / "working" / "copy" / "intake.json").write_text(json.dumps(
-        {"business_name": "TestCo", "hook": "Grow without guesswork"}))
-    (run_dir / "state.json").write_text(json.dumps(
-        {"manifest_path": str(CLUSTER_MANIFEST)}))
-    return run_dir
-
-
-def _phase_obj(run_dir: Path, pid: str):
-    """The REAL Phase object, resolved through the run's own pinned manifest —
-    the same Manifest instance dispatch_one's fanout branch reads."""
-    from presentation_job.dispatcher import load_manifest_for_run
-    m = load_manifest_for_run(run_dir)
-    assert m is not None, "state.json did not resolve the deployed manifest"
-    po = m.phase_or_none(pid)
-    assert po is not None
-    return po
-
-
-def _stub_dispatch(monkeypatch, responder):
-    import presentation_job.dispatcher as d
-    seen_calls = []
-
-    def _fake(system_prompt, user_prompt, *, phase_id, run_dir=None, **kw):
-        seen_calls.append({"phase_id": phase_id, "user_prompt": user_prompt})
-        return responder(len(seen_calls), user_prompt), \
-            {"request_id": "stub-1"}, {"provider": "stub", "model": "stub-1"}
-
-    monkeypatch.setattr(d, "dispatch_complete", _fake)
-    return seen_calls
-
-
-def _style_unit_response(n: int, user_prompt: str) -> str:
-    # Each unit authors ONE variant bound to its own slide ordinal, per the
-    # P-STYLE-SPEC ARTIFACT_CONTRACTS unit contract.
-    ords = [1, 2, 3]
-    ordinal = ords[(n - 1) % 3]
-    vid = "ABC"[n - 1]
-    return json.dumps({"id": vid,
-                       "style_directive": f"variant {vid} warm editorial direction",
-                       "representative_slide": ordinal})
-
-
-# ---------------------------------------------------------------------------
 # Proof half 1: the stubbed run authors the spec via the manifest fanout unit,
 # and P-STYLE-PREVIEW's own preflight gate accepts it.
 # ---------------------------------------------------------------------------
-def test_stubbed_run_authors_style_preview_spec_via_manifest_fanout_unit(tmp_path, monkeypatch):
-    import presentation_job.dispatcher as d
-    run_dir = _seed_run(tmp_path)
-    calls = _stub_dispatch(monkeypatch, _style_unit_response)
-
-    result = d.dispatch_one(
-        run_dir, "P-STYLE-SPEC",
-        {"phase_id": "P-STYLE-SPEC", "owning_role": "brand-steward"},
-        dept_root=SCRIPTS.parent, phase_obj=_phase_obj(run_dir, "P-STYLE-SPEC"),
-        worker_id="test")
-
-    assert result.status == "ok", f"fanout dispatch failed: {result.reasons}"
-    spec_path = run_dir / "working" / "copy" / "style_preview_spec.json"
-    assert spec_path.is_file(), "the manifest unit did not author the spec"
-    spec = json.loads(spec_path.read_text())
-    assert isinstance(spec.get("variants"), list) and len(spec["variants"]) == 3
-    assert {v["id"] for v in spec["variants"]} == {"A", "B", "C"}
-    assert all(str(v.get("style_directive") or "").strip() for v in spec["variants"])
-    reps = spec.get("representative_slides")
-    assert isinstance(reps, list) and len(reps) == 3
-    assert all(isinstance(r, int) and r >= 1 for r in reps)
-    # The units really ran: three stubbed model calls, one per fanout unit.
-    assert len(calls) == 3
-    assert all(c["phase_id"] == "P-STYLE-SPEC" for c in calls)
-    # Per-unit ledger rows exist (fanout observability seam — the path is
-    # fanout.unit_ledger_path's own, not a guessed one).
-    from presentation_job.fanout import unit_ledger_path
-    ledger = unit_ledger_path(run_dir, "P-STYLE-SPEC")
-    rows = [json.loads(l) for l in ledger.read_text().strip().splitlines() if l.strip()]
-    assert len(rows) == 3 and all(r["status"] == "ok" for r in rows), rows
-    # And the engine's own phase verifier accepts the authored artifact.
-    ok, reasons = d._verify("P-STYLE-SPEC", run_dir)
-    assert ok, reasons
 
 
 def test_style_preview_phase_consumes_the_authored_spec(tmp_path):
@@ -170,25 +75,6 @@ def test_style_preview_phase_consumes_the_authored_spec(tmp_path):
                                         "batch_width": 3}
     # build_deck's real --sample gate refuses anything but 3x3:
     assert spec_phase["order"] < preview["order"]
-
-
-def test_aggregator_refuses_a_broken_spec_never_writes_one(tmp_path, monkeypatch):
-    """A unit output that cannot aggregate (fewer than 3 well-formed
-    candidates) refuses the write — no broken artifact ever lands on disk."""
-    import presentation_job.dispatcher as d
-    run_dir = _seed_run(tmp_path)
-
-    def _bad(n, user_prompt):
-        return "not json at all"
-
-    _stub_dispatch(monkeypatch, _bad)
-    result = d.dispatch_one(
-        run_dir, "P-STYLE-SPEC",
-        {"phase_id": "P-STYLE-SPEC", "owning_role": "brand-steward"},
-        dept_root=SCRIPTS.parent, phase_obj=_phase_obj(run_dir, "P-STYLE-SPEC"),
-        worker_id="test")
-    assert result.status == "exhausted"
-    assert not (run_dir / "working" / "copy" / "style_preview_spec.json").exists()
 
 
 # ---------------------------------------------------------------------------

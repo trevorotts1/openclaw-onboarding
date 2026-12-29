@@ -349,7 +349,7 @@ class TestPartCBudget(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("vp_sha", PROMPT_SCRIPT)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod.POLICY.payload_sha256({"model": mod.IMAGE_MODEL_DEFAULT,
+        return mod.POLICY.payload_sha256({"model": mod.kie_model_source.default_model(),
                                           "input": {"prompt": prompt}})
 
     def test_padded_prompt_fails_on_padding_not_length(self):

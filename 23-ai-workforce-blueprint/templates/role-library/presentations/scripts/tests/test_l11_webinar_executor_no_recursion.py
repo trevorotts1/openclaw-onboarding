@@ -71,8 +71,6 @@ SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS))
 
 from presentation_job.manifest import Manifest  # noqa: E402
-from presentation_job.phases import Engine  # noqa: E402
-from presentation_job.state import StateStore  # noqa: E402
 
 
 def _canonical_manifest() -> Path:
@@ -122,35 +120,6 @@ def test_p96_webinar_executor_calls_build_webinar_video_directly():
 
 
 # ---------------------------------------------------------------------------
-# 2. DYNAMIC: the Engine's own argv-builder must resolve that cmd to a direct
-#    python3 invocation of build_webinar_video.py under the real scripts dir
-#    -- proving what actually gets exec'd, not just what the manifest string
-#    says.
-# ---------------------------------------------------------------------------
-def test_engine_resolves_p96_argv_to_direct_script_invocation(tmp_path):
-    manifest = _manifest()
-    phase = manifest.phase("P9.6-WEBINAR-VIDEO")
-    rd = tmp_path / "run"
-    rd.mkdir()
-    store = StateStore(rd)
-    state = {
-        "schema_version": 1, "job_id": "t", "run_dir": str(rd),
-        "manifest_path": str(manifest.path), "manifest_version": manifest.version,
-        "manifest_sha256": manifest.sha256, "requester": {"chat_id": "tc"},
-        "phases": [], "gates": {}, "events": [], "sent": {}, "heartbeat": {},
-    }
-    eng = Engine(rd, manifest, store, state, dry_run=True)
-
-    argv = eng._build_executor_argv(phase.executor_cmd, phase.id)
-
-    assert argv[0] == "python3"
-    assert Path(argv[1]).name == "build_webinar_video.py", (
-        f"expected build_webinar_video.py as the resolved script, got argv={argv!r}")
-    assert "presentation-canonical-entry.sh" not in " ".join(argv)
-    assert "--run-dir" in argv and str(rd) in argv
-
-
-# ---------------------------------------------------------------------------
 # 3. P8.25-WORKBOOK mirror fix (same branch, follow-up): the identical twin
 #    defect, now fixed the identical way. Mirrors tests 1+2 above exactly --
 #    formerly a tripwire documenting this as unfixed; now a positive proof.
@@ -172,29 +141,6 @@ def test_p825_workbook_executor_calls_workbook_builder_directly():
         "expected a direct call to its own builder, matching every sibling "
         "script-kind phase in this manifest"
     )
-
-
-def test_engine_resolves_p825_argv_to_direct_script_invocation(tmp_path):
-    manifest = _manifest()
-    phase = manifest.phase("P8.25-WORKBOOK")
-    rd = tmp_path / "run"
-    rd.mkdir()
-    store = StateStore(rd)
-    state = {
-        "schema_version": 1, "job_id": "t", "run_dir": str(rd),
-        "manifest_path": str(manifest.path), "manifest_version": manifest.version,
-        "manifest_sha256": manifest.sha256, "requester": {"chat_id": "tc"},
-        "phases": [], "gates": {}, "events": [], "sent": {}, "heartbeat": {},
-    }
-    eng = Engine(rd, manifest, store, state, dry_run=True)
-
-    argv = eng._build_executor_argv(phase.executor_cmd, phase.id)
-
-    assert argv[0] == "python3"
-    assert Path(argv[1]).name == "workbook_builder.py", (
-        f"expected workbook_builder.py as the resolved script, got argv={argv!r}")
-    assert "presentation-canonical-entry.sh" not in " ".join(argv)
-    assert "--run-dir" in argv and str(rd) in argv
 
 
 # ---------------------------------------------------------------------------

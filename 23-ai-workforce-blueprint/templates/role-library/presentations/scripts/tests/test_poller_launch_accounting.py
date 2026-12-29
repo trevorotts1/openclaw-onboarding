@@ -266,7 +266,8 @@ def _run_harness(body: str, tmp_path: Path, launcher_body: str,
         f'RUNS_ROOT="{runs_root}"',
         f'SCRIPTS_DIR="{_SCRIPTS_DIR}"',
         f'ENGINE_ENTRY="{_SCRIPTS_DIR / "presentation_job.py"}"',
-        f'LAUNCHER="{_SCRIPTS_DIR / "presentation_job" / "launcher.py"}"',
+        # Any existing file: a box that still has the old engine. The shim stands in for it.
+        f'LAUNCHER="{Path(__file__).resolve()}"',
         # PRESENTATION_INTAKE_LEASE=0 is the poller's own documented rollback:
         # no lease file is written and the lease helpers are never called.
         'LEASE_ENABLED="0"',

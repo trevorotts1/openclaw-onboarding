@@ -16,7 +16,10 @@ import copy
 import importlib.util
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -362,6 +365,81 @@ class TestOneActionShortPage(unittest.TestCase):
         ):
             with self.subTest(template=template["id"]):
                 self._assert_miss(_ad_to_text(template=template), "not the registered template")
+
+    def test_registered_template_is_found_in_every_shipped_layout(self):
+        # (shared-utils folder, Skill 6 folder) of each place this scorer runs from
+        layouts = {
+            "openclaw box": ("skills/shared-utils", "skills/06-ghl-install-pages"),
+            "999 box": ("skills/shared-utils", "skills/ghl-install-pages"),
+            "999 checkout": ("shared-utils", ".claude/skills/ghl-install-pages"),
+            "999 pinned helper": ("installer-registration/helpers/shared-utils",
+                                  ".claude/skills/ghl-install-pages"),
+        }
+        altered = {**json.loads(_AD_TO_TEXT.read_text(encoding="utf-8")), "copyStandard": {"cta": "Submit"}}
+        for name, (utils, skill6) in layouts.items():
+            with self.subTest(layout=name), tempfile.TemporaryDirectory() as tmp:
+                scorer = Path(tmp, utils, "fab_qc.py")
+                template = Path(tmp, skill6, "funnel-templates", "lead", "ad-to-text.json")
+                for src, dst in ((_SHARED_UTILS / "fab_qc.py", scorer), (_AD_TO_TEXT, template)):
+                    dst.parent.mkdir(parents=True)
+                    shutil.copy(src, dst)
+                for inp, passed in ((_ad_to_text(), True), (_ad_to_text(template=altered), False)):
+                    inputs = Path(tmp, "inputs.json")
+                    inputs.write_text(json.dumps(inp), encoding="utf-8")
+                    run = subprocess.run([sys.executable, str(scorer), "--inputs", str(inputs), "--json"],
+                                         capture_output=True, text=True, check=False)
+                    self.assertEqual(json.loads(run.stdout)["passed"], passed, run.stdout + run.stderr)
+
+    def _run_scorer(self, scorer, inp):
+        inputs = Path(scorer).parent / "inputs.json"
+        inputs.write_text(json.dumps(inp), encoding="utf-8")
+        run = subprocess.run([sys.executable, str(scorer), "--inputs", str(inputs), "--json"],
+                             capture_output=True, text=True, check=False)
+        return json.loads(run.stdout)["passed"]
+
+    def test_a_template_link_leading_out_of_its_skill_folder_is_refused(self):
+        outside_copy = {**json.loads(_AD_TO_TEXT.read_text(encoding="utf-8")), "name": "outside-copy-not-registered"}
+        with tempfile.TemporaryDirectory() as tmp:
+            scorer = Path(tmp, "shared-utils", "fab_qc.py")
+            scorer.parent.mkdir(parents=True)
+            shutil.copy(_SHARED_UTILS / "fab_qc.py", scorer)
+            outside = Path(tmp, "outside-copy.json")
+            outside.write_text(json.dumps(outside_copy), encoding="utf-8")
+            template = Path(tmp, "ghl-install-pages", "funnel-templates", "lead", "ad-to-text.json")
+            template.parent.mkdir(parents=True)
+            template.symlink_to(outside)
+            # the page claims the outside copy's own shape, which the link made look registered
+            self.assertFalse(self._run_scorer(scorer, _ad_to_text(template=outside_copy)))
+
+    def test_onboarding_layout_refuses_a_linked_template_at_the_first_candidate(self):
+        # shared-utils beside 06-ghl-install-pages: the linked file IS the first candidate
+        outside_copy = {**json.loads(_AD_TO_TEXT.read_text(encoding="utf-8")), "name": "outside-copy-not-registered"}
+        for linked in (True, False):
+            with self.subTest(linked=linked), tempfile.TemporaryDirectory() as tmp:
+                scorer = Path(tmp, "shared-utils", "fab_qc.py")
+                scorer.parent.mkdir(parents=True)
+                shutil.copy(_SHARED_UTILS / "fab_qc.py", scorer)
+                template = Path(tmp, "06-ghl-install-pages", "funnel-templates", "lead", "ad-to-text.json")
+                template.parent.mkdir(parents=True)
+                if linked:
+                    outside = Path(tmp, "outside-copy.json")
+                    outside.write_text(json.dumps(outside_copy), encoding="utf-8")
+                    template.symlink_to(outside)
+                    self.assertFalse(self._run_scorer(scorer, _ad_to_text(template=outside_copy)))
+                else:
+                    shutil.copy(_AD_TO_TEXT, template)
+                    self.assertTrue(self._run_scorer(scorer, _ad_to_text()))
+
+    def test_a_skill_folder_that_is_a_link_still_finds_the_registered_template(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scorer = Path(tmp, "skills", "shared-utils", "fab_qc.py")
+            scorer.parent.mkdir(parents=True)
+            shutil.copy(_SHARED_UTILS / "fab_qc.py", scorer)
+            real = Path(tmp, "real-ghl-install-pages", "funnel-templates", "lead")
+            real.mkdir(parents=True)
+            shutil.copy(_AD_TO_TEXT, real / "ad-to-text.json")
+            Path(tmp, "skills", "ghl-install-pages").symlink_to(Path(tmp, "real-ghl-install-pages"), target_is_directory=True)
+            self.assertTrue(self._run_scorer(scorer, _ad_to_text()))
 
     def test_ordinary_page_under_the_registered_template_fails(self):
         self._assert_miss(_ad_to_text({"headline": "Get our free swipe file",

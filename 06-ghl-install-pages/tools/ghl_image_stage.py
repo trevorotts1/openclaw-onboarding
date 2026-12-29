@@ -102,9 +102,6 @@ if _TOOLS_DIR not in sys.path:
 
 import ghl_media  # noqa: E402  (placed after sys.path insert)
 
-# Skill 74's one model list feeds the image default; ghl_media resolves it (registry or pin).
-KIE_IMAGE_MODEL_DEFAULT = ghl_media.IMAGE_MODEL_DEFAULT
-
 logger = logging.getLogger(__name__)
 
 
@@ -804,9 +801,10 @@ def _deepen_to_band(prompt: str, *, page_name: str, role: str, context: str, pal
         return out
 
     try:
-        fitted, _ = ghl_media.KPE.rewrite_to_band(KIE_IMAGE_MODEL_DEFAULT, prompt, rewriter,
-                                                 fallback_max=ghl_media.KPE.last_known(KIE_IMAGE_MODEL_DEFAULT))
-    except ghl_media.KPE.PromptBudgetError as exc:
+        model = ghl_media._skill74_default_image_model()
+        fitted, _ = ghl_media.KPE.rewrite_to_band(model, prompt, rewriter,
+                                                 fallback_max=ghl_media.KPE.last_known(model))
+    except ValueError as exc:
         raise ImagePipelineError(f"section prompt for '{page_name}' could not be brought into the KIE rule 12 length band: {exc}") from exc
     return fitted
 

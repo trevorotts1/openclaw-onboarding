@@ -39,7 +39,6 @@ stubbed through parallel_prompt_worker.provider_call.
 """
 from __future__ import annotations
 
-import json
 import os
 import sys
 from pathlib import Path
@@ -50,8 +49,6 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS))
 
-from presentation_job import dispatcher  # noqa: E402
-from presentation_job import parallel_prompt_worker as ppw  # noqa: E402
 from presentation_job import wave_contract  # noqa: E402
 from presentation_job.wave_contract import (  # noqa: E402
     WaveContract, RoutingStamp, PromptConstraints, WaveContractError,
@@ -173,10 +170,6 @@ def test_seam3_validate_no_field_lost_profile_present():
     assert validated["routing"]["measured_capacity"] == 8
     assert validated["slides"] == doc["slides"]
 
-    # The worker's gate is the SAME gate (no second whitelist): accepting the
-    # output of the contract's own wave_input() proves the wire shape.
-    accepted = ppw.validate_input(doc, "test-worker")
-    assert accepted == validated
 
     # And the validator survives a completely unknown extra field -- the class
     # of field the old whitelist silently deleted (F41/F42).
@@ -199,9 +192,6 @@ def test_f41_measured_capacity_none_still_rejected():
     with pytest.raises(WaveContractError) as exc:
         wave_contract.validate_input(bad, "fixture")
     assert F41_REJECT in str(exc.value)
-    with pytest.raises(ppw.WorkerUsageError) as w_exc:
-        ppw.validate_input(bad, "fixture")
-    assert F41_REJECT in str(w_exc.value)
 
 
 # ---------------------------------------------------------------------------
@@ -221,75 +211,3 @@ def test_case_b_no_profile_default_stamp_roundtrips(tmp_path, monkeypatch):
     for key in default:
         assert validated["routing"][key] == default[key]
     assert validated["owning_role"] == "prompt-author-presentations"
-
-
-def test_case_b_serial_fallback_runs_when_worker_rejects(tmp_path, monkeypatch):
-    """QC.md case B: 'no profile: serial fallback runs'. Force the worker to
-    reject the wave input (exit-2 class) and prove the dispatcher lands in
-    _dispatch_prompt_phase_serial -- the documented rollback -- instead of
-    crashing or fabricating a route."""
-    from presentation_job.manifest import Phase
-
-    run_dir = tmp_path / "runs" / "pres-fallback"
-    (run_dir / "working" / "copy").mkdir(parents=True)
-    (run_dir / "working" / "copy" / "slides.json").write_text(
-        json.dumps([{"slide": i, "copy": ["x"], "archetype": "a",
-                     "research_anchors": [], "design_tokens": {},
-                     "negative_requirements": []} for i in range(1, 6)]),
-        encoding="utf-8")
-    # token cost is stubbed to zero: the serial loop's call site is
-    # dispatch_complete (compose_prompt feeds it), so BOTH must be stubbed or
-    # the fixture would spend a real provider call (measured live: the unstub
-    # case reached deepseek-direct and burned an HTTP 402). Verify is stubbed
-    # by the same content marker.
-    monkeypatch.setattr(dispatcher, "compose_prompt",
-                        lambda **kw: ("SYS", "USER"))
-    monkeypatch.setattr(
-        dispatcher, "dispatch_complete",
-        lambda system_prompt, user_prompt, **kw:
-            ("PROMPT BODY " + "x" * 9000, {}, {"model": "stub",
-                                               "provider": "stub"}))
-    monkeypatch.setattr(
-        dispatcher, "_verify_single_prompt",
-        lambda run_dir, ordinal: (True, []))
-
-    class RejectingPPW:  # a worker whose validate rejects: WorkerUsageError
-        class WorkerUsageError(RuntimeError):
-            pass
-
-        @staticmethod
-        def run_worker(data):
-            raise RejectingPPW.WorkerUsageError("fixture: forced rejection")
-
-    monkeypatch.setattr(dispatcher, "_ppw", RejectingPPW)
-
-    phase = Phase(
-        id="P4-PROMPT", order=4.7,
-        owning_role="prompt-author-presentations",
-        produces_artifact=["working/prompts/slide-*.txt"],
-        executor_kind="agent", executor_cmd=None,
-        verifier="phase_verifiers.verify", workers=4,
-    )
-    result = dispatcher._dispatch_prompt_phase_parallel(
-        run_dir, {"owning_role": "prompt-author-presentations"},
-        dept_root=tmp_path, phase_obj=phase, worker_id="w1")
-
-    # The serial path produced the 5 prompt files (stub content) and the
-    # dispatcher sidecar names the fallback with the worker's rejection
-    # reason. Sidecar truth: _append_sidecar writes
-    # working/work-orders/<phase>.dispatcher-log.jsonl (JSONL, one record per
-    # row) -- NOT working/checkpoints/P4-PROMPT.json (no such file exists;
-    # the checkpoints dir holds prompt-wave-input.json and the worker's
-    # result file, and the worker writes no dispatcher rows at all).
-    prompts = sorted(p.name for p in
-                     (run_dir / "working" / "prompts").glob("*.txt"))
-    assert prompts == [f"slide-{i:02d}.txt" for i in range(1, 6)], prompts
-    sidecar = run_dir / "working" / "work-orders" / "P4-PROMPT.dispatcher-log.jsonl"
-    assert sidecar.is_file(), f"no dispatcher sidecar at {sidecar}"
-    rows = [json.loads(line) for line in
-            sidecar.read_text(encoding="utf-8").splitlines() if line.strip()]
-    fallback = [r for r in rows if r.get("status") == "serial_fallback"]
-    assert fallback, rows
-    assert "fixture: forced rejection" in (fallback[0].get("reason") or ""), \
-        fallback[0]
-    assert result.status in ("ok", "exhausted"), result.status

@@ -19,10 +19,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 from presentation_job import research_select as rs
 from presentation_job import research_web as rw
-from presentation_job.research_web import (
-    BoundedFetcher,
-    canonical_url,
-)
+from presentation_job.research_web import BoundedFetcher
 
 PAGE = ("<html><body><p>" + ("substantive paragraph content. " * 30)
         + "</p></body></html>")
@@ -139,25 +136,6 @@ def test_useful_passage_after_1600_chars_included():
         body, "aurora borealis output rose forty two percent", limit=1600)
     assert "aurora borealis" in passage
     assert spans and spans[0]["basis"] == "claim-overlap"
-
-
-def test_source_context_prefers_claim_passage(tmp_path):
-    # NOTE: the claim= kwarg on dispatcher._research_source_context is the
-    # WF00 dispatcher.py patch (SEAM 4). Pre-patch the helper takes only
-    # (result, limit) and this test skips with TypeError -- the skip IS the
-    # acceptance signal (proven separately against scratch-patched copies).
-    from presentation_job import dispatcher as disp
-    row = {"canonical_url": "https://www.example-source.com/s",
-           "extracted": "filler words here. " * 200
-           + "The pivotal finding: aurora borealis output rose. "}
-    try:
-        ctx = disp._research_source_context(
-            {"row": row, "url": row["canonical_url"], "title": "T"},
-            claim="aurora borealis output rose")
-    except TypeError:
-        pytest.skip("pre-fix _research_source_context: no claim= kwarg "
-                    "(WF00 dispatcher.py patch not yet applied)")
-    assert "aurora borealis" in ctx
 
 
 # -- QC row 4: freshness from the current date ---------------------------------

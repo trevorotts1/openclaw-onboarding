@@ -321,29 +321,25 @@ def _check_contract(package_dir: Optional[Path] = None) -> Tuple[bool, List[str]
     except Exception as exc:
         problems.append(f"board.py unreadable: {exc.__class__.__name__}: {exc}")
 
-    # 3. Launcher refusal family intact: -4..-7 sentinels, the PRES-039
-    # engine sentinel, + UNDETERMINED gate. Regex with line anchors: a bare
-    # substring test would accept -70 for -7.
-    # CANONICAL NUMBERING: the CC vendored copy numbers the engine sentinel
-    # -8, but in THIS tree -8 is DISPATCH_OCR_REFUSED (FIX 33) and -9..-11
-    # are also taken, so canonical DISPATCH_ENGINE_REFUSED = -12. The token
-    # below asserts the canonical value; launcher.py carries the matching
-    # constant and a cross-reference comment, and after the Item 7
-    # generated sync both files travel together from this tree, so the
-    # check and the launcher cannot drift apart.
-    import re as _re
-    try:
-        launcher_src = (root / "launcher.py").read_text(encoding="utf-8")
-        for token in (r"^DISPATCH_CAPACITY_REFUSED = -4\s*$",
-                      r"^DISPATCH_UNKNOWN_DECK_TYPE = -5\s*$",
-                      r"^DISPATCH_CREDIT_REFUSED = -6\s*$",
-                      r"^DISPATCH_NOTIFY_REFUSED = -7\s*$",
-                      r"^DISPATCH_ENGINE_REFUSED = -12\s*$",
-                      r"^CAPACITY_STATUS_UNDETERMINED"):
-            if not _re.search(token, launcher_src, _re.MULTILINE):
-                problems.append(f"launcher.py missing {token}")
-    except Exception as exc:
-        problems.append(f"launcher.py unreadable: {exc.__class__.__name__}: {exc}")
+    # 3. Launcher refusal family intact, on a box that still has the old launcher
+    # (updating in place leaves it there). Line anchors: a bare substring test
+    # would accept -70 for -7. -8 is DISPATCH_OCR_REFUSED here, so the engine
+    # refusal is -12.
+    launcher = root / "launcher.py"
+    if launcher.exists():
+        import re as _re
+        try:
+            launcher_src = launcher.read_text(encoding="utf-8")
+            for token in (r"^DISPATCH_CAPACITY_REFUSED = -4\s*$",
+                          r"^DISPATCH_UNKNOWN_DECK_TYPE = -5\s*$",
+                          r"^DISPATCH_CREDIT_REFUSED = -6\s*$",
+                          r"^DISPATCH_NOTIFY_REFUSED = -7\s*$",
+                          r"^DISPATCH_ENGINE_REFUSED = -12\s*$",
+                          r"^CAPACITY_STATUS_UNDETERMINED"):
+                if not _re.search(token, launcher_src, _re.MULTILINE):
+                    problems.append(f"launcher.py missing {token}")
+        except Exception as exc:
+            problems.append(f"launcher.py unreadable: {exc.__class__.__name__}: {exc}")
 
     # 4. TS contract key agreement: PHASE_ACTIVITY_METADATA_KEY == 'phase_id'.
     #    The .ts lives OUTSIDE this package (src/lib/); search upward from

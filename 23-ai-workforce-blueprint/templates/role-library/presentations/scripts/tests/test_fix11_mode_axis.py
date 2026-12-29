@@ -55,8 +55,6 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from presentation_job import capacity  # noqa: E402
-from presentation_job import dispatcher  # noqa: E402
-from presentation_job import launcher  # noqa: E402
 from presentation_job import model_router  # noqa: E402
 from presentation_job import resource_profile  # noqa: E402
 
@@ -116,13 +114,6 @@ def _models(decision):
     splat -- so a default row's `alias` reads as the catalog label, never as
     the requested one. The model id is the unambiguous identity."""
     return [c.get("model") for c in decision.get("candidates") or []]
-
-
-#: The provider spelling the CATALOG hands back for the deepseek aliases
-#: ("deepseek", which _norm_provider folds to "deepseek-direct"). Derived, not
-#: hardcoded, so a catalog respelling cannot make these fixtures quietly stop
-#: matching the routed provider the stamp compares against.
-_DS_PROVIDER = model_router.resolve_alias("deepseek-flash")["provider"]
 
 
 #: A default table whose primary for the Economy-covered classes is NOT the
@@ -302,78 +293,6 @@ def test_provider_advertising_never_raises_the_operator_ceiling():
 
 
 # ===========================================================================
-# 4. THE CEILING IS APPLIED WHERE THE WIDTH IS ACTUALLY DECIDED
-# ===========================================================================
-def _stamp(monkeypatch, tmp_path, *, mode, probe_available, ceiling=None):
-    _env(monkeypatch, tmp_path, _profile(ceiling=ceiling), mode=mode)
-    monkeypatch.setattr(capacity, "probe", lambda *a, **k: {
-        "available": probe_available, "provider": _DS_PROVIDER,
-        "status": "measured", "detection_source": "test-fixture"})
-    return dispatcher._prompt_routing_stamp(run_dir=tmp_path)
-
-
-def test_the_prompt_wave_stamp_carries_the_real_mode(monkeypatch, tmp_path):
-    """WIRE 4: this stamp hardcoded mode="standard" -- at the one place the
-    engine decides a fan-out width. routing.measured_capacity IS the worker
-    slot count (parallel_prompt_worker._workers_for honours it verbatim)."""
-    for want in model_router.MODES:
-        stamp = _stamp(monkeypatch, tmp_path, mode=want, probe_available=8)
-        assert stamp["mode"] == want, stamp
-        assert stamp["mode_source"] == model_router.MODE_ENV, stamp
-
-
-def test_the_wave_width_is_capped_at_100_not_2500(monkeypatch, tmp_path):
-    stamp = _stamp(monkeypatch, tmp_path, mode="ultra", probe_available=2500,
-                   ceiling=2500)
-    assert stamp["measured_capacity"] == 100, stamp
-    assert stamp["mode_cap"]["capped"] is True
-    assert "mode-capped" in stamp["capacity_status"]
-
-
-def test_the_wave_width_of_a_client_measured_at_3_stays_3(monkeypatch, tmp_path):
-    stamp = _stamp(monkeypatch, tmp_path, mode="ultra", probe_available=3,
-                   ceiling=3)
-    assert stamp["measured_capacity"] == 3, stamp
-
-
-def test_ultra_never_widens_the_wave_beyond_what_was_measured(monkeypatch,
-                                                              tmp_path):
-    """The ceiling is not a target: a box that measured 8 runs 8 in Ultra."""
-    stamp = _stamp(monkeypatch, tmp_path, mode="ultra", probe_available=8,
-                   ceiling="UNBOUNDED")
-    assert stamp["measured_capacity"] == 8, stamp
-    assert stamp["mode_cap"]["capped"] is False
-
-
-def test_standard_default_wave_width_is_unchanged_by_this_fix(monkeypatch,
-                                                              tmp_path):
-    """NO REGRESSION: the default path (no mode declared anywhere) keeps the
-    width it had. The mode ceiling only ever cuts a width ABOVE the operator
-    ceiling -- it never re-clamps a measured width down to the 8-wide worker
-    default, which is the behaviour the operator ruled out on 2026-09-04."""
-    for probe in (8, 24, 100):
-        _env(monkeypatch, tmp_path, _profile())
-        monkeypatch.setattr(capacity, "probe", (
-            lambda _p: lambda *a, **k: {
-                "available": _p, "provider": _DS_PROVIDER,
-                "status": "measured", "detection_source": "test-fixture"})(probe))
-        stamp = dispatcher._prompt_routing_stamp(run_dir=tmp_path)
-        assert stamp["mode"] == "standard"
-        assert stamp["measured_capacity"] == probe, stamp
-
-
-def test_dispatcher_active_mode_reads_the_env_and_degrades_loudly(monkeypatch):
-    monkeypatch.delenv(model_router.MODE_ENV, raising=False)
-    assert dispatcher._active_mode() == ("standard", "default")
-    monkeypatch.setenv(model_router.MODE_ENV, "Ultra")
-    assert dispatcher._active_mode() == ("ultra", model_router.MODE_ENV)
-    monkeypatch.setenv(model_router.MODE_ENV, "turbo")
-    mode, source = dispatcher._active_mode()
-    assert mode == "standard", "a bad env must never widen a run"
-    assert "invalid" in source, source  # never silent
-
-
-# ===========================================================================
 # 5. THE CLIENT'S EXPLICIT CHOICE OUTRANKS ECONOMY'S COST RE-POINT
 # ===========================================================================
 _CLIENT_GLM = {"provider": "openrouter", "model": "z-ai/glm-5.3"}
@@ -497,130 +416,3 @@ def test_presentation_modes_0_leaves_the_surface_inert(monkeypatch, tmp_path):
     assert "mode_ceiling" not in decision
     assert model_router._mode_candidates("authoring", "economy") == \
         [dict(c) for c in model_router.CAPABILITY_CANDIDATES["authoring"]]
-
-
-# ===========================================================================
-# 8. THE MODE IS VISIBLE: banner, run record, and the engine's own env
-# ===========================================================================
-def _stub_engine(monkeypatch, tmp_path):
-    """The test_capacity_detection.py rig: a REAL child interpreter runs a
-    one-line stub presentation_job.py, so "the engine was spawned with this
-    env" is proven by a process that actually ran -- not by mocking Popen.
-    The stub writes whatever PRESENTATION_MODE it received into a marker."""
-    monkeypatch.setattr(capacity, "NINEROUTER_DB", tmp_path / "absent.sqlite")
-    monkeypatch.setattr(capacity, "OPENCLAW_CONFIG", tmp_path / "absent.json")
-    monkeypatch.setattr(capacity, "HARNESS_SETTINGS_CANDIDATES",
-                        (tmp_path / "absent-settings.json",))
-    cfg = tmp_path / "cfg"
-    cfg.mkdir(exist_ok=True)
-    monkeypatch.setenv(capacity.CONFIG_DIR_ENV, str(cfg))
-    monkeypatch.setenv("PRESENTATION_NOTIFY_CMD", "/usr/bin/true")
-    monkeypatch.setattr(capacity, "measure_working_concurrent",
-                        lambda: (0, "stub", True))
-    monkeypatch.setattr(launcher, "resolve_scripts_dir", lambda: tmp_path)
-    seen = tmp_path / "engine_env.marker"
-    (tmp_path / "presentation_job.py").write_text(
-        "import os, pathlib, sys\n"
-        "pathlib.Path(" + repr(str(seen)) + ").write_text("
-        "os.environ.get('PRESENTATION_MODE', '<<UNSET>>'))\n"
-        "sys.exit(0)\n", encoding="utf-8")
-    return cfg, seen
-
-
-def test_the_mode_is_recorded_and_handed_to_the_engine(monkeypatch, tmp_path,
-                                                       capsys):
-    """REQUIREMENT E, end to end: an operator can see which mode a deck was
-    built in AFTER the fact, and the engine process actually receives it."""
-    cfg, seen = _stub_engine(monkeypatch, tmp_path)
-    monkeypatch.delenv(model_router.MODE_ENV, raising=False)
-    run_dir = tmp_path / "run"
-    rc = launcher.dispatch(str(run_dir), client="acme", deck_type="standard",
-                           background=False, mode="Ultra")
-    assert rc == 0, rc
-    # 1. the engine's OWN environment carried it
-    assert seen.read_text(encoding="utf-8") == "ultra"
-    # 2. the run's own record
-    sidecar = run_dir / ".mode-plan.json"
-    assert sidecar.is_file(), "no .mode-plan.json -- the run does not say"
-    record = json.loads(sidecar.read_text(encoding="utf-8"))
-    assert record["mode"] == "ultra"
-    assert record["declared"] is True
-    assert record["mode_source"] == "--mode"
-    assert record["ceiling"]["ceiling"] == 100
-    # FIX 61 (7e5c4d6f3): the global operator ceiling is 400.
-    assert record["concurrency"]["operator_ceiling"] == model_router.ULTRA_OPERATOR_CEILING
-    # 3. the banner
-    out = capsys.readouterr()
-    assert "run mode ULTRA" in (out.out + out.err), (out.out + out.err)[-1500:]
-
-
-def test_an_undeclared_run_still_records_standard(monkeypatch, tmp_path):
-    """The un-moded launch is a standard launch, and says so. Its REFUSAL
-    surface is unchanged -- declaring a mode can still block a launch (FIX 12
-    credit preflight / AF-MODE-INVALID); not declaring one still cannot."""
-    cfg, seen = _stub_engine(monkeypatch, tmp_path)
-    monkeypatch.delenv(model_router.MODE_ENV, raising=False)
-    run_dir = tmp_path / "run"
-    rc = launcher.dispatch(str(run_dir), client="acme", deck_type="standard",
-                           background=False)
-    assert rc == 0, rc
-    assert seen.read_text(encoding="utf-8") == "standard"
-    record = json.loads((run_dir / ".mode-plan.json").read_text(encoding="utf-8"))
-    assert record["mode"] == "standard"
-    assert record["declared"] is False
-    assert record["mode_source"] == "default"
-
-
-def test_the_launcher_env_mode_is_inherited_when_nothing_is_declared(
-        monkeypatch, tmp_path):
-    cfg, seen = _stub_engine(monkeypatch, tmp_path)
-    monkeypatch.setenv(model_router.MODE_ENV, "Economy")
-    run_dir = tmp_path / "run"
-    assert launcher.dispatch(str(run_dir), client="acme", deck_type="standard",
-                             background=False) == 0
-    assert seen.read_text(encoding="utf-8") == "economy"
-    record = json.loads((run_dir / ".mode-plan.json").read_text(encoding="utf-8"))
-    assert record["mode_source"] == model_router.MODE_ENV
-
-
-def test_modes_flag_off_writes_no_sidecar_and_declares_no_env(monkeypatch,
-                                                              tmp_path):
-    """PRESENTATION_MODES=0 -- the documented rollback -- leaves the whole
-    surface inert: no .mode-plan.json, no PRESENTATION_MODE for the engine."""
-    cfg, seen = _stub_engine(monkeypatch, tmp_path)
-    monkeypatch.delenv(model_router.MODE_ENV, raising=False)
-    monkeypatch.setenv(model_router.MODE_FLAG_ENV, "0")
-    run_dir = tmp_path / "run"
-    assert launcher.dispatch(str(run_dir), client="acme", deck_type="standard",
-                             background=False, mode="ultra") == 0
-    assert seen.read_text(encoding="utf-8") == "<<UNSET>>"
-    assert not (run_dir / ".mode-plan.json").exists()
-
-
-def test_launcher_mode_flag_beats_the_env_at_the_door(monkeypatch, tmp_path):
-    """REQUIREMENT B, at the door that exists: launcher --mode >
-    PRESENTATION_MODE env > "standard". Proven end to end -- the winning mode
-    is what the REAL child process reports back from its own environment, not
-    what the launcher says it computed."""
-    cfg, seen = _stub_engine(monkeypatch, tmp_path)
-    monkeypatch.setenv(model_router.MODE_ENV, "economy")
-    run_dir = tmp_path / "run"
-    assert launcher.dispatch(str(run_dir), client="acme", deck_type="standard",
-                             background=False, mode="Ultra") == 0
-    assert seen.read_text(encoding="utf-8") == "ultra", (
-        "the inherited env beat the explicit --mode at the launcher door")
-    record = json.loads((run_dir / ".mode-plan.json").read_text(encoding="utf-8"))
-    assert record["mode"] == "ultra"
-    assert record["mode_source"] == "--mode"
-
-
-def test_launcher_refuses_an_unknown_mode_before_anything_spawns(monkeypatch,
-                                                                 tmp_path):
-    """AF-MODE-INVALID is unchanged by this fix: an unknown declared mode is
-    refused at the door, and the engine never runs."""
-    cfg, seen = _stub_engine(monkeypatch, tmp_path)
-    monkeypatch.delenv(model_router.MODE_ENV, raising=False)
-    rc = launcher.dispatch(str(tmp_path / "run"), client="acme",
-                           deck_type="standard", background=False, mode="turbo")
-    assert rc == launcher.DISPATCH_MODE_INVALID
-    assert not seen.exists(), "the engine ran despite an invalid mode"

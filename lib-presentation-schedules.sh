@@ -102,11 +102,10 @@
 #      presentation_job/recovery_gate.py beside the materialized scripts —
 #      the same module the renderer's shell-branch checks. It proves, in
 #      order, the things a restart actually needs:
-#        - the entry script exists (presentation_job.py) and is readable;
-#        - python3 exists (the restart spawns sys.executable via the entry
-#          script's shebang; without python3 every restart is a corpse);
-#        - supervisor.py + auto_resume.py + lease.py exist in the package
-#          (the recovery machinery itself);
+#        - the timed entry exists (runner/scheduled.py);
+#        - python3 exists (the timed pass and every restart run it);
+#        - runner/watchdog.py + runner/runner.py +
+#          presentation_job/scan_roots.py exist (what a restart uses);
 #        - a notify transport resolves (PRESENTATION_NOTIFY_CMD in this
 #          process env, or renderable beside the scripts, or the box env
 #          store names one) — fail-closed by default exactly as the
@@ -128,8 +127,8 @@
 #      still preserved across re-runs exactly as F12c built it. Kill
 #      switches (PRESENTATION_AUTO_RESUME=0, PRESENTATION_NOTIFY_FAIL_CLOSED,
 #      PRESENTATION_SUPERVISE_APPLY=0/false) are env-parsed downstream and
-#      untouched here; budget/approval constraints live in supervisor.py's
-#      ledger and auto_resume.py's bounds and are never installer business.
+#      untouched here; the restart limit lives in runner/watchdog.py and is
+#      never installer business.
 #
 # PRES-019 ALSO RULES the old comment below wrong in one sentence: with the
 # health gate, "report-only is the default" holds only while the box is NOT
@@ -223,15 +222,15 @@ except Exception:
     fi
     # ---- shell fallback (gate module missing): the minimal, order-stable
     #      version of the same question. Each failure NAMES its gate. ----
-    if [ ! -f "$_scripts/presentation_job.py" ]; then
-        echo "PRES-019 GATE entry-script: $_scripts/presentation_job.py not found"; _ok=0
+    if [ ! -f "$_scripts/runner/scheduled.py" ]; then
+        echo "PRES-019 GATE entry-script: $_scripts/runner/scheduled.py not found"; _ok=0
     fi
     if ! command -v python3 >/dev/null 2>&1; then
         echo "PRES-019 GATE python3: not on PATH"; _ok=0
     fi
-    for _req in supervisor auto_resume lease; do
-        if [ ! -f "$_scripts/presentation_job/$_req.py" ]; then
-            echo "PRES-019 GATE recovery-module: presentation_job/$_req.py not found"; _ok=0
+    for _req in runner/watchdog runner/runner presentation_job/scan_roots; do
+        if [ ! -f "$_scripts/$_req.py" ]; then
+            echo "PRES-019 GATE recovery-module: $_req.py not found"; _ok=0
         fi
     done
     unset _req

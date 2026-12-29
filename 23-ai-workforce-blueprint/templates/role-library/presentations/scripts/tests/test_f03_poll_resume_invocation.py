@@ -52,7 +52,6 @@ code executes.
 """
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 from pathlib import Path
@@ -61,7 +60,6 @@ import pytest
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent.parent  # .../presentations/scripts
 POLL_SCRIPT = _SCRIPTS_DIR / "presentation-intake-poll.sh"
-LAUNCHER = _SCRIPTS_DIR / "presentation_job" / "launcher.py"
 
 # Captures the shell command between the "resuming parked job" log line and
 # the `2>&1 | while` pipe that streams its output into the poller's log --
@@ -86,34 +84,6 @@ def _extract_resume_dispatch_command(src: str) -> str:
     return m.group("cmd").strip()
 
 
-def _run_resume_dispatch(script_src: str, run_dir: Path) -> subprocess.CompletedProcess:
-    """Extract the poller's REAL --resume dispatch command out of
-    `script_src` and actually execute it -- substituting only the shell
-    variables the poller itself would already have substituted at that
-    point in its own execution ($LAUNCHER, $SCRIPTS_DIR, $run_dir) -- rather
-    than reimplementing an equivalent command by hand."""
-    cmd = _extract_resume_dispatch_command(script_src)
-    cmd = cmd.replace('"$LAUNCHER"', f'"{LAUNCHER}"')
-    cmd = cmd.replace('"$SCRIPTS_DIR"', f'"{_SCRIPTS_DIR}"')
-    cmd = cmd.replace('"$run_dir"', f'"{run_dir}"')
-    # This file asserts old-engine messages; pin the switch like the other
-    # old-engine tests so the new default cannot redirect the launcher.
-    env = dict(os.environ, PRESENTATION_ENGINE="old")
-    return subprocess.run(
-        ["bash", "-c", cmd],
-        cwd=str(_SCRIPTS_DIR),
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-
-
-def test_poll_script_and_launcher_exist():
-    assert POLL_SCRIPT.is_file(), f"poll script not found at {POLL_SCRIPT}"
-    assert LAUNCHER.is_file(), f"launcher.py not found at {LAUNCHER}"
-
-
 def test_poll_script_has_valid_bash_syntax():
     result = subprocess.run(
         ["bash", "-n", str(POLL_SCRIPT)], capture_output=True, text=True, timeout=10
@@ -136,65 +106,6 @@ def test_resume_dispatch_is_module_form_not_file_path():
     )
     assert '"$LAUNCHER"' not in cmd, (
         f"--resume dispatch still invokes launcher.py by file path: {cmd!r}"
-    )
-
-
-# ---------------------------------------------------------------------------
-# 2. DYNAMIC -- actually run the extracted line; do not just read it.
-# ---------------------------------------------------------------------------
-
-def test_resume_dispatch_actually_imports_and_runs(tmp_path):
-    run_dir = tmp_path / "pres-f03-scratch"
-    run_dir.mkdir()
-    src = POLL_SCRIPT.read_text(encoding="utf-8")
-    result = _run_resume_dispatch(src, run_dir)
-
-    combined = result.stdout + result.stderr
-    assert "ImportError" not in combined, (
-        "the poller's real --resume dispatch line ImportErrors -- "
-        f"launcher.py is being invoked by file path, not as a module.\n"
-        f"command output:\n{combined}"
-    )
-    assert "attempted relative import" not in combined, combined
-    # Proves execution got PAST the import and into real application logic
-    # (not a vacuous pass because the command silently did nothing / the
-    # shell failed to even launch it).
-    assert "no state.json" in combined and "cannot resume" in combined, (
-        "expected launcher.py's real 'no state.json ... cannot resume' "
-        f"message (proving actual execution, not a no-op); got:\n{combined}"
-    )
-
-
-# ---------------------------------------------------------------------------
-# 3. NEGATIVE CONTROL -- non-vacuousness proof, permanently in the suite.
-# ---------------------------------------------------------------------------
-
-def test_broken_file_path_form_would_have_been_caught(tmp_path):
-    """Revert a SCRATCH COPY (never the worktree -- fixed_src is read from
-    disk but never written back) of the --resume dispatch line to the
-    pre-fix file-path form, run it through the exact same
-    _run_resume_dispatch harness leg 2 uses, and confirm it fails with the
-    real ImportError. Guards the guard: if leg 2 were ever weakened into a
-    vacuous pass, this test still proves the harness is capable of catching
-    the actual historical bug."""
-    fixed_src = POLL_SCRIPT.read_text(encoding="utf-8")
-    old_cmd = 'python3 "$LAUNCHER" --resume --run-dir "$run_dir"'
-
-    m = _RESUME_DISPATCH_RE.search(fixed_src)
-    assert m, "could not locate the --resume dispatch block to revert"
-    broken_src = fixed_src[: m.start("cmd")] + old_cmd + fixed_src[m.end("cmd") :]
-    assert broken_src != fixed_src, "failed to synthesize the reverted scratch copy"
-    assert 'python3 "$LAUNCHER"' in _extract_resume_dispatch_command(broken_src)
-
-    run_dir = tmp_path / "pres-f03-scratch-negctrl"
-    run_dir.mkdir()
-    result = _run_resume_dispatch(broken_src, run_dir)
-    combined = result.stdout + result.stderr
-
-    assert "ImportError" in combined and "attempted relative import" in combined, (
-        "negative control did NOT reproduce the ImportError on the reverted "
-        "scratch copy -- the extract-and-execute harness above may not "
-        f"actually be exercising real execution.\ncommand output:\n{combined}"
     )
 
 

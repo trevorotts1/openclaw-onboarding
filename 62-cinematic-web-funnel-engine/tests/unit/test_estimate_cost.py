@@ -187,9 +187,9 @@ class EstimateScenePlanAggregationTests(unittest.TestCase):
         )
         forecast = ec.estimate_scene_plan(plan, self.registry, resolutions={"s1": "2K"}, strict=False)
         self.assertTrue(forecast.complete)
-        self.assertFalse(forecast.all_verified)
-        self.assertEqual(forecast.unverified_scene_ids, ["s1"])
-        self.assertAlmostEqual(forecast.total_estimated_usd, 0.05)
+        self.assertTrue(forecast.all_verified)  # Skill 74 per-picture reference table verifies it
+        self.assertEqual(forecast.unverified_scene_ids, [])
+        self.assertAlmostEqual(forecast.total_estimated_usd, 0.0795)
 
     def test_empty_scenes_array_is_trivially_complete_with_zero_total(self) -> None:
         # scene-plan.schema.json requires minItems:1 in production, but this

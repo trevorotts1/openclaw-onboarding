@@ -36,7 +36,7 @@ _SCRIPTS = Path(__file__).resolve().parents[1]
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 
-from presentation_job import arc_slides, dispatcher, fanout  # noqa: E402
+from presentation_job import arc_slides  # noqa: E402
 
 #: The eight arc labels the live P3-ARC artifact declares, in order.
 LIVE_SECTIONS = [
@@ -96,68 +96,7 @@ def test_container_read_still_works(live_run: Path) -> None:
     assert arc_slides.load_slide_count(live_run) == 8
 
 
-def test_enumerator_yields_eight_named_sections(live_run: Path) -> None:
-    """THE JOIN, side one: the enumerator must NOT collapse the deck to 'whole'."""
-    sections = fanout._sections_for_units(live_run)
-    assert [s["name"] for s in sections] == LIVE_SECTIONS
-    assert len(sections) == 8, (
-        "the live artifact must enumerate EIGHT section units; a single unit "
-        "named 'whole' is the PD-TEST-067 defect"
-    )
-
-
-def test_range_reader_gives_every_section_a_real_range(live_run: Path) -> None:
-    """THE JOIN, side two: every section must get a real ordinal range.
-
-    ``(-1, -1)`` is the no-range sentinel and is what produced the live
-    ``unit payload carries no ordinal range`` refusal.
-    """
-    names = [s["name"] for s in fanout._sections_for_units(live_run)]
-    ranges = dispatcher._section_ordinal_ranges(live_run, names)
-    assert len(ranges) == 8
-    assert (-1, -1) not in [tuple(r) for r in ranges], (
-        f"every section must have a real range, got {ranges}"
-    )
-    assert [tuple(r) for r in ranges] == [(i, i) for i in range(1, 9)]
-
-
-def test_ranges_cover_every_slide_exactly_once(live_run: Path) -> None:
-    """The ranges must tile the deck: no gap, no overlap, no invented slide."""
-    names = [s["name"] for s in fanout._sections_for_units(live_run)]
-    covered = []
-    for first, last in dispatcher._section_ordinal_ranges(live_run, names):
-        covered.extend(range(first, last + 1))
-    assert sorted(covered) == list(range(1, 9))
-
-
-def test_display_titles_are_never_used_as_join_keys(live_run: Path) -> None:
-    """The trap: deriving names from the top-level ``arc_sections`` titles.
-
-    Those hold "Opening / Priority Stack" while the slots hold "opening", so
-    keying off them would move the join failure one step downstream rather than
-    fix it.  Name derivation must come from the SLOTS.
-    """
-    sections = fanout._sections_for_units(live_run)
-    assert "Opening / Priority Stack" not in [s["name"] for s in sections]
-
-
-def test_canonical_slots_shape_still_joins(tmp_path: Path) -> None:
-    """No regression for the declared/canonical shape (``slots`` + ``arc``)."""
-    copy = tmp_path / "working" / "copy"
-    copy.mkdir(parents=True)
-    (copy / "arc_allocation.json").write_text(json.dumps({
-        "slots": [{"slide": i + 1, "arc": s} for i, s in enumerate(LIVE_SECTIONS)],
-    }), encoding="utf-8")
-    sections = fanout._sections_for_units(tmp_path)
-    assert [s["name"] for s in sections] == LIVE_SECTIONS
-    assert (-1, -1) not in [
-        tuple(r) for r in
-        dispatcher._section_ordinal_ranges(tmp_path, LIVE_SECTIONS)
-    ]
-
-
 def test_absent_allocation_still_reports_not_determinable(tmp_path: Path) -> None:
     """Absence must stay distinguishable from a determined zero."""
     assert arc_slides.load_slots(tmp_path) is None
     assert arc_slides.section_names_from_obj(None) is None
-    assert fanout._sections_for_units(tmp_path) == [{"ordinal": 1, "name": "whole"}]

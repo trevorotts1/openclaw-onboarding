@@ -306,27 +306,52 @@ class SlugAndPriceResolutionTests(unittest.TestCase):
                 self.registry.slug_for(retired)
 
     def test_price_for_resolution_keyed_amount(self) -> None:
-        # gpt-image-2-6 pricing is unverified in the registry, so strict=False
-        # is required to inspect the resolved-but-unverified amount.
-        price_2k = self.registry.price_for(
-            "kie-gpt-image-2-6/sunburst-text-to-image", resolution="2K", strict=False
-        )
-        price_1080 = self.registry.price_for(
-            "kie-gpt-image-2-6/sunburst-text-to-image", resolution="1080p", strict=False
-        )
-        self.assertEqual(price_2k["resolved_amount"], 0.05)
-        self.assertEqual(price_1080["resolved_amount"], 0.03)
+        # The legacy GPT Image 2 models are priced per picture in Skill 74's list itself.
+        for resolution, amount in (("1K", 0.03), ("2K", 0.05), ("4K", 0.08)):
+            self.assertEqual(self.registry.price_for(
+                "kie-gpt-image-2-text-to-image", resolution=resolution)["resolved_amount"], amount)
 
-    def test_price_for_strict_raises_on_unverified_price(self) -> None:
-        # gpt-image-2-6 has an amount but price.verified is False (fleet
-        # internal estimate, not a confirmed Kie.ai published price).
-        with self.assertRaises(base.UnpricedModelError):
-            self.registry.price_for("kie-gpt-image-2-6/sunburst-text-to-image", resolution="2K", strict=True)
+    def test_token_billed_image_is_priced_from_skill74_reference_table(self) -> None:
+        for resolution, amount in (("1K", 0.0391), ("2K", 0.0795), ("4K", 0.13215)):
+            price = self.registry.price_for(
+                "kie-gpt-image-2-6/sunburst-text-to-image", resolution=resolution, strict=True)
+            self.assertEqual(price["resolved_amount"], amount)
+            self.assertTrue(price["verified"])
+        self.assertEqual(self.registry.price_for(
+            "kie-gpt-image-2-6/sunburst-image-to-image", resolution="2K")["resolved_amount"], 0.0795)
+
+    def test_price_for_strict_raises_when_no_price_can_be_verified(self) -> None:
+        import tempfile
+        data = _load_real_registry_dict()
+        for entry in data["models"]:
+            if entry["model_id"] == "kie-gpt-image-2-6/sunburst-text-to-image":
+                entry["price"]["verified"] = False
+                entry["price"]["note"] = "test fixture: unverified"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "reg.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(base.UnpricedModelError):
+                base.ModelRegistry(path).price_for(
+                    "kie-gpt-image-2-6/sunburst-text-to-image", resolution="2K", strict=True)
 
     def test_price_for_strict_succeeds_on_verified_veo3(self) -> None:
         price = self.registry.price_for("kie-veo3-lite", resolution="1080p", strict=True)
         self.assertEqual(price["resolved_amount"], 0.175)  # dated fallback constant, Lite 1080p (live catalog 2026-12-26)
         self.assertTrue(price["verified"])
+
+    def test_per_second_model_is_verified_from_skill74_listed_rates(self) -> None:
+        for resolution, amount in (("720p", 0.045), ("1080p", 0.05), ("4k", 0.11)):
+            price = self.registry.price_for("kie-gemini-omni-video", resolution=resolution, strict=True)
+            self.assertEqual(price["resolved_amount"], amount)
+            self.assertTrue(price["verified"])
+        estimate = self.registry.estimate("kie-gemini-omni-video", quantity=8, resolution="720p")
+        self.assertEqual(estimate.unit_price, 0.045)
+        self.assertEqual(estimate.estimated_total, 0.36)
+        self.assertTrue(estimate.verified)
+
+    def test_per_second_model_with_no_resolution_still_refused(self) -> None:
+        with self.assertRaises(base.UnpricedModelError):
+            self.registry.price_for("kie-gemini-omni-video", strict=True)
 
     def test_estimate_verified_model_computes_total_and_stamps_snapshot(self) -> None:
         estimate = self.registry.estimate("kie-veo3-lite", quantity=2, resolution="1080p")
@@ -339,9 +364,9 @@ class SlugAndPriceResolutionTests(unittest.TestCase):
         estimate = self.registry.estimate(
             "kie-gpt-image-2-6/sunburst-text-to-image", quantity=3, resolution="2K", strict=False
         )
-        self.assertEqual(estimate.unit_price, 0.05)
-        self.assertEqual(estimate.estimated_total, 0.15)
-        self.assertFalse(estimate.verified)  # honestly flagged, not silently trusted
+        self.assertEqual(estimate.unit_price, 0.0795)
+        self.assertEqual(estimate.estimated_total, 0.2385)
+        self.assertTrue(estimate.verified)  # Skill 74 per-picture reference price
 
 
 # ---------------------------------------------------------------------------

@@ -53,7 +53,6 @@ different clients.
 """
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
@@ -61,11 +60,7 @@ SCRIPTS = Path(__file__).resolve().parent.parent
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-from presentation_job import capacity  # noqa: E402
-from presentation_job import dispatcher  # noqa: E402
-from presentation_job import launcher  # noqa: E402
 from presentation_job import model_router  # noqa: E402
-from presentation_job import resource_profile  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -91,64 +86,6 @@ def _profile(ceiling=None):
         for entry in prof["providers"].values():
             entry["concurrency_ceiling"] = ceiling
     return prof
-
-
-def _env(monkeypatch, tmp_path, profile=None, mode=None):
-    cfg = tmp_path / "cfg"
-    cfg.mkdir(exist_ok=True)
-    monkeypatch.setenv(capacity.CONFIG_DIR_ENV, str(cfg))
-    for var in ("PRESENTATION_RESOURCE_PROFILE_DIR",
-                "PRESENTATION_RESOURCE_PROFILE",
-                "PRESENTATION_MODEL_ROUTER", "PRESENTATION_MODES",
-                model_router.MODE_ENV):
-        monkeypatch.delenv(var, raising=False)
-    if mode is not None:
-        monkeypatch.setenv(model_router.MODE_ENV, mode)
-    monkeypatch.setattr(model_router, "provider_key_resolves", lambda p: True)
-    if profile is not None:
-        (cfg / resource_profile.PROFILE_FILENAME).write_text(
-            json.dumps(profile, indent=2), encoding="utf-8")
-    return cfg
-
-
-_DS_PROVIDER = model_router.resolve_alias("deepseek-flash")["provider"]
-
-
-def _stamp(monkeypatch, tmp_path, *, mode, probe_available, ceiling=None):
-    """The ONE place the engine decides the P4-PROMPT fan-out width.
-
-    routing["measured_capacity"] IS the worker-slot count
-    (parallel_prompt_worker._workers_for honours it verbatim), so this is the
-    wave itself -- not a plan, not a record."""
-    _env(monkeypatch, tmp_path, _profile(ceiling=ceiling), mode=mode)
-    monkeypatch.setattr(capacity, "probe", lambda *a, **k: {
-        "available": probe_available, "provider": _DS_PROVIDER,
-        "status": "measured", "detection_source": "test-fixture"})
-    return dispatcher._prompt_routing_stamp(run_dir=tmp_path)
-
-
-def _stub_engine(monkeypatch, tmp_path):
-    """tests/test_fix11_mode_axis.py's launcher rig: a REAL child interpreter
-    runs a one-line stub engine, so the launcher's own banner and its own
-    sidecar writer really run. Nothing here mocks Popen."""
-    monkeypatch.setattr(capacity, "NINEROUTER_DB", tmp_path / "absent.sqlite")
-    monkeypatch.setattr(capacity, "OPENCLAW_CONFIG", tmp_path / "absent.json")
-    monkeypatch.setattr(capacity, "HARNESS_SETTINGS_CANDIDATES",
-                        (tmp_path / "absent-settings.json",))
-    cfg = tmp_path / "cfg"
-    cfg.mkdir(exist_ok=True)
-    monkeypatch.setenv(capacity.CONFIG_DIR_ENV, str(cfg))
-    for var in ("PRESENTATION_RESOURCE_PROFILE_DIR",
-                "PRESENTATION_RESOURCE_PROFILE",
-                "PRESENTATION_MODEL_ROUTER", "PRESENTATION_MODES"):
-        monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("PRESENTATION_NOTIFY_CMD", "/usr/bin/true")
-    monkeypatch.setattr(capacity, "measure_working_concurrent",
-                        lambda: (0, "stub", True))
-    monkeypatch.setattr(launcher, "resolve_scripts_dir", lambda: tmp_path)
-    (tmp_path / "presentation_job.py").write_text(
-        "import sys\nsys.exit(0)\n", encoding="utf-8")
-    return cfg
 
 
 # ===========================================================================
@@ -184,21 +121,6 @@ def test_a_standard_run_is_capped_at_100_not_25_at_every_ceiling_gate():
                                          profile=prof)["width"] == 25
         assert model_router.mode_concurrency(
             "standard", profile=prof)["concurrency"] == 25
-
-
-def test_the_standard_prompt_wave_itself_runs_100_wide_again(monkeypatch,
-                                                             tmp_path):
-    """Not the plan -- the number `parallel_prompt_worker._workers_for` is
-    handed, at `dispatcher._prompt_routing_stamp`. This is the width the
-    P4-PROMPT wave and (since F6) all nine fan-out phases actually run at.
-
-    origin/main: 25. This is the slow-down nobody approved."""
-    stamp = _stamp(monkeypatch, tmp_path, mode="standard",
-                   probe_available=2500, ceiling=2500)
-    assert stamp["measured_capacity"] == 25, stamp
-    ultra = _stamp(monkeypatch, tmp_path, mode="ultra",
-                   probe_available=2500, ceiling=2500)
-    assert ultra["measured_capacity"] == 400, ultra
 
 
 def test_an_unbounded_client_is_not_narrowed_under_standard_either():
@@ -294,20 +216,6 @@ def test_control_a_ceiling_is_still_a_cap_never_a_floor_and_never_a_target():
         3, "standard", profile=_profile(ceiling=3))["width"] == 3
 
 
-def test_control_an_unmeasured_client_is_never_narrowed_by_the_mode_axis(
-        monkeypatch, tmp_path):
-    """The 2026-09-04 ruling: never re-clamp a measured width down to a
-    default. TRUE in both directions -- it is the doctrine the undo inherits,
-    not something the undo introduces."""
-    for probe in (8, 24, 100):
-        for want in ("ultra", "standard"):
-            stamp = _stamp(monkeypatch, tmp_path, mode=want,
-                           probe_available=probe, ceiling=None)
-            expect = min(probe, model_router.MODE_OPERATOR_CEILING[want])
-            assert stamp["measured_capacity"] == expect, (want, probe,
-                                                          expect, stamp)
-
-
 # ===========================================================================
 # 3. THE HONEST CONSEQUENCE -- THE ENGINE SAYS "COSMETIC" INSTEAD OF
 #    PRETENDING THE AXIS BOUGHT SOMETHING.
@@ -364,29 +272,6 @@ def test_the_mode_plan_record_carries_the_cosmetic_verdict(monkeypatch,
     assert plan["mode_axis"]["standard_ceiling"] == 25
     assert plan["concurrency"]["concurrency"] == 400
     assert "min(ultra ceiling 400" in plan["concurrency"]["reason"]
-
-
-def test_the_launcher_banner_carries_it_end_to_end(monkeypatch, tmp_path,
-                                                   capsys):
-    """END TO END through the REAL launcher, with no edit to launcher.py: it
-    already prints mode_concurrency()'s reason, so making the reason honest
-    makes the banner honest."""
-    cfg = _stub_engine(monkeypatch, tmp_path)
-    (cfg / resource_profile.PROFILE_FILENAME).write_text(
-        json.dumps(_profile(ceiling=2500), indent=2), encoding="utf-8")
-    monkeypatch.setattr(model_router, "provider_key_resolves", lambda p: True)
-    monkeypatch.delenv(model_router.MODE_ENV, raising=False)
-    run_dir = tmp_path / "run"
-    assert launcher.dispatch(str(run_dir), client="acme",
-                             deck_type="standard", background=False,
-                             mode="ultra") == 0
-    banner = "".join(capsys.readouterr())
-    assert "min(ultra ceiling 400" in banner, banner[-2500:]
-    record = json.loads(
-        (run_dir / ".mode-plan.json").read_text(encoding="utf-8"))
-    assert record["concurrency"]["concurrency"] == 400, record["concurrency"]
-    assert record["mode_axis"]["in_force"] is True, record["mode_axis"]
-    assert record["concurrency"]["operator_ceiling"] == 400
 
 
 # ===========================================================================

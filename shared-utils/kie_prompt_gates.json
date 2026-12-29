@@ -136,13 +136,6 @@
       ]
     },
     {
-      "path": "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/dispatcher.py",
-      "via": "_shared_prompt_gate()",
-      "calls": [
-        "length_budget"
-      ]
-    },
-    {
       "path": "06-ghl-install-pages/tools/ghl_image_stage.py",
       "via": "ghl_media.KPE",
       "calls": [
@@ -194,12 +187,6 @@
     "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/artifacts.py": [
       "min_b",
       "len-compare:min_b >= 51200"
-    ],
-    "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/dispatcher.py": [
-      "DEEPSEEK_MAX_OUTPUT_TOKENS",
-      "_P4_COPY_UPSTREAM_MAX_CHARS",
-      "budget",
-      "len-compare:total + len(txt) > budget"
     ],
     "25-video-creator/scripts/ai_providers.py": [
       "max"

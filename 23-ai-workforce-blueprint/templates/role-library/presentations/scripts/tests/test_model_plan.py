@@ -70,7 +70,6 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from presentation_job import capacity  # noqa: E402
-from presentation_job import launcher  # noqa: E402
 from presentation_job import model_router  # noqa: E402
 from presentation_job import resource_profile  # noqa: E402
 
@@ -352,7 +351,7 @@ def test_a_plan_on_a_provider_less_profile_cannot_be_recorded(monkeypatch, tmp_p
         resource_profile.record_model_plan(
             {"workhorse": "deepseek-flash@deepseek-direct"}, source="cli")
     assert "NO providers" in str(exc.value)
-    assert "--capacity" in str(exc.value)
+    assert "python3 -m presentation_job.capacity" in str(exc.value)
     decision = model_router.resolve_route("P4-COPY")
     assert decision["profile_state"] == "absent"
 
@@ -627,125 +626,6 @@ def test_pages_carries_no_model_id_question():
               "ollama_plan", "provider_plan", "build_settings_choice"}
     assert not (ids & banned), sorted(ids & banned)
     assert all("subfields" not in q for q in rows)
-
-
-# ---------------------------------------------------------------------------
-# 7. THE LAUNCH GATE
-# ---------------------------------------------------------------------------
-def _stub_engine(tmp_path, monkeypatch):
-    """Copied from tests/test_capacity_detection.py: a real child interpreter
-    runs a one-line stub engine that proves it ran by touching a marker file,
-    so 'nothing was spawned' is proven by an absent process, not by a mock."""
-    monkeypatch.setattr(capacity, "NINEROUTER_DB", tmp_path / "absent.sqlite")
-    monkeypatch.setattr(capacity, "OPENCLAW_CONFIG", tmp_path / "absent.json")
-    monkeypatch.setattr(capacity, "HARNESS_SETTINGS_CANDIDATES",
-                        (tmp_path / "absent-settings.json",))
-    monkeypatch.setattr(capacity, "measure_working_concurrent",
-                        lambda: (0, "stub", True))
-    monkeypatch.setenv("PRESENTATION_NOTIFY_CMD", "/usr/bin/true")
-    monkeypatch.setenv("PRESENTATION_OCR_VERIFY", "0")
-    monkeypatch.setattr(launcher, "resolve_scripts_dir", lambda: tmp_path)
-    marker = tmp_path / "engine_ran.marker"
-    (tmp_path / "presentation_job.py").write_text(
-        "import pathlib, sys\n"
-        f"pathlib.Path(r'''{marker}''').write_text('ran')\n"
-        "sys.exit(0)\n", encoding="utf-8")
-    return marker
-
-
-UNSERVABLE_PROFILE = {
-    ".schema_version": 1,
-    # openrouter is owned and consented, but wires NOTHING the authoring class
-    # can use -- and the client declared a workhorse it does not wire either.
-    "providers": {"openrouter": _wired("openrouter", ["some-unrelated-id"])},
-    "model_plan": {"workhorse": {"provider": "openrouter",
-                                 "model": "a-model-nobody-wires"},
-                   "floor_waivers": []},
-}
-
-
-def test_launch_refuses_when_a_covered_class_has_no_route(monkeypatch, tmp_path):
-    marker = _stub_engine(tmp_path, monkeypatch)
-    _profile_env(monkeypatch, tmp_path, UNSERVABLE_PROFILE)
-    rc = launcher.dispatch(str(tmp_path / "run"), client="acme",
-                           deck_type="standard", background=False)
-    assert rc == launcher.DISPATCH_MODEL_PLAN_REFUSED, rc
-    assert not marker.is_file(), "the engine must not have run"
-    assert not (tmp_path / "run" / ".model-plan.json").is_file(), (
-        "a refused launch must not leave a plan sidecar")
-
-
-def test_launch_refusal_names_the_class_and_every_rejected_candidate(
-        monkeypatch, tmp_path, capsys):
-    _stub_engine(tmp_path, monkeypatch)
-    _profile_env(monkeypatch, tmp_path, UNSERVABLE_PROFILE)
-    launcher.dispatch(str(tmp_path / "run"), client="acme",
-                      deck_type="standard", background=False)
-    err = capsys.readouterr().err
-    assert launcher.MODEL_PLAN_AUTOFAIL_CODE in err
-    assert "authoring" in err
-    assert "a-model-nobody-wires" in err
-    assert "not in openrouter's wired inventory" in err
-
-
-def test_launch_stamps_the_sidecar_and_the_banner_when_the_plan_is_servable(
-        monkeypatch, tmp_path, capsys):
-    marker = _stub_engine(tmp_path, monkeypatch)
-    _profile_env(monkeypatch, tmp_path, _with_plan({
-        "workhorse": {"provider": "openrouter", "model": "z-ai/glm-5.3-flash"},
-        "thinking": "high", "floor_waivers": [],
-    }))
-    run_dir = tmp_path / "run"
-    rc = launcher.dispatch(str(run_dir), client="acme", deck_type="standard",
-                           background=False)
-    assert rc != launcher.DISPATCH_MODEL_PLAN_REFUSED
-    assert marker.is_file()
-    sidecar = json.loads((run_dir / ".model-plan.json").read_text(encoding="utf-8"))
-    rows = {r["capability"]: r for r in sidecar["plan"]["classes"]}
-    assert rows["authoring"]["source"] == "client-plan"
-    assert rows["authoring"]["model"] == "z-ai/glm-5.3-flash"
-    assert rows["reasoning_long"]["floor"] == "failed", rows["reasoning_long"]
-    assert rows["judge"]["source"] == "recommendation"
-    out = capsys.readouterr().out
-    assert "client model plan stamped" in out
-    assert "authoring=openrouter/z-ai/glm-5.3-flash" in out
-    assert "thinking=high" in out
-
-
-def test_the_gate_is_inert_for_a_client_who_declared_nothing(monkeypatch, tmp_path):
-    """A client with no plan must reach dispatch byte-for-byte as before: no
-    refusal, and no sidecar written."""
-    marker = _stub_engine(tmp_path, monkeypatch)
-    _profile_env(monkeypatch, tmp_path, copy.deepcopy(TWO_PROVIDER_PROFILE))
-    run_dir = tmp_path / "run"
-    rc = launcher.dispatch(str(run_dir), client="acme", deck_type="standard",
-                           background=False)
-    assert rc != launcher.DISPATCH_MODEL_PLAN_REFUSED
-    assert marker.is_file()
-    assert not (run_dir / ".model-plan.json").is_file()
-
-
-# ---------------------------------------------------------------------------
-# 8. The transport/eligibility key-name seam (T5)
-# ---------------------------------------------------------------------------
-def test_eligibility_and_transport_read_the_same_key_names():
-    """A route that passes eligibility on OLLAMA_API_KEY used to die at
-    transport on 'OLLAMA_CLOUD_API_KEY not set'. One table now, not two."""
-    from presentation_job import dispatcher
-    for provider, names in model_router._PROVIDER_KEY_NAMES.items():
-        assert dispatcher._provider_key_names(provider) == tuple(names), provider
-    assert "OLLAMA_API_KEY" in dispatcher._provider_key_names("ollama-cloud")
-
-
-def test_transport_names_every_accepted_key_when_none_is_set(monkeypatch):
-    from presentation_job import dispatcher
-    for name in ("OLLAMA_CLOUD_API_KEY", "OLLAMA_API_KEY"):
-        monkeypatch.delenv(name, raising=False)
-    with pytest.raises(dispatcher.DeepSeekCallError) as exc:
-        dispatcher._openai_compat_complete("s", "u", provider="ollama-cloud",
-                                           model="glm-5.3-flash")
-    assert "OLLAMA_CLOUD_API_KEY" in str(exc.value)
-    assert "OLLAMA_API_KEY" in str(exc.value)
 
 
 # ---------------------------------------------------------------------------

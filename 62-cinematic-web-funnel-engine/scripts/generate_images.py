@@ -112,7 +112,7 @@ _CONCEPT_TIER = "concept_image"
 _PRODUCTION_TIER = "production_scene_image"
 
 _DEFAULT_ASPECT_RATIO = "16:9"
-_DEFAULT_CONCEPT_RESOLUTION = "720p"
+_DEFAULT_CONCEPT_RESOLUTION = "1K"
 _DEFAULT_PRODUCTION_RESOLUTION = "2K"
 
 # Spec 9.3 "multiple distinct art directions" — three is the concept-board
@@ -894,6 +894,18 @@ class FixtureKieTransport:
         return f"FIXTURE-IMAGE-BYTES::{url}".encode("utf-8")
 
 
+def build_unverified_image_registry_copy(dest_dir: Path, *, source_registry_path: Optional[str] = None) -> Path:
+    """TEST-SUPPORT ONLY: a registry where the image prices stay unverified, so the
+    paid gate's fail-closed path is still exercised (Skill 74's per-picture price
+    verifies the real registry's image rows)."""
+    source_path = Path(source_registry_path or providers_base.DEFAULT_REGISTRY_PATH)
+    data = json.loads(source_path.read_text(encoding="utf-8"))
+    for entry in data["models"]:
+        entry["price"]["verified"] = False
+    dest_path = dest_dir / "model-registry-unverified-images.json"
+    dest_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return dest_path
+
 def build_verified_image_registry_copy(dest_dir: Path, *, source_registry_path: Optional[str] = None) -> Path:
     """TEST-SUPPORT ONLY. Writes a copy of providers/model-registry.json to
     dest_dir/model-registry-verified-images.json with price.verified flipped
@@ -917,6 +929,9 @@ def build_verified_image_registry_copy(dest_dir: Path, *, source_registry_path: 
                 "TEST FIXTURE ONLY — verified flipped true for an offline self-test; NOT a real "
                 "Kie.ai pricing confirmation."
             )
+            by_res = entry["price"].get("amount_by_resolution") or {}
+            if "1K" not in by_res and "720p" in by_res:
+                by_res["1K"] = by_res["720p"]
     dest_path = dest_dir / "model-registry-verified-images.json"
     dest_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     return dest_path
@@ -957,13 +972,14 @@ def self_test() -> int:
 
             apr.approve(tmp, cap_usd=50.0, approved_by="selftest-operator", note="selftest cap")
 
-            # ---- break-it: the REAL (unverified) registry correctly fails-closed ----
+            # ---- break-it: a registry with unverified prices correctly fails-closed ----
             style_contract = build_style_contract(visual_world="a sunlit modern studio loft")
             provider = kie_provider.KieProvider(transport=FixtureKieTransport())
-            passed, detail = run_concept_board(tmp, style_contract=style_contract, provider=provider)
+            unverified_registry = build_unverified_image_registry_copy(tmp)
+            passed, detail = run_concept_board(tmp, style_contract=style_contract, provider=provider,
+                                               registry_path=str(unverified_registry))
             check(
-                f"run_concept_board fails-closed against the REAL registry's unverified gpt-image-2-6 "
-                f"pricing ({detail})",
+                f"run_concept_board fails-closed against unverified gpt-image-2-6 pricing ({detail})",
                 not passed,
             )
             check("no anchor-approval.json was left half-written by the AF-CWFE-PAID-GATE refusal "
