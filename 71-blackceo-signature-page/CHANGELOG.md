@@ -4,6 +4,12 @@
 - `scripts/visual_check.py`: `prior_round_file` reads that named round only after its digest matches the packet; a round missing or changed since the packet was made is refused ("the earlier round this packet names is missing or changed since the packet was made; make a new packet and score every line") instead of trusting its marks. A packet with no `prior_round` keeps the existing behaviour.
 - `tests/test_visual_check.py`: one test - a packet naming the round it keeps passes, and a round edited after the packet named it is refused.
 - Version bump 1.3.68 -> 1.3.69: `VERSION`, `skill-version.txt`, `SKILL.md` frontmatter.
+## [1.3.70] - 2026-12-28 - default model ids read from Skill 74's one model list
+
+- `scripts/kie_model_source.py` (new): Skill 71's default KIE image model ids are read from Skill 74's one model list, `74-kie-live-adapter/references/kie-model-registry.json` (newest GPT Image generation, Sunburst variant only per N43, readable schema). `KIE_LIVE_REGISTRY` overrides the list path as in Skill 74. The pinned fallback is today's default, returned when the list cannot be read; no default changed.
+- `scripts/validate_prompt.py`, `scripts/build_production_request.py`, `scripts/verify_installed_e2e.py`: their model defaults call `kie_model_source.default_model(...)` instead of a literal id. Commands, outputs and default values unchanged.
+- `tests/test_kie_model_source.py` (new): offline test with a fake Skill 74 list (fake Kie answer).
+- Version bump 1.3.68 -> 1.3.70: `VERSION`, `skill-version.txt`, `SKILL.md` frontmatter (1.3.69 is open PR 5064's number).
 
 ## [1.3.68] - 2026-12-28 - the measured model name matches through its version and cloud tag
 

@@ -84,6 +84,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import copy_forms  # noqa: E402
+import kie_model_source  # noqa: E402  the default model id, read from Skill 74's model list
 import stage_executor as exe  # noqa: E402
 import page_role  # noqa: E402  the one allowed-sequence resolver
 from page_role import BUMP_SECTION  # noqa: E402  (build() has a `page_role` parameter of its own)
@@ -969,7 +970,7 @@ def main(argv=None) -> int:
     p.add_argument("--slots", type=Path)
     p.add_argument("--design-prose", type=Path)
     p.add_argument("--references", default="")
-    p.add_argument("--model", default="gpt-image-2-6/sunburst-image-to-image")
+    p.add_argument("--model", default=kie_model_source.default_model("Image to Image"))
     p.add_argument("--style", default="")
     p.add_argument("--style-card-id", default=None,
                    help="a registered Skill 45 style card; default: style_card_id in the run's intake.json. "
