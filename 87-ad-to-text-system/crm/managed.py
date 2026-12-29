@@ -541,7 +541,8 @@ class ManagedClient:
             skill44 = bindings.get("workflowApi") != "v3" and self.routes.get("workflowDriver") == "skill44-draft"
             require_bound_guard(lambda: (self._saved_steps(plan, bindings) if skill44
                                          else observed["definition"].get("actions")),
-                                lambda: self._section("guard"), InstallationBlocked)
+                                lambda: self._section("guard"), InstallationBlocked,
+                                (lambda: self._saved_row(bindings)) if skill44 else None)
         report, dependencies = self.check_workflow_graph(plan, bindings, observed["definition"],
                                                          saved_observed=observed)
         return self._receipt(plan, key, workflow_id, status=observed.get("status"), eligibilityBeforeAssignment=True,
@@ -743,7 +744,7 @@ class ManagedClient:
                 # A person can press Publish in the CRM, so an already published guard is checked too.
                 from .routes import require_bound_guard
                 require_bound_guard(lambda: self._saved_steps(plan, bindings), lambda: self._section("guard"),
-                                    InstallationBlocked)
+                                    InstallationBlocked, lambda: self._saved_row(bindings))
             if name == "handoff-active" and (observed.get("id") != bindings["agentId"]
                     or observed.get("automationPaused") is not True or observed.get("humanHandoff") is not True
                     or observed.get("owner") != plan["owner"]
@@ -772,6 +773,13 @@ class ManagedClient:
             return self._receipt(plan, key, bindings["pageId"], **observed) if observed else None
         raise InstallationBlocked(f"No supported managed readback for {name}")
 
+    def _saved_row(self, bindings):
+        """The saved row with its layout keys. Only the Skill 44 draft route reads one."""
+        if self.routes.get("workflowDriver") != "skill44-draft":
+            return None
+        from .skill44 import Workflow
+        return Workflow(self).read(native_id(bindings["workflowId"]))[0]
+
     def _saved_steps(self, plan, bindings):
         """The guard step exactly as saved: the other readbacks show a bound credential as unbound."""
         if self.routes.get("workflowDriver") == "skill44-draft":
@@ -795,7 +803,8 @@ class ManagedClient:
                 raise InstallationBlocked("Captured native activation requires publication approval")
             if name == "workflow-published" and not _is_external(plan, bindings):
                 from .routes import require_bound_guard
-                require_bound_guard(lambda: self._saved_steps(plan, bindings), lambda: self._section("guard"))
+                require_bound_guard(lambda: self._saved_steps(plan, bindings), lambda: self._section("guard"),
+                                    load_row=lambda: self._saved_row(bindings))
             run_capture(self, name, plan, bindings, mutate=True)
             receipt = self.observe(name, plan, bindings, key)
             if not receipt:
