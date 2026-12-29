@@ -140,6 +140,16 @@ def _resume(event):
                 and release_stop(db, event["locationId"], contact, sent // 1000, start))
 
 
+def _entries_on_line(event):
+    """Route entries on this text's line, even off or run out, so the owner's notice can name the campaign."""
+    try:
+        known = routes_for_stop(event)
+        number = lookup_event(event, known).get("to")
+        return [r for r in known if r["number"] == number]
+    except Exception:
+        return []  # the hold is recorded either way
+
+
 def _screen(event, routes):
     """Record a stop, or hold the contact and tell the owner, before anything can be dispatched."""
     body, contact = event.get("body"), event.get("contactId")
@@ -155,7 +165,8 @@ def _screen(event, routes):
         # Only the contact's own words count as theirs; a bare provider flag never changes a stored source.
         texted = kind != "stop" or isinstance(body, str) and held_kind(body, lines) == "stop"
         # A text on no known line still reaches the owner, under every live campaign.
-        screen(db, event["locationId"], contact, kind, body, lines or routes, "customer" if texted else "flag")
+        screen(db, event["locationId"], contact, kind, body, lines or _entries_on_line(event) or routes,
+               "customer" if texted else "flag")
 
 
 def enqueue(raw, signature, kid):
@@ -689,6 +700,7 @@ def route_reports():
                                "expires":int(expiry*1000)})
             live = {r["campaignId"]: r["revision"] for r in routes}
             told = {}  # one per campaign and reason: Command Center refuses a report that repeats one
+            held = {}  # each hold under its own campaign, for the board to show in any state
             with closing(database()) as db:
                 for c, rev, reason, at in db.execute("SELECT campaign,revision,reason,observed FROM inbound_issue"):
                     if at > int(now*1000):
@@ -696,6 +708,7 @@ def route_reports():
                     # A person stays held when their campaign is paused or approved again, so that
                     # notice moves to what is live: the same campaign, or else every one.
                     if reason == "stop-unclear":
+                        held[c] = max(at, held.get(c, 0))
                         shown = [c] if c in live else live
                     else:
                         shown = [c] if live.get(c) == rev else []
@@ -704,6 +717,7 @@ def route_reports():
             issues = [{"campaignId": c, "revision": live[c], "reason": reason, "observed": at}
                       for (c, reason), at in told.items()]
             post("receiver-status",{"observed":int(now*1000),"pilot":bool(contacts),"inboundIssues":issues,
+                                    "held":[{"campaignId":c,"observed":at} for c, at in held.items()],
                                     "contactDigest":hashlib.sha256(json.dumps(contacts,separators=(",",":")).encode()).hexdigest(),
                                     "routes":routes},timeout=10)
         except Exception:

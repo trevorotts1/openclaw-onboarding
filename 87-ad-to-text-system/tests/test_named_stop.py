@@ -12,6 +12,7 @@ import receiver
 import test_app_account as app
 import webhook_bridge as bridge
 from crm import owner_policy
+from crm.inbound import release
 
 
 class NamedStopTests(unittest.TestCase):
@@ -144,19 +145,52 @@ class NamedStopTests(unittest.TestCase):
 
     # ---- a softer stop wording: the contact is held and the owner is told ----------------------------
 
-    def reported(self, **change):
-        """The owner notices in the next route report, with the one campaign live again as `change` says."""
+    def report(self):
+        """The next route report, from the route file as it stands."""
         class Done(BaseException):
             pass
 
-        self.routes({**self.app.route, **change})
         sent = []
         with patch.object(bridge, "fetch_verification_key", side_effect=OSError("offline")), \
                 patch.object(connection, "post", lambda action, data, **_: sent.append(data)), \
                 patch.object(receiver.ROUTE_REPORT_WAKE, "wait", side_effect=Done), \
                 self.assertRaises(Done):
             receiver.route_reports()
-        return [(i["campaignId"], i["revision"], i["reason"]) for i in sent[0]["inboundIssues"]]
+        return sent[0]
+
+    def reported(self, **change):
+        """The owner notices in the next route report, with the one campaign live again as `change` says."""
+        self.routes({**self.app.route, **change})
+        return [(i["campaignId"], i["revision"], i["reason"]) for i in self.report()["inboundIssues"]]
+
+    def soft_stop(self):
+        self.app.signed_copy = {"to": app.LINE}
+        self.app.new_text(body="please stop texting me", to=app.LINE)
+        receiver.initialize()
+        receiver.enqueue(*self.app.callback(), app.KID)
+
+    def test_a_hold_is_reported_under_its_campaign_while_nothing_is_live_until_it_is_settled(self):
+        for name in ("expired", "disabled"):
+            with self.subTest(route=name):
+                self.start(self.off()[name])
+                self.soft_stop()
+                sent = self.report()
+                self.assertEqual((sent["routes"], sent["inboundIssues"]), ([], []))
+                self.assertEqual([h["campaignId"] for h in sent["held"]], ["offer"])
+                self.assertEqual(sorted(sent["held"][0]), ["campaignId", "observed"])
+                with closing(receiver.database()) as db, db:
+                    self.assertTrue(release(db, "lab", "lead"))
+                self.assertEqual(self.report()["held"], [])
+
+    def test_a_hold_names_the_switched_off_campaign_on_its_line_not_a_live_one_elsewhere(self):
+        other = {**self.app.route, "campaignId": "other", "prefix": "WXYZ", "number": "+12025550199"}
+        self.app.private("scopes.json", [{"locationId": "lab", "provider": "ghl", "campaignId": c, "pilot": True}
+                                         for c in ("offer", "other")])
+        self.routes({**self.app.route, "enabled": False}, other)
+        self.soft_stop()
+        sent = self.report()
+        self.assertEqual([h["campaignId"] for h in sent["held"]], ["offer"])
+        self.assertEqual([i["campaignId"] for i in sent["inboundIssues"]], ["other"])  # as before
 
     def test_a_softer_stop_on_a_run_out_route_leaves_one_owner_notice(self):
         for name, change in self.off().items():
