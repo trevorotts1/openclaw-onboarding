@@ -411,6 +411,29 @@ signal.signal(signal.SIGINT, signal.SIG_DFL); signal.signal(signal.SIGPIPE, sign
     '! kill -0 "$UP" 2>/dev/null && ! ls -d "$HS/.openclaw.rehearsal."* >/dev/null 2>&1 && ! ls "$HS/tmp"/oc-rehearsal* >/dev/null 2>&1 && [ -f "$HS/.state/loaded" ]'
   wait "$UP" 2>/dev/null
 done
+# Hard kill during the clone copy itself: no doctor is running yet and a shell cannot catch KILL. A stub cp stands in
+# for a slow copy so the kill lands inside the copy loop; the clone (the sign-ins included) must still be removed.
+HK="$SB/copykill"; make_npm_box "$HK" clean
+cat > "$HK/.stubs/cp" <<'EOF'
+#!/bin/bash
+if [ "${1:-}" = "-cR" ]; then
+  : > "$HOME/.state/copying"
+  sleep 30
+  exit 1
+fi
+exec /bin/cp "$@"
+EOF
+chmod +x "$HK/.stubs/cp"
+HOME="$HK" PATH="$HK/.stubs:/usr/bin:/bin:/usr/sbin:/sbin" HEALTH_FILE="$HK/.state/health" OC_ATOMIC_QUIESCE_PROOF_SECONDS=1 \
+  python3 -I -c 'import os, signal, sys
+signal.signal(signal.SIGINT, signal.SIG_DFL); signal.signal(signal.SIGPIPE, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' bash "$ATOMIC" --upgrade --target-version "$NEW_V" >/dev/null 2>&1 &
+UP=$!
+for _i in $(seq 1 300); do [ -f "$HK/.state/copying" ] && break; sleep 0.1; done
+SAW_COPY=0; ls -d "$HK/.openclaw.rehearsal."* >/dev/null 2>&1 && SAW_COPY=1
+kill -KILL "$UP"; sleep 5
+ok_if "U3r KILL during the clone copy: the clone existed while the copy ran and 5 s later it is gone" \
+  '[ "$SAW_COPY" = 1 ] && ! ls -d "$HK/.openclaw.rehearsal."* >/dev/null 2>&1'
+wait "$UP" 2>/dev/null
 # The next run clears what an earlier one left, by the names this script gives; anything else beside the state folder is not its own.
 H11="$SB/h11"; make_npm_box "$H11" clean; R="$H11/.openclaw.rehearsal"
 mkdir -p "$R.aB3dE9/credentials" "$R.oc-atomic.Zz12ab/credentials" "$R.backup" "$R.oc-atomic.backup" "$R.MyDocs" "$H11/kept"
