@@ -1,3 +1,7 @@
+## [Unreleased]  -  2026-12-29  -  Skill 6 (v27.1.149) draft save refuses another funnel or account
+
+- `06-ghl-install-pages/tools/ghl_rest_canvas.py`: a draft save (`page_autosave`, `autosave_body`) refuses a page whose sections name another `funnelId` or `locationId`, with the same message a publish save gives, before anything is written. Empty ids still fill on a copy.
+
 ## [Unreleased]  -  2026-12-29  -  Updater: the doctor rehearsal clone goes on every signal and only our own folders are cleared
 
 - `scripts/oc-atomic-upgrade.sh` (v1.11.1): the doctor rehearsal clone stays whole (the doctor's own steps read and convert the sign-ins in it), is the owner's alone from the first moment, and is removed on every signal a shell can catch (TERM, INT, HUP, PIPE) and when the upgrader is killed (KILL: the bounded runner sees its caller is gone and removes it within a second); no temp file is left outside the clone. The next run removes only folders whose names this script gives (`.rehearsal.oc-atomic.*`, and v1.11.0's six random characters), never a person's own folder beside the state dir. `tests/unit/oc-atomic-layouts.test.sh`: U3n-U3q.

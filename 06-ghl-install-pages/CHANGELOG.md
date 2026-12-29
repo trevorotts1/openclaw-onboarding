@@ -1,3 +1,9 @@
+## [v27.1.149] - 2026-12-29 - A draft save refuses a section that names another funnel or account
+
+- `tools/ghl_rest_canvas.py`: `_autosave_body_with_record` refuses a page whose sections carry a non-empty `funnelId` or `locationId` other than the save's own, before any body is built, for a draft; the publish save and live verify already refused it and keep their order. The same message the publish save gives: `REFUSE draft: the page editor could not open this page: sections[i].funnelId is not the funnelId being saved`. Sections with no ids, and the `pageId`, behave as before (ids missing are filled on a copy in `page_autosave`). No live call.
+- `tools/test_rest_canvas_safety.py`: a draft and `autosave_body` refuse another funnel and another account (no page written or changed); empty names still fill; another `pageId` is left alone.
+- Version bump v27.1.147 (v27.1.148) -> v27.1.149: `skill-version.txt`, `SKILL.md` frontmatter.
+
 ## [v27.1.148] - 2026-12-29 - An older draft publishes after one more draft save; verify holds a page to its account and funnel
 
 - A draft made before v27.1.143 no longer has to be rebuilt. A draft save (`page_autosave`) adds the editor keys the page lacks, on a copy (`add_editor_keys`, also used by `new_page_blob`, so the result is the page a new build writes). Nothing a page holds is replaced, a page already accepted is not touched, and a restore still sends the exact old page. The publish check still refuses every missing key: only `bgImage` is named in a captured editor crash, and nothing shows the tablet and class keys can be left out. A publish save adds no keys; the save plan (`emit_rest_save_plan`) publishes the same page its draft save saved. The refusal names this way out.
