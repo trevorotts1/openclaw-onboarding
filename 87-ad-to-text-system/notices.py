@@ -38,8 +38,8 @@ AUTOMATION_CHECK_SECONDS = 300
 _next_check = 0.0
 
 
-def _reads_unpublished(job, bindings):
-    """True only when the CRM names the automation a draft; no status at all proves nothing."""
+def _named_status(job, bindings):
+    """The automation status the CRM itself names, else None; no status at all proves nothing."""
     from crm.highlevel import native_id
     from crm.provider import managed_client
     bridge = managed_client(job)
@@ -48,14 +48,15 @@ def _reads_unpublished(job, bindings):
     if bridge.routes.get("workflowDriver") == "skill44-draft":
         from crm.skill44 import Workflow
         row = Workflow(bridge).read(identifier)[0]
-        return row["status"] == "draft" and not row.get("statusUnset")
-    return bridge.api.workflow_definition(identifier).get("status") == "draft"
+        return None if row.get("statusUnset") else row["status"]
+    return bridge.api.workflow_definition(identifier).get("status")
 
 
 def check_automations():
-    """Every five minutes, report a live campaign whose automation was unpublished by hand. Never raises.
+    """Every five minutes, report each live campaign's automation: unpublished by hand, or read as published.
 
-    shortcut: the CRM read needs the current 24 hour capture, like every command; without it nothing is reported.
+    Never raises, and a failed read says nothing about that campaign. shortcut: the Skill 44 read works for 30
+    minutes after a sign-in approval, the other driver for 24 hours; after that Command Center shows Not checked.
     """
     global _next_check
     if time.monotonic() < _next_check:
@@ -66,13 +67,23 @@ def check_automations():
     except Exception as error:
         print("Automation status check pending. " + type(error).__name__, file=sys.stderr)
         return
+    checked = []
     for item in live:
         try:
             job = item["job"]
-            if (job.get("locationId") == os.environ.get("AD_TO_TEXT_LOCATION_ID")
-                    and _reads_unpublished(job, item["bindings"])):
+            if job.get("locationId") != os.environ.get("AD_TO_TEXT_LOCATION_ID"):
+                continue
+            status = _named_status(job, item["bindings"])
+            if status == "draft":
                 post("notices", {"unpublished": job["runId"]}, signed=True)
+            elif status == "published":
+                checked.append(job["runId"])
         except Exception as error:  # one unreadable campaign must not hide the others
+            print("Automation status check pending. " + type(error).__name__, file=sys.stderr)
+    if checked:
+        try:
+            post("notices", {"automations": True, "checked": checked}, signed=True)
+        except Exception as error:
             print("Automation status check pending. " + type(error).__name__, file=sys.stderr)
 
 

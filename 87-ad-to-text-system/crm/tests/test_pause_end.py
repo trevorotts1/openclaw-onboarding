@@ -2,23 +2,29 @@
 
 The real command, ManagedClient and Skill 44 reader run against a fake CRM. Nothing live.
 """
+from contextlib import closing
 import contextlib
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
+import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
+import urllib.request
 from unittest.mock import MagicMock, patch
 
 import crm
-from crm import managed, publication
+from crm import managed, publication, registry
 from crm import plan as plan_module
 from crm.journal import InstallationBlocked, digest
 from crm.native import _beyond_the_code_block
 from crm.registry import missing_inputs
+from crm.routes import operation_keys
 from crm.tests import test_page_evidence as pages
 from crm.tests import test_pause as pause
 from crm.tests import test_skill44_native as native44
@@ -241,10 +247,6 @@ class NestedFieldTests(unittest.TestCase):
             self.assertFalse([found for found in _beyond_the_code_block(data) if "unknown" in found], name)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ReportedCodeTests(unittest.TestCase):
     """The board gets its own code for a page left up, and an external responder gets one too."""
 
@@ -315,5 +317,204 @@ class AutomationCheckTests(unittest.TestCase):
         ask = {"automations": True}
         for driver in ("skill44-draft", None):
             self.assertEqual(self.run_check({"status": "draft"}, driver), [ask, {"unpublished": "run"}])
-            self.assertEqual(self.run_check({"status": "published"}, driver), [ask])
-        self.assertEqual(self.run_check({"status": "draft", "statusUnset": True}), [ask])
+            self.assertEqual(self.run_check({"status": "published"}, driver), [ask, {**ask, "checked": ["run"]}])
+            self.assertEqual(self.run_check({}, None), [ask])
+        for status in ("draft", "published"):
+            self.assertEqual(self.run_check({"status": status, "statusUnset": True}), [ask])
+
+    def test_another_location_is_not_read_and_a_failed_read_or_send_never_raises(self):
+        import notices
+        items = [{"job": {"runId": run, "locationId": location}, "bindings": {"workflowId": run}}
+                 for run, location in (("broken", "demo"), ("elsewhere", "other"), ("good", "demo"))]
+        for send_fails in (False, True):
+            sent, read = [], []
+
+            def post(action, data, signed=False):
+                sent.append(data)
+                if "checked" in data and send_fails:
+                    raise RuntimeError("down")
+                return {"automations": items}
+
+            def definition(identifier):
+                read.append(identifier)
+                if identifier == "broken":
+                    raise InstallationBlocked("unreadable")
+                return {"status": "published"}
+
+            bridge = SimpleNamespace(routes={}, check_location=lambda: None,
+                                     api=SimpleNamespace(workflow_definition=definition))
+            notices._next_check = 0.0
+            with patch.object(notices, "post", post), patch.dict(os.environ, {"AD_TO_TEXT_LOCATION_ID": "demo"}), \
+                    patch("crm.provider.managed_client", return_value=bridge):
+                notices.check_automations()
+            self.assertEqual(read, ["broken", "good"])
+            self.assertEqual(sent[1:], [{"automations": True, "checked": ["good"]}])
+
+
+SCOPE = {"companyId": "company1", "workspaceId": "workspace1", "locationId": "location1", "campaignId": "camp",
+         "revision": 1}
+
+
+class Reply:
+    def __init__(self, value):
+        self.raw = json.dumps(value).encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def read(self, limit):
+        return self.raw[:limit]
+
+
+class SignedInBox(unittest.TestCase):
+    """The real capture registry, ManagedClient, session binding and Skill 44 reader. Only the network is fake."""
+
+    @contextlib.contextmanager
+    def box(self, minutes):
+        """A client install whose sign-in approval and captures are this many minutes old."""
+        seen = int(time.time() - minutes * 60)
+        subject = "owner@example.test"
+        binding = {
+            "schema": "ats.skill44.session-binding.v1", "scope": SCOPE, "permissionRevision": "grant1",
+            "ownerSubject": subject, "observedAt": seen, "expiresAt": seen + 1800, "evidenceRef": "synthetic",
+            "observed": {"principalDigest": digest(["user1", subject]), "providerCompanyId": "provider1",
+                         "locationId": "location1", "companyId": "company1", "workspaceId": "workspace1",
+                         "tenantId": "tenant1", "installationId": "installation1", "pilotOnly": False},
+            "independent": {"source": "managed account current user", "observedAt": seen,
+                            "matchedSessionUser": True, "locationInRoles": True,
+                            "user": {"id": "user1", "email": subject, "companyId": "provider1",
+                                     "locationIds": ["location1"]},
+                            "location": {"id": "location1", "companyId": "provider1"}}}
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        for name in ("registry", "state"):
+            (root / name).mkdir(mode=0o700)
+        self.board(root / "board.db", binding)
+        routes = {"scope": SCOPE, "permissionRevision": "grant1", "installationId": "installation1",
+                  "connectionRef": "ref", "agentApi": "v3", "agentActionsApi": "v3", "workflowApi": "managed",
+                  "workflowDriver": "skill44-draft"}
+        routes["operations"] = {key: {"method": routes[key.split(".")[0]], "evidenceRef": "e", "schemaRef": "s",
+                                      "permitted": True} for key in operation_keys()}
+        sections = {"routes": routes, "target": {"providerCompanyId": "provider1"},
+                    "skill44": {"principalBinding": binding}, "appOrigin": sorted(managed.APP_ORIGINS)[0],
+                    "locationName": "Workspace"}
+        registry.assemble(root / "registry", {
+            "schema": registry.PATCH, "scope": SCOPE, "permissionRevision": "grant1",
+            "observations": [{"section": name, "value": value, "evidenceRef": "synthetic",
+                              "approvalRef": "approval", "observedAt": seen, "approved": True}
+                             for name, value in sections.items()]}, now=seen)
+        net = SimpleNamespace(mode="auto-pilot", log=[])
+
+        def crm_api(request, timeout):
+            path = request.full_url.split(".com", 1)[1]
+            net.log.append(f"{request.get_method()} {path}")
+            if path == "/locations/location1":
+                return Reply({"location": {"id": "location1", "name": "Workspace", "companyId": "provider1"}})
+            if path != "/conversation-ai/agents/bot1":
+                raise OSError("not on the fake network")
+            if request.get_method() == "PUT":
+                net.mode = json.loads(request.data)["mode"]
+            return Reply({"id": "bot1", "locationId": "location1", "mode": net.mode})
+
+        def canvas(_transport, method, path, body, token):
+            net.log.append(f"canvas {method}")
+            if "trigger" in path:
+                return []
+            return {"id": "wf", "locationId": "location1", "companyId": "provider1", "type": "workflow",
+                    "deleted": False, "status": "published"}
+
+        env = {"GOHIGHLEVEL_LOCATION_ID": "location1", "GOHIGHLEVEL_API_KEY": "synthetic-key",
+               "GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN": "synthetic-refresh",
+               "AD_TO_TEXT_SKILL44_ROOT": str(native44.SKILL44), "AD_TO_TEXT_TENANT_ID": "tenant1",
+               "AD_TO_TEXT_COMPANY_ID": "company1", "AD_TO_TEXT_WORKSPACE_ID": "workspace1",
+               "AD_TO_TEXT_INSTALLATION_ID": "installation1", "AD_TO_TEXT_LOCATION_ID": "location1",
+               "AD_TO_TEXT_CRM_PERMISSION_REVISION": "grant1", "AD_TO_TEXT_PILOT_ONLY": "0",
+               "AD_TO_TEXT_CRM_CAPTURE_REGISTRY": str(root / "registry"),
+               "AD_TO_TEXT_CRM_STATE_DIR": str(root / "state"), "AD_TO_TEXT_SESSION_BOARD_DB": str(root / "board.db"),
+               "AD_TO_TEXT_SESSION_APPROVAL_ID": "syntheticapproval1234",
+               "AD_TO_TEXT_MANAGED_SESSION_SHA256": digest(binding)}
+        job = {**SCOPE, "tenantId": "tenant1", "installationId": "installation1", "permissionRevision": "grant1",
+               "origin": "https://cc.example", "runId": "run", "fence": "0f8b6c1e-3a52-4c1d-9a43-2f6f1c9d5e10",
+               "bindings": {"agentId": "bot1", "workflowId": "wf"}, "answers": {}}
+        with patch.dict(os.environ, env, clear=True), self.repo_engine(), \
+                patch("crm.highlevel.build_opener", return_value=SimpleNamespace(open=crm_api)):
+            from crm.skill44 import load_engine
+            load_engine()
+            from cli_anything.gohighlevel.internal.transport import InternalTransport
+            sign_in = SimpleNamespace(open=lambda request, timeout: Reply({"user_id": "user1", "id_token": "t"}))
+            with patch.object(InternalTransport, "_do_request", canvas), \
+                    patch.object(urllib.request, "build_opener", return_value=sign_in), \
+                    patch("connection.post", return_value={"ok": True}):
+                yield root, job, net
+
+    @staticmethod
+    @contextlib.contextmanager
+    def repo_engine():
+        """Load this repo's Skill 44 engine, then put back whatever other tests had loaded."""
+        def loaded():
+            return [name for name in sys.modules if name.partition(".")[0] == "cli_anything"]
+
+        saved = {name: sys.modules.pop(name) for name in loaded()}
+        try:
+            yield
+        finally:
+            for name in loaded():
+                del sys.modules[name]
+            sys.modules.update(saved)
+
+    @staticmethod
+    def board(path, binding):
+        """The owner's approval of that sign-in, as the decision board stores it."""
+        from crm.session_decision import fields
+        row = fields(binding)
+        stamp = lambda seconds: (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
+        with closing(sqlite3.connect(path)) as db, db:
+            db.executescript(
+                "CREATE TABLE approval_requests(request_id,tenant_id,kind,location_id,action,object_key,plan_sha256,"
+                "title,summary,status,decided_by,decided_at,expires_at,approval_id); CREATE TABLE launch_approvals("
+                "approval_id,tenant_id,client_identity_ref,kind,plan_hash,scope,expires_at,revoked,source_message_ref);")
+            db.execute("INSERT INTO approval_requests VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+                "syntheticrequest1234", "tenant1", row["kind"], row["location_id"], row["action"], row["object_key"],
+                row["plan_sha256"], row["title"], row["summary"], "approved", binding["ownerSubject"], stamp(-5),
+                stamp(300), "syntheticapproval1234"))
+            db.execute("INSERT INTO launch_approvals VALUES (?,?,?,?,?,?,?,?,?)", (
+                "syntheticapproval1234", "tenant1", binding["ownerSubject"], row["kind"], "sha256:" + row["plan_sha256"],
+                json.dumps({"location_id": row["location_id"], "action": row["action"],
+                            "object_key": row["object_key"]}), stamp(1200), 0,
+                "approval-request:syntheticrequest1234"))
+        path.chmod(0o600)
+
+    def test_the_status_read_proves_published_only_inside_thirty_minutes(self):
+        import notices
+        for minutes, checked in ((29, [["run"]]), (31, []), (1440, [])):
+            with self.subTest(minutes=minutes), self.box(minutes) as (_, job, net):
+                sent = []
+
+                def post(action, data, signed=False):
+                    sent.append(data)
+                    return {"automations": [{"job": job, "bindings": job["bindings"]}]}
+
+                notices._next_check = 0.0
+                with patch.object(notices, "post", post):
+                    notices.check_automations()
+                self.assertEqual([data["checked"] for data in sent if "checked" in data], checked)
+                self.assertFalse([data for data in sent if "unpublished" in data])
+                self.assertEqual(bool([line for line in net.log if line.startswith("canvas")]), bool(checked))
+
+    def test_bot_off_outlives_the_sign_in_but_not_the_day_old_capture(self):
+        for minutes, mode, code in ((31, "off", "bot_off_published"), (25 * 60, "auto-pilot", "not_stopped")):
+            with self.subTest(minutes=minutes), self.box(minutes) as (root, job, net):
+                with self.assertRaises(InstallationBlocked) as ended:
+                    crm.command({**job, "command": "pause", "commandRevision": 2, "planDigest": "plan"},
+                                root / "crm.json", lambda *a: None)
+                self.assertEqual((net.mode, ended.exception.pause_state), (mode, code))
+                if mode == "auto-pilot":
+                    self.assertFalse([line for line in net.log if line.startswith("PUT")])
+
+
+if __name__ == "__main__":
+    unittest.main()

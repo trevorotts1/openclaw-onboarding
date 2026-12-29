@@ -704,6 +704,9 @@ NOT_PROVEN = ("Bot off. The automation is not proven stopped and the page was no
 def command(job: dict, journal: Path, emit) -> dict:
     """Run a lifecycle command. A pause switches the CRM bot off before anything that needs a record.
 
+    What a pause can do over a whole campaign (crm/README.md has the table): Command Center stops replying
+    always; the bot is switched off and read back while the box holds current (24 hour) captures; a Skill 44
+    automation is unpublished only within 30 minutes of a sign-in approval; the page is always a hand click.
     A pause that cannot finish tells Command Center how far it got by a fixed code: not_stopped,
     bot_off_published (automation not proven stopped), bot_off_page_up, bot_off_unfinished (page read paused).
     An external responder has no CRM bot to switch off.
