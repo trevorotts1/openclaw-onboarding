@@ -1,6 +1,6 @@
 ## [Unreleased]  -  2026-12-29  -  Presentations (Skill 23 role library): the speech writer's restored lines no longer promise a paid voice demo or a Google Docs/hosted-text publish
 
-- `presenters-speech-writer.md`: two today-lines sit directly above the "Restored SOP wording" heading — a paid voice recording is produced only when the owner ticked voice or video (`runner/lanes/speech.py` `_wants_voice`), this role does not synthesize, and the demo-FAIL lines are superseded; Notion is used only when the client's box has a Notion connection, with no Google Docs or hosted-text fallback. The active tools line 158 now reads: `- Notion (only when the client's box has a Notion connection; no Google Docs or hosted-text fallback)`.
+- `presenters-speech-writer.md`: two today-lines sit directly under the "Restored SOP wording" heading, before the first restored line — a paid voice recording is produced only when the owner ticked voice or video (`runner/lanes/speech.py` `_wants_voice`), this role does not synthesize, and the demo-FAIL lines are superseded; Notion is used only when the client's box has a Notion connection, with no Google Docs or hosted-text fallback. The active tools line 158 now reads: `- Notion (only when the client's box has a Notion connection; no Google Docs or hosted-text fallback)`.
 - `sops/presenters-speech-writer-sops.md`: the same two today-lines, placed directly under the heading (above the heading would change the SOP 9.5 section body hash the zero-loss gate freezes; it is still above every restored line). Nothing removed or reworded.
 - `role-library/_index.json` restamped by `hash-content-manifest.py`. Risk: LOW.
 
@@ -8,7 +8,7 @@
 
 - `TOOLS.md`: one plain paragraph directly under the December 5 restored heading says the lines below are a record of older wording, not to act on; for running a deck follow the sections above; for exit codes use only the list under "Exit codes (the contract you act on)", where `2` is a usage error or no working Python and never a missing Kie key. One line directly above the restored old list names it as the older `run_signature_deck.py` program's own exit codes. Nothing removed or reworded.
 - `scripts/tests/test_pd027_tools_exit_codes.py`: the mandated 12-line block stays checked word for word; the old list is allowed only directly below its label, never above; the label must sit directly above it; the lane-D clause likewise.
-- `role-library/_index.json` restamped by `hash-content-manifest.py`. Risk: LOW.
+- The `role-library/_index.json` restamp for this change was made by `hash-content-manifest.py` in the repair 5 commit `4fa0859e0` (hashes updated in `dd7e46d41`), not in this commit. Risk: LOW.
 
 ## [Unreleased]  -  2026-12-29  -  Presentations (Skill 23 role library): the manifest version floor now equals the shipped manifest
 
