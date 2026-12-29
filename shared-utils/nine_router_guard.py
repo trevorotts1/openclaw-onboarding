@@ -102,7 +102,7 @@ def _db_digests(db: Path) -> dict:
         return {"db": f"unreadable:{type(e).__name__}"}
     try:
         tables = [r[0] for r in c.execute("select name from sqlite_master where type='table' order by name")]
-        skip = {"usageHistory", "requestDetails", "usageDaily", "sqlite_sequence"}
+        skip = {"usageHistory", "requestDetails", "usageDaily", "sqlite_sequence", "thinkingCache"}
         for t in tables:
             if t in skip:
                 continue

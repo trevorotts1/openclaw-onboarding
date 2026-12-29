@@ -145,9 +145,20 @@ def validate_external_saved_templates(templates):
     return guard, end
 
 
+def _sample_as_text(templates):
+    """A copy whose guard sample revision reads as text, as compile writes it. The screen may keep a number."""
+    from .routes import sample_revision_as_text
+    templates = copy.deepcopy(templates)
+    for step in templates if isinstance(templates, list) else []:
+        if (isinstance(step, dict) and step.get("type") == "custom_webhook"
+                and isinstance(step.get("attributes"), dict)):
+            sample_revision_as_text(step["attributes"])
+    return templates
+
+
 def normalize_external_templates(templates):
     """Validate the strict external shape and normalize a missing empty end attribute."""
-    guard, end = validate_external_saved_templates(templates)
+    guard, end = validate_external_saved_templates(_sample_as_text(templates))
     if "attributes" not in end:
         end = {**end, "attributes": {}}
     return [guard, end]
@@ -203,8 +214,8 @@ def own_workflow(templates, old, new):
 
 def saved_steps(client, row):
     """Every managed readback: six-step form, end steps naming this workflow read back to the marker,
-    and the approved screen credential read as unbound."""
-    templates = _six_steps(client, row)
+    the sample revision read as text, and the approved screen credential read as unbound."""
+    templates = _sample_as_text(_six_steps(client, row))
     if isinstance(templates, list):
         templates = own_workflow(templates, row.get("id"), THIS_WORKFLOW)
     return without_pinned_credential(templates, lambda: client._section("guard"))
@@ -255,6 +266,29 @@ def _six_steps(client, row):
             item.pop("next", None)
         collapsed.append(item)
     return collapsed
+
+
+def require_step_number(row, refusal=InstallationBlocked):
+    """Each yes/no row names the guard's reply by the guard's step number. The readbacks drop
+    ``stepIndex`` as layout, so only the raw saved row shows rows that would match nothing."""
+    templates = (row or {}).get("workflowData", {}).get("templates") or []
+    names = [str(condition.get("conditionSubType"))
+             for step in templates if step.get("type") == "if_else"
+             for branch in (step.get("attributes") or {}).get("branches") or []
+             for segment in branch.get("segments") or []
+             for condition in segment.get("conditions") or []]
+    for step in templates:
+        attributes = step.get("attributes") or {}
+        # An API-built draft has no number yet; the screen save that picks the key adds it.
+        if step.get("type") != "custom_webhook" or not (attributes.get("authorization") or {}).get("data"):
+            continue
+        number = step.get("stepIndex")
+        for name in names:
+            if "response" in name.split(".") and (type(number) is not int
+                                                  or not name.startswith(f"{number}.response.")):
+                shown = "nothing" if number is None else repr(number)
+                raise refusal(f"The safety step is numbered {shown} but the yes/no step reads "
+                              f"{name.split('.')[0]}. Stop and report.")
 
 
 def _publish_mark(value):

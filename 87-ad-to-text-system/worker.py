@@ -18,6 +18,33 @@ def state():
     return account_state(os.environ)
 
 
+# Why a run stopped, as fixed codes Command Center turns into "what to click". Matched on the words of our
+# own refusals; only the code leaves this box, never the words.
+STOP_CODES = (
+    ("page-approval-needed", "has not approved this exact draft page"),
+    ("automation-publish-needed", "scoped capture for workflow-published"),
+    ("automation-publish-needed", "workflow-published: earlier write still needs reconciliation"),
+    ("page-publish-needed", "version of your landing page is not published yet"),
+    ("page-publish-needed", "approved text button and code yet"),
+    ("guard-key-needed", "could not be confirmed to hold the approved saved credential"),
+    ("older-draft-edit-needed", "press Edit campaign, submit again"),
+    ("creative-pictures-needed", "Supply four pre-approved assets"),
+    ("creative-pictures-needed", "image adapter is in shadow mode"),
+)
+
+
+def stop_code(exc, job):
+    from crm.journal import InstallationBlocked
+    from creative import CreativeBlocked
+    if not isinstance(exc, (InstallationBlocked, CreativeBlocked)):
+        return None
+    # Operator-approved pictures: Edit campaign would change the plan and void that approval.
+    if (isinstance(exc, CreativeBlocked) and os.environ.get("AD_TO_TEXT_CREATIVE_APPROVALS")
+            and not job.get("capCents") and not (job.get("approvals") or {}).get("suppliedArt")):
+        return "creative-approval-needed"
+    return next((code for code, words in STOP_CODES if words in str(exc)), None)
+
+
 def _verify_installation_binding():
     from crm import plan as plan_mod
     verify = getattr(plan_mod, "verify_installation_responder_binding", None)
@@ -138,13 +165,16 @@ def install_one():
                 raise RuntimeError("Lost lease")
             if payload.get("final"):
                 stopped.set()
-    def final_report(pause_state, **payload):
-        # pauseState: the fixed codes Command Center reads (only these, never free text).
-        if pause_state:
+    def final_report(pause_state, reason=None, **payload):
+        # pauseState and reason: the fixed codes Command Center reads (only these, never free text).
+        if job.get("botsOff"):
+            payload["botsOff"] = job["botsOff"]  # which of job["bots"] a pause read back off
+        codes = {k: v for k, v in (("pauseState", pause_state), ("reason", reason)) if v}
+        if codes:
             try:
-                return report(**payload,pauseState=pause_state)
+                return report(**payload,**codes)
             except Exception:
-                pass  # a Command Center that refuses the field still has to learn how the run ended
+                pass  # a Command Center that refuses a field still has to learn how the run ended
         report(**payload)
     def heartbeat():
         while not stopped.wait(30):
@@ -283,7 +313,8 @@ def install_one():
         if isinstance(exc,(InstallationBlocked,CreativeBlocked)):
             record["reason"] = str(exc)
         write_json(folder/"interruption.json",record)
-        final_report(getattr(exc,"pause_state",None),stage=stage,state="blocked",final="Needs attention")
+        final_report(getattr(exc,"pause_state",None),stop_code(exc,job),
+                     stage=stage,state="blocked",final="Needs attention")
         return True
     finally:
         stopped.set()
@@ -299,11 +330,12 @@ def main():
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             while True:
                 if action=="serve":
-                    from notices import drain
+                    from notices import check_automations, drain
                     try:
                         drain()
                     except Exception as exc:
                         print("Internal reminder pending. "+type(exc).__name__,file=sys.stderr)
+                    check_automations()
                 worked = install_one()
                 if action=="once":
                     return
