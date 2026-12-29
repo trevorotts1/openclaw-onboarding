@@ -321,14 +321,15 @@ def names(urls):
 
 # ── U33-A1  R-VID-2: a piece is sent like this ──────────────────────────────
 
-def list_problems(model, asks, tmp_path):
-    """What Skill 67's list and Skill 74's list say against a request ([] = nothing)."""
+def list_problems(model, asks, tmp_path, old_approved=False):
+    """What Skill 67's list and Skill 74's list say against a request ([] = nothing). old_approved is
+    True only for a request of an order approved on the old quality card."""
     book = kie_live_adapter.Adapter(env={                  # no key: it answers from its own list
         "HOME": str(tmp_path), "PATH": os.environ.get("PATH", ""),
         "KIE_LIVE_CACHE_DIR": str(tmp_path / "list-cache")})
     told = book.cmd_validate(model, asks)
     return ([] if told["state"] == "validated" else [told["error"]["msg"]]) + validate_payload.validate(
-        {"model": model, "input": asks})["errors"]
+        {"model": model, "input": asks}, old_approved=old_approved)["errors"]
 
 
 def test_u33_a1_r_vid_2_every_field_of_the_request(studio, tmp_path):
@@ -381,7 +382,8 @@ def test_u33_a1_r_vid_2_the_answers_of_the_client(studio, tmp_path, order, model
     for send in sends:
         asks = send["input"]
         assert (send["model"], asks["resolution"]) == (model, size)
-        assert list_problems(model, asks, tmp_path) == []
+        assert list_problems(model, asks, tmp_path,
+                             old_approved=order.get("quality_card_version") == 2) == []
 
 
 def test_a_run_planned_before_the_new_card_keeps_the_card_it_was_approved_on(tmp_path, monkeypatch):

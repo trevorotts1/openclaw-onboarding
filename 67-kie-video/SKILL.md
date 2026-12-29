@@ -7,7 +7,7 @@ description: >
   HappyWan, Veo 3.1 Lite Dedicated), payload validation
   against a machine-readable registry, prompt sizing against published limits,
   asynchronous task dispatch with callbacks or polling, and mandatory real visual QC.
-version: v2.1.22
+version: v2.1.23
 metadata:
   version: "2.1.4"
   priority: HIGH

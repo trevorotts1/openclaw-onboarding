@@ -235,15 +235,28 @@ def check_media_refs(model, media_dict, errors, warnings):
 
 
 HAPPYWAN = "happywan/video"
+HAPPYWAN_PRIME = "happywan/video-prime"
+HAPPYWAN_MAX = "720P"          # owner order 2026-12-29: 480P unless the client asks for more, 720P at most
 
-def check_happywan(model, inp, errors):
-    """HappyWan's own rules: whole seconds, its field names, frames or references. The size
-    must be one the model lists, in capitals; a new job's card offers 480P or 720P only, and
-    an already-approved 1080P job still passes here."""
-    sizes = model["resolutions"]
+def happywan_sizes(model, old_approved=False):
+    """The sizes a HappyWan job may ask for: the model list up to its max_resolution (480P, 720P).
+    An old approved job (before 2026-12-29) keeps every size it was approved on."""
+    sizes = list(model["resolutions"])
+    top = model.get("max_resolution")
+    if not old_approved and top in sizes:
+        sizes = sizes[:sizes.index(top) + 1]
+    return sizes
+
+def check_happywan(model, inp, errors, old_approved=False):
+    """HappyWan's own rules: whole seconds, its field names, frames or references. A new job's
+    size is 480P or 720P in capitals, 720P at most; an already-approved job from before 2026-12-29
+    may keep the 1080P it was approved on (old_approved)."""
+    sizes = happywan_sizes(model, old_approved)
+    top = model.get("max_resolution")
     if inp.get("resolution") not in sizes:
+        cap = f"; {top} at most" if top and not old_approved else ""
         errors.append(f"{HAPPYWAN} needs resolution {' or '.join(sizes)} in capitals "
-                      f"({model['default_resolution']} unless the client asks for more; left out, KIE makes 1080P); "
+                      f"({model['default_resolution']} unless the client asks for more{cap}; left out, KIE makes 1080P); "
                       f"got {inp.get('resolution')!r}")
     unknown = sorted(set(inp) - set(model["allowed_input_fields"]))
     if unknown:
@@ -260,7 +273,9 @@ def check_happywan(model, inp, errors):
     if task == "edit" and dur not in (None, -1):
         errors.append(f"{HAPPYWAN} edit takes only duration -1; got {dur!r}")
 
-def validate(payload, model_id_override=None):
+def validate(payload, model_id_override=None, old_approved=False):
+    """Validate one payload. old_approved=True is only for re-checking a job approved before
+    2026-12-29 (it may keep 1080P or happywan/video-prime); a new job is refused both."""
     registry, by_id = load_registry()
     errors = []
     warnings = []
@@ -313,6 +328,17 @@ def validate(payload, model_id_override=None):
     if isinstance(model_name, str) and re.match(r"(google/)?gemini-omni", model_name):
         errors.append(f"{model_name} is no longer used: send model {HAPPYWAN} instead")
         checked["model"] = model_name = HAPPYWAN
+
+    if model_name == HAPPYWAN_PRIME and not old_approved:
+        errors.append(f"{model_name} is no longer used: send model {HAPPYWAN} at 480P or 720P, {HAPPYWAN_MAX} at most")
+        return {
+            "valid": False,
+            "model_id": model_name,
+            "api_family": api_family,
+            "errors": errors,
+            "warnings": warnings,
+            "checked": checked,
+        }
 
     model = by_id.get(model_name)
     if not model and api_family == "kie-market" and isinstance(payload.get("input"), dict):
@@ -463,7 +489,7 @@ def validate(payload, model_id_override=None):
     # 5. Media refs check
     check_media_refs(model, inp, errors, warnings)
     if model_name == HAPPYWAN:
-        check_happywan(model, inp, errors)
+        check_happywan(model, inp, errors, old_approved)
 
     # 6. Auth env check
     auth_env = model.get("auth_env", "KIE_API_KEY")
@@ -688,7 +714,9 @@ def selftest():
             "reference_video_urls": ["v"], "aspect_ratio": "adaptive"}}, True, None),
         ("HappyWan edit with a length", {"model": "happywan/video", "input": {
             "duration": 5, "resolution": "480P", "reference_task_type": "edit", "reference_video_urls": ["v"]}}, False, "only duration -1"),
-        ("HappyWan 1080P allowed for an old approved job", {"model": "happywan/video", "input": {"duration": 5, "resolution": "1080P"}}, True, None),
+        ("HappyWan 1080P allowed for an old approved job", {"model": "happywan/video", "input": {"duration": 5, "resolution": "1080P"}}, True, None, {"old_approved": True}),
+        ("HappyWan 1080P refused for a new job", {"model": "happywan/video", "input": {"duration": 5, "resolution": "1080P"}}, False, "720P at most"),
+        ("HappyWan 4K refused for a new job", {"model": "happywan/video", "input": {"duration": 5, "resolution": "4K"}}, False, "480P or 720P"),
         ("HappyWan 360P refused", {"model": "happywan/video", "input": {"duration": 5, "resolution": "360P"}}, False, "in capitals"),
         ("HappyWan small letters refused", {"model": "happywan/video", "input": {"duration": 5, "resolution": "480p"}}, False, "in capitals"),
         ("HappyWan size left out refused", {"model": "happywan/video", "input": {"duration": 5}}, False, "in capitals"),
@@ -701,7 +729,9 @@ def selftest():
         ("HappyWan with a Gemini Omni field refused", {"model": "happywan/video", "input": {
             "duration": 5, "resolution": "480P", "character_ids": ["c"]}}, False, "has no field character_ids"),
         ("HappyWan Prime old job still validates", {"model": "happywan/video-prime", "input": {"duration": 8, "resolution": "480P"}},
-         True, None),
+         True, None, {"old_approved": True}),
+        ("HappyWan Prime refused for a new job", {"model": "happywan/video-prime", "input": {"duration": 8, "resolution": "480P"}},
+         False, "no longer used: send model happywan/video"),
         # 14. An old Gemini Omni payload resolves to HappyWan and is told so; it is never passed as it stands
         ("Gemini Omni payload", {"model": "gemini-omni-video", "input": {"duration": 8, "resolution": "480P"}},
          False, "no longer used: send model happywan/video"),
@@ -897,11 +927,13 @@ def selftest():
     saved_adapter = os.environ.get("KIE_LIVE_ADAPTER_PATH")
     os.environ["KIE_LIVE_ADAPTER_PATH"] = ""  # hermetic: no sibling adapter, no network
     test_cases += _adapter_cases()
-    for name, payload, exp_valid, exp_err in test_cases:
+    for case in test_cases:
+        name, payload, exp_valid, exp_err = case[:4]
+        more = case[4] if len(case) > 4 else {}
         if name.startswith("ADAPTER:"):
             payload, answer = payload
             os.environ["KIE_LIVE_ADAPTER_PATH"] = _fake_adapter(answer)
-        res = validate(payload)
+        res = validate(payload, **more)
         os.environ["KIE_LIVE_ADAPTER_PATH"] = ""
         if res["valid"] != exp_valid:
             failures.append(f"FAIL {name}: expected valid={exp_valid} got {res['valid']} ({res['errors']})")
@@ -931,6 +963,8 @@ def main(argv=None):
     parser.add_argument("--file", help="path to JSON payload file")
     parser.add_argument("--model", help="canonical_model_id override")
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--old-approved", action="store_true",
+                        help="re-check a job approved before 2026-12-29 (may keep 1080P or happywan/video-prime)")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -961,7 +995,7 @@ def main(argv=None):
         print(json.dumps(out, indent=2, sort_keys=True))
         return 1
 
-    res = validate(data, model_id_override=args.model)
+    res = validate(data, model_id_override=args.model, old_approved=args.old_approved)
     print(json.dumps(res, indent=2, sort_keys=True))
     return 0 if res["valid"] else 1
 

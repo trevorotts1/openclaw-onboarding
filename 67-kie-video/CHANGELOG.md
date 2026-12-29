@@ -4,6 +4,11 @@ All notable changes to this skill are documented here.
 
 ---
 
+## [v2.1.23] - 2026-12-29 - HappyWan validator refuses Prime and caps a new job at 720P
+
+- `scripts/validate_payload.py`: `happywan/video-prime` is refused for a new job ("no longer used: send model happywan/video at 480P or 720P, 720P at most"); `happywan/video` takes only 480P or 720P (the `max_resolution` from `models.json`), not the list's 1080P. `validate(..., old_approved=True)` and `--old-approved` re-check a job approved before 2026-12-29 (it may keep 1080P or Prime). Self-tests: new-job refusals for Prime, 1080P and 4K added; the two old-job cases pass through the flag.
+- `skill-version.txt`, `SKILL.md`: v2.1.22 -> v2.1.23.
+
 ## [v2.1.22] - 2026-12-29 - Gemini Omni is no longer used: every HappyWan name and old Gemini Omni name is happywan/video
 
 - `models.json`: removed the `gemini-omni-video` row; 35 -> 34 models. The `happywan/video` row now carries `default_resolution` 480P, `max_resolution` 720P, its size rule and its `input_fields` list. KIE's own list is unchanged.

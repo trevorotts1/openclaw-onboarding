@@ -199,7 +199,7 @@ def test_u35_a1_an_ultra_run_is_made_at_a_size_that_has_a_price(
     assert end.finished() and run.money() == []            # the price of that size is known: no question
     sent = [s["input"] for s in run.kie.sends if s["model"] == PRIME]
     assert [asks["resolution"] for asks in sent] == [size, size] and end.order["resolution"] == size
-    assert u33.list_problems(PRIME, sent[0], tmp_path) == []
+    assert u33.list_problems(PRIME, sent[0], tmp_path, old_approved=True) == []   # an old-card Ultra order
     # both takes are in the price that was looked at before the first picture
     clips = 2 * 20 * usd[size]
     others = end.items["library"]["run_price_usd"] / 1.15 - clips
