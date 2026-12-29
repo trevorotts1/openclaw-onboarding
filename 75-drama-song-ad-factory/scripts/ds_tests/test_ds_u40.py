@@ -1196,14 +1196,15 @@ def service():
     one.server.server_close()
 
 
-def test_u40_a2_the_file_ships_with_the_switch_off():
+def test_u40_a2_the_file_ships_with_the_switch_on():
     assert json.loads((SKILL / "references" / "engine-settings.json").read_text(encoding="utf-8")) == {
-        "engine_enabled": False}
+        "engine_enabled": True}
 
 
 def test_u40_a2_with_the_switch_off_an_order_runs_on_the_old_flow_and_no_engine_item_is_made(tmp_path, service):
     skill = copy_install(tmp_path / "skills")
-    shipped, files = old_flow(skill, tmp_path / "shipped", service)
+    off = '{"engine_enabled": false}\n'
+    shipped, files = old_flow(skill, tmp_path / "shipped", service, off)
     asked = [json.loads(row[2])["reason_code"] for row in shipped if row[0].startswith("next ")]
     assert asked == ["next-stage", "next-stage"]
     assert " next --run-dir" in json.loads(next(row for row in shipped if row[0].startswith("poll "))[2])["next"]
