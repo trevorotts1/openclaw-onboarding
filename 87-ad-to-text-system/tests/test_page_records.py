@@ -406,6 +406,90 @@ class PageRecordTests(unittest.TestCase):
             self.bind(self.client(), clicks=clicks)
         self.assertEqual(clicks, [1])
 
+    # -- a catch-all on another site: pilot only, proved again after the Save
+
+    def pilot(self, mode="1"):
+        env = patch.dict(os.environ, {"AD_TO_TEXT_PILOT_ONLY": mode})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def catch_all(self):
+        client = self.client()
+        self.neighbour(client)
+        client.others[0]["steps"][0]["routeAllRequests"] = True
+        return client
+
+    def test_pilot_accepts_another_sites_catch_all_and_proves_both_after_the_save(self):
+        self.pilot()
+        client = self.catch_all()
+        self.assertEqual(self.bind(client), [1])
+        self.assertEqual(client.saved_on, [f"{ORIGIN}/v2/location/loc/funnels-websites/funnels/funnel/settings"])
+        self.assertIn(f"{ORIGIN}/v2/location/loc/funnels-websites/funnels/funnel/steps/step/overview", client.viewed)
+
+    def test_another_site_changed_during_the_attach_is_reported(self):
+        cases = {"catch-all flag lost": lambda site: site["steps"][0].pop("routeAllRequests"),
+                 "address changed": lambda site: site["steps"][0].update(url="/moved"),
+                 "domain changed": lambda site: site.update(domainId="someone-else")}
+        for name, change in cases.items():
+            self.setUp()
+            self.pilot()
+            client, clicks = self.catch_all(), []
+
+            def click():
+                client.funnel.update(domainId="domain")
+                change(client.others[0])
+
+            with self.subTest(name):
+                with self.assertRaisesRegex(InstallationBlocked, "Another site on this domain changed"):
+                    self.bind(client, click=click, clicks=clicks)
+                self.assertEqual(clicks, [1])
+
+    def test_catch_all_outside_the_pilot_is_refused(self):
+        for mode in ("0", ""):
+            self.pilot(mode)
+            with self.subTest(mode=mode):
+                self.refused(self.catch_all(), "catch-all routes")
+        del os.environ["AD_TO_TEXT_PILOT_ONLY"]
+        self.refused(self.catch_all(), "catch-all routes")
+
+    def test_pilot_still_refuses_aliases_our_path_and_our_own_catch_all(self):
+        self.pilot()
+
+        def near(**change):
+            client = self.client()
+            self.neighbour(client)
+            client.others[0]["steps"][0].update(change)
+            return client
+
+        self.refused(near(additionalRoutes=["/also"]), "catch-all routes")
+        for url in (PATH, "/TeXt-Test/", "/%74ext-test", "/ROOT-ABC", "/*"):
+            with self.subTest(url):
+                self.refused(near(url=url), "conflicts with the approved path")
+        client = self.client()
+        client.funnel["steps"][0]["routeAllRequests"] = True
+        self.refused(client, "exact single campaign step")
+
+    def test_the_catch_all_site_is_still_checked_for_everything_else(self):
+        self.pilot()
+        for change, message in (({"url": PATH}, "conflicts with the approved path"),
+                                ({"additionalRoutes": ["/also"]}, "catch-all routes"),
+                                ({"routeAllRequests": "yes"}, "catch-all routes")):
+            client = self.catch_all()
+            client.others[0]["steps"][0].update(change)
+            with self.subTest(change=change):
+                self.refused(client, message)
+
+    def test_a_step_added_to_another_site_during_the_attach_is_not_refused(self):
+        self.pilot()
+        client = self.client()
+        self.neighbour(client)
+
+        def click():
+            client.funnel.update(domainId="domain")
+            client.others[0]["steps"].append({"id": "added", "url": "/added"})
+
+        self.assertEqual(self.bind(client, click=click), [1])
+
     # -- the shape saved from the CRM, on a busy shared domain -----------
 
     def busy(self):
