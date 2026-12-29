@@ -1,6 +1,11 @@
 ## [v27.1.144] - 2026-12-28 - The -I preflight test compares the same Playwright visibility on both runs
 
 - `tests/test_s06_drive_click_and_instrument.py`: `test_dash_I_run_reports_playwright_ok_not_a_false_fail` put the user site-packages dir back on `sys.path` inside its child script. `-I` implies `-s` (no user site), so on a box whose Playwright lives only in the user site the isolated run reported Playwright not importable while the plain run reported importable — an install-layout fact, not the isolated-bootstrap fault the test guards. The verdict equality assertion is unchanged. Risk: LOW.
+## [v27.1.146] - 2026-12-28 - Default KIE image model read from Skill 74's one model list
+
+- `tools/ghl_media.py`: `IMAGE_MODEL_DEFAULT` is read from Skill 74's registry (`74-kie-live-adapter/references/kie-model-registry.json`, `KIE_LIVE_REGISTRY` override) — the newest GPT Image generation in the Sunburst variant (AGENTS.md N43) with a readable schema; the literal pin is the fallback when the list is absent or unreadable.
+- `tools/ghl_image_stage.py`: `KIE_IMAGE_MODEL_DEFAULT` is bound to the same Skill 74-derived value; `_deepen_to_band` uses it.
+- New `tests/test_kie_model_source.py`: offline test with a fake Skill 74 list.
 
 ## [v27.1.143] - 2026-12-28 - Publish with the word the service accepts; write the page shape the editor opens
 
