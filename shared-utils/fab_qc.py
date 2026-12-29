@@ -120,7 +120,13 @@ def _registered_template(root: str) -> str:
         real_folder = os.path.realpath(folder)
         return os.path.commonpath([real_folder, os.path.realpath(os.path.join(folder, file))]) == real_folder
 
-    return next((p for p, folder in zip(paths, folders) if os.path.isfile(p) and inside(folder)), paths[0])
+    for p, folder in zip(paths, folders):
+        if os.path.isfile(p) and inside(folder):
+            return p
+    # An existing file that failed inside() must never come back through a fallback: it is
+    # paths[0] on an onboarding box (shared-utils beside 06-ghl-install-pages). Return a
+    # path that does not load instead, so the claim is refused.
+    return paths[0] if not os.path.isfile(paths[0]) else paths[0] + ".not-the-registered-template"
 
 
 _ONE_ACTION_TEMPLATE = _registered_template(_REPO_ROOT)

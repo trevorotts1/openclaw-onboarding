@@ -411,6 +411,25 @@ class TestOneActionShortPage(unittest.TestCase):
             # the page claims the outside copy's own shape, which the link made look registered
             self.assertFalse(self._run_scorer(scorer, _ad_to_text(template=outside_copy)))
 
+    def test_onboarding_layout_refuses_a_linked_template_at_the_first_candidate(self):
+        # shared-utils beside 06-ghl-install-pages: the linked file IS the first candidate
+        outside_copy = {**json.loads(_AD_TO_TEXT.read_text(encoding="utf-8")), "name": "outside-copy-not-registered"}
+        for linked in (True, False):
+            with self.subTest(linked=linked), tempfile.TemporaryDirectory() as tmp:
+                scorer = Path(tmp, "shared-utils", "fab_qc.py")
+                scorer.parent.mkdir(parents=True)
+                shutil.copy(_SHARED_UTILS / "fab_qc.py", scorer)
+                template = Path(tmp, "06-ghl-install-pages", "funnel-templates", "lead", "ad-to-text.json")
+                template.parent.mkdir(parents=True)
+                if linked:
+                    outside = Path(tmp, "outside-copy.json")
+                    outside.write_text(json.dumps(outside_copy), encoding="utf-8")
+                    template.symlink_to(outside)
+                    self.assertFalse(self._run_scorer(scorer, _ad_to_text(template=outside_copy)))
+                else:
+                    shutil.copy(_AD_TO_TEXT, template)
+                    self.assertTrue(self._run_scorer(scorer, _ad_to_text()))
+
     def test_a_skill_folder_that_is_a_link_still_finds_the_registered_template(self):
         with tempfile.TemporaryDirectory() as tmp:
             scorer = Path(tmp, "skills", "shared-utils", "fab_qc.py")
