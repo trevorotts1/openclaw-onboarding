@@ -52,11 +52,12 @@ class OwnerPolicyTests(unittest.TestCase):
         at = time.time() - 2
         self.message = {"id": "hello", "locationId": "lab", "contactId": "lead", "conversationId": "thread",
                         "messageType": "TYPE_SMS", "direction": "inbound", "from": SENDER, "to": TO,
-                        "dateAdded": iso(at), "body": "ABCD-hi"}
+                        "dateAdded": iso(at), "body": "ABCD-A-TEST234567 hi"}
         self.contact = {"id": "lead", "locationId": "lab", "phone": SENDER, "dnd": False, "dndSettings": {}}
         self.conversation = {"id": "thread", "locationId": "lab", "contactId": "lead"}
         self.rows = [self.message]
         self.more = False
+        self.paged = False
 
     def request(self, method, path, query=None):
         assert method == "GET", method
@@ -67,6 +68,10 @@ class OwnerPolicyTests(unittest.TestCase):
         if path == "/conversations/thread":
             return {"conversation": self.conversation}
         assert path == "/conversations/thread/messages", path
+        if self.paged:  # 100 a page, the cursor is the next page number
+            page = int(query.get("lastMessageId", 0))
+            return {"messages": {"messages": self.rows[page * 100:(page + 1) * 100],
+                                 "nextPage": len(self.rows) > (page + 1) * 100, "lastMessageId": str(page + 1)}}
         return {"messages": {"messages": self.rows, "nextPage": self.more, "lastMessageId": "older"}}
 
     def active_number(self, number, *, pilot=None):
@@ -94,7 +99,7 @@ class OwnerPolicyTests(unittest.TestCase):
         capture = {"schema": "ats.ghl.inbound-readback.v1", "providerWebhookVerified": True,
                    "webhookEvidenceRef": "signed", **read}
         with patch("crm.registered_lines.registered_number", return_value=None):
-            event = highlevel_sms({"locationId": "lab", "number": TO, "pilot": True, "provider": "ghl"},
+            event = highlevel_sms({"locationId": "lab", "number": TO, "prefix": "ABCD", "pilot": True, "provider": "ghl"},
                                   webhook, capture)
         self.assertEqual((event["replyPermitted"], event["suppressed"], event["owner"]), (True, False, "none"))
 
@@ -226,6 +231,70 @@ class OwnerPolicyTests(unittest.TestCase):
             self.rows = [self.message, {"id": "old", "conversationId": "thread", **row}]
             with self.subTest(row=row):
                 self.assertIs(self.facts(route)[0]["replyPermitted"], True)
+
+    def earlier(self, **row):
+        self.rows = [self.message, {"id": "old", "conversationId": "thread", "direction": "inbound", **row}]
+
+    def test_a_long_history_is_read_up_to_5000_messages(self):
+        route, self.paged = self.state(), True
+        filler = {"conversationId": "thread", "direction": "outbound", "body": "hi",
+                  "dateAdded": iso(time.time() - 86400)}
+        for total in (1300, 5000):
+            self.rows = [self.message] + [{**filler, "id": str(n)} for n in range(total - 1)]
+            with self.subTest(total=total):
+                self.assertIs(self.facts(route)[0]["replyPermitted"], True)
+        self.rows.append({**filler, "id": "over"})  # 5,001
+        with self.assertRaises(ValueError):
+            self.snapshot(route)
+
+    def test_a_record_that_clearly_names_another_channel_is_not_word_checked(self):
+        route = self.state()
+        for kind, label in ((3, "TYPE_EMAIL"), (32, "TYPE_FACEBOOK_COMMENT")):
+            self.earlier(type=kind, messageType=label, body="please unsubscribe me")
+            with self.subTest(label=label):
+                permission, _ = self.facts(route)
+                self.assertEqual((permission["replyPermitted"], permission["smsOptOut"]), (True, False))
+
+    def test_a_text_or_an_unclear_record_that_might_be_a_stop_gives_no_claim(self):
+        route = self.state()
+        for row in ({"type": 2, "messageType": "TYPE_SMS", "body": "please don't text me"},
+                    {"body": "remove me"},
+                    {"type": 3, "body": "please unsubscribe me"},
+                    {"messageType": "TYPE_EMAIL", "body": "remove me"},
+                    {"type": "3", "messageType": "TYPE_EMAIL", "body": "remove me"},
+                    {"type": 3, "messageType": None, "body": "remove me"},
+                    {"type": 2, "messageType": "TYPE_EMAIL", "body": "remove me"},
+                    {"type": 20, "messageType": "TYPE_EMAIL", "body": "remove me"},
+                    {"type": 20, "messageType": "TYPE_CUSTOM_SMS", "body": "please cancel my texts"},
+                    {"type": 19, "messageType": "TYPE_sms_other", "body": "remove me"}):
+            self.earlier(**row)
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                self.snapshot(route)
+
+    def test_a_first_word_stop_on_an_unclear_record_or_a_custom_text_is_never_claimable(self):
+        route = self.state()
+        for row in ({"type": 3, "body": "unsubscribe"},
+                    {"type": 20, "messageType": "TYPE_CUSTOM_SMS", "body": "cancel my texts"}):
+            self.earlier(**row)
+            with self.subTest(row=row):
+                self.assertNotEqual(self.outcome(route)[0], True)
+
+    def test_the_by_id_message_is_word_checked_whatever_it_is_labelled(self):
+        route = self.state()
+        self.rows = [dict(self.message)]  # the list row does not say it
+        self.message.update(type=3, messageType="TYPE_EMAIL", body="please stop texting me")
+        with self.assertRaises(ValueError):
+            owner_policy.read(self, owner_policy.load("lab", route, "lead"), self.identity, self.contact,
+                              self.message, {"globalDnd": False, "smsDnd": False})
+
+    def test_a_first_word_stop_or_opted_out_status_on_another_channel_is_still_an_opt_out(self):
+        route = self.state()
+        for row in ({"body": "STOP"}, {"body": "unsubscribe"}, {"status": "opt_out"},
+                    {"status": "opt_out", "direction": "outbound"}):
+            self.earlier(type=3, messageType="TYPE_EMAIL", **row)
+            with self.subTest(row=row):
+                permission, _ = self.facts(route)
+                self.assertEqual((permission["replyPermitted"], permission["smsOptOut"]), (False, True))
 
     def test_without_a_statement_or_after_withdrawal_the_private_source_is_still_required(self):
         self.state()

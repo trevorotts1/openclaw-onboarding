@@ -19,6 +19,13 @@ def native_id(value):
     return value
 
 
+def _stop_switch(method, path, body):
+    """The one write outside the install fence: a contact's SMS Do Not Disturb."""
+    return (method == "PUT" and bool(re.fullmatch(r"/contacts/[A-Za-z0-9_-]{1,160}", path))
+            and isinstance(body, dict) and set(body) == {"dndSettings"}
+            and isinstance(body["dndSettings"], dict) and set(body["dndSettings"]) == {"sms"})
+
+
 class ProviderRejected(InstallationBlocked):
     def __init__(self, operation, status, entitlement=False, retry_after=None):
         self.status = status
@@ -63,7 +70,7 @@ class HighLevel:
             headers["Content-Type"] = "application/json"
         if method not in ("GET", "HEAD") and (method, path) not in (
             ("POST", "/workflows/search"), ("POST", "/workflows/definition/validate"),
-        ):
+        ) and not _stop_switch(method, path, body):
             require_fence()
         request = Request(target, data=data, headers=headers, method=method)
         try:

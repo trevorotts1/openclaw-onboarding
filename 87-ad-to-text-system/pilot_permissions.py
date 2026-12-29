@@ -10,6 +10,9 @@ import time
 from crm.highlevel import native_id
 from pilot_scope import digest
 
+# 2 hours: the sitting holds the Mac switch, two sign-ins, the build and three owner stops, and the bind cannot
+# be redone. Cost: an owner CRM role change is noticed up to 2 hours late; key refresh still checks the user id.
+PILOT_OBSERVATION_SECONDS = 2 * 60 * 60
 REQUIRED = frozenset({
     "workflows.base.readonly", "workflows.base.write", "workflows.write",
     "workflows.publish", "workflows.status.write", "conversation-ai.readonly",
@@ -86,8 +89,8 @@ def reconcile(owner, plan, account, location, principal, user, independent, cont
     observed = observed_permissions(owner, plan, account, location, principal, user)
     now = time.time() if now is None else now
     stamp = independent.get("observedAt")
-    need(type(stamp) is int and 0 <= now - stamp <= 1800,
-         "independent current-user observation must be an integer within 30 minutes")
+    need(type(stamp) is int and 0 <= now - stamp <= PILOT_OBSERVATION_SECONDS,
+         "independent current-user observation must be an integer within 2 hours")
     need(independent.get("source") == "managed account current user"
          and independent.get("matchedSessionUser") is True
          and independent.get("locationInRoles") is True,

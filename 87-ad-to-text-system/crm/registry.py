@@ -376,7 +376,8 @@ def missing_inputs(profile, *, goal, phase, command=None):
             missing.add("pageOperations/page-pause")
         if "handoff-active" not in profile.get("nativeOperations", {}):
             missing.add("nativeOperations/handoff-active")
-        if routes.get("workflowApi") != "v3" and "workflow-draft" not in profile.get("nativeOperations", {}):
+        if (routes.get("workflowApi") != "v3" and routes.get("workflowDriver") != "skill44-draft"
+                and "workflow-draft" not in profile.get("nativeOperations", {})):
             missing.add("nativeOperations/workflow-draft")
     if command == "rollback":
         if "rollbackSnapshot" not in profile:
