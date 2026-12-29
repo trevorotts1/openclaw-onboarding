@@ -1,7 +1,7 @@
 ---
 name: drama-song-ad-factory
 description: End-to-end drama-song advertisement factory on OpenClaw: a sung direct-response story (twelve-beat drama song) carried through intake, preflight, storyboard, shot planning, KIE music/lyric/vocal generation (Suno via Skill 68's createTask contract), timed film assembly (FFmpeg), independent music/timing/QC gates, Command Center ad-campaigns delivery, delivery variants and retake management. Standard-library Python control layer with transactional state, spend ledger with recorded ceilings, bounded worker leases and fail-closed recovery. Same canonical methodology and control CLI as the Claude-Nine / Claude Code distribution (999-setup .claude/skills/drama-song-ad-factory) — one skill folder per runtime, shared core, shared exit codes, no bypass of a failed shared guard. Use when asked to produce a drama song ad or song-driven video ad, or to run intake, preflight, resume or QC gates for an existing drama-song campaign run. Not for motion graphics (use motion-video-plus), plain AI video generation (use 67-kie-video), or landing pages (use blackceo-signature-page).
-version: v2.9.272
+version: v2.9.274
 priority: MEDIUM
 ---
 # Drama Song Ad Factory (Skill 75)
@@ -190,7 +190,7 @@ stands unchanged.
   spoken `[Backstory]` up to the apex, gated by `check_pre_erm_opening`
   (`PRE_ERM_SPOKEN_SHORT` / `PRE_ERM_SPOKEN_LONG`).
 
-**The four uses - PURPOSE is question 1 of the card.** 1 Grow my business (a full
+**The four uses - PURPOSE is question 1 of the purpose-flow card** (the `questions.json` card opens with `engine_enabled` on; the purpose-flow card is asked while it is off or with `--purpose-flow`). 1 Grow my business (a full
 campaign: a full episode plus 60 s and 90 s trailers and 60 s and 90 s ad clips),
 2 tell a client's success story, 3 teach a lesson, 4 a social media video (a paid ad
 or a free post). The purpose picks the lengths offered, the shape, the pacing profile
@@ -2041,14 +2041,17 @@ script validation, the one-package approval, the opening carried into the shot
 plan, blueprint music requests, lip-sync coverage as a share of the ad) are
 unchanged. What was not yet recorded anywhere:
 
-1. **A new run opens by asking what the video is for.** `intake_card.conversation`
-   takes `purpose_flow=None` and decides from the run: a NEW run folder asks
-   the purpose first, one plain question per message, and reuses what the client
-   already supplied (the brief's maximum as the recommended budget option, a
-   saved character by name) instead of asking again. A resumed run replays the
-   exact list it used and its approved artifacts stay byte-identical. No
-   client-facing question uses method jargon. Code:
-   `choice_card/intake_card/intake_card.py`. Check:
+1. **A new run on the purpose flow opens by asking what the video is for.**
+   (Since v2.9.274 with the switch `engine_enabled` on, as shipped, a new chat
+   opens the 16-question `questions.json` card, `video_kind` first; the purpose
+   flow is asked while the switch is off or with `--purpose-flow`.)
+   `intake_card.conversation` takes `purpose_flow=None` and decides from the
+   run: a NEW run folder asks the purpose first, one plain question per message,
+   and reuses what the client already supplied (the brief's maximum as the
+   recommended budget option, a saved character by name) instead of asking
+   again. A resumed run replays the exact list it used and its approved
+   artifacts stay byte-identical. No client-facing question uses method jargon.
+   Code: `choice_card/intake_card/intake_card.py`. Check:
    `test_opening_flow_default_s75x.py`.
 2. **Opening candidates are worked examples, not advice.** `references/
    sensational-openings.md` and `references/opening-proposals.md` carry four

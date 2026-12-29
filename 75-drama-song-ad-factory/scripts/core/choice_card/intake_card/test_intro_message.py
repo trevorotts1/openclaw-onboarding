@@ -28,6 +28,7 @@ FACTORY = os.path.join(CORE, "intake_preflight", "factory.py")
 sys.path.insert(0, CORE)
 from choice_card.intake_card import intake_card as IC  # noqa: E402
 from choice_card.intake_card import intro as INTRO  # noqa: E402
+from choice_card.intake_card import questionnaire  # noqa: E402
 
 EXPECTED = (
     "Turn your offer into a video dramatization with music that people actually feel.\n\n"
@@ -45,6 +46,8 @@ EXPECTED = (
     "credits there first so your video doesn't stop halfway.\n\n"
     "Let's start."
 )
+#: As shipped (engine_enabled on) a new chat is asked the 16 questions of questions.json.
+EXPECTED_FILE = EXPECTED.replace("about 9 short", "about 16 short")
 
 
 def card(*extra, expected_rc=0):
@@ -60,15 +63,25 @@ def _state():
 
 def test_text_matches_exact_wording():
     assert INTRO.INTRO == EXPECTED
+    assert EXPECTED_FILE != EXPECTED
+    assert INTRO.build(questionnaire.load_questions()["main_question_count"]) == EXPECTED_FILE
 
 
 def test_intro_once_then_question_one_on_new_interactive_run():
     st = _state()
     first = card("--run-state-file", st)
-    assert first == EXPECTED                       # intro, its own message
+    assert first == EXPECTED_FILE                  # intro, its own message
     assert "Question 1" not in first
     second = card("--run-state-file", st)          # next message is question 1
-    assert second.startswith("Question 1 of ") and second == IC.conversation([])["message"]
+    assert second.startswith("Question 1 of 16 - ")
+    assert second == questionnaire.conversation([])["message"]
+    assert json.load(open(st))["intro_shown"] is True
+
+def test_intro_once_then_question_one_on_the_purpose_card():
+    st = _state()
+    assert card("--purpose-flow", "--run-state-file", st) == EXPECTED
+    second = card("--purpose-flow", "--run-state-file", st)
+    assert second == IC.conversation([], purpose_flow=True)["message"]
     assert json.load(open(st))["intro_shown"] is True
 
 
@@ -86,7 +99,15 @@ def test_not_shown_once_replies_exist():
     st = _state()                                  # fresh file, but no question was rendered
     message = card("--run-state-file", st, "--reply", IC.example_replies()[0], expected_rc=2)
     assert message.startswith("Question 1 of ")     # unseen answer cannot skip a question
-    assert "Question 2 of " not in message and EXPECTED not in message
+    assert "Question 2 of " not in message and "Turn your offer" not in message
+    saved = json.load(open(os.path.join(os.path.dirname(st), "intake-session.json")))
+    assert saved["answers"] == {} and saved["events"] == [] and saved["done"] is False
+
+def test_not_shown_once_replies_exist_on_the_purpose_card():
+    st = _state()
+    message = card("--purpose-flow", "--run-state-file", st, "--reply", "1", expected_rc=2)
+    assert message.startswith("Question 1 of ")
+    assert "Question 2 of " not in message and "Turn your offer" not in message
     saved = json.load(open(os.path.join(os.path.dirname(st), "intake-session.json")))
     assert saved["answer_records"] == {} and saved["done"] is False
 

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""S75X-W1-U1: the opening-coaching (purpose) flow is the default for a NEW run.
+"""S75X-W1-U1: which card a NEW run opens on, and that a resumed run keeps its own.
 
 Proves:
 
-* a NEW run folder opens on PURPOSE (one plain question per message);
-* confirming a new run writes control/method.json;
+* a NEW run folder opens on questions.json (16 questions) with the switch as it ships (on);
+* with the switch off it opens on PURPOSE (one plain question per message), and
+  confirming that run writes control/method.json;
 * a RESUMED run keeps the card it was asked with -- the old list is asked again,
   control/method.json is never created, and its saved answers are not migrated;
 * a run that recorded the purpose flow (control/method.json, or the studio order
@@ -47,6 +48,8 @@ except ModuleNotFoundError:
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
 from choice_card.intake_card import intake_card as IC  # noqa: E402
+from choice_card.intake_card import questionnaire  # noqa: E402
+from intake_preflight import card_session_cli  # noqa: E402
 
 TYPED = "Sweet Details Cookie-Decorating Class"
 
@@ -104,8 +107,24 @@ def _legacy_header():
                                       IC.LEGACY_QUESTIONS[0]["label"])
 
 
+def _switch_off(tmp_path, monkeypatch):
+    """The operator's switch set to off, in a scratch settings file."""
+    off = tmp_path / "engine-settings.json"
+    off.write_text('{"engine_enabled": false}', encoding="utf-8")
+    monkeypatch.setattr(card_session_cli, "SETTINGS", off)
+
 # ---------------------------------------------------------------- new run -----
-def test_a_new_run_opens_on_the_opening_flow_through_the_launcher(tmp_path, capsys):
+def test_a_new_run_opens_on_the_questions_file_as_shipped(tmp_path, capsys):
+    run = tmp_path / "run"
+    run.mkdir()
+    assert IC.main(["--step", "--run-dir", str(run)]) == 0
+    first = capsys.readouterr().out.strip()
+    assert _first_line(first) == "Question 1 of 16 - What kind of video?"
+    assert first == questionnaire.conversation([])["message"]
+    assert first.count("Question ") == 1 and "PURPOSE" not in first
+
+def test_a_new_run_opens_on_the_opening_flow_through_the_launcher(tmp_path, capsys, monkeypatch):
+    _switch_off(tmp_path, monkeypatch)
     run = tmp_path / "run"
     run.mkdir()
     assert IC.main(["--step", "--run-dir", str(run)]) == 0
@@ -130,7 +149,8 @@ def test_a_new_run_folder_is_where_the_flow_turns_on():
     assert "PURPOSE" not in preview
 
 
-def test_confirming_a_new_run_writes_the_method_record(tmp_path):
+def test_confirming_a_new_run_writes_the_method_record(tmp_path, monkeypatch):
+    _switch_off(tmp_path, monkeypatch)
     qs, replies = _plan(purpose=1)
     run = tmp_path / "run"
     run.mkdir()
@@ -235,9 +255,11 @@ def test_a_chat_resume_past_the_intro_keeps_the_old_card_through_the_api(tmp_pat
     assert state.read_bytes() == before
 
 
-def test_the_api_and_the_launcher_agree_on_the_default(tmp_path, capsys):
-    """One decision, two entry points: the default must not depend on which
-    one the caller used."""
+def test_the_api_and_the_launcher_agree_on_the_default(tmp_path, capsys, monkeypatch):
+    """One decision, two entry points: on today's card the default must not
+    depend on which one the caller used. Only the launcher reads the switch, so
+    agreement holds with the switch off; with it on (as shipped) the launcher
+    asks the 16-question questions.json card and the API asks the purpose card."""
     run = tmp_path / "run"
     run.mkdir()
     state = run / "run-state.json"
@@ -248,6 +270,7 @@ def test_the_api_and_the_launcher_agree_on_the_default(tmp_path, capsys):
         [], run_dir=str(run), run_state_file=str(state))["message"]
     assert _first_line(resumed) == _legacy_header()
 
+    _switch_off(tmp_path, monkeypatch)
     fresh = tmp_path / "fresh"
     fresh.mkdir()
     assert IC.main(["--step", "--run-dir", str(fresh)]) == 0

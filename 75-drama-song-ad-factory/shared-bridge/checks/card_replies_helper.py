@@ -28,10 +28,10 @@ def card_replies(skill_root, env, py=None):
                   / "factory.py")
     replies = []
     with tempfile.TemporaryDirectory(prefix="card-probe-") as probe:
-        # a run folder: the purpose flow is on
+        # the flag: a new run is asked questions.json while the switch is on
         for _ in range(40):
             argv = [py, factory, "card", "--step", "--format", "session-json",
-                    "--run-dir", probe]
+                    "--purpose-flow", "--run-dir", probe]
             for reply in replies:
                 argv.extend(["--reply", reply])
             done = subprocess.run(argv, capture_output=True, text=True,

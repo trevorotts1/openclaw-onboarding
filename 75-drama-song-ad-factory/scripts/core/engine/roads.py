@@ -25,12 +25,10 @@ road. A run with an explicit writer road already on its order is left to writers
 """
 from __future__ import annotations
 
-import http.client
 import json
 import os
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from . import ledger, writers
 
@@ -114,21 +112,11 @@ def _headers(road, env):
 
 # ── one tiny test call ──────────────────────────────────────────────────────
 
-def _connection(url, timeout):
-    where = urlsplit(url)
-    if not where.hostname:
-        raise ValueError("no host in road address")
-    port = where.port or (443 if where.scheme == "https" else 80)
-    conn = (http.client.HTTPSConnection if where.scheme == "https"
-            else http.client.HTTPConnection)(where.hostname, port, timeout=timeout)
-    return conn, where.path.rstrip("/")
-
-
 def _models(url, headers):
     """The road's own model list rows; [] when it cannot be read."""
     conn = None
     try:
-        conn, base = _connection(url, MODELS_TIMEOUT_S)
+        conn, base = writers._connection(url, MODELS_TIMEOUT_S)
         conn.request("GET", base + "/models", headers=headers)
         reply = conn.getresponse()
         body = reply.read()
@@ -158,7 +146,7 @@ def _tiny(url, headers, model, room, prompt):
     try:
         body = writers.request_body(model, [{"role": "user", "content": prompt}],
                                     writers.START_LEVEL, room)
-        conn, base = _connection(url, TINY_TIMEOUT_S)
+        conn, base = writers._connection(url, TINY_TIMEOUT_S)
         conn.request("POST", base + "/chat/completions",
                      json.dumps(body, ensure_ascii=False).encode("utf-8"),
                      dict(headers, **{"Content-Type": "application/json"}))

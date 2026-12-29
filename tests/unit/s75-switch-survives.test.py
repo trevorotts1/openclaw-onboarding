@@ -2,7 +2,8 @@
 """Skill 75's engine switch survives an update and a reinstall.
 
 FIX 22, lists/drama.md line 4. 75-drama-song-ad-factory/references/engine-settings.json is the
-operator's engine switch: the release ships it false, and the operator turns it on on the box.
+operator's engine switch: the release ships it true (Trevor's 7:39 PM order, 2026-12-28), and the
+operator may turn it off on the box.
 Before the repair:
   - install.sh copied the release over the installed folder, so a reinstall turned the switch
     back off ("engine_enabled": false);
@@ -19,12 +20,13 @@ cut verbatim by anchors; scratch folders only, no network, no box):
      release default is not put back over it).
   3. content hash: a legal box settings document (true) digests the same as the release; a
      corrupted one stays in scope and changes the digest.
-  4. controls: a box with no settings file gets the shipped false on install; a box whose other
+  4. controls: a box with no settings file gets the shipped default on install; a box whose other
      shipped file was edited still lands .x11-kept on update.
 
   python3 tests/unit/s75-switch-survives.test.py
   REPO_UNDER_TEST=<folder>   run the code of another checkout
 """
+import json
 import os
 import shutil
 import subprocess
@@ -138,12 +140,29 @@ def test_update_keeps_the_switch_on():
     assert (live / SETTINGS).read_bytes() == ON.encode(), (live / SETTINGS).read_bytes()
     assert not (live / (SETTINGS + ".x11-kept")).exists(), out[-1000:]
 
+def test_install_keeps_the_switch_off():
+    box = new_box()
+    box.joinpath("skills", NAME, SETTINGS).write_text(OFF)
+    install(box)
+    after = box.joinpath("skills", NAME, SETTINGS).read_bytes()
+    assert after == OFF.encode(), after
+    assert not box.joinpath("skills", NAME, SETTINGS + ".x11-kept").exists()
+
+def test_update_keeps_the_switch_off():
+    box = new_box()
+    box.joinpath("skills", NAME, SETTINGS).write_text(OFF)
+    out = update(box)
+    live = box / "skills" / NAME
+    assert (live / SETTINGS).read_bytes() == OFF.encode(), (live / SETTINGS).read_bytes()
+    assert not (live / (SETTINGS + ".x11-kept")).exists(), out[-1000:]
+
 
 def test_fresh_install_gets_the_shipped_default():
     box = new_box()
     box.joinpath("skills", NAME, SETTINGS).unlink()
     install(box)
     assert box.joinpath("skills", NAME, SETTINGS).read_bytes() == (RELEASE / NAME / SETTINGS).read_bytes()
+    assert json.loads((RELEASE / NAME / SETTINGS).read_text(encoding="utf-8"))["engine_enabled"] is True
 
 
 def test_other_edited_shipped_file_still_lands_kept():
