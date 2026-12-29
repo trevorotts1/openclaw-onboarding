@@ -55,6 +55,7 @@ os.environ.setdefault("AGENT_BROWSER_HEADED", "false")
 import browser_manager  # noqa: E402
 import ghl_builder  # noqa: E402
 import ghl_verify  # noqa: E402
+import ghl_rest_canvas  # noqa: E402
 
 MARKER = "MARKER-T201-CHECK"
 # render_check requires visible_text_len >= ghl_builder.MIN_RENDERED_TEXT (400)
@@ -147,7 +148,10 @@ class _Harness:
 
 
 def _page(step="probe", url="https://example.com/preview/abc"):
-    return {"step": step, "page_id": f"pid-{step}", "preview_url": url, "marker": MARKER}
+    page_id = f"pid-{step}"
+    return {"step": step, "page_id": page_id, "preview_url": url, "marker": MARKER,
+            "page_data": ghl_rest_canvas.new_page_blob(
+                "<p>x</p>", page_id=page_id, funnel_id="f", location_id="LOCfake")}
 
 
 def _singleton_refusals(record):

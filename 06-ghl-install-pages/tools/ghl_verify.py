@@ -63,7 +63,9 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
+import urllib.request
 import uuid
 from typing import Any, Callable, Iterator
 
@@ -73,6 +75,7 @@ if _TOOLS_DIR not in sys.path:
     sys.path.insert(0, _TOOLS_DIR)
 
 import browser_manager  # noqa: E402  (browser_session — the singleton gateway)
+import ghl_rest_canvas  # noqa: E402  (editor_shape_refusals)
 import ghl_builder  # noqa: E402  (render_check, verify_url, browser_cmd, may_publish)
 import ghl_evidence  # noqa: E402  (S06-08 tenant contract + evidence scrubber)
 
@@ -927,6 +930,61 @@ def supplementary_evidence(
     return {"source": source, "ref_id": ref_id, "ok": bool(ok), "errors": errs}
 
 
+# Pages the code-block editor never opens. A page says so with ``surface``;
+# every other page is a funnel or website page and must show its shape.
+SHAPE_EXEMPT_SURFACES = ("form", "survey", "quiz", "course", "community")
+
+
+def read_page_data(page_id: str, location_id: str) -> dict:
+    """The blob the saved page record names, read through Skill 6's signed-in browser.
+
+    Same sign-in and read steps as the presentation page install lane."""
+    import ghl_form_builder as browser  # lazy: only a live read signs in
+
+    with _live_browser_session(location_id):
+        session = browser_manager.session_name(location_id)
+        try:
+            with tempfile.TemporaryDirectory() as private:  # sign-in file never reaches the run folder
+                browser._seed_and_land(session, location_id, private)
+                with open(os.path.join(private, "auth", "ghl-auth-seed.json"), encoding="utf-8") as f:
+                    token = json.load(f)["indexeddb"]["entry"]["value"]["stsTokenManager"]["accessToken"]
+            browser._eval(session, ghl_rest_canvas.stage_token_js(token))
+            answer = json.loads(browser._eval(
+                session, ghl_rest_canvas.page_read(page_id, location_id)["eval"], timeout=60))
+            if answer.get("status") != 200:
+                raise RuntimeError("the page record read did not answer 200")
+            url = str(answer["body"].get("pageDataDownloadUrl") or "")
+            if not url.startswith("https://"):
+                raise RuntimeError("the page record names no saved page")
+            with urllib.request.urlopen(url, timeout=60) as reply:
+                return json.loads(reply.read().decode("utf-8"))
+        finally:
+            browser._close_session(location_id)
+
+
+def _editor_shape_errors(page: dict, location_id: str | None, live: bool) -> list[str]:
+    """A render check passes a page the editor cannot open, so the shape is checked here.
+
+    ``page_data`` is the blob read back after the save; a LIVE run reads it
+    itself when the page does not carry it."""
+    if page.get("surface") in SHAPE_EXEMPT_SURFACES:
+        return []
+    location_id = page.get("location_id") or location_id
+    data = page.get("page_data")
+    if data is None and live and page.get("page_id") and location_id:
+        try:
+            data = read_page_data(page["page_id"], location_id)
+        except Exception as exc:  # noqa: BLE001 - type only: the message can hold a signed URL
+            return [f"editor_shape: the saved page could not be read back "
+                    f"({type(exc).__name__}), so the shape is unchecked"]
+    if data is None:
+        return ["editor_shape: page_data is missing, so the shape is unchecked "
+                "(a live run reads it when the page carries location_id)"]
+    return [f"editor_shape: {why}" for why in ghl_rest_canvas.editor_shape_refusals(
+        data, page_id=page.get("page_id"), funnel_id=page.get("funnel_id"),
+        location_id=location_id)]
+
+
 def _supplementary_errors(page: dict) -> list[str]:
     """Reduce a page's supplementary evidence to forced-fail render errors.
 
@@ -966,6 +1024,11 @@ def verify_page(
     """Run the SINGLE real check for one built page and return its raw record.
 
     ``page`` carries at least ``{step|name, page_id, preview_url, marker}``.
+    A funnel or website page is ``PASS: False`` unless its saved shape was
+    checked: from ``page_data`` (the blob read back from
+    ``pageDataDownloadUrl``), or, LIVE only, read here using ``location_id``
+    (or ``expected_location_id``). ``surface`` in ``SHAPE_EXEMPT_SURFACES``
+    skips the check.
 
     In LIVE mode (``live=True``), the check is ``ghl_builder.render_check``
     (headless browser, waits for hydration, captures RENDERED DOM + PNG +
@@ -1087,6 +1150,7 @@ def verify_page(
         # SUPPLEMENTARY evidence folded into render_errors (forced-fail channel).
         # They can only FAIL a page — never pass one, never clear an existing error.
         render_errors += _supplementary_errors(page)
+        render_errors += _editor_shape_errors(page, expected_location_id, live)
         http = res.get("http")
         mird = bool(res.get("marker_in_rendered_dom") or res.get("marker_found"))
         forced_fail = bool(render_errors) or http != 200
@@ -1188,6 +1252,7 @@ def verify_page(
         # Added AFTER the HTML-repair seam so a clean preview repair can never mask
         # a failing journey/recipe assertion — they can only FAIL a page.
         render_errors += _supplementary_errors(page)
+        render_errors += _editor_shape_errors(page, expected_location_id, live)
     http = res.get("http")
     mird = bool(res.get("marker_in_rendered_dom"))
     # HARD RULE: render_errors != [] OR http != 200 => PASS:False, no override.
@@ -1977,11 +2042,18 @@ def main(argv: list[str] | None = None) -> int:
              "derive scorecard/verify-summary.json from it, guarded.")
     p.add_argument("run_dir")
     p.add_argument("pages_json",
-                   help="JSON file: a list of {step,page_id,preview_url,marker} "
-                        "(or {pages:[...]}). REAL preview URLs are fetched.")
+                   help="JSON file: a list of {step,page_id,preview_url,marker,"
+                        "location_id} (or {pages:[...]}). REAL preview URLs are "
+                        "fetched. A funnel or website page also needs location_id "
+                        "(its saved shape is read back) or page_data; form, survey, "
+                        "quiz, course and community pages set surface instead.")
     p.add_argument("--run-id", default="")
     p.add_argument("--version", default="")
     p.add_argument("--brand", default="")
+    p.add_argument("--expected-location-id", default="",
+                   help="the account the run is gated for; a page that observes "
+                        "another account fails, and a funnel/website page reads "
+                        "its saved shape back from this account")
     p.add_argument("--mock", action="store_true",
                    help="MOCK mode (live=False): stamp trust=MOCK, write "
                         "MOCK-DO-NOT-SHIP sentinel. For CI/tests only.")
@@ -2011,6 +2083,7 @@ def main(argv: list[str] | None = None) -> int:
                 run_id=args.run_id,
                 version=args.version,
                 brand=args.brand,
+                expected_location_id=args.expected_location_id or None,
             )
         except SealedGateViolation as e:
             sys.stderr.write(f"SEALED GATE VIOLATION: {e}\n")

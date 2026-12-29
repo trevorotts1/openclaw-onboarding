@@ -1550,6 +1550,11 @@ def dispatch_one(
     # disk (not from memory), including artifact hash binding.  A task that reaches
     # "verified" state while trust=='MOCK' is immediately downgraded to FAILED.
     pages = build.get("pages", [])
+    # Form, survey, quiz, course and community pages are exempt from the editor
+    # shape check. Funnel and website pages are not: verify reads each one back.
+    job_type = str(task.get("job_type") or "").lower().strip()
+    if job_type in ghl_verify.SHAPE_EXEMPT_SURFACES:
+        pages = [dict(p, surface=job_type) if isinstance(p, dict) else p for p in pages]
 
     if _production_path:
         # Production path: call ghl_verify.verify_all directly, live=True, no fetcher,

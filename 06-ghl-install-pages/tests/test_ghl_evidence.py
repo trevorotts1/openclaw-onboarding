@@ -42,6 +42,7 @@ import ghl_login_browser as lb  # noqa: E402
 import ghl_media as media  # noqa: E402
 import ghl_object_router as router  # noqa: E402
 import ghl_receipts as receipts  # noqa: E402
+import ghl_rest_canvas  # noqa: E402
 import ghl_run_state as rs  # noqa: E402
 import ghl_verify as verify  # noqa: E402
 
@@ -54,7 +55,9 @@ posix_only = pytest.mark.skipif(os.name != "posix", reason="mode bits are POSIX"
 
 def _page(step="s1"):
     return {"step": step, "page_id": "p1", "preview_url": "https://x/preview",
-            "marker": "M", "copy_fidelity": False}
+            "marker": "M", "copy_fidelity": False,
+            "page_data": ghl_rest_canvas.new_page_blob(
+                "<p>x</p>", page_id="p1", funnel_id="f", location_id=LOC_A)}
 
 
 def _ok_fetcher(location_id=None, dom=""):

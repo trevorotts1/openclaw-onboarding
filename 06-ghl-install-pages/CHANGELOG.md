@@ -1,3 +1,10 @@
+## [v27.1.145] - 2026-12-28 - Verify and publish refuse a page the editor cannot open
+
+- Verify fails a funnel or website page whose saved shape was not checked: from `page_data`, or, LIVE only, read back by verify itself with `location_id` (`read_page_data`). Form, survey, quiz, course and community pages set `surface` and are exempt.
+- A publish save of a page the editor cannot open is refused (`editor_shape_refusals` with `page_id`, `funnel_id` and `location_id`: missing values, another page's or account's ids, no row or column).
+- The published read-back step ends by fetching the public page (GET the URL last: answer 200, serve this page).
+- The dispatcher marks form, survey, quiz, course and community task pages `surface`; the form, community and course builders and `qc-built-form.sh` do the same. The Skill 86 read-back passes the location id. Ad to Text's draft check passes its page's location id.
+
 ## [v27.1.144] - 2026-12-28 - The -I preflight test compares the same Playwright visibility on both runs
 
 - `tests/test_s06_drive_click_and_instrument.py`: `test_dash_I_run_reports_playwright_ok_not_a_false_fail` put the user site-packages dir back on `sys.path` inside its child script. `-I` implies `-s` (no user site), so on a box whose Playwright lives only in the user site the isolated run reported Playwright not importable while the plain run reported importable — an install-layout fact, not the isolated-bootstrap fault the test guards. The verdict equality assertion is unchanged. Risk: LOW.

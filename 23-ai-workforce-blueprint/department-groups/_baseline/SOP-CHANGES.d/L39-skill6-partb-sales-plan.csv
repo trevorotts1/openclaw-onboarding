@@ -1,0 +1,2 @@
+key,path,old_sha256,new_sha256,ledger_row,reason
+onboarding:23-ai-workforce-blueprint/templates/role-library/presentations/scripts/sales_checkout_builder.py,23-ai-workforce-blueprint/templates/role-library/presentations/scripts/sales_checkout_builder.py,4d4dade9e4db0f102229678984d23c26a0d4352481e21f211aed918703622973,1b7aca03382d25eee24dca68eda7e5c14f4f31839b1d56e7a20812660c499dad,L39-S6PARTB,"Skill 6 Part B (L39): the push-plan page_autosave args also name location_id; code only, no SOP text changed or removed"

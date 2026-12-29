@@ -2936,7 +2936,7 @@ def _live_build(task: dict, plan: dict, click_list: dict, fields: List[dict],
         if verify_block and _ghl_verify_available():
             import ghl_verify  # type: ignore
             rec = ghl_verify.verify_page(   # already inside the active browser_session
-                {"step": "form", "name": plan["form_name"], "page_id": form_id,
+                {"step": "form", "surface": "form", "name": plan["form_name"], "page_id": form_id,
                  "preview_url": verify_block["preview_url"], "marker": verify_block["marker"]},
                 run_dir=evidence_root, live=True)
             verify_result = {"status": "ran", "PASS": bool(rec.get("PASS")),
