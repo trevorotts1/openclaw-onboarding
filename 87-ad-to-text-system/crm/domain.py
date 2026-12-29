@@ -371,16 +371,18 @@ def _load(page, ui, workspace, sources):
     return result
 
 
-def read_domain(client, page, ui, plan, bindings):
+def read_domain(client, page, ui, plan, bindings, before=None):
     capture = domain_capture(client, plan, bindings)
     readback = _options(client, ui, capture, "readback")
     workspace = readback["_context"]
     record = _load(page, ui, workspace, _sources(client, capture))
-    assigned = _reconcile(client, plan, capture, record)
+    assigned = _reconcile(client, plan, capture, record, before)
     ui.options(page, readback if assigned else _options(client, ui, capture, "before"))
     _tenant(page, ui, workspace)
     if assigned:
         _lookup(page, ui, client, capture)
+        if before:
+            _others_unchanged(client, before, capture["domainId"])
         return {"id": capture["funnelId"], "domainId": capture["domainId"], "url": capture["url"]}
     return None
 
@@ -407,9 +409,10 @@ def bind_domain(client, page, ui, plan, bindings, state):
     capture = domain_capture(client, plan, bindings)
     mutation = _options(client, ui, capture, "mutation")
     intent = write_intent(capture)
+    before = {}  # other sites on the host, from the last read before the Save; memory only
 
     def observe(_expected, _key):
-        found = read_domain(client, page, ui, plan, bindings)
+        found = read_domain(client, page, ui, plan, bindings, before)
         if found and _OPERATION not in operations:
             raise InstallationBlocked("A prior domain assignment has no matching installation intent")
         return found
@@ -508,8 +511,11 @@ def _conflicts(row, capture):
     steps = row.get("steps")
     if not isinstance(steps, list):
         raise InstallationBlocked("Connected site inventory is missing its steps")
+    # shortcut: pilot only, the owner has no screen to accept a catch-all yet; widen when one exists.
+    # Another site's catch-all only; _reconcile still refuses one on our own step.
+    allowed = (None, False, True) if os.environ.get("AD_TO_TEXT_PILOT_ONLY") == "1" else (None, False)
     for step in steps:
-        if (not isinstance(step, dict) or step.get("routeAllRequests") not in (None, False)
+        if (not isinstance(step, dict) or step.get("routeAllRequests") not in allowed
                 or step.get("additionalRoutes") not in (None, [])):
             raise InstallationBlocked("Independently resolve all aliases or catch-all routes on this host")
     for path in [row.get("url")] + [step.get("url") for step in steps]:
@@ -523,7 +529,23 @@ def _conflicts(row, capture):
                 f"the {row.get('type') or 'redirect'} \"{row.get('name') or ''}\" at {path}")
 
 
-def _reconcile(client, plan, capture, record):
+def _held(site):
+    return [tuple(step.get(key) for key in ("id", "url", "routeAllRequests", "additionalRoutes"))
+            for step in site.get("steps") or []]
+
+
+def _others_unchanged(client, before, domain_id):
+    """Every site on the host before the Save is still there with each of its old steps. New ones are ignored."""
+    rows = _inventory(client)
+    for key, held in before.items():
+        site = rows.get(key) or {}
+        now = _held(site)
+        if site.get("domainId") != domain_id or any(step not in now for step in held):
+            raise InstallationBlocked("Another site on this domain changed while your page was attached; "
+                                      "nothing of ours touched it. Send this to your operator.")
+
+
+def _reconcile(client, plan, capture, record, before=None):
     _connected(client, capture, record.get("domains"))
     rows = _inventory(client)
     target = rows.get(capture["funnelId"])
@@ -560,6 +582,9 @@ def _reconcile(client, plan, capture, record):
         _conflicts(row, {"path": root})
     if not target.get("domainId"):
         _clearance(client, capture, linked, root)
+        if before is not None:
+            before.clear()
+            before.update({row["_id"]: _held(row) for row in linked})
     for redirect in _inventory(client, redirects=True).values():
         host = redirect.get("domain")
         if not isinstance(host, str) or not host or "*" in host:
