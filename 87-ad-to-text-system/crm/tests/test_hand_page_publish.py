@@ -23,6 +23,7 @@ ORIGIN, URL = "https://app.example.test", "https://example.test/sms"
 CODE = '<a href="sms:+1-555-010-0100">Text Me Now</a><p>Code ZX1</p>'
 RECORD_URL = "https://backend.leadconnectorhq.com/funnels/page/page1?locationId=loc"
 EDITOR = ORIGIN + "/location/loc/page-builder/page1"  # the address that loads; /v2 never did
+STUCK = "did not clear for the build's browser.*pressing Publish again will not help"
 CLICKS = ('in the CRM open Sites, then Funnels, folder "Folder", funnel "Name", step "Name SMS", press Edit, '
           "press Publish, then press Retry")
 
@@ -33,17 +34,23 @@ def refused(code=403, mark="challenge"):
 
 
 def answer(body=CODE, *, status=200, url=URL, kind="text/html; charset=utf-8", mark=None, redirected=None,
-           worker=False, navigation=True):
+           worker=False, navigation=True, to=None):
     """One thing the managed browser receives at the public address."""
     response = MagicMock(status=status, url=url, from_service_worker=worker)
     response.request.is_navigation_request.return_value = navigation
     response.request.redirected_from = redirected
-    response.headers = {"content-type": kind, **({"cf-mitigated": mark} if mark else {})}
+    response.headers = {"content-type": kind, **({"cf-mitigated": mark} if mark else {}),
+                        **({"location": to} if to else {})}
     response.body.return_value = f"<html>{body}</html>".encode()
     return response
 
 
 CHECK = dict(status=403, mark="challenge")
+
+
+def came_from(url=URL, earlier=None):
+    """Playwright's redirected_from: the request a navigation was redirected from."""
+    return MagicMock(url=url, redirected_from=earlier)
 
 
 def record(*newest_first, pointer=0, **changes):
@@ -246,27 +253,43 @@ class HandPagePublishTests(unittest.TestCase):
         self.assertEqual(self.step()["id"], "page1")
         self.assertEqual((self.kept, self.visits), ("observed", 1))
 
+    def test_the_browsers_own_reload_of_the_same_address_is_not_a_redirect(self):
+        self.yes()
+        self.served = refused()
+        # Cloudflare's Critical-CH header makes Chrome restart the first visit as a 307 to the same address.
+        reload = answer("", status=307, to=URL)
+        cases = {"then the check, then the page": [reload, answer(**CHECK, redirected=came_from()), answer()],
+                 "then the page, no check": [reload, answer(redirected=came_from())]}
+        for case, responses in cases.items():
+            with self.subTest(case):
+                self.editor()
+                self.served = refused()
+                self.browser_receives(*responses)
+                self.assertEqual(self.step()["id"], "page1")
+
     def test_behind_a_browser_check_the_same_rule_refuses(self):
         self.yes()
         cases = {
             "older code": [answer(CODE.replace("ZX1", "OLD9"))],
+            "redirect elsewhere": [answer("", status=307, to=URL + "/other"), answer()],
+            "reloaded twice": [answer(redirected=came_from(earlier=came_from()))],
             "other line": [answer(CODE.replace("010-0100", "010-0101"))],
             "block served twice": [answer(CODE + CODE)],
             "redirect": [answer("", status=301)],
-            "arrived by redirect": [answer(redirected=object())],
+            "arrived by redirect": [answer(redirected=came_from(URL + "/other"))],
             "another address": [answer(url=URL + "/other")],
             "missing": [answer(status=404)],
             "service worker": [answer(worker=True)],
             "not a document": [answer(kind="application/json")],
-            "only the check page, even holding the block": [],
-            "only a script file holds the block": [answer(navigation=False)],
         }
-        for case, after in cases.items():
+        stuck = {"only the check page, even holding the block": [],
+                 "only a script file holds the block": [answer(navigation=False)]}
+        for case, after in {**cases, **stuck}.items():
             with self.subTest(case):
                 self.editor()
                 self.served = refused()
                 self.browser_receives(answer(**CHECK), *after)
-                with self.assertRaisesRegex(InstallationBlocked, CLICKS):
+                with self.assertRaisesRegex(InstallationBlocked, STUCK if case in stuck else CLICKS):
                     self.step()
                 self.assertEqual(self.visits, 1)
                 self.assertIsNone(self.kept)
