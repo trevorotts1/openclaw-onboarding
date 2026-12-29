@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import re
 import time
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from .fence import require_fence
 from .highlevel import native_id
@@ -108,13 +108,29 @@ MAX_LINKED_SITES = 20
 MAX_LOOKUP_SECONDS = 300
 
 
-# The only lookup fields this reader understands. The live shape has not been seen, so anything else refuses.
-_ANSWER_FIELDS = {"data", "count", "total"}
-_ROW_FIELDS = {"_id", "id", "locationId", "funnelId", "type", "typeId", "domain", "path", "deleted"}
+# The only lookup fields this reader understands, the CRM's saved answer included. Anything else refuses.
+_ANSWER_FIELDS = {"data", "count", "total", "traceId"}
+_ROW_FIELDS = {"_id", "id", "locationId", "funnelId", "type", "typeId", "domain", "path", "deleted",
+               "pathLowercase", "steps", "dateAdded", "dateUpdated", "updatedAt", "publishStatus",
+               "publishStatusUpdatedAt", "publishStatusUpdatedBy", "action", "target"}
+# Only the names were measured live. These value types are assumed; any other type refuses, by name.
+_TIME = (str, int, float)
+_VALUE_TYPES = {"steps": (list,), "action": (str,), "target": (str,), "publishStatus": (str,),
+                "publishStatusUpdatedBy": (str,), "publishStatusUpdatedAt": _TIME, "dateAdded": _TIME,
+                "dateUpdated": _TIME, "updatedAt": _TIME}
+
+
+def _uses(row, path):
+    return any(_path(row[key]) == _path(path) for key in ("path", "pathLowercase") if row.get(key) is not None)
 
 
 def _text(value):
     return isinstance(value, str) and bool(value.strip())
+
+
+def _lowercase_agrees(row):
+    lower = row.get("pathLowercase")
+    return lower is None or _text(lower) and _path(lower) == _path(row.get("path"))
 
 
 def _lookup_rows(site, data, location, identifier):
@@ -125,6 +141,8 @@ def _lookup_rows(site, data, location, identifier):
         wrong.add("data")
     else:
         wrong |= {f"unknown {key}" for key in set(data) - _ANSWER_FIELDS}
+        if data.get("traceId") is not None and not isinstance(data["traceId"], str):
+            wrong.add("traceId")
         wrong |= {key for key in ("count", "total")
                   if key in data and (type(data[key]) is not int or data[key] != len(found))}
         for row in found:
@@ -136,8 +154,16 @@ def _lookup_rows(site, data, location, identifier):
                 wrong.add("id")
             if type(row.get("deleted")) is not bool:
                 wrong.add("deleted")
+            if not _lowercase_agrees(row):
+                wrong.add("pathLowercase")
+            wrong |= {key for key, types in _VALUE_TYPES.items()
+                      if row.get(key) is not None and type(row[key]) not in types}
     if wrong:
         raise InstallationBlocked(f"{_unobservable(site)}: unrecognised or missing fields: {', '.join(sorted(wrong))}")
+    # A row with an action or target on one of our paths is a clash like any other row there (see the caller).
+    if any("redirect" in row["type"].lower() for row in found):
+        raise InstallationBlocked(
+            f"The {site.get('type')} \"{site.get('name')}\" on this domain has a route row that could be a redirect")
     return found
 
 
@@ -176,13 +202,15 @@ def _observe_routes(client, page, ui, domain_id, host, paths, linked):
         source = f"{_BACKEND}lookup/list?funnelId={identifier}&locationId={location}"
         try:
             data = _load(page, ui, workspace, {"routes": source})["routes"]
-        except InstallationBlocked:
+        except InstallationBlocked as error:
+            if str(error) == _FILTERED:
+                raise InstallationBlocked(f"{_unobservable(site)}: {_FILTERED}") from None
             raise
         except Exception:
             raise _unobservable(site) from None
         found = _lookup_rows(site, data, location, identifier)
-        for row, path in ((row, path) for row in found if not row["deleted"] for path in paths):
-            if _path(row["path"]) == _path(path):
+        for row, path in ((row, path) for row in found for path in paths):
+            if _uses(row, path):
                 raise InstallationBlocked(
                     f"A route conflicts with the approved path: the {kind} \"{site.get('name')}\" already answers {path}")
         rows += found
@@ -338,16 +366,44 @@ def _tenant(page, ui, workspace):
         raise InstallationBlocked("Native domain control left the approved funnel settings")
 
 
+_FILTERED = ("the screen asked for the route lookup only with a typeId filter; a filtered answer is not the full "
+             "list, so it cannot show that an address is free")
+
+
+def _typed(seen, url):
+    """The same lookup as ``url``, narrowed by a typeId."""
+    seen, url = urlsplit(seen), urlsplit(url)
+    query = parse_qs(seen.query, keep_blank_values=True)
+    return (seen[:3] == url[:3] and url.path.endswith("/lookup/list") and "typeId" in query
+            and parse_qs(url.query).items() <= query.items())
+
+
 def _load(page, ui, workspace, sources):
+    filtered = []
+
+    def wanted(response, url):
+        if response.request.method != "GET":
+            return False
+        if response.url != url and _typed(response.url, url):
+            filtered.append(url)
+        return response.url == url
+
     # Reopening the exact native settings discards all unsaved UI state.
-    with ExitStack() as stack:
-        pending = {
-            key: stack.enter_context(page.expect_response(
-                lambda response, url=url: response.request.method == "GET" and response.url == url, timeout=45000))
-            for key, url in sources.items()
-        }
-        page.goto(workspace["start_url"], wait_until="domcontentloaded", timeout=45000)
-        _tenant(page, ui, workspace)
+    try:
+        with ExitStack() as stack:
+            pending = {
+                key: stack.enter_context(page.expect_response(
+                    lambda response, url=url: wanted(response, url), timeout=45000))
+                for key, url in sources.items()
+            }
+            page.goto(workspace["start_url"], wait_until="domcontentloaded", timeout=45000)
+            _tenant(page, ui, workspace)
+    except InstallationBlocked:
+        raise
+    except Exception:
+        if filtered:
+            raise InstallationBlocked(_FILTERED) from None
+        raise
     result = {}
     for name, event in pending.items():
         response = event.value
@@ -359,16 +415,18 @@ def _load(page, ui, workspace, sources):
     return result
 
 
-def read_domain(client, page, ui, plan, bindings):
+def read_domain(client, page, ui, plan, bindings, before=None):
     capture = domain_capture(client, plan, bindings)
     readback = _options(client, ui, capture, "readback")
     workspace = readback["_context"]
     record = _load(page, ui, workspace, _sources(client, capture))
-    assigned = _reconcile(client, plan, capture, record)
+    assigned = _reconcile(client, plan, capture, record, before)
     ui.options(page, readback if assigned else _options(client, ui, capture, "before"))
     _tenant(page, ui, workspace)
     if assigned:
         _lookup(page, ui, client, capture)
+        if before:
+            _others_unchanged(client, before, capture["domainId"])
         return {"id": capture["funnelId"], "domainId": capture["domainId"], "url": capture["url"]}
     return None
 
@@ -395,9 +453,10 @@ def bind_domain(client, page, ui, plan, bindings, state):
     capture = domain_capture(client, plan, bindings)
     mutation = _options(client, ui, capture, "mutation")
     intent = write_intent(capture)
+    before = {}  # other sites on the host, from the last read before the Save; memory only
 
     def observe(_expected, _key):
-        found = read_domain(client, page, ui, plan, bindings)
+        found = read_domain(client, page, ui, plan, bindings, before)
         if found and _OPERATION not in operations:
             raise InstallationBlocked("A prior domain assignment has no matching installation intent")
         return found
@@ -496,8 +555,11 @@ def _conflicts(row, capture):
     steps = row.get("steps")
     if not isinstance(steps, list):
         raise InstallationBlocked("Connected site inventory is missing its steps")
+    # shortcut: pilot only, the owner has no screen to accept a catch-all yet; widen when one exists.
+    # Another site's catch-all only; _reconcile still refuses one on our own step.
+    allowed = (None, False, True) if os.environ.get("AD_TO_TEXT_PILOT_ONLY") == "1" else (None, False)
     for step in steps:
-        if (not isinstance(step, dict) or step.get("routeAllRequests") not in (None, False)
+        if (not isinstance(step, dict) or step.get("routeAllRequests") not in allowed
                 or step.get("additionalRoutes") not in (None, [])):
             raise InstallationBlocked("Independently resolve all aliases or catch-all routes on this host")
     for path in [row.get("url")] + [step.get("url") for step in steps]:
@@ -511,7 +573,23 @@ def _conflicts(row, capture):
                 f"the {row.get('type') or 'redirect'} \"{row.get('name') or ''}\" at {path}")
 
 
-def _reconcile(client, plan, capture, record):
+def _held(site):
+    return [tuple(step.get(key) for key in ("id", "url", "routeAllRequests", "additionalRoutes"))
+            for step in site.get("steps") or []]
+
+
+def _others_unchanged(client, before, domain_id):
+    """Every site on the host before the Save is still there with each of its old steps. New ones are ignored."""
+    rows = _inventory(client)
+    for key, held in before.items():
+        site = rows.get(key) or {}
+        now = _held(site)
+        if site.get("domainId") != domain_id or any(step not in now for step in held):
+            raise InstallationBlocked("Another site on this domain changed while your page was attached; "
+                                      "nothing of ours touched it. Send this to your operator.")
+
+
+def _reconcile(client, plan, capture, record, before=None):
     _connected(client, capture, record.get("domains"))
     rows = _inventory(client)
     target = rows.get(capture["funnelId"])
@@ -548,6 +626,9 @@ def _reconcile(client, plan, capture, record):
         _conflicts(row, {"path": root})
     if not target.get("domainId"):
         _clearance(client, capture, linked, root)
+        if before is not None:
+            before.clear()
+            before.update({row["_id"]: _held(row) for row in linked})
     for redirect in _inventory(client, redirects=True).values():
         host = redirect.get("domain")
         if not isinstance(host, str) or not host or "*" in host:
@@ -575,10 +656,11 @@ def _lookup(page, ui, client, capture):
     if not isinstance(rows, list) or any(not isinstance(row, dict) or row.get("locationId") != client.location
                                         or row.get("funnelId") != funnel for row in rows):
         raise InstallationBlocked("The independently reopened campaign route is unavailable")
-    selected = [row for row in rows if row.get("type") == "step" and (row.get("typeId") == step or (
-        str(row.get("domain", "")).lower() == capture["host"]
-        and str(row.get("path", "")).rstrip("/").lower() == capture["path"].lower()))]
+    selected = [row for row in rows if row.get("type") == "step" and row.get("typeId") == step
+                or str(row.get("domain", "")).lower() == capture["host"] and _uses(row, capture["path"])]
     if (len(selected) != 1 or selected[0].get("deleted") is not False or selected[0].get("typeId") != step
+            or not all(map(_lowercase_agrees, rows))
+            or selected[0].get("type") != "step" or selected[0].get("action") is not None
             or selected[0].get("domain") != capture["host"] or selected[0].get("path") != capture["path"]):
         raise InstallationBlocked("Native step lookup did not return the exact selected hostname and path")
 

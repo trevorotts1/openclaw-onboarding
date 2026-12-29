@@ -19,7 +19,21 @@ The writer needs the existing Skill 6 environment including AD_TO_TEXT_CHROME_PR
 
 Keep the visit relay on loopback with its own restricted service. Terminate TLS at the edge. Allow only the exact public POST route with origin, rate, body and timeout limits. The relay must reach the registered Command Center origin over HTTPS. For Access-protected hosts route only signed service POSTs via a trusted private network to that same origin. Preserve the original Host, strip public credentials and keep all owner routes behind the usual sign-in. No browser cookie, Authorization header or Origin header belongs on service calls.
 
-Use [EVENTS.md](EVENTS.md) for the receiver socket, signed source, guard, retention and independent reader. Monitor the four service identities, private status counts, daily cursor freshness and durable write receipts. On interruption close intake, reconnect the state volume and reconcile previous writes before restarting the affected worker. Never clear a journal to restart a stalled action.
+Use [EVENTS.md](EVENTS.md) for the receiver socket, signed source, guard, retention and independent reader. Monitor the four service identities, private status counts, daily cursor freshness and durable write receipts. On interruption close intake, reconnect the state volume and reconcile previous writes before restarting the affected worker. Never clear a journal to restart a stalled action. The receiver still stores a signed STOP when its route is switched off, past expiresAt or not observed for 24 hours, and hands it to Command Center to observe only; no other text uses such a route. Keep the entry in the route file: a STOP for a line that no entry names is not handed on, and if the post to Command Center fails or is refused with an error the row stays `stop` and is retried.
+
+## Keep a route answering
+
+A route entry stops being claimed 23 hours after it is stamped. `route_keep.py` stamps it again, one campaign per command, only while the entry is enabled and Command Center's own record still has that campaign live at the same revision with enrollment open. Pause, stop, archive and a new revision leave the file untouched, so the entry runs out. It never enables an entry and changes only `observedAt` and `expiresAt`.
+
+Schedule it every hour with the host's scheduler, after the campaign is published, with absolute paths, under the receiver's service account:
+
+```
+17 * * * * /ABSOLUTE/python3 -B /ABSOLUTE/87-ad-to-text-system/route_keep.py /ABSOLUTE/receiver.json /ABSOLUTE/command-center.db CAMPAIGN_ID
+```
+
+The second path is the Command Center database (its `DATABASE_PATH`), opened read only, so this runs on the box that holds it. The command prints `renewed` and exits 0, or prints `disabled`, `not-live` or `changed` and exits 1 without writing; any other failure also writes nothing. Alert on repeated non-zero exits: a live campaign stops answering 23 hours after its last renewal. The box, Command Center, the receiver, its front door and the sending line must all stay up as well. A campaign on a private source also needs that source to keep answering.
+
+After editing the routes file by hand, read it back: an hourly run that lands in the same instant as the save can replace it.
 
 ## Dedicated visitor relay
 

@@ -1415,6 +1415,9 @@ class ExternalLifecycleTests(unittest.TestCase):
         armable = patch.object(crm, "ARMABLE_RESPONDERS", RESPONDERS)
         armable.start()
         self.addCleanup(armable.stop)
+        proven = patch("crm.dnd.valid_proof", return_value=True)
+        proven.start()
+        self.addCleanup(proven.stop)
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name).resolve()
         self.state = _make_state(self.root, responder="openclaw")
@@ -1787,12 +1790,91 @@ class ExternalWorkerTests(unittest.TestCase):
         return job
 
     def test_no_external_responder_can_be_armed(self):
+        self.assertEqual(crm.ARMABLE_RESPONDERS, ())  # until the sealed stop check passes
         for responder in RESPONDERS:
             state = _make_state(self.root, "arm-" + responder, responder=responder)
             plan, job = _external_plan(state, responder)
             with self.subTest(responder=responder), patch.dict(os.environ, _state_env(state)), \
                     self.assertRaisesRegex(InstallationBlocked, "cannot be armed"):
                 crm._require_external_install_responder(job, plan)
+
+    @patch.object(crm, "ARMABLE_RESPONDERS", ("openclaw",))  # the proof gate, for when openclaw is let back in
+    def test_openclaw_is_armed_only_with_a_live_stop_proof_and_sender_pro_never(self):
+        import time
+        from crm import dnd
+        for responder in RESPONDERS:
+            state = _make_state(self.root, "proof-" + responder, responder=responder)
+            plan, job = _external_plan(state, responder)
+            _write_private(state / "stop-enforcement.json", {
+                "schema": dnd.SCHEMA, "locationId": LOCATION, "number": LINE,
+                "observedAt": int(time.time()), **dict.fromkeys(dnd.FLAGS, True)})
+            with self.subTest(responder=responder), patch.dict(os.environ, _full_identity_env(state)):
+                if responder == "openclaw":
+                    crm._require_external_install_responder(job, plan)
+                else:
+                    with self.assertRaisesRegex(InstallationBlocked, "cannot be armed"):
+                        crm._require_external_install_responder(job, plan)
+
+    def _adopt(self, responder, *, proven):
+        """Run the real worker and the real reconcile_import over an imported deployment."""
+        import time
+        from crm import captured, dnd
+        state = _make_state(self.root, f"adopt-{responder}-{proven}", responder=responder)
+        job = self._worker_job(conversationResponder=responder,
+                               responderDigest=digest(_binding_record(responder)),
+                               adoptionOnly=True, adoptionId="transfer-fixture")
+        with patch.dict(os.environ, _state_env(state)):
+            plan = crm.plan.install_plan(job, FRAGMENT)
+        saved = _external_bindings(
+            plan, responder, plan["responderDigest"], mediaFolderId="media-folder-fixture",
+            workflowFolderId="workflow-folder-fixture", url=plan["url"], fragment=FRAGMENT,
+            pageContentDigest=hashlib.sha256(FRAGMENT.encode()).hexdigest(),
+            workflowDigest="b" * 64, skill44Receipt="d" * 64)
+        saved.pop("bindingDigest", None)
+        job["bindings"] = {**saved, "imported": True, "transferId": "transfer-fixture"}
+        observed = {**{key: saved[key] for key in (
+            "funnelFolderId", "mediaFolderId", "workflowFolderId", "funnelId", "pageId", "stepId",
+            "workflowId", "url", "skill44Receipt", "workflowDigest")},
+            "published": True, "singleResponder": True, "planDigest": job["planDigest"],
+            "contentDigest": plan["fragmentDigest"]}
+        if proven:
+            _write_private(state / "stop-enforcement.json", {
+                "schema": dnd.SCHEMA, "locationId": LOCATION, "number": LINE,
+                "observedAt": int(time.time()), **dict.fromkeys(dnd.FLAGS, True)})
+        posts = []
+
+        def fake_post(action, data, signed=False, **kwargs):
+            posts.append((action, copy.deepcopy(data)))
+            if action == "claim":
+                return {"job": copy.deepcopy(job), "fence": FENCE}
+            return {"ok": True, "receipt": "receipt-fixture"}
+
+        with patch.dict(os.environ, _full_identity_env(state)), \
+                patch.object(worker, "state", return_value=self.worker_root), \
+                patch.object(worker, "service_scope", return_value=self.identity), \
+                patch.object(worker, "post", side_effect=fake_post), \
+                patch.object(crm, "_verify_readiness", return_value=None), \
+                patch.object(crm, "verify_domain", return_value=None), \
+                patch.object(crm.provider, "managed_client",
+                             return_value=FakeBridge(plan, _binding_record(responder))), \
+                patch.object(captured, "run_capture", return_value=observed), \
+                patch.object(notices, "bind_page_task", return_value=None):
+            worker.install_one()
+        opened = [data["operation"] for action, data in posts if action == "deployment"]
+        final = [data["final"] for _, data in posts if data.get("final")]
+        stopped = [json.loads(path.read_text()) for path in self.worker_root.glob("*/interruption.json")]
+        for path in self.worker_root.glob("*/interruption.json"):
+            path.unlink()
+        return [(item["stage"], item["kind"]) for item in stopped], opened, final
+
+    @patch.object(crm, "ARMABLE_RESPONDERS", ("openclaw",))
+    def test_import_adoption_opens_nothing_unless_the_responder_is_armable(self):
+        for responder, proven in (("openclaw", False), ("crm_sender_pro", True)):
+            with self.subTest(responder=responder):
+                self.assertEqual(self._adopt(responder, proven=proven),
+                                 ([("tracking", "InstallationBlocked")], [], ["Needs attention"]))
+        self.assertEqual(self._adopt("openclaw", proven=True),
+                         ([], ["deployment-prepare", "deployment-open"], ["Published"]))
 
     def test_install_one_rejects_bad_external_state_binding_before_claim_and_provider(self):
         bad = _make_state(self.root, "worker-bad-binding", responder="openclaw",
