@@ -49,6 +49,7 @@ import subprocess
 import sys
 import time
 import uuid
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 try:
@@ -4696,7 +4697,8 @@ def _spend_limit(order, asked, multiplier):
             SimpleNamespace(order=order, items=items),
             order["length_s"] * (2 if order["shape"] == "both" else 1))["usd"]
         if usd:
-            return round(usd * multiplier, 2)
+            # half a cent goes up, as on the page: the limit is the number the client was shown
+            return float((Decimal(str(usd)) * Decimal(str(multiplier))).quantize(Decimal("0.01"), ROUND_HALF_UP))
     return 0.0
 
 
@@ -4754,9 +4756,12 @@ def engine_order(run_dir, saved=None, studio=None):
         return [here.get(one) or "intake/uploads/%s.jpg" % one for one in ids]
 
     tv, seconds = said["video_kind"]["n"] == 2, said["length"]["option"]["seconds"]
-    modes = _load(Path(__file__).resolve().parents[3] / "references" / "quality-modes.json")
-    level = next(m for m in modes["modes"] + [modes["ultra"]] if m["label"] == said["quality"]["text"])
+    ladder = _engine_part("ladder")
+    version, level = next((version, m) for version in (ladder.CARD_VERSION, ladder.LEGACY_CARD_VERSION)
+                          for m in ladder.quality_rows({"quality_card_version": version})     # a saved Ultra: the old card
+                          if m["label"] == said["quality"]["text"])
     order = {"video": "tv" if tv else "music", "length_s": seconds, "quality": level["id"],
+             "quality_card_version": version,
              "takes_per_clip": level.get("takes_per_piece", 1), "characters": said["characters"]["n"],
              "places": math.ceil(seconds / PLACE_EVERY_S), "products": 1,
              "shape": SHAPES[said["shape"]["n"] - 1], "title": _title(said["offer"]["text"]),

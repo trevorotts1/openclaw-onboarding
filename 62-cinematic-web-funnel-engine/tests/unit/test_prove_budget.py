@@ -133,8 +133,15 @@ class ForecastGateTests(ProveBudgetTestCase):
         self.assertTrue(passed)
         self.assertIn("total_estimated_usd=0.15", detail)
 
+    def test_happywan_scene_is_forecast_at_its_default_480p_rate(self) -> None:
+        for model_id in ("kie-happywan-video", "kie-gemini-omni-video"):  # the second is an old scene plan
+            self._write_scene_plan(model_id=model_id)
+            passed, detail = pb.evaluate_forecast(self.tmp)
+            self.assertTrue(passed, detail)
+            self.assertIn("total_estimated_usd=0.4", detail)
+
     def test_fails_when_a_scene_targets_an_unpriced_model(self) -> None:
-        self._write_scene_plan(model_id="kie-gemini-omni-video")
+        self._write_scene_plan(model_id="no-such-model")
         passed, detail = pb.evaluate_forecast(self.tmp)
         self.assertFalse(passed)
         self.assertIn("scene-01", detail)
@@ -285,21 +292,23 @@ class PaidCallGateEightPreconditionsTests(ProveBudgetTestCase):
         self.assertFalse(result.passed)
         self.assertFalse(self._names(result)["model_registry_resolves"])
 
-    def test_cost_estimate_exists_precondition_rejects_unverified_price(self) -> None:
+    def test_cost_estimate_exists_precondition_rejects_a_size_with_no_listed_price(self) -> None:
         self._lock_intake()
-        self._write_scene_plan(model_id="kie-gemini-omni-video")
+        self._write_scene_plan(model_id="kie-happywan-video")
         self._approve()
-        result = self._call(model_id="kie-gemini-omni-video")
-        self.assertFalse(result.passed)
-        self.assertFalse(self._names(result)["cost_estimate_exists"])
+        for size in ("default", "360p", "1080p", "4k"):
+            result = self._call(model_id="kie-happywan-video", resolution=size)
+            self.assertFalse(result.passed, size)
+            self.assertFalse(self._names(result)["cost_estimate_exists"], size)
 
     def test_cost_estimate_exists_accepts_listed_per_second_rate(self) -> None:
         self._lock_intake()
-        self._write_scene_plan(model_id="kie-gemini-omni-video")
+        self._write_scene_plan(model_id="kie-happywan-video")
         self._approve()
-        result = self._call(model_id="kie-gemini-omni-video", resolution="720p")
-        self.assertTrue(self._names(result)["cost_estimate_exists"])
-        self.assertAlmostEqual(result.estimated_cost_usd, 0.36)
+        for size, usd in (("480p", 0.40), ("720p", 0.80)):
+            result = self._call(model_id="kie-happywan-video", resolution=size)
+            self.assertTrue(result.passed, size)
+            self.assertAlmostEqual(result.estimated_cost_usd, usd)
 
     def test_budget_cap_exists_precondition_specifically(self) -> None:
         self._lock_intake()

@@ -31,13 +31,13 @@ TAKE_BOTH = {
     "pixverse-v6/transition": ("first_frame_image_url", "last_frame_image_url"),
     "hailuo/02-image-to-video-standard": ("image_url", "end_image_url"),
     "hailuo/02-image-to-video-pro": ("image_url", "end_image_url"),
-    "google/gemini-omni-flash-1-1": ("first_frame_url", "last_frame_url"),
+    "happywan/video": ("first_frame_url", "last_frame_url"),
 }
 START_ONLY = ("happyhorse-1-1/image-to-video",
               "happyhorse/image-to-video", "runway",
               "hailuo/2-3-image-to-video-pro", "omnihuman-2-0")
 UNDETERMINED = ("kling-3.0-omni/image-to-video", "pixverse-v6/image-to-video",
-                "gemini-omni-video", "some/new-model")
+                "some/new-model")
 
 
 def test_models_that_take_two_pictures():

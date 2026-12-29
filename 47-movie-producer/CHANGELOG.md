@@ -1,5 +1,10 @@
 # Changelog — Skill 47 (Movie Producer / Automated Video Production)
 
+## v15.2.32 - 2026-12-29 - INSTRUCTIONS re-stamped for the embedded Kie shared-file block (#5132)
+
+- `INSTRUCTIONS.md`: restored the #5132 wording for the third generated, hash-locked block (`shared-utils/prompt_policy.py`, `shared-utils/kie_counter.py`, `75-drama-song-ad-factory/references/speed-limits.json`); installed copies always win, and changes to any of those three files require re-running `scripts/embed_kie_client.py`.
+- Version bump v15.2.31 -> v15.2.32: `skill-version.txt`, `SKILL.md` frontmatter.
+
 ## v15.2.31 - 2026-12-29 - main merged (v15.2.28 HappyWan default): embedded Skill 74 client rebuilt from v1.1.42
 
 - `kie-adapters/tools/graphics/kie_image.py`: regenerated after merging main; carries the HappyWan default from #5121 (v15.2.28) and the Skill 74 client v1.1.42 (a Gemini Omni video request runs as `happywan/video`, 480P default, 720P at most). `embed_kie_client.py --check` OK.

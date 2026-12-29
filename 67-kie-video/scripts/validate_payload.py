@@ -76,7 +76,7 @@ def validate_duration_against_window(dur_sec, window, errors, warnings):
       [3, 15]                    JSON array range -> bounds check (kling-3.0-omni I2V/R2V, seedance-2-mini)
       "2-30s (or -1 auto)"       range string     -> bounds check
       "5s or 10s ('5', '10')"    discrete or-list -> membership required (kling 2.5 turbo, runway)
-      "4, 6, 8s" / "4, 6, 8, 10s" discrete comma-list -> membership required (veo3, gemini omni)
+      "4, 6, 8s" / "4, 6, 8, 10s" discrete comma-list -> membership required (veo3)
       windows containing "-1"    auto duration allowed for dur_sec == -1
     """
     if dur_sec is None or not window:
@@ -151,8 +151,9 @@ def check_media_refs(model, media_dict, errors, warnings):
         total_imgs += 1
     if "last_frame" in media_dict and media_dict["last_frame"]:
         total_imgs += 1
-    if "image_urls" in media_dict and isinstance(media_dict["image_urls"], list):
-        total_imgs += len(media_dict["image_urls"])
+    for key in ("image_urls", "reference_image_urls"):
+        if isinstance(media_dict.get(key), list):
+            total_imgs += len(media_dict[key])
     if "input_urls" in media_dict and isinstance(media_dict["input_urls"], list):
         total_imgs += len(media_dict["input_urls"])
     if "elements" in media_dict and isinstance(media_dict["elements"], list):
@@ -162,13 +163,16 @@ def check_media_refs(model, media_dict, errors, warnings):
         total_vids += 1
     if "driving_video_url" in media_dict and media_dict["driving_video_url"]:
         total_vids += 1
-    if "video_urls" in media_dict and isinstance(media_dict["video_urls"], list):
-        total_vids += len(media_dict["video_urls"])
+    for key in ("video_urls", "reference_video_urls"):
+        if isinstance(media_dict.get(key), list):
+            total_vids += len(media_dict[key])
 
     if "audio_url" in media_dict and media_dict["audio_url"]:
         total_auds += 1
     if "voice_url" in media_dict and media_dict["voice_url"]:
         total_auds += 1
+    if isinstance(media_dict.get("reference_audio_urls"), list):
+        total_auds += len(media_dict["reference_audio_urls"])
 
     # Check for models where None / 0 media allowed (e.g. pure text-to-video)
     if "None" in max_refs_str and (total_imgs > 0 or total_vids > 0):
@@ -230,7 +234,48 @@ def check_media_refs(model, media_dict, errors, warnings):
         )
 
 
-def validate(payload, model_id_override=None):
+HAPPYWAN = "happywan/video"
+HAPPYWAN_PRIME = "happywan/video-prime"
+HAPPYWAN_MAX = "720P"          # owner order 2026-12-29: 480P unless the client asks for more, 720P at most
+
+def happywan_sizes(model, old_approved=False):
+    """The sizes a HappyWan job may ask for: the model list up to its max_resolution (480P, 720P).
+    An old approved job (before 2026-12-29) keeps every size it was approved on."""
+    sizes = list(model["resolutions"])
+    top = model.get("max_resolution")
+    if not old_approved and top in sizes:
+        sizes = sizes[:sizes.index(top) + 1]
+    return sizes
+
+def check_happywan(model, inp, errors, old_approved=False):
+    """HappyWan's own rules: whole seconds, its field names, frames or references. A new job's
+    size is 480P or 720P in capitals, 720P at most; an already-approved job from before 2026-12-29
+    may keep the 1080P it was approved on (old_approved)."""
+    sizes = happywan_sizes(model, old_approved)
+    top = model.get("max_resolution")
+    if inp.get("resolution") not in sizes:
+        cap = f"; {top} at most" if top and not old_approved else ""
+        errors.append(f"{HAPPYWAN} needs resolution {' or '.join(sizes)} in capitals "
+                      f"({model['default_resolution']} unless the client asks for more{cap}; left out, KIE makes 1080P); "
+                      f"got {inp.get('resolution')!r}")
+    unknown = sorted(set(inp) - set(model["allowed_input_fields"]))
+    if unknown:
+        errors.append(f"{HAPPYWAN} has no field {', '.join(unknown)}; its fields are {', '.join(model['allowed_input_fields'])}")
+    dur = inp.get("duration")
+    if dur is not None and type(dur) is not int:
+        errors.append(f"{HAPPYWAN} duration must be a whole number of seconds; got {dur!r}")
+    references = [k for k in inp if k.startswith("reference_") and k.endswith("_urls") and inp[k]]
+    if references and (inp.get("first_frame_url") or inp.get("last_frame_url")):
+        errors.append(f"{HAPPYWAN} does not take a first or last frame together with {', '.join(references)}")
+    task = inp.get("reference_task_type")
+    if task in ("edit", "extend") and not inp.get("reference_video_urls"):
+        errors.append(f"{HAPPYWAN} {task} needs a reference video")
+    if task == "edit" and dur not in (None, -1):
+        errors.append(f"{HAPPYWAN} edit takes only duration -1; got {dur!r}")
+
+def validate(payload, model_id_override=None, old_approved=False):
+    """Validate one payload. old_approved=True is only for re-checking a job approved before
+    2026-12-29 (it may keep 1080P or happywan/video-prime); a new job is refused both."""
     registry, by_id = load_registry()
     errors = []
     warnings = []
@@ -274,6 +319,21 @@ def validate(payload, model_id_override=None):
         return {
             "valid": False,
             "model_id": None,
+            "api_family": api_family,
+            "errors": errors,
+            "warnings": warnings,
+            "checked": checked,
+        }
+
+    if isinstance(model_name, str) and re.match(r"(google/)?gemini-omni", model_name):
+        errors.append(f"{model_name} is no longer used: send model {HAPPYWAN} instead")
+        checked["model"] = model_name = HAPPYWAN
+
+    if model_name == HAPPYWAN_PRIME and not old_approved:
+        errors.append(f"{model_name} is no longer used: send model {HAPPYWAN} at 480P or 720P, {HAPPYWAN_MAX} at most")
+        return {
+            "valid": False,
+            "model_id": model_name,
             "api_family": api_family,
             "errors": errors,
             "warnings": warnings,
@@ -428,6 +488,8 @@ def validate(payload, model_id_override=None):
 
     # 5. Media refs check
     check_media_refs(model, inp, errors, warnings)
+    if model_name == HAPPYWAN:
+        check_happywan(model, inp, errors, old_approved)
 
     # 6. Auth env check
     auth_env = model.get("auth_env", "KIE_API_KEY")
@@ -642,26 +704,37 @@ def selftest():
             False,
             "not in supported options",
         ),
-        # 13. Discrete or-list window: gemini omni dur 10 -> valid
-        (
-            "Gemini omni discrete dur 10",
-            {
-                "model": "gemini-omni-video",
-                "input": {"prompt": "A", "duration": 10, "resolution": "1080p"},
-            },
-            True,
-            None,
-        ),
-        # 14. Discrete or-list window: gemini omni dur 12 -> error
-        (
-            "Gemini omni discrete dur 12",
-            {
-                "model": "gemini-omni-video",
-                "input": {"prompt": "A", "duration": 12, "resolution": "1080p"},
-            },
-            False,
-            "not in supported options",
-        ),
+        # 13. HappyWan: capital 480P / 720P, whole seconds from 2 to 45 or -1, its own field names
+        ("HappyWan 480P with two frames", {"model": "happywan/video", "input": {
+            "prompt": "A", "duration": 45, "resolution": "480P", "first_frame_url": "u1", "last_frame_url": "u2"}}, True, None),
+        ("HappyWan 720P with references", {"model": "happywan/video", "input": {
+            "prompt": "A", "duration": 2, "resolution": "720P", "reference_image_urls": ["u"] * 50}}, True, None),
+        ("HappyWan edit", {"model": "happywan/video", "input": {
+            "prompt": "A", "duration": -1, "resolution": "480P", "reference_task_type": "edit",
+            "reference_video_urls": ["v"], "aspect_ratio": "adaptive"}}, True, None),
+        ("HappyWan edit with a length", {"model": "happywan/video", "input": {
+            "duration": 5, "resolution": "480P", "reference_task_type": "edit", "reference_video_urls": ["v"]}}, False, "only duration -1"),
+        ("HappyWan 1080P allowed for an old approved job", {"model": "happywan/video", "input": {"duration": 5, "resolution": "1080P"}}, True, None, {"old_approved": True}),
+        ("HappyWan 1080P refused for a new job", {"model": "happywan/video", "input": {"duration": 5, "resolution": "1080P"}}, False, "720P at most"),
+        ("HappyWan 4K refused for a new job", {"model": "happywan/video", "input": {"duration": 5, "resolution": "4K"}}, False, "480P or 720P"),
+        ("HappyWan 360P refused", {"model": "happywan/video", "input": {"duration": 5, "resolution": "360P"}}, False, "in capitals"),
+        ("HappyWan small letters refused", {"model": "happywan/video", "input": {"duration": 5, "resolution": "480p"}}, False, "in capitals"),
+        ("HappyWan size left out refused", {"model": "happywan/video", "input": {"duration": 5}}, False, "in capitals"),
+        ("HappyWan 46 seconds refused", {"model": "happywan/video", "input": {"duration": 46, "resolution": "480P"}}, False, "outside supported range"),
+        ("HappyWan text duration refused", {"model": "happywan/video", "input": {"duration": "5", "resolution": "480P"}}, False, "whole number"),
+        ("HappyWan 51 pictures refused", {"model": "happywan/video", "input": {
+            "duration": 5, "resolution": "480P", "reference_image_urls": ["u"] * 51}}, False, "exceeds max_reference_images 50"),
+        ("HappyWan frame with reference refused", {"model": "happywan/video", "input": {
+            "duration": 5, "resolution": "480P", "first_frame_url": "u", "reference_image_urls": ["u"]}}, False, "together with"),
+        ("HappyWan with a Gemini Omni field refused", {"model": "happywan/video", "input": {
+            "duration": 5, "resolution": "480P", "character_ids": ["c"]}}, False, "has no field character_ids"),
+        ("HappyWan Prime old job still validates", {"model": "happywan/video-prime", "input": {"duration": 8, "resolution": "480P"}},
+         True, None, {"old_approved": True}),
+        ("HappyWan Prime refused for a new job", {"model": "happywan/video-prime", "input": {"duration": 8, "resolution": "480P"}},
+         False, "no longer used: send model happywan/video"),
+        # 14. An old Gemini Omni payload resolves to HappyWan and is told so; it is never passed as it stands
+        ("Gemini Omni payload", {"model": "gemini-omni-video", "input": {"duration": 8, "resolution": "480P"}},
+         False, "no longer used: send model happywan/video"),
         # 15. Kling 2.5 turbo discrete window dur 7 -> error (previously warning-only)
         (
             "Kling turbo discrete dur 7",
@@ -854,11 +927,13 @@ def selftest():
     saved_adapter = os.environ.get("KIE_LIVE_ADAPTER_PATH")
     os.environ["KIE_LIVE_ADAPTER_PATH"] = ""  # hermetic: no sibling adapter, no network
     test_cases += _adapter_cases()
-    for name, payload, exp_valid, exp_err in test_cases:
+    for case in test_cases:
+        name, payload, exp_valid, exp_err = case[:4]
+        more = case[4] if len(case) > 4 else {}
         if name.startswith("ADAPTER:"):
             payload, answer = payload
             os.environ["KIE_LIVE_ADAPTER_PATH"] = _fake_adapter(answer)
-        res = validate(payload)
+        res = validate(payload, **more)
         os.environ["KIE_LIVE_ADAPTER_PATH"] = ""
         if res["valid"] != exp_valid:
             failures.append(f"FAIL {name}: expected valid={exp_valid} got {res['valid']} ({res['errors']})")
@@ -888,6 +963,8 @@ def main(argv=None):
     parser.add_argument("--file", help="path to JSON payload file")
     parser.add_argument("--model", help="canonical_model_id override")
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--old-approved", action="store_true",
+                        help="re-check a job approved before 2026-12-29 (may keep 1080P or happywan/video-prime)")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -918,7 +995,7 @@ def main(argv=None):
         print(json.dumps(out, indent=2, sort_keys=True))
         return 1
 
-    res = validate(data, model_id_override=args.model)
+    res = validate(data, model_id_override=args.model, old_approved=args.old_approved)
     print(json.dumps(res, indent=2, sort_keys=True))
     return 0 if res["valid"] else 1
 

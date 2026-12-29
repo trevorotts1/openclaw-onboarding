@@ -94,7 +94,7 @@ def _cwd(pid):
 
 
 def _linked_engine(pid, command, folder, engine):
-    """A python process whose script path, through a link, is this folder's old engine."""
+    """A python process whose script path, through a symlink or a hard link, is this folder's old engine."""
     targets = {os.path.realpath(os.path.join(folder, e)) for e in engine
                if os.path.isfile(os.path.join(folder, e))}
     cwd = None
@@ -108,7 +108,7 @@ def _linked_engine(pid, command, folder, engine):
             path = os.path.join(cwd, tail[:end])
             if not os.path.isfile(path):
                 continue
-            if os.path.islink(path) and any(os.path.samefile(path, target) for target in targets):
+            if any(os.path.samefile(path, target) for target in targets):
                 return True
     return False
 

@@ -232,7 +232,8 @@ class Studio:
             (skills / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(SKILL.parent / rel, skills / rel)
         (self.skill / "references").mkdir(parents=True, exist_ok=True)
-        shutil.copy(SKILL / "references" / "quality-modes.json", self.skill / "references")
+        for card in ("quality-modes.json", "quality-modes-legacy.json"):
+            shutil.copy(SKILL / "references" / card, self.skill / "references")
         self.skills, self.runs = skills, itertools.count()
         self.env = {"DS_ADMIN_KEY": ADMIN}
         self.world = self.new_world()

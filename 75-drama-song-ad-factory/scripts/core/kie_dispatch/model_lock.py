@@ -46,7 +46,6 @@ ALLOWED_VIDEO_MODELS = (
     "minimax-h3/image-to-video",
     "minimax-h3/*",
     "kling-3.0-omni/*",
-    "google/gemini-omni-flash-1-1",
     "wan/3-0-video",
     "kling-3.0/video",
     "happywan/video",
@@ -55,6 +54,13 @@ ALLOWED_VIDEO_MODELS = (
 # Decision 5 default: MiniMax H3 768P - the id price-menu.md names for the
 # family ("minimax-h3/*"); the card's per-member picks stay in the family.
 DEFAULT_VIDEO_MODEL = "hailuo/02-image-to-video-*"
+
+def current_model(model):
+    """The model a saved choice is made with today: a saved Gemini Omni id is
+    HappyWan now (owner order 2026-12-29). Every other id is itself."""
+    if "gemini-omni" in str(model or ""):
+        return "happywan/video"
+    return model
 
 # Lip-sync is not a menu video model and is not a choice: Trevor fixed it to
 # OmniHuman 2.0 on every run, talking or singing, with no alternative and no
@@ -242,7 +248,7 @@ def lock_run_model(state_store, run_id, model=None):
     (the card only ever offers menu models). Re-locking
     the same run replaces the choice (the card is the single writer).
     """
-    chosen = model or DEFAULT_VIDEO_MODEL
+    chosen = current_model(model) or DEFAULT_VIDEO_MODEL
     assert_allowed(chosen)                      # never lock an off-menu id
     con = sqlite3.connect(_db(state_store), timeout=30)
     try:
@@ -276,7 +282,7 @@ def read_locked_model(state_store, run_id):
             row = con.execute(
                 "SELECT model FROM %s WHERE run_id=?" % LOCK_TABLE,
                 (run_id,)).fetchone()
-            return row[0] if row else None
+            return current_model(row[0]) if row else None
         finally:
             con.close()
     except sqlite3.Error:

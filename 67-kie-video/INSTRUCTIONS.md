@@ -67,7 +67,7 @@ Run normalizer on natural-language model mentions:
 
 Mappings: "Kling O3" -> kling-3.0-omni, "Wan 3 Prime" -> wan-3-0, "Seed Dance" -> bytedance,
 "Mini Max" / "Hailuo" -> minimax-h3, "Happy Horse 1.1" -> happyhorse-1-1,
-"Gemini Omni" -> gemini-omni-video, "Veo 3.1" -> veo3_lite.
+"Happy Wan" / "Gemini Omni" (no longer used) -> happywan, "Veo 3.1" -> veo3_lite.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 STEP 2: SELECT THE MODEL
@@ -82,7 +82,7 @@ Routing policy:
   - Long-form (>15s to 30s): `wan/3-0-video` (or `wan/3-0-video-prime`)
   - Multi-shot Storyboards: `kling-3.0-omni/text-to-video` or `kling-3.0/video`
   - 2K Native Resolution: `minimax-h3/text-to-video`
-  - Character Consistency / Slots: `gemini-omni-video`
+  - Character Consistency / Slots: `happywan/video` at 480P (720P at most; sizes in capitals, always sent)
   - Video Editing / Repainting: `wan/2-7-videoedit`
   - Motion Transfer (Puppeteer): `kling-3.0/motion-control`
   - Short + Cheap: `kling/v2-5-turbo-text-to-video-pro` or `kling/v2-5-turbo-image-to-video-pro`
