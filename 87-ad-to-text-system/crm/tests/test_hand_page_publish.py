@@ -346,6 +346,12 @@ class HandPagePublishTests(unittest.TestCase):
             done = publication.page_operation(self.client, "page-publish", self.plan, self.bindings, False)
         self.assertEqual((done["published"], done["pageContentDigest"]), (True, digest))
 
+    def test_the_editor_that_downloads_nothing_still_proves_the_hand_publish(self):
+        self.yes()
+        self.page, self.ui = base.fake_editor(CODE, seen=False, replies=[
+            base.reply("/funnels/page/page1", record()), base.builder_reply()])
+        self.assertEqual(self.step()["id"], "page1")
+
     def test_every_editor_open_uses_the_address_that_loads(self):
         self.yes()
         self.assertEqual(publication.ready(self.client, "page-publish", self.plan, self.bindings)["editorUrl"], EDITOR)
@@ -354,7 +360,7 @@ class HandPagePublishTests(unittest.TestCase):
         stored = EDITOR.replace("/location/", "/v2/location/")  # saved by an earlier build or by the CRM's own tab
         self.editor()
         native.read_draft(self.page, self.ui, {"location_id": "loc", "location_name": "Account",
-                                               "start_url": stored}, "page1")
+                                               "start_url": stored}, "page1", self.bindings)
         self.assertEqual(self.page.goto.call_args.args[0], EDITOR)
         self.ui.validate_job.return_value = {"steps": [{}]}
         capture = {"editorUrl": stored, "evidenceRef": "e", "readback": [{"action": "expect_text"}]}
