@@ -35,6 +35,8 @@ def _load_skill6():
 _PAGE_DATA = {"sections", "settings", "general", "pageStyles", "trackingCode", "fontsForPreview", "popups",
               "popupsList"}
 _TRACKING = {"head", "body", "headerCode", "footerCode"}
+_EDITOR_ONLY_KEYS = {"tabletStyles", "tabletWrapper", "classStr", "hideTablet"}
+_SECTION_ID_KEYS = {"pageId", "funnelId", "locationId"}
 # The hosts whose GETs the editor's own answers are taken from, besides the CRM's own.
 CRM_API_HOSTS = ("backend.leadconnectorhq.com", "services.leadconnectorhq.com")
 
@@ -103,7 +105,9 @@ def _beyond_the_code_block(data):
     if not isinstance(sections, list) or len(sections) != 1 or items != [("element", "custom-code")]:
         found.add("sections or items other than the one code block")
     known, kinds, styles = _recorded_pages(_skill6_root())
-    found |= {f"an unknown field ({name})" for name in _unknown_fields(data, known, kinds)}
+    found |= {f"an unknown field ({name})" for name in _unknown_fields(data, known, kinds)
+              if name.rsplit(".", 1)[-1] not in _EDITOR_ONLY_KEYS
+              and name not in {"sections[]." + key for key in _SECTION_ID_KEYS}}
     if not isinstance(data["pageStyles"], str) or _css_rules(data["pageStyles"]) not in styles:
         found.add("page styles the build did not write")
     nodes = [data]
@@ -195,12 +199,14 @@ def _check_saved(downloads, answers, records, expected):
             raise InstallationBlocked("The editor's two copies of the saved page disagree")
     elif not downloads:
         raise InstallationBlocked("The editor's saved page data was not seen, so its tracking code cannot be checked")
+    return built[0] if answers else copies[0]
 
 
 def read_draft(page, ui, scope, page_id, bindings):
     """Read the saved draft from a fresh load of its editor (scope["start_url"]). None while it is still blank.
 
-    (code element id, saved code) only when the page holds that one element and no page code of its own.
+    (code element id, saved code, checked saved page data) only when the page holds that one element
+    and no page code of its own.
     """
     loaded, answered, records = [], [], []
     hosts = (*CRM_API_HOSTS, urlsplit(scope["start_url"]).netloc)
@@ -256,9 +262,9 @@ def read_draft(page, ui, scope, page_id, bindings):
         saved = frame.get_by_role("dialog", name="UI Modal", exact=True).get_by_role("textbox").input_value()
     finally:
         page.remove_listener("response", keep)
-    _check_saved(loaded, answered, records, {"pageId": page_id, "locationId": scope["location_id"],
+    checked = _check_saved(loaded, answered, records, {"pageId": page_id, "locationId": scope["location_id"],
                                              "funnelId": bindings.get("funnelId"), "stepId": bindings.get("stepId")})
-    return element_id, saved
+    return element_id, saved, checked
 
 
 @contextmanager
@@ -473,13 +479,14 @@ def draft_page(bridge, plan, readiness, fragment, state):
             draft = read_draft(page, ui, {**workspace, "start_url": shell["editorUrl"]}, shell["id"], bindings)
             if draft is None:
                 return None
-            element_id, saved = draft
+            element_id, saved, checked = draft
             if "page-content" not in state.state["operations"]:
                 raise InstallationBlocked("An unbound Code block is already on this page")
             if saved != fragment:
                 raise InstallationBlocked("Saved native Code fragment differs from the approved revision")
             if not bridge.read_page_metadata(plan, bindings, seo, page=page):
                 raise InstallationBlocked("Saved page metadata could not be independently reconciled")
+            bridge.saved_page_data = checked
             return {"id": shell["id"], "contentDigest": content, "codeElementId": element_id}
 
         def content_write(_key):
