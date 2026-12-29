@@ -6,7 +6,7 @@ import hashlib
 import importlib
 from pathlib import Path
 import re
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from .domain import IN_RUN, page_record, recipe_values
 from .fence import require_fence
@@ -14,6 +14,10 @@ from .highlevel import native_id
 from .journal import InstallationBlocked, NoRecipe, WriteRefused
 from .native import _load_skill6, editor_address, managed_page, read_draft
 from .plan import https, identity, valid_page_fields
+
+
+class _CheckStuck(InstallationBlocked):
+    """Cloudflare's browser check never gave way to the page."""
 
 
 def _field(record, path):
@@ -123,20 +127,60 @@ def _require_saved_draft(ui, page, scope, page_id, expected):
         raise InstallationBlocked("The saved draft differs from the approved revision; nothing was published")
 
 
-def _public(plan, fragment, paused):
-    # No CRM credentials, redirects, cookies or execution of landing page scripts.
+def _public(client, plan, fragment, paused):
+    # No CRM credentials, redirects or cookies. Page scripts run only when a browser check forces a browser read.
+    from urllib.error import HTTPError
     from urllib.request import Request, build_opener
     from .guard import NoRedirect
     request = Request(plan["url"], headers={"Cache-Control": "no-cache", "Accept": "text/html"})
-    with build_opener(NoRedirect()).open(request, timeout=15) as response:
-        if (response.status != 200 or response.geturl() != plan["url"]
-                or response.headers.get_content_type() != "text/html"):
-            raise InstallationBlocked("The landing URL did not return its own HTML document")
-        raw = response.read(8388609)
-        result = raw.decode("utf-8") if len(raw) <= 8388608 else None
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=15) as response:
+            if (response.status != 200 or response.geturl() != plan["url"]
+                    or response.headers.get_content_type() != "text/html"):
+                raise InstallationBlocked("The landing URL did not return its own HTML document")
+            raw = response.read(8388609)
+    except HTTPError as error:
+        # Cloudflare's "Just a moment" check is not the page: only a browser can see what is behind it.
+        if error.code != 403 or error.headers.get("cf-mitigated") != "challenge":
+            raise
+        raw = _browser_public(client, plan)
+    result = raw.decode("utf-8") if len(raw) <= 8388608 else None
     if (not result or result.count(fragment) != 1 or
             (paused and re.search(r'href\s*=\s*["\']?\s*sms:', result, re.I))):
         raise InstallationBlocked("The approved URL does not expose exactly the expected live SMS or pause fragment")
+
+
+def _browser_public(client, plan):
+    """The same address rule, read through the managed browser the hand-publish check uses."""
+    url = plan["url"]
+    with managed_page(client, plan) as page:
+        def arrived(response):  # the document that replaces the check: never the check, never a reload of this address
+            to = response.headers.get("location")
+            return (response.request.is_navigation_request() and response.frame == page.main_frame
+                    and response.headers.get("cf-mitigated") != "challenge"
+                    and not (300 <= response.status < 400 and to and urljoin(url, to) == url))
+
+        # A service worker left in the CRM profile would make every later browser lease refuse.
+        page.add_init_script("if (window.ServiceWorkerContainer) ServiceWorkerContainer.prototype.register = "
+                             "() => Promise.reject(new Error('blocked'))")
+        try:
+            with page.expect_response(arrived, timeout=45000) as pending:
+                page.goto(url, wait_until="domcontentloaded", timeout=45000)
+            response = pending.value
+        except Exception as error:
+            if type(error).__name__ != "TimeoutError":
+                raise
+            raise _CheckStuck(
+                f"Cloudflare's browser check on {url} did not clear for the build's browser, so your page could not "
+                "be read; pressing Publish again will not help. Press Retry in Command Center, and if it stops here "
+                "again send this to your operator.") from None
+        # One reload of the same address (Chrome restarting for Cloudflare's Critical-CH header) is not a redirect.
+        before = response.request.redirected_from
+        if (response.status != 200 or response.url != url or response.from_service_worker
+                or before and (before.url != url or before.redirected_from)
+                or response.headers.get("content-type", "").split(";")[0].strip().lower() != "text/html"):
+            raise InstallationBlocked("The landing URL did not return its own HTML document")
+        return response.body()
 
 
 def _page_evidence(page_id):
@@ -255,7 +299,9 @@ def _hand_publish(client, plan, bindings, capture):
     if any(kind not in ("published", "live") for kind in types):
         raise InstallationBlocked(f"The newest saved version of your landing page is not published yet, so {click}")
     try:
-        _public(plan, draft[1], False)
+        _public(client, plan, draft[1], False)
+    except _CheckStuck:  # publishing again cannot clear the check
+        raise
     except Exception:
         raise InstallationBlocked(
             f"{plan['url']} does not serve exactly the approved text button and code yet, so {click}") from None
@@ -333,7 +379,8 @@ def page_operation(client, name, plan, bindings, mutate):
                       observed_at=datetime.now(timezone.utc).isoformat())
         require_published(capture["approvalRef"], actual, location_id=client.location, page_id=bindings["pageId"],
                           evidence_root=capture["evidenceRoot"])
-        paused = name == "page-pause"
-        _public(plan, fragment, paused)
-        return {"url": actual["url"], "published": True, "pausedNotice": paused,
-                "pageContentDigest": expected, "pageVersion": actual["page_version"]}
+    # Outside the editor's browser lease: behind a browser check, this read takes the same lease again.
+    paused = name == "page-pause"
+    _public(client, plan, fragment, paused)
+    return {"url": actual["url"], "published": True, "pausedNotice": paused,
+            "pageContentDigest": expected, "pageVersion": actual["page_version"]}
