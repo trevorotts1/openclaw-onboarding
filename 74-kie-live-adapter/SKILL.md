@@ -10,9 +10,10 @@ description: >
   character max, never below 80 percent) and `latest-family` (the newest GPT
   Image generation becomes the fleet default). Ships in shadow mode by default:
   it observes and records drift but never dispatches a paid job. Submit never
-  chooses or changes a model. Infrastructure skill for skills 66, 67 and 68;
+  chooses or changes a model, except that Gemini Omni video runs as
+  happywan/video (owner order 2026-12-29). Infrastructure skill for skills 66, 67 and 68;
   not a client-facing feature.
-version: v1.1.41
+version: v1.1.42
 priority: MEDIUM
 ---
 
@@ -120,7 +121,7 @@ Set `KIE_LIVE_ADAPTER_MODE` to `off`, `shadow` or `active`. If the variable is u
 
 ## Hard rules
 
-1. `submit` and `run` never pick a different model and never override a pinned model. The caller decides the model and the fallback. The one exception is the owner order of 2026-10-05: the advisory `latest-family` resolver lets Skill 66 follow the newest GPT Image generation (AGENTS.md N43); explicit requests and department pins still win.
+1. `submit` and `run` never pick a different model and never override a pinned model. The caller decides the model and the fallback. The one exception is the owner order of 2026-10-05: the advisory `latest-family` resolver lets Skill 66 follow the newest GPT Image generation (AGENTS.md N43); explicit requests and department pins still win. The other is the owner order of 2026-12-29: Gemini Omni video is no longer used, so a request that names any video id of it (`gemini-omni-video`, `google/gemini-omni-flash-*`, with or without `google/`) runs as `happywan/video` with one plain line in `warnings`: 480P unless more is asked for, 720P at most, and only at a size with a listed price. What HappyWan can not do (`character_ids`, `audio_ids`, `video_list`, `task_id`, a first or last picture together with reference pictures, no length or one outside 2 to 45 seconds) is refused before any spend. `price` and `preflight` answer for `happywan/video` too. The voice and character endpoints (`gemini-omni-audio`, `gemini-omni-character`) are unchanged, and `discover`, `schema` and `catalog` still show KIE's own list.
 2. Never print or log the key. Receipts and errors are redacted. Presence checks print SET or NOT-SET only.
 3. One attempt on a 401 or 403, no retry. The adapter stops and reports.
 4. Check the `code` in the response body. HTTP 200 can carry 401, 402, 404, 422, 429, 433 or 455.
