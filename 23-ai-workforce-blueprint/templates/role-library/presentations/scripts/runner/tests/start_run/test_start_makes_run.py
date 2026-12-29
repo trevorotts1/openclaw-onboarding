@@ -1,9 +1,9 @@
-"""START-RUN: a finished interview becomes a run at start, through the launcher's own path.
+"""START-RUN: a finished interview becomes a run at start, through the runner's own door.
 
 The person's way: the real deck-intake-driver walks every question and
 --complete finalizes it (proven answers, signed transcript, complete ledger).
-No RUN.json exists after that. Then the real launcher dispatch with
-PRESENTATION_ENGINE=new must make the run and reach the first picture
+No RUN.json exists after that. Then the door the intake poller uses
+(runner.doors.openclaw start) must make the run and reach the first picture
 request, with writers and the picture provider replaced by fakes (a
 sitecustomize on PYTHONPATH for the runner subprocess: scripted writer,
 fake picture makers, fake KIE transport under urlopen). No network beyond
@@ -264,11 +264,11 @@ def fake_env(tmp_path, monkeypatch):
 def test_finished_interview_start_makes_run_and_reaches_first_picture(tmp_path, fake_env):
     sys.path.insert(0, str(SCRIPTS))
     run_dir = finished_interview(tmp_path)
-    from presentation_job.launcher import dispatch_new
+    from runner.doors.openclaw import start
 
-    pid = dispatch_new(str(run_dir), "operator", "standard")
+    pid = start(run_dir)
     try:
-        assert pid > 0, "launcher dispatch_new gave back %r" % pid
+        assert pid > 0, "the door gave back %r" % pid
         deadline = time.time() + 120
         seen = []
         while time.time() < deadline:

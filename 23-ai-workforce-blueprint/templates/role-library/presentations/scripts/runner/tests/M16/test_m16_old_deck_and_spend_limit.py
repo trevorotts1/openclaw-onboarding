@@ -55,7 +55,7 @@ def old_deck(monkeypatch, tmp_path, no_price):
 
 
 def _refused(root: Path, words: str) -> None:
-    assert "started by the older slide maker and has to be finished there." in words
+    assert engine_switch.OLD_DECK_WORDS in words
     assert "Nothing was started" in words and "Traceback" not in words
     assert str(root) not in words
     for made in ("RUN.json", "ledger.jsonl", "plan", "runner.log", engine_switch.PID_FILE):

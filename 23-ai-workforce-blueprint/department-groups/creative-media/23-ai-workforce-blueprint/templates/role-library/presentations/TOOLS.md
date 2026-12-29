@@ -43,8 +43,8 @@ bash <SCRIPTS_DIR>/presentation-canonical-entry.sh \
 ```
 
 `build_deck.py` is NEVER invoked directly. `presentation-canonical-entry.sh` is the
-ONE sanctioned command; it runs seven fail-closed gates and then starts the presentation
-engine (`presentation_job.py`), which walks every manifest phase in order. A direct
+ONE sanctioned command; it runs seven fail-closed gates and then starts the slide
+maker (`scripts/runner/runner.py`), which makes every piece the owner asked for. A direct
 `build_deck.py` or `working/*.py` call is blocked by the front-door guard
 (AF-CANONICAL-RENDER-BYPASS).
 
@@ -106,9 +106,9 @@ model is re-oriented, not silently re-run.
 You hand `slides.json`, the pre-authored `working/prompts/slide-NN.txt` rich prompts, and
 an output path to `presentation-canonical-entry.sh`. It runs seven fail-closed gates
 (intake ledger, intake trace, drift, deps, the Skill-48 GHL module co-location, the
-bypass-scan, and the version-hash pin) and then starts the presentation engine
-(`presentation_job.py`), which walks every phase of the manifest in order and, for the
-render phase `P4-RENDER`, dispatches `build_deck.py` — the render is deterministic, with
+bypass-scan, and the version-hash pin) and then starts the slide maker
+(`scripts/runner/runner.py`), which makes every piece the owner asked for and, for the
+pictures, calls `build_deck.py` — the render is deterministic, with
 zero AI judgement at runtime:
 
 1. Validates `slides.json` (fails loud on bad JSON / missing fields / non-unique ordinals)
@@ -266,12 +266,10 @@ entry script:
   --run-dir <RUN_DIR> --slides slides.json --out <OUT>.pptx
 ```
 
-That entry script runs seven fail-closed gates before starting the presentation engine
-(`presentation_job.py`), which walks every phase of the pipeline manifest in order and
-refuses to skip. For a phase a person or an AI role must author, the engine writes a work
-order to `working/work-orders/<phase>.json` and waits for the product; the role produces
-exactly that product and nothing else. `run_signature_deck.py` is used only on a box where
-the engine is not installed, and that is not a full build.
+That entry script runs seven fail-closed gates before starting the slide maker
+(`scripts/runner/runner.py`), which starts each piece when the pieces it needs are done and
+does its own writing and checking. `run_signature_deck.py` is used only when the owner has
+approved it by name, and that is not a full build.
 
 1. **Intake-ledger check** - the interview ledger must exist and be complete.
 2. **Intake-trace check** - intake must be a real conversation, with no owner override.

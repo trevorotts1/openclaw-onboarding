@@ -74,8 +74,6 @@ from presentation_job import model_router  # noqa: E402
 #: stated allocation for OpenRouter.
 OPERATOR_OPENROUTER_PARALLEL = 100
 
-DISPATCHER_SRC = SCRIPTS / "presentation_job" / "dispatcher.py"
-
 
 @pytest.fixture(autouse=True)
 def _isolated_governor(monkeypatch, tmp_path):
@@ -311,37 +309,6 @@ def test_the_429_penalty_also_halves_the_ten_second_window_ceiling():
     finally:
         for lease in leases:
             governor.release(lease)
-
-
-def test_the_openrouter_transport_feeds_the_ramp():
-    """WIRED, not merely implemented. The OpenAI-compatible transport is the
-    one OpenRouter runs through (`dispatch_complete` -> `_openai_compat_
-    complete`), so the 429 and the clean response must both be reported from
-    inside THAT function body, keyed by the ROUTED provider."""
-    src = DISPATCHER_SRC.read_text(encoding="utf-8")
-    lines = src.split("\n")
-
-    def body_of(defline: str) -> str:
-        start = next(i for i, l in enumerate(lines) if l.startswith(defline))
-        end = next((i for i in range(start + 1, len(lines))
-                    if lines[i].startswith("def ")), len(lines))
-        return "\n".join(lines[start:end])
-
-    compat = body_of("def _openai_compat_complete(")
-    assert "_govern_429(provider" in compat
-    assert "_govern_ok(provider)" in compat
-    assert "_admission = _govern_admit(provider)" in compat, (
-        "the transport must gate through the required typed admission "
-        "(PRES-003), not a best-effort acquire")
-    # the routed provider reaches that transport at all
-    dispatch = body_of("def dispatch_complete(")
-    assert "_openai_compat_complete(" in dispatch
-    assert "_dispatch_admission = _govern_admit(_dispatch_provider)" in dispatch
-    # KNOWN-GOOD CONTROL on the same instrument: the sibling transport is
-    # found and wired too, so an empty result above would be absence, not a
-    # broken slicer.
-    deepseek = body_of("def deepseek_complete(")
-    assert '_govern_429("deepseek-direct"' in deepseek
 
 
 def test_the_ramp_does_not_protect_the_concurrency_axis():

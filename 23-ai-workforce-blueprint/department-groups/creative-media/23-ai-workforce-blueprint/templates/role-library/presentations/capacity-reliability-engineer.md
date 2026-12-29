@@ -107,7 +107,7 @@ Re-calibrate the fleet sizing table (see SOP 9.1) against actual run performance
 
 ## 8. Tools You Use
 
-- `python3 <SCRIPTS_DIR>/presentation_job.py --capacity` (provider capacity probe report)
+- `cd <SCRIPTS_DIR> && python3 -m presentation_job.capacity` (provider capacity probe report). Run this wherever SOP 9.1 says `presentation_job.py --capacity`: that file is no longer installed, and this prints the same report.
 - `sysctl -n hw.memsize` + `memory_pressure -Q` (macOS RAM); `awk '/MemTotal|MemAvailable/ {print $2}' /proc/meminfo` (Linux RAM)
 - `sysctl -n hw.ncpu` (macOS) / `nproc` (Linux) (CPU core count)
 - `sysctl -n vm.loadavg` (macOS) / `cat /proc/loadavg` (Linux) (CPU load)

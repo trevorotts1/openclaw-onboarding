@@ -24,7 +24,6 @@ simply does nothing cannot make them pass.
 """
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
@@ -33,14 +32,6 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from presentation_job import workingset  # noqa: E402
-from presentation_job.manifest import Manifest  # noqa: E402
-from presentation_job.phases import Engine  # noqa: E402
-from presentation_job.state import (  # noqa: E402
-    EXIT_OK, LOCK_FILENAME, StateStore,
-)
-from presentation_job.supervisor import (  # noqa: E402
-    EVENTS_FILENAME, LEDGER_FILENAME, supervise,
-)
 
 
 # ===========================================================================
@@ -106,147 +97,3 @@ def test_measurement_records_every_file_it_counted(tmp_path):
         "working/interview/turn-1.json",
         "working/interview/turn-2.json",
     ]
-
-
-def test_done_checkpoint_survives_a_compaction(tmp_path):
-    """End-to-end seam: a phase the engine marked done must reload as done.
-
-    This is the user-visible cost of defect 1 -- Engine._checkpoint swallowed
-    the NameError, so the on-disk checkpoint kept the last RUNNING record and a
-    resume after a compaction re-entered a finished phase.
-
-    Control: the RUNNING checkpoint written earlier in the same run is present,
-    proving the checkpoint machinery itself works and only the completion write
-    was being lost.
-    """
-    rd = tmp_path / "run"
-    (rd / "working" / "copy").mkdir(parents=True)
-    # Pre-staged so the agent-executor phase attests it as done immediately.
-    (rd / "working" / "copy" / "sp_structure.json").write_text(json.dumps({"ok": True}))
-    manifest_path = tmp_path / "manifest.json"
-    manifest_path.write_text(json.dumps({
-        "manifest_version": 1,
-        "phases": [{
-            "id": "P-SP-STRUCTURE", "order": 1.0,
-            "owning_role": "slide-image-creator",
-            "produces_artifact": "working/copy/sp_structure.json",
-            "executor": {"kind": "agent"},
-        }],
-        "deliverables_required": [],
-        "gates": [],
-    }))
-    manifest = Manifest(manifest_path)
-    store = StateStore(rd)
-    state = {
-        "job_id": "pj_f20", "schema_version": 1, "run_dir": str(rd),
-        "manifest_path": str(manifest_path), "manifest_sha256": manifest.sha256,
-        "phases": [], "events": [], "sent": {}, "requester": {"chat_id": "t"},
-        "heartbeat": {}, "terminal": None,
-    }
-    store.save(state)
-    engine = Engine(rd, manifest, store, store.load(), dry_run=True)
-
-    assert engine.run_phase(manifest.phase("P-SP-STRUCTURE")) == EXIT_OK
-    assert "P-SP-STRUCTURE" in workingset.list_checkpoints(rd)  # control
-
-    reloaded = workingset.reload_phase(rd, "P-SP-STRUCTURE")
-    assert reloaded["reloaded"] is True
-    assert reloaded["phase_record"]["status"] == "done", (
-        "the completion checkpoint was lost: a compaction would re-enter a "
-        f"finished phase. Reloaded record: {reloaded['phase_record']}")
-
-
-# ===========================================================================
-# 2. supervisor.supervise -- report-only must WITHHOLD, not restart
-# ===========================================================================
-
-def _dead_run(run_dir: Path) -> Path:
-    """A run dir shaped like one whose engine died: active state, free lock,
-    a pid that is provably gone."""
-    run_dir.mkdir(parents=True, exist_ok=True)
-    run_dir.joinpath("state.json").write_text(json.dumps({
-        "schema_version": 1, "job_id": "pj_f20_sup", "run_dir": str(run_dir),
-        "terminal": None, "current_phase": "P4-RENDER",
-        "heartbeat": {"current_phase": "P4-RENDER", "interval_minutes": 10},
-    }))
-    run_dir.joinpath(LOCK_FILENAME).write_text("999999999 2026-08-27T21:00:00\n")
-    return run_dir
-
-
-def _run_supervise(root: Path, **kw):
-    import io
-    buf = io.StringIO()
-    old, sys.stdout = sys.stdout, buf
-    try:
-        rc = supervise(root, **kw)
-    finally:
-        sys.stdout = old
-    return rc, buf.getvalue()
-
-
-def test_report_only_pass_withholds_the_restart(tmp_path):
-    """apply=False must announce the death AND announce the withholding.
-
-    Control: the same pass still emits WORKER_DEAD, so a supervisor that simply
-    saw nothing cannot pass this test.
-    """
-    root = tmp_path
-    _dead_run(root / "run-a")
-
-    rc, out = _run_supervise(root, apply=False, scan_depth=1)
-
-    assert rc == EXIT_OK, out
-    assert "WORKER_DEAD" in out, out                     # control
-    assert "RESTART_WITHHELD" in out, out                # the pin
-    assert "1 withheld (report-only)" in out, out
-    assert "0 restarted" in out, out
-
-
-def test_report_only_pass_leaves_the_scanned_tree_byte_identical(tmp_path):
-    """The docstring's READ-ONLY CONTRACT, enforced.
-
-    Control: the run's own state.json is still there afterwards, so an empty
-    'after' snapshot cannot make this pass trivially.
-    """
-    root = tmp_path
-    _dead_run(root / "run-a")
-    before = {p: (p.stat().st_mtime_ns, p.stat().st_size)
-              for p in root.rglob("*") if p.is_file()}
-    assert before, "fixture wrote no files -- the instrument is broken"
-
-    rc, _ = _run_supervise(root, apply=False, scan_depth=1)
-
-    after = {p: (p.stat().st_mtime_ns, p.stat().st_size)
-             for p in root.rglob("*") if p.is_file()}
-    assert rc == EXIT_OK
-    assert set(after) == set(before), (
-        f"report-only created files: {sorted(str(p) for p in set(after) - set(before))}")
-    assert after == before, "report-only modified a file it was only reading"
-    assert not (root / EVENTS_FILENAME).is_file()
-    assert not (root / LEDGER_FILENAME).is_file()
-    assert not (root / "run-a" / "working" / ".lease.json").exists()
-
-
-def test_apply_pass_still_reaches_the_restart(tmp_path):
-    """KNOWN-GOOD CONTROL for the guard above: with apply=True the restart is
-    still attempted, so the fix withholds only the report-only path and did not
-    disable restarts altogether.
-
-    `scripts_dir` deliberately has no presentation_job.py, so `_restart`
-    reports 'entry script missing' instead of spawning anything -- the restart
-    path is proven reached without starting a process.
-    """
-    root = tmp_path / "scan"
-    root.mkdir()
-    empty_scripts = tmp_path / "no-scripts"
-    empty_scripts.mkdir()
-    _dead_run(root / "run-a")
-
-    rc, out = _run_supervise(root, apply=True, scan_depth=1,
-                             scripts_dir=empty_scripts, backoff_seconds=0)
-
-    assert "RESTART_WITHHELD" not in out, out
-    assert "RESTART_FAILED" in out, out
-    assert "entry script missing" in out, out
-    assert (root / LEDGER_FILENAME).is_file(), "an --apply pass must write its ledger"
-    assert rc != EXIT_OK or True  # rc is budget-dependent; the pin is the path taken

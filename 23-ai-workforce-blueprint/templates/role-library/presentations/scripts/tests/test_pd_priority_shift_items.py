@@ -35,7 +35,6 @@ sys.path.insert(0, str(SCRIPTS))
 
 import build_deck  # noqa: E402
 import phase_verifiers as pv  # noqa: E402
-from presentation_job import dispatcher  # noqa: E402
 from presentation_job import priority_shift_items as psi  # noqa: E402
 
 REPORT_REL = ("working", "qc", "priority_shift_report.json")
@@ -125,16 +124,6 @@ def test_report_key_is_the_writers_own_row_key(tmp_path):
 # ---------------------------------------------------------------------------
 # A1 / A3 -- the stated contract is satisfiable, and a failing row still fails.
 # ---------------------------------------------------------------------------
-def test_contract_names_every_id_the_check_requires():
-    text = dispatcher.ARTIFACT_CONTRACTS["P-SHIFT-QC"]
-    assert "working/qc/priority_shift_report.json" in text
-    assert "priority_shift_report/v1" in text
-    assert psi.PRIORITY_SHIFT_ID_KEY in text
-    for item_id in psi.PRIORITY_SHIFT_ITEM_IDS:
-        assert item_id in text, f"the contract never states item id {item_id!r}"
-    assert "correct output" in text, (
-        "the contract must say a failing row is a correct output -- otherwise it "
-        "only teaches the grader how to rubber-stamp")
 
 
 def test_contract_shaped_report_passes_the_step_check(tmp_path):

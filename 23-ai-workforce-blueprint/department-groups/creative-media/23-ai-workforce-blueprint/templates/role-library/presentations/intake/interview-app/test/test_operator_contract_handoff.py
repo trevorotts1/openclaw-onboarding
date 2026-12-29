@@ -15,7 +15,7 @@ SCRIPTS = HERE.parent.parent.parent / 'scripts'
 DRIVER = SCRIPTS / 'deck-intake-driver.py'
 RESOLVER = SCRIPTS / 'presentation_job' / 'resolve_intake.py'
 sys.path.insert(0, str(SCRIPTS))
-from presentation_job import model_router, resource_profile, launcher  # noqa: E402
+from presentation_job import model_router, resource_profile  # noqa: E402
 CC_ROOT = pathlib.Path(os.environ.get('PD_CC_ROOT', '/private/tmp/pd025-cc-current'))
 # INT-AUTH sibling fixture: synthetic-only secret matching the default
 # cc_signed_receipt secret below. The driver verifies real HMAC with
@@ -126,19 +126,6 @@ def live_contract():
     return value
 
 
-def _profile_with_direct_flash() -> dict:
-    return {
-        "providers": {"deepseek-direct": {
-            "provider": "deepseek-direct", "presence": True,
-            "detected": True, "wired_models": ["deepseek-flash"],
-        }},
-        "model_plan": {"workhorse": {
-            "provider": "deepseek-direct", "model": "deepseek-flash",
-        }, "reasoning": None, "judge": None, "thinking": None,
-            "floor_waivers": [], "source": "interview"},
-    }
-
-
 def cc_signed_receipt(payload, tmp_path, secret='contract-test-secret'):
     """Use CC's real canonical HMAC implementation, never a Python reimplementation."""
     assert CC_TSX.is_file(), 'PD025 fresh CC checkout/runtime missing'
@@ -244,78 +231,6 @@ def test_live_contract_shape_projects_ultra_and_direct_flash_to_real_consumers(t
     # The ceiling block must report the GLOBAL ratified maximum, so assert it
     # against that constant instead of a date-frozen number.
     assert decision['mode_ceiling']['operator_ceiling'] == model_router.ULTRA_OPERATOR_CEILING
-
-
-def test_launcher_writes_ultra_mode_and_client_route_sidecars(tmp_path, monkeypatch):
-    """Exercise launcher preflight with the real supported profile projection.
-    The engine executable is a no-provider recorder; no model transport runs."""
-    profile_dir = tmp_path / 'profile'
-    monkeypatch.setenv('PRESENTATION_RESOURCE_PROFILE_DIR', str(profile_dir))
-    profile = resource_profile.new_profile()
-    profile['providers']['deepseek-direct'] = {
-        'provider': 'deepseek-direct', 'presence': True, 'detected': True,
-        'wired_models': ['deepseek-flash', 'deepseek-v4.1-flash'], 'consented': True,
-    }
-    # image_render (P-STYLE-PREVIEW / P4-RENDER) routes only via provider kie; ultra
-    # refuses any non-mechanical phase with no eligible route, so the profile the test
-    # asserts against must own kie or the launch it asserts is impossible by fixture.
-    profile['providers']['kie'] = {
-        'provider': 'kie', 'presence': True, 'detected': True,
-        'wired_models': [], 'consented': True,
-    }
-    # The judge class must be an INDEPENDENT model: the router refuses a judge
-    # in the same family as the author. deepseek-direct writes and cannot
-    # grade its own work, so the fixture owns a second text family.
-    # research_synthesis/reasoning_long (P-0.5-RESEARCH etc.) require a
-    # LONG-context model: model_catalog's text.strong is client-resolved
-    # (PRESENTATION_MODEL_TEXT_STRONG or agents.defaults.model), so a fake
-    # HOME without openclaw.json leaves the department candidates unresolvable
-    # (alias unknown) and ultra refuses BEFORE any spend. The test-local
-    # profile therefore declares its reasoning slot explicitly with the
-    # registry's canonical long id (MODEL_CAPABILITY_META deepseek-v4.1-flash
-    # is text/long, wired above), and its judge slot with the catalog's
-    # served judge id (text.judge openrouter z-ai/glm-5.3-flash, a different
-    # family from the deepseek author). vision_ocr rides the department
-    # glm-5.3 candidate, so the profile must also wire its canonical served
-    # id z-ai/glm-5.3 on openrouter. Synthetic fixture data only: no
-    # provider key, metered call, or production routing change.
-    profile['providers']['openrouter'] = {
-        'provider': 'openrouter', 'presence': True, 'detected': True,
-        'wired_models': ['z-ai/glm-5.3-flash', 'z-ai/glm-5.3'], 'consented': True,
-    }
-    model_plan_fixture = _profile_with_direct_flash()['model_plan']
-    model_plan_fixture['reasoning'] = {
-        'provider': 'deepseek-direct', 'model': 'deepseek-v4.1-flash',
-    }
-    model_plan_fixture['judge'] = {
-        'provider': 'openrouter', 'model': 'z-ai/glm-5.3-flash',
-    }
-    profile['model_plan'] = model_plan_fixture
-    resource_profile.save_profile(profile, profile_dir)
-    monkeypatch.setattr(model_router, 'provider_key_resolves', lambda provider: provider in ('deepseek-direct', 'kie', 'openrouter'))
-    monkeypatch.setattr(launcher, 'notify_gate', lambda run: True)
-    monkeypatch.setattr(launcher, 'ocr_launch_gate', lambda run: True)
-    monkeypatch.setattr(launcher, 'capacity_gate', lambda: (100, {'status': 'MEASURED', 'provider': 'deepseek-direct', 'plan': 'test', 'detection_source': 'test'}))
-    monkeypatch.setenv('PRESENTATION_CREDIT_PREFLIGHT', '0')
-    scripts = tmp_path / 'scripts'; scripts.mkdir()
-    (scripts / 'presentation_job.py').write_text(
-        "import json,os,sys\nrd=sys.argv[sys.argv.index('--run-dir')+1]\njson.dump({'mode':os.environ.get('PRESENTATION_MODE')},open(os.path.join(rd,'engine-env.json'),'w'))\n",
-        encoding='utf-8')
-    monkeypatch.setattr(launcher, 'resolve_scripts_dir', lambda: scripts)
-    run = tmp_path / 'run'; (run / 'working/copy').mkdir(parents=True)
-    (run / 'working/copy/intake.json').write_text(json.dumps({'presentation_type': 'from_scratch'}))
-    rc = launcher.dispatch_new(str(run), client='operator', deck_type='from_scratch', background=False, mode='ultra')
-    assert rc == 0
-    mode_plan = json.loads((run / '.mode-plan.json').read_text())
-    model_plan = json.loads((run / '.model-plan.json').read_text())
-    assert mode_plan['mode'] == 'ultra' and mode_plan['declared'] is True
-    # FIX 61 (7e5c4d6f3) ratified ultra's operator ceiling at 400. The ceiling
-    # block reports the GLOBAL ratified maximum, so assert it against the
-    # constant, not the pre-FIX-61 literal 100.
-    assert mode_plan['ceiling']['operator_ceiling'] == model_router.ULTRA_OPERATOR_CEILING
-    assert json.loads((run / 'engine-env.json').read_text())['mode'] == 'ultra'
-    authoring = next(row for row in model_plan['decisions'] if row['capability'] == 'authoring')
-    assert authoring['provider'] == 'deepseek-direct' and authoring['model'] == 'deepseek-flash'
 
 
 def test_rejects_client_shaped_or_incomplete_contract(tmp_path):

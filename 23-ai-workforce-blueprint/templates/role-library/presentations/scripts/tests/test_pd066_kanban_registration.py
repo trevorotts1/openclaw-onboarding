@@ -285,17 +285,6 @@ def test_d_process_env_wins_over_store():
 
 
 # ---------------------------------------------------------------------------
-# E — the wiring itself: main() loads the store before it does anything else.
-# ---------------------------------------------------------------------------
-def test_e_main_loads_entry_store():
-    src = (SCRIPTS / "presentation_job" / "__main__.py").read_text()
-    body = src.split("def main(", 1)[1]
-    call = body.index("load_into_process()")
-    assert call < body.index("build_parser()"), (
-        "main() must load the env store BEFORE parsing args / doing work")
-
-
-# ---------------------------------------------------------------------------
 def _main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

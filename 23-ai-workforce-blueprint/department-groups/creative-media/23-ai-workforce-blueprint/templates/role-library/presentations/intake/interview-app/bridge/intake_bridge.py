@@ -412,6 +412,47 @@ def _ensure_board_card(run_dir: pathlib.Path, intake: dict, session_id: str,
     return "no-cc-board", ""
 
 
+def _runner_python() -> str:
+    """The box's pinned pipeline interpreter when it is usable, else this one."""
+    pin = (os.environ.get("PRESENTATION_PIPELINE_INTERPRETER") or "").strip()
+    if os.path.isabs(pin) and os.path.isfile(pin) and os.access(pin, os.X_OK):
+        return pin
+    return sys.executable or "python3"
+
+
+def _new_runner_switch(run_dir: pathlib.Path):
+    """runner/engine_switch.py when the new runner makes this run, else None.
+    A run the old engine started (state.json) is never handed to the new one."""
+    try:
+        switch = importlib.import_module("runner.engine_switch")
+    except ImportError:
+        return None
+    return switch if switch.engine() == "new" and not switch.old_deck_words(run_dir) else None
+
+
+def _refuse_old_deck(run_dir: pathlib.Path, session_id: str, doc: dict) -> str:
+    """Block a deck the older slide maker started and can no longer finish; return the plain
+    reason, or "" for any other run. Trying it again would never help, so it is not retried."""
+    pj = _load_presentation_job()
+    if pj is None or getattr(pj, "launcher", None) is not None or _ll.engine_alive(run_dir):
+        return ""
+    try:
+        importlib.import_module("presentation_job.launcher")
+        return ""  # a box that still has the old engine finishes the deck there
+    except ImportError:
+        pass
+    try:
+        said = importlib.import_module("runner.engine_switch").old_deck_words(run_dir)
+    except ImportError:
+        return ""
+    if said:
+        _ll.mark_blocked(run_dir, session_id, _ll.load(run_dir, session_id) or doc,
+                         reason=f"{said} Nothing was started and nothing was spent.",
+                         remediation="start this presentation again as a new deck; this one is left as it is",
+                         notify=True, notifier=_make_notifier())
+    return said
+
+
 def _dispatch_launch(run_dir: pathlib.Path, intake: dict, session_id: str,
                      doc: dict, policy: dict, verbose: bool) -> tuple[str, str]:
     """Attempt the engine launch for an already-registered submission.
@@ -421,7 +462,8 @@ def _dispatch_launch(run_dir: pathlib.Path, intake: dict, session_id: str,
                                submission moves to launching, then completes
                                on the live-worker acknowledgement below.
       "refused_retryable"   -- environment refusal: bounded backoff re-arms.
-      "refused_permanent"   -- permanent refusal: blocked_actionable.
+      "refused_permanent"   -- permanent refusal: blocked_actionable. Also a deck
+                               the older slide maker started (_refuse_old_deck).
       "lease_held"          -- another actor owns the dispatch window; the
                                submission stays launch_pending (a held lease
                                alone is NEVER completion).
@@ -432,12 +474,17 @@ def _dispatch_launch(run_dir: pathlib.Path, intake: dict, session_id: str,
     pj = _load_presentation_job()
     if pj is None:
         return "no_engine", "presentation_job not reachable"
+    said = _refuse_old_deck(run_dir, session_id, doc)
+    if said:
+        return "refused_permanent", said
     launcher = getattr(pj, "launcher", None)
     lease_mod = getattr(pj, "lease", None)
-    if launcher is None or lease_mod is None:
+    # The new runner needs no launcher; only an old-engine run still imports it.
+    switch = _new_runner_switch(run_dir) if launcher is None else None
+    if (launcher is None and switch is None) or lease_mod is None:
         try:
             import importlib as _importlib
-            if launcher is None:
+            if launcher is None and switch is None:
                 launcher = _importlib.import_module("presentation_job.launcher")
             if lease_mod is None:
                 lease_mod = _importlib.import_module("presentation_job.lease")
@@ -482,9 +529,15 @@ def _dispatch_launch(run_dir: pathlib.Path, intake: dict, session_id: str,
         # makes launcher preflight, the immutable mode plan and engine env use
         # the exact declared Ultra/Standard/Economy choice.
         run_mode = intake.get("run_mode")
-        pid = launcher.dispatch_new(str(run_dir), client=client,
-                                    deck_type=presentation_type, background=True,
-                                    mode=run_mode)
+        if switch is None:
+            pid = launcher.dispatch_new(str(run_dir), client=client,
+                                        deck_type=presentation_type, background=True,
+                                        mode=run_mode)
+        elif switch.running(run_dir):
+            pid = -2
+        else:
+            pid = switch.start_new_runner(run_dir, _runner_python(), background=True,
+                                          mode=run_mode)
         if isinstance(pid, int) and pid > 0:
             _ll.mark_launching(run_dir, session_id, doc, exec_id,
                                why="dispatch in flight under run lease")
@@ -600,6 +653,10 @@ def _drive_submission_claimed(run_dir: pathlib.Path, intake: dict,
         return _out(8, {"verdict": "blocked", "state": _ll.BLOCKED_ACTIONABLE,
                         "detail": doc.get("blocked", {}).get("reason", ""),
                         "remediation": doc.get("blocked", {}).get("remediation", "")})
+    # Before the run-dir record and the board card: nothing is written for a deck that cannot run.
+    said = _refuse_old_deck(run_dir, session_id, doc)
+    if said:
+        return _out(8, {"verdict": "blocked", "state": _ll.BLOCKED_ACTIONABLE, "detail": said})
     # Bounded backoff: not due yet.
     if not _ll.due_for_retry(doc):
         return _out(7, {"verdict": "backoff", "state": doc.get("state"),
@@ -889,7 +946,7 @@ def _load_presentation_job():
     ):
         if root is None:
             continue
-        if (root / "presentation_job" / "launcher.py").is_file():
+        if (root / "presentation_job" / "lease.py").is_file():
             if str(root) not in sys.path:
                 sys.path.insert(0, str(root))
             try:

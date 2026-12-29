@@ -61,16 +61,13 @@ def phase(pid: str, order: float, produces=None, consumes=None, defers=None) -> 
 # ---------------------------------------------------------------------------
 # The two constants PD-030 orders verified against the engine (not guessed).
 # ---------------------------------------------------------------------------
-def test_constants_match_the_engine():
-    from presentation_job import phases as engine_phases
+def test_constants_match_what_older_runs_recorded():
     from presentation_job import state as engine_state
     import pd_step_gate as gate
 
-    assert gate.DONE_STATES == {engine_phases.PHASE_STATUS_DONE}
-    assert gate.SKIP_STATUSES == {engine_phases.PHASE_STATUS_DEFERRED,
-                                  engine_phases.PHASE_STATUS_OBSOLETE}
+    assert gate.DONE_STATES == {"done"}
+    assert gate.SKIP_STATUSES == {"deferred", "obsolete"}
     assert gate.STATE_FILENAME == engine_state.STATE_FILENAME == "state.json"
-    # phases.py close() writes the literal "DONE" (lines 5651 and 5726).
     assert gate.CLOSED_TERMINALS == {"DONE"}
 
 

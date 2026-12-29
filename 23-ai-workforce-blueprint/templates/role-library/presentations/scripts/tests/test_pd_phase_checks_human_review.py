@@ -14,8 +14,8 @@ A missing verdict is an OPERATOR HOLD (a reason starting `OPERATOR-REVIEW:`
 that names the file), never a pass and never a block typed inside the graded
 report — a report edit changes the report's hash and breaks its execution
 stamp (PD-306). Nothing in this test calls a model or a live service: the
-report the checks grade is built by the dispatcher's OWN merge function
-(`presentation_job.dispatcher._reduce_qc_union`) from stub slide verdicts.
+report the checks grade is written here from stub slide verdicts, in the merged
+shape.
 """
 from __future__ import annotations
 
@@ -30,7 +30,6 @@ SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS))
 
 import phase_verifiers as pv  # noqa: E402
-from presentation_job import dispatcher  # noqa: E402
 
 GROUNDING_REL = "working/qc/human-review/image_grounding.json"
 CASTING_REL = "working/qc/human-review/representation_casting.json"
@@ -45,21 +44,17 @@ def _production_context(monkeypatch):
 
 
 def _merged_report(phase_id: str, gate: str, slides: int = 3) -> str:
-    """The merged QC report the dispatcher writes, from stub slide verdicts
-    (its own reducer — no model call)."""
-    ordered = []
-    for n in range(1, slides + 1):
-        payload = {"phase_id": phase_id, "slide_id": f"slide-{n:02d}",
-                   "ordinal": n, "unit_count": slides,
-                   "reviewer_role": "qc-specialist-presentations"}
-        row = {"slide_id": f"slide-{n:02d}", "slide": n, "pass": True,
-               "score": 9.1,
-               "qc_independence": {"graded_by": "qc-specialist-presentations",
-                                    "independent": True}}
-        ordered.append((payload, json.dumps(row)))
-    merged = dispatcher._reduce_qc_union(ordered)
-    assert merged is not None, "the dispatcher merge refused well-formed stub rows"
-    return merged
+    """The merged QC report shape the checks grade, from stub slide verdicts."""
+    rows = [{"slide_id": f"slide-{n:02d}", "slide": n, "pass": True, "score": 9.1,
+             "qc_independence": {"graded_by": "qc-specialist-presentations",
+                                 "independent": True},
+             "graded_by_provider": None, "graded_by_model": None, "request_id": None}
+            for n in range(1, slides + 1)]
+    return json.dumps({"gate": gate, "pass": True, "slides": rows, "results": rows,
+                       "unit_count": slides, "average": 9.1,
+                       "qc_independence": {"graded_by": "qc-specialist-presentations"},
+                       "graded_by_provider": None, "graded_by_model": None,
+                       "author_model": None, "request_id": None}, indent=2)
 
 
 def _seed_run(tmp_path: Path) -> Path:

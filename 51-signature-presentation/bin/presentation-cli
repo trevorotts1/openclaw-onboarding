@@ -665,10 +665,9 @@ class _board_lock:
 def _engine_exe(scripts_dir: Path) -> list[str]:
     py = str(Path(sys.executable).resolve())
     job = scripts_dir / "presentation_job.py"
-    pkg = scripts_dir / "presentation_job" / "__main__.py"
     if job.is_file():
         return [py, str(job)]
-    return [py, "-m", "presentation_job"]
+    return [py, "-m", "runner.runner"]
 
 
 def _engine_ack(scripts_dir: Path, run_dir: Path) -> tuple[bool, str]:
@@ -676,18 +675,20 @@ def _engine_ack(scripts_dir: Path, run_dir: Path) -> tuple[bool, str]:
     against the new run dir. Proves the engine accepts the job without
     launching paid work."""
     base = _engine_exe(scripts_dir)
+    # Where only the new builder is installed, its own --help is the same proof.
+    probe = "--help" if base[1] == "-m" else "--capacity"
     # --status on a fresh dir is read-only; for a brand-new CLI-owned dir
     # there is no state.json yet, so ack = engine binary imports + manifest
     # resolves. Use --capacity (documented read-only probe, needs no run dir).
     try:
-        r = subprocess.run(base + ["--capacity"], capture_output=True, text=True,
+        r = subprocess.run(base + [probe], capture_output=True, text=True,
                            timeout=120, cwd=str(scripts_dir))
     except (OSError, subprocess.SubprocessError) as exc:
         return False, "engine probe could not start: %s" % exc
     if r.returncode != 0:
-        return False, "engine --capacity probe exited %s: %s" % (
-            r.returncode, (r.stderr or r.stdout or "")[-500:])
-    return True, "engine --capacity probe accepted (read-only, no paid work)"
+        return False, "engine %s probe exited %s: %s" % (
+            probe, r.returncode, (r.stderr or r.stdout or "")[-500:])
+    return True, "engine %s probe accepted (read-only, no paid work)" % probe
 
 
 def _cc_ingest_run_card(cc_url: str, args: argparse.Namespace, run_id: str,
@@ -807,8 +808,11 @@ def cmd_resume(args: argparse.Namespace) -> int:
     engine_argv = base + ["--resume", "--run-dir", str(run_dir)]
     if args.engine_args:
         engine_argv += args.engine_args
-    # Old state wins. Only a run already made by the new builder can use it here.
-    if ((run_dir / "RUN.json").is_file() and not (run_dir / "state.json").is_file()
+    # Old state wins. Only a run already made by the new builder can use it here. Where the old
+    # engine is no longer installed there is one way: the new builder, which refuses a deck the
+    # older slide maker started in engine_switch's own words.
+    engine_gone = not (scripts_dir / "presentation_job.py").is_file()
+    if ((engine_gone or ((run_dir / "RUN.json").is_file() and not (run_dir / "state.json").is_file()))
             and (scripts_dir / "runner" / "engine_switch.py").is_file()):
         # Read the box store in a child, as the canonical door does. Keep the
         # legacy invocation and its environment intact if the switch is off.
@@ -828,14 +832,14 @@ try:
         use_new = engine_switch.engine() == "new"
 except Exception:
     use_new = False
-if not use_new:
+if not use_new and sys.argv[3:]:
     os.execve(sys.argv[3], sys.argv[3:], before)
 if sys.argv[2]:
     print("Extra resume arguments cannot be passed to the new builder.", file=sys.stderr)
     sys.exit(2)
 rc = engine_switch.start_new_runner(sys.argv[1], sys.executable, background=False)
 sys.exit(rc if rc >= 0 else 1)
-""", str(run_dir), "extra" if args.engine_args else "", *engine_argv]
+""", str(run_dir), "extra" if args.engine_args else "", *([] if engine_gone else engine_argv)]
     # Direct argv exec, no shell.
     proc = subprocess.run(engine_argv, cwd=str(scripts_dir))
     try:

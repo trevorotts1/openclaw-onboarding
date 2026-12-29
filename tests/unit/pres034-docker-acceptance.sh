@@ -75,7 +75,7 @@ printf '{"jobs":[]}' > "$STORE"
 cp "$REPO_ROOT/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-intake-poll.sh" "$DEPT/"
 cp "$REPO_ROOT/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-watchdog.sh" "$DEPT/"
 cp -r "$REPO_ROOT/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job" "$DEPT/"
-cp "$REPO_ROOT/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job.py" "$DEPT/"
+cp -r "$REPO_ROOT/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/runner" "$DEPT/"
 cp "$REPO_ROOT/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation-notify.py" "$DEPT/"
 
 # Mock openclaw CLI (bash + python3 exist in the profile images). Persisted

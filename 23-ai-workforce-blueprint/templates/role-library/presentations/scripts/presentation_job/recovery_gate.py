@@ -3,9 +3,9 @@
 
 WHAT ANSWERS "IS RECOVERY READY?"
 ---------------------------------
-Supervised recovery (supervisor.py restarts a dead worker behind an active
-run) is safe to arm by default ONLY when the machine can actually execute a
-restart and tell a human about it. Before PRES-019 nothing proved that at
+Recovery (the timed pass starts a run's watchdog twin again, and the twin
+starts the builder again) is safe to arm by default ONLY when the machine can
+actually execute a restart and tell a human about it. Before PRES-019 nothing proved that at
 install time: the watchdog installer shipped the supervisor report-only on
 every box, forever, unless an operator hand-exported an env var -- and the
 consumer read that env var with `${VAR:+--apply}`, so "0" armed it too. A
@@ -21,15 +21,12 @@ never a bare "not ready" -- so a box that cannot recover says exactly why
 THE GATES, in order. Each is a prerequisite of the restart path as it
 actually exists:
 
-  entry-script     presentation_job.py beside the scripts dir -- what
-                   supervisor._restart spawns (`--resume --run-dir`).
-  python3          on PATH -- the spawn is sys.executable under the entry
-                   script's shebang; without python3 every restart is a
-                   corpse that burns the restart budget.
-  recovery-modules supervisor.py, auto_resume.py, lease.py in the package.
-                   lease.py absence degrades loudly rather than fatally in
-                   supervisor.py, but a restart that cannot take the run
-                   lease races a live holder -- gate it.
+  entry-script     runner/scheduled.py -- what presentation-watchdog.sh runs
+                   on every tick (`python3 -m runner.scheduled twins`).
+  python3          on PATH -- the timed pass and the restart both run it.
+  recovery-modules runner/watchdog.py (the twin), runner/runner.py (the builder
+                   the twin starts again) and presentation_job/scan_roots.py
+                   (where the timed pass looks for runs).
   notify-transport PRESENTATION_NOTIFY_CMD resolvable: the process env, or
                    presentation-notify.py beside the scripts (what the
                    installer renders), or a box env store naming one
@@ -51,7 +48,7 @@ actually exists:
 WHAT THIS IS NOT. It is not a bypass of anything: an explicit operator
 decision (PRESENTATION_SUPERVISE_APPLY=true/false/1/0) outranks this gate in
 the installer; kill switches (PRESENTATION_AUTO_RESUME=0,
-PRESENTATION_NOTIFY_FAIL_CLOSED, supervisor ledger caps, auto_resume bounds)
+PRESENTATION_NOTIFY_FAIL_CLOSED, the watchdog twin's own restart limit)
 live downstream and are untouched here. It never spawns an engine, never
 writes anywhere, never reads a credential VALUE (presence only, through the
 same env_store.resolve the entry points already trust).
@@ -73,10 +70,9 @@ from typing import Any, Dict, List, Optional
 
 GATE_ID = "PRES-019"
 
-#: The package modules a restart needs. lease.py is included even though
-#: supervisor.py degrades without it: the degrade is logged, but a restart
-#: that cannot lease the run races a live holder -- the gate refuses.
-REQUIRED_PACKAGE_MODULES = ("supervisor.py", "auto_resume.py", "lease.py")
+#: What the timed pass runs, and the modules a restart needs, under the scripts folder.
+ENTRY = "runner/scheduled.py"
+REQUIRED_MODULES = ("runner/watchdog.py", "runner/runner.py", "presentation_job/scan_roots.py")
 
 
 def _no_transport(env: Dict[str, str], out: Dict[str, Any],
@@ -159,7 +155,7 @@ def run_gate(scripts_dir: Path, platform: str = "mac",
 
     Every failed check carries its own human detail. `ready` is False when
     ANY check failed -- a partial recovery readiness is not readiness, the
-    same all-or-nothing the supervisor's budget needs to be meaningful.
+    a restart needs every one of them.
     """
     checks: List[Dict[str, Any]] = []
 
@@ -168,10 +164,10 @@ def run_gate(scripts_dir: Path, platform: str = "mac",
         row.update(extra)
         checks.append(row)
 
-    entry = scripts_dir / "presentation_job.py"
+    entry = scripts_dir / ENTRY
     _add("entry-script", not entry.is_file(),
          detail=None if entry.is_file() else
-         f"{entry} not found -- supervisor._restart has nothing to spawn")
+         f"{entry} not found -- the timed pass has nothing to run")
 
     py = shutil.which("python3", path=None)
     if py is None and environ is not None:
@@ -180,15 +176,13 @@ def run_gate(scripts_dir: Path, platform: str = "mac",
         py = shutil.which("python3")
     _add("python3", py is None,
          detail=None if py else
-         "python3 not on PATH -- every restart would burn the restart budget "
-         "on a corpse spawn")
+         "python3 not on PATH -- neither the timed pass nor a restart can run")
 
-    for mod in REQUIRED_PACKAGE_MODULES:
-        path = scripts_dir / "presentation_job" / mod
-        _add(f"recovery-module:{mod[:-3]}", not path.is_file(),
+    for mod in REQUIRED_MODULES:
+        path = scripts_dir / mod
+        _add(f"recovery-module:{path.stem}", not path.is_file(),
              detail=None if path.is_file() else
-             f"{path} not found -- the recovery machinery is incomplete "
-             f"(supervisor.py needs all of {', '.join(REQUIRED_PACKAGE_MODULES)})")
+             f"{path} not found -- a restart needs all of {', '.join(REQUIRED_MODULES)}")
 
     checks.append(_resolve_notify_transport(scripts_dir, environ))
 
@@ -224,7 +218,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                      "a credential value."))
     p.add_argument("--scripts-dir", required=True,
                    help="the presentations scripts directory holding "
-                        "presentation_job/ and presentation_job.py")
+                        "presentation_job/ and runner/")
     p.add_argument("--platform", default="mac", choices=["mac", "vps"],
                    help="mac checks launchctl, vps checks openclaw")
     p.add_argument("--json", action="store_true",

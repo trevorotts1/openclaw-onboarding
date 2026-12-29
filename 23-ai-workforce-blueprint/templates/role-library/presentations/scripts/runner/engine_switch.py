@@ -3,13 +3,12 @@
 
 One setting, PRESENTATION_ENGINE, read in engine() below and nowhere else:
 
-    old    the engine in presentation_job/
+    old    nothing new is started: the old engine is removed, so every door refuses and says so
     new    the runner in this folder, runner.py (the default)
 
 Any other value counts as old and is named in the log, so a typing mistake can never start the
-new runner. The one caller is presentation_job/launcher.py. This file is deleted together with
-the old engine. It imports nothing from presentation_job: starting the new runner must not load
-the old engine.
+new runner. The poller, the interview bridge, canonical entry and the chat door all start runs
+through here. It imports nothing from presentation_job.
 """
 
 from __future__ import annotations
@@ -23,7 +22,8 @@ from typing import Optional
 SETTING = "PRESENTATION_ENGINE"
 SCRIPTS = Path(__file__).resolve().parents[1]
 PID_FILE = ".engine.pid"  # the launcher, the mini app bridge and the poller already look here
-OLD_DECK_WORDS = ("This deck was started by the older slide maker and has to be finished there.")
+OLD_DECK_WORDS = ("This deck was started by the older slide maker, which is no longer installed, "
+                  "so it must be started again as a new deck.")
 SWITCH_OLD_WORDS = "The box switch is set to old, so the new slide maker does not start on a new deck."
 
 
@@ -33,8 +33,8 @@ def engine() -> str:
     if value == "old":
         return "old"
     if value not in ("", "new"):
-        print(f"{SETTING} is set to {value!r}. The only choices are old and new, so the old "
-              f"engine is used.", file=sys.stderr, flush=True)
+        print(f"{SETTING} is set to {value!r}. The only choices are old and new, so it counts "
+              f"as old and starts nothing.", file=sys.stderr, flush=True)
         return "old"
     return "new"
 
@@ -54,6 +54,12 @@ def may_start(run_dir) -> Optional[str]:
     if engine() != "new":
         return SWITCH_OLD_WORDS
     return None
+
+
+def old_deck_words(run_dir) -> str:
+    """OLD_DECK_WORDS when the older slide maker started this folder, else "" (asks may_start)."""
+    return OLD_DECK_WORDS if may_start(run_dir) == OLD_DECK_WORDS else ""
+
 
 def running(run_dir) -> bool:
     """True when the runner started on this folder is still alive.
@@ -82,15 +88,15 @@ def start_new_runner(run_dir, python, background=True, mode=None) -> int:
     The folder is all it is told: what was asked for is written there, for a first start and for
     a restart. `mode` is the one thing a door may say beside it, handed on as PRESENTATION_MODE.
     Gives back the process id, or the exit code when `background` is False. -1 means nothing was
-    started; the log says why. The old engine is never started in its place.
+    started; the log says why.
     """
     refused = may_start(run_dir)
     if refused is not None:
         print(f"{refused} Nothing was started.", file=sys.stderr, flush=True)
         return -1
     if not (SCRIPTS / "runner" / "runner.py").is_file():
-        print(f"The new runner is not on this computer yet, so nothing was started. Update the "
-              f"Presentations department, or set {SETTING} to old.", file=sys.stderr, flush=True)
+        print("The new runner is not on this computer yet, so nothing was started. Update the "
+              "Presentations department.", file=sys.stderr, flush=True)
         return -1
     # A finished interview folder is not a run yet: make the run here, the one place every
     # start passes through. Imported here, not at the top, because a copy of this file can

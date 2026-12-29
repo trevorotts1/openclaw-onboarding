@@ -153,28 +153,6 @@ def test_qc2_dropped_governance_fails_closed(tmp_path):
     assert "STYLE-INSPIRED, NEVER IMPERSONATION" in sel["missing_markers"]
 
 
-def test_qc2_compose_prompt_raises_not_truncates(tmp_path, monkeypatch):
-    from presentation_job import dispatcher as disp
-    rd = tmp_path / "run"
-    (rd / "working" / "copy").mkdir(parents=True)
-    (rd / "state.json").write_text(json.dumps({
-        "schema_version": 1, "phases": [
-            {"id": "P4-COPY", "persona_bundle": {
-                "blend_directive": "Write nicely.",
-                "voice": {"a": 1}, "resolved_audience": {"label": "x"},
-                "rationale": {"why": "y"}}}]}))
-    monkeypatch.setattr(disp, "load_role_context",
-                        lambda *a, **k: "ROLE SOP")
-    monkeypatch.setattr(disp, "gather_upstream_context",
-                        lambda *a, **k: "UPSTREAM")
-    import pytest as _pt
-    with _pt.raises(Exception, match="AF-PERSONA-GOVERNANCE"):
-        disp.compose_prompt(
-            phase_id="P4-COPY", owning_role="copywriter-presentations",
-            dept_root=tmp_path, run_dir=rd, order={}, attempt=1,
-            prior_reasons=None)
-
-
 # ---------------------------------------------------------------------------
 # QC-3: owner voice intact, execution vs audience voice separate.
 # ---------------------------------------------------------------------------

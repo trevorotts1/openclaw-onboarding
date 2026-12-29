@@ -29,11 +29,10 @@ goes non-zero for a dead-port board depends on sweep internals (an empty
 scan root returns 10 even with a healthy board). This test therefore forces
 the failure in BOTH ways:
 
-  (a) full end-to-end against a real python + a dead localhost port +
-      an EMPTY scan root -- python exits 10 (EXIT_SWEEP_NO_RUNS), and the
-      script must print its error line. NO real network: COMMAND_CENTER_URL
-      points at 127.0.0.1 on an unused port with CC_BOARD_TIMEOUT=1, and the
-      empty root means the sweep never even reaches the board call.
+  (a) full end-to-end against a real python + a dead localhost port + one
+      finished run -- the board pass exits 11, and the script must print its
+      error line. NO real network: COMMAND_CENTER_URL points at 127.0.0.1 on
+      an unused port with CC_BOARD_TIMEOUT=1.
   (b) a stub python3 that exits 42 -- the script's capture pattern must still
       reach the error branch (this is the branch `set -e` used to kill).
 
@@ -43,9 +42,9 @@ Four legs:
                python call (FIX 37 comment marker "FIX 37:" is the anchor).
                Also: NO bare `rc=$?` on a standalone line directly after the
                python invocation (the pre-fix shape).
-  2. DYNAMIC (a) -- full script, real python, dead localhost port + scan root
-               that the sweep resolves as UNDETERMINED-empty: assert the log
-               contains "exited non-zero (exit 10)" and the telemetry
+  2. DYNAMIC (a) -- full script, real python, dead localhost port + one
+               finished run: assert the log contains "exited non-zero
+               (exit 11)" and the telemetry
                reconcile_error event, and that the script does NOT die
                silently under set -e.
   3. DYNAMIC (b) -- stub python3 exiting 42: assert the log contains the
@@ -140,22 +139,19 @@ def test_no_bare_rc_dollar_question_after_python():
 # ---------------------------------------------------------------------------
 
 def _run_sweep_script(script: Path, tmp_path: Path) -> str:
-    """Run `script` (or a scratch copy) in a fully sandboxed HOME with an
-    empty scan root and a dead localhost COMMAND_CENTER_URL. Returns the
+    """Run `script` (or a scratch copy) in a fully sandboxed HOME over
+    tmp_path/scan with a dead localhost COMMAND_CENTER_URL. Returns the
     sweep log text.
 
     Never touches the real network: port 1 on 127.0.0.1 refuses instantly
-    (nothing listens there), and the empty scan root means the sweep returns
-    EXIT_SWEEP_NO_RUNS from python WITHOUT the sweep ever issuing a board
-    request (the python resolve of the root list and the empty loop happen
-    before any ingest). PRESENTATION_RUNS_DIR points at a tmp dir so the
+    (nothing listens there). PRESENTATION_RUNS_DIR points at a tmp dir so the
     telemetry write lands in the sandbox, never a real department dir."""
     home = tmp_path / "home"
     (home / "Library" / "Logs" / "openclaw").mkdir(parents=True)
     runs_dir = tmp_path / "pres-runs"
     runs_dir.mkdir()
     scan_root = tmp_path / "scan"
-    scan_root.mkdir()
+    scan_root.mkdir(exist_ok=True)
     log_file = home / "Library" / "Logs" / "openclaw" / "board-reconcile-sweep.log"
 
     env = {
@@ -192,15 +188,20 @@ def _run_sweep_script(script: Path, tmp_path: Path) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 2. DYNAMIC (a) -- dead localhost port + empty scan root: error branch fires.
+# 2. DYNAMIC (a) -- dead localhost port + one finished run: error branch fires.
 # ---------------------------------------------------------------------------
 
 def test_dead_port_failure_is_reported_not_silently_died(tmp_path):
-    """Sandboxed end-to-end: real python, dead 127.0.0.1:1, empty scan root.
-    The sweep returns 10 (EXIT_SWEEP_NO_RUNS); the script must run its error
-    branch -- the log must contain the non-zero line and the telemetry
+    """Sandboxed end-to-end: real python, dead 127.0.0.1:1, one finished run
+    whose card must move. The board pass returns 11; the script must run its
+    error branch -- the log must contain the non-zero line and the telemetry
     reconcile_error event must be written. Pre-fix, set -e killed the script
     before either existed."""
+    run_dir = tmp_path / "scan" / "pres-done"
+    manifest = run_dir / "working" / "checkpoints" / "process_manifest.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text('{"cc_task_id": "task-1"}', encoding="utf-8")
+    (run_dir / "RUN.json").write_text('{"state": "done"}', encoding="utf-8")
     out = _run_sweep_script(SWEEP_SCRIPT, tmp_path)
     assert _ERROR_LINE in out, (
         "sweep did not report its own non-zero exit -- the error branch was "
@@ -210,8 +211,8 @@ def test_dead_port_failure_is_reported_not_silently_died(tmp_path):
     assert '"event":"reconcile_error"' in out, (
         "FIX 37 telemetry reconcile_error event was not written.\n" + out
     )
-    assert "exit 10" in out, (
-        "expected the swept python failure (exit 10) to be named in the "
+    assert "exit 11" in out, (
+        "expected the swept python failure (exit 11) to be named in the "
         f"report.\n{out}"
     )
 

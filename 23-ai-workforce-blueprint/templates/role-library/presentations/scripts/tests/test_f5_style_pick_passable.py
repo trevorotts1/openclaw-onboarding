@@ -78,8 +78,6 @@ SCRIPTS = Path(__file__).resolve().parent.parent
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-from presentation_job import approvals as approvals_mod  # noqa: E402
-from presentation_job.phases import Engine  # noqa: E402
 
 BANK = SCRIPTS.parent / "intake" / "deck-intake-questions.json"
 DRIVER = SCRIPTS / "deck-intake-driver.py"
@@ -88,7 +86,6 @@ DEPT = SCRIPTS.parent
 CHOICE_REL = "working/copy/style_preview_choice.json"
 SAMPLES_REL = "working/style-preview/style_samples_manifest.json"
 HOST_TURN = "style_and_brand"
-SUBFIELD = "style_pick_auto"
 STORE_KEY = "STYLE_PICK_AUTO"
 
 
@@ -121,135 +118,6 @@ def _seed_samples(run_dir: Path, variants=("A", "B", "C")) -> None:
         "owner_pick_artifact": CHOICE_REL,
     }), encoding="utf-8")
 
-
-def _walk_to_complete(run_dir: Path) -> None:
-    """PD-913: --complete refuses an interview the turn gate has not finished,
-    so a fixture that wants a finished intake answers the gate's own pending
-    turns first. SETUP ONLY -- it reuses the live gate (--next) and makes no
-    claim about the product; the test's own assertions decide pass/fail."""
-    for _ in range(120):
-        q = json.loads(_run_driver(run_dir, "--next").stdout or "{}")
-        if q.get("status") == "complete":
-            return
-        qid = q.get("question_id")
-        if not qid:
-            return
-        vals = q.get("allowed_values") or []
-        if qid == "style_pick_auto":
-            # SETUP: this file is ABOUT the opt-in, so the walker never makes
-            # the client's opt-in decision for it. It answers the merged STYLE
-            # PARENT turn in plain prose, which records the style subfields and
-            # leaves the opt-in ABSENT -- exactly the state F5's own
-            # test_a_deck_that_never_answered_the_style_turn_never_opts_in
-            # asserts. A test that wants a real opt-in answered the parent
-            # itself already, so re-answering prose cannot withdraw it.
-            _run_driver(run_dir, "--answer", HOST_TURN,
-                        "match brand, navy and gold, dark is fine")
-            continue
-        if qid == "pick_for_me":
-            # SETUP: the decline. The row's first allowed value is "yes" (the
-            # recommended one), so the generic walker below would script an
-            # explicit opt-in -- the opposite of what this test's name says.
-            # Answering "no" is also the only completable form: the row is
-            # required, so the driver refuses both an empty answer and a
-            # --complete with the row still open.
-            _run_driver(run_dir, "--answer", qid, "no")
-            continue
-        if qid == "pitch_included" and "no" in vals:
-            # SETUP: an informational deck. The commercial turns are then not
-            # asked at all, so a fixture about some OTHER behaviour does not
-            # have to supply commercial values it never asserts on.
-            answer = "no"
-        elif qid == "time_to_result":
-            answer = "about 2 weeks"  # M8: a timeless fallback is refused
-        elif qid in ("workhorse_model", "reasoning_model", "qc_model",
-                     "deepseek_variant", "openrouter_model", "provider_plan",
-                     "thinking_mode", "ollama_plan"):
-            answer = ""       # the client's wired provider is not probed here
-        elif vals:
-            answer = vals[0]
-        elif q.get("kind") == "integer":
-            answer = "20"
-        else:
-            answer = "Client supplied " + qid
-        _run_driver(run_dir, "--answer", qid, answer)
-
-def _drive_intake(run_dir: Path, style_answer: str | None) -> dict:
-    """Drive the REAL driver CLI through presentation_type (+ the style turn
-    when given), finish the gate's remaining turns, and --complete. Returns
-    the written intake.json."""
-    r = _run_driver(run_dir, "--answer", "presentation_type", "from_scratch")
-    assert r.returncode == 0, f"presentation_type: {r.stdout}\n{r.stderr}"
-    if style_answer is not None:
-        r = _run_driver(run_dir, "--answer", HOST_TURN, style_answer)
-        assert r.returncode == 0, f"{HOST_TURN}: {r.stdout}\n{r.stderr}"
-    _walk_to_complete(run_dir)
-    r = _run_driver(run_dir, "--complete")
-    assert r.returncode == 0, f"--complete: {r.stdout}\n{r.stderr}"
-    return json.loads((run_dir / "working" / "copy" / "intake.json")
-                      .read_text(encoding="utf-8"))
-
-
-class _ReaderProbe:
-    """The narrowest possible stand-in for an Engine: it carries ONLY a run_dir,
-    so Engine._style_pick_intake_auto -- the REAL production reader, called
-    unbound -- is exercised verbatim against a real run directory. Nothing about
-    the opt-in decision is re-implemented in this test file."""
-
-    def __init__(self, run_dir: Path):
-        self.run_dir = run_dir
-
-
-def _engine_reads_opt_in(run_dir: Path) -> bool:
-    return Engine._style_pick_intake_auto(_ReaderProbe(run_dir))
-
-
-class _GateProbe:
-    """Same idea for the authenticity gate: run_dir only. _style_choice_authentic
-    touches self.run_dir and nothing else."""
-
-    def __init__(self, run_dir: Path):
-        self.run_dir = run_dir
-
-
-def _engine_accepts_choice(run_dir: Path, choice: dict, variants) -> tuple:
-    return Engine._style_choice_authentic(_GateProbe(run_dir), choice,
-                                          list(variants))
-
-
-def _stub_oracle(monkeypatch, ids, *, text: str | None = None):
-    """Same stub tests/test_fix29_style_pick_human_stage.py uses: the Fix 32
-    Command-Center oracle resolves exactly these owner message ids.
-
-    PD-912/PD-305: an id alone never proves an owner decision -- the oracle must
-    also return the owner message TEXT naming the gate. Pass text=None to keep
-    the ids-only shape the contract refuses."""
-    monkeypatch.setattr(
-        approvals_mod, "_cc_board_oracle",
-        lambda run_dir=None: frozenset(ids) if ids is not None else None)
-    if ids is not None and text is not None:
-        monkeypatch.setattr(
-            approvals_mod, "BOARD_TEXT_RESOLVER",
-            lambda mid, _run_dir=None: (
-                {"msg_id": mid, "chat_id": "owner-chat", "text": text,
-                 "received_at": ""}
-                if mid in ids else None),
-            raising=False)
-
-
-# ---------------------------------------------------------------------------
-# 1. THE BANK -- a client-declarable opt-in that costs no extra turn
-# ---------------------------------------------------------------------------
-# ---------------------------------------------------------------------------
-# 2. THE DRIVER -- records a real BOOLEAN, or records nothing
-# ---------------------------------------------------------------------------
-class TestDriverRecordsTheOptIn:
-    def test_a_deck_that_never_answered_the_style_turn_never_opts_in(self, tmp_path):
-        rd = tmp_path / "run"
-        intake = _drive_intake(rd, None)
-        assert SUBFIELD not in intake
-        assert _engine_reads_opt_in(rd) is False
-
 # ---------------------------------------------------------------------------
 # 3. THE RECORDER -- the sanctioned client-side writer of the choice file
 # ---------------------------------------------------------------------------
@@ -280,24 +148,6 @@ class TestStylePickRecorder:
         assert "offered" in r.stdout
         assert not (rd / CHOICE_REL).exists()
 
-    def test_it_writes_the_shape_the_engine_gate_accepts(self, tmp_path, monkeypatch):
-        """The binding proof: the file this command writes is ACCEPTED by the
-        engine's own _style_choice_authentic(), called directly. Nothing about
-        the accept/deny rule is re-stated here."""
-        rd = tmp_path / "run"
-        _seed_samples(rd)
-        r = _run_driver(rd, "--style-pick", "B", "--owner-msg-id", "owner-msg-42")
-        assert r.returncode == 0, f"{r.stdout}\n{r.stderr}"
-        choice = json.loads((rd / CHOICE_REL).read_text(encoding="utf-8"))
-        assert choice["owner_approved"] is True
-        assert choice["chosen_variant"] == "B"
-        assert choice["owner_msg_id"] == "owner-msg-42"
-
-        _stub_oracle(monkeypatch, ["owner-msg-42"],
-                     text="approve P-STYLE-PICK variant B")
-        ok, denial = _engine_accepts_choice(rd, choice, ["A", "B", "C"])
-        assert ok is True, denial
-
     def test_a_lowercase_or_numeric_reply_resolves_to_the_offered_id(self, tmp_path):
         """Clients type 'b' and '2'. The engine compares membership with no
         normalisation at all, so the resolution has to happen in the recorder or
@@ -322,24 +172,6 @@ class TestStylePickRecorder:
         choice = json.loads((rd / CHOICE_REL).read_text(encoding="utf-8"))
         assert "auto_pick" not in choice
         assert "auto_pick_basis" not in choice
-
-    def test_an_unresolvable_id_is_still_denied_at_the_gate(self, tmp_path,
-                                                            monkeypatch):
-        """The recorder is NOT a second oracle. It records; the engine decides.
-        A file written with an id the oracle cannot resolve must still be
-        denied -- the recorder must never be a way around Fix 32."""
-        rd = tmp_path / "run"
-        _seed_samples(rd)
-        r = _run_driver(rd, "--style-pick", "A", "--owner-msg-id", "not-a-real-id")
-        assert r.returncode == 0, r.stderr
-        choice = json.loads((rd / CHOICE_REL).read_text(encoding="utf-8"))
-        _stub_oracle(monkeypatch, ["owner-msg-42"],
-                     text="approve P-STYLE-PICK variant A")
-        ok, denial = _engine_accepts_choice(rd, choice, ["A", "B", "C"])
-        assert ok is False
-        # Denied for the unresolvable id, NOT for any absence of message text.
-        assert "not-a-real-id" in denial
-        assert "does not resolve to a real" in denial
 
     def test_the_usage_line_names_the_new_mode(self, tmp_path):
         rd = tmp_path / "run"

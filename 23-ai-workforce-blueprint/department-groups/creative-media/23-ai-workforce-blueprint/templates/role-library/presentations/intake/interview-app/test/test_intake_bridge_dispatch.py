@@ -180,31 +180,6 @@ class TestDispatchLaunch(unittest.TestCase):
         self.assertEqual(verdict, "launched", detail)
         self.assertEqual(ib._RECORDED[0]["mode"], "ultra")
 
-    def test_shared_launcher_accepts_presentation_type_and_dispatch_new_forwards_it(self):
-        """Exercise the shared launcher's type vocabulary and wrapper, not only
-        the bridge recording launcher.  Dispatch itself is replaced at the
-        transport boundary, so no engine/provider process is spawned."""
-        import presentation_job.launcher as real_launcher
-        assert real_launcher.normalize_presentation_type("from_scratch") == "from_scratch"
-        with self.assertRaises(real_launcher.UnknownPresentationType):
-            real_launcher.normalize_presentation_type("webinar")
-        seen = {}
-        original = real_launcher.dispatch
-        def transport_boundary(run_dir, **kwargs):
-            seen.update(run_dir=run_dir, **kwargs)
-            return 4242
-        real_launcher.dispatch = transport_boundary
-        try:
-            pid = real_launcher.dispatch_new(str(self.run_dir), client="operator",
-                                              deck_type="from_scratch", background=True,
-                                              mode="ultra")
-        finally:
-            real_launcher.dispatch = original
-        self.assertEqual(pid, 4242)
-        self.assertEqual(seen["deck_type"], "from_scratch")
-        self.assertFalse(seen["resume"])
-        self.assertEqual(seen["mode"], "ultra")
-
     def test_held_lease_respected_never_completion(self):
         """A live foreign holder keeps the run: acquire() returns None, NO
         dispatch happens, and the verdict is lease_held -- never completion

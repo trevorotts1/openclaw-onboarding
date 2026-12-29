@@ -43,8 +43,6 @@ _scripts_dir = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_scripts_dir))
 
 from presentation_job.artifacts import validate_artifact
-from presentation_job.state import StateStore, EXIT_OK
-from presentation_job.manifest import Manifest
 
 
 def _manifest(dl=None):
@@ -152,92 +150,3 @@ def test_unknown_artifact_with_no_recorded_sha_still_refused(tmp_path):
     ok, why = validate_artifact(tmp_path, "working/mystery.bin", _manifest())
     assert not ok
     assert "no validity predicate" in why and "mystery.bin" in why
-
-
-# ---------------------------------------------------------------------------
-# Layer 2: engine-level resume behaviour (presentation_job.phases.Engine),
-# proving the fix reaches the actual "SKIP: already done" resume path and
-# stops needless re-spend, not just the raw predicate function.
-# ---------------------------------------------------------------------------
-
-def _make_engine_for_intermediate_artifact(tmp_path, rel, content):
-    from presentation_job.phases import Engine
-    rd = tmp_path / "run"
-    rd.mkdir(parents=True, exist_ok=True)
-    ap = rd / rel
-    ap.parent.mkdir(parents=True, exist_ok=True)
-    ap.write_bytes(content)
-    sha = hashlib.sha256(content).hexdigest()
-
-    mf = tmp_path / "mf.json"
-    mf.write_text(json.dumps({
-        "manifest_version": 25,
-        "phases": [{
-            "id": "P-0.5-RESEARCH", "order": 0.5, "owning_role": "r",
-            "produces_artifact": rel, "client_report": {},
-        }],
-        "deliverables_required": [],
-    }))
-    manifest = Manifest(mf)
-    store = StateStore(rd)
-    state = {
-        "job_id": "pj", "schema_version": 1, "run_dir": str(rd),
-        "phases": [{
-            "id": "P-0.5-RESEARCH", "status": "done", "artifacts": [rel],
-            "sha256": {rel: sha}, "attempts": 1, "heal_events": [],
-            "attested_at": "x",
-        }],
-        "events": [], "sent": {}, "requester": {"chat_id": "t"}, "heartbeat": {},
-    }
-    store.save(state)
-    state = store.load()
-    return Engine(rd, manifest, store, state, dry_run=True), manifest
-
-
-def test_engine_resume_skips_valid_banked_intermediate_artifact(tmp_path):
-    """On resume, a genuinely present + hash-matching intermediate artifact
-    must be SKIPPED (banked work reused), not silently re-run and
-    re-charged. This is the actual behaviour Trevor is paying DeepSeek for
-    on every resume."""
-    content = b"# Research Brief\n" + b"z" * 3000
-    eng, man = _make_engine_for_intermediate_artifact(
-        tmp_path, "working/research/brief-generated.md", content)
-
-    rc = eng.run_phase(man.phase("P-0.5-RESEARCH"))
-
-    assert rc == EXIT_OK
-    ps = eng._phase_state("P-0.5-RESEARCH")
-    assert ps.get("status") == "done", f"Expected phase to stay done (reused), got: {ps}"
-    assert not ps.get("banked_invalid"), (
-        f"Expected NO banked_invalid for a genuinely valid artifact, got: {ps.get('banked_invalid')}")
-    evs = [e for e in eng.state.get("events", []) if e.get("kind") == "phase.banked_invalid"]
-    assert not evs, f"Expected no banked_invalid event, got: {evs}"
-
-
-def test_engine_resume_still_reruns_missing_intermediate_artifact(tmp_path):
-    """On resume, a banked intermediate artifact that is genuinely gone from
-    disk must still be detected and the phase re-run -- the gate keeps its
-    teeth even after the fix."""
-    content = b"# Research Brief\n" + b"z" * 3000
-    eng, man = _make_engine_for_intermediate_artifact(
-        tmp_path, "working/research/brief-generated.md", content)
-    (tmp_path / "run" / "working" / "research" / "brief-generated.md").unlink()
-
-    eng.run_phase(man.phase("P-0.5-RESEARCH"))
-
-    evs = [e for e in eng.state.get("events", []) if e.get("kind") == "phase.banked_invalid"]
-    assert evs, "Expected banked_invalid event for genuinely deleted intermediate artifact"
-
-
-def test_engine_resume_still_reruns_corrupted_intermediate_artifact(tmp_path):
-    """On resume, a banked intermediate artifact whose bytes changed
-    (sha256 mismatch) must still be detected and the phase re-run."""
-    content = b"# Research Brief\n" + b"z" * 3000
-    eng, man = _make_engine_for_intermediate_artifact(
-        tmp_path, "working/research/brief-generated.md", content)
-    (tmp_path / "run" / "working" / "research" / "brief-generated.md").write_text("CORRUPTED SHORT")
-
-    eng.run_phase(man.phase("P-0.5-RESEARCH"))
-
-    ps = eng._phase_state("P-0.5-RESEARCH")
-    assert ps.get("banked_invalid"), f"banked_invalid not set after corruption detection: {ps}"

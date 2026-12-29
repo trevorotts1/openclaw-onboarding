@@ -1,13 +1,12 @@
-"""Fix 3 (PRES-035 regression) — the poller and the launcher load the env store.
+"""Fix 3 (PRES-035 regression) — the poller loads the env store.
 
 The regression: `load_env_store()` was defined in presentation-intake-poll.sh
 but called nowhere, so PRESENTATION_NOTIFY_CMD stayed empty in the poller's
 process env and every --resume was refused with AF-NOTIFY-UNCONFIGURED (plus
-OPENROUTER_API_KEY missing for everything the tick spawned). launcher.main()
-had the same gap.
+OPENROUTER_API_KEY missing for everything the tick spawned).
 
 The fix: the poller calls `load_env_store || true` after log() is defined and
-before RUNS_ROOT=; launcher.main() calls load_into_process() first thing.
+before RUNS_ROOT=.
 
 This test is hermetic: HOME is redirected into tmp_path and OPENCLAW_SECRETS
 points at a scratch store inside that HOME's .openclaw root, so no leg can read this box's real secrets. The
@@ -17,8 +16,6 @@ scratch store carries the sentinel. It proves, with the REAL code:
             and RUNS_ROOT=; the verbatim-extracted loader writes [env-store]
             lines to the log and resolves the sentinel over the empty value,
             with no AF-NOTIFY-UNCONFIGURED anywhere.
-  launcher:  main() loads the env store before argparse; running the REAL
-            main(["--check", ...]) resolves the sentinel from the store.
 No engine is spawned, no network is touched, no value is ever printed.
 """
 from __future__ import annotations
@@ -26,14 +23,12 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 POLL_SCRIPT = _SCRIPTS_DIR / "presentation-intake-poll.sh"
-LAUNCHER = _SCRIPTS_DIR / "presentation_job" / "launcher.py"
 
 #: Fake transport command no real store would carry. Only presence/length
 #: are ever asserted; the value itself is never printed.
@@ -74,7 +69,7 @@ def _hermetic_env(tmp_path: Path, store: Path) -> dict:
     }
 
 
-def test_env_store_restored_poller_and_launcher(tmp_path, store):
+def test_env_store_restored_poller(tmp_path, store):
     poll_src = POLL_SCRIPT.read_text()
 
     # ---- static: poller wires the call between log() and RUNS_ROOT= ----
@@ -128,46 +123,3 @@ def test_env_store_restored_poller_and_launcher(tmp_path, store):
     assert "[env-store]" in log_text, f"log shows no [env-store] lines:\n{log_text}"
     assert "AF-NOTIFY-UNCONFIGURED" not in log_text, log_text
     assert "AF-NOTIFY-UNCONFIGURED" not in res.stdout + res.stderr
-
-    # ---- static: launcher.main() loads the store before argparse ----
-    launch_src = LAUNCHER.read_text()
-    main_at = launch_src.index("def main(")
-    parse_at = launch_src.index("args = p.parse_args(argv)", main_at)
-    head = launch_src[main_at:parse_at]
-    assert "from .env_store import load_into_process" in head, (
-        "launcher.main() must import load_into_process before argparse"
-    )
-    assert "load_into_process()" in head, (
-        "launcher.main() must call load_into_process() before argparse"
-    )
-
-    # ---- dynamic: the REAL launcher.main() resolves the sentinel ----
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    driver = (
-        "import os, sys; "
-        f"sys.path.insert(0, {str(_SCRIPTS_DIR)!r}); "
-        "from presentation_job.launcher import main; "
-        f"rc = main(['--check', '--run-dir', {str(run_dir)!r}]); "
-        "_v = os.environ.get('PRESENTATION_NOTIFY_CMD', ''); "
-        "print('NOTIFY_SET=' + ('yes' if _v else 'no')); "
-        "print('NOTIFY_LEN=' + str(len(_v))); "
-        "print('MAIN_RC=' + str(rc))"
-    )
-    res2 = subprocess.run(
-        [sys.executable, "-c", driver],
-        cwd=str(_SCRIPTS_DIR),
-        env=_hermetic_env(tmp_path, store),
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    assert "NOTIFY_SET=yes" in res2.stdout, (
-        "launcher.main() did not load PRESENTATION_NOTIFY_CMD from the store:\n"
-        + res2.stdout
-        + res2.stderr
-    )
-    assert f"NOTIFY_LEN={len(NOTIFY_VALUE)}" in res2.stdout, res2.stdout + res2.stderr
-    assert "AF-NOTIFY-UNCONFIGURED" not in res2.stdout + res2.stderr, (
-        res2.stdout + res2.stderr
-    )

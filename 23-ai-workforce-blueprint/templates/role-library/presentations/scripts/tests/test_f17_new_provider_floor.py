@@ -47,7 +47,6 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from presentation_job import capacity  # noqa: E402
-from presentation_job import dispatcher  # noqa: E402
 from presentation_job import governor  # noqa: E402
 from presentation_job import model_router  # noqa: E402
 from presentation_job import resource_profile  # noqa: E402
@@ -171,20 +170,6 @@ def test_a_declared_new_provider_measures_unbounded_not_three(monkeypatch, tmp_p
     assert any("bring-your-own-key" in n for n in result.get("notes") or []), result
 
 
-def test_a_declared_new_provider_does_not_collapse_the_wave_width(
-        monkeypatch, tmp_path):
-    """THE POINT OF F17. resolve_max_workers is the accessor the dispatch path
-    reads; on pristine main it returned DEFAULT_CONSERVATIVE = 3 here, so 25
-    ready units ran 3 at a time behind a provider the client is paying for."""
-    _isolate(monkeypatch, tmp_path)
-    _cfg(monkeypatch, tmp_path,
-         profile=_profile_declaring(NEW_PROVIDER, NEW_MODEL),
-         override={"provider": NEW_PROVIDER})
-    assert dispatcher.resolve_max_workers(tmp_path, None, unit_count=25) == 25
-    assert dispatcher.resolve_max_workers(tmp_path, None, unit_count=25) != \
-        capacity.DEFAULT_CONSERVATIVE
-
-
 def test_a_declared_self_throttle_is_still_honoured_verbatim(monkeypatch, tmp_path):
     """"Do not limit someone who brought their own capacity" is not "ignore
     them when they limit themselves": a declared max_concurrent on a declared
@@ -196,46 +181,6 @@ def test_a_declared_self_throttle_is_still_honoured_verbatim(monkeypatch, tmp_pa
     result = capacity.probe(cfg)
     assert result["status"] == capacity.STATUS_MEASURED, result
     assert result["available"] == 40, result
-
-
-def test_the_p4_prompt_stamp_attributes_the_route_instead_of_giving_up(
-        monkeypatch, tmp_path, capsys):
-    """The OTHER consumer of the None. `_prompt_routing_stamp` folds both the
-    routed and the probed provider through capacity.normalize_provider; on
-    pristine main BOTH sides of a new-provider route resolved to None, so the
-    stamp declared the identity UNRESOLVABLE and labelled the width
-    capacity_status=provider-unresolved -- a route the client chose, recorded
-    as a provider the build could not identify.
-
-    NOTE what this does NOT claim. F17 fixes the ATTRIBUTION and the probe; it
-    asserts nothing about the WIDTH. When this test was written it recorded
-    that "measured_capacity stays at DEFAULT_MAX_WORKERS here, exactly as it
-    does for openrouter today ... that mapping is deliberate and untouched" --
-    F17's own commit message said the same. U1 (2026-09-07) removed that
-    mapping: an UNBOUNDED reading now resolves to the MODE CEILING, for this
-    declared provider exactly as for openrouter. The assertions below were
-    always about capacity_status and never about the number, so they hold
-    unchanged either way -- which is why the width belongs in
-    tests/test_u1_unbounded_is_not_eight.py and not here."""
-    _isolate(monkeypatch, tmp_path)
-    monkeypatch.delenv(model_router.MODE_ENV, raising=False)
-    monkeypatch.setattr(model_router, "provider_key_resolves", lambda p: True)
-    profile = _profile_declaring(NEW_PROVIDER, NEW_MODEL)
-    profile["providers"][NEW_PROVIDER]["consented"] = True
-    profile["model_plan"]["floor_waivers"] = [
-        "authoring", "prompt_authoring", "cheap_text", "creative_cheap",
-        "speech_text"]
-    _cfg(monkeypatch, tmp_path, profile=profile,
-         override={"provider": NEW_PROVIDER})
-
-    decision = model_router.resolve_route("P4-PROMPT")
-    assert decision["route"] == {"provider": NEW_PROVIDER, "model": NEW_MODEL}, \
-        decision
-    stamp = dispatcher._prompt_routing_stamp(run_dir=tmp_path)
-    assert stamp["provider"] == NEW_PROVIDER, stamp
-    assert stamp["capacity_status"] == "unbounded-byok", stamp
-    assert stamp["capacity_status"] != "provider-unresolved", stamp
-    assert "UNRESOLVABLE" not in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------
@@ -251,8 +196,6 @@ def test_an_undeclared_unknown_provider_is_still_unknown(monkeypatch, tmp_path):
     result = capacity.probe(cfg)
     assert result["status"] != capacity.STATUS_MEASURED, result
     assert result["available"] == capacity.DEFAULT_CONSERVATIVE, result
-    assert dispatcher.resolve_max_workers(tmp_path, None, unit_count=25) == \
-        capacity.DEFAULT_CONSERVATIVE
 
 
 def test_a_declaration_never_uncaps_a_cap_table_provider(monkeypatch, tmp_path):
