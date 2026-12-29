@@ -66,12 +66,17 @@ def _moment(value):
     return at if at.tzinfo else None
 
 
-def require_approval(client, plan, capture):
-    """InstallationBlocked until the owner's yes for this capture's page, address and content is on file."""
+def require_approval(client, plan, capture, *, takedown=False):
+    """InstallationBlocked until the owner's yes for this capture's page, address and content is on file.
+
+    A takedown is held to the same page, address and content, and never to a yes: none may block it.
+    """
     facts, fingerprint, ref, root = _binding(client.state_root, client.location, capture.get("pageId"),
                                              capture.get("url"), capture.get("pageContentDigest"))
     if capture.get("approvalRef") != ref or capture.get("evidenceRoot") != str(root):
         raise InstallationBlocked("This page record is not bound to the draft's page, address and content")
+    if takedown:
+        return
     _load_skill6()
     import ghl_evidence
     import ghl_publish_approval as gate

@@ -124,7 +124,8 @@ class PauseTests(unittest.TestCase):
         self.assertEqual(api.mode, "off")
         self.assertEqual(api.log[:4], ["GET bot", "PUT bot", "GET bot", "deployment-hold"])
         self.assertEqual(api.log[-1], "GET bot", "the report rests on a fresh read")
-        self.assertEqual(str(ended), "Bot off, automation still published, unpublish by hand")
+        self.assertEqual(str(ended), "Bot off. The automation is not proven stopped and the page was not taken down: "
+                         "unpublish both by hand.")
         self.assertEqual(ended.pause_state, "bot_off_published")
         self.assertEqual(stages[-1], ("workflow", "blocked"))
 

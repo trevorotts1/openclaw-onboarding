@@ -796,7 +796,12 @@ class ManagedClient:
             if name == "workflow-published" and not _is_external(plan, bindings):
                 from .routes import require_bound_guard
                 require_bound_guard(lambda: self._saved_steps(plan, bindings), lambda: self._section("guard"))
-            run_capture(self, name, plan, bindings, mutate=True)
+            if (name == "workflow-draft" and self.routes.get("workflowDriver") == "skill44-draft"
+                    and not self.profile.get("nativeOperations", {}).get(name)):
+                # No screen recipe: the CRM's documented status call. The driver's read below is the proof.
+                self.api.workflow_status(native_id(bindings["workflowId"]), "draft")
+            else:
+                run_capture(self, name, plan, bindings, mutate=True)
             receipt = self.observe(name, plan, bindings, key)
             if not receipt:
                 raise InstallationBlocked(f"{name}: could not independently reconcile the native operation")

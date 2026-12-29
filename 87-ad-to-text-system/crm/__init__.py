@@ -694,21 +694,29 @@ def _bot_off(job):
             raise InstallationBlocked("The bot still does not read off")
 
 
+PAGE_STILL_UP = ("Bot off. Automation unpublished. The page is still up: unpublish it by hand in the page "
+                 "editor.")
+NOT_PROVEN = ("Bot off. The automation is not proven stopped and the page was not taken down: unpublish both by "
+              "hand.")
+
+
 @fenced
 def command(job: dict, journal: Path, emit) -> dict:
     """Run a lifecycle command. A pause switches the CRM bot off before anything that needs a record.
 
     A pause that cannot finish tells Command Center how far it got by the last blocked stage:
-    "agent" NOT stopped, "workflow" bot off but automation published, "page" both off.
+    "agent" NOT stopped, "workflow" automation not proven stopped, "page" both off. An external responder
+    has no CRM bot to switch off.
     """
     from .plan import external_requested
     if job.get("command") != "pause" or external_requested(job):
         return _lifecycle(job, journal, emit)
-    unpublished = False
+    unpublished = page_down = False
 
     def seen(name, status, details=None):
-        nonlocal unpublished
+        nonlocal unpublished, page_down
         unpublished = unpublished or (name, status) == ("workflow", "review")
+        page_down = page_down or (name, status) == ("page", "review")
         emit(name, status, details)
 
     def ended(stage, code, words, cause):
@@ -731,10 +739,13 @@ def command(job: dict, journal: Path, emit) -> dict:
     except Exception as exc:
         ended("agent", "not_stopped", "NOT stopped. The CRM bot could not be shown off, so it may still answer "
               "texts. Turn the bot off and unpublish the automation by hand now.", exc)
-    if failed and unpublished:
-        ended("page", "bot_off_unfinished", "Bot off and automation unpublished, but the pause did not finish", failed)
+    if failed and not unpublished:
+        ended("workflow", "bot_off_published", NOT_PROVEN, failed)
+    if failed and not page_down:
+        # No page-pause click recipe ships, so this is where a shipped pause of a published page ends.
+        ended("page", "bot_off_unfinished", PAGE_STILL_UP, failed)
     if failed:
-        ended("workflow", "bot_off_published", "Bot off, automation still published, unpublish by hand", failed)
+        ended("page", "bot_off_unfinished", "Bot off and automation unpublished, but the pause did not finish", failed)
     return result
 
 
@@ -880,6 +891,8 @@ def _lifecycle(job: dict, journal: Path, emit) -> dict:
             try:
                 _operation(state, bridge, "page-pause", plan, bindings, {"pausedNotice": True}, (),
                            expected_id=bindings["pageId"])
+                if action == "pause":
+                    emit("page", "review", {"command": action})  # the page now reads paused
             finally:
                 # A stale page approval must not strand a conversation with automation.
                 if not external:
