@@ -103,8 +103,33 @@ _PAGE_WORD_FLOOR = {
 # must say (button label, disclosure wording) is declared in the template's own
 # ``copyStandard``; only the registered file counts, never a caller's copy of it.
 # --------------------------------------------------------------------------- #
-_ONE_ACTION_TEMPLATE = os.path.join(
-    _REPO_ROOT, "06-ghl-install-pages", "funnel-templates", "lead", "ad-to-text.json")
+def _registered_template(root: str) -> str:
+    """Skill 6's own ad-to-text.json. The folder is ``06-ghl-install-pages`` beside
+    shared-utils on an OpenClaw box, ``ghl-install-pages`` beside it on a 999 box, and
+    under ``.claude/skills`` for the two copies inside the 999 checkout."""
+    file = os.path.join("funnel-templates", "lead", "ad-to-text.json")
+    folders = [os.path.join(base, skill)
+               for base in (root, os.path.join(root, ".claude", "skills"),
+                            os.path.join(root, os.pardir, os.pardir, ".claude", "skills"))
+               for skill in ("06-ghl-install-pages", "ghl-install-pages")]
+    paths = [os.path.join(folder, file) for folder in folders]
+
+    def inside(folder):
+        # the skill folder may be a link (an installed home links it to the repo);
+        # the template inside it may not lead out of that folder.
+        real_folder = os.path.realpath(folder)
+        return os.path.commonpath([real_folder, os.path.realpath(os.path.join(folder, file))]) == real_folder
+
+    for p, folder in zip(paths, folders):
+        if os.path.isfile(p) and inside(folder):
+            return p
+    # An existing file that failed inside() must never come back through a fallback: it is
+    # paths[0] on an onboarding box (shared-utils beside 06-ghl-install-pages). Return a
+    # path that does not load instead, so the claim is refused.
+    return paths[0] if not os.path.isfile(paths[0]) else paths[0] + ".not-the-registered-template"
+
+
+_ONE_ACTION_TEMPLATE = _registered_template(_REPO_ROOT)
 # Headline and promise line: the headline can be the offer name alone
 # ("Free consultation"), so 2 words; one word promises nothing.
 _ONE_ACTION_MIN_WORDS = 2
