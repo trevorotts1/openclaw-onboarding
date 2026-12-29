@@ -21,7 +21,7 @@ from crm.inbound import (MissingDeliveryReadback, OutsideWindow, _timestamp, blo
                          note_claim, opted_out, record_hold, record_opt_out, release, resumes, screen, stop_event,
                          release_stop, start_note, stop_overdue, stop_source)
 from crm.journal import digest
-from ghl_ingress import IDENTITY, classify, identity_of, live_routes, lookup_event, process, verified_event
+from ghl_ingress import IDENTITY, classify, identity_of, live_routes, lookup_event, process, routes_for_stop, verified_event
 from provider_feed import (MAX_PAYLOAD, allowed_contact, database, pilot_contacts, parse, receive, reference, require, retention,
                            source_key, state_dir)
 from isolation import private
@@ -171,7 +171,13 @@ def enqueue(raw, signature, kid):
     original = event
     recipient_resolved = True
     try:
-        routes = live_routes()
+        try:  # a STOP is stored even when its route is off or run out
+            routes = routes_for_stop(original)
+            stopped = stop_event(original, routes=routes)
+        except (OSError, KeyError, ValueError, RuntimeError, TypeError):
+            stopped = False
+        if not stopped:
+            routes = live_routes()
         try:
             event = lookup_event(original, routes)
         except (KeyError, ValueError, RuntimeError, TypeError):
@@ -211,7 +217,7 @@ def enqueue(raw, signature, kid):
                 expires = at // 1000 + 120
                 state, route = classify(event, routes)
                 # For 'stop' and 'late' rows, expires is the time of the next attempt.
-                if route and stop_event(original, routes=[route]):
+                if route and (stopped or stop_event(original, routes=[route])):
                     state, expires = "stop", now
                 elif route and expires <= now:
                     state, expires = "late", now  # one look in the CRM for an opt-out; never claimed
@@ -388,9 +394,11 @@ def hand_on(key, state, request, raw, kid, signature, received):
     update = "UPDATE webhook SET state=?,raw=NULL,kid=NULL,signature=NULL,request=NULL WHERE key=? AND state=?"
     try:
         # A new revision or campaign on the same line still records a stop.
-        lines = [r for r in live_routes() if r["number"] == request["to"]]
+        stopped = state == "stop"
+        routes = routes_for_stop(request) if stopped else live_routes()
+        lines = [r for r in routes if r["number"] == request["to"]]
         campaign = min(lines, key=lambda r: r["campaignId"] != request["campaignId"])["campaignId"]
-        decision = process(raw, signature, kid, campaign, observe=True, found=found)["decision"]
+        decision = process(raw, signature, kid, campaign, observe=True, found=found, stopped=stopped)["decision"]
         confirmed = ("ignore", "record-only")
         require(decision in confirmed or decision == "review" and state != "stop" and not found)
     except Exception as error:

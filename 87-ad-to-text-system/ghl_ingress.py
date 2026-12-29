@@ -37,27 +37,62 @@ def verified_event(raw, signature, kid):
     return event, "ghl:" + kid + ":" + hashlib.sha256(raw).hexdigest()
 
 
-def live_routes():
+def _route_file():
     config = private_file(os.environ["AD_TO_TEXT_GHL_ROUTES"])
     require(config["scope"] == installation() and os.environ["AD_TO_TEXT_PROVIDER"] == "ghl")
-    approved = scopes()
+    return config["campaigns"], scopes()
+
+
+def _checked(route, approved, campaigns, prefixes):
+    """The shape every entry needs, live or not. Claims the entry's campaign and prefix."""
+    campaign = reference(route["campaignId"])
+    prefix = route["prefix"].removesuffix("-")
+    require(scope_of({**route, "provider": "ghl"}) in approved
+            and route["messageRead"] in ("message", "conversation", "managed")
+            and type(route["revision"]) is int and route["revision"] > 0
+            and E164.fullmatch(route["number"]) and re.fullmatch("[A-Z0-9]{4}", prefix)
+            and campaign not in campaigns and prefix not in prefixes
+            and reference(route["evidenceRef"]))
+    campaigns.add(campaign)
+    prefixes.add(prefix)
+    return {**route, "prefix": prefix}
+
+
+def live_routes():
+    entries, approved = _route_file()
     campaigns, prefixes, routes = set(), set(), []
-    for route in config["campaigns"]:
+    for route in entries:
         if route["enabled"] is not True or route["expiresAt"] <= time.time():
             continue
-        campaign = reference(route["campaignId"])
-        prefix = route["prefix"].removesuffix("-")
-        require(scope_of({**route, "provider": "ghl"}) in approved
-                and route["messageRead"] in ("message", "conversation", "managed")
-                and type(route["revision"]) is int and route["revision"] > 0
-                and E164.fullmatch(route["number"]) and re.fullmatch("[A-Z0-9]{4}", prefix)
-                and campaign not in campaigns and prefix not in prefixes
-                and type(route["observedAt"]) is int and 0 <= time.time() - route["observedAt"] < 86400
-                and reference(route["evidenceRef"]))
-        routes.append({**route, "prefix": prefix})
-        campaigns.add(campaign)
-        prefixes.add(prefix)
+        route = _checked(route, approved, campaigns, prefixes)
+        require(type(route["observedAt"]) is int and 0 <= time.time() - route["observedAt"] < 86400)
+        routes.append(route)
     return routes
+
+
+def stop_routes():
+    """Every well-formed entry, on or off, however old: enough to record a STOP, never to claim.
+
+    A bad entry is left out rather than failing the list. Switched-on entries win a duplicate."""
+    entries, approved = _route_file()
+    campaigns, prefixes, routes = set(), set(), []
+    for route in sorted(entries, key=lambda r: not (isinstance(r, dict) and r.get("enabled") is True)):
+        try:
+            routes.append(_checked(route, approved, campaigns, prefixes))
+        except (KeyError, ValueError, TypeError, AttributeError):
+            continue
+    return routes
+
+
+def routes_for_stop(event):
+    """The live routes when one is on this text's line, so an old entry cannot make a live line ambiguous."""
+    try:
+        live = live_routes()
+        if any(r["number"] == lookup_event(event, live).get("to") for r in live):
+            return live
+    except (KeyError, ValueError, RuntimeError, TypeError):
+        pass
+    return stop_routes()
 
 
 def under_a_name(event):
@@ -81,8 +116,8 @@ def identity_of(event):
     return {key: reference(event[key]) for key in IDENTITY}
 
 
-def select_route(event, campaign_id):
-    entries = [item for item in live_routes() if item["locationId"] == event["locationId"]
+def select_route(event, campaign_id, routes):
+    entries = [item for item in routes if item["locationId"] == event["locationId"]
                and item["campaignId"] == campaign_id and item["number"] == event["to"]]
     require(len(entries) == 1)
     return entries[0]
@@ -108,16 +143,20 @@ def classify(event, routes):
 
 
 def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=None, observe=False, continuing=False,
-            defer_outcome=False, found=None):
-    """found: a list that gets True when the CRM answer shows an opt-out, so the caller keeps retrying it."""
+            defer_outcome=False, found=None, stopped=False):
+    """found: a list that gets True when the CRM answer shows an opt-out, so the caller keeps retrying it.
+
+    stopped: a stored STOP being handed on. It may use a route that is off or run out, to observe only."""
     require(not defer_outcome or expected is not None)
+    require(observe or not stopped)  # nothing but an observation may use a route that is not live
     event, evidence = verified_event(raw, signature, kid)
     if not inbound_sms_event(event):
         return {"decision": "ignore"}
     require(allowed_contact(event))
     original = event
-    event = lookup_event(original, live_routes())
-    route = select_route(event, campaign_id)
+    routes = (lambda: routes_for_stop(original)) if stopped else live_routes
+    event = lookup_event(original, routes())
+    route = select_route(event, campaign_id, routes())
     identity = identity_of(event)
     if expected is not None:
         require(identity == {k: expected[k] for k in IDENTITY}
@@ -145,7 +184,8 @@ def process(raw, signature, kid, campaign_id, read_snapshot=None, *, expected=No
                                         observed.get("permission"), [route]):
         found.append(True)
     observed = confirm_delivery(original, event, observed, route)
-    require(lookup_event(original, live_routes()) == event and select_route(event, campaign_id) == route)
+    require(lookup_event(original, routes()) == event
+            and select_route(event, campaign_id, routes()) == route)
     if observe:
         # Observation-only never claims. Keep its old path: the new CC signed
         # inbound route has no observationOnly flag (the joined event would
