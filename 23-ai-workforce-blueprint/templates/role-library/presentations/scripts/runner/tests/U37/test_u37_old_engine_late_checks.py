@@ -135,6 +135,7 @@ def _run_driver(run_dir, args, env_extra=None):
         env.pop(key, None)
     env["PRESENTATION_REQUESTER_CHAT_ID"] = "test-chat"
     env.setdefault("PRESENTATION_INTAKE_PROVENANCE", "warn")
+    env.setdefault("PRESENTATION_ENGINE", "old")
     if env_extra:
         env.update(env_extra)
     return subprocess.run([sys.executable, str(DRIVER), "--run-dir", str(run_dir), *args],
@@ -357,7 +358,8 @@ def test_blank_or_timeless_time_answer_is_refused_chat(tmp_path):
         assert "about 2 weeks" in text
 
 
-def test_blank_time_is_incomplete_on_the_page_door(tmp_path):
+def test_blank_time_is_incomplete_on_the_page_door(tmp_path, monkeypatch):
+    monkeypatch.setenv("PRESENTATION_ENGINE", "old")
     answers = base_answers(**OFFER_UNSTATED, named_methodology="The Momentum Method",
                            time_to_result="")
     page_dir = tmp_path / "time-blank-page"

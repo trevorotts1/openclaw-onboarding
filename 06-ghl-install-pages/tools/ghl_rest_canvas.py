@@ -857,6 +857,11 @@ def _autosave_body_with_record(
             approval, location_id=location_id, page_id=page_id,
             evidence_root=evidence_root, store_dir=store_dir,
         )
+        why = editor_shape_refusals(page_data, page_id=page_id,
+                                    funnel_id=funnel_id, location_id=location_id)
+        if why:
+            raise ValueError("REFUSE publish: the page editor could not open this "
+                             "page: " + "; ".join(why))
     try:
         n = int(page_version)
     except (TypeError, ValueError) as exc:  # UUID / None / junk all rejected here
@@ -1811,6 +1816,50 @@ def _add_editor_keys(node: dict) -> None:
     node["tabletStyles"], node["tabletWrapper"] = {}, {}
     node["class"].update(copy.deepcopy(_EDITOR_ANIMATION_CLASS))
     node["extra"]["visibility"]["value"]["hideTablet"] = False
+
+
+def editor_shape_refusals(blob: Any, *, page_id: str | None = None,
+                          funnel_id: str | None = None,
+                          location_id: str | None = None) -> list[str]:
+    """Why the page editor would fail to open *blob*. Empty list means full shape.
+
+    Each id that is given must be the one every section names."""
+    if not isinstance(blob, dict) or not isinstance(blob.get("sections"), list) \
+            or not blob["sections"]:
+        return ["page data has no sections"]
+    why: list[str] = []
+    try:
+        bg_image = blob["settings"]["settings"]["background"]["bgImage"]
+    except (KeyError, TypeError):
+        bg_image = None
+    if not isinstance(bg_image, dict):
+        why.append("settings.settings.background.bgImage is missing")
+    kinds: set = set()
+    for i, section in enumerate(blob["sections"]):
+        if not isinstance(section, dict):
+            why.append(f"sections[{i}] is not an object")
+            continue
+        for key, want in zip(_SECTION_NAME_KEYS, (page_id, funnel_id, location_id)):
+            got = section.get(key)
+            if not isinstance(got, str) or not got.strip():
+                why.append(f"sections[{i}].{key} is empty")
+            elif want and got != want:
+                why.append(f"sections[{i}].{key} is not the {key} being saved")
+        nodes = [(f"sections[{i}].metaData", section.get("metaData"), True)]
+        for e in section.get("elements") or []:
+            if isinstance(e, dict) and e.get("type") in ("row", "col"):
+                kinds.add(e["type"])
+                nodes.append((f"sections[{i}] {e['type']} {e.get('id')}", e, e["type"] == "row"))
+        for where, node, has_class_str in nodes:
+            node = node if isinstance(node, dict) else {}
+            bad = [k for k in ("tabletStyles", "tabletWrapper")
+                   if not isinstance(node.get(k), dict)]
+            if has_class_str and not isinstance(node.get("classStr"), str):
+                bad.append("classStr")
+            if bad:
+                why.append(f"{where} lacks {', '.join(bad)}")
+    why += [f"page data has no {kind}" for kind in ("row", "col") if kind not in kinds]
+    return why
 
 
 # ── Native full-width policy — CREATE and EDIT (W3-4) ────────────────────────
@@ -3226,6 +3275,8 @@ def publish_readback_step(page_id: str, location_id: str | None = None, *,
         "required_readback_fields": list(PUBLISH_READBACK_REQUIRED),
         "page_type": "live",
         "url": "the public https page URL read back from the record",
+        "public_page": "GET that url last: it must answer 200 and serve this "
+                       "page's content",
         "workflow_id": "the observed workflow id when this run installed one",
         "refuses": "a save click, a draft response or a local 'published' field",
         "verify": "assert_published_readback(readback, page_id=..., "
@@ -4098,6 +4149,7 @@ __all__ = [
     "PUBLISH_READBACK_ROUTES",
     "PUBLISH_READBACK_REQUIRED",
     "published_readback_refusals",
+    "editor_shape_refusals",
     "page_type_at_pointer",
     "assert_published_readback",
     "publish_readback_step",

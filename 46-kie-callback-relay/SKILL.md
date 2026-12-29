@@ -8,7 +8,7 @@ description: >
   crash-safe on-disk task registry. Applies to large decks (above configurable
   threshold); smaller decks use efficient batch polling per Candidate C of the
   design.
-version: v2.1.5
+version: v2.1.8
 metadata:
   version: "v2.1.1"
   skill_number: 46
@@ -179,8 +179,8 @@ up somewhere an update wipes.
 
 - Kie creation: 20 requests per 10 seconds per account
   Source: https://docs.kie.ai/ (verified 2026-06-14)
-- Kie status query: 10 requests per second per API key
-  Source: in-repo 07-kie-setup/kie-setup-full.md lines 603-605
+- Kie status query: 10 requests per second per taskId
+  Source: 07-kie-setup/references/kie-common-rules.md rule 3
 - Worker KV reads: effectively unlimited on the operator plan
 
 ## Daily GHL Firebase Token Liveness Check

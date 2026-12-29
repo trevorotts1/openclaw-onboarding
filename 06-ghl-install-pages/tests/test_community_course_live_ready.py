@@ -300,6 +300,7 @@ def test_verify_public_uses_derived_portal_url():
         sys.modules.pop("ghl_verify", None)
     assert vb["render_method"] == "anonymous_render_check"
     assert captured.get("preview_url") == ident["portal_url"]
+    assert captured.get("surface") == "community"  # no editor shape check for a community
     assert vb["http"] == 200
 
 

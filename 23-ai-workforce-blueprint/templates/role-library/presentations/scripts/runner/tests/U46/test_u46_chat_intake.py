@@ -24,6 +24,12 @@ sys.path.insert(0, str(APP / "bridge"))
 import intake_writer as iw  # noqa: E402
 import intake_bridge as bridge  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def _old_engine(monkeypatch):
+    monkeypatch.setenv("PRESENTATION_ENGINE", "old")
+
+
 TIMESTAMP_KEYS = {"created_at", "asked_at", "at", "answered_at",
                   "completed_at", "updated_at"}
 IDENTITY_KEYS = {"intake_session_id", "company_id", "installation_id",

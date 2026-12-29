@@ -388,7 +388,8 @@ class Skill06:
 
     def _read_back(self, command, ctx, preview_url, markers, evidence_rel, receipt_step, page_id):
         value = self.bridge.readback(ctx.client_id, ctx.run_id, preview_url, markers,
-                                     self._run_folder(ctx) / evidence_rel, receipt_step, page_id)
+                                     self._run_folder(ctx) / evidence_rel, receipt_step, page_id,
+                                     command["location_id"])
         problems = []
         if not isinstance(value, dict):
             problems.append("Skill 6 gave no read-back answer")
