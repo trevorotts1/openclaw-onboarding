@@ -18,10 +18,9 @@ Notify (supervised relay, PRES-052): when `openclaw` is absent from PATH and
 transport, which appends typed notify rows (company/presentation/run/task/
 stage/event id, revision, delivery state, lease, retry deadline,
 acknowledgement) to `<run-dir>/working/outbox.jsonl`. Supervise from job
-start, not at finish: poll `python3 presentation_job.py --relay-status
---run-dir <RUN_DIR>` while the engine runs for stage completion,
-waiting-on-configuration, stalled/retrying, and active progress before final
-output. QUEUED IS NOT DELIVERED — only a recorded acknowledgement (local vs
+start, not at finish: poll `python3 <REPO_ROOT>/51-signature-presentation/bin/presentation-cli
+status --run-dir <RUN_DIR>` while the engine runs for the run state, one
+progress line, every open question and the newest error before final output. QUEUED IS NOT DELIVERED — only a recorded acknowledgement (local vs
 Command Center tracked separately) certifies the operator was notified.
 Transport readiness is probed, never assumed from an installed executable.
 Use the requested local host channel by default; never borrow Telegram

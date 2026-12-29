@@ -1,3 +1,7 @@
+## [v2.1.64] - 2026-12-29 - the workflow check tests name their own data folder
+
+- `tests/test_qc_gate.sh` (4 checks) and `tests/test_qc_built_workflow.sh` (1 check) now set `CAF_DATA_DIR` to the folder inside their own throwaway home that they already read the build ledger and snapshots from. The 999 copy of `qc-built-workflow.sh` writes where `CAF_DATA_DIR` says and the OpenClaw folder otherwise, so the same test files pass in both repositories. No check was changed or removed. The 999 edition carries these same two files.
+
 ## [v2.1.62] - 2026-12-27 - the workflow check reads what the Advanced Builder saves
 
 - `tools/validate_graph.py graph` failed a correct saved workflow: the Advanced Builder stores a branch as a condition step plus `branch-yes` / `branch-no` steps, and ends a path with "remove from this workflow". `normalize_advanced_canvas` now reads that form before the unchanged graph checks, the report names the `format`, and a malformed branch fails as `ADVANCED_CANVAS_MALFORMED`.

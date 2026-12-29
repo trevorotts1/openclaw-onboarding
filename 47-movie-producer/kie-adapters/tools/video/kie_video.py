@@ -157,6 +157,8 @@ _EMBED_BEGIN = "# >>> BEGIN EMBEDDED SKILL-74 CLIENT"
 _EMBED_END = "# <<< END EMBEDDED SKILL-74 CLIENT"
 _SECRET_BEGIN = "# >>> BEGIN EMBEDDED SECRET-HELPER"
 _SECRET_END = "# <<< END EMBEDDED SECRET-HELPER"
+_SHARED_BEGIN = "# >>> BEGIN EMBEDDED SHARED-UTILS"
+_SHARED_END = "# <<< END EMBEDDED SHARED-UTILS"
 _CLIENT: Any = None  # (client module, "skill74" | "embedded") or (None, None) when neither exists
 
 
@@ -207,6 +209,7 @@ def _kie_client() -> Any:
         else:
             block = _embedded_block(_EMBED_BEGIN, _EMBED_END)
             if block is not None:
+                block += _embedded_block(_SHARED_BEGIN, _SHARED_END) or ""  # prompt policy, pace counter and pace
                 _CLIENT = (_exec_module(block, str(_embedded_sibling())), "embedded")
                 print("[kie-47] path=embedded mode=active (Skill 74 not installed; generated copy from kie_image.py)", file=sys.stderr)
     return _CLIENT

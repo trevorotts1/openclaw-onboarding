@@ -735,7 +735,7 @@ await section('kie-slide-submitter: a RESUMED slide is reconciled against disk (
 await section('kie-slide-submitter: expiring link and several outputs (proof 11)', async () => {
   const mk = () => {
     const ws = tmpWorkspace();
-    return { ws, s: new KieSlideSubmitter({ clientSlug: SLUG, kieApiKey: 'k',
+    return { ws, s: new KieSlideSubmitter({ clientSlug: SLUG, kieApiKey: 'k', dataRoot: ws,
       kvWorkerUrl: 'https://relay.invalid', callbackHmacKey: hmacHex(SLUG, MASTER_CB),
       kvReadToken: hmacHex(SLUG, MASTER_KVR) }) };
   };

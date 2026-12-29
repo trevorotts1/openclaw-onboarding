@@ -15,6 +15,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILL="${SKILL44_DIR:-$(cd "$HERE/.." && pwd)}"
 T="$(mktemp -d "${TMPDIR:-/tmp}/qc-session-test-XXXXXX")"
 trap 'rm -rf "$T"' EXIT
+# The 999 copy of the script writes where CAF_DATA_DIR says; name the folder OpenClaw uses, so both write there.
+export CAF_DATA_DIR="$T/home/.openclaw/tools/convert-and-flow-cli/data"
 
 mkdir -p "$T/44-convert-and-flow-operator" "$T/shared-utils/signature_launch_contract" "$T/bin" "$T/home"
 cp "$SKILL/qc-built-workflow.sh" "$T/44-convert-and-flow-operator/"

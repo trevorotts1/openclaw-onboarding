@@ -1,4 +1,14 @@
 # Changelog - Skill 74 KIE Live Adapter
+## [1.1.42] - 2026-12-29 - a Gemini Omni video request runs as happywan/video
+
+- Owner order 2026-12-29: Gemini Omni is no longer used; HappyWan at 480P, 720P at most. `scripts/kie_live_adapter.py`: `submit`, `run` and `validate` turn any Gemini Omni video id (`gemini-omni-video`, `google/gemini-omni-flash-1-1`, `-1-2`, `-1-2-extend`, with or without `google/`) into a `happywan/video` request and say so in one line of `warnings`. `_dispatch`, the last step before a paid call, refuses the old id outright.
+- Size: 480P when none or a smaller one is asked for, 720P for 720p and anything larger (the line says so when it was brought down). The size and length must have a listed price, checked before the job is sent.
+- Fields: `image_urls` goes as `reference_image_urls`, `generate_audio` as `audio`, a text length `"8"` as the number 8, `aspect_ratio` `auto` as `adaptive`. `seed` has no match and is left out, which the line names.
+- Refused before any spend, in plain words: `character_ids`, `audio_ids`, `video_list`, `task_id` (extend), reference videos (their seconds are billed too, so the price is not known), a first or last picture together with reference pictures, a missing length or one outside 2 to 45 whole seconds, an unknown size, and any other field HappyWan does not have.
+- `price`, `quote` and `preflight` for an old id give the price of the `happywan/video` job that would really run.
+- Not changed: the voice and character endpoints (`gemini-omni-audio`, `gemini-omni-character`), and `references/kie-model-registry.json`, which is a saved copy of KIE's own list.
+- `tests/test_omni_is_happywan.py` (10 tests, offline, no key, no paid call); `qc-74-kie-live-adapter.sh` present list adds it. Version v1.1.42.
+
 ## [1.1.41] - 2026-12-28 - K-proof 11: several outputs kept, no expiring link called finished
 
 - `tests/test_kproof11_download_outputs.py` (5 tests): two valid result URLs both saved on disk as distinct files (`T1_0.png`/`T1_1.png`, distinct bytes); a 410 expired link driven through a full `cmd_run` ends `fail`/`download_failed` with no file and no output dir; a refresh returning no link is `bad_response`; two URLs where one is expired refresh once and keep both files. Existing `save` already handled this; no adapter behaviour changed.
