@@ -3,8 +3,8 @@
 
 One setting, PRESENTATION_ENGINE, read in engine() below and nowhere else:
 
-    old    the engine in presentation_job/ (the default until the proof passes)
-    new    the runner in this folder, runner.py
+    old    the engine in presentation_job/
+    new    the runner in this folder, runner.py (the default)
 
 Any other value counts as old and is named in the log, so a typing mistake can never start the
 new runner. The one caller is presentation_job/launcher.py. This file is deleted together with
@@ -27,12 +27,13 @@ PID_FILE = ".engine.pid"  # the launcher, the mini app bridge and the poller alr
 def engine() -> str:
     """The engine to use: "old" or "new"."""
     value = os.environ.get(SETTING, "").strip()
-    if value == "new":
-        return "new"
-    if value not in ("", "old"):
+    if value == "old":
+        return "old"
+    if value not in ("", "new"):
         print(f"{SETTING} is set to {value!r}. The only choices are old and new, so the old "
               f"engine is used.", file=sys.stderr, flush=True)
-    return "old"
+        return "old"
+    return "new"
 
 
 def running(run_dir) -> bool:
