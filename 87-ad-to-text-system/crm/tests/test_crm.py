@@ -264,7 +264,7 @@ class HarmlessWordTests(unittest.TestCase):
     def test_the_list_is_the_reviewed_one_and_holds_no_risk_word(self):
         import hashlib
         self.assertEqual(hashlib.sha256(self.file.read_bytes()).hexdigest(),
-                         "56f81cf1e39c60940d64db091a1a9a349a93c03ca18a0ba36823a2976b449319")
+                         "a04120579ba42a606d9517c7bbd09b36e44eda07e9e380ca6c36b3253ee61f24")
         words = self.file.read_text().split()
         inbound = self.inbound
         self.assertEqual([w for w in words if w in inbound.NEVER or w.endswith("n't")

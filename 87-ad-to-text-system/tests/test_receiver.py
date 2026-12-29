@@ -133,7 +133,7 @@ class ReceiverTests(unittest.TestCase):
                        line=dict(proof, locationId="lab", phoneNumber=line, active=True, smsCapable=True),
                        contact=dict(proof, locationId="lab", contactId="lead", verifiedSender=event["from"]))
 
-        def send(body, message):
+        def send(body, message, decision="record-only"):
             """The receiver's own signed payload, as Command Center gets it from a claimable text."""
             event.update(body=body, messageId=message)
             capture["message"] = dict(proof, record=dict(event, id=message, type=2))
@@ -142,7 +142,8 @@ class ReceiverTests(unittest.TestCase):
                  patch.object(ingress, "signed", side_effect=lambda p: payloads.append(p)), \
                  patch.object(ingress, "receive"):
                 ingress.process(b"fixture", "sig", "kid", "offer", lambda _: capture, observe=True)
-            with patch.object(feed, "claim_inbound", return_value={"decision": "record-only"}) as claim:
+            result = {"decision": decision, "campaignId": payloads[0]["campaignId"], "revision": 1}
+            with patch.object(feed, "claim_inbound", return_value=result) as claim:
                 feed.receive(ingress.signed(dict(payloads[0], observationOnly=False)), allow_inbound=True)
             sent = claim.call_args.args[1]
             return sent["replyPermitted"], sent["suppressed"], sent["optOut"]
@@ -158,6 +159,20 @@ class ReceiverTests(unittest.TestCase):
                 self.assertTrue(release(db, "lab", "lead"))
             self.assertEqual(send("what time?", "d"), (True, False, False))
             self.assertEqual(send("ABCD-A-TEST234567. STOP", "e"), (False, True, True))
+
+            # A stop that arrives on this path is recorded; after a claim the owner is told as well.
+            def told():
+                with closing(feed.database()) as db:
+                    return [r[0] for r in db.execute("SELECT reason FROM inbound_issue")]
+
+            with closing(feed.database()) as db, db:
+                self.assertEqual(stop_source(db, "lab", "lead"), "customer")
+                self.assertTrue(release(db, "lab", "lead"))
+                db.execute("DELETE FROM inbound_issue")
+            send("what time?", "f", "claimed")
+            self.assertEqual(told(), [])
+            send("stop texting me", "g")
+            self.assertEqual(told(), ["stop-unclear"])
 
     def test_single_guard_consumption(self):
         self.queue()
