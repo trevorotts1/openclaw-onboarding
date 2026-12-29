@@ -419,9 +419,9 @@ class StoredFormSaveTests(unittest.TestCase):
 
     create = AdvancedCanvasBuildTests.create
 
-    def compiled(self, goal):
+    def compiled(self, goal, base=None):
         from crm.tests.test_templates import PLAN, compile_sample, templates
-        self.plan = dict(PLAN, goal=goal)
+        self.plan = dict(base or PLAN, goal=goal)
         self.draft = compile_sample(self.plan)
         capture = templates.workflow(self.plan)
         self.bindings = {"agentId": "agent", "workflowApi": "managed", "workflowDriver": "skill44-draft"}
@@ -565,6 +565,62 @@ class StoredFormSaveTests(unittest.TestCase):
                               {"id": "end", "type": "end", "attributes": {}, "order": 1, "parentKey": "guard"}])
         self.assertEqual([step["order"] for step in normalize_external_templates(saved)], [0, 1])
         self.assertNotIn("parentKey", saved[0])
+
+    def test_a_sample_revision_kept_as_a_number_is_still_the_approved_one(self):
+        from crm.managed import ManagedClient
+        from crm.provider import workflow_digest
+        from crm.tests.test_templates import EXTERNAL, PLAN
+        self.assertEqual(PLAN["revision"], 2)
+
+        def sample(steps):
+            return steps[0]["attributes"]["webhookResponse"]["data"]
+
+        def rechecks(provider, approved):
+            """The observe and handoff compares of the managed client."""
+            client = ManagedClient.__new__(ManagedClient)
+            client._section, client.scope, client.location = self.client._section, None, self.plan["locationId"]
+            client.routes = {"workflowDriver": "skill44-draft", "workflowApi": "managed"}
+            reader = driver(provider, client)
+            reader.location = self.plan["locationId"]
+            bindings = {"workflowId": "saved", "workflowApi": "managed", "workflowFolderId": self.draft["folderId"],
+                        "workflowDigest": approved}
+            provider.row["status"] = "draft"
+            with patch("crm.skill44.Workflow", lambda _client: reader), \
+                    patch.object(ManagedClient, "check_workflow_graph", return_value=({}, {})):
+                for name in ("workflow-draft", "workflow-handoff"):
+                    client.observe(name, self.plan, bindings, "key")
+
+        for base in (PLAN, EXTERNAL):
+            for value, accepted in ((2, True), ("2", True), (3, False), ("3", False), (2.0, False), ("02", False)):
+                with self.subTest(external=base is EXTERNAL, value=value):
+                    self.compiled("guide", base)
+                    wanted = dict(definition(self.draft["templates"], self.draft["trigger"],
+                                             self.draft["allowMultiple"]),
+                                  name=self.draft["name"], folderId=self.draft["folderId"],
+                                  targetActionId=self.draft["templates"][0]["id"])
+                    self.assertEqual(sample(self.draft["templates"])["revision"], "2")
+                    # The step save itself reads back with this value (create).
+                    provider = self.empty(change=lambda steps: sample(steps).update(revision=value))
+                    if accepted:
+                        self.assertEqual(self.run_create(provider)["workflowDigest"], digest(wanted))
+                        self.assertIs(sample(provider.row["workflowData"]["templates"])["revision"], value)
+                    else:
+                        with self.assertRaisesRegex(InstallationBlocked, "trigger withheld"):
+                            self.run_create(provider)
+                        self.assertEqual(provider.triggers, [])
+                    # A person saves the step on screen later: resume and every re-read.
+                    provider = self.empty()
+                    self.run_create(provider)
+                    sample(provider.row["workflowData"]["templates"])["revision"] = value
+                    provider.put_workflow = provider.create_trigger = None
+                    if accepted:
+                        self.assertEqual(self.run_create(provider)["workflowDigest"], digest(wanted))
+                        rechecks(provider, workflow_digest(wanted))
+                    else:
+                        with self.assertRaisesRegex(InstallationBlocked, "differ from the approved graph"):
+                            self.run_create(provider)
+                        with self.assertRaisesRegex(InstallationBlocked, "could not reconcile|differs from"):
+                            rechecks(provider, workflow_digest(wanted))
 
     def test_a_changed_branch_is_still_caught(self):
         def swapped(steps):
