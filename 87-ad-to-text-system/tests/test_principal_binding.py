@@ -64,6 +64,18 @@ class PrincipalTests(unittest.TestCase):
   with patch.object(urllib.request,'build_opener',return_value=opener):
    t=self.bind();self.assertEqual(t.get_token(),'first');t._token_time=0
    with self.assertRaises(InstallationBlocked):t.get_token()
+ def test_pilot_observation_lasts_two_hours(self):
+  now=int(time.time())
+  def check(age,life):
+   b=copy.deepcopy(self.binding);stamp=now-age
+   b['observedAt']=b['permissions']['independent']['observedAt']=stamp
+   b['expiresAt']=b['grant']['expiresAt']=stamp+life
+   b['grant']['permissionEvidenceSha256']=pb.digest(b['permissions'])
+   with patch.dict(os.environ,{'AD_TO_TEXT_PILOT_GRANT_SHA256':pb.digest(b['grant'])}):
+    pb.validate(b,scope=self.scope,permission=self.perm,company=self.company,tenant='tenant1',installation='installation1',now=now)
+  check(45*60,2*60*60)
+  for age,life in ((2*60*60+1,2*60*60),(-1,2*60*60),(45*60,2*60*60+1)):
+   with self.subTest(age=age,life=life),self.assertRaises(InstallationBlocked):check(age,life)
  def test_missing_stale_modified_or_wrong_scope_fails_before_auth(self):
   for mutate in (lambda x:x.pop('observed'),lambda x:x.update(expiresAt=int(time.time())-1),
     lambda x:x['observed'].update(principalDigest='0'*64),lambda x:x.update(ownerSubject='other@example.test'),

@@ -25,12 +25,11 @@ from pathlib import Path
 from crm.routes import ROUTES, operation_keys, supported_routes
 from isolation import private
 from owner_install import prepared_inputs, read_db
-from pilot_permissions import FLAGS, INPUT_FIELDS, REQUIRED, reconcile
+from pilot_permissions import FLAGS, INPUT_FIELDS, PILOT_OBSERVATION_SECONDS, REQUIRED, reconcile
 from pilot_scope import checked_edge, digest, reference
 from provision import read, save
 
 MAX_AGE = 24 * 60 * 60
-INDEPENDENT_MAX_AGE = 30 * 60
 METHODS = ("v3", "managed")
 
 REQUEST_SCHEMA = "ats.pilot-evidence-request.v1"
@@ -181,9 +180,9 @@ def permission_status(owner, plan, account, contact, permission, now):
         if type(stamp) is int:
             if stamp > now:
                 gaps.append(_gap("permission.independent.observedAt", "invalid", "observation is in the future"))
-            elif now - stamp > INDEPENDENT_MAX_AGE:
+            elif now - stamp > PILOT_OBSERVATION_SECONDS:
                 gaps.append(_gap("permission.independent.observedAt", "expired",
-                                 f"independent observation is {now - stamp}s old; limit is {INDEPENDENT_MAX_AGE}s"))
+                                 f"independent observation is {now - stamp}s old; limit is {PILOT_OBSERVATION_SECONDS}s"))
     revision = None
     if not gaps:
         try:
@@ -399,7 +398,7 @@ def decision_status(capture, bound, now):
 def evidence_expiry_cap(permission, route_evidence):
     """Shortest evidence expiry, exactly as compile_grant would cap the grant."""
     values = [permission["expiresAt"],
-              permission["independent"]["observedAt"] + INDEPENDENT_MAX_AGE,
+              permission["independent"]["observedAt"] + PILOT_OBSERVATION_SECONDS,
               route_evidence["expiresAt"]]
     values += [row["expiresAt"] for row in route_evidence["routes"]["operations"].values()]
     return min(values)
@@ -589,7 +588,7 @@ def capture_request(owner, plan, account, contact, campaign, now):
         "generatedAt": now,
         "authority": "NONE. A capture request; not a grant, consent, approval or release.",
         "scope": scope,
-        "freshness": {"maxAgeSeconds": MAX_AGE, "independentMaxAgeSeconds": INDEPENDENT_MAX_AGE,
+        "freshness": {"maxAgeSeconds": MAX_AGE, "independentMaxAgeSeconds": PILOT_OBSERVATION_SECONDS,
                       "rule": "observedAt/expiresAt are Unix seconds; now < expiresAt, now - observedAt <= maxAge, expiresAt - observedAt <= maxAge"},
         "permission": {
             "file": "permissions.json", "schema": "ats.pilot-permissions-input.v1",
@@ -605,7 +604,7 @@ def capture_request(owner, plan, account, contact, campaign, now):
             "requiredIndependentScopes": sorted(REQUIRED - {"funnels.write"}),
             "independentMustMatch": ["providerCompanyId", "locationId", "installationId"],
             "independentSource": "managed account current user",
-            "independentObservedAtMaxAgeSeconds": INDEPENDENT_MAX_AGE,
+            "independentObservedAtMaxAgeSeconds": PILOT_OBSERVATION_SECONDS,
             "mustMatchBound": {"location.id": owner["locationId"], "location.companyId": account["providerCompanyId"],
                                "location.name": owner["locationName"], "user.companyId": account["providerCompanyId"],
                                "user.roles.role": "admin", "user.email": owner["ownerSubject"],

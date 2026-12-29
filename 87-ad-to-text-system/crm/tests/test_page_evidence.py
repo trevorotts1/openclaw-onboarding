@@ -134,8 +134,8 @@ class PageEvidenceTests(unittest.TestCase):
                        {"evidenceRoot": str(self.client.state_root)}):
             with self.assertRaisesRegex(InstallationBlocked, "not bound"):
                 self.require({**approved, **change})
-        with self.assertRaisesRegex(ghl_publish_approval.PublishApprovalError, "does not name page"):
-            # Skill 6's own gate, reached by the one operation that skips the hook.
+        with self.assertRaisesRegex(InstallationBlocked, "not bound"):
+            # A pause needs no yes, and is still held to this page, address and content.
             _approve(self.client, "page-pause", self.plan, {**approved, "pageId": "page2"})
 
     def test_yes_for_other_words_or_taken_back_writes_no_record(self):
@@ -261,12 +261,41 @@ def page_data(**changes):
     items = [{"type": "row", "meta": "row", "extra": {"bgImage": image}}, {"type": "col", "meta": "col"},
              {"type": "element", "meta": "custom-code", "customCss": []}]
     return {"sections": [{"metaData": {"extra": {"bgImage": image}}, "elements": items}],
-            "settings": {"settings": {"background": {"bgImage": {"url": ""}}}}, "general": {}, "pageStyles": ":root{}",
+            "settings": {"settings": {"background": {"bgImage": {"value": {"url": ""}}}}}, "general": {}, "pageStyles": ":root{}",
             "trackingCode": {"head": "", "body": ""}, "fontsForPreview": [],
             "popups": [{"child": [], "customCss": []}], "popupsList": [], **changes}
 
 
-def fake_editor(saved, data=None, css="", others=0, seen=True):
+EDITOR_HOST = "https://backend.leadconnectorhq.com"
+
+
+def builder_data(**changes):
+    """The draft as the live editor read it (Dec 28): the saved page data, the page's four ids and a trace id."""
+    return {**page_data(), "pageId": "page1", "stepId": "step", "funnelId": "funnel", "locationId": "loc",
+            "traceId": "t", **changes}
+
+
+def page_record(**changes):
+    return {"_id": "page1", "locationId": "loc", "funnelId": "funnel", "stepId": "step", "deleted": False,
+            "pageVersion": 1, "versionHistory": [{"pageType": "draft"}], **changes}
+
+
+def reply(path, body, status=200, host=EDITOR_HOST):
+    response = MagicMock(status=status, url=host + path, from_service_worker=False)
+    response.request.method, response.request.redirected_from = "GET", None
+    response.json.return_value = body
+    return response
+
+
+def builder_reply(body=None, **where):
+    return reply("/funnels/builder/page/data?pageId=page1", builder_data() if body is None else body, **where)
+
+
+def record_reply(**changes):
+    return reply("/funnels/page/page1", page_record(**changes))
+
+
+def fake_editor(saved, data=None, css="", others=0, seen=True, replies=()):
     page, ui = MagicMock(), MagicMock(unsafe=True)  # unsafe: ui has assert_tenant
     listeners = []
     page.on.side_effect = lambda _event, keep: listeners.append(keep)
@@ -280,6 +309,10 @@ def fake_editor(saved, data=None, css="", others=0, seen=True):
             response.json.return_value = page_data() if data is None else data
             for keep in listeners:
                 keep(response)
+        if "/page-builder/" in url:
+            for response in replies:
+                for keep in listeners:
+                    keep(response)
 
     page.goto.side_effect = goto
     page.context.new_page.return_value = page
@@ -296,6 +329,71 @@ def fake_editor(saved, data=None, css="", others=0, seen=True):
     dialog.get_by_role.return_value.input_value.return_value = saved
     ui.visible.return_value = False
     return page, ui
+
+
+class MeasuredDraftReadTests(unittest.TestCase):
+    """The live editor made no page-data download; it read the draft from funnels/builder/page/data."""
+    SAVED = "<a>Text Me Now</a>"
+    SCOPE = {"location_id": "loc", "location_name": "Business",
+             "start_url": "https://app.example.test/location/loc/page-builder/page1"}
+
+    def read(self, *replies, download=None, bindings={"funnelId": "funnel", "stepId": "step"}):
+        page, ui = fake_editor(self.SAVED, data=download, seen=download is not None, replies=replies)
+        with patch("playwright_recipes.pages_checkout.resolve_code_target"):
+            return native.read_draft(page, ui, self.SCOPE, "page1", bindings)
+
+    def refused(self, words, *replies, **options):
+        with self.assertRaisesRegex(InstallationBlocked, words):
+            self.read(*replies, **options)
+
+    def test_the_measured_answer_is_the_saved_draft(self):
+        for host in (EDITOR_HOST, "https://services.leadconnectorhq.com", "https://app.example.test"):
+            with self.subTest(host):
+                self.assertEqual(self.read(record_reply(), builder_reply(host=host)), ("code", self.SAVED, page_data()))
+
+    def test_any_id_that_is_not_this_page_is_refused(self):
+        for key in ("pageId", "stepId", "funnelId", "locationId"):
+            with self.subTest(key):
+                self.refused("different page", record_reply(), builder_reply(builder_data(**{key: "other"})))
+                self.refused("different page", record_reply(), builder_reply(),
+                             builder_reply(builder_data(**{key: None})))
+        for changes in (dict(_id="page2"), dict(stepId="other"), dict(funnelId="other"), dict(locationId="other"),
+                        dict(deleted=True)):
+            with self.subTest(record=changes):
+                self.refused("deleted or different page", record_reply(**changes), builder_reply())
+
+    def test_without_the_page_record_or_the_builds_own_ids_nothing_is_matched(self):
+        self.refused("page record was not read", builder_reply())
+        partial = reply("/funnels/page/page1", {"_id": "page1"})
+        self.refused("page record was not read", partial, builder_reply())
+        self.refused("page record was not read", record_reply(), builder_reply(), bindings={"funnelId": "funnel"})
+
+    def test_an_unknown_or_unread_answer_is_refused(self):
+        missing = builder_data()
+        del missing["traceId"]
+        cases = {"extra key": builder_reply(builder_data(extraScripts=[])), "missing key": builder_reply(missing),
+                 "not an object": builder_reply([builder_data()]), "refused": builder_reply(status=403)}
+        for case, answer in cases.items():
+            with self.subTest(case):
+                self.refused("unknown shape", record_reply(), answer)
+        self.refused("tracking code \\(head\\)", record_reply(),
+                     builder_reply(builder_data(trackingCode={"head": "<script></script>"})))
+
+    def test_another_address_is_not_the_saved_draft(self):
+        cases = {"host": builder_reply(host="https://other.example.test"),
+                 "page": reply("/funnels/builder/page/data?pageId=page2", builder_data()),
+                 "path": reply("/funnels/builder/page/data/x?pageId=page1", builder_data())}
+        for case, answer in cases.items():
+            with self.subTest(case):
+                self.refused("page data was not seen", record_reply(), answer)
+
+    def test_the_download_still_works_and_both_must_agree(self):
+        self.assertEqual(self.read(download=page_data()), ("code", self.SAVED, page_data()))
+        self.assertEqual(self.read(record_reply(), builder_reply(), download=page_data()), ("code", self.SAVED, page_data()))
+        self.refused("two copies .* disagree", record_reply(), builder_reply(),
+                     download=page_data(pageStyles=":root{--a:b;}"))
+        self.refused("different page", record_reply(), builder_reply(builder_data(funnelId="other")),
+                     download=page_data())
 
 
 class NothingElseOnThePageTests(unittest.TestCase):
@@ -350,7 +448,10 @@ class NothingElseOnThePageTests(unittest.TestCase):
                 self.publish(**editor)
         with self.assertRaisesRegex(InstallationBlocked, "nothing was published"):
             self.publish(saved=self.APPROVED + "<p>added</p>")
-        self.assertEqual(self.publish("page-pause", others=1), 1)  # taking the page down is never held back
+        # A takedown publishes too: it re-reads the saved page like every other click.
+        self.assertEqual(self.publish("page-pause"), 1)
+        with self.assertRaisesRegex(InstallationBlocked, "another item"):
+            self.publish("page-pause", others=1)
 
 
 class SavedDraftComparedOnRetryTests(unittest.TestCase):

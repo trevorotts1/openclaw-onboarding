@@ -14,7 +14,7 @@ from contextlib import closing
 from connection import post
 from isolation import private, scope as service_scope, state
 from crm.guard import claim_inbound
-from crm.inbound import highlevel_sms
+from crm.inbound import blocked, held_kind, highlevel_sms, note_claim, screen
 from crm.outcome_evidence import FRESH_MS, FUTURE_MS, validate_evidence
 
 SCOPE = ("campaignId", "locationId", "provider", "pilot")
@@ -222,7 +222,7 @@ def receive(envelope, *, allow_inbound=False):
             and os.environ["AD_TO_TEXT_PROVIDER"] == "ghl"
             and type(data["revision"]) is int and data["revision"] >= 1)
     require(allowed_contact(data["event"]))
-    job = {**scope, **{k: data[k] for k in ("number", "prefix", "revision")}}
+    job = {**scope, **{k: data[k] for k in ("number", "prefix", "revision")}, "adText": data.get("adText")}
     event = highlevel_sms(job, data["event"], data["readback"])
     if event is None:
         return {"decision": "ignore"}
@@ -230,10 +230,21 @@ def receive(envelope, *, allow_inbound=False):
     if data.get("observationOnly") is True:
         event["observationOnly"] = True
         event["replyPermitted"] = False
+    # A held or stopped contact gets no reply on any later text either, until released.
+    with closing(database()) as db, db:
+        kind = held_kind(event["body"], [job])
+        # An observed copy of a stop was recorded when it arrived; recording it again would undo a release.
+        if (kind in ("asked", "unsure") and not event["optOut"]
+                or kind == "stop" and data.get("observationOnly") is not True):
+            screen(db, event["locationId"], event["contactId"], kind, event["body"], [job])
+        if blocked(db, event["locationId"], event["contactId"]):
+            event["replyPermitted"] = False
     result = claim_inbound(job, event)
     if result["decision"] == "claimed":
         require(result["campaignId"] == job["campaignId"] and result["revision"] == job["revision"]
                 and not event.get("observationOnly"))
+        with closing(database()) as db, db:
+            note_claim(db, event["locationId"], event["contactId"])
     return result
 
 

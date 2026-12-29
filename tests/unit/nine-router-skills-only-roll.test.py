@@ -240,6 +240,20 @@ class Guard(Base):
         c.close()
         self.assertEqual(nrg.compare(a, nrg.snapshot(self.home))[1], [])
 
+    def test_thinking_cache_change_alone_is_not_a_mismatch(self):
+        self.make_9router_files()
+        c = sqlite3.connect(self.home / ".9router/db/data.sqlite")
+        self.addCleanup(c.close)
+        c.execute("create table thinkingCache(key text primary key, value text)")
+        c.commit()
+        a = nrg.snapshot(self.home)
+        c.execute("insert into thinkingCache values ('k','v')")
+        c.commit()
+        self.assertEqual(nrg.compare(a, nrg.snapshot(self.home))[1], [])
+        c.execute("""update settings set data='{"authMode":"y"}'""")
+        c.commit()
+        self.assertEqual(nrg.compare(a, nrg.snapshot(self.home))[1], ["db:settings"])
+
     def test_config_change_is_a_mismatch_and_values_are_not_printed(self):
         self.make_9router_files()
         a = nrg.snapshot(self.home)

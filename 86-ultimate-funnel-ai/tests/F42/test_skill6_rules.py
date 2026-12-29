@@ -24,7 +24,7 @@ BASE_JOB = {'location_id': 'LOC', 'location_name': 'Example Company',
             'start_url': 'https://app.convertandflow.com/v2/location/LOC/funnels-websites/funnels'}
 UNTOUCHED = {
     'ghl_inventory.py': 'd388d2366363cd5f4286cd353188b5476561f45a715dbbb46c7f0abc6f124f55',
-    'ghl_builder.py': 'aeecd6df8d91bfffc1b5a1d976105d686143da2354c15f7bde8c0b36b00828c2',
+    'ghl_builder.py': '16f029166e471dbd9dcb409545b94d13aded991968e7fb0fc5f1960e006a8591',
 }
 OLDEST_VERSION = (27, 1, 121)  # Skill 6 when F42 was built; the integrator bumps it from there
 

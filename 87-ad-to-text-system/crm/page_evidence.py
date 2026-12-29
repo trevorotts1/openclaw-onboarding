@@ -66,12 +66,17 @@ def _moment(value):
     return at if at.tzinfo else None
 
 
-def require_approval(client, plan, capture):
-    """InstallationBlocked until the owner's yes for this capture's page, address and content is on file."""
+def require_approval(client, plan, capture, *, takedown=False):
+    """InstallationBlocked until the owner's yes for this capture's page, address and content is on file.
+
+    A takedown is held to the same page, address and content, and never to a yes: none may block it.
+    """
     facts, fingerprint, ref, root = _binding(client.state_root, client.location, capture.get("pageId"),
                                              capture.get("url"), capture.get("pageContentDigest"))
     if capture.get("approvalRef") != ref or capture.get("evidenceRoot") != str(root):
         raise InstallationBlocked("This page record is not bound to the draft's page, address and content")
+    if takedown:
+        return
     _load_skill6()
     import ghl_evidence
     import ghl_publish_approval as gate
@@ -86,6 +91,8 @@ def require_approval(client, plan, capture):
     if refused:
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         ghl_evidence.write_json_private(str(root / "review.json"), facts)
+        if getattr(client, "saved_page_data", None) is not None:
+            ghl_evidence.write_json_private(str(root / "page-data.json"), client.saved_page_data)
         raise InstallationBlocked(
             "The owner has not approved this exact draft page, or that yes was not confirmed with Command Center "
             f"in the last 60 minutes. Run `python3 -m crm.page_evidence '{root / 'review.json'}'` again with the "
@@ -103,9 +110,12 @@ def _check_draft(root, facts, preview):
     # publishes (native.draft_page).
     # No expected_location_id: a preview need not name its account, and Skill 6 refuses an unnamed pass when
     # one is given. The page id was read from this account's own editor.
-    ghl_verify.verify_all(str(root), [{"step": "ad-to-text", "page_id": facts["pageId"],
-                                       "preview_url": preview, "marker": MARKER,
-                                       "location_id": facts["locationId"]}])
+    step = {"step": "ad-to-text", "page_id": facts["pageId"], "preview_url": preview,
+            "marker": MARKER, "location_id": facts["locationId"]}
+    data_file = root / "page-data.json"
+    if data_file.exists():
+        step["page_data"] = json.loads(data_file.read_text(encoding="utf-8"))
+    ghl_verify.verify_all(str(root), [step])
     why = gate.gate_refusals(str(root), facts["pageId"])
     if why:
         raise InstallationBlocked(f"The draft page failed its check, so the owner was not asked: {why}. "

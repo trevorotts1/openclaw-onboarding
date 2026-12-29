@@ -46,6 +46,15 @@ class NonpilotSession(unittest.TestCase):
   opener,_=self.helper.opener([{'user_id':'wrong','id_token':'synthetic'}])
   with patch.object(urllib.request,'build_opener',return_value=opener):
    with self.assertRaises(InstallationBlocked):self.bind().get_token()
+ def test_nonpilot_session_still_lasts_thirty_minutes(self):
+  now=int(time.time())
+  def check(age,life):
+   b=copy.deepcopy(self.review);b['observedAt']=b['independent']['observedAt']=now-age;b['expiresAt']=now-age+life
+   pb.validate_session(b,scope=self.scope,permission=self.permission,company='provider1',tenant='tenant1',installation='installation1',now=now)
+  check(29*60,30*60)
+  # 31 minutes old is refused even with a two-hour lifetime; a longer lifetime is refused even when fresh.
+  for age,life in ((31*60,2*60*60),(0,30*60+1)):
+   with self.subTest(age=age,life=life),self.assertRaises(InstallationBlocked):check(age,life)
  def test_board_decision_must_remain_valid(self):
   from crm.session_decision import verify
   verify(self.board,self.approval,self.review,'tenant1','owner@example.test')

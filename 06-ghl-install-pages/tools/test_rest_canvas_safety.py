@@ -355,6 +355,39 @@ def test_a_draft_save_repairs_the_captured_funnel_page():
         section["elements"][2]["extra"]["customCode"]
     assert saved["pageStyles"] == page["pageStyles"]
 
+def test_a_draft_save_refuses_sections_that_name_another_funnel_or_account():
+    for key, other in (("funnelId", "OTHERfunnel"), ("locationId", "OTHERaccount")):
+        page = _full_blob()
+        page["sections"][0][key] = other
+        kept = copy.deepcopy(page)
+        kw = dict(funnel_id="FUNNELfake", page_version=1, location_id="LOCfake")
+        for call in (lambda: rc.page_autosave("PAGEfake", page, **kw),
+                     lambda: rc.autosave_body("FUNNELfake", page, page_version=1,
+                                              page_id="PAGEfake", location_id="LOCfake")):
+            with pytest.raises(ValueError) as caught:
+                call()
+            assert str(caught.value) == ("REFUSE draft: the page editor could not open this page: "
+                                         f"sections[0].{key} is not the {key} being saved")
+        assert page == kept  # nothing was written or changed
+
+def test_a_draft_save_still_saves_a_section_with_another_page_id():
+    page = _full_blob()
+    page["sections"][0]["pageId"] = "OTHERpage"  # only funnel and account ids are held to the save
+    step = rc.page_autosave("PAGEfake", page, funnel_id="FUNNELfake", page_version=1,
+                            location_id="LOCfake")
+    assert step["body"]["pageData"]["sections"][0]["pageId"] == "OTHERpage"
+
+def test_a_draft_save_still_saves_sections_with_no_names():
+    page = _full_blob()
+    for key in ("pageId", "funnelId", "locationId"):
+        page["sections"][0][key] = ""
+    step = rc.page_autosave("PAGEfake", page, funnel_id="FUNNELfake", page_version=1,
+                            location_id="LOCfake")
+    section = step["body"]["pageData"]["sections"][0]
+    assert (section["pageId"], section["funnelId"], section["locationId"]) == (
+        "PAGEfake", "FUNNELfake", "LOCfake")
+    assert page["sections"][0]["funnelId"] == ""  # the caller's page is untouched
+
 def test_editor_keys_never_replace_what_a_page_holds():
     whole = _full_blob()
     del whole["sections"][0]["elements"][0]["class"]["animationScale"]  # not required
