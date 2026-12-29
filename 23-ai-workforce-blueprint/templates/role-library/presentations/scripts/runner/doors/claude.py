@@ -58,7 +58,7 @@ from .. import errors as errors_module
 from .. import unit_api
 from .. import writer_client
 from ..ledger import now as _ledger_now
-from ..run_folder import ensure_run_from_interview, refuse_old_deck
+from ..run_folder import ensure_run_from_interview
 from ..run_folder import save as _save_file
 from ..runner import Runner, _recorded_mode
 from ..writer_client import Box, WriterClient
@@ -128,7 +128,7 @@ def start_runner(run_dir: Any, *, router_base: str = "", host: str = "claude-nin
 
     Returns the started process (a `Popen` by default; tests inject `spawn`). Raises `DoorError`
     with plain words when the address is missing, the folder is not there, the older slide maker
-    started the deck, or it cannot start.
+    started the deck, the switch is set to old, or it cannot start.
     """
     run_path = Path(run_dir)
     base = str(router_base or "").rstrip("/")
@@ -139,10 +139,11 @@ def start_runner(run_dir: Any, *, router_base: str = "", host: str = "claude-nin
                             "Start this from claude-nine, or add the address to its settings.")
     if not run_path.is_dir():
         raise DoorError("I could not find this build folder, so the builder did not start.")
-    try:
-        refuse_old_deck(run_path)
-    except ValueError as exc:
-        raise DoorError(f"{exc}. Nothing was started and nothing was spent.") from None
+    from .. import engine_switch
+
+    refused = engine_switch.may_start(run_path)
+    if refused is not None:
+        raise DoorError(f"{refused} Nothing was started and nothing was spent.")
     child_env = runner_env(base, host=host, base=env)
     argv = runner_argv(run_path, router_base=base, python=python)
     try:

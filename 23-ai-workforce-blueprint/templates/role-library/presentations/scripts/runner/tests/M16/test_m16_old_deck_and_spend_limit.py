@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -79,6 +80,59 @@ def test_the_claude_door_refuses_an_older_deck_before_it_starts_a_program(old_de
     with pytest.raises(claude.DoorError) as caught:
         claude.start_runner(old_deck, router_base=ROUTER, env={}, spawn=_never)
     _refused(old_deck, str(caught.value))
+
+
+@pytest.fixture
+def switch_old(monkeypatch):
+    monkeypatch.setenv("PRESENTATION_ENGINE", "old")
+
+
+def _nothing_written(root: Path) -> None:
+    for made in ("RUN.json", "ledger.jsonl", "plan", "runner.log", engine_switch.PID_FILE):
+        assert not (root / made).exists(), f"{made} was made while the switch was old"
+
+
+def test_runner_main_refuses_a_new_deck_when_the_switch_is_old(switch_old, tmp_path, no_price, capsys):
+    root = _finished_chat_folder(tmp_path / "new", ANSWERS)
+    assert runner_module.main(["--run-dir", str(root)]) == 2
+    words = capsys.readouterr().err
+    assert engine_switch.SWITCH_OLD_WORDS in words and "Nothing was started" in words
+    _nothing_written(root)
+
+
+@pytest.mark.parametrize("door, code", [
+    (lambda root: claude.main(["--run-dir", root, "--router", ROUTER]), 2),
+    (lambda root: openclaw.start(root), -1),
+    (lambda root: openclaw.main(["start", "--run-dir", root]), 1),
+    (lambda root: engine_switch.start_new_runner(root, sys.executable), -1),
+], ids=["claude", "openclaw", "openclaw program", "launcher"])
+def test_the_other_doors_refuse_a_new_deck_when_the_switch_is_old(switch_old, tmp_path, no_price, capsys, door, code):
+    root = _finished_chat_folder(tmp_path / "new", ANSWERS)
+    assert door(str(root)) == code
+    assert engine_switch.SWITCH_OLD_WORDS in capsys.readouterr().err
+    _nothing_written(root)
+
+
+def test_the_claude_start_runner_refuses_a_new_deck_when_the_switch_is_old(switch_old, tmp_path, no_price):
+    root = _finished_chat_folder(tmp_path / "new", ANSWERS)
+    with pytest.raises(claude.DoorError) as caught:
+        claude.start_runner(root, router_base=ROUTER, env={}, spawn=_never)
+    assert engine_switch.SWITCH_OLD_WORDS in str(caught.value)
+    _nothing_written(root)
+
+
+def test_a_run_the_new_maker_already_has_resumes_whatever_the_switch_says(monkeypatch, tmp_path, no_price):
+    monkeypatch.setattr(engine_switch.subprocess, "Popen",
+                        lambda *a, **k: types.SimpleNamespace(pid=4242))
+    root = _finished_chat_folder(tmp_path / "new", ANSWERS)
+    ensure_run_from_interview(root)
+    before = (root / "RUN.json").read_bytes()
+    monkeypatch.setenv("PRESENTATION_ENGINE", "old")
+    assert ensure_run_from_interview(root) == root.resolve()
+    assert engine_switch.may_start(root) is None
+    assert (root / "RUN.json").read_bytes() == before
+    assert claude.start_runner(root, router_base=ROUTER, env={}, spawn=lambda *a, **k: "started") == "started"
+    assert engine_switch.start_new_runner(root, sys.executable) == 4242
 
 
 def test_a_folder_that_already_has_a_run_keeps_working(tmp_path, no_price):
