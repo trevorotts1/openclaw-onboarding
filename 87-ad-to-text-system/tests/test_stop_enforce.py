@@ -295,6 +295,41 @@ class AfterAClaim(StopBase):
             inbound.release(db, "lab", "lead")
         self.assertEqual(self.issues(), [])
 
+    def test_an_unclear_text_turns_sms_off_only_for_somebody_the_bot_has(self):
+        def blocked():
+            with receiver.closing(receiver.database()) as db:
+                return inbound.blocked(db, "lab", "lead")
+
+        def unclear():
+            self.text("My name is Jordan Blake")
+            receiver.stop_once()
+            self.assertEqual((blocked(), self.state(), self.issues()), (True, ["done"], ["stop-unclear"]))
+
+        unclear()
+        self.assertFalse(self.claims(self.text("ABCD-A-TEST234567 hello")))
+        with receiver.closing(receiver.database()) as db, db:
+            self.assertEqual(inbound.owner_release(db, "lab", "lead", None), "cleared")  # no CRM to ask
+        unclear()
+        self.assertEqual(self.crm.calls, [])
+        self.text("START", at=time.time() + 1)
+        receiver.stop_once()
+        self.assertEqual((blocked(), self.state(), self.crm.writes()), (False, [], []))
+        self.claim()
+        unclear()
+        self.assertEqual(self.sms()["status"], "active")
+        self.text("please stop texting me", "other")  # asked: off for anybody
+        receiver.stop_once()
+        self.assertEqual(self.sms("other")["status"], "active")
+
+    def test_settling_one_person_leaves_only_the_others_campaign_named(self):
+        with receiver.closing(receiver.database()) as db, db:
+            inbound.note_claim(db, "lab", "other")
+            for who, kind, campaign in (("lead", "unsure", "one"), ("other", "stop", "two")):
+                inbound.screen(db, "lab", who, kind, "x", [{"campaignId": campaign, "revision": 1}])
+            for settle, who, left in ((inbound.release, "lead", [("two",)]), (inbound.confirm_stop, "other", [])):
+                settle(db, "lab", who)
+                self.assertEqual(db.execute("SELECT campaign FROM inbound_issue").fetchall(), left)
+
     def test_control_a_stop_before_any_claim_raises_no_unclear_notice(self):
         self.text("STOP")
         self.assertEqual((self.held(), self.issues()), (True, []))
