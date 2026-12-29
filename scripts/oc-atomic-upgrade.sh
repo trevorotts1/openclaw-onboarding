@@ -2627,7 +2627,7 @@ _doctor_rehearsal() {
   for ent in "$OC_ROOT_DIR"/* "$OC_ROOT_DIR"/.[!.]*; do
     [ -e "$ent" ] || continue; name="${ent##*/}"
     case "$name" in git-install|logs|scratch-upg|backups|media|workspace*|*.rehearsal.*|*.update-captures|.git*) continue ;; esac
-    if ! _rehearsal_step cp -cR "$ent" "$rh/" >/dev/null 2>&1; then
+    if ! OC_BOUNDED_SCRATCH="$rh" _rehearsal_step _run_bounded "$bound" /dev/null cp -cR "$ent" "$rh/" >/dev/null 2>&1; then
       rm -rf "$rh"; REHEARSAL_DIR=""; _warn "doctor rehearsal UNDETERMINED: could not clone $name (APFS clone only, never a full copy that could fill the disk) - the in-window doctor decides"; return 0
     fi
   done
