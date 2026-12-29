@@ -24,11 +24,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
 from choice_card.intake_card import intake_card as IC
-from choice_card.intake_card.intro import INTRO
+from choice_card.intake_card import questionnaire
+from choice_card.intake_card.intro import INTRO, build
+from intake_preflight import card_session_cli
 
 
 def invoke(*args):
@@ -44,6 +47,13 @@ class RunBoundCardContract(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.run = Path(self.tmp.name) / "run"
         self.run.mkdir()
+
+    def switch_off(self):
+        off = Path(self.tmp.name) / "engine-settings.json"
+        off.write_text('{"engine_enabled": false}', encoding="utf-8")
+        patch = mock.patch.object(card_session_cli, "SETTINGS", off)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def method_run(self):
         control = self.run / "control"
@@ -65,13 +75,21 @@ class RunBoundCardContract(unittest.TestCase):
         self.assertEqual(method.read_bytes(), before)
 
     def test_new_default_run_resumes_exact_saved_pending_question(self):
+        self.check_resume("Question 1 of 16 - What kind of video?",
+                          "Question 2 of 16 - What are you promoting?")
+
+    def test_switch_off_new_run_resumes_exact_saved_pending_question(self):
+        self.switch_off()
+        self.check_resume("- PURPOSE", "- OFFER")
+
+    def check_resume(self, first_line, second_line):
         rc, first = invoke("--run-dir", str(self.run))
         self.assertEqual(rc, 0)
-        self.assertTrue(first.splitlines()[0].endswith("- PURPOSE"))
+        self.assertTrue(first.splitlines()[0].endswith(first_line), first)
         rc, second = invoke("--run-dir", str(self.run), "--reply", "1")
         self.assertEqual(rc, 0)
         self.assertTrue(second.startswith("Question 2 of "))
-        self.assertTrue(second.splitlines()[0].endswith("- OFFER"))
+        self.assertTrue(second.splitlines()[0].endswith(second_line), second)
         rc, raw = invoke("--run-dir", str(self.run), "--format", "session-json")
         state = json.loads(raw)
         self.assertEqual(rc, 0)
@@ -90,13 +108,20 @@ class RunBoundCardContract(unittest.TestCase):
         self.assertFalse(resumed["done"])
 
     def test_run_state_file_without_step_keeps_intro_and_one_question(self):
+        self.check_intro(build(16), questionnaire.conversation([])["message"])
+
+    def test_switch_off_run_state_file_keeps_intro_and_one_question(self):
+        self.switch_off()
+        self.check_intro(INTRO, IC.conversation([])["message"])
+
+    def check_intro(self, intro, question):
         state_file = self.run / "run-state.json"
         rc, first = invoke("--run-state-file", str(state_file))
         self.assertEqual(rc, 0)
-        self.assertEqual(first, INTRO)
+        self.assertEqual(first, intro)
         rc, second = invoke("--run-state-file", str(state_file))
         self.assertEqual(rc, 0)
-        self.assertEqual(second, IC.conversation([])["message"])
+        self.assertEqual(second, question)
         self.assertEqual(second.count("Question "), 1)
 
     def test_run_bound_send_payload_is_one_durable_question(self):
