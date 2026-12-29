@@ -166,7 +166,7 @@ def _screen(event, routes):
         # Only the contact's own words count as theirs; a bare provider flag never changes a stored source.
         texted = kind != "stop" or isinstance(body, str) and held_kind(body, lines) == "stop"
         # A text on no known line still reaches the owner, under every live campaign.
-        screen(db, event["locationId"], contact, kind, body, lines or _entries_on_line(event) or routes,
+        screen(db, event["locationId"], contact, kind, body, _entries_on_line(event) or lines or routes,
                "customer" if texted else "flag")
     STOP_WAKE.set()
 
@@ -723,7 +723,7 @@ def route_reports():
             issues = [{"campaignId": c, "revision": live[c], "reason": reason, "observed": at}
                       for (c, reason), at in told.items()]
             post("receiver-status",{"observed":int(now*1000),"pilot":bool(contacts),"inboundIssues":issues,
-                                    "held":[{"campaignId":c,"observed":at} for c, at in held.items()],
+                                    "held":[{"campaignId":c or "no campaign is live on that line","observed":at} for c, at in held.items()],
                                     "contactDigest":hashlib.sha256(json.dumps(contacts,separators=(",",":")).encode()).hexdigest(),
                                     "routes":routes},timeout=10)
         except Exception:
