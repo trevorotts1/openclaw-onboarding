@@ -365,6 +365,31 @@ class HarmlessWordTests(unittest.TestCase):
                                    [mine | {"adText": "Hi!"}, other | {"adText": ad}]), "unsure")
         self.assertEqual(held_kind("out", [mine]), "unsure")
 
+    def test_an_offer_name_opens_no_dismissal_made_from_its_words(self):
+        for offer, phrase, stops in (
+                ("Skip Bin Hire", "bin hire", ("skip me", "please skip us", "you can skip my house")),
+                ("Drop Off Laundry", "off laundry", ("drop us", "drop it")),
+                ("Exit Planning", None, ("exit",)),
+                ("Trash and Waste Hauling", None, ("this is trash", "what a waste of my time")),
+                ("Pest Control", None, ("you are a pest",)),
+                ("Zzqx Vorpal Coaching", "zzqx vorpal", ("zzqx me", "you vorpal", "this is zzqx", "go vorpal it"))):
+            routes = [{"prefix": "BR7K", "adText": f"Hi! I saw your ad about {offer}. How can I book a time?"}]
+            for body in stops:
+                for text in (body, f"{body}\n{self.CODE}"):
+                    with self.subTest(offer=offer, text=text):
+                        self.assertNotEqual(self.inbound.held_kind(text, routes), "ordinary")
+            if phrase and "off" not in phrase.split():
+                with self.subTest(phrase=phrase):  # control: the offer's own phrase is still answered
+                    self.assertEqual(self.inbound.held_kind(f"how much is {phrase}", routes), "ordinary")
+        for word in "skip drop exit pause trash waste pest".split():  # not even in the ad's own phrase
+            with self.subTest(word=word):
+                self.assertEqual(self.inbound.held_kind(f"zzqx {word}", [{"prefix": "BR7K", "adText": f"zzqx {word}"}]),
+                                 "unsure")
+        for body in ("please let me be", "just let us be", "please do me a favor and let this be",
+                     "please give up on me", "move on"):
+            with self.subTest(body=body):
+                self.assertNotEqual(self.inbound.verdict(body), "ordinary")
+
     def test_no_no_word_going_away_word_or_texting_word_comes_from_the_ad(self):
         words = ("no not never out off stop quit leave goodbye bye done gone finished forget lose cancel remove "
                  "text message call number phone list reply contact wrong who dont won't").split()

@@ -54,10 +54,6 @@ def live_routes():
                 and campaign not in campaigns and prefix not in prefixes
                 and type(route["observedAt"]) is int and 0 <= time.time() - route["observedAt"] < 86400
                 and reference(route["evidenceRef"]))
-        if not (isinstance(route.get("adText"), str) and route["adText"].strip()):
-            # Without it the ad's own first text is held as an unknown wording.
-            raise InstallationBlocked(f"Route for campaign {campaign} has no approved ad message (adText). "
-                                      "Switch it on with route_on.py, which copies it from Command Center.")
         routes.append({**route, "prefix": prefix})
         campaigns.add(campaign)
         prefixes.add(prefix)

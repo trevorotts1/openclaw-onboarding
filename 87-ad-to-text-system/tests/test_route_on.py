@@ -10,7 +10,6 @@ import unittest
 from unittest.mock import patch
 
 from crm.inbound import held_kind, verdict
-from crm.journal import InstallationBlocked
 from ghl_ingress import live_routes
 import route_on
 
@@ -81,14 +80,13 @@ class RouteOnTests(unittest.TestCase):
                 self.assertEqual(held_kind(f"{ad}\n{CODE}", routes), "ordinary")
         self.assertEqual((self.root / "routes.json").stat().st_mode & 0o777, 0o600)
 
-    def test_an_enabled_route_without_the_message_is_refused_in_plain_words(self):
+    def test_a_route_without_the_message_does_not_stop_the_running_receiver(self):
+        # A refusal here held every lead's text with no owner notice; route_on is where a missing message is refused.
         for missing in ({}, {"adText": ""}, {"adText": "  "}, {"adText": 7}):
             with self.subTest(missing=missing):
                 self.entry(**missing)
-                with self.assertRaisesRegex(InstallationBlocked, "no approved ad message"):
-                    live_routes()
-        self.entry(enabled=False)
-        self.assertEqual(live_routes(), [])  # control: a switched-off entry needs none
+                self.assertEqual([r["campaignId"] for r in live_routes()], ["offer"])
+                self.assertEqual(held_kind(f"{ADS[1]}\n{CODE}", live_routes()), "unsure")
 
     def test_nothing_is_written_without_an_approved_message_for_that_revision(self):
         before = (self.root / "routes.json").read_bytes()

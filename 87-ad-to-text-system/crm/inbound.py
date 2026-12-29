@@ -333,7 +333,8 @@ _PAIRS = tuple(f" {pair} " for pair in (
     "enough is,thats enough,enough already,es suficiente,nunca mas,end it,bug off,buzz off,screw off,sod off,"
     "butt out,zip it,lay off,knock it,goodbye forever,bye forever,forget it,forget about,forget me,lose me,"
     "lost interest,mind your,my wishes,plz no,pls no,last warning,wipe my,wipe all,"
-    "dio mi,dieron mi,saber nada,quiero nada").split(","))
+    "dio mi,dieron mi,saber nada,quiero nada,"
+    "let me be,let us be,let this be,let it be,give up on,move on").split(","))
 # Words from every group, anywhere in the text.
 _TOGETHER = tuple(tuple(frozenset(group.split()) for group in groups) for groups in (
     ("wrong", "number"),
@@ -436,7 +437,8 @@ def _tokens(flat):
 GOAL_PHRASES = ("find out",)  # "How can I find out if I qualify?"; "out" alone stays never-harmless
 _NOT_OFFER = NEVER | _NO_WORDS | _SHORT_WORDS | _SIGNAL_WORDS | frozenset(
     "go goes going gone close closed closing finish finished finishing reply replies replying respond responding "
-    "email emails".split())
+    "email emails skip skips skipping drop drops dropped dropping exit exits pause paused hold trash waste wasted "
+    "wasting pest pests".split())
 
 
 def _offer_word(word):
@@ -444,14 +446,25 @@ def _offer_word(word):
             and not word.endswith("n't") and not word.startswith(_SIGNAL_STARTS + _CONTACT_STARTS))
 
 
+# An ad's own word counts only inside the ad's own phrase ("junk removal"), so an offer name cannot open a
+# dismissal made from one of its words ("kick me", "take a hike"). No word list would know every offer.
+_GLUE = frozenset("a an and at for in my of on or our the to with your".split())
+
+
+def _neighbours(text):
+    words = [w for w in _tokens(text) if w not in _GLUE]
+    return list(zip(words, words[1:]))
+
+
 def _known(flat, ad):
-    """At least one word, and every one a number, a harmless word or one of the approved ad text's own."""
+    """At least one word, and every one a number, a harmless word or one from a phrase of the approved ad text."""
     ad = _clean(ad)[1]
+    phrases = set(_neighbours(ad))
+    own = {w for pair in _neighbours(flat) if pair in phrases for w in pair if _offer_word(w)}
     for phrase in GOAL_PHRASES:
         edged = rf"(?<![a-z']){phrase}(?![a-z'])"
         if re.search(edged, ad):
             flat = re.sub(edged, " ", flat)
-    own = {w for w in _tokens(ad) if _offer_word(w)}
     words = _tokens(flat)
     return bool(words) and all(w.isascii() and w.isdigit() or w in HARMLESS or w in own for w in words)
 

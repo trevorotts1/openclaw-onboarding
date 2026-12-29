@@ -140,6 +140,12 @@ class AdCode(StopBase):
         self.assertFalse(self.dispatch(later))
 
 
+    def test_a_held_text_on_a_route_without_the_message_is_told_to_the_owner(self):
+        self.assertNotIn("adText", self.route)
+        self.text("Hi! I saw your ad about zzqx roofing.\nHere's my priority code: ABCD-A-TEST234567")
+        self.assertEqual(self.issues(), ["stop-unclear"])
+
+
 class Switch(StopBase):
     def test_control_an_ordinary_text_is_handed_off(self):
         self.assertTrue(self.dispatch(self.text("ABCD-A-TEST234567 tell me more")))
