@@ -62,6 +62,7 @@ class Client:
                        "steps": [{"id": "step", "url": PATH, "pages": ["page"]}]}
         self.others, self.redirects, self.lookups, self.viewed = [], [], {}, []
         self.answer, self.domains = {}, None
+        self.own_rows, self.saved_on = [], []
         self.api = Mock(request=self.request)
 
     def request(self, _method, route, query):
@@ -216,6 +217,7 @@ class PageRecordTests(unittest.TestCase):
             for action in step["steps"]:
                 if action["action"] == "click" and action["target"]["value"] in ("Save", "button#save-funnel"):
                     clicks.append(1)
+                    client.saved_on.append(page.url)
                     (click or (lambda: client.funnel.update(domainId="domain")))()
 
         ui = types.SimpleNamespace(validate_job=real.validate_job, options=options,
@@ -235,7 +237,8 @@ class PageRecordTests(unittest.TestCase):
                                              "locationId": "loc", "companyId": "agency"}]},
                     "funnel": {"data": client.funnel},
                     "routes": {"data": [{"locationId": "loc", "funnelId": "funnel", "type": "step",
-                                         "typeId": "step", "domain": HOST, "path": PATH, "deleted": False}]}}
+                                         "typeId": "step", "domain": HOST, "path": PATH, "deleted": False},
+                                        *client.own_rows]}}
             if client.domains is not None:
                 data["domains"] = client.domains
             return {name: data[name] for name in sources}
@@ -402,6 +405,67 @@ class PageRecordTests(unittest.TestCase):
         with self.assertRaisesRegex(InstallationBlocked, "reconciliation"):
             self.bind(self.client(), clicks=clicks)
         self.assertEqual(clicks, [1])
+
+    # -- the shape saved from the CRM, on a busy shared domain -----------
+
+    def busy(self):
+        """9 funnels, 1 website and 39 pages already on the host. All values are made up."""
+        client, stamp = self.client(), "2026-01-01T00:00:00.000Z"
+        client.answer = {"traceId": "trace"}
+        for number, pages in enumerate([3] * 9 + [12]):
+            site, kind = f"site{number}", "website" if number == 9 else "funnel"
+            steps = [{"id": f"{site}-s{n}", "url": f"/{site}-p{n}"} for n in range(pages)]
+            client.others.append({**client.funnel, "_id": site, "type": kind, "name": site, "domainId": "domain",
+                                  "url": f"{site}-root", "steps": steps})
+            client.lookups[site] = [{
+                "_id": f"l-{step['id']}", "locationId": "loc", "funnelId": site, "type": "step", "typeId": step["id"],
+                "domain": HOST, "path": step["url"], "pathLowercase": step["url"], "deleted": False, "steps": [],
+                "dateAdded": stamp, "dateUpdated": stamp, "updatedAt": stamp} for step in steps]
+            client.lookups[site][0].update(publishStatus="published", publishStatusUpdatedAt=stamp,
+                                           publishStatusUpdatedBy="someone", action=None, target="made-up")
+        return client
+
+    def test_busy_shared_domain_is_accepted_with_one_save_on_the_new_funnel(self):
+        client = self.busy()
+        self.assertEqual(sum(len(site["steps"]) for site in client.others), 39)
+        self.assertEqual(self.bind(client), [1])
+        self.assertEqual(client.saved_on, [f"{ORIGIN}/v2/location/loc/funnels-websites/funnels/funnel/settings"])
+        checks = self.saved()["install/pageOperations/funnel-domain"]["value"]["routeChecks"]
+        self.assertEqual((checks[PATH]["linkedInventory"], checks[PATH]["inventorySteps"],
+                          checks[PATH]["stepsWithIdenticalLookupPath"]), ({"website": 1, "funnel": 9}, 39, 39))
+
+    def test_busy_shared_domain_refusals_click_nothing(self):
+        cases = {
+            "used path": ({"path": PATH}, "already answers /text-test"),
+            "used lowercase path": ({"pathLowercase": PATH}, "already answers /text-test"),
+            "used path, deleted row": ({"path": PATH, "deleted": True}, "already answers /text-test"),
+            "used path, unpublished": ({"path": PATH.upper(), "publishStatus": "draft"}, "already answers /text-test"),
+            "redirect action": ({"action": "url", "target": "https://elsewhere.example.test"}, "could be a redirect"),
+            "empty action": ({"action": ""}, "could be a redirect"),
+            "redirect type": ({"type": "Redirect"}, "could be a redirect"),
+            "unknown row name": ({"redirectTo": None}, "unknown redirectTo"),
+            "lowercase path not text": ({"pathLowercase": [PATH]}, "fields: pathLowercase"),
+        }
+        for name, (change, message) in cases.items():
+            client = self.busy()
+            client.lookups["site9"][5].update(change)
+            with self.subTest(name):
+                self.refused(client, message)
+        client = self.busy()
+        client.answer["cursor"] = None
+        self.refused(client, "unknown cursor")
+
+    def test_own_route_readback_refuses_a_redirect_or_second_user_of_the_path(self):
+        row = {"locationId": "loc", "funnelId": "funnel", "type": "redirect", "typeId": "x", "domain": HOST,
+               "path": "/o", "deleted": False}
+        cases = {"second path": {**row, "path": PATH}, "second lowercase path": {**row, "pathLowercase": PATH},
+                 "redirect action": {**row, "type": "step", "typeId": "step", "path": PATH, "action": "url"}}
+        for name, extra in cases.items():
+            self.setUp()
+            client = self.busy()
+            client.own_rows = [extra]
+            with self.subTest(name), self.assertRaisesRegex(InstallationBlocked, "exact selected hostname and path"):
+                self.bind(client)
 
 
 if __name__ == "__main__":
