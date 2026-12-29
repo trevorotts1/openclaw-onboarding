@@ -254,6 +254,44 @@ class Guard(Base):
         c.commit()
         self.assertEqual(nrg.compare(a, nrg.snapshot(self.home))[1], ["db:settings"])
 
+    def make_kv(self):
+        c = sqlite3.connect(self.home / ".9router/db/data.sqlite")
+        self.addCleanup(c.close)
+        c.execute("create table kv(scope text, key text, value text, primary key(scope,key))")
+        c.executemany("insert into kv values (?,?,?)", [
+            ("providerModels", "openrouter", '{"provider":"openrouter","models":["a/b"],"syncedAt":1}'),
+            ("pricing", "a/b", '{"input":1,"output":2}'),
+            ("customModels", "mine", '{"id":"mine","provider":"x"}'),
+        ])
+        c.commit()
+        return c
+
+    def test_provider_models_synced_at_alone_is_not_a_mismatch(self):
+        self.make_9router_files()
+        c = self.make_kv()
+        a = nrg.snapshot(self.home)
+        c.execute("""update kv set value='{"provider":"openrouter","models":["a/b"],"syncedAt":2}'
+                     where scope='providerModels' and key='openrouter'""")
+        c.commit()
+        self.assertEqual(nrg.compare(a, nrg.snapshot(self.home))[1], [])
+
+    def test_kv_config_change_is_a_mismatch(self):
+        self.make_9router_files()
+        c = self.make_kv()
+        changes = (
+            ("providerModels", "openrouter", '{"provider":"openrouter","models":["a/b","c/d"],"syncedAt":1}'),
+            ("pricing", "a/b", '{"input":9,"output":2}'),
+            ("customModels", "mine", '{"id":"mine","provider":"y"}'),
+        )
+        for scope, key, value in changes:
+            a = nrg.snapshot(self.home)
+            old = c.execute("select value from kv where scope=? and key=?", (scope, key)).fetchone()[0]
+            c.execute("update kv set value=? where scope=? and key=?", (value, scope, key))
+            c.commit()
+            self.assertEqual(nrg.compare(a, nrg.snapshot(self.home))[1], ["db:kv"], scope)
+            c.execute("update kv set value=? where scope=? and key=?", (old, scope, key))
+            c.commit()
+
     def test_config_change_is_a_mismatch_and_values_are_not_printed(self):
         self.make_9router_files()
         a = nrg.snapshot(self.home)

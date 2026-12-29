@@ -44,8 +44,10 @@ LAUNCHER_FILES = ("claude-nine", "claude-codex", "claude-code-lib.sh", "get-9rou
 _VOLATILE = re.compile(r"^(modelLock_|last|backoff|error|test|expires|accessToken$|refreshToken$|idToken$)|At$")
 
 # ponytail: config tables hashed whole except providerConnections/proxyPools
-# (runtime keys filtered above) and _meta.totalRequestsLifetime (a counter).
-# usageHistory/requestDetails/usageDaily are traffic logs, not config, never read.
+# (runtime keys filtered above), _meta.totalRequestsLifetime (a counter), and
+# kv scope providerModels (router-refreshed catalog cache: only its *At stamp
+# is filtered). usageHistory/requestDetails/usageDaily are traffic logs and
+# thinkingCache is a router-owned TTL cache, never compared.
 # Add a table here if a new config table appears in a router release.
 
 
@@ -114,8 +116,14 @@ def _db_digests(db: Path) -> dict:
                     rows = [(r[0], r[1], _stable(r[2])) for r in c.execute('select id,isActive,data from "proxyPools" order by id')]
                 elif t == "_meta":
                     rows = list(c.execute('select * from "_meta" where key != ? order by key', ("totalRequestsLifetime",)))
+                elif t == "kv":
+                    # 9Router bumps providerModels.syncedAt every 6h by itself; filter
+                    # only *At keys there, models+provider stay checked. Every other
+                    # scope (customModels, disabledModels, pricing, ...) hashed whole.
+                    rows = [(r[0], r[1], _stable(r[2]) if r[0] == "providerModels" else r[2])
+                            for r in c.execute('select scope, key, value from "kv" order by 1,2')]
                 else:
-                    rows = list(c.execute(f'select * from "{t}" order by 1,2' if t == "kv" else f'select * from "{t}" order by 1'))
+                    rows = list(c.execute(f'select * from "{t}" order by 1'))
                 out[f"db:{t}"] = _sha_text(json.dumps(rows, sort_keys=True, default=str))
             except sqlite3.Error as e:
                 out[f"db:{t}"] = f"unreadable:{type(e).__name__}"
