@@ -21,7 +21,7 @@ from crm.inbound import (MissingDeliveryReadback, OutsideWindow, _timestamp, blo
                          note_claim, opted_out, record_hold, record_opt_out, release, resumes, screen, stop_event,
                          release_stop, start_note, stop_overdue, stop_source)
 from crm.journal import digest
-from ghl_ingress import IDENTITY, classify, identity_of, live_routes, lookup_event, process, routes_for_stop, verified_event
+from ghl_ingress import IDENTITY, classify, identity_of, live_routes, lookup_event, process, routes_for_stop, stop_routes, verified_event
 from provider_feed import (MAX_PAYLOAD, allowed_contact, database, pilot_contacts, parse, receive, reference, require, retention,
                            source_key, state_dir)
 from isolation import private
@@ -144,7 +144,7 @@ def _resume(event):
 def _entries_on_line(event):
     """Route entries on this text's line, even off or run out, so the owner's notice can name the campaign."""
     try:
-        known = routes_for_stop(event)
+        known = stop_routes()  # naming only: every entry on the line, live or off, so a shared line names the off campaign too.
         number = lookup_event(event, known).get("to")
         return [r for r in known if r["number"] == number]
     except Exception:
