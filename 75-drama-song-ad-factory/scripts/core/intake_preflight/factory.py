@@ -6374,7 +6374,7 @@ def _purpose_flow_for(run_dir, forced):
     has recorded nothing yet, gets the purpose card; a run with no run folder,
     and a resumed run, keep the list they have today. Only used when
     card_session_cli is NOT asking from questions.json: with engine_enabled on
-    (as shipped) a new chat is asked the 16-question questions.json card."""
+    (as shipped) a new chat is asked the questions.json card."""
     if forced is not None:
         return forced
     if not run_dir:
@@ -6650,7 +6650,7 @@ def main(argv=None):
                         "to --run-dir. Default: when engine_enabled is off, on "
                         "for a NEW run and off for a resumed one (W3-U2); when "
                         "engine_enabled is on (as shipped) a new chat asks the "
-                        "16-question questions.json card instead.")
+                        "questions.json card instead.")
     c.add_argument("--no-purpose-flow", dest="purpose_flow", action="store_false",
                    help="Keep the pre-method card (a run that started on it).")
     ch = sub.add_parser("character", help="Per-client character library: ask / save / "

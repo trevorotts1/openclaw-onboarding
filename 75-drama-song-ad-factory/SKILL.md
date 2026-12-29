@@ -190,10 +190,7 @@ stands unchanged.
   spoken `[Backstory]` up to the apex, gated by `check_pre_erm_opening`
   (`PRE_ERM_SPOKEN_SHORT` / `PRE_ERM_SPOKEN_LONG`).
 
-**The four uses - PURPOSE is question 1 of the purpose-flow card.** (With the engine
-switch `engine_enabled` on, as shipped, a new chat opens the 16-question `questions.json`
-card, `video_kind` first; the purpose-flow card is asked while the switch is off or with
-`--purpose-flow`.) 1 Grow my business (a full
+**The four uses - PURPOSE is question 1 of the purpose-flow card** (the `questions.json` card opens with `engine_enabled` on; the purpose-flow card is asked while it is off or with `--purpose-flow`). 1 Grow my business (a full
 campaign: a full episode plus 60 s and 90 s trailers and 60 s and 90 s ad clips),
 2 tell a client's success story, 3 teach a lesson, 4 a social media video (a paid ad
 or a free post). The purpose picks the lengths offered, the shape, the pacing profile

@@ -625,7 +625,7 @@ def new_run_flow(run_dir=None, run_state_file=None):
     its intro (a resume stays on the card it started with). No run folder at
     all is a question preview, not a run, and is left exactly as it was.
     The launcher reads the engine switch first (``card_session_cli``): with
-    ``engine_enabled`` on it asks the 16-question ``questions.json`` card.
+    ``engine_enabled`` on it asks the ``questions.json`` card.
     """
     history = _run_history(run_dir)
     if history is not None:
@@ -1604,10 +1604,10 @@ def conversation(replies, questions=None, state_store=None, run_id=None,
     S75X-W1-U1 v2.9.274: this API does NOT read the engine switch. It is the
     purpose-flow/old-card replay only. The launcher (``intake_card.main`` ->
     ``card_session_cli.run``) reads ``engine_enabled``: with the switch on (as
-    shipped) a new chat is asked the 16-question ``questions.json`` card
-    instead, and with it off (or with ``--purpose-flow``) it asks the purpose
-    card through ``new_run_flow``. So a NEW run folder answers differently
-    through the launcher (16-question card) and a direct ``conversation()``
+    shipped) a new chat is asked the ``questions.json`` card instead, and with
+    it off (or with ``--purpose-flow``) it asks the purpose card through
+    ``new_run_flow``. So a NEW run folder answers differently through the
+    launcher (the ``questions.json`` card) and a direct ``conversation()``
     call (purpose flow); they agree only while the switch is off.
     """
     if purpose_flow is None:
@@ -2162,8 +2162,8 @@ def main(argv=None):
                            "writes control/method.json to --run-dir. Default: "
                            "when engine_enabled is off, on for a NEW run and off "
                            "for a run already underway; when engine_enabled is on "
-                           "(as shipped) a new chat asks the 16-question "
-                           "questions.json card instead.")
+                           "(as shipped) a new chat asks the questions.json card "
+                           "instead.")
     flow.add_argument("--no-purpose-flow", dest="purpose_flow", action="store_false",
                       help="ask the old card list, exactly as before the purpose "
                            "flow (a resumed project is always replayed as it was).")
@@ -2173,7 +2173,7 @@ def main(argv=None):
     #: a resumed run -- one that recorded what it used, or a chat run already
     #: past its intro -- keeps the card it was asked with and is never migrated
     #: or rewritten. With engine_enabled on (as shipped) a new chat is asked
-    #: the 16-question questions.json card by card_session_cli.
+    #: the questions.json card by card_session_cli.
     purpose_flow = (a.purpose_flow if a.purpose_flow is not None
                     else new_run_flow(a.run_dir or None, a.run_state_file or None))
 
