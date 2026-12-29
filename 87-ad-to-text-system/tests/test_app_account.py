@@ -557,6 +557,25 @@ class AppAccountTests(unittest.TestCase):
         self.assertEqual(self.guard(messageId=None, conversationId=None), ("claimed", ["hello2"]))
         self.assertEqual(self.guard()[1], [])
 
+    def test_an_unfilled_id_placeholder_is_blank_and_no_other_text_is(self):
+        self.measured = True
+        receiver.initialize()
+        raw, signature = self.callback()
+        receiver.enqueue(raw, signature, KID)
+        unfilled = {"messageId": "{{message.id}}", "conversationId": "{{conversation.id}}"}
+        for label, wrong in (("swapped", {"messageId": "{{conversation.id}}", "conversationId": "{{message.id}}"}),
+                             ("spaced", {"messageId": "{{ message.id }}"}),
+                             ("padded", {"conversationId": "{{conversation.id}} "}),
+                             ("other field", {"messageId": "{{contact.id}}"}),
+                             ("contact", {"contactId": "{{contact.id}}"}),
+                             ("campaign", {"campaignId": "{{message.id}}"}),
+                             ("revision", {"revision": 2}), ("number", {"to": PHONE5})):
+            with self.subTest(wrong=label):
+                answer, posted = self.guard(**{**unfilled, **wrong})
+                self.assertNotEqual(answer, "claimed")
+                self.assertEqual(posted, [])
+        self.assertEqual(self.guard(**unfilled), ("claimed", ["hello"]))
+
     def test_a_blank_thread_id_alone_is_ignored(self):
         self.measured = True
         receiver.initialize()
