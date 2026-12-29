@@ -55,9 +55,9 @@ def submit(tmp_path, request):
     return answer, [json.loads(c["body"]) for c in wire.calls if c["method"] == "POST"]
 
 
-def cli(script, payload):
+def cli(script, payload, *extra):
     """Run a skill's own payload checker as a program: (accepted, its answer)."""
-    done = subprocess.run([sys.executable, str(REPO / script), "-"], input=json.dumps(payload),
+    done = subprocess.run([sys.executable, str(REPO / script), *extra, "-"], input=json.dumps(payload),
                           capture_output=True, text=True, timeout=120)
     return done.returncode == 0, json.loads(done.stdout)
 
@@ -123,13 +123,23 @@ def test_the_curated_rows_and_the_snapshot_state_the_same_limits():
             assert row["max_reference_%ss" % kind] == fields["reference_%s_urls" % kind]["maxItems"] == count
 
 
-@pytest.mark.parametrize("model, seconds, size, good", [
-    (HAPPY, 2, "1080P", True), (HAPPY, 45, "1080P", True), (HAPPY, -1, "1080P", True), (HAPPY, 46, "1080P", False),
-    (HAPPY, 1, "1080P", False), (PRIME, 45, "4K", True), (PRIME, 46, "4K", False)])
-def test_happywan_clip_length(model, seconds, size, good):
+@pytest.mark.parametrize("model, seconds, size, good, why", [
+    (HAPPY, 2, "480P", True, ""), (HAPPY, 45, "720P", True, ""), (HAPPY, -1, "480P", True, ""),
+    (HAPPY, 46, "480P", False, "duration"), (HAPPY, 1, "720P", False, "duration"),
+    (HAPPY, 2, "1080P", False, "480P or 720P"), (HAPPY, 45, "1080P", False, "480P or 720P"),
+    (PRIME, 45, "4K", False, "no longer used"), (PRIME, 46, "4K", False, "no longer used")])
+def test_happywan_clip_length(model, seconds, size, good, why):
     accepted, verdict = cli("67-kie-video/scripts/validate_payload.py", {"model": model, "input": {
         "prompt": "x" * 20000, "duration": seconds, "resolution": size}})
-    assert accepted is good and (good or "duration" in json.dumps(verdict["errors"])), verdict
+    assert accepted is good, verdict
+    if not good:
+        assert why in json.dumps(verdict["errors"]), verdict
+
+@pytest.mark.parametrize("model, seconds, size", [(HAPPY, 2, "1080P"), (PRIME, 45, "4K")])
+def test_happywan_old_approved_jobs_keep_their_size(model, seconds, size):
+    accepted, verdict = cli("67-kie-video/scripts/validate_payload.py", {"model": model, "input": {
+        "prompt": "x" * 20000, "duration": seconds, "resolution": size}}, "--old-approved")
+    assert accepted, verdict
 
 
 def test_happywan_prime_snapshot_read_live_and_67_list_priced_from_page(tmp_path):
