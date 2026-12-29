@@ -708,7 +708,8 @@ class Runner:
             if not rec or rec["state"] != "waiting":
                 continue
             if self._needs_done(unit):
-                self._send("ready", unit, rung=self._ladders[name].rung)
+                self._ledger.post("ready", unit.lane, name, rung=self._ladders[name].rung)
+        self._ledger.drain()
 
     def _check_done_files(self, now: float) -> None:
         if now - self._last_file_check < FILE_CHECK_SECONDS:
@@ -773,9 +774,9 @@ class Runner:
         eligible.sort(key=lambda u: (self._priority.get(u.name, NORMAL_PRIORITY), position[u.name]))
         room = min(len(eligible), safe_room, len(eligible) if provider_room is None else provider_room)
         selected: Dict[str, int] = {}
-        started = 0
+        starting: List[Unit] = []
         for unit in eligible:
-            if started >= room:
+            if len(starting) >= room:
                 break
             name = unit.name
             if unit.at_once is not None:
@@ -788,13 +789,17 @@ class Runner:
                 already = sum(1 for n in self._active if n.split("/")[0] == step) + selected.get(step, 0)
                 if already >= cap:
                     continue
-            if unit.heavy and not self._heavy_fits(unit.heavy, len(self._active)):
+            if unit.heavy and not self._heavy_fits(unit.heavy, in_flight + len(starting)):
                 continue
             if unit.at_once is not None:
                 step = name.split("/")[0]
                 selected[step] = selected.get(step, 0) + 1
+            starting.append(unit)
+        for unit in starting:
+            self._ledger.post("started", unit.lane, unit.name, rung=self._ladders[unit.name].rung)
+        self._ledger.drain()  # one durable batch before any selected unit can start work
+        for unit in starting:
             self._start_unit(unit, now)
-            started += 1
 
     def _writer_for(self, unit: Unit, rung: int) -> Any:
         if unit.kind not in WRITING_KINDS:
@@ -921,7 +926,6 @@ class Runner:
 
     def _start_unit(self, unit: Unit, now: float) -> None:
         rung = self._ladders[unit.name].rung
-        self._send("started", unit, rung=rung)
         rec = self._ledger.units.get(unit.name, {})
         try_ = _Try(unit=unit, rung=rung, started_at=now, last_heard=now,
                     task_ids=list(rec.get("task_ids") or ()))

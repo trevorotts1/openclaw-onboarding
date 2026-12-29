@@ -7133,6 +7133,24 @@ oc_zhc_welcome_step() {
   python3 "$_zw" --root "$(_oc_root_dir)" start 2>&1 | sed 's/^/  [zhc-welcome] /' || true
   return 0
 }
+# Pull request 5110 deleted the old slide maker, but an update only adds and overwrites, so its files
+# stayed in the department folder. The tool removes only files whose path and bytes we shipped, only
+# once the new scripts are verified in place, and leaves everything while the old one still runs (so
+# the nothing-new exit calls this too: a box that was busy is finished by its next update).
+oc_remove_old_slide_maker() {
+  local _r _tool=""
+  for _r in "${EXTRACTED_DIR:-}" "${SKILLS_DIR:-}"; do
+    [ -n "$_r" ] || continue
+    if [ -f "$_r/23-ai-workforce-blueprint/scripts/remove_old_slide_maker.py" ]; then
+      _tool="$_r/23-ai-workforce-blueprint/scripts/remove_old_slide_maker.py"; break
+    fi
+  done
+  [ -n "$_tool" ] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  python3 "$_tool" --skill-dir "$SKILLS_DIR/23-ai-workforce-blueprint" \
+    --workspace "$(_oc_root_dir)/workspace" 2>&1 | tee -a "${LOG_FILE:-/dev/null}" || true
+  return 0
+}
 _content_current_exit() {
   # k7 ORDER: pending retired-folder catch-up runs here, BEFORE
   # wire_ghl_mcp decides the exit code. The stamp-current fast path used
@@ -7156,6 +7174,7 @@ _content_current_exit() {
   fi
   # A roll with nothing new to install still moves backup folders out of the department tree.
   migrate_backups_out_of_departments || true
+  oc_remove_old_slide_maker || true
   # M5: a clean rerun must not leave a stale needs_host_restart marker behind
   # (rerun4 item 3) -- content currency here is the "nothing owed" proof the
   # full-pass sweep gates on registry-parity for.
@@ -14769,6 +14788,8 @@ else:
   else
     echo "  (refresh-dept-scripts.py not found or python3 unavailable -- skipping dept scripts/ mirror; older bundle)"
   fi
+  # Only now, with the new scripts mirrored; the tool checks them again before it removes anything.
+  oc_remove_old_slide_maker || true
 
   # ----------------------------------------------------------
   # FAULT-11 / F20: UNCONDITIONAL DEPARTMENT-INTAKE MIRROR.
