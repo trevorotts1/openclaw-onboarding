@@ -1988,6 +1988,9 @@ def emit_rest_save_plan(
     if seo_meta is not None:
         edited["seoMeta"] = seo_meta
 
+    # The draft save adds missing editor keys; the publish save must send that same page.
+    rc.add_editor_keys(edited)
+
     # 1. Stage the JWT via a python-WRITTEN JS file (NEVER bash ${VAR@Q}).
     stage_step = {
         "step": "stage_token",

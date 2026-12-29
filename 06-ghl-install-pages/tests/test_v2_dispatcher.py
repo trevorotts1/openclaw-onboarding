@@ -219,6 +219,13 @@ class TestShapeSurfaceReachesVerifier:
         assert res.state == disp.STATE_VERIFIED
         assert seen[-1][0].get("surface") == "form"
 
+        disp.dispatch_one(  # a page that names its own surface keeps it
+            {**FAKE_TASK, "job_type": "form"}, str(tmp_path / "host"),
+            builder=_builder_ok(pages=[{"step": "host", "surface": "funnel", "preview_url": "u",
+                                        "marker": "m"}]),
+            verifier=_cap)
+        assert seen[-1][0].get("surface") == "funnel"
+
         seen.clear()
         disp.dispatch_one(FAKE_TASK, str(tmp_path / "funnel"),
                           builder=_builder_ok(pages=[{"step": "optin", "preview_url": "u", "marker": "m"}]),
