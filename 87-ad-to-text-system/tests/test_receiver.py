@@ -174,6 +174,29 @@ class ReceiverTests(unittest.TestCase):
             send("stop texting me", "g")
             self.assertEqual(told(), ["stop-unclear"])
 
+    def test_a_stop_reaches_the_crm_without_the_poll_and_ahead_of_waiting_rows(self):
+        from crm.inbound import queue_stop
+        now, asked = int(time.time()), []
+        with closing(feed.database()) as db, db:
+            for contact, state, at in (("back", "release", now), ("older", "pending", now - 60),
+                                       ("newer", "pending", now - 30)):
+                queue_stop(db, "lab", contact)
+                db.execute("UPDATE stop_enforce SET state=?,at=? WHERE contact=?", (state, at, contact))
+
+        def ask(_, contact):
+            asked.append(contact)
+            if contact == "newer":
+                self.queue("STOP")  # arrives while the pass is running
+            if contact == "back":
+                raise SystemExit  # ends the endless loop
+
+        started = time.monotonic()
+        with patch("crm.highlevel.HighLevel"), patch("crm.dnd.enforce", side_effect=ask), \
+                patch("crm.dnd.release", side_effect=ask), self.assertRaises(SystemExit):
+            receiver.stop_loop()
+        self.assertEqual(asked, ["newer", "lead", "older", "back"])
+        self.assertLess(time.monotonic() - started, 4)  # the poll is 5 seconds
+
     def test_single_guard_consumption(self):
         self.queue()
         self.queue()

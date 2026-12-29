@@ -29,6 +29,7 @@ from webhook_bridge import BridgeRefused, VerifiedKeyring, bridge_capture, captu
 
 GUARD = set(IDENTITY) | {"campaignId", "revision", "pilot"}
 ROUTE_REPORT_WAKE = threading.Event()
+STOP_WAKE = threading.Event()
 
 
 def sweep_journal(db, now):
@@ -167,6 +168,7 @@ def _screen(event, routes):
         # A text on no known line still reaches the owner, under every live campaign.
         screen(db, event["locationId"], contact, kind, body, lines or _entries_on_line(event) or routes,
                "customer" if texted else "flag")
+    STOP_WAKE.set()
 
 
 def enqueue(raw, signature, kid):
@@ -492,6 +494,7 @@ STOP_ISSUES = (("stop-not-enforced", "state='pending' AND error IS NOT NULL"),
 
 def stop_once(now=None):
     """Carry queued stops and releases to the CRM. A row is done only after a read-back."""
+    STOP_WAKE.clear()  # before the rows are read, so a stop that comes later is never missed
     from crm import dnd
     from crm.highlevel import HighLevel
     now = int(time.time()) if now is None else now
@@ -499,8 +502,11 @@ def stop_once(now=None):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='stop_enforce'").fetchone():
             return
         rows = db.execute("""SELECT location,contact,state,tries,at FROM stop_enforce
-                             WHERE state IN ('pending','release','optin') AND due<=?""", (now,)).fetchall()
+                             WHERE state IN ('pending','release','optin') AND due<=?
+                             ORDER BY state!='pending', at DESC""", (now,)).fetchall()
     for location, contact, state, tries, at in rows:
+        if STOP_WAKE.is_set():
+            break  # a new stop goes first: stop_loop starts again at once
         # Match state and time: a newer stop that arrived meanwhile stays pending.
         same = (location, contact, state, at)
         where = " WHERE location=? AND contact=? AND state=? AND at=?"
@@ -559,7 +565,7 @@ def stop_loop():
             stop_once()
         except Exception:
             pass  # the rows stay pending and are tried again
-        time.sleep(5)
+        STOP_WAKE.wait(5)
 
 
 def status():
