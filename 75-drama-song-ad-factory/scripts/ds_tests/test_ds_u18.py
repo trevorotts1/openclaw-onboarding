@@ -69,6 +69,8 @@ def clean_install(tmp_path_factory):
     reg = skills / "74-kie-live-adapter" / "references"
     reg.mkdir(parents=True)
     shutil.copy(REGISTRY, reg / "kie-model-registry.json")
+    (skills / SKILL.name / "references" / "engine-settings.json").write_text(
+        '{"engine_enabled": false}\n', encoding="utf-8")  # walk legacy purpose-flow card
     return skills / SKILL.name
 
 

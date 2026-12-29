@@ -1811,11 +1811,55 @@ _EDITOR_PAGE_SETTINGS = {
 _SECTION_NAME_KEYS = ("pageId", "funnelId", "locationId")
 
 
-def _add_editor_keys(node: dict) -> None:
-    """Give one section ``metaData`` / row / col the tablet and animation keys."""
-    node["tabletStyles"], node["tabletWrapper"] = {}, {}
-    node["class"].update(copy.deepcopy(_EDITOR_ANIMATION_CLASS))
-    node["extra"]["visibility"]["value"]["hideTablet"] = False
+_EDITOR_PAGE_DEFAULTS = {
+    'settings': {'settings': _EDITOR_PAGE_SETTINGS},
+    'general': {'general': {'fontsToLoad': [], 'fontsToLoadForPreview': [], 'pageStyles': '', 'customFonts': []}},
+}
+
+# The one class value per node whose ``classStr`` was seen on a page the editor
+# saved. Any other class keeps its ``classStr`` missing, so it stays refused.
+_EDITOR_CLASS_STR = (("width", "fullSection"), ("alignRow", "row-align-center"))
+
+_EMPTY_VALUES = (None, {}, {"value": None}, {"value": {}})
+
+def _add_missing(have: dict, want: dict) -> None:
+    """Copy into *have* what it lacks of *want*. A key that holds something stays."""
+    for key, value in want.items():
+        if have.get(key) in _EMPTY_VALUES:
+            have[key] = copy.deepcopy(value)
+        elif isinstance(value, dict) and "value" not in value and isinstance(have[key], dict):
+            _add_missing(have[key], value)
+
+def add_editor_keys(blob: Any) -> Any:
+    """Give *blob*, in place, the editor keys it was saved without; returns *blob*.
+
+    ``new_page_blob`` calls this too, so an older draft in the standard layout
+    comes out exactly as a new build of it. A page ``editor_shape_refusals``
+    accepts is not touched, and no key that holds something is changed."""
+    if not isinstance(blob, dict) or not editor_shape_refusals(blob):
+        return blob
+    _add_missing(blob, _EDITOR_PAGE_DEFAULTS)
+    for section in blob.get("sections") or []:
+        if not isinstance(section, dict):
+            continue
+        for node in [section.get("metaData"), *(section.get("elements") or [])]:
+            if not isinstance(node, dict):
+                continue
+            try:
+                node["extra"]["visibility"]["value"].setdefault("hideTablet", False)
+            except (KeyError, TypeError, AttributeError):
+                pass  # nothing here says when to hide it, so nothing to add
+            if node is not section.get("metaData") and node.get("type") not in ("row", "col"):
+                continue
+            _add_missing(node, {"tabletStyles": {}, "tabletWrapper": {}, "class": _EDITOR_ANIMATION_CLASS})
+            if not isinstance(node["class"], dict):
+                continue
+            if node.get("type") == "col":
+                _add_missing(node["class"], {"nestedColumn": {"value": ""}})
+            for key, name in _EDITOR_CLASS_STR:
+                if node["class"].get(key) == {"value": name}:
+                    _add_missing(node, {"classStr": name})
+    return blob
 
 
 def editor_shape_refusals(blob: Any, *, page_id: str | None = None,
@@ -1823,7 +1867,9 @@ def editor_shape_refusals(blob: Any, *, page_id: str | None = None,
                           location_id: str | None = None) -> list[str]:
     """Why the page editor would fail to open *blob*. Empty list means full shape.
 
-    Each id that is given must be the one every section names."""
+    Each id that is given must be the one every section names. Only ``bgImage``
+    is named in a captured editor crash; nothing shows the tablet and class keys
+    can be left out, so they stay required and ``add_editor_keys`` adds them."""
     if not isinstance(blob, dict) or not isinstance(blob.get("sections"), list) \
             or not blob["sections"]:
         return ["page data has no sections"]
@@ -1832,8 +1878,11 @@ def editor_shape_refusals(blob: Any, *, page_id: str | None = None,
         bg_image = blob["settings"]["settings"]["background"]["bgImage"]
     except (KeyError, TypeError):
         bg_image = None
-    if not isinstance(bg_image, dict):
-        why.append("settings.settings.background.bgImage is missing")
+    # Every page the editor saved holds {"value": {...}} here; an empty one is a missing one.
+    lacks_keys = not isinstance(bg_image, dict) or not isinstance(bg_image.get("value"), dict) \
+        or not bg_image["value"]
+    if lacks_keys:
+        why.append("settings.settings.background.bgImage is missing or empty")
     kinds: set = set()
     for i, section in enumerate(blob["sections"]):
         if not isinstance(section, dict):
@@ -1857,8 +1906,12 @@ def editor_shape_refusals(blob: Any, *, page_id: str | None = None,
             if has_class_str and not isinstance(node.get("classStr"), str):
                 bad.append("classStr")
             if bad:
+                lacks_keys = True
                 why.append(f"{where} lacks {', '.join(bad)}")
     why += [f"page data has no {kind}" for kind in ("row", "col") if kind not in kinds]
+    if lacks_keys:
+        why.append("a draft save with page_autosave adds missing editor keys to a page in the "
+                   "standard layout: save the draft again, verify it, then publish")
     return why
 
 
@@ -2668,12 +2721,6 @@ def new_page_blob(
     metadata = copy.deepcopy(_FLAT_SECTION_METADATA)
     metadata["id"] = section_id
     metadata["child"] = [row_id]
-    metadata["classStr"] = "fullSection"
-    row["classStr"] = "row-align-center"
-    col["class"]["nestedColumn"] = {"value": ""}
-    for node in (metadata, row, col):
-        _add_editor_keys(node)
-    cc["extra"]["visibility"]["value"]["hideTablet"] = False
     # "Allow Rows to take entire width" (section-level) — full width is the
     # DEFAULT policy; ``allow_row_max_width=False`` is the deliberate opt-out and
     # leaves the legacy render-verified centered ~1170px column.
@@ -2717,10 +2764,7 @@ def new_page_blob(
                 "general": section_general,
             }
         ],
-        "settings": {"settings": copy.deepcopy(_EDITOR_PAGE_SETTINGS)},
-        "general": {"general": {"colors": theme_colors, "fontsToLoad": [],
-                                "fontsToLoadForPreview": [], "pageStyles": "",
-                                "customFonts": []}},
+        "general": {"general": {"colors": theme_colors}},
         "pageStyles": page_styles,
         # Clean tracking code — never leak header/footer/body HTML from a template.
         "trackingCode": {"head": head_code or "", "body": "", "headerCode": "", "footerCode": ""},
@@ -2728,6 +2772,8 @@ def new_page_blob(
         "popups": [],
         "popupsList": [],
     }
+
+    add_editor_keys(blob)
 
     # Validate before returning — raises AssertionError with a clear message.
     assert_renderable_shape(blob, surface)
@@ -3617,7 +3663,8 @@ def page_autosave(page_id: str, page_data: dict, *, funnel_id: str, page_version
 
     Args:
         page_id: The page id (``POST /funnels/builder/autosave/<id>``).
-        page_data: The edited (or pristine) blob to save.
+        page_data: The edited (or pristine) blob to save. Never changed: empty
+            section ids, and on a draft the missing editor keys, are filled on a copy.
         funnel_id: The parent funnel id (keyword-only).
         page_version: The numeric ``pageVersion`` read from the record; the body
             sends n+1 (keyword-only).
@@ -3651,6 +3698,9 @@ def page_autosave(page_id: str, page_data: dict, *, funnel_id: str, page_version
             if isinstance(section, dict):
                 section.update({k: v for k, v in names.items()
                                 if v and section.get(k) == ""})
+        # A publish sends what was verified, so only a draft save adds editor keys.
+        if not publish:
+            add_editor_keys(page_data)
     body, authorization = _autosave_body_with_record(
         funnel_id, page_data, page_version, integrations, publish,
         approval=approval, page_id=page_id, location_id=location_id,
@@ -4149,6 +4199,7 @@ __all__ = [
     "PUBLISH_READBACK_ROUTES",
     "PUBLISH_READBACK_REQUIRED",
     "published_readback_refusals",
+    "add_editor_keys",
     "editor_shape_refusals",
     "page_type_at_pointer",
     "assert_published_readback",

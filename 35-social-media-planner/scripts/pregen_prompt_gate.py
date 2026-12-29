@@ -329,11 +329,10 @@ def check_prompt(
     # natively, so no ratio detours to legacy. A legacy pin is the caller's explicit
     # `--model` choice and is not second-guessed here.
     if model_norm.split("/")[-1].startswith("nano-banana"):
-        _t2i, _i2i = default_image_models()
         res.quality_problems.append(
             f"AF-SM-MODEL-ROUTING: {model!r} is not a Skill 35 route. The default image "
-            f"model is KIE GPT Image 2.6 Sunburst ({_t2i}; "
-            f"{_i2i} with a reference image). Nano Banana is never "
+            f"model is KIE GPT Image 2.6 Sunburst ({DEFAULT_IMAGE_MODEL}; "
+            f"{DEFAULT_IMAGE_MODEL_I2I} with a reference image). Nano Banana is never "
             "allowed for social images.")
 
     if text_overlay and not model_is_text_capable(model_norm):
@@ -411,6 +410,8 @@ def cmd_check(args: argparse.Namespace) -> int:
               f"{args.qc_receipt_file}", file=sys.stderr)
         return EXIT_USAGE
 
+    if args.model is None:
+        args.model = default_image_models()[0]
     result = check_prompt(
         prompt_text,
         model=args.model,
@@ -459,10 +460,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     ck = sub.add_parser("check", help="gate one assembled prompt before generation")
     ck.add_argument("--prompt-file", required=True)
-    _t2i, _i2i = default_image_models()
-    ck.add_argument("--model", default=_t2i,
-                    help=f"default {_t2i} (KIE GPT Image 2.6 Sunburst; use "
-                         f"{_i2i} with a reference image). Nano Banana "
+    ck.add_argument("--model",
+                    help=f"default: Skill 74's newest GPT Image, else {DEFAULT_IMAGE_MODEL} (use "
+                         f"{DEFAULT_IMAGE_MODEL_I2I} with a reference image). Nano Banana "
                          "is always refused for social images.")
     ck.add_argument("--fallback-label", action="store_true",
                     help="legacy flag, no effect: Nano Banana is refused for social images "

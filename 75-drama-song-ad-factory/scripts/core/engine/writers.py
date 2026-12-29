@@ -170,10 +170,9 @@ class Pool:
         with self._lock:
             if self._models is not None:
                 return self._models
-        where = urlsplit(self._url("models"))
-        conn = http.client.HTTPConnection(where.hostname, where.port or 80, timeout=LOOKUP_S)
+        conn, path = _connection(self._url("models"), LOOKUP_S)
         try:
-            conn.request("GET", where.path or "/models", headers=self.headers)
+            conn.request("GET", path, headers=self.headers)
             answer = conn.getresponse()
             rows = json.loads(answer.read() or b"{}").get("data") or []
             if answer.status != 200:
@@ -429,10 +428,20 @@ class Pool:
 
 # ── one streaming call ──────────────────────────────────────────────────────
 
+def _connection(url, timeout):
+    where = urlsplit(url)
+    if not where.hostname:
+        raise ValueError("no host in road address")
+    port = where.port or (443 if where.scheme == "https" else 80)
+    conn = (http.client.HTTPSConnection if where.scheme == "https"
+            else http.client.HTTPConnection)(where.hostname, port, timeout=timeout)
+    return conn, where.path.rstrip("/")
+
+
 def _stream(url, headers, body, first_s, quiet_s):
     """POST a streamed chat completion. Returns (words, finish_reason, thinking)."""
     where = urlsplit(url)
-    conn = http.client.HTTPConnection(where.hostname, where.port or 80, timeout=first_s)
+    conn, _ = _connection(url, first_s)
     words, thought, finish = [], [], None
     try:
         try:

@@ -286,9 +286,18 @@ class ModelRegistry:
         try:
             from . import adapter_bridge
             rows = adapter_bridge.registry_models()
+            present = bool(adapter_bridge.find_adapter())
         except Exception:  # noqa: BLE001
-            rows = None
+            rows, present = None, False
         if not rows:
+            if present:
+                # The adapter script is there but its model list is not, or cannot be read: the local
+                # pins stand in, and that is said out loud so a pin price is never taken for a verified one.
+                for entry in self.data["models"]:
+                    if isinstance(entry.get("price"), dict):
+                        entry["price"]["verified"] = False
+                        entry["price"]["note"] = ("Skill 74 model list unavailable; price is a local pin, "
+                                                  "not verified: " + str(entry["price"].get("note", "")))
             return
         self.source = "skill74"
         by_id = {r.get("id"): r for r in rows if isinstance(r, dict) and r.get("id")}
@@ -298,49 +307,110 @@ class ModelRegistry:
                 if entry.get("status") == "active":
                     entry["status"] = "deprecated"
                 continue
-            if row.get("availability") in ("retired", "unconfirmed_absent"):
-                entry["status"] = "deprecated"
+            if row.get("availability") != "listed":
+                entry["status"] = "deprecated"  # only a listed row is in use (as Skills 71 and 06 read it)
             self._apply_skill74_price(entry, row)
 
     @staticmethod
     def _apply_skill74_price(entry: Dict[str, Any], row: Dict[str, Any]) -> None:
         import re
 
-        price = entry.get("price") or {}
-        by_res = price.get("amount_by_resolution")
-        if not isinstance(by_res, dict):
-            return  # Skill 62's flat per-second pin stays until Skill 74 names a matching unit
-        raw = (row.get("pricing") or {}).get("raw") or ""
-        if not raw:
+        price = entry["price"]
+        unit = price["unit"]
+        listed = row.get("pricing")
+        raw = listed.get("raw") if isinstance(listed, dict) else None
+        price["verified"] = False
+        if not isinstance(raw, str):
             return
-        live = price.get("live") if isinstance(price.get("live"), dict) else {}
-        mode = str(live.get("mode") or "").lower()
-        parsed: Dict[str, float] = {}
-        for line in raw.splitlines():
-            m = re.match(r"\s*([A-Za-z]+) mode", line)
-            if not m or (mode and m.group(1).lower() != mode):
-                continue
+        parsed = {}
+        if unit == "usd_per_second" and listed.get("unit") == "per-second":
             parsed = {f"{n}{u.lower()}": float(usd) for n, u, usd in
-                      re.findall(r"(\d+)\s*([PpKk])\s*—\s*[\d.]+\s*credits\s*\(≈\s*\$([0-9.]+)\)", line)}
+                      re.findall(r"(\d+)\s*([PpKk]):\s*[\d.]+\s*credits/s\s*\(\$(\d+(?:\.\d+)?)\)", raw)}
             if parsed:
-                break
-        if not parsed:
-            fig: Dict[str, float] = {}
-            for _c, usd, k in re.findall(r"(\d+)\s*credits\s*\(\$([0-9.]+)\)\s*for\s*(\d+)\s*K", raw):
-                fig[f"{k}k"] = float(usd)
-            if fig:
-                for key in by_res:
-                    lk = key.lower()
-                    if lk in fig:
-                        parsed[lk] = fig[lk]
-                    elif lk in ("1080p", "720p") and "1k" in fig:
-                        parsed[lk] = fig["1k"]
-        if not parsed:
+                price.pop("amount", None)
+                price.update(amount_by_resolution=parsed, verified=True, source="Skill 74 model list",
+                             note="Skill 74 listed per-second rates")
             return
-        for key in list(by_res):
-            val = parsed.get(key.lower())
-            if val is not None:
-                by_res[key] = val
+        if unit == "usd_per_image" and listed.get("unit") == "per-1m-tokens":
+            got = ModelRegistry._skill74_picture_price(row.get("id") or entry.get("provider_model_slug"))
+            if got:
+                price.pop("amount", None)
+                price.update(amount_by_resolution={f"{k}K": got[k] for k in ("1", "2", "4") if k in got},
+                             verified=True, source="Skill 74 per-picture reference table",
+                             note="Skill 74 per-picture reference price, quality medium (%s)" % got.get("_source", ""))
+            else:
+                price["note"] = "Skill 74 lists token billing; no verified per-image cost could be established."
+            return
+        if listed.get("unit") not in ("per-image", "per-job"):
+            return
+        if unit == "usd_per_clip":
+            mode = str((price.get("live") or {}).get("mode") or "").lower()
+            for line in raw.splitlines():
+                match = re.match(r"\s*([A-Za-z]+) mode", line)
+                if match and match[1].lower() == mode:
+                    parsed = {f"{n}{u.lower()}": float(usd) for n, u, usd in
+                              re.findall(r"(\d+)\s*([PpKk])\s*—\s*[\d.]+\s*credits\s*\(≈\s*\$(\d+(?:\.\d+)?)\)", line)}
+                    break
+        elif unit == "usd_per_image":
+            parsed = {f"{k}K": float(usd) for usd, k in
+                      re.findall(r"[\d.]+\s*credits\s*\(\$(\d+(?:\.\d+)?)\)\s*for\s*(\d+)\s*K", raw)}
+        if parsed:
+            price.pop("amount", None)
+            price.update(amount_by_resolution=parsed, verified=True,
+                         source="Skill 74 model list", note="Skill 74 listed rate for the requested resolution")
+
+    @staticmethod
+    def _skill74_picture_price(slug: str) -> Dict[str, Any]:
+        """{tier: usd} for one GPT Image model from Skill 74's per-picture reference table, or {}."""
+        import importlib.util
+        import os
+        import re
+        import shutil
+        import tempfile
+
+        path = os.environ.get("KIE_LIVE_ADAPTER_PATH")
+        if path is not None:
+            script = path if path and os.path.isfile(path) else None
+        else:
+            here = Path(__file__).resolve().parent
+            script = None
+            for root in (here.parents[1], Path.home() / ".openclaw" / "skills", Path("/data/.openclaw/skills")):
+                for name in ("74-kie-live-adapter", "kie-live-adapter"):
+                    cand = root / name / "scripts" / "kie_live_adapter.py"
+                    if cand.is_file():
+                        script = str(cand)
+                        break
+                if script:
+                    break
+        if not script:
+            return {}
+        tmp = None
+        try:
+            spec = importlib.util.spec_from_file_location("skill62_kie_live_adapter", script)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            tmp = tempfile.mkdtemp(prefix="skill62-skill74-")
+            env = {"HOME": tmp, "KIE_API_KEY": "", "KIE_LIVE_CACHE_DIR": tmp,
+                   "KIE_LIVE_RECEIPT_DIR": tmp, "KIE_LIVE_ADAPTER_MODE": "off"}
+            got = module.Adapter(env=env).cmd_default_price(
+                "gpt-image", quality="medium", edit=slug.endswith("-image-to-image"))
+            if not isinstance(got, dict) or got.get("state") != "success":
+                return {}
+            data = got.get("data") or {}
+            if data.get("model") != slug or data.get("unit") not in ("per-image", "per-job"):
+                return {}
+            fig = {}
+            for usd, k in re.findall(r"[\d.]+\s*credits\s*\(\$([0-9.]+)\)\s*for\s*(\d+)\s*K",
+                                     data.get("pricing_desc") or ""):
+                fig[k] = float(usd)
+            if fig:
+                fig["_source"] = data.get("price_note") or ""
+            return fig
+        except Exception:  # noqa: BLE001 - no table: the local pins stay and nothing is verified
+            return {}
+        finally:
+            if tmp:
+                shutil.rmtree(tmp, ignore_errors=True)
 
     # -- loading -----------------------------------------------------------
 

@@ -84,6 +84,20 @@ class Skill74RegistrySourceTests(unittest.TestCase):
         with self.assertRaises(base.DeprecatedModelError):
             reg.slug_for("kie-gpt-image-2-6/sunburst-text-to-image")  # Skill 74 no longer lists it
 
+    def test_present_adapter_without_a_readable_list_cannot_verify_a_pin(self):
+        for bad in ("{broken", '{"models": []}'):
+            with self.subTest(contents=bad):
+                self.registry.write_text(bad, encoding="utf-8")
+                with self.assertRaisesRegex(base.UnpricedModelError, "Skill 74 model list unavailable"):
+                    base.ModelRegistry().price_for("kie-veo3-lite", resolution="720p")
+
+    def test_unlisted_availability_is_deprecated(self):
+        data = json.loads(self.registry.read_text(encoding="utf-8"))
+        data["models"][0]["availability"] = "hidden"
+        self.registry.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaises(base.DeprecatedModelError):
+            base.ModelRegistry().slug_for("kie-veo3-lite")
+
     def test_skill74_price_command_answers_offline(self) -> None:
         got = adapter_bridge.price("veo-3-1")
         self.assertEqual(got["state"], "success")

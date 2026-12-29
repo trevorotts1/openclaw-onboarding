@@ -158,7 +158,9 @@ The intake questions are built by
 `scripts/core/choice_card/intake_card/intake_card.py` and nowhere else. Never
 write them free hand and never carry them as one JSON string.
 
-- Order (the purpose flow a new run opens on): PURPOSE first, then its ONE
+- Order (the purpose flow: the card a new chat opens on while `engine_enabled` is
+  off, or with `--purpose-flow`; with the switch on, as shipped, a new chat opens
+  the 16-question `questions.json` card, `video_kind` first): PURPOSE first, then its ONE
   follow-up (PERMISSION for a testimonial, WHERE for a social video; EPISODE
   LENGTH for a campaign takes LENGTH's own slot so it adds no screen), then
   AI MODELS, LENGTH (or EPISODE LENGTH), SHAPE (purposes 1-3), MUSIC STYLE,

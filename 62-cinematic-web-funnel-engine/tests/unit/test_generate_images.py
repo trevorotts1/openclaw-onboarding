@@ -72,15 +72,22 @@ class GenerateImagesTestCase(unittest.TestCase):
 # pricing must fail-closed today.
 # ---------------------------------------------------------------------------
 class PaidGateFailClosedTests(GenerateImagesTestCase):
-    def test_concept_board_fails_closed_against_real_unverified_registry(self) -> None:
+    def test_concept_board_fails_closed_against_an_unverified_price(self) -> None:
+        # Skill 74's per-picture table now verifies the real image rows, so the
+        # fail-closed path is exercised with a test copy whose prices stay unverified.
         self._fixture_project()
-        passed, detail = gi.run_concept_board(self.tmp, style_contract=self._style_contract(), provider=self.provider)
+        unverified = gi.build_unverified_image_registry_copy(self.tmp)
+        passed, detail = gi.run_concept_board(
+            self.tmp, style_contract=self._style_contract(), provider=self.provider,
+            registry_path=str(unverified))
         self.assertFalse(passed)
         self.assertIn("AF-CWFE-PAID-GATE", detail)
 
     def test_concept_board_leaves_no_partial_state_on_first_blocked_call(self) -> None:
         self._fixture_project()
-        gi.run_concept_board(self.tmp, style_contract=self._style_contract(), provider=self.provider)
+        unverified = gi.build_unverified_image_registry_copy(self.tmp)
+        gi.run_concept_board(self.tmp, style_contract=self._style_contract(), provider=self.provider,
+                             registry_path=str(unverified))
         state = se.ProjectState(self.tmp)
         # anchor-approval.json may have been written with an empty candidate
         # list (the very first paid call was blocked before any asset was
@@ -371,10 +378,12 @@ class CliTests(GenerateImagesTestCase):
         )
         self.assertEqual(result.returncode, 3)
 
-    def test_concept_board_action_fails_closed_against_real_registry(self) -> None:
+    def test_concept_board_action_fails_closed_against_an_unverified_price(self) -> None:
         self._fixture_project()
+        unverified = gi.build_unverified_image_registry_copy(self.tmp)
         result = subprocess.run(
-            [PY, str(SCRIPT), "--run-dir", str(self.tmp), "--action", "concept-board", "--visual-world", "a quiet harbor at dawn"],
+            [PY, str(SCRIPT), "--run-dir", str(self.tmp), "--action", "concept-board", "--visual-world", "a quiet harbor at dawn",
+             "--registry", str(unverified)],
             capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, 2)

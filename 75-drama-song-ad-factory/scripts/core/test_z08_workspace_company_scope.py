@@ -13,7 +13,8 @@ The scoped rule this pins:
   c. archived rows are never the target;
   d. a pre-company schema (older than migration 012) keeps its exact old lookup,
      since there is no second company to confuse;
-  e. a hand-set CC_WORKSPACE still wins and the database is never consulted.
+  e. a hand-set CC_WORKSPACE still wins and the database is never consulted;
+  f. a board with only one of company_id / archived_at is a HOLD.
 
 Run: python3 test_z08_workspace_company_scope.py   (pytest-collectable)
 """
@@ -124,6 +125,22 @@ class CompanyScope(unittest.TestCase):
         self.addCleanup(shutil.rmtree, home, True)
         self.assertEqual(cc_workspace.workspace(), "video",
                          "a box older than migration 012 has no second company to confuse")
+
+    def test_board_with_only_one_of_the_two_columns_is_a_hold(self):
+        for missing in ("archived_at", "company_id"):
+            for identity in (None, "co-a"):
+                with self.subTest(missing=missing, identity=identity):
+                    home = _board([("foreign", "video", "Video", "co-b", None)])
+                    self.addCleanup(shutil.rmtree, home, True)
+                    con = sqlite3.connect(Path(home) / "ccdata" / "mission-control.db")
+                    con.execute("ALTER TABLE workspaces RENAME COLUMN %s TO unused" % missing)
+                    con.commit()
+                    con.close()
+                    os.environ.pop("MC_COMPANY_ID", None)
+                    if identity:
+                        os.environ["MC_COMPANY_ID"] = identity
+                    self.assertEqual(cc_workspace.workspace(), "",
+                                     "a half-migrated board must hold, never use the unscoped lookup")
 
     def test_hand_set_workspace_still_wins(self):
         home = _board([("a-video", "video", "Video", "co-a", None),

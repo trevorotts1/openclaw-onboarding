@@ -157,6 +157,8 @@ def workspace(root=None):
                     "SELECT id FROM workspaces WHERE company_id=? AND archived_at IS NULL "
                     "AND (lower(slug)=? OR lower(id)=? OR lower(name)=?)",
                     (company, DEPARTMENT, DEPARTMENT, DEPARTMENT)).fetchall()
+            elif "company_id" in cols or "archived_at" in cols:
+                return ""  # half-migrated board: whose row, or whether it is live, is unknown -> hold
             else:
                 # Pre-company schema (a box older than migration 012): keep the
                 # exact pre-Z08 lookup, since there is no second company to confuse.
