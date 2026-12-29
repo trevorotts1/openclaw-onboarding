@@ -687,11 +687,22 @@ def route_reports():
                 expiry = min(max(active),route["expiresAt"],route["observedAt"]+86400)
                 routes.append({**{k:route[k] for k in ("campaignId","revision","number","prefix")},
                                "expires":int(expiry*1000)})
-            active_campaigns = {(r["campaignId"], r["revision"]) for r in routes}
+            live = {r["campaignId"]: r["revision"] for r in routes}
+            told = {}  # one per campaign and reason: Command Center refuses a report that repeats one
             with closing(database()) as db:
-                issues = [{"campaignId": c, "revision": rev, "reason": reason, "observed": at}
-                          for c, rev, reason, at in db.execute("SELECT campaign,revision,reason,observed FROM inbound_issue")
-                          if (c, rev) in active_campaigns and at <= int(now*1000)]
+                for c, rev, reason, at in db.execute("SELECT campaign,revision,reason,observed FROM inbound_issue"):
+                    if at > int(now*1000):
+                        continue
+                    # A person stays held when their campaign is paused or approved again, so that
+                    # notice moves to what is live: the same campaign, or else every one.
+                    if reason == "stop-unclear":
+                        shown = [c] if c in live else live
+                    else:
+                        shown = [c] if live.get(c) == rev else []
+                    for campaign in shown:
+                        told[campaign, reason] = max(at, told.get((campaign, reason), 0))
+            issues = [{"campaignId": c, "revision": live[c], "reason": reason, "observed": at}
+                      for (c, reason), at in told.items()]
             post("receiver-status",{"observed":int(now*1000),"pilot":bool(contacts),"inboundIssues":issues,
                                     "contactDigest":hashlib.sha256(json.dumps(contacts,separators=(",",":")).encode()).hexdigest(),
                                     "routes":routes},timeout=10)

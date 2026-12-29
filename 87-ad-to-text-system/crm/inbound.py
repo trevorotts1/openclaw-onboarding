@@ -618,9 +618,11 @@ def screen(db, location, contact, kind, body, routes, source="customer"):
         record_opt_out(db, location, contact, source)
     else:
         record_hold(db, location, contact, kind, body)
-    if routes and (kind != "stop" or _claimed(db, location, contact)):  # receiver.initialize() made the table
+    if kind != "stop" or _claimed(db, location, contact):  # receiver.initialize() made the table
+        # With no route to name, the row waits: route_reports() shows it on whatever is live next.
+        named = [(r["campaignId"], r["revision"]) for r in routes] or [("", 0)]
         db.executemany("INSERT OR REPLACE INTO inbound_issue VALUES(?,?,'stop-unclear',?)",
-                       [(r["campaignId"], r["revision"], int(time.time() * 1000)) for r in routes])
+                       [(*route, int(time.time() * 1000)) for route in named])
 
 
 def held(db, location, contact):

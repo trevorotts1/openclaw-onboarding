@@ -10,6 +10,7 @@ import ghl_ingress
 import provider_feed as feed
 import receiver
 import test_app_account as app
+import webhook_bridge as bridge
 from crm import owner_policy
 
 
@@ -140,6 +141,49 @@ class NamedStopTests(unittest.TestCase):
         with patch.object(connection, "post", return_value={"decision": "record-only"}):
             receiver.maintain()
         self.assertEqual(self.states(), ["record-only"])
+
+    # ---- a softer stop wording: the contact is held and the owner is told ----------------------------
+
+    def reported(self, **change):
+        """The owner notices in the next route report, with the one campaign live again as `change` says."""
+        class Done(BaseException):
+            pass
+
+        self.routes({**self.app.route, **change})
+        sent = []
+        with patch.object(bridge, "fetch_verification_key", side_effect=OSError("offline")), \
+                patch.object(connection, "post", lambda action, data, **_: sent.append(data)), \
+                patch.object(receiver.ROUTE_REPORT_WAKE, "wait", side_effect=Done), \
+                self.assertRaises(Done):
+            receiver.route_reports()
+        return [(i["campaignId"], i["revision"], i["reason"]) for i in sent[0]["inboundIssues"]]
+
+    def test_a_softer_stop_on_a_run_out_route_leaves_one_owner_notice(self):
+        for name, change in self.off().items():
+            with self.subTest(route=name):
+                self.start(change)
+                self.app.signed_copy = {"to": app.LINE}
+                self.app.new_text(body="please stop texting me", to=app.LINE)
+                receiver.initialize()
+                for _ in range(2):
+                    try:
+                        receiver.enqueue(*self.app.callback(), app.KID)
+                    except ValueError:  # an entry unobserved for a day fails the whole live list, as before
+                        self.assertEqual(name, "unobserved")
+                with closing(receiver.database()) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM maybe_stop").fetchone()[0], 1)
+                    self.assertEqual([r for r, in db.execute("SELECT reason FROM inbound_issue")], ["stop-unclear"])
+                # It reaches the owner once the campaign is live, even as a newer revision.
+                for revision in (1, 2):
+                    self.assertEqual(self.reported(revision=revision), [("offer", revision, "stop-unclear")])
+
+    def test_a_notice_of_an_older_revision_or_a_gone_campaign_is_reported_once_under_the_live_one(self):
+        receiver.initialize()
+        with closing(receiver.database()) as db, db:
+            db.executemany("INSERT INTO inbound_issue VALUES(?,?,?,1)", [
+                ("offer", 1, "stop-unclear"), ("offer", 7, "stop-unclear"), ("gone", 1, "stop-unclear"),
+                ("offer", 7, "delivery_readback_missing"), ("gone", 1, "stop-not-enforced")])
+        self.assertEqual(self.reported(revision=2), [("offer", 2, "stop-unclear")])
 
     def test_a_line_in_no_entry_stores_nothing(self):
         for change in ({}, {"enabled": False}):
