@@ -572,8 +572,11 @@ class BuildJoinTests(Base):
 
     def test_stop_wording_is_what_activation_accepts(self):
         wording = (capture.STOP["stopBotTriggerCondition"], capture.STOP["finalMessage"])
-        self.assertEqual(wording, ("The customer clearly refuses, asks to stop, or says they need nothing else",
-                                   "Got it. I'll stop replying here."))
+        self.assertEqual(wording, ("The customer refuses, asks to stop or not be texted, says wrong number or wrong "
+                                   "person, or writes anything that is not clearly a normal reply about the offer. "
+                                   "If unsure, stop and say nothing.", "Got it. I'll stop replying here."))
+        self.assertLessEqual({"stop", "not interested", "please stop texting me", "leave me alone", "wrong number",
+                              "take me off this list", "opt me out"}, set(capture.STOP["stopBotExamples"]))
         if hasattr(plan_module, "STOP_TRIGGER"):
             self.assertEqual(wording, (plan_module.STOP_TRIGGER, plan_module.CLOSING_MESSAGE))
 

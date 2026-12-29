@@ -257,7 +257,7 @@ class OutcomePipelineFixtureTests(unittest.TestCase):
             "conversationId": conversation_id,
             "to": self.NUMBER,
             "from": self.SENDER,
-            "body": "ABCD-HELLO",
+            "body": "ABCD-A-TEST234567 HELLO",
             "messageType": "SMS",
             "messageTypeId": 2,
             "dateAdded": date_added,

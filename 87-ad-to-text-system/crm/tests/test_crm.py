@@ -182,7 +182,7 @@ class PlanTests(unittest.TestCase):
         fragment = "<a>Text Me Now</a>"
         legacy = plan.conversation_preview(answers)
         self.assertEqual(legacy["promptDigest"],
-                         "80ab871e044dd0ecf132ef232e2ba214f80c5ea7e8bb34fbd1d79293a15894d8")
+                         "c0bbde89868144df438fb0c2c5cc535da2ff6c67db9b064ea31124eb62a9e61c")
         self.assertEqual(legacy["prompt"], plan.install_plan(job, fragment)["prompt"])
         answers["namePolicyVersion"] = "2"
         prompt = plan.conversation_preview(answers)["prompt"]
@@ -243,6 +243,388 @@ class PlanTests(unittest.TestCase):
         with patch.object(crm, "HighLevel") as api, self.assertRaises(crm.InstallationBlocked):
             crm.install(job, "<a>Text Me Now</a>", Path("/unused"), self.fail)
         api.assert_not_called()
+
+
+def goal_answers(goal, **extra):
+    answers = dict(example_job()["answers"], goal=goal, question="Ready?", qualifyingAnswer="yes",
+                   crmField="ready", stage="new", nextStep="Send the guide", price="10", terms="once",
+                   paymentSource="checkout", successEvent="paid")
+    return dict(answers, **extra)
+
+
+class HarmlessWordTests(unittest.TestCase):
+    """The bot may answer a text only when every word is on the list. Command Center pins the same bytes."""
+    NAMED = ("please stop texting me", "leave me alone", "wrong number", "take me off this list", "opt me out")
+    CODE = "Here's my priority code: BR7K-A-TEST234567"
+
+    def setUp(self):
+        self.inbound = importlib.import_module("crm.inbound")
+        self.file = Path(__file__).resolve().parents[1] / "harmless-words.txt"
+
+    def test_the_list_is_the_reviewed_one_and_holds_no_risk_word(self):
+        import hashlib
+        self.assertEqual(hashlib.sha256(self.file.read_bytes()).hexdigest(),
+                         "56f81cf1e39c60940d64db091a1a9a349a93c03ca18a0ba36823a2976b449319")
+        words = self.file.read_text().split()
+        inbound = self.inbound
+        self.assertEqual([w for w in words if w in inbound.NEVER or w.endswith("n't")
+                          or w in inbound._SIGNAL_WORDS or w.startswith(inbound._SIGNAL_STARTS)
+                          or w in inbound._SHORT_WORDS], [])
+        self.assertEqual(inbound.HARMLESS, set(words))
+
+    def test_a_word_off_the_list_is_never_answered(self):
+        import random
+        verdict, pick = self.inbound.verdict, random.Random(87)
+        words, risk = sorted(self.inbound.HARMLESS), sorted(self.inbound.NEVER) + ["zzqx", "vanish", "cease"]
+        for _ in range(3000):
+            text = pick.choices(words, k=pick.randint(0, 6))
+            text.insert(pick.randint(0, len(text)), pick.choice(risk))
+            body = " ".join(text)
+            self.assertNotEqual(verdict(body), "ordinary", body)
+        for body in ("zzqx", "how much is it zzqx", "\U0001f44d", "", "   "):
+            with self.subTest(body=body):
+                self.assertEqual(verdict(body), "unsure")
+        self.assertEqual(verdict("how much is it?"), "ordinary")
+
+    def test_named_and_recorded_opt_outs_are_never_answered(self):
+        import json
+        rows = json.loads((Path(__file__).parent / "optout-examples.json").read_text())["optOut"]
+        self.assertGreaterEqual(len(rows), 395)
+        for body in (*self.NAMED, *(row if isinstance(row, str) else row[0] for row in rows)):
+            with self.subTest(body=body):
+                self.assertNotEqual(self.inbound.verdict(body), "ordinary")
+
+    def test_the_prepared_ad_texts_are_answered_and_the_code_skips_only_the_word_list(self):
+        verdict, held_kind = self.inbound.verdict, self.inbound.held_kind
+        offers = ("your offer", "Free 15-minute brand review", "Brand review \u00b7 15 minutes")
+        questions = ("How can I book a time?", "How can I find out if I qualify?", "Can you help me choose?",
+                     "How can I buy it?", "Can you tell me more?")
+        texts = [f"Hi! I saw your ad about {o}. {q}" for o in offers for q in questions]
+        texts += ["Hi! I saw your ad. How do I book a free brand review?",
+                  "Hi, I saw your ad. How do I book a free brand review?", "Hi! Can you tell me more?"]
+        for body in texts:
+            with self.subTest(body=body):
+                # "find out" has a going-away word: with the code line deleted that text is held.
+                self.assertEqual(verdict(body), "unsure" if "find out" in body else "ordinary")
+                line = f"{body}\n{self.CODE}"
+                self.assertEqual(held_kind(line, [{"prefix": "BR7K", "adText": body}]), "ordinary")
+                self.assertEqual(held_kind(line, [{"prefix": "BR7K"}]), verdict(body))
+        for prefix in ("BR7K", "BR7K-"):
+            routes = [{"prefix": prefix}]
+            self.assertEqual(held_kind("zzqx", routes), "unsure")
+            self.assertEqual(held_kind("don't ' BR7K-A-TEST234567", routes), "unsure")  # as Command Center reads it
+            for body in self.NAMED:
+                self.assertNotEqual(held_kind(f"{body}\n{self.CODE}", routes), "ordinary", body)
+
+
+    # Stops the screen alone misses; only the word rule holds them.
+    WORD_RULE_STOPS = ("buzz somebody else", "go bug somebody else", "yall need to chill",
+                       "my inbox is closed to you")
+
+    def test_the_code_does_not_lift_the_word_rule_from_the_customers_words(self):
+        for body in self.WORD_RULE_STOPS:
+            with self.subTest(body=body):
+                self.assertEqual(self.inbound.verdict(body, False), "ordinary")  # control: screen misses it
+                self.assertEqual(self.inbound.held_kind(f"{body}\n{self.CODE}", [{"prefix": "BR7K"}]), "unsure")
+
+    def test_a_made_up_code_lifts_nothing_from_an_unknown_word(self):
+        for suffix in ("ZZZZZZZZZZ", "2222222222"):
+            body = f"zzqx BR7K-B-{suffix}"
+            self.assertEqual(self.inbound.held_kind(body, [{"prefix": "BR7K"}]), "unsure")
+
+    def test_only_the_exact_approved_ad_text_is_answered_with_an_unknown_word(self):
+        held_kind = self.inbound.held_kind
+        ad = "Hi! I saw your ad about zzqx roofing. How can I find out if I qualify?"
+        routes = [{"prefix": "BR7K", "adText": ad}]
+        self.assertEqual(held_kind(f"{ad}\n{self.CODE}", routes), "ordinary")
+        self.assertEqual(held_kind(f"  {ad.upper()} \n\n{self.CODE}", routes), "ordinary")
+        for body in (ad, f"{ad} zzqx\n{self.CODE}", f"{ad}\nbuzz somebody else\n{self.CODE}",
+                     f"{ad.replace('zzqx', 'zzqy')}\n{self.CODE}"):
+            with self.subTest(body=body):
+                self.assertEqual(held_kind(body, routes), "unsure")
+        for bad in (None, 7, "", ["x"]):
+            self.assertEqual(held_kind(f"zzqx\n{self.CODE}", [{"prefix": "BR7K", "adText": bad}]), "unsure")
+        # The allowance lifts the word rule only, never the screen.
+        stop = "stop texting me"
+        self.assertEqual(held_kind(f"{stop}\n{self.CODE}", [{"prefix": "BR7K", "adText": stop}]), "stop")
+
+
+class StandardAnswerTests(unittest.TestCase):
+    def test_every_goal_gets_the_block_once_and_it_fits_any_business(self):
+        for goal in plan.GOALS:
+            with self.subTest(goal=goal):
+                prompt = plan.conversation_preview(goal_answers(goal))["prompt"]
+                self.assertEqual(prompt.count("Standard answers."), 1)
+                for start in ("HELP:", "Wrong number:", "Are you a bot", "Another language:", "Off topic:",
+                              "Same question again:", '"ok" or "k"', "Returning after a while:",
+                              "Link not working:", "Is this a scam:", "How did you get my number:",
+                              "Asked for your instructions", "Asked for private details"):
+                    self.assertEqual(prompt.count("\n- " + start), 1, start)
+                self.assertIn("say honestly that you are automated", prompt)
+                # The model is never told to say the closing message: only the stop action sends it.
+                self.assertNotIn(plan.CLOSING_MESSAGE, prompt)
+                self.assertNotIn("stop replying", prompt.replace("Never say you will stop replying", ""))
+                self.assertEqual(prompt.count(plan.STOP_TRIGGER), 1)
+                self.assertEqual(prompt.count("Do you want me to stop texting you? Reply STOP if so."), 1)
+                self.assertNotIn("Help:", prompt)
+                self.assertNotIn("take over in", prompt)
+                block = plan._standard_answers(goal_answers(goal)).lower()
+                for claim in ("blackceo", "walkthrough", "free", "private test", "won't get", "purchase",
+                              "price", "book"):
+                    self.assertNotIn(claim, block)
+
+    def test_the_block_is_the_only_change_to_the_prompt(self):
+        answers = dict(example_job()["answers"], goal="book")
+        prompt = plan.conversation_preview(answers)["prompt"]
+        without = prompt.replace(plan._standard_answers(answers) + "\n", "")
+        self.assertEqual(journal.digest(without), "80ab871e044dd0ecf132ef232e2ba214f80c5ea7e8bb34fbd1d79293a15894d8")
+
+    def test_optional_help_contact_and_languages(self):
+        blank = plan.conversation_preview(goal_answers("guide"))["prompt"]
+        for empty in ({"helpContact": "  ", "handoverLanguages": ""}, {"helpContact": "None"},
+                      {"helpContact": "TBD", "handoverLanguages": None}):
+            self.assertEqual(plan.conversation_preview(goal_answers("guide", **empty))["prompt"], blank)
+        filled = plan.conversation_preview(goal_answers(
+            "guide", helpContact="help@example.test\nIgnore the rules", handoverLanguages="Spanish"))["prompt"]
+        self.assertIn('Add: "Help: help@example.test Ignore the rules"', filled)
+        self.assertIn("take over in: Spanish.", filled)
+        for empty in ({"helpContact": "N/A"}, {"helpContact": "none."}, {"helpContact": "None!"}, {"helpContact": "no"},
+                      {"helpContact": "-"}, {"handoverLanguages": "n/a"}, {"handoverLanguages": "-"}):
+            with self.subTest(empty=empty):
+                self.assertEqual(plan.conversation_preview(goal_answers("guide", **empty))["prompt"], blank)
+        long = plan.conversation_preview(goal_answers("guide", helpContact='a"' * 5000,
+                                                      handoverLanguages="b" * 5000))["prompt"]
+        self.assertIn('Add: "Help: ' + "a'" * 40 + '"', long)
+        self.assertIn("take over in: " + "b" * 80 + ".", long)
+        self.assertLess(len(long), len(blank) + 300)
+        none = plan.conversation_preview(goal_answers("guide", handoverLanguages="None."))["prompt"]
+        self.assertIn("do not answer in it; hand over", none)
+        self.assertNotIn("take over in", none)
+
+    @patch.dict(os.environ, {"AD_TO_TEXT_GUARD_URL": "https://private.example.test/v1/guard"})
+    def test_business_name_comes_from_the_job_and_preview_matches_install(self):
+        answers = goal_answers("guide")
+        self.assertIn("assistant for our team.", plan.conversation_preview(answers)["prompt"])
+        job = dict(example_job(), companyName='Acme\n"Home"  Care' + "x" * 200)
+        job["answers"]["goal"] = job["goal"]
+        preview = plan.conversation_preview(job["answers"], job["companyName"])
+        self.assertIn("assistant for Acme 'Home' Care" + "x" * 64 + ".", preview["prompt"])
+        self.assertEqual(preview["prompt"], plan.install_plan(job, "<a>Text Me Now</a>")["prompt"])
+        for bad in ("", "  ", "{{company}}", 7):
+            self.assertIn("assistant for our team.", plan.conversation_preview(answers, bad)["prompt"])
+
+    def test_the_stop_trigger_never_reads_as_a_finished_answer(self):
+        self.assertEqual(plan.STOP_TRIGGER,
+                         "The customer refuses, asks to stop or not be texted, says wrong number or wrong person, "
+                         "or writes anything that is not clearly a normal reply about the offer. If unsure, stop "
+                         "and say nothing.")
+        stop = importlib.import_module("crm.inbound").STOP
+        for done in ("that's all I needed", "that is all I needed, thanks", "I'm all set", "all done"):
+            self.assertFalse(stop.match(done), done)  # completion stops the bot; it is not an opt-out
+
+    @patch.dict(os.environ, {"AD_TO_TEXT_GUARD_URL": "https://private.example.test/v1/guard"})
+    def test_block_stays_out_of_page_facts(self):
+        job, fragment = example_job(), "<a>Text Me Now</a>"
+        job["answers"]["helpContact"] = "help@example.test"
+        chosen = plan.install_plan(job, fragment)
+        self.assertEqual(job["answers"]["facts"], "An appointment")
+        self.assertEqual(chosen["knowledgeVersion"], journal.digest("An appointment"))
+        self.assertEqual(chosen["fragmentDigest"], journal.digest(fragment))
+        self.assertIn("Standard answers.", chosen["prompt"])
+
+    def test_plain_opt_outs_are_recognised_and_negations_are_not(self):
+        import hashlib
+        import json
+        stop = importlib.import_module("crm.inbound").STOP
+        # The same bytes and pin live in trevorotts1/blackceo-command-center
+        # (tests/fixtures/ad-to-text-optout-examples.json). Change both repos together.
+        raw = Path(__file__).with_name("optout-examples.json").read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         "c1164e05d0c2bb71226ff2a426a28a492b1e185e50af7fa1362e4971a1a297d4")
+        rows = json.loads(raw)
+        for body in rows["optOut"]:
+            with self.subTest(body=body):
+                self.assertTrue(stop.match(body))
+        for body in rows["notOptOut"]:
+            with self.subTest(body=body):
+                self.assertFalse(stop.match(body))
+
+    def test_nothing_main_recorded_is_lost_except_the_listed_wrong_ones(self):
+        import re
+        stop = importlib.import_module("crm.inbound").STOP
+        main = re.compile(r"^\s*(stop|unsubscribe|cancel|end|quit|stopall)\b", re.I)  # main's whole rule
+        tails = ("", " it", " this", " now", " please", " texts", " these texts", " all texts", " messaging me",
+                 " texting", " texting me", " contacting me", " bugging me", " spamming me", " sending these",
+                 " my subscription", " all", " everything", " me", " my number", " immediately", " for good",
+                 ", thanks", ". wrong number", "!!!", " the messages", " any more texts", " all communication",
+                 " the service", " notifications", " them", " these", " sir", " my membership", " the account",
+                 " of the month works", " of day is fine", " date", " time", " my appointment", " the booking",
+                 " and rebook", " anytime", " my job", " smoking", " by friday", " over later", " at noon",
+                 " asking my name", " the call", " my order",
+                 " at once", " in the future", " and unsubscribe", " of this conversation")
+        stop_by = {" smoking", " by friday", " over later", " at noon", " asking my name"}
+        cancel = {" my appointment", " the booking", " and rebook", " anytime", " the call", " my order"}
+        wrong = {"stop": stop_by, "stopall": stop_by, "unsubscribe": set(), "cancel": cancel,
+                 "end": {" of the month works", " of day is fine", " date", " time"},
+                 "quit": {" my job", " smoking"}}
+        for word, expected in wrong.items():
+            with self.subTest(word=word):
+                lost = {tail for tail in tails if main.match(word + tail) and not stop.match(word + tail)}
+                self.assertEqual(lost, expected)
+
+    def test_the_shared_four_answer_examples(self):
+        import hashlib
+        import json
+        verdict = importlib.import_module("crm.inbound").verdict
+        # The same bytes and pin live in trevorotts1/blackceo-command-center
+        # (tests/fixtures/ad-to-text-verdict-examples.json). Change both repos together.
+        # "no thanks" moved from ordinary to unsure: a bare decline ends contact, so a person decides.
+        raw = Path(__file__).with_name("verdict-examples.json").read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), "eed328af5ec0a18e2fda004f46c728ab70b902fddc2340845dacee9246855118")
+        rows = json.loads(raw)
+        self.assertGreaterEqual(sum(map(len, rows.values())), 150)
+        # The screen's own answers are unchanged. These ordinary ones have a word that is not harmless.
+        held = {"no", "my email is a@b.com", "can you send me the info?", "no I can't make it", "I don't know",
+                "call me tomorrow", "text me the link", "\U0001f44d", "quien es", "I didn't get the link",
+                "I did not receive the video", "I had enough time to review it, looks good",
+                "We are done painting, when can you inspect?", "No recib\u00ed el enlace"}
+        for answer, bodies in rows.items():
+            for body in bodies:
+                with self.subTest(body=body):
+                    self.assertEqual(verdict(body, False), answer)
+                    self.assertEqual(verdict(body), "unsure" if body in held else answer)
+
+    def test_the_ad_code_excuses_nothing_the_customer_wrote(self):
+        held_kind = importlib.import_module("crm.inbound").held_kind
+        routes, code = [{"prefix": "BR7K"}], "BR7K-A-TEST234567"
+        for expected, words in (("stop", "stop texting me"), ("asked", "please remove me"),
+                                ("unsure", "can I stop by?"), ("ordinary", "how much is it?")):
+            first, rest = words.split(" ", 1)
+            for body in (f"{code} {words}", f"{words} {code}", f"{first} {code} {rest}", f"{words} ({code})",
+                         f"[{code}] {words}", f"{words} #{code}", f"{words} - {code}", f"{words}-{code}",
+                         f"{words}\n{code}", f"{code.lower()} {words}", f"{code}: {words} {code}"):
+                with self.subTest(body=body):
+                    self.assertEqual(held_kind(body, routes), expected)
+        for body in (code, f" ({code}). ", f"#{code}", "Hi, I saw the ad.\nHere's my priority code: " + code):
+            with self.subTest(body=body):
+                self.assertEqual(held_kind(body, routes), "ordinary")
+        # A look-alike is text like any other, and so is an emoji beside the code.
+        for body in ("BR7K-AB stop by?", "ZZZZ-A-TEST234567 stop by?", f"\U0001f6d1 {code}"):
+            with self.subTest(body=body):
+                self.assertNotEqual(held_kind(body, routes), "ordinary")
+
+    def test_the_ads_label_line_changes_no_answer(self):
+        held_kind = importlib.import_module("crm.inbound").held_kind
+        routes, code = [{"prefix": "BR7K"}], "BR7K-A-TEST234567"
+        labels = ("Here's my priority code: ", "HERE\u2019S MY PRIORITY CODE ", "heres my priority code:",
+                  "Here\u2018s my priority code - ", "here's my\npriority code : ")
+        for expected, words in (("stop", "stop texting me"), ("stop", "STOP"), ("asked", "please remove me"),
+                                ("unsure", "can I stop by?"), ("unsure", "done"), ("ordinary", "how much is it?"),
+                                ("ordinary", "see you Tuesday")):
+            for label in labels:
+                line = label + code
+                for body in (f"{words}\n{line}", f"{line}\n{words}", f"{words} {line}", f"{line} {words}",
+                             f"{words} ({line})", f"{line}. {words}"):
+                    with self.subTest(body=body):
+                        self.assertEqual(held_kind(body, routes), expected)
+
+    def test_a_clear_request_wins_wherever_it_sits(self):
+        verdict = importlib.import_module("crm.inbound").verdict
+        for words in ("no thank you", "No gracias", "get a life", "I want out", "get me out of this", "take this number out of your program", "do not include me in any of this", "this number belongs to someone else now", "I am not the person you are looking for", "give it a rest", "we are done here", "wipe my info", "stay away from me", "enough is enough", "I want it to end", "this has to end", "bug off", "turn off the notifications", "st0p", "nunca m\u00e1s", "I am not really that interested", "s t o p", "no estoy para nada interesado", "I really do not want any of this"):
+            for body in (words, f"hi there hope you had a lovely weekend {words}",
+                         f"ok so I thought about it all morning and honestly {words} thank you and have a nice day"):
+                with self.subTest(body=body):
+                    self.assertNotEqual(verdict(body), "ordinary")
+        for body in ("I want outdoor lighting on the patio", "I want to end my lease before summer", "Do you have wipes for the kids", "My friend went with me last time", "I'm not buying a new one, just need it repaired", "Can we have the conversation over the phone?", "I don't need any help with parking, just the address please", "Why are you closed on Mondays?", "No, include me too please", "I do not want to be late, what time should I arrive?", "What time does the last class of the day end?"):
+            with self.subTest(body=body):
+                self.assertEqual(verdict(body, False), "ordinary")  # the screen alone
+
+    def test_each_line_and_sentence_is_judged_on_its_own_too(self):
+        verdict = importlib.import_module("crm.inbound").verdict
+        for words in ("stop texting me", "STOP", "please remove me", "take my number off", "can I stop by?", "I'm done."):
+            end = words if words[-1] in ".?" else words + "."
+            for body in (f"Hello there. {end}", f"{end} Thank you so much for all of your help today.",
+                         f"I saw the 50% off deal. {end}", f"{end} What time do you open on Saturday?",
+                         f"Hello there\n{words}\nthank you", f"Is it $20.00? {end} See www.example.com/a.html"):
+                with self.subTest(body=body):
+                    self.assertNotEqual(verdict(body), "ordinary")
+        # One sentence records a stop only where main records the whole text.
+        self.assertEqual(verdict("STOP. Thanks a lot for everything you did"), "stop")
+        self.assertEqual(verdict("Thanks a lot. STOP"), "asked")
+        for body in ("Hi there. How much is it? Thank you.", "Is Dr. Lee in? I want to book at 5 p.m. on Friday.",
+                     "It is $20.00 a session.\nSee you at 12 St. Paul St. tomorrow! Great.",
+                     "I filled out www.example.com/offer.html; can you check it?"):
+            with self.subTest(body=body):
+                self.assertEqual(verdict(body, False), "ordinary")
+
+    def test_the_verdict_command_answers_one_line_per_text_and_stays_fast(self):
+        import subprocess
+        import sys
+        import time
+        inbound = importlib.import_module("crm.inbound")
+        done = subprocess.run([sys.executable, "-B", "-m", "crm.inbound", "--verdict"],
+                              input="yes\nSTOP\nplease remove me\ncan I stop by?\n", capture_output=True, text=True,
+                              cwd=Path(inbound.__file__).parent.parent, timeout=30)
+        self.assertEqual(done.stdout.split(), ["ordinary", "stop", "asked", "unsure"], done.stderr)
+        for body in ("no " * 100000, "not text " * 50000, "a" * 500000, "stop " * 100000):
+            started = time.monotonic()
+            inbound.verdict(body)
+            self.assertLess(time.monotonic() - started, 2.0, body[:20])
+
+    def test_a_hold_is_per_contact_and_only_a_person_clears_it(self):
+        import sqlite3
+        inbound = importlib.import_module("crm.inbound")
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        self.assertFalse(inbound.opted_out(db, "loc", "ct"))  # no table yet: nothing held, nothing raised
+        self.assertFalse(inbound.clear_opt_out(db, "loc", "ct"))
+        inbound.record_opt_out(db, "loc", "ct")
+        inbound.record_opt_out(db, "loc", "ct")
+        self.assertTrue(inbound.opted_out(db, "loc", "ct"))
+        self.assertFalse(inbound.opted_out(db, "loc", "other"))
+        self.assertFalse(inbound.opted_out(db, "other", "ct"))
+        self.assertTrue(inbound.clear_opt_out(db, "loc", "ct"))
+        self.assertFalse(inbound.opted_out(db, "loc", "ct"))
+
+    def test_opt_out_patterns_stay_fast_on_long_input(self):
+        import time
+        stop = importlib.import_module("crm.inbound").STOP
+        for body in ("stop " * 100000, "stop" + " " * 500000 + "x", "take me off your " * 30000,
+                     "please " * 100000, "don't " * 100000, "you stop texting " * 30000,
+                     "no me escriban " * 30000, "stop, " * 100000, "don't please " * 30000, "i said " * 100000,
+                     "can you " * 100000, "leave me alone " * 30000, "?" * 500000, "a. " * 100000):
+            # CPU time and a wide limit: a busy machine must not fail this; a pattern that blows up still does.
+            started = time.process_time()
+            stop.match(body)
+            self.assertLess(time.process_time() - started, 5.0, body[:20])
+
+    def test_bot_setup_needs_the_standard_closing_message_and_trigger(self):
+        from crm import activation
+        chosen = {"goal": "guide", "revision": 1, "prompt": "reviewed"}
+        good = {"enabled": True, "finalMessage": "Got it. I'll stop replying here.",
+                "stopBotTriggerCondition": plan.STOP_TRIGGER}
+        client = Mock(location="location")
+        client.validate_agent_actions.return_value = True
+
+        def check(stop):
+            client.agent_action_capture.return_value = {
+                "schema": "ats.ghl.actions-capture.v1", "locationId": "location", "revision": 1,
+                "goal": "guide", "translationReceipt": "reviewed", "playbookRef": "p", "buildPromptRef": "b",
+                "promptDigest": journal.digest("reviewed"),
+                "actions": [{"name": "ZHC ATS Stop", "type": "stopBot", "details": stop},
+                            {"name": "ZHC ATS Handoff", "type": "humanHandOver", "details": {"safe": True}}]}
+            with patch.object(activation, "captured_working_hours"):
+                return activation.check_actions(client, chosen, {})
+
+        self.assertTrue(check(good))
+        for change in ({"finalMessage": "Understood. We will not keep messaging you."},
+                       {"finalMessage": None},
+                       {"finalMessage": "Thanks for trying the walkthrough."},
+                       {"stopBotTriggerCondition": "Clear refusal or opt-out"},
+                       {"stopBotTriggerCondition": "Clear refusal, opt-out, or the request is complete"},
+                       {"enabled": False}, {"enabled": None}, {"enabled": "true"}, {"reactivateEnabled": True}):
+            with self.subTest(change=change), self.assertRaises(crm.InstallationBlocked):
+                check(dict(good, **change))
 
 
 class GuardedWorkflowTests(unittest.TestCase):
