@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import re
 import sys
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from .domain import bind_domain, domain_capture, publication_permitted, read_domain, require_unbound_funnel
 from .highlevel import native_id
@@ -30,6 +30,8 @@ def _load_skill6():
 _PAGE_DATA = {"sections", "settings", "general", "pageStyles", "trackingCode", "fontsForPreview", "popups",
               "popupsList"}
 _TRACKING = {"head", "body", "headerCode", "footerCode"}
+# The hosts whose GETs the editor's own answers are taken from, besides the CRM's own.
+CRM_API_HOSTS = ("backend.leadconnectorhq.com", "services.leadconnectorhq.com")
 
 
 def _beyond_the_code_block(data):
@@ -75,17 +77,96 @@ def editor_address(url):
     return url.replace("/v2/location/", "/location/", 1).rstrip("/")
 
 
-def read_draft(page, ui, scope, page_id):
+def record_replies(replies, expected):
+    """The editor's page record replies that carry every id. Any reply for another or a deleted page refuses."""
+    wrong = "The CRM's page record is for a deleted or different page, funnel or account, so it was not accepted."
+    records = []
+    for response in replies:
+        if response.status in (404, 410):
+            raise InstallationBlocked(wrong)
+        record = _answer(response)
+        if not isinstance(record, dict):
+            continue
+        if (record.get("deleted") not in (None, False)
+                or any(key in record and record[key] != value for key, value in expected.items())):
+            raise InstallationBlocked(wrong)
+        # The live record has no "id" key; "_id" and the rest must all be there.
+        if all(key in record for key in (*expected, "deleted") if key != "id"):
+            records.append(record)
+    return records
+
+
+def _answer(response):
+    """The reply's JSON, or None when it was not read straight from the CRM."""
+    try:
+        if response.status != 200 or response.from_service_worker or response.request.redirected_from:
+            return None
+        return response.json()
+    except Exception:
+        return None
+
+
+def _refuse_extras(data):
+    found = _beyond_the_code_block(data)
+    if found:
+        raise InstallationBlocked(f"The saved page holds more than the approved Code block: {', '.join(found)}")
+
+
+def _check_saved(downloads, answers, records, expected):
+    """The saved page data, as the editor's download, its builder read or both. Both must say the same."""
+    copies = []
+    for response in downloads:
+        try:
+            data = response.json() if response.status == 200 else None
+        except Exception:
+            data = None
+        _refuse_extras(data)
+        copies.append(data)
+    if answers:
+        if not all(expected.values()) or not record_replies(records, {**{
+                key: expected[key] for key in ("locationId", "funnelId", "stepId")},
+                "_id": expected["pageId"], "id": expected["pageId"]}):
+            raise InstallationBlocked("The CRM's own page record was not read, so the saved page data cannot be "
+                                      "matched to this page")
+        built = []
+        for response in answers:
+            data = _answer(response)
+            # Exactly the key set the live editor's answer had; anything else is an unknown shape.
+            if isinstance(data, dict) and set(data) == _PAGE_DATA | set(expected) | {"traceId"}:
+                if any(data[key] != value for key, value in expected.items()):
+                    raise InstallationBlocked("The saved page data is for a different page, step, funnel or account")
+                data = {key: data[key] for key in _PAGE_DATA}
+            else:
+                data = None
+            _refuse_extras(data)
+            built.append(data)
+        if any(one != other for one in built for other in copies):
+            raise InstallationBlocked("The editor's two copies of the saved page disagree")
+    elif not downloads:
+        raise InstallationBlocked("The editor's saved page data was not seen, so its tracking code cannot be checked")
+
+
+def read_draft(page, ui, scope, page_id, bindings):
     """Read the saved draft from a fresh load of its editor (scope["start_url"]). None while it is still blank.
 
     (code element id, saved code) only when the page holds that one element and no page code of its own.
     """
-    loaded = []
+    loaded, answered, records = [], [], []
+    hosts = (*CRM_API_HOSTS, urlsplit(scope["start_url"]).netloc)
 
     def keep(response):
+        if response.request.method != "GET":
+            return
+        url = urlsplit(response.url)
         # The editor's own download of the saved page; Skill 6 recorded it as .../page/<id>/page-data-<uuid>.
-        if response.request.method == "GET" and f"/page/{page_id}/page-data-" in unquote(response.url):
+        if f"/page/{page_id}/page-data-" in unquote(response.url):
             loaded.append(response)
+        elif url.netloc not in hosts:
+            return
+        elif url.path == "/funnels/builder/page/data" and parse_qs(url.query).get("pageId") == [page_id]:
+            answered.append(response)  # the live editor's read when it downloads nothing
+        elif url.path == f"/funnels/page/{page_id}":
+            records.append(response)
 
     page.on("response", keep)
     try:
@@ -124,16 +205,8 @@ def read_draft(page, ui, scope, page_id):
         saved = frame.get_by_role("dialog", name="UI Modal", exact=True).get_by_role("textbox").input_value()
     finally:
         page.remove_listener("response", keep)
-    if not loaded:
-        raise InstallationBlocked("The editor's saved page data was not seen, so its tracking code cannot be checked")
-    for response in loaded:
-        try:
-            data = response.json() if response.status == 200 else None
-        except Exception:
-            data = None
-        found = _beyond_the_code_block(data)
-        if found:
-            raise InstallationBlocked(f"The saved page holds more than the approved Code block: {', '.join(found)}")
+    _check_saved(loaded, answered, records, {"pageId": page_id, "locationId": scope["location_id"],
+                                             "funnelId": bindings.get("funnelId"), "stepId": bindings.get("stepId")})
     return element_id, saved
 
 
@@ -346,7 +419,7 @@ def draft_page(bridge, plan, readiness, fragment, state):
         content = hashlib.sha256(fragment.encode()).hexdigest()
 
         def content_read(_saved, _key):
-            draft = read_draft(page, ui, {**workspace, "start_url": shell["editorUrl"]}, shell["id"])
+            draft = read_draft(page, ui, {**workspace, "start_url": shell["editorUrl"]}, shell["id"], bindings)
             if draft is None:
                 return None
             element_id, saved = draft

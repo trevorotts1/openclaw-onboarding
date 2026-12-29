@@ -13,7 +13,8 @@ from .domain import IN_RUN, page_record, recipe_values
 from .fence import require_fence
 from .highlevel import native_id
 from .journal import InstallationBlocked, NoRecipe, WriteRefused
-from .native import _load_skill6, editor_address, managed_page, read_draft
+from .native import (CRM_API_HOSTS, _load_skill6, editor_address, managed_page, read_draft,
+                     record_replies)
 from .plan import https, identity, valid_page_fields
 
 
@@ -117,11 +118,11 @@ def terminal(ui, page, scope, control, *, frame=None):
     ui.assert_tenant(page, scope)
 
 
-def _require_saved_draft(ui, page, scope, page_id, expected):
+def _require_saved_draft(ui, page, scope, bindings, expected):
     """The last read before Publish: the saved draft, in its own tab, is still only the approved block."""
     check = page.context.new_page()
     try:
-        draft = read_draft(check, ui, scope, page_id)
+        draft = read_draft(check, ui, scope, bindings["pageId"], bindings)
     finally:
         check.close()
     if draft is None or hashlib.sha256(draft[1].encode()).hexdigest() != expected:
@@ -237,26 +238,10 @@ def ready(client, name, plan, bindings):
 
 def _page_records(replies, expected):
     """The editor asks for the page record two or three times a load. Every complete reply, none of them wrong."""
-    wrong = "The CRM's page record is for a deleted or different page, funnel or account, so it was not accepted."
     records = []
-    for response in replies:
-        if response.status in (404, 410):
-            raise InstallationBlocked(wrong)
-        try:
-            if response.status != 200 or response.from_service_worker or response.request.redirected_from:
-                continue
-            record = response.json()
-        except Exception:
-            continue
-        if not isinstance(record, dict):
-            continue
-        if (record.get("deleted") not in (None, False)
-                or any(key in record and record[key] != value for key, value in expected.items())):
-            raise InstallationBlocked(wrong)
+    for record in record_replies(replies, expected):
         version, history = record.get("pageVersion"), record.get("versionHistory")
-        # The live record has no "id" key; "_id" and the rest must all be there.
-        if (all(key in record for key in (*expected, "deleted") if key != "id")
-                and type(version) is int and version >= 1 and isinstance(history, list) and history):
+        if type(version) is int and version >= 1 and isinstance(history, list) and history:
             records.append(record)
     if not records:
         raise InstallationBlocked(
@@ -275,7 +260,7 @@ def _hand_publish(client, plan, bindings, capture):
              f'"{plan["name"]} SMS", press Edit, press Publish, then press Retry in Command Center (the build '
              "already connected your domain, so leave that as it is).")
     path = f"/funnels/page/{page_id}"
-    hosts = ("backend.leadconnectorhq.com", "services.leadconnectorhq.com", urlsplit(client.origin).netloc)
+    hosts = (*CRM_API_HOSTS, urlsplit(client.origin).netloc)
     seen = []
 
     def keep(response):
@@ -288,7 +273,7 @@ def _hand_publish(client, plan, bindings, capture):
     with managed_page(client, plan) as page:
         page.on("response", keep)
         try:
-            draft = read_draft(page, ui, scope, page_id)
+            draft = read_draft(page, ui, scope, page_id, bindings)
         finally:
             page.remove_listener("response", keep)
         records = _page_records(seen, {"_id": page_id, "id": page_id, "locationId": location,
@@ -358,7 +343,7 @@ def page_operation(client, name, plan, bindings, mutate):
                 ui.options(page, _steps(client, ui, capture, "mutation", writable=True))
             _approve(client, name, plan, capture)
             if name != "page-pause":  # a pause takes the page down, so nothing here may hold it back
-                _require_saved_draft(ui, page, scope, bindings["pageId"], expected)
+                _require_saved_draft(ui, page, scope, bindings, expected)
             terminal(ui, page, scope, capture.get("terminal"), frame="funnel-builder")
             return bindings["pageId"]
 
