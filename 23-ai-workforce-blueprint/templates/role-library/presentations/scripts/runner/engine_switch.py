@@ -17,10 +17,13 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Optional
 
 SETTING = "PRESENTATION_ENGINE"
 SCRIPTS = Path(__file__).resolve().parents[1]
 PID_FILE = ".engine.pid"  # the launcher, the mini app bridge and the poller already look here
+OLD_DECK_WORDS = ("This deck was started by the older slide maker and has to be finished there.")
+SWITCH_OLD_WORDS = "The box switch is set to old, so the new slide maker does not start on a new deck."
 
 
 def engine() -> str:
@@ -34,6 +37,22 @@ def engine() -> str:
         return "old"
     return "new"
 
+
+def may_start(run_dir) -> Optional[str]:
+    """The plain reason the new slide maker must not start on this folder, or None when it may.
+
+    One guard for every door and the direct runner start. A folder with RUN.json is a run the new
+    maker already has, and it resumes whatever the switch says. With no RUN.json, a folder the
+    older slide maker started (state.json) is refused, and so is any new deck while the switch is old.
+    """
+    root = Path(run_dir).expanduser().resolve()
+    if (root / "RUN.json").is_file():
+        return None
+    if (root / "state.json").is_file():
+        return OLD_DECK_WORDS
+    if engine() != "new":
+        return SWITCH_OLD_WORDS
+    return None
 
 def running(run_dir) -> bool:
     """True when the runner started on this folder is still alive.
@@ -64,14 +83,9 @@ def start_new_runner(run_dir, python, background=True, mode=None) -> int:
     Gives back the process id, or the exit code when `background` is False. -1 means nothing was
     started; the log says why.
     """
-    if engine() != "new":
-        print("The old engine has been removed, so nothing was started. Set the engine switch "
-              "(runner/engine_switch.py) to new, or update the Presentations department.",
-              file=sys.stderr, flush=True)
-        return -1
-    if (Path(run_dir) / "state.json").is_file():
-        print("This run was started on the old engine, so the new runner leaves it alone. Start "
-              "this presentation again as a new run.", file=sys.stderr, flush=True)
+    refused = may_start(run_dir)
+    if refused is not None:
+        print(f"{refused} Nothing was started.", file=sys.stderr, flush=True)
         return -1
     if not (SCRIPTS / "runner" / "runner.py").is_file():
         print("The new runner is not on this computer yet, so nothing was started. Update the "

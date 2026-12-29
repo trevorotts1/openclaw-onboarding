@@ -161,9 +161,15 @@ def start(run_dir: Any, *, python: Optional[str] = None, mode: Optional[str] = N
 
     The runner starts as its own program (engine_switch.start_new_runner), so the same run folder
     carries on from any door and through a restart. A live runner on the folder is not started twice.
+    -1 always comes with the plain reason on stderr.
     """
     root = Path(run_dir).resolve()
-    ensure_run_from_interview(root)  # a finished interview becomes the run here; an existing run is left alone
+    try:
+        ensure_run_from_interview(root)  # a finished interview becomes the run here; an existing run is left alone
+    except ValueError as exc:
+        print(f"{str(exc).strip().rstrip('.')}. Nothing was started and nothing was spent.",
+              file=sys.stderr, flush=True)
+        return -1
     if background and engine_switch.running(root):
         try:
             return int((root / engine_switch.PID_FILE).read_text(encoding="utf-8").strip())
@@ -521,12 +527,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.command == "start":
         try:
             pid = start(args.run_dir, mode=args.mode)
-        except (FileNotFoundError, ValueError) as exc:
+        except FileNotFoundError as exc:
             print(str(exc), file=sys.stderr)
             return 1
         if pid < 0:
-            print("The run could not be started. Try starting it again from your session.", file=sys.stderr)
-            return 1
+            return 1  # start() already said why, and starting again does not help every reason
         print(f"Started the run (process {pid}).")
         return 0
     if args.command == "answer":
