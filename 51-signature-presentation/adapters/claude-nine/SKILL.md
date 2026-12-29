@@ -52,10 +52,10 @@ task/stage/event id, revision, delivery state, lease, retry deadline,
 acknowledgement). Supervise from job start, not at finish: poll the event
 viewer while the engine runs —
 
-    python3 presentation_job.py --relay-status --run-dir <RUN_DIR>
+    python3 ~/.claude-nine/skills/signature-presentation/bin/presentation-cli status --run-dir <RUN_DIR>
 
-— which shows stage completion, waiting-on-configuration, stalled/retrying,
-and active progress before final output. QUEUED IS NOT DELIVERED: a queued
+— which prints the run state, one progress line, every open question and the
+newest error before final output. QUEUED IS NOT DELIVERED: a queued
 row never certifies the client was notified — only a recorded acknowledgement
 (local vs Command Center tracked separately) does. Transport readiness is
 probed, never assumed from an installed executable: an installed-but-unready
