@@ -468,7 +468,7 @@ def required_guard_bindings(guard):
     return {"GUARD_BODY", "GUARD_URL"}
 
 
-def require_bound_guard(load_steps, load_guard, refusal=WriteRefused):
+def require_bound_guard(load_steps, load_guard, refusal=WriteRefused, load_row=None):
     """Publish gate: the saved guard step must hold the approved credential. Anything else refuses.
 
     Readbacks of an already published workflow pass refusal=InstallationBlocked: no write is pending there.
@@ -478,12 +478,15 @@ def require_bound_guard(load_steps, load_guard, refusal=WriteRefused):
     try:
         steps = load_steps()
         bound = without_pinned_credential(steps, load_guard) is not steps
+        row = load_row() if load_row else None
     except Exception:  # an unreadable step is not a bound one
         bound = False
     if not bound:
         raise refusal("Nothing was published by this step: the reply safety check could not be confirmed to hold "
                       "the approved saved credential, so the assistant cannot answer. In the workflow's guard step "
                       "choose Authorization, Bearer Token and the saved key, save, then run again.")
+    from .skill44 import require_step_number
+    require_step_number(row, refusal)
 
 
 def verify_saved_graph(plan, bindings, capture, guard, definition, *, managed):

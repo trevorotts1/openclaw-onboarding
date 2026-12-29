@@ -268,6 +268,29 @@ def _six_steps(client, row):
     return collapsed
 
 
+def require_step_number(row, refusal=InstallationBlocked):
+    """Each yes/no row names the guard's reply by the guard's step number. The readbacks drop
+    ``stepIndex`` as layout, so only the raw saved row shows rows that would match nothing."""
+    templates = (row or {}).get("workflowData", {}).get("templates") or []
+    names = [str(condition.get("conditionSubType"))
+             for step in templates if step.get("type") == "if_else"
+             for branch in (step.get("attributes") or {}).get("branches") or []
+             for segment in branch.get("segments") or []
+             for condition in segment.get("conditions") or []]
+    for step in templates:
+        attributes = step.get("attributes") or {}
+        # An API-built draft has no number yet; the screen save that picks the key adds it.
+        if step.get("type") != "custom_webhook" or not (attributes.get("authorization") or {}).get("data"):
+            continue
+        number = step.get("stepIndex")
+        for name in names:
+            if "response" in name.split(".") and (type(number) is not int
+                                                  or not name.startswith(f"{number}.response.")):
+                shown = "nothing" if number is None else repr(number)
+                raise refusal(f"The safety step is numbered {shown} but the yes/no step reads "
+                              f"{name.split('.')[0]}. Stop and report.")
+
+
 def _publish_mark(value):
     """Any sign anywhere in a CRM reply that something is or was published."""
     if isinstance(value, dict):
