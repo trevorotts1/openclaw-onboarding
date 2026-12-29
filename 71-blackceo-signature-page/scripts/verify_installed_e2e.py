@@ -100,10 +100,13 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # requirement 6: never write bytecode into anything we touch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kie_model_source  # noqa: E402  the default model id, read from Skill 74's model list
+
 STAGE = "visual-mockup"
 # stage_executor.LAYOUT[STAGE] -- one output template per platform slice.
 TEMPLATE_COUNT = 2
-MODEL = "gpt-image-2-6/sunburst-image-to-image"  # the recorded band: floor 16000, target 19000, max 20000
+MODEL = kie_model_source.default_model("Image to Image")  # the recorded band: floor 16000, target 19000, max 20000
 SEQUENCE = [str(i) for i in range(1, 13)]       # references/copy-specs/standard-v6.json `sequence`
 
 # The two refusal literals the skill treats as a legitimate fail-closed stop on missing
