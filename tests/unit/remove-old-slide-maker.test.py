@@ -312,6 +312,36 @@ class Box(unittest.TestCase):
             process.kill()
             process.wait()
 
+    def test_a_hardlink_under_another_name_is_still_this_folders_old_engine(self):
+        sleep = [sys.executable, "-c", "import time; time.sleep(120)"]
+        # A hard link under another name to a nested engine file (presentation_job/launcher.py):
+        # the same file (same inode), found by samefile, must keep its files while it runs.
+        hard = self.home / "hard_alias.py"
+        os.link(self.scripts / "presentation_job/launcher.py", hard)
+        process = subprocess.Popen(sleep + [str(hard)], cwd=str(self.home))
+        try:
+            out = self.update()
+            self.assertEqual(self.left(), sorted(GONE), out)
+            self.assertIn("still running", out)
+            self.assertIn("process %d" % process.pid, out)
+        finally:
+            process.kill()
+            process.wait()
+        # Control: a byte-identical copy elsewhere (a different file) must not refuse the cleanup.
+        elsewhere = self.home / "elsewhere_hard"
+        (elsewhere / "presentation_job").mkdir(parents=True)
+        shutil.copy2(self.scripts / "presentation_job/launcher.py",
+                     elsewhere / "presentation_job/launcher.py")
+        other_hard = self.home / "other_hard_alias.py"
+        os.link(elsewhere / "presentation_job/launcher.py", other_hard)
+        process = subprocess.Popen(sleep + [str(other_hard)], cwd=str(self.home))
+        try:
+            out = self.update()
+            self.assertEqual(self.left(), [], out)
+        finally:
+            process.kill()
+            process.wait()
+
     def test_a_reinstall_cleans_the_saved_copy_and_the_skills_folder(self):
         saved = self.home / ".openclaw/onboarding"
         shutil.copytree(RELEASE, saved, symlinks=True)
