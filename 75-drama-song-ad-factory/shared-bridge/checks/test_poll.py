@@ -260,11 +260,11 @@ class PollBridgeTests(unittest.TestCase):
         factory = str(SKILL_ROOT / "scripts" / "core"
                       / "intake_preflight" / "factory.py")
         probe = self.tmp / ("card-probe-" + purpose)
-        probe.mkdir(parents=True, exist_ok=True)   # a run folder: purpose flow on
+        probe.mkdir(parents=True, exist_ok=True)
         replies = []
         for _ in range(40):
             argv = [PY, factory, "card", "--step", "--format", "session-json",
-                    "--run-dir", str(probe)]
+                    "--purpose-flow", "--run-dir", str(probe)]
             for reply in replies:
                 argv.extend(["--reply", reply])
             done = subprocess.run(argv, capture_output=True, text=True,

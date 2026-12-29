@@ -1,3 +1,7 @@
+## [v2.1.9] - 2026-12-28 - Read the presentations prompt band from Skill 74
+
+- The opt-in gate checks both the authored prompt and the final prompt with the spelling pin. No verified band means no submit.
+
 ## [v2.1.8] - 2026-12-28 - proof 11: expiring link never called finished, several outputs kept
 
 - `kie-slide-submitter.js`: `_downloadFirst` skips a 200 answer whose body is empty; a zero-byte body is not a saved output and must not count as 'done' (the file was written 0 bytes and reconciled as done).

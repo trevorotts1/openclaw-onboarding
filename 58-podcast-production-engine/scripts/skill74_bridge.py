@@ -21,11 +21,13 @@ import importlib.util
 import os
 import re
 import sys
+import threading
 
 PINNED_COVER_MODEL = "gpt-image-2-6/sunburst-text-to-image"  # AGENTS.md N43 pin: the fallback only
 USD_PER_CREDIT = 0.005      # kie.ai/pricing: 1 credit ~= $0.005 (Skill 47 and Skill 75 use the same)
 COVER_QUALITY = "medium"    # KIE's default GPT Image quality when the request names none
 COVER_SIZE = "2K"           # generate_cover.sh KIE_COVER_RESOLUTION default (one 2K square cover)
+COVER_MODEL_TIMEOUT = 60    # seconds for the whole `cover-model` lookup (Skill 74's own timeouts are per request)
 PICTURE_UNITS = ("per-image", "per-job")  # Skill 74's picture-price units
 
 
@@ -158,6 +160,11 @@ def _main(argv=None):
     p2.add_argument("--size", default=COVER_SIZE)
     a = ap.parse_args(argv)
     if a.cmd == "cover-model":
+        # Out of time: leave with no answer, which is the caller's fallback. It ends the process, so a call
+        # that is stuck inside the adapter cannot hold the cover step.
+        limit = threading.Timer(COVER_MODEL_TIMEOUT, os._exit, (0,))
+        limit.daemon = True
+        limit.start()
         sys.stdout.write((cover_model(a.current) or "") + "\n")
         return 0
     usd = image_usd(a.model, size=a.size, quality=a.quality)

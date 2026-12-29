@@ -736,6 +736,12 @@ def _live_build(task: dict, plan: dict, click_list: dict, preflight: dict,
                 act = "created"
             steps_done.append(f"C3:{act}")
 
+            # The run's own record of the group, written before verify: it names this page.
+            _write_json(os.path.join(evidence_root, "routing", "community-built.json"), {
+                "community_id": plan["slug"], "community_slug": ident.get("slug", ""),
+                "community_name": plan["community_name"],
+                "community_url": ident.get("portal_url", "")})
+
             # community receipt (F6).
             vb = _verify_community(session, plan, ident, evidence_root)   # fix e
             _write_receipt(evidence_root, _receipt(

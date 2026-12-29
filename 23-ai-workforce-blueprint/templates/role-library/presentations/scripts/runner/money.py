@@ -1,6 +1,6 @@
 """Per-run money guard and the cost guess (spec Part 1, R7).
 
-No price and no model id is typed here. The live picture price is read at run time (Skill 74 in the
+No model id is typed here, and no price but the built-in guess below. The live picture price is read at run time (Skill 74 in the
 real run); the writing and voice dollars come from the run's plan. If the read fails, the guess uses
 the last price seen, and the plan screen gets the one line R7 asks for. Nothing here blocks a run.
 
@@ -29,6 +29,10 @@ NEXT_LINE_FACTOR = 2.0        # R7: each yes doubles the line (so 1.5, then 3, t
 PRICE_MISSING_LINE = "I could not read today's price. My guess uses the last price I saw on {date}."
 DEFAULT_LAST_PRICE = Path.home() / ".cache" / "presentation-dept" / "last-picture-price.json"
 UNKNOWN_DAY = "an earlier day"
+# Only for a run whose price could not be read live or from a saved file. What one real ten-slide deck
+# cost, whatever this deck's size, so a longer deck asks early rather than late.
+BUILT_IN_GUESS = 2.18
+BUILT_IN_USD_PER_CREDIT = 0.005  # KIE's published rate, as in Skill 74's price evidence
 
 
 @dataclass(frozen=True)
@@ -214,7 +218,8 @@ class MoneyGuard:
         """True once spend passes the current line, until this question is opened.
 
         With no guess at all (no live price and no last price) there is no line to pass, and the
-        run goes on: R7 says a price that cannot be read never blocks the run.
+        run goes on: R7 says a price that cannot be read never blocks the run. The runner never
+        makes a guard like that; it starts from BUILT_IN_GUESS instead.
         """
         return self.guess > 0 and not self.paused and not self.asking and self.spend > self.line
 

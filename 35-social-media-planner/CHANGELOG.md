@@ -1,3 +1,7 @@
+## [3.9.27] - 2026-12-28 - Read the default model only when needed
+
+- Help, argument errors and explicit model choices no longer ask Skill 74 for a default.
+
 ## [3.9.26] - 2026-12-28 - default image model read from Skill 74, not a second pin
 
 - `scripts/adapter_bridge.py` (same Skill 74 bridge pattern as Skills 66, 67 and 68): runs `kie_live_adapter.py latest-family --family gpt-image`; absent, slow or broken -> the static default stays.

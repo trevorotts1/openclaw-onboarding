@@ -721,6 +721,7 @@ def test_no_cost_guess_warning_says_the_run_goes_on_and_paid_work_still_runs(tmp
     thread = start(runner)
     thread.join(timeout=10)
     assert not thread.is_alive() and run_state(run_dir) == "done" and writer.calls == 1
-    assert any("will not ask about cost" in note for note in notes)
+    assert any("No usable cost guess was found" in note and "asks about cost once spending passes" in note
+               for note in notes)
     assert not any("will ask before any new paid work" in note for note in notes)
     assert not events(run_dir, "decision_opened")

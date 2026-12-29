@@ -395,7 +395,8 @@ def _write_cost_from_interview(root: Path, answers: Mapping[str, Any], look_samp
     A slow or unreadable live price read never holds the start: after a short wait the guess
     falls back to the last written-down price and its date, with no live read at all. When even
     that cannot be read, no file is left behind: a guess of 0 or a credit rate of 0 would turn
-    the money guard off in silence, where no file at all brings the runner's plain warning.
+    the money guard off in silence, where no file at all brings the runner's plain warning and
+    its built-in guess (money.BUILT_IN_GUESS).
     """
     target = root / "plan" / "cost.json"
     if target.is_file():
@@ -487,7 +488,8 @@ def ensure_run_from_interview(run_dir: Union[str, Path]) -> Path:
     """Make the run from a finished interview when RUN.json is missing; leave an existing run alone.
 
     Raises FileNotFoundError (NOT_A_RUN words) when the interview is not finished, and ValueError
-    in plain words when a ticked deliverable, mode or setting cannot be made into lanes. Two doors
+    in plain words when a ticked deliverable, mode or setting cannot be made into lanes, when
+    the older slide maker started this deck, or when the box switch is set to old. Two doors
     starting the same folder at once are serialized on one lock file; a crash before RUN.json is
     written leaves the folder exactly as it was, ready to be tried again.
     """
@@ -496,6 +498,11 @@ def ensure_run_from_interview(run_dir: Union[str, Path]) -> Path:
         return root
     if not root.is_dir():
         raise FileNotFoundError(NOT_A_RUN)
+    from . import engine_switch
+
+    refused = engine_switch.may_start(root)  # older slide maker's deck, or the switch set to old
+    if refused is not None:
+        raise ValueError(refused)
     intake, sp = _finished_interview(root)
     signature = sp is not None or str(_answer_of(intake, sp, "presentation_type") or "") == "signature"
 

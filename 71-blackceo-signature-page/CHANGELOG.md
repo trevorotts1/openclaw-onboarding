@@ -1,3 +1,8 @@
+## [1.3.71] - 2026-12-28 - Require model evidence when a default is needed
+
+- Missing or unreadable Skill 74 lists stop default selection with a plain reason. Image Editing selects the listed route; explicit model choices continue to work.
+- `tests/test_kie_model_source.py`: exercises `build_production_request.main` and `verify_installed_e2e.check_build` model resolution from the list, and both stop cleanly when the list is missing.
+
 ## [1.3.70] - 2026-12-28 - default model ids read from Skill 74's one model list
 
 - `scripts/kie_model_source.py` (new): Skill 71's default KIE image model ids are read from Skill 74's one model list, `74-kie-live-adapter/references/kie-model-registry.json` (newest GPT Image generation, Sunburst variant only per N43, readable schema). `KIE_LIVE_REGISTRY` overrides the list path as in Skill 74. The pinned fallback is today's default, returned when the list cannot be read; no default changed.

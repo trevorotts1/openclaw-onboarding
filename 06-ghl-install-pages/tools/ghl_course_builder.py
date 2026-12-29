@@ -460,6 +460,10 @@ def _live_build(task: dict, plan: dict, click_list: dict, preflight: dict,
         # M5 — verify outline + capture preview.
         outline = _verify_outline(session, plan)
         preview_url = _capture_preview_url(session)
+        # The run's own record of the course, written before verify: it names this page.
+        _write_json(os.path.join(evidence_root, "routing", "course-built.json"), {
+            "course_id": course_id, "course_slug": plan["slug"],
+            "course_name": plan["course_name"], "preview_url": preview_url})
         verify_block = {"outline": outline, "preview_url": preview_url}
         try:
             import ghl_verify  # type: ignore
@@ -491,7 +495,7 @@ def _live_build(task: dict, plan: dict, click_list: dict, preflight: dict,
             steps_done.append("M6:draft")
 
         _write_json(os.path.join(evidence_root, "routing", "course-built.json"), {
-            "course_id": course_id, "course_name": plan["course_name"],
+            "course_id": course_id, "course_slug": plan["slug"], "course_name": plan["course_name"],
             "preview_url": preview_url, "verify": verify_block,
             "modules": [{"title": m["title"], "lessons": [l["title"] for l in m["lessons"]]}
                         for m in plan["modules"]],

@@ -181,9 +181,8 @@ class TestBuildPromptsJson:
         # … but a prompt whose CONTENT clears the floor is accepted.
         # KIE rule 12: 79 percent of the model max is refused naming the chars to add, 95 percent is accepted,
         # 101 percent is refused naming the chars to cut (Skill 74 limit through the shared enforcer).
-        mx = m.KPE.budget_for(
-            m.IMAGE_MODEL_DEFAULT,
-            fallback_max=m.KPE.last_known(m.IMAGE_MODEL_DEFAULT))["max"]
+        model = m._skill74_default_image_model()
+        mx = m.KPE.budget_for(model, fallback_max=m.KPE.last_known(model))["max"]
 
         def sized(n):
             return "Rich brand-graded scene. " + "r" * (n - 25)

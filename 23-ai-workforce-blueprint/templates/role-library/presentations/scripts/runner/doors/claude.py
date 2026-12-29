@@ -127,7 +127,8 @@ def start_runner(run_dir: Any, *, router_base: str = "", host: str = "claude-nin
     """Start the runner in the background on one run folder, with the local router address.
 
     Returns the started process (a `Popen` by default; tests inject `spawn`). Raises `DoorError`
-    with plain words when the address is missing, the folder is not there, or it cannot start.
+    with plain words when the address is missing, the folder is not there, the older slide maker
+    started the deck, the switch is set to old, or it cannot start.
     """
     run_path = Path(run_dir)
     base = str(router_base or "").rstrip("/")
@@ -138,6 +139,11 @@ def start_runner(run_dir: Any, *, router_base: str = "", host: str = "claude-nin
                             "Start this from claude-nine, or add the address to its settings.")
     if not run_path.is_dir():
         raise DoorError("I could not find this build folder, so the builder did not start.")
+    from .. import engine_switch
+
+    refused = engine_switch.may_start(run_path)
+    if refused is not None:
+        raise DoorError(f"{refused} Nothing was started and nothing was spent.")
     child_env = runner_env(base, host=host, base=env)
     argv = runner_argv(run_path, router_base=base, python=python)
     try:

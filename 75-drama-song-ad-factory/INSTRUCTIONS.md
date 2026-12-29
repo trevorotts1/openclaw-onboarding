@@ -575,7 +575,10 @@ card. The answers and the time answered go into the receipt
 
 **PURPOSE flow and the AGNES question (Drama-to-Demand Method).**
 
-- **PURPOSE is question 1** and asks what the video is for: 1 Grow my business (the
+- **PURPOSE is question 1 of the purpose-flow card** (asked while the engine switch
+  `engine_enabled` is off, or with `--purpose-flow`; with the switch on, as shipped,
+  a new chat opens the 16-question `questions.json` card, `video_kind` first) and
+  asks what the video is for: 1 Grow my business (the
   full package - a full episode plus 60 s and 90 s trailers and 60 s and 90 s ad
   clips), 2 tell a client's success story, 3 teach a lesson, 4 a social media video
   (a paid ad or a free post). It replaces nothing; AI MODELS follows the
@@ -601,7 +604,7 @@ card. The answers and the time answered go into the receipt
   and the permission answer in its `control/method.json`, alongside the card answers;
   without that record a run behaves exactly as it did before the method existed.
 
-**The card's options (the questions themselves are ordered by the card, PURPOSE first):**
+**The card's options (the questions themselves are ordered by the card; in the purpose flow, PURPOSE first):**
 
 | Row | Values | Default |
 |---|---|---|
