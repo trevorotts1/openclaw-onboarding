@@ -1,3 +1,12 @@
+## [v7.2.17] - 2026-12-29 - the version checks read the shipped versions, no number typed in
+
+- `tests/test_official_docs_port.py`: the typed-in `SKILL_VERSIONS` table went stale on every version bump (last: 7.2.15 against the shipped 7.2.16). The checks now read `skill-version.txt` and require the `SKILL.md` front matter and the newest `CHANGELOG.md` entry of Skills 07, 74, 66 and 68 to state the same version, and refuse a version older than one already in the changelog. New `test_planted_disagreements_trip`: each file changed on its own, a missing newest entry, and all three rolled back are each caught. Test-only change; no setup step changes.
+- The missing v7.2.16 entry below is added; the new check found it.
+
+## [v7.2.16] - 2026-12-27 - retired KIE video models out of the setup texts
+
+- `INSTRUCTIONS.md`, `EXAMPLES.md`, `INSTALL.md`, `CORE_UPDATES.md`, `wire.sh`, `SKILL.md` and `kie-setup-full.md`: Runway, Veo 3.1 Fast and Quality, and the ByteDance video models KIE no longer sells are removed; the Veo example uses `veo3_lite` and its own request shape.
+
 ## [v7.2.15] - 2026-12-26 - docs-port test pins follow the shipped K7 versions (test pin only, no behaviour change)
 
 - `tests/test_official_docs_port.py`: `SKILL_VERSIONS` now pins 07 7.2.15, 74 1.1.34 and 66 2.2.21 (was 7.2.14 / 1.1.33 / 2.2.20). Test-only change; G3 patch bump for touching a file inside this skill directory.
