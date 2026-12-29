@@ -1,0 +1,35 @@
+{
+ "name": "remove-old-slide-maker",
+ "was": "new (2026-12-29)",
+ "script": "scripts/ci/fast-guards.d/remove-old-slide-maker.sh",
+ "python311": true,
+ "suite": "updater",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "update-skills.sh",
+    "install.sh",
+    "23-ai-workforce-blueprint/scripts/remove_old_slide_maker.py",
+    "23-ai-workforce-blueprint/scripts/old-slide-maker-files.json",
+    "23-ai-workforce-blueprint/scripts/refresh-dept-scripts.py",
+    "23-ai-workforce-blueprint/scripts/create_role_workspaces.py",
+    "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/**",
+    "tests/unit/remove-old-slide-maker.test.py"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "update-skills.sh",
+    "install.sh",
+    "23-ai-workforce-blueprint/scripts/remove_old_slide_maker.py",
+    "23-ai-workforce-blueprint/scripts/old-slide-maker-files.json",
+    "23-ai-workforce-blueprint/scripts/refresh-dept-scripts.py",
+    "23-ai-workforce-blueprint/scripts/create_role_workspaces.py",
+    "23-ai-workforce-blueprint/templates/role-library/presentations/scripts/**",
+    "tests/unit/remove-old-slide-maker.test.py"
+   ]
+  }
+ }
+}
