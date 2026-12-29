@@ -1,0 +1,2 @@
+key,path,old_sha256,new_sha256,ledger_row,reason
+onboarding:23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/governor.py,23-ai-workforce-blueprint/templates/role-library/presentations/scripts/presentation_job/governor.py,f99a4fc521ed5dbd93b5903f82273b330986f0a29be0ca7cd1324e7faf1f8ab4,c201d17454b8b54f4c4d15670e2b00ecb7356afab1b87e5e30687c8d1c4b467f,XMAS-KIE-REPAIRS,the first write of the shared slow-down file makes its folder on a new box; a read never makes it
