@@ -597,7 +597,9 @@ def record_hold(db, location, contact, kind, body):
                "text TEXT, PRIMARY KEY(location, contact))")
     db.execute("INSERT OR IGNORE INTO maybe_stop VALUES(?,?,?,?,?)",
                (location, contact, kind, int(time.time()), body[:160]))
-    queue_stop(db, location, contact)  # a held contact is blocked in the CRM too
+    # Blocked in the CRM too, except an unclear text from somebody the bot never had: their SMS stays on.
+    ours = kind != "unsure" or _claimed(db, location, contact)
+    queue_stop(db, location, contact, "pending" if ours else "done")
 
 
 # Contacts the bot has been given, so a stop from one of them is also told to the owner.
@@ -612,7 +614,7 @@ def _claimed(db, location, contact):
 
 
 def screen(db, location, contact, kind, body, routes, source="customer"):
-    """Record a stop or hold the contact; the CRM switch is queued. The owner is told of every hold, and of a
+    """Record a stop, which queues the CRM switch, or hold the contact. The owner is told of every hold, and of a
     stop from a contact the bot owns."""
     if kind == "stop":
         record_opt_out(db, location, contact, source)
@@ -623,6 +625,9 @@ def screen(db, location, contact, kind, body, routes, source="customer"):
         named = [(r["campaignId"], r["revision"]) for r in routes] or [("", 0)]
         db.executemany("INSERT OR REPLACE INTO inbound_issue VALUES(?,?,'stop-unclear',?)",
                        [(*route, int(time.time() * 1000)) for route in named])
+        _notice_table(db)
+        db.executemany("INSERT OR IGNORE INTO held_for VALUES(?,?)",
+                       [(_holder(location, contact), campaign) for campaign, _ in named])
 
 
 def held(db, location, contact):
@@ -638,28 +643,34 @@ def _unhold(db, location, contact):
     if not held(db, location, contact):
         return False
     db.execute("DELETE FROM maybe_stop WHERE location=? AND contact=?", (location, contact))
-    _close_notice(db)
     return True
 
 
-def _close_notice(db):
-    # The owner's notice goes when a person or START lets somebody back in and nobody else is held.
-    if (not (_held_table(db) and db.execute("SELECT 1 FROM maybe_stop").fetchone())
-            and db.execute("SELECT 1 FROM sqlite_master WHERE name='inbound_issue'").fetchone()):
-        db.execute("DELETE FROM inbound_issue WHERE reason='stop-unclear'")
+def _notice_table(db):
+    db.execute("CREATE TABLE IF NOT EXISTS held_for(contact TEXT, campaign TEXT, PRIMARY KEY(contact, campaign))")
+
+
+def _close_notice(db, location, contact):
+    # The owner's notice of a campaign goes with the last person it was about.
+    _notice_table(db)
+    db.execute("DELETE FROM held_for WHERE contact=?", (_holder(location, contact),))
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='inbound_issue'").fetchone():
+        db.execute("DELETE FROM inbound_issue WHERE reason='stop-unclear' "
+                   "AND campaign NOT IN (SELECT campaign FROM held_for)")
 
 
 def release(db, location, contact):
     held_now = _unhold(db, location, contact)
     cleared = clear_opt_out(db, location, contact)
-    if cleared:
-        _close_notice(db)
+    if cleared or held_now:
+        _close_notice(db, location, contact)
     return cleared or held_now
 
 
 def confirm_stop(db, location, contact):
     record_opt_out(db, location, contact, "person")
     _unhold(db, location, contact)
+    _close_notice(db, location, contact)
 
 
 # The stop still has to reach the CRM's own SMS switch (crm/dnd.py).
@@ -669,12 +680,12 @@ def _stop_table(db):
         due INTEGER NOT NULL, error TEXT, at INTEGER NOT NULL, PRIMARY KEY(location, contact))""")
 
 
-def queue_stop(db, location, contact):
+def queue_stop(db, location, contact, state="pending"):
     _stop_table(db)
-    # A repeated stop keeps a pending row's age; anything else starts over.
-    db.execute("""INSERT INTO stop_enforce VALUES(?,?,'pending',0,0,NULL,?)
-                  ON CONFLICT(location,contact) DO UPDATE SET state='pending',tries=min(tries,1),due=0,error=NULL,at=excluded.at
-                  WHERE state!='pending'""", (location, contact, int(time.time())))
+    # A repeated stop keeps a pending row's age; anything else starts over. A 'done' row asks the CRM for nothing.
+    db.execute("""INSERT INTO stop_enforce VALUES(?,?,?,0,0,NULL,?)
+                  ON CONFLICT(location,contact) DO UPDATE SET state=excluded.state,tries=min(tries,1),due=0,error=NULL,at=excluded.at
+                  WHERE state!='pending'""", (location, contact, state, int(time.time())))
 
 
 def release_stop(db, location, contact, sent_at, start):
