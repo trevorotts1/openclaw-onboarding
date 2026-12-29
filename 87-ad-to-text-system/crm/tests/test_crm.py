@@ -332,13 +332,13 @@ class HarmlessWordTests(unittest.TestCase):
             body = f"zzqx BR7K-B-{suffix}"
             self.assertEqual(self.inbound.held_kind(body, [{"prefix": "BR7K"}]), "unsure")
 
-    def test_only_the_exact_approved_ad_text_is_answered_with_an_unknown_word(self):
+    def test_only_the_approved_ad_texts_own_unknown_words_are_answered(self):
         held_kind = self.inbound.held_kind
         ad = "Hi! I saw your ad about zzqx roofing. How can I find out if I qualify?"
         routes = [{"prefix": "BR7K", "adText": ad}]
         self.assertEqual(held_kind(f"{ad}\n{self.CODE}", routes), "ordinary")
         self.assertEqual(held_kind(f"  {ad.upper()} \n\n{self.CODE}", routes), "ordinary")
-        for body in (ad, f"{ad} zzqx\n{self.CODE}", f"{ad}\nbuzz somebody else\n{self.CODE}",
+        for body in (f"{ad} zzqz\n{self.CODE}", f"{ad}\nbuzz somebody else\n{self.CODE}",
                      f"{ad.replace('zzqx', 'zzqy')}\n{self.CODE}"):
             with self.subTest(body=body):
                 self.assertEqual(held_kind(body, routes), "unsure")
@@ -347,6 +347,40 @@ class HarmlessWordTests(unittest.TestCase):
         # The allowance lifts the word rule only, never the screen.
         stop = "stop texting me"
         self.assertEqual(held_kind(f"{stop}\n{self.CODE}", [{"prefix": "BR7K", "adText": stop}]), "stop")
+
+
+    def test_the_campaigns_own_words_count_for_that_campaign_only(self):
+        held_kind = self.inbound.held_kind
+        ad = "Hi! I saw your ad about zzqx roofing. How can I find out if I qualify?"
+        mine = {"prefix": "BR7K", "adText": ad}
+        other = {"prefix": "QQ22", "adText": "Hi! Can you tell me more?"}
+        for body in ("how much is zzqx roofing", "can i find out how much", ad):
+            with self.subTest(body=body):
+                self.assertEqual(held_kind(body, [mine]), "ordinary")
+                self.assertEqual(held_kind(body, [{"prefix": "BR7K"}]), "unsure")  # control
+                self.assertEqual(held_kind(body, [other]), "unsure")
+                self.assertEqual(held_kind(body, [mine, other]), "unsure")  # whose text is it?
+                self.assertEqual(held_kind(f"{body}\n{self.CODE}", [mine, other]), "ordinary")  # the code says
+        self.assertEqual(held_kind("zzqx BR7K-A-TEST234567",
+                                   [mine | {"adText": "Hi!"}, other | {"adText": ad}]), "unsure")
+        self.assertEqual(held_kind("out", [mine]), "unsure")
+
+    def test_no_no_word_going_away_word_or_texting_word_comes_from_the_ad(self):
+        words = ("no not never out off stop quit leave goodbye bye done gone finished forget lose cancel remove "
+                 "text message call number phone list reply contact wrong who dont won't").split()
+        ad = {"prefix": "BR7K", "adText": "zzqx " + " ".join(words) + " \U0001f44b"}
+        for word in [*words, "\U0001f44b"]:
+            with self.subTest(word=word):  # the ad text changes nothing for these
+                self.assertEqual(self.inbound.held_kind(word, [ad]), self.inbound.held_kind(word, [{"prefix": "BR7K"}]))
+
+    def test_the_ads_own_text_is_answered_when_the_offer_trips_the_screen(self):
+        held_kind = self.inbound.held_kind
+        for offer in ("junk removal", "a free legal consultation", "our spam call blocker"):
+            ad = f"Hi! I saw your ad about {offer}. How can I buy it?"
+            with self.subTest(offer=offer):
+                self.assertEqual(self.inbound.verdict(ad), "unsure")  # control: the screen holds these words
+                self.assertEqual(held_kind(f"{ad}\n{self.CODE}", [{"prefix": "BR7K", "adText": ad}]), "ordinary")
+                self.assertEqual(held_kind(f"{ad} zzqz\n{self.CODE}", [{"prefix": "BR7K", "adText": ad}]), "unsure")
 
 
 class StandardAnswerTests(unittest.TestCase):

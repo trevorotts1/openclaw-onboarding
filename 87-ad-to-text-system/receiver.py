@@ -18,7 +18,7 @@ import threading
 import time
 
 from crm.inbound import (MissingDeliveryReadback, OutsideWindow, _timestamp, blocked, held_kind, inbound_sms_event,
-                         opted_out, record_hold, record_opt_out, release, resumes, stop_event,
+                         note_claim, opted_out, record_hold, record_opt_out, release, resumes, screen, stop_event,
                          release_stop, start_note, stop_overdue, stop_source)
 from crm.journal import digest
 from ghl_ingress import IDENTITY, classify, identity_of, live_routes, lookup_event, process, verified_event
@@ -152,15 +152,10 @@ def _screen(event, routes):
         return
     with closing(database()) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        if kind == "stop":
-            # Only the contact's own words count as theirs; a bare provider flag never changes a stored source.
-            texted = isinstance(body, str) and held_kind(body, lines) == "stop"
-            record_opt_out(db, event["locationId"], contact, "customer" if texted else "flag")
-            return
-        record_hold(db, event["locationId"], contact, kind, body)
-        for route in lines:
-            db.execute("INSERT OR REPLACE INTO inbound_issue VALUES(?,?,?,?)",
-                       (route["campaignId"], route["revision"], "stop-unclear", int(time.time() * 1000)))
+        # Only the contact's own words count as theirs; a bare provider flag never changes a stored source.
+        texted = kind != "stop" or isinstance(body, str) and held_kind(body, lines) == "stop"
+        # A text on no known line still reaches the owner, under every live campaign.
+        screen(db, event["locationId"], contact, kind, body, lines or routes, "customer" if texted else "flag")
 
 
 def enqueue(raw, signature, kid):
@@ -345,6 +340,8 @@ def dispatch(request, *, continuing=False):
             response = {"decision": decision}
         with closing(database()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            if decision in ("claimed", "handoff"):
+                note_claim(db, request["locationId"], request["contactId"])
             # An opt-out can arrive while this text is being checked; it wins.
             if decision in ("claimed", "handoff") and (
                     blocked(db, request["locationId"], request["contactId"])

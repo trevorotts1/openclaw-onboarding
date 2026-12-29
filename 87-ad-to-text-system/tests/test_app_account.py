@@ -134,7 +134,8 @@ class AppAccountTests(unittest.TestCase):
         self.route = {"locationId": "lab", "campaignId": "offer", "revision": 1, "number": LINE,
                       "pilot": pilot, "messageRead": read, "prefix": "ABCD", "enabled": True,
                       "expiresAt": int(time.time()) + 3600, "observedAt": int(time.time()),
-                      "evidenceRef": "route-evidence"}
+                      "evidenceRef": "route-evidence",
+                      "adText": "Hi! I saw your ad. Can you tell me more?"}
         routes = [self.route, *({**self.route, "campaignId": c, "number": n, "prefix": x} for c, n, x in also)]
         self.private("scopes.json", [{"locationId": "lab", "provider": "ghl", "campaignId": r["campaignId"],
                                       "pilot": pilot} for r in routes])

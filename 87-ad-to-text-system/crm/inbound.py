@@ -431,10 +431,29 @@ def _tokens(flat):
     return [w for w in words if w]
 
 
-def _known(flat):
-    """At least one word, and every one a number or a harmless word."""
+# A campaign's approved ad text ("adText") brings its own words and default goal wording, for that campaign
+# only. Never a no-word, a going-away word or a word about texting.
+GOAL_PHRASES = ("find out",)  # "How can I find out if I qualify?"; "out" alone stays never-harmless
+_NOT_OFFER = NEVER | _NO_WORDS | _SHORT_WORDS | _SIGNAL_WORDS | frozenset(
+    "go goes going gone close closed closing finish finished finishing reply replies replying respond responding "
+    "email emails".split())
+
+
+def _offer_word(word):
+    return (word.isascii() and word.replace("'", "").isalpha() and word not in _NOT_OFFER
+            and not word.endswith("n't") and not word.startswith(_SIGNAL_STARTS + _CONTACT_STARTS))
+
+
+def _known(flat, ad):
+    """At least one word, and every one a number, a harmless word or one of the approved ad text's own."""
+    ad = _clean(ad)[1]
+    for phrase in GOAL_PHRASES:
+        edged = rf"(?<![a-z']){phrase}(?![a-z'])"
+        if re.search(edged, ad):
+            flat = re.sub(edged, " ", flat)
+    own = {w for w in _tokens(ad) if _offer_word(w)}
     words = _tokens(flat)
-    return bool(words) and all(w.isascii() and w.isdigit() or w in HARMLESS for w in words)
+    return bool(words) and all(w.isascii() and w.isdigit() or w in HARMLESS or w in own for w in words)
 
 
 # A line or sentence ends at a break, or at . ! ? ; before a space: not inside a price or a web address, and not
@@ -445,13 +464,13 @@ _BOUNDARY = re.compile(rf"[\r\n\u2028\u2029]+|(?<=[.!?;]){_ABBREVIATED}[ \t\xa0]
 _STRICTEST = ("stop", "asked", "unsure", "ordinary")
 
 
-def verdict(body, known=True):
+def verdict(body, known=True, ad=""):
     """"stop" is recorded; "asked" and "unsure" hold the contact; "ordinary" is answered.
 
     The whole text is judged, and each line and sentence on its own; the strictest answer wins.
     A sentence alone records a stop only where main's own rule records the whole text.
-    `known` also holds any text with a word that is not harmless."""
-    whole = _judge(body, known)
+    `known` also holds any text with a word that is not harmless, or in the campaign's approved `ad` text."""
+    whole = _judge(body, known, ad)
     parts = _BOUNDARY.split(body)
     if len(parts) == 1:
         return whole
@@ -462,11 +481,11 @@ def verdict(body, known=True):
     return min(whole, worst, key=_STRICTEST.index)
 
 
-def _judge(body, known):
+def _judge(body, known, ad=""):
     wide, flat = STOP.match(body), _clean(body)[1]
     if wide:
         return "stop" if MAIN.match(body) or _ALONE.fullmatch(_bare(flat)) else "asked"
-    return "unsure" if MAIN.match(body) or _signal(flat) or known and not _known(flat) else "ordinary"
+    return "unsure" if MAIN.match(body) or _signal(flat) or known and not _known(flat, ad) else "ordinary"
 
 
 # The receiver's own hold. It outlives restarts; only a person clears it (see the command below).
@@ -524,22 +543,32 @@ CODE_LABEL = "Here's my priority code:"  # the line the ad puts before its code
 def held_kind(body, routes):
     """The verdict on what the customer wrote. The ad's code is taken out, with the punctuation around it and
     the fixed label, and the rest is judged as if neither had been there. The code excuses nothing the
-    customer wrote: the known-word rule is lifted only when no word is left, or when what is left is exactly
-    a route's approved ad text ("adText"), so the ad's own first text is never held for an unknown word."""
+    customer wrote.
+
+    The campaign the code names, or else the only one on the line, adds its approved ad text's words to the
+    harmless ones. Exactly that text beside its code is held only if the opt-out rule itself reads it as a
+    request, so the ad's own first text is never held."""
     codes = "|".join(re.escape(route["prefix"].removesuffix("-")) for route in routes if route.get("prefix"))
     if not codes:
         return verdict(body)
     code = rf"(?<![^\W_])(?:{codes})-[ABCDU]-[A-HJ-NP-Z2-9]{{10}}(?![^\W_])"
     gap = r"[ \t\r\n\xa0]"  # spelled out: Python and JavaScript disagree on \s
     around = rf"(?:(?<![^ \t\r\n\xa0]){_MARK}+{gap}+)*{_MARK}*{code}{_MARK}*(?:{gap}+{_MARK}+(?![^ \t\r\n\xa0]))*"
+    named = {match.split("-")[0].upper() for match in re.findall(code, body, re.IGNORECASE)}
     rest, found = re.subn(around, " ", body, flags=re.IGNORECASE)
+    if found:
+        routes = [r for r in routes if str(r.get("prefix")).removesuffix("-").upper() in named]
+    ad = routes[0].get("adText") if len(routes) == 1 else None
+    ad = ad if isinstance(ad, str) else ""
     if not found:
-        return verdict(rest)
+        return verdict(rest, ad=ad)
     words = (word.replace("'", "['\u2018\u2019]?") for word in CODE_LABEL.rstrip(":").split())
     rest = re.sub(f"{gap}+".join(words) + f"(?:{gap}*:)?", " ", rest, flags=re.IGNORECASE)  # colon or not
     flat = _clean(rest)[1]
-    approved = any(isinstance(ad := route.get("adText"), str) and _clean(ad)[1] == flat for route in routes)
-    return verdict(rest, known=bool(_tokens(flat)) and not approved)
+    if ad and _clean(ad)[1] == flat:
+        kind = verdict(rest, known=False)
+        return "ordinary" if kind == "unsure" else kind  # "Junk removal": the owner's own words
+    return verdict(rest, known=bool(_tokens(flat)), ad=ad)
 
 
 def resumes(body):
@@ -558,6 +587,29 @@ def record_hold(db, location, contact, kind, body):
     queue_stop(db, location, contact)  # a held contact is blocked in the CRM too
 
 
+# Contacts the bot has been given, so a stop from one of them is also told to the owner.
+def note_claim(db, location, contact):
+    db.execute("CREATE TABLE IF NOT EXISTS claimed(contact TEXT PRIMARY KEY)")
+    db.execute("INSERT OR IGNORE INTO claimed VALUES(?)", (_holder(location, contact),))
+
+
+def _claimed(db, location, contact):
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='claimed'").fetchone()
+                and db.execute("SELECT 1 FROM claimed WHERE contact=?", (_holder(location, contact),)).fetchone())
+
+
+def screen(db, location, contact, kind, body, routes, source="customer"):
+    """Record a stop or hold the contact; the CRM switch is queued. The owner is told of every hold, and of a
+    stop from a contact the bot owns."""
+    if kind == "stop":
+        record_opt_out(db, location, contact, source)
+    else:
+        record_hold(db, location, contact, kind, body)
+    if routes and (kind != "stop" or _claimed(db, location, contact)):  # receiver.initialize() made the table
+        db.executemany("INSERT OR REPLACE INTO inbound_issue VALUES(?,?,'stop-unclear',?)",
+                       [(r["campaignId"], r["revision"], int(time.time() * 1000)) for r in routes])
+
+
 def held(db, location, contact):
     return bool(_held_table(db) and db.execute(
         "SELECT 1 FROM maybe_stop WHERE location=? AND contact=?", (location, contact)).fetchone())
@@ -571,16 +623,23 @@ def _unhold(db, location, contact):
     if not held(db, location, contact):
         return False
     db.execute("DELETE FROM maybe_stop WHERE location=? AND contact=?", (location, contact))
-    # The owner's notice lasts exactly as long as somebody is held.
-    if (not db.execute("SELECT 1 FROM maybe_stop").fetchone()
+    _close_notice(db)
+    return True
+
+
+def _close_notice(db):
+    # The owner's notice goes when a person or START lets somebody back in and nobody else is held.
+    if (not (_held_table(db) and db.execute("SELECT 1 FROM maybe_stop").fetchone())
             and db.execute("SELECT 1 FROM sqlite_master WHERE name='inbound_issue'").fetchone()):
         db.execute("DELETE FROM inbound_issue WHERE reason='stop-unclear'")
-    return True
 
 
 def release(db, location, contact):
     held_now = _unhold(db, location, contact)
-    return clear_opt_out(db, location, contact) or held_now
+    cleared = clear_opt_out(db, location, contact)
+    if cleared:
+        _close_notice(db)
+    return cleared or held_now
 
 
 def confirm_stop(db, location, contact):

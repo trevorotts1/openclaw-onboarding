@@ -687,7 +687,8 @@ class DispatcherTests(TestCase):
         os.environ.update(AD_TO_TEXT_GHL_ROUTES=str(root/'routes'),AD_TO_TEXT_SYNC_SCOPES=str(root/'sync'),
                           AD_TO_TEXT_READBACK_URL=source,GOHIGHLEVEL_LOCATION_ID=target['locationId'])
         observed=int(time.time())
-        routes[0].update(messageRead='managed',enabled=True,observedAt=observed,expiresAt=observed+100,evidenceRef='mock')
+        routes[0].update(messageRead='managed',enabled=True,observedAt=observed,expiresAt=observed+100,evidenceRef='mock',
+            adText='Hi! I saw your ad. Can you tell me more?')
         write(root/'routes',dict(scope=target,campaigns=routes))
         scope=feed.scope_of(dict(routes[0],provider='ghl'))
         write(root/'sync',encode([scope]))

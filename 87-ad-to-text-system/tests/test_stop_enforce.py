@@ -247,3 +247,48 @@ class Fence(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AfterAClaim(StopBase):
+    """The bot already owns the contact: a later stop is recorded, switched off in the CRM and told to the owner."""
+
+    external = None  # the CRM's own bot answers
+
+    def claims(self, request):
+        """True when the text reaches the claim step; a blocked contact's text never does."""
+        result = {"decision": "claimed", "campaignId": "offer", "revision": 1, "code": "ABCD-A-TEST234567",
+                  "variant": "A"}
+        with patch.object(receiver, "process", return_value=result) as process:
+            receiver.dispatch(request)
+        return process.called
+
+    def claim(self):
+        self.assertTrue(self.claims(self.text("ABCD-A-TEST234567 hello")))
+        self.assertEqual(self.issues(), [])
+
+    def test_please_stop_texting_me_after_a_claim(self):
+        self.claim()
+        self.text("please stop texting me")
+        self.assertEqual(self.issues(), ["stop-unclear"])
+        receiver.stop_once()
+        self.assertEqual((self.sms()["status"], self.sms()["code"]), ("active", dnd.MARK))
+        for n in range(3):
+            self.assertFalse(self.claims(self.text(f"ABCD-A-TEST234567 hello {n}")))
+        receiver.initialize()
+        self.assertFalse(self.claims(self.text("ABCD-A-TEST234567 hello again")))
+        self.assertEqual(self.issues(), ["stop-unclear"])
+
+    def test_a_plain_stop_after_a_claim_is_told_to_the_owner(self):
+        self.claim()
+        self.text("STOP")
+        self.assertEqual((self.held(), self.issues()), (True, ["stop-unclear"]))
+        receiver.stop_once()
+        self.assertEqual(self.sms()["status"], "active")
+        self.assertFalse(self.claims(self.text("ABCD-A-TEST234567 hello")))
+        with receiver.closing(receiver.database()) as db, db:
+            inbound.release(db, "lab", "lead")
+        self.assertEqual(self.issues(), [])
+
+    def test_control_a_stop_before_any_claim_raises_no_unclear_notice(self):
+        self.text("STOP")
+        self.assertEqual((self.held(), self.issues()), (True, []))

@@ -151,6 +151,7 @@ class OutcomePipelineFixtureTests(unittest.TestCase):
                 "expiresAt": int(now) + 3600,
                 "observedAt": int(now),
                 "evidenceRef": "fixture-route",
+                "adText": "Hi! I saw your ad. Can you tell me more?",
             }],
         })
         self._write_json("scopes.json", [self.scope])
