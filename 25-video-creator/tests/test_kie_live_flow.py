@@ -422,7 +422,7 @@ EXPECTED_I2V_FIELDS = [
     ("pixverse-v6/image-to-video", "image_urls", list),
     ("happyhorse-1-1/image-to-video", "image_urls", list),
     ("happyhorse/image-to-video", "image_urls", list),
-    ("gemini-omni-video", "image_urls", list),
+    ("happywan/video", "first_frame_url", str),
     ("veo-3-1", "image_urls", list),
     ("veo3_lite", "image_urls", list),
 ]
@@ -541,7 +541,7 @@ def i2v(env, model, **kw):
     image = env.tmp / "pic.png"
     image.write_bytes(b"x")
     return env.provider().image_to_video(image, kw.pop("prompt", "m"),
-                                         kw.pop("duration", 4 if model.startswith(("gemini", "veo")) else 5),
+                                         kw.pop("duration", 4 if model.startswith("veo") else 5),
                                          output=env.tmp / "i.mp4", model=model, **kw)
 
 
@@ -557,7 +557,7 @@ DURATION_OK = [
     ("kling-3.0-omni/image-to-video", 3, 3), ("kling-3.0/video", 6, "6"),
     ("pixverse-v6/image-to-video", 1, 1),
     ("happyhorse-1-1/image-to-video", 3, 3), ("happyhorse/image-to-video", 15, 15),
-    ("gemini-omni-video", 8, "8"),
+    ("happywan/video", "8", 8), ("happywan/video", 45, 45),
     ("veo-3-1", 8, 8), ("veo-3-1", "6", 6), ("veo3_lite", 4.0, 4),
 ]
 # (model, bad duration, text the error must contain)
@@ -569,7 +569,7 @@ DURATION_BAD = [
     ("pixverse-v6/image-to-video", 0, "1 to 15"),
     ("happyhorse-1-1/image-to-video", 2, "3 to 15"), ("happyhorse-1-1/image-to-video", 5.5, "integer 3 to 15"),
     ("happyhorse/image-to-video", 2.5, "3 to 15"),
-    ("gemini-omni-video", 5, "one of 4, 6, 8, 10"),
+    ("happywan/video", 1, "2 to 45"), ("happywan/video", 46, "2 to 45"), ("happywan/video", -1, "2 to 45"),
     ("veo-3-1", 5, "one of 4, 6, 8"), ("veo3_lite", 10, "one of 4, 6, 8"),
 ]
 # (model, resolution given, expected sent key, expected sent value)
@@ -581,7 +581,9 @@ RES_OK = [
     ("pixverse-v6/image-to-video", "1080P", "quality", "1080p"),
     ("happyhorse-1-1/image-to-video", "1080P", "resolution", "1080p"),
     ("happyhorse/image-to-video", "720P", "resolution", "720p"),
-    ("gemini-omni-video", "4K", "resolution", "4k"),
+    ("happywan/video", "720p", "resolution", "720P"), ("happywan/video", "480p", "resolution", "480P"),
+    ("happywan/video", "1080p", "resolution", "480P"), ("happywan/video", "4K", "resolution", "480P"),
+    ("happywan/video", None, "resolution", "480P"),
     ("veo3_lite", "4K", "resolution", "4k"),
 ]
 
@@ -618,7 +620,6 @@ def test_resolution_is_mapped_to_the_documented_enum_and_key(env, model, given, 
     ("kling-3.0-omni/image-to-video", "480p", "720p, 1080p, 4k"),
     ("pixverse-v6/image-to-video", "4k", "360p, 540p, 720p, 1080p"),
     ("happyhorse-1-1/image-to-video", "4k", "720p, 1080p"), ("happyhorse/image-to-video", "480p", "720p, 1080p"),
-    ("gemini-omni-video", "480p", "720p, 1080p, 4k"),
     ("veo3_lite", "480p", "720p, 1080p, 4k")])
 def test_invalid_resolution_fails_before_any_http_naming_allowed_values(env, model, given, allowed):
     fake = env.install(Fake74())
@@ -628,7 +629,7 @@ def test_invalid_resolution_fails_before_any_http_naming_allowed_values(env, mod
 
 
 @pytest.mark.parametrize("model,given,expected,bad", [
-    ("wan/3-0-video", "ADAPTIVE", "adaptive", "5:4"), ("kling-3.0-omni/image-to-video", "AUTO", "auto", "4:3"), ("gemini-omni-video", "9:16", "9:16", "1:1")])
+    ("wan/3-0-video", "ADAPTIVE", "adaptive", "5:4"), ("kling-3.0-omni/image-to-video", "AUTO", "auto", "4:3"), ("happywan/video", "ADAPTIVE", "adaptive", "5:4")])
 def test_aspect_ratio_enum(env, model, given, expected, bad):
     fake = env.install(Fake74())
     i2v(env, model, aspect_ratio=given)
@@ -795,19 +796,37 @@ def test_other_providers_reject_input_extra(tmp_path):
         ai.generate_video("x", output=tmp_path / "o.mp4", input_extra={"a": 1})
 
 
-# ---- QC nits: gemini seed, happyhorse integer duration, pixverse key, CLI resolution, raw duration ----
+# ---- HappyWan (owner order 2026-12-29), then QC nits: happyhorse integer duration, pixverse key, CLI resolution, raw duration ----
 
-@pytest.mark.parametrize("seed,ok", [(0, True), (2147483647, True), (-1, False), (2147483648, False)])
-def test_gemini_seed_range_is_enforced(env, seed, ok):
+@pytest.mark.parametrize("old", ["gemini-omni-video", "google/gemini-omni-flash-1-2", "Gemini Omni"])
+def test_a_saved_gemini_omni_name_runs_as_happywan_on_both_routes(env, capsys, old):
     fake = env.install(Fake74())
-    if ok:
-        i2v(env, "gemini-omni-video", seed=seed)
-        assert sent_input(fake)["seed"] == seed
-    else:
-        with pytest.raises(ValueError, match="gemini-omni-video.*seed.*0 to 2147483647"):
-            i2v(env, "gemini-omni-video", seed=seed)
-        assert fake.calls == []
+    i2v(env, old, duration=8, image_field="image_urls", image_field_type="array", seed=7, negative_prompt="rain")
+    env.provider().generate_video("x", duration=8, output=env.tmp / "o.mp4", model=old)  # default size is 1080p
+    first, second = (c[2]["json"] for c in fake.of(CREATE))
+    assert first == {"model": "happywan/video", "input": {
+        "prompt": "m", "duration": 8, "resolution": "480P", "first_frame_url": URL}}
+    assert second == {"model": "happywan/video", "input": {"prompt": "x", "duration": 8, "resolution": "480P"}}
+    said = capsys.readouterr().out
+    assert f"{old} is no longer used" in said
+    assert "no seed input" in said and "no negative_prompt input" in said and "asked: 1080p" in said
 
+def test_happywan_never_runs_above_720p_even_through_input_extra(env):
+    fake = env.install(Fake74())
+    with pytest.raises(ValueError, match="happywan/video.*resolution.*480P, 720P"):
+        i2v(env, "happywan/video", input_extra={"resolution": "1080P"})
+    assert fake.calls == []
+
+def test_happywan_sends_only_fields_and_values_on_skill_74s_list_and_each_size_has_a_price(env):
+    fake = env.install(Fake74())
+    i2v(env, "happywan/video", aspect_ratio="9:16", resolution="720p", input_extra={"audio": True})
+    row = env.module._KIE_MODELS["happywan/video"]
+    kinds = {"string": str, "integer": int, "boolean": bool}
+    for key, value in sent_input(fake).items():
+        field = row["input_fields"][key]
+        assert type(value) is kinds[field["type"]] and value in field.get("enum", [value])
+    price = env.module.kie_model_price("happywan/video")
+    assert price["unit"] == "per-second" and "($0.05)/s at 480P" in price["raw"] and "($0.10)/s at 720P" in price["raw"]
 
 def test_happyhorse_11_duration_is_integer_valued(env):
     fake = env.install(Fake74())

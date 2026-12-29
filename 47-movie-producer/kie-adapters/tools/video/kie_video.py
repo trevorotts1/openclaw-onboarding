@@ -2,13 +2,15 @@
 
 Provides capability "video_generation" via the KIE.ai API.
 
-DEFAULT model:   gemini-omni-video (image-guided, 4-8s, aspect_ratio always
-                 required, duration MUST be a STRING — the verified 422 fix).
+DEFAULT model:   happywan/video (text or reference pictures, whole seconds 2-45,
+                 480P unless 720p is asked for, never above 720P).  Owner order
+                 2026-12-29: it replaces Gemini Omni, and an old request naming any
+                 Gemini Omni model runs as happywan/video with a notice.
 FALLBACK model:  veo3_lite (text-to-video, durations 4/6/8s only, different
                  endpoint and poll URL).
 RETIRED:         bytedance/seedance-1.5-pro is no longer sold by KIE (absent from the
                  2026-12-26 live list).  A request naming a seedance model is refused with
-                 one plain sentence naming veo3_lite or gemini-omni-video; nothing is sent.
+                 one plain sentence naming veo3_lite or happywan/video; nothing is sent.
 
 ONE KIE PATH: this file is a thin BaseTool wrapper. Every KIE call (live-schema
 validate, prompt-budget, credit preflight, createTask, wait, save) runs through
@@ -42,12 +44,8 @@ INSTALL NOTE (Skill 47 INSTALL.md):
 SAFETY RULES (enforced here, never relax):
   - KIE_API_KEY value is NEVER committed; only the env-var NAME appears.
   - No FAL_KEY, RUNWAY_API_KEY, HEYGEN_API_KEY, etc. are read here.
-  - duration for gemini-omni-video is ALWAYS passed as a STRING (not int)
-    to avoid a 422 "Aspect ratio only supports…" / body-validation error
-    (verified 2026-05-27, generate-celebration-video.sh line 432-434).
-  - aspect_ratio is ALWAYS included in the request body for gemini-omni-video
-    (KIE rejects requests without it, v10.X.4 fix,
-     generate-celebration-video.sh line 421-431).
+  - happywan/video takes duration as a whole NUMBER and resolution in CAPITALS
+    (KIE refuses 480p with code 422), and never runs above 720P.
   - No OpenMontage source is copied or modified.
 """
 
@@ -55,6 +53,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -86,23 +85,26 @@ _POLL_TIMEOUT_SECONDS = 1800   # 30 min; matches ZHC_VIDEO_POLL_TIMEOUT_SEC defa
 _VEO_POLL_INTERVAL_SECONDS = 10
 _USD_PER_CREDIT = 0.005        # kie.ai/pricing: 1 credit ~= $0.005
 
-_GEMINI_VALID_DURATIONS = {"4", "5", "6", "7", "8"}
+_HAPPYWAN_MIN_S, _HAPPYWAN_MAX_S = 2, 45
+_HAPPYWAN_USD_PER_SECOND = {"480P": 0.05, "720P": 0.10}  # estimate only; the live price comes from Skill 74
+_HAPPYWAN_ASPECT_RATIOS = {"adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}
 _VEO_VALID_DURATIONS    = {"4", "6", "8"}
 
-_DEFAULT_MODEL    = "gemini-omni-video"
+_DEFAULT_MODEL    = "happywan/video"
 _FALLBACK_MODEL   = "veo3_lite"
 # KIE retired veo3 and veo3_fast on 2026-12-09 ("please use veo3_lite"); a request naming
 # either old model runs as veo3_lite and says so in result.data.warnings.
 _RETIRED_VEO_MODELS = ("veo3", "veo3_fast")
-_DEFAULT_DURATION = "8"   # STRING — the 422 fix
+_GEMINI_OMNI = re.compile(r"gemini[-_ ]?omni", re.I)  # retired here by owner order 2026-12-29
+_DEFAULT_DURATION = "8"
 
-_VALID_ASPECT_RATIOS = {"16:9", "9:16"}   # gemini-omni-video / veo (generate-celebration-video.sh line 425)
+_VALID_ASPECT_RATIOS = {"16:9", "9:16"}   # veo3_lite
 
 # bytedance/seedance-1.5-pro (Skill 62 U5 extension, 2026-07-15):
 #   input_urls: array of 0-2 image URLs (frame pinning; 0=first, 1=last frame)
 #   aspect_ratio: required, one of 1:1/4:3/3:4/16:9/9:16/21:9
 #   resolution: 480p/720p/1080p
-#   duration: 4, 8, or 12 seconds (as a STRING, mirroring the gemini-omni fix)
+#   duration: 4, 8, or 12 seconds (as a STRING)
 _SEEDANCE_MODEL              = "bytedance/seedance-1.5-pro"
 _SEEDANCE_VALID_DURATIONS    = {"4", "8", "12"}
 _SEEDANCE_DEFAULT_DURATION   = "8"
@@ -277,7 +279,7 @@ def _first_result_url(*blocks: Any) -> str:
 class KieVideo(BaseTool):
     """KIE.ai video generation — fleet-standard video provider for client boxes.
 
-    Default model: gemini-omni-video (image-guided).
+    Default model: happywan/video (text or reference pictures, 480P).
     Fallback model: veo3_lite (text-to-video, different endpoint).
 
     Routes through KIE.ai so that no FAL/Runway/HeyGen/Minimax/Kling keys
@@ -285,13 +287,13 @@ class KieVideo(BaseTool):
     and prefers it when KIE_API_KEY is set and other paid providers are
     UNAVAILABLE (their keys are absent).
 
-    The gemini-omni-video path accepts reference image URLs so brand visuals
+    The happywan/video path accepts reference image URLs so brand visuals
     (org-chart, logo) carry through into the rendered clip — the same pattern
     used for ZHC celebration videos across the fleet (Skill 37).
 
     bytedance/seedance-1.5-pro is no longer offered by KIE: a request naming any
     seedance model is refused with one plain sentence naming veo3_lite or
-    gemini-omni-video (no silent swap, nothing sent).
+    happywan/video (no silent swap, nothing sent).
     """
 
     name = "kie_video"
@@ -320,25 +322,25 @@ class KieVideo(BaseTool):
     supports = {
         "image_to_video": True,
         "text_to_video": True,
-        "image_guided_video": True,   # gemini-omni-video reference images
+        "image_guided_video": True,   # happywan/video reference pictures
         "native_audio": True,
         "generate_audio": True,
-        "first_frame_pinning": False,          # only the retired Seedance took input_urls frame pins; no live model does
-        "first_and_last_frame_pinning": False, # same: gemini-omni-video takes reference images, veo3_lite is text-to-video only
+        "first_frame_pinning": False,          # only the retired Seedance took input_urls frame pins; this tool sends none
+        "first_and_last_frame_pinning": False, # same: happywan/video gets reference pictures here, veo3_lite is text-to-video only
     }
     best_for = [
-        "brand-consistent videos with reference images (gemini-omni-video)",
+        "brand-consistent videos with reference images (happywan/video)",
         "image-to-video generation from org charts and infographics",
-        "fleet-standard production video via KIE.ai at ~$0.50-$1.00/clip",
+        "fleet-standard production video via KIE.ai at 480P",
         "text-to-video fallback via veo3_lite",
     ]
     not_good_for = [
         "free/zero-key generation (requires KIE_API_KEY)",
         "offline generation",
-        "durations outside 4/6/8s (Veo) or 4-8s (Gemini Omni)",
+        "durations outside 4/6/8s (Veo) or 2-45s (HappyWan)",
         "bytedance/seedance-1.5-pro — no longer offered by KIE; such a request is refused",
     ]
-    fallback_tools = ["kie_video"]  # internal fallback: gemini-omni -> veo3_lite
+    fallback_tools = ["kie_video"]  # internal fallback: happywan/video -> veo3_lite
 
     # Bias the scoring engine toward this provider
     quality_score: float = 0.90
@@ -354,37 +356,36 @@ class KieVideo(BaseTool):
             },
             "model": {
                 "type": "string",
-                "enum": ["gemini-omni-video", "veo3_lite"],
-                "default": "gemini-omni-video",
+                "enum": ["happywan/video", "veo3_lite"],
+                "default": "happywan/video",
                 "description": (
-                    "KIE model to use.  gemini-omni-video is the default and "
+                    "KIE model to use.  happywan/video is the default and "
                     "supports reference images (image-guided generation).  "
                     "veo3_lite uses a different endpoint; it is "
                     "text-to-video only (no image references).  The retired "
-                    "names veo3 and veo3_fast run as veo3_lite with a notice.  "
+                    "names veo3 and veo3_fast run as veo3_lite with a notice, and "
+                    "any Gemini Omni name runs as happywan/video with a notice.  "
                     "bytedance/seedance-1.5-pro is no longer offered by KIE: "
                     "a request naming it is refused and names veo3_lite or "
-                    "gemini-omni-video instead."
+                    "happywan/video instead."
                 ),
             },
             "duration": {
                 "type": "string",
                 "description": (
                     "Clip duration in seconds as a STRING.  "
-                    "gemini-omni-video accepts '4'-'8'; veo3_lite accepts '4', '6', or '8'.  "
-                    "MUST be a string, not an integer (422 fix, verified 2026-05-27)."
+                    "happywan/video accepts '2'-'45' (sent to KIE as a whole number); "
+                    "veo3_lite accepts '4', '6', or '8'."
                 ),
                 "default": "8",
             },
             "aspect_ratio": {
                 "type": "string",
-                "enum": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+                "enum": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive"],
                 "default": "16:9",
                 "description": (
-                    "Output aspect ratio.  ALWAYS included in the request body "
-                    "for gemini-omni-video (KIE 422 fix, v10.X.4).  gemini-omni-video/"
-                    "veo3_lite only accept 16:9 or 9:16; other values snap to "
-                    "16:9 for those models."
+                    "Output aspect ratio.  veo3_lite only accepts 16:9 or 9:16; "
+                    "other values snap to 16:9 for it."
                 ),
             },
             "generate_audio": {
@@ -396,11 +397,12 @@ class KieVideo(BaseTool):
             },
             "resolution": {
                 "type": "string",
-                "enum": ["480p", "720p", "1080p"],
-                "default": "720p",
+                "enum": ["480p", "720p"],
+                "default": "480p",
                 "description": (
-                    "Output resolution.  Ignored for gemini-omni-video/veo3_lite, "
-                    "which use their own fixed defaults."
+                    "Output resolution for happywan/video: 480p (cheapest, default) "
+                    "or 720p.  A larger size runs at 720p with a notice.  Ignored "
+                    "for veo3_lite."
                 ),
             },
             "fixed_lens": {
@@ -408,7 +410,7 @@ class KieVideo(BaseTool):
                 "default": False,
                 "description": (
                     "Lock the camera position (KIE `fixed_lens` field). Ignored "
-                    "for gemini-omni-video/veo3_lite."
+                    "for happywan/video and veo3_lite."
                 ),
             },
             "input_urls": {
@@ -417,15 +419,16 @@ class KieVideo(BaseTool):
                 "description": (
                     "Ignored: this was the bytedance/seedance-1.5-pro frame-pin "
                     "field, and Seedance is no longer offered by KIE.  Use "
-                    "image_urls for gemini-omni-video reference images."
+                    "image_urls for happywan/video reference pictures."
                 ),
             },
             "image_urls": {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": (
-                    "Reference image URLs for gemini-omni-video.  Each URL must "
-                    "be publicly reachable by KIE/Gemini servers.  Upload local "
+                    "Reference image URLs for happywan/video (up to 50, named Image1, "
+                    "Image2 ... in the prompt).  Each URL must "
+                    "be publicly reachable by KIE's servers.  Upload local "
                     "files first through Skill 74 upload (see kie_image).  "
                     "Ignored for veo3_lite (text-to-video only)."
                 ),
@@ -509,6 +512,9 @@ class KieVideo(BaseTool):
             duration = int(duration_str)
         except ValueError:
             duration = 8
+        if model == _DEFAULT_MODEL or _GEMINI_OMNI.search(str(model)):
+            size = self._happywan_resolution(inputs.get("resolution"))
+            return round(_HAPPYWAN_USD_PER_SECOND[size] * int(self._snap_duration(duration_str, _DEFAULT_MODEL)), 4)
         if "fast" in model:
             return 0.10 * duration
         return 0.20 * duration
@@ -545,13 +551,13 @@ class KieVideo(BaseTool):
     def _snap_duration(self, raw: str, model: str) -> str:
         """Snap duration to a model-valid string value.
 
-        gemini-omni-video: accepts 4-8 (passed as STRING per 422 fix).
+        happywan/video: a whole number of seconds, 2-45 (sent as a number).
         veo3_lite: accepts 4, 6, 8 (as STRING).
         bytedance/seedance-1.5-pro: accepts 4, 8, 12 (as STRING).
         """
-        if model == "gemini-omni-video":
-            if raw in _GEMINI_VALID_DURATIONS:
-                return raw
+        if model == _DEFAULT_MODEL:
+            if raw.isdecimal() and _HAPPYWAN_MIN_S <= int(raw) <= _HAPPYWAN_MAX_S:
+                return str(int(raw))
             return _DEFAULT_DURATION
         elif model == _SEEDANCE_MODEL:
             if raw in _SEEDANCE_VALID_DURATIONS:
@@ -580,28 +586,36 @@ class KieVideo(BaseTool):
             except ValueError:
                 return _DEFAULT_DURATION
 
-    def _snap_aspect(self, raw: str, model: str = "gemini-omni-video") -> str:
+    def _snap_aspect(self, raw: str, model: str = _DEFAULT_MODEL) -> str:
         """Snap aspect ratio to a model-valid value.
 
         bytedance/seedance-1.5-pro accepts a much wider set
         (1:1/4:3/3:4/16:9/9:16/21:9 -- kie-setup-full.md 'Seedance 1.5 Pro')
-        than gemini-omni-video/veo3_lite (16:9/9:16 only).
+        than veo3_lite (16:9/9:16 only); happywan/video takes that set plus adaptive.
         """
+        if model == _DEFAULT_MODEL:
+            return raw if raw in _HAPPYWAN_ASPECT_RATIOS else "16:9"
         if model == _SEEDANCE_MODEL:
             return raw if raw in _SEEDANCE_VALID_ASPECT_RATIOS else "16:9"
         return raw if raw in _VALID_ASPECT_RATIOS else "16:9"
 
+    @staticmethod
+    def _happywan_resolution(raw: Any) -> str:
+        """Owner order 2026-12-29: 480P is the default and 720P the most, whatever was asked for."""
+        size = str(raw or "480P").strip().upper()
+        return "720P" if size in ("720P", "1080P", "2K", "4K") else "480P"
+
     def _snap_resolution(self, raw: str) -> str:
         """Snap output resolution to a valid bytedance/seedance-1.5-pro value
-        (480p/720p/1080p). Not used by gemini-omni-video/veo3_lite,
-        which have no user-selectable resolution field."""
+        (480p/720p/1080p). Not used by happywan/video (`_happywan_resolution`)
+        or veo3_lite."""
         return raw if raw in _SEEDANCE_VALID_RESOLUTIONS else _SEEDANCE_DEFAULT_RESOLUTION
 
     def _resolve_input_urls(self, inputs: dict[str, Any]) -> list[str]:
         """Ordered frame-pin URLs for bytedance/seedance-1.5-pro.
 
         Index 0 is the FIRST frame, index 1 (optional) is the LAST frame.
-        Unlike `_resolve_image_urls` (gemini-omni's reference-image merge
+        Unlike `_resolve_image_urls` (the reference-image merge
         across several alias keys), frame identity here depends on POSITION,
         so this reads ONLY `inputs["input_urls"]` and preserves its exact
         order -- no merge, no re-sort. Capped at
@@ -640,10 +654,14 @@ class KieVideo(BaseTool):
         return None, []
 
     @staticmethod
-    def _preflight(adapter: Any, model: str, seconds: float) -> tuple[str | None, Any, list[str]]:
+    def _preflight(adapter: Any, model: str, seconds: float, task_input: dict[str, Any]) -> tuple[str | None, Any, list[str]]:
         """Credit preflight (price x 1.30 against the live balance). -> (refusal, credits estimate, warnings).
+        The price is the one listed for this exact size and length; when no listed price matches the request,
+        the model's highest listed price is checked instead (the stricter figure).
         Only a real shortfall blocks; an unpriced model or an unreadable balance is reported and the run proceeds."""
-        pre = adapter.cmd_preflight(model, seconds)
+        pre = adapter.cmd_preflight(model, request=task_input)
+        if str((pre.get("error") or {}).get("code") or "").startswith("price_"):
+            pre = adapter.cmd_preflight(model, seconds)
         if (pre.get("error") or {}).get("code") == "insufficient_credits":
             return f"kie_video: {_err_text(pre)}", None, []
         warnings = [f"credit preflight not enforced for {model} ({_err_text(pre)})"] if pre["state"] == "fail" else []
@@ -655,7 +673,7 @@ class KieVideo(BaseTool):
         try:  # a transport fault while reading the prompt limit or the balance happens BEFORE any spend: fail closed, do not raise
             refusal, warnings = self._check_prompt(adapter, model, task_input.get("prompt", ""))
             if not refusal:
-                refusal, credits, more = self._preflight(adapter, model, seconds)
+                refusal, credits, more = self._preflight(adapter, model, seconds, task_input)
                 warnings += more
             else:
                 credits = None
@@ -775,8 +793,9 @@ class KieVideo(BaseTool):
         """Generate a video via KIE.ai (through Skill 74) and save the MP4.
 
         Model routing:
-          - gemini-omni-video: createTask, input.duration as STRING, aspect_ratio
-              always set, image_urls accepted for image-guided generation.
+          - happywan/video (any Gemini Omni name runs as this, with a notice): createTask,
+              duration as a whole number, resolution 480P or 720P, reference pictures
+              in reference_image_urls.
               One retry on a transient image-fetch failure (the same URLs); any other
               failure falls back to veo3_lite. createTask is never retried after a
               network error (Skill 74 rule: that could charge twice).
@@ -803,11 +822,15 @@ class KieVideo(BaseTool):
             warnings.append(f"kie_video: {model} is no longer available from KIE (retired 2026-12-09); "
                             f"this run uses {_FALLBACK_MODEL} instead.")
             model = _FALLBACK_MODEL
+        if _GEMINI_OMNI.search(str(model)):
+            warnings.append(f"kie_video: {model} is no longer used (owner order 2026-12-29); "
+                            f"this run uses {_DEFAULT_MODEL} instead.")
+            model = _DEFAULT_MODEL
         if "seedance" in str(model).lower():
             # KIE no longer sells Seedance (absent from the 2026-12-26 live list): one plain sentence
             # naming the live options, no silent swap, nothing sent.
             return ToolResult(success=False, error=(
-                f"kie_video: {model} is no longer offered by KIE; choose veo3_lite or gemini-omni-video instead."))
+                f"kie_video: {model} is no longer offered by KIE; choose veo3_lite or happywan/video instead."))
         raw_duration = str(inputs.get("duration", _DEFAULT_DURATION))
         aspect_ratio = self._snap_aspect(inputs.get("aspect_ratio", "16:9"), model)
         generate_audio = bool(inputs.get("generate_audio", True))
@@ -825,6 +848,7 @@ class KieVideo(BaseTool):
         task_id = result_url = saved_path = ""
         used_model = model
         used_input_urls: list[str] = []
+        resolution = ""
         credits: Any = None
         save_dir = tempfile.mkdtemp(prefix="kie_video_")
 
@@ -842,7 +866,7 @@ class KieVideo(BaseTool):
                     "prompt": prompt.strip(),
                     "aspect_ratio": aspect_ratio,  # REQUIRED for Seedance (kie-setup-full.md)
                     "resolution": self._snap_resolution(inputs.get("resolution", _SEEDANCE_DEFAULT_RESOLUTION)),
-                    "duration": duration,          # STRING, mirrors the gemini-omni 422-fix pattern
+                    "duration": duration,          # STRING
                     "fixed_lens": bool(inputs.get("fixed_lens", False)),
                     "generate_audio": generate_audio,
                 }
@@ -857,25 +881,29 @@ class KieVideo(BaseTool):
                 adopt(job)
                 used_input_urls = input_urls
 
-            # --- gemini-omni-video (primary), then veo3_lite ---
-            elif model == "gemini-omni-video":
+            # --- happywan/video (primary), then veo3_lite ---
+            elif model == _DEFAULT_MODEL:
+                resolution = self._happywan_resolution(inputs.get("resolution"))
+                if str(inputs.get("resolution") or "").strip().upper() in ("1080P", "2K", "4K"):
+                    warnings.append(f"kie_video: {inputs['resolution']} was asked for; {_DEFAULT_MODEL} runs at 720P at most.")
                 task_input = {
                     "prompt": prompt,
-                    "duration": duration,            # STRING, the verified 422 fix
-                    "aspect_ratio": aspect_ratio,    # ALWAYS present, the verified 422 fix
-                    "generate_audio": generate_audio,
+                    "duration": int(duration),
+                    "aspect_ratio": aspect_ratio,
+                    "resolution": resolution,
+                    "audio": generate_audio,
                 }
                 if image_urls:
-                    task_input["image_urls"] = image_urls
+                    task_input["reference_image_urls"] = image_urls
                 last_error = ""
                 for attempt in (1, 2):
-                    job = self._run_job(adapter, "gemini-omni-video", task_input, seconds, save_dir)
+                    job = self._run_job(adapter, _DEFAULT_MODEL, task_input, seconds, save_dir)
                     warnings += job["warnings"]
                     if job["ok"]:
                         adopt(job)
                         break
                     if job["unresolved"]:  # timeout / unreadable status / lost createTask answer: money may be spent
-                        return self._unresolved_result("gemini-omni-video", job["task_id"], job["error"], label, warnings)
+                        return self._unresolved_result(_DEFAULT_MODEL, job["task_id"], job["error"], label, warnings)
                     if job.get("refused"):  # prompt or credit refusal: a different model must not bypass it
                         return ToolResult(success=False, error=job["error"])
                     last_error = job["error"]
@@ -884,7 +912,9 @@ class KieVideo(BaseTool):
                         continue
                     break
                 if not result_url:
-                    warnings.append(f"gemini-omni-video failed ({last_error}); falling back to {_FALLBACK_MODEL}")
+                    warnings.append(f"{_DEFAULT_MODEL} failed ({last_error}); falling back to {_FALLBACK_MODEL}")
+                    aspect_ratio = self._snap_aspect(aspect_ratio, _FALLBACK_MODEL)
+                    resolution = ""
                     try:
                         veo = self._run_veo_legacy(
                             adapter, _FALLBACK_MODEL, prompt, self._snap_duration(_DEFAULT_DURATION, _FALLBACK_MODEL),
@@ -895,7 +925,7 @@ class KieVideo(BaseTool):
                     except RuntimeError as exc:
                         return ToolResult(
                             success=False,
-                            error=f"kie_video: gemini-omni-video failed and {_FALLBACK_MODEL} fallback also failed: {exc}",
+                            error=f"kie_video: {_DEFAULT_MODEL} failed and {_FALLBACK_MODEL} fallback also failed: {exc}",
                         )
                     task_id, result_url, saved_path, used_model = veo["task_id"], veo["url"], veo["path"], _FALLBACK_MODEL
 
@@ -937,6 +967,7 @@ class KieVideo(BaseTool):
                 "has_audio": generate_audio,
                 "duration": duration,
                 "aspect_ratio": aspect_ratio,
+                "resolution": resolution,         # happywan/video only; "" when another model made the clip
                 "input_urls": used_input_urls,   # frame-pin echo (Seedance only; [] otherwise)
                 "kie_client_path": label,
                 "warnings": warnings,

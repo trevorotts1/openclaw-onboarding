@@ -1583,7 +1583,7 @@ The kie.ai Veo 3.1 family generates individual short clips (exact durations: `py
 |-------|---------------|
 | Veo 3.1 Lite | Good for social. The only Veo tier KIE still sells (Fast and Quality are retired). |
 | MiniMax H3 | Strong all-round quality and best value; Skill 67's recommended replacement since Seedance and Runway left KIE. |
-| Gemini Omni Video | Character-consistent multimodal video with slot-based references; 4-10s clips. |
+| HappyWan Video | Up to 50 reference pictures; 2-45s clips with sound. Make it at 480P; 720P at most. |
 | Wan 3.0 Video | Long-form narrative up to 30s per clip; Skill 67's autonomous default for generic requests. |
 | Grok Imagine | Fast generation with synchronized audio, text-to-video and image-to-video. Less cinematic control than Veo 3.1. See the routing note below. |
 

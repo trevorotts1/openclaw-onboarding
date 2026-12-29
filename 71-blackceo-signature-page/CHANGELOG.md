@@ -1,3 +1,7 @@
+## [1.3.73] - 2026-12-29 - HappyWan replaces Gemini Omni
+
+- Owner order 2026-12-29: Gemini Omni is no longer used; HappyWan at 480P, 720P at most. `references/BlackCEO-Page-Brand-Law.md`: rule 5 is a word-for-word quote, so it is unchanged and the order is written under it.
+
 ## [1.3.72] - 2026-12-29 - A dated model id counts as its family
 
 - `scripts/page_model.py`: `_family` drops a release date behind the name (`-20261017`, `-2026-10-17`, `-261017`, `-1017`) before comparing, so a dated `deepseek-v4.1-flash` is the proven `deepseek-flash` and a dated `deepseek-v4-pro` is refused like the undated one. An unknown name, and a number that is not a date, still match nothing. No measurement, threshold or check changes. Funnel Studio's `engine/host/page_models.py` needs the same line.

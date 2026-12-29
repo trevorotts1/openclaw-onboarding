@@ -1,3 +1,5 @@
+## [Unreleased]  -  2026-12-29  -  HappyWan replaces Gemini Omni in Skills 23, 25, 35, 37, 47, 48 and 71. Owner order 2026-12-29: Gemini Omni is no longer used; HappyWan at 480P, 720P at most. Skill 23: the video role, the drama song SOP, the personal video SOP and its manifest, the build-state field notes, the department briefing text and Skill 67's line in `skill-department-map.json` name `happywan/video`; `_index.json` and `_content-manifest.json` were re-stamped by their own scripts. The code changes are in the changelogs of Skills 25, 37 and 47.
+
 ## [Unreleased]  -  2026-12-29  -  An update takes the old slide maker's own files off a box
 
 - convert-and-flow-operator tests: `tests/test_qc_gate.sh` and `tests/test_qc_built_workflow.sh` set `CAF_DATA_DIR` to the folder inside their own throwaway home they already read the ledger and snapshots from, so the same files pass in onboarding and in the 999 copy of `qc-built-workflow.sh`. Skill 44 to v2.1.64. No check changed or removed. Test: `bash 44-convert-and-flow-operator/tests/test_qc_gate.sh` (101 ok), `bash 44-convert-and-flow-operator/tests/test_qc_built_workflow.sh` (48 ok).

@@ -8,7 +8,7 @@
 #   1. Skill 32 (Command Center)
 #   2. Infographic #1 (Workforce Structure) -- org-chart connector-tree ASSERTED
 #   3. Infographic #2 (How Work Flows)
-#   4. Celebration video (Gemini Omni / Veo fallback)
+#   4. Celebration video (MiniMax H3, then HappyWan)
 #   5.5. GHL media upload (conditional)
 #   5. Notion page tree (9 sections)
 #   6. Telegram delivery (6 paced messages) + delivery confirmation gate

@@ -32,11 +32,13 @@ KIE_ADAPTER_SKILL = '74-kie-live-adapter'
 # (74-kie-live-adapter/references/kie-model-registry.json; KIE_LIVE_REGISTRY overrides the path the
 # way Skill 74 reads it). Skill 25 keeps only its policy: which models it maps, and the rules its own
 # docs pin that the registry snapshot does not state.
+KIE_HAPPYWAN = 'happywan/video'  # owner order 2026-12-29: replaces Gemini Omni; 480P by default, 720P at most
+_KIE_GEMINI_OMNI = re.compile(r'gemini[-_ ]?omni', re.I)
 KIE_I2V_MODELS = (
     'wan/3-0-video', 'wan/3-0-video-prime', 'wan/2-7-image-to-video', 'minimax-h3/image-to-video',
     'kling/v2-5-turbo-image-to-video-pro', 'kling-3.0-omni/image-to-video', 'kling-3.0/video',
     'pixverse-v6/image-to-video', 'happyhorse-1-1/image-to-video', 'happyhorse/image-to-video',
-    'gemini-omni-video', 'veo-3-1', 'veo3_lite',
+    KIE_HAPPYWAN, 'veo-3-1', 'veo3_lite',
 )
 _KIE_MODEL_ALIASES = {'veo3_lite': 'veo-3-1'}  # Skill 67 id for Skill 74's veo-3-1 (Veo 3.1 Lite)
 _KIE_I2V_IMAGE_KEYS = ('first_frame_url', 'image_url', 'image_urls')
@@ -44,7 +46,8 @@ _KIE_I2V_IMAGE_KEYS = ('first_frame_url', 'image_url', 'image_urls')
 KIE_INPUT_POLICY = {
     'wan/3-0-video': {'fields': {'duration': {'kind': 'int', 'min': 2, 'max': 30, 'also': (-1,)}}},
     'wan/3-0-video-prime': {'fields': {'duration': {'kind': 'int', 'min': 2, 'max': 30, 'also': (-1,)}}},
-    'gemini-omni-video': {'fields': {'seed': {'kind': 'int', 'min': 0, 'max': 2147483647}}},
+    KIE_HAPPYWAN: {'fields': {'duration': {'kind': 'int', 'min': 2, 'max': 45},
+                              'resolution': {'kind': 'enum', 'values': ['480P', '720P']}}},
     'kling-3.0/video': {'required': ['sound', 'aspect_ratio', 'mode', 'multi_shots', 'multi_prompt']},
 }
 
@@ -162,6 +165,14 @@ class KieAPIError(RuntimeError):
 
 # Video ids KIE no longer sells (Seedance, Runway, Veo 3.1 Quality and Fast). Seedream is an image model.
 _KIE_RETIRED = re.compile(r'(bytedance/(seedance|v\d).*|seedance.*|runway.*|veo-?3([_-]fast)?)', re.I)
+
+
+def _kie_current_model(model):
+    """A saved Gemini Omni model name runs as HappyWan, and says so."""
+    if _KIE_GEMINI_OMNI.search(str(model)):
+        print(f"   {model} is no longer used; this run uses {KIE_HAPPYWAN} instead.")
+        return KIE_HAPPYWAN
+    return model
 
 
 def _kie_refuse_retired(model):
@@ -478,7 +489,7 @@ class AIProvider:
     def _generate_kieai(self, prompt, duration, resolution, style, output, **kwargs):
         """Text-to-video through Skill 74, the single KIE transport."""
         self._require_kie_key()
-        model = kwargs.get('model') or select_kie_video_model('text to video', duration)
+        model = _kie_current_model(kwargs.get('model') or select_kie_video_model('text to video', duration))
         payload = {'prompt': prompt, 'duration': duration}
         self._kie_common_input(payload, model, resolution, kwargs)
         return self._kie_run(model, payload, output, kwargs)
@@ -487,9 +498,10 @@ class AIProvider:
         """Image-to-video: upload the local image, then createTask with its URL."""
         self._require_kie_key()
         image_path = Path(image_path)
-        model = kwargs.get('model') or select_kie_video_model('image to video', duration)
+        asked = kwargs.get('model') or select_kie_video_model('image to video', duration)
+        model = _kie_current_model(asked)
         _kie_refuse_retired(model)
-        override = kwargs.get('image_field')
+        override = kwargs.get('image_field') if model == asked else None  # a Gemini Omni field name is not HappyWan's
         if override:
             kind = {'string': 'str', 'array': 'list'}.get(kwargs.get('image_field_type'))
             field = override
@@ -524,7 +536,15 @@ class AIProvider:
         d = payload.get('duration')
         if isinstance(d, float) and d.is_integer() and model not in KIE_INPUT_SPECS:
             payload['duration'] = int(d)  # unmapped model: 5.0 -> 5; mapped models coerce per their own docs
-        if resolution:
+        if model == KIE_HAPPYWAN:
+            kwargs = dict(kwargs)
+            payload['resolution'] = '720P' if str(resolution).upper() == '720P' else '480P'
+            if resolution and str(resolution).upper() not in ('480P', '720P'):
+                print(f"   {KIE_HAPPYWAN} runs at 480P (asked: {resolution}); pass 720p for the larger size.")
+            for key in ('seed', 'negative_prompt'):
+                if kwargs.pop(key, None) is not None:
+                    print(f"   {KIE_HAPPYWAN} has no {key} input; it is not sent.")
+        elif resolution:
             # mapped models: the docs enum is applied below; others: Skill 67's registry spelling
             payload['resolution'] = resolution if model in KIE_INPUT_SPECS else _kie_resolution(model, resolution)
         for key in ('aspect_ratio', 'seed', 'negative_prompt'):
