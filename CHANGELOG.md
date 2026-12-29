@@ -1,3 +1,9 @@
+## [Unreleased]  -  2026-12-29  -  Presentations (Skill 23 role library): TOOLS.md marks its restored block as older wording and labels the old exit codes
+
+- `TOOLS.md`: one plain paragraph directly under the December 5 restored heading says the lines below are a record of older wording, not to act on; for running a deck follow the sections above; for exit codes use only the list under "Exit codes (the contract you act on)", where `2` is a usage error or no working Python and never a missing Kie key. One line directly above the restored old list names it as the older `run_signature_deck.py` program's own exit codes. Nothing removed or reworded.
+- `scripts/tests/test_pd027_tools_exit_codes.py`: the mandated 12-line block stays checked word for word; the old list is allowed only directly below its label, never above; the label must sit directly above it; the lane-D clause likewise.
+- `role-library/_index.json` restamped by `hash-content-manifest.py`. Risk: LOW.
+
 ## [Unreleased]  -  2026-12-29  -  Presentations (Skill 23 role library): the manifest version floor now equals the shipped manifest
 
 - `presentation_job/manifest.py` and `scripts/manifest_assert.py`: `MIN_MANIFEST_VERSION` 75 -> 76, the manifest's own version since PD-062 (683c1e932, 2026-11-13: assembly and notes steps run as scripts, `scripts/pd_assemble_step.py`, deck at `working/deliverables/*-FINAL.pptx`). Both constants say they must move together; the manifest itself is unchanged. Tests naming the floor: `test_b30_brief_registration.py` 9 passed and `test_mg036_motion_integration.py` 31 passed (both were red on 76 == 75), `test_manifest_assert.py` 1 passed, `test_presentation_job.py` 14 passed, `test_client_package.py` floor pair green (its other 7 fixture-size reds untouched). Risk: LOW.
