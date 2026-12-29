@@ -126,7 +126,7 @@ class Base(unittest.TestCase):
         self.campaign = dict(CAMPAIGN)
         self.answers = dict(ANSWERS)
         self.crm = Crm()
-        self.grant = 1800
+        self.grant = 7200
         self.private("registration/provision-fields.json", {
             "ownerEvidenceDir": str(self.directory("evidence")), "pilotBoardDir": str(self.directory("pilot"))})
         env = {"GOHIGHLEVEL_LOCATION_ID": LOC, "GOHIGHLEVEL_API_KEY": "sample-only",
@@ -358,8 +358,8 @@ class ClockTests(Base):
 
     def test_an_expired_signed_in_approval_is_refused(self):
         self.sitting()
-        self.assertEqual(self.at(1_799)[0], 0)
-        result, text, saved = self.at(1_801)
+        self.assertEqual(self.at(7_199)[0], 0)
+        result, text, saved = self.at(7_201)
         self.assertEqual(result, 1, text)
         self.assertIn("The signed-in approval has expired", text)
         self.assertNotIn("workflowFolderId", saved["install/skill44/-"]["value"])
