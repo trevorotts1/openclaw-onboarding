@@ -20,10 +20,10 @@ from pathlib import Path
 import pytest
 _scripts_dir = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_scripts_dir))
-from presentation_job.state import StateStore, EXIT_OK
+from presentation_job.state import StateStore
 from presentation_job.artifacts import (validate_text, validate_image, validate_pdf,
     validate_pptx, validate_json, validate_artifact, render_manifest_for, _BAD_TASK_IDS)
-from presentation_job.manifest import Manifest, Phase
+from presentation_job.manifest import Phase
 
 def _png(w=1, h=1):
     def ch(t, d):
@@ -94,118 +94,6 @@ def test_manifest_under(tmp_path):
     (d / "t.html").write_bytes(b"x" * 10239)
     man = _manifest([{"key": "t", "filename": "t.html", "min_bytes": 10240}])
     assert not validate_artifact(tmp_path, "w/d/t.html", man)[0]
-
-# Test 5-9: re-validation
-def _make_engine(tmp_path, rel, content, manifest_dl=None, state_override=None):
-    from presentation_job.phases import Engine
-    rd = tmp_path / "run"; rd.mkdir(parents=True, exist_ok=True)
-    ap = rd / rel; ap.parent.mkdir(parents=True, exist_ok=True)
-    if content is not None:
-        ap.write_text(content)
-    shasum = hashlib.sha256(ap.read_bytes()).hexdigest() if (content is not None and ap.is_file()) else "deadbeef" * 8
-    mf = tmp_path / "mf.json"
-    dl = manifest_dl or [{"key": "s", "filename": Path(rel).name, "min_bytes": 2048, "label": "s"}]
-    mf.write_text(json.dumps({"manifest_version": 25, "phases": [
-        {"id": "P9", "order": 8.5, "owning_role": "r", "produces_artifact": rel, "client_report": {}}],
-        "deliverables_required": dl}))
-    manifest = Manifest(mf)
-    store = StateStore(rd)
-    state = {"job_id": "pj", "schema_version": 1, "run_dir": str(rd),
-             "phases": [{"id": "P9", "status": "done", "artifacts": [rel],
-                         "sha256": {rel: shasum}, "attempts": 1,
-                         "heal_events": [], "attested_at": "x"}],
-             "events": [], "sent": {}, "requester": {"chat_id": "t"}, "heartbeat": {}}
-    if state_override:
-        state.update(state_override)
-    store.save(state)
-    state = store.load()
-    return Engine(rd, manifest, store, state, dry_run=True), manifest
-
-def test_deleted_reruns(tmp_path):
-    eng, man = _make_engine(tmp_path, "w/s/S.md", "# s\n" + "z" * 2500)
-    (tmp_path / "run" / "w" / "s" / "S.md").unlink()
-    eng.run_phase(man.phase("P9"))
-    # Detection should fire
-    evs = [e for e in eng.state.get("events", []) if e.get("kind") == "phase.banked_invalid"]
-    assert evs, "Expected banked_invalid event for deleted artifact"
-
-def test_truncated_reruns(tmp_path):
-    eng, man = _make_engine(tmp_path, "w/s/S.md", "# s\n" + "z" * 2500)
-    (tmp_path / "run" / "w" / "s" / "S.md").write_text("# short")
-    eng.run_phase(man.phase("P9"))
-    evs = [e for e in eng.state.get("events", []) if e.get("kind") == "phase.banked_invalid"]
-    assert evs, "Expected banked_invalid for truncated artifact"
-
-def test_sha_mismatch_reruns(tmp_path):
-    eng, man = _make_engine(tmp_path, "w/s/S.md", "# s\n" + "z" * 2500)
-    ps = eng._phase_state("P9")
-    ps["sha256"]["w/s/S.md"] = "deadbeef" * 8
-    eng.store.save(eng.state)
-    eng.state = eng.store.load()
-    eng.run_phase(man.phase("P9"))
-    ps2 = eng._phase_state("P9")
-    assert ps2.get("banked_invalid"), f"banked_invalid not set after detection: {ps2}"
-
-def test_empty_artifacts_reruns(tmp_path):
-    eng, man = _make_engine(tmp_path, "w/s/S.md", None,
-                            state_override={"phases": [
-                                {"id": "P9", "status": "done", "artifacts": [], "sha256": {},
-                                 "attempts": 1, "heal_events": [], "attested_at": "x"}]})
-    eng.run_phase(man.phase("P9"))
-    evs = [e for e in eng.state.get("events", []) if e.get("kind") == "phase.banked_invalid"]
-    assert evs, "Expected banked_invalid for empty artifacts"
-
-def test_valid_skipped(tmp_path):
-    eng, man = _make_engine(tmp_path, "w/s/S.md", "# s\n" + "z" * 2500)
-    rc = eng.run_phase(man.phase("P9"))
-    assert rc == EXIT_OK, f"Expected SKIP (EXIT_OK=0), got {rc}"
-    assert eng._phase_state("P9").get("status") == "done"
-
-# Test 10
-def test_heartbeat_interval(tmp_path):
-    from presentation_job.phases import Engine
-    rd = tmp_path / "run"; rd.mkdir(parents=True, exist_ok=True)
-    (rd / "working").mkdir(parents=True, exist_ok=True)
-    (rd / "w").mkdir(parents=True, exist_ok=True)
-    (rd / "w/o.txt").write_text("ok")
-    mf = tmp_path / "mf.json"
-    mf.write_text(json.dumps({"manifest_version": 25, "phases": [
-        {"id": "PT", "order": 1.0, "owning_role": "r", "produces_artifact": "w/o.txt",
-         "heartbeat_minutes": 1, "client_report": {}}], "deliverables_required": []}))
-    manifest = Manifest(mf)
-    store = StateStore(rd)
-    state = {"job_id": "pj", "schema_version": 1, "run_dir": str(rd), "phases": [],
-             "events": [], "sent": {}, "requester": {"chat_id": "t"}, "heartbeat": {}}
-    store.save(state); state = store.load()
-    eng = Engine(rd, manifest, store, state)
-    ph = manifest.phase("PT")
-    assert ph.heartbeat_interval_minutes >= 1
-    assert eng._run_agent_phase(ph) == EXIT_OK
-
-# Test 11
-def test_block_rebuilt_message(tmp_path):
-    from presentation_job.phases import Engine
-    rd = tmp_path / "run"; rd.mkdir(parents=True, exist_ok=True)
-    (rd / "working" / "deliverables").mkdir(parents=True, exist_ok=True)
-    mf = tmp_path / "mf.json"
-    rel = "working/deliverables/P.pdf"
-    mf.write_text(json.dumps({"manifest_version": 25, "phases": [
-        {"id": "P9", "order": 8.5, "owning_role": "r", "produces_artifact": rel, "client_report": {}}],
-        "deliverables_required": [{"key": "sp", "filename": "P.pdf", "min_bytes": 20480, "label": "sp"}]}))
-    manifest = Manifest(mf)
-    store = StateStore(rd)
-    state = {"job_id": "pj", "schema_version": 1, "run_dir": str(rd),
-             "phases": [{"id": "P9", "status": "done", "artifacts": [rel],
-                         "sha256": {rel: "deadbeef" * 8}, "attempts": 1,
-                         "heal_events": [], "attested_at": "x"}],
-             "events": [], "sent": {}, "requester": {"chat_id": "t"}, "heartbeat": {}}
-    store.save(state); state = store.load()
-    eng = Engine(rd, manifest, store, state)
-    eng._block(manifest.phase("P9"), "test")
-    evs = [e for e in state.get("events", []) if e.get("kind") == "report.blocked"]
-    assert evs
-    msg = evs[-1]["message"]
-    assert "will be rebuilt" in msg, f"Expected 'will be rebuilt' in: {msg[:150]}"
 
 # Test 12
 def test_atomic_no_temp(tmp_path):

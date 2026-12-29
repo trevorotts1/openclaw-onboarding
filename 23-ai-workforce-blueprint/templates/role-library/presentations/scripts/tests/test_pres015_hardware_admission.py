@@ -45,7 +45,6 @@ if str(PJOB) not in sys.path:
 from presentation_job import admission  # noqa: E402
 from presentation_job import capacity  # noqa: E402
 from presentation_job import hardware_budget as hb  # noqa: E402
-from presentation_job import model_router  # noqa: E402
 from presentation_job import resource_profile as rp  # noqa: E402
 
 BYOK = capacity.PROVIDER_OPENROUTER
@@ -53,7 +52,6 @@ OLLAMA = capacity.PROVIDER_OLLAMA_CLOUD
 DEEPSEEK = capacity.PROVIDER_DEEPSEEK_DIRECT
 PLAN100 = capacity.PLAN_OLLAMA_100
 PLAN20 = capacity.PLAN_OLLAMA_20
-FLASH = capacity.PLAN_DEEPSEEK_FLASH
 GB = 1024 * 1024 * 1024
 
 
@@ -477,150 +475,11 @@ def test_probe_default_is_zero_inventory_and_explicit_refresh_names_providers(mo
     assert len(calls) == 1, calls
     assert inv2["requests_made"] == 0, inv2
     assert inv2["snapshot_revision"] == revision, inv2
-    # the routing stamp path never invents an inventory request either:
-    # the transport count STAYS at exactly the one explicit-refresh call.
-    _write_override(capacity.department_config_dir(),
-                    {"provider": OLLAMA, "plan": PLAN100})
-    stamp = dispatcher_stamp()
-    assert len(calls) == 1, calls
-    assert stamp["admission"]["discovery_requests"] == 0, stamp
-
-
-def dispatcher_stamp():
-    from presentation_job import dispatcher
-    return dispatcher._routing_stamp(run_dir=None, phase_id="P4-PROMPT")
-
-
-def test_snapshot_revision_stable_through_a_run(monkeypatch):
-    """The snapshot revision a run records is STABLE: resolve_capacity
-    threading one revision through every width decision is provable from
-    the stamp's account_factors -- the same profile revision answers every
-    phase."""
-    _write_override(capacity.department_config_dir(),
-                    {"provider": DEEPSEEK, "plan": FLASH})
-    stamps = []
-    for phase in ("P4-PROMPT", "P4-COPY", "P-PROMPT-QC"):
-        from presentation_job import dispatcher
-        monkeypatch.setenv(model_router.MODE_ENV, "ultra")
-        s = dispatcher._routing_stamp(run_dir=None, phase_id=phase)
-        stamps.append(s["account_factors"])
-    assert all(f == stamps[0] for f in stamps), stamps
 
 
 # ---------------------------------------------------------------------------
 # QC 3 -- the mixed profile: widths per route, never a hidden global 8
 # ---------------------------------------------------------------------------
-def _mixed_profile():
-    return {
-        ".schema_version": 1,
-        "providers": {
-            OLLAMA: {"provider": OLLAMA, "plan_tier": PLAN100,
-                     "plan_known": True, "consented": True, "locked": True,
-                     "detected": True, "wired_models": ["glm-ocr"],
-                     "ceiling_source": "cap-table",
-                     "concurrency_ceiling": 8},
-            DEEPSEEK: {"provider": DEEPSEEK, "plan_tier": FLASH,
-                       "plan_known": True, "consented": True, "locked": True,
-                       "detected": True,
-                       "wired_models": ["deepseek-flash"],
-                       "ceiling_source": "cap-table",
-                       "concurrency_ceiling": 2500},
-            BYOK: {"provider": BYOK, "plan_tier": None, "plan_known": False,
-                   "consented": True, "locked": False, "detected": True,
-                   "wired_models": ["z-ai/glm-5.3-flash"],
-                   "ceiling_source": "interview",
-                   "concurrency_ceiling": "UNBOUNDED",
-                   "max_concurrent": 100},
-        },
-        "model_plan": {
-            "workhorse": {"provider": DEEPSEEK, "model": "deepseek-flash"},
-            "reasoning": None, "judge": None, "thinking": None,
-            "floor_waivers": ["authoring", "prompt_authoring", "cheap_text",
-                              "creative_cheap", "speech_text",
-                              "reasoning_long"],
-            "source": "interview", "declared_at": "2026-09-08T00:00:00+00:00",
-        },
-        "creative_prefs": {}, "consent": {}, "interview": {},
-    }
-
-
-def _stamp_for(monkeypatch, phase_id, mode="ultra"):
-    monkeypatch.setenv(model_router.MODE_ENV, mode)
-    from presentation_job import dispatcher
-    return dispatcher._routing_stamp(run_dir=None, phase_id=phase_id)
-
-
-def test_mixed_profile_widths_are_per_route_never_a_global_8(monkeypatch):
-    """QC 3: mixed Ollama8 / DeepSeek2500 / OpenRouter100 -- the eligible
-    route widths are 8 / 100 / 100 subject to real resource limits, and the
-    min() over one provider's ceiling never answers another route's width
-    (no hidden global 8)."""
-    cfg = capacity.department_config_dir()
-    (pathlib.Path(cfg) / rp.PROFILE_FILENAME).write_text(
-        json.dumps(_mixed_profile()), encoding="utf-8")
-    monkeypatch.setattr(model_router, "provider_key_resolves", lambda p: True)
-    # DeepSeek route (P4-PROMPT authoring): mode ceiling 100 binds the
-    # measured 2500; the account term (2500 - 0 reserve) never binds.
-    ds = _stamp_for(monkeypatch, "P4-PROMPT")
-    assert ds["provider"] == DEEPSEEK, ds
-    assert ds["measured_capacity"] == 100, ds
-    # Ollama route (P-TYPO-QC vision): 8, the ollama reserve-2 answer, NOT
-    # 100 and NOT the deepseek number either.
-    oc = _stamp_for(monkeypatch, "P-TYPO-QC")
-    assert oc["provider"] == OLLAMA, oc
-    assert oc["measured_capacity"] == 8, oc
-    # OpenRouter route: declare it the CLIENT'S OWN workhorse of a cheap
-    # class (the workhorse slot governs creative_cheap) and the client's own
-    # max_concurrent 100 is the width, never a hidden 8.
-    prof = _mixed_profile()
-    prof["model_plan"]["workhorse"] = {"provider": BYOK,
-                                       "model": "z-ai/glm-5.3-flash"}
-    (pathlib.Path(cfg) / rp.PROFILE_FILENAME).write_text(
-        json.dumps(prof), encoding="utf-8")
-    orr = _stamp_for(monkeypatch, "P-STYLE-SPEC")
-    assert orr["provider"] == BYOK, orr
-    assert orr["measured_capacity"] == 100, orr
-    # ...and the BYOK account carries no structural limit: the account term
-    # never binds (UNBOUNDED -> no account_ceiling), the client's own
-    # max_concurrent 100 (via the mode cap) is the binding width.
-    assert orr["account_factors"]["account_ceiling"] is None, orr
-    assert orr["mode_cap"]["width"] == 100, orr
-
-
-def test_unknown_primary_stays_visible_unresolved(monkeypatch):
-    """QC 3: a PRIMARY the box cannot resolve into a route does not become a
-    fabricated width: with no model_plan slot served by the unknown primary,
-    the client's own providers govern (deepseek here), and a probe that
-    cannot be attributed to the routed provider is refused loudly to the
-    conservative floor. An unresolvable ROUTED provider id (provider-unresolved)
-    or a PARKED routed provider (probe-not-measured) is the loud path --
-    asserted in test_capacity_per_provider/defect5 coverage and via the
-    identity-guard tests; here the unknown primary simply never silently
-    manufactures a width."""
-    counter = _install_counting_probe(monkeypatch)
-    prof = _mixed_profile()
-    prof["providers"]["totally-unknown-provider"] = {
-        "provider": "totally-unknown-provider", "plan_tier": None,
-        "plan_known": False, "consented": True, "detected": True,
-        "wired_models": ["mystery-model"], "ceiling_source": "interview",
-    }
-    cfg = capacity.department_config_dir()
-    (pathlib.Path(cfg) / rp.PROFILE_FILENAME).write_text(
-        json.dumps(prof), encoding="utf-8")
-    monkeypatch.setattr(model_router, "provider_key_resolves", lambda p: True)
-    s = _stamp_for(monkeypatch, "P4-PROMPT")
-    # the route still resolves through the client's DECLARED workhorse --
-    # an unknown primary never replaces a known declaration, and the stamp
-    # names the routed provider it actually dispatches to.
-    assert s["provider"] in (DEEPSEEK, "totally-unknown-provider"), s
-    if s["provider"] == DEEPSEEK:
-        assert s["measured_capacity"] == 100, s
-    else:
-        assert s["capacity_status"] in ("probe-not-measured",
-                                        "provider-unresolved",
-                                        "fallback-default"), s
-        assert s["measured_capacity"] == capacity.DEFAULT_CONSERVATIVE, s
-    assert counter.calls == [], counter.calls
 
 
 def test_reconcile_twice_preserves_explicit_fields(monkeypatch, tmp_path):

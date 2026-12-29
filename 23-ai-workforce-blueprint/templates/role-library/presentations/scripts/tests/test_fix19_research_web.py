@@ -463,56 +463,6 @@ def test_kill_switch_flag_zero_parks(tmp_path, monkeypatch):
         run_research_retrieval(tmp_path, topic="t")
 
 
-def test_dispatcher_parks_research_on_researchweberror(tmp_path, monkeypatch):
-    """The dispatcher contract: a ResearchWebError from the web module parks the
-    phase -- never a no-web model dispatch claiming research."""
-    sys.path.insert(0, str(_scripts_dir))
-    from presentation_job import dispatcher as disp
-
-    class FakeWeb:
-        class ResearchWebError(RuntimeError):
-            pass
-        MIN_EXTRACT_CHARS = MIN_EXTRACT_CHARS
-
-        @staticmethod
-        def run_research_retrieval(run_dir, topic):
-            raise FakeWeb.ResearchWebError(
-                "BRAVE_SEARCH_API_KEY absent from the secrets store")
-        @staticmethod
-        def canonical_url(u):
-            return canonical_url(u)
-    monkeypatch.setattr(disp, "_research_web", FakeWeb)
-    order = {"produces_artifact": ["working/research/brief-x.md"],
-             "owning_role": "deep-research-specialist-presentations"}
-    result = disp._dispatch_research_phase(
-        tmp_path, order, dept_root=_scripts_dir, phase_obj=None,
-        worker_id="w1")
-    assert result.status == "error"
-    assert not (tmp_path / "working" / "research" / "brief-x.md").exists()
-
-
-def test_dispatcher_parks_when_research_web_module_missing(tmp_path, monkeypatch):
-    from presentation_job import dispatcher as disp
-
-    class FakeWeb:
-        class ResearchWebError(RuntimeError):
-            pass
-        MIN_EXTRACT_CHARS = MIN_EXTRACT_CHARS
-
-        @staticmethod
-        def run_research_retrieval(run_dir, topic):
-            raise FakeWeb.ResearchWebError("no module")
-        @staticmethod
-        def canonical_url(u):
-            return u
-    monkeypatch.setattr(disp, "_research_web", None)
-    order = {"produces_artifact": ["working/research/brief-x.md"]}
-    result = disp._dispatch_research_phase(
-        tmp_path, order, dept_root=_scripts_dir, phase_obj=None,
-        worker_id="w1")
-    assert result.status == "error"
-
-
 # ---------------------------------------------------------------------------
 # Canonicalization + registered-domain helpers (cited-domain diversity inputs)
 # ---------------------------------------------------------------------------

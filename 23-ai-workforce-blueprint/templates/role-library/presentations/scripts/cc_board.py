@@ -250,9 +250,12 @@ def _repin_gate_or_none(run_path, engine, scripts_dir) -> Optional[str]:
             f"{Path(run_path) / 'working' / 'logs' / 'repin.log'}")
 
 
-def _dispatch_engine_if_idle(run_dir) -> None:
+def _dispatch_engine_if_idle(run_dir) -> Optional[str]:
     """If the engine is not running for this run_dir, launch it as a background
     subprocess via presentation_job --run. Fail-soft: never raises.
+
+    Where the old engine is no longer installed, an unfinished deck it started
+    cannot be launched: the plain reason is logged and returned.
 
     FIX 18: acquires the run lease first (guarded import; unleased launch with
     a logged reason when the module is absent), refuses when a live holder owns
@@ -284,7 +287,10 @@ def _dispatch_engine_if_idle(run_dir) -> None:
     # tick could re-launch an engine for a run a human had explicitly retired.
     # Retiring a run must actually retire it, in every actor that can start an
     # engine.
-    if terminal in ("DONE", "BLOCKED", "ABANDONED"):
+    here = Path(__file__).resolve().parent  # scripts/
+    engine = here / "presentation_job.py"
+    # BLOCKED waits for a resume, so it is only left alone where the old engine can still give it one.
+    if terminal in ("DONE", "ABANDONED") or (terminal == "BLOCKED" and engine.is_file()):
         return
     pid = st.get("engine_pid")
     if isinstance(pid, int) and pid > 0:
@@ -294,11 +300,17 @@ def _dispatch_engine_if_idle(run_dir) -> None:
         except OSError:
             pass  # dead PID -- safe to re-launch
 
-    # Resolve the engine entry point from this module's location.
-    here = Path(__file__).resolve().parent  # scripts/
-    engine = here / "presentation_job.py"
     if not engine.is_file():
-        return
+        if str(here) not in sys.path:
+            sys.path.insert(0, str(here))
+        try:
+            from runner import engine_switch as _switch
+        except ImportError:
+            return
+        said = _switch.old_deck_words(run_path)
+        if said:
+            _log(f"engine dispatch refused for {run_path}: {said}")
+        return said or None
 
     # FIX 18 -- lease before launch. cc_board.py sits at scripts/ next to the
     # presentation_job package, so the package is importable from this file's
@@ -954,7 +966,9 @@ def ingest_deck_task(
         # gap: the intake completes, the CC card is created, and the engine
         # starts walking every manifest phase mechanically -- instead of sitting
         # dead at "Being Prepared" forever.
-        _dispatch_engine_if_idle(run_dir)
+        said = _dispatch_engine_if_idle(run_dir)
+        if said:  # the card would otherwise sit there looking as if work had begun
+            post_activity(run_dir, task_id, "NOT STARTED", said, env=env)
 
         return task_id
 

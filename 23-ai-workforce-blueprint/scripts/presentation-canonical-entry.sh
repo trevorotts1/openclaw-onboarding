@@ -80,6 +80,7 @@
 #        job (AF-DECK-TYPE-UNKNOWN / AF-ENGINE-NEW-FAILED / AF-ENGINE-COMPONENT-
 #        MISSING), OR the engine is not installed on this box and the owner has not
 #        logged owner_skip_approval for LEGACY-RUNNER-FALLBACK (AF-ENGINE-ABSENT).
+#        A deck the older slide maker started stops here first, with nothing written.
 #        BLOCKING -- never a silent downgrade to run_signature_deck.py.
 #        (See engine_fail() / fix/deck-type-routing-bypass / PD-005.)
 #  10 — LEGACY BUILD ONLY (PD-005): presentation_job.py is not installed and the owner
@@ -591,6 +592,14 @@ except Exception:
     [ "$_kind" = "new" ]
 }
 
+# The plain words for a deck the older slide maker started, or "" for any other folder.
+_old_deck_words() {
+    (cd "$SCRIPTS_DIR" && "$PRESENTATION_PY" -c '
+import sys
+from runner import engine_switch
+print(engine_switch.old_deck_words(sys.argv[1]))' "$RUN_DIR") 2>/dev/null
+}
+
 PROC_MANIFEST="$RUN_DIR/working/checkpoints/process_manifest.json"
 
 # ---------------------------------------------------------------------------
@@ -631,6 +640,16 @@ for r in recs:
 sys.exit(1)
 PY
 }
+
+# A deck the older slide maker started cannot finish here. Say so now, before a gate writes in its folder.
+if [ ! -f "$SCRIPTS_DIR/presentation_job.py" ] && [ -f "$RUN_DIR/state.json" ] \
+   && ! owner_skip_approved "LEGACY-RUNNER-FALLBACK"; then
+    _OLD_DECK="$(_old_deck_words)"
+    if [ -n "$_OLD_DECK" ]; then
+        echo "NOT STARTED [AF-ENGINE-ABSENT]: $_OLD_DECK Nothing was changed and nothing was spent." >&2
+        exit 9
+    fi
+fi
 
 # ---------------------------------------------------------------------------
 # _record_dep_gate_bypassed — append a dep_gate_bypassed audit record to
@@ -1687,10 +1706,10 @@ print(len(m.get('phases', [])))
 fi
 _PHASE_COUNT="${_PHASE_COUNT:-?}"
 
-# U42: the box switch decides which builder makes a NEW run. A run the old engine
-# already started (state.json) needs the old engine whatever the switch says.
+# U42: the box switch decides which builder makes a NEW run. A folder with RUN.json already
+# belongs to the new builder. One with only state.json belongs to the old engine.
 _START_NEW_RUNNER=0
-if [ ! -f "$RUN_DIR/state.json" ] && _engine_is_new; then _START_NEW_RUNNER=1; fi
+if { [ -f "$RUN_DIR/RUN.json" ] || [ ! -f "$RUN_DIR/state.json" ]; } && _engine_is_new; then _START_NEW_RUNNER=1; fi
 
 if [ "$PLAN" -eq 1 ]; then
     # --plan is read-only inspection: show what WOULD run, don't launch.
@@ -1899,8 +1918,7 @@ else
     if ! owner_skip_approved "LEGACY-RUNNER-FALLBACK"; then
         engine_fail "AF-ENGINE-ABSENT" 9 "presentation_job.py is not installed on this \
 box. The legacy runner builds 2 of the manifest's phases and is not a deliverable \
-build. A run started on the old engine must be started again as a new run; otherwise \
-set the engine switch (runner/engine_switch.py) to new and update the Presentations department, or have the owner log owner_skip_approval \
+build. Set the engine switch (runner/engine_switch.py) to new and update the Presentations department, or have the owner log owner_skip_approval \
 for LEGACY-RUNNER-FALLBACK."
     fi
     # PD-002a: the LEGACY runner is the only dispatch that needs --slides/--out, so

@@ -186,27 +186,12 @@ def test_refusal_names_sha():
         _check("1e no intake.json passes (not applicable)", ok)
 
 
-def test_engine_doors_refuse():
+def test_funnel_doors_refuse():
     with tempfile.TemporaryDirectory() as td:
         r = _Run(Path(td))
         rf.append_intake_provenance(r.run, writer_phase="P0A-INTAKE")
         r.intake.write_text('{"client": "C", "client_dark_theme": true}')
         bad = _sha(r.intake)
-
-        # engine pre-phase gate (phases.py wiring) — a real Engine instance
-        from presentation_job.phases import Engine
-        from presentation_job.state import StateStore
-        from presentation_job.manifest import Manifest
-        man = Manifest(r.manifest)
-        store = StateStore(r.run)
-        eng = Engine(r.run, man, store, store.load())
-        phase = man.phase_or_none("P-CONSUMER") or man.phases[1]
-        gate_rc = eng._check_intake_provenance(phase)
-        _check("2a engine pre-phase gate blocks non-producer phase",
-               gate_rc is not None and gate_rc != 0, f"rc={gate_rc!r}")
-        st = store.load()
-        blocked = [e for e in st.get("events", []) if "AF-INTAKE-PROVENANCE" in json.dumps(e)]
-        _check("2b block names the sha in state events", bool(blocked) and bad[:12] in json.dumps(blocked))
 
         import phase_verifiers as pv
 
@@ -540,7 +525,7 @@ def test_pd308_probe():
 
 def main() -> int:
     test_refusal_names_sha()
-    test_engine_doors_refuse()
+    test_funnel_doors_refuse()
     test_approval_path_and_exact_consumers()
     test_sp_intake_never_matches()
     test_content_freshness_same_second()

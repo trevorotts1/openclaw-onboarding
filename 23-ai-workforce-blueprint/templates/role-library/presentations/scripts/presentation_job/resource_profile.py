@@ -1297,7 +1297,7 @@ def record_model_plan(plan: Dict[str, Any], *,
             "model_router.resolve_route reports profile_state 'absent' and the "
             "dispatcher falls back to its default model on every call. Run the "
             "capacity/provider probe first "
-            "('python3 -m presentation_job --capacity'), then record the plan.")
+            "('python3 -m presentation_job.capacity'), then record the plan.")
 
     thinking = (plan or {}).get("thinking")
     thinking = str(thinking).strip().lower() if thinking not in (None, "") else None

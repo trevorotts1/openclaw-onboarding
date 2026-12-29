@@ -2,9 +2,9 @@
  "version": 1,
  "purpose": "Reviewed exceptions to sop_no_lost_lines.py. Never a blanket skip: each entry is one exact start-inventory line. The guard fails if an entry matches no real start line in that file, or if its replacing line is absent from the checkout. Entries are matched per repository. An entry may carry file_sha256 instead of file (plus line_count/line_sha256_sample) when the file path itself names a client brand banned from this repository; the guard resolves the hash against the start inventory.",
  "counts": {
-  "onboarding": 144,
+  "onboarding": 177,
   "999": 8,
-  "total": 152
+  "total": 185
  },
  "exceptions": [
   {
@@ -1252,6 +1252,237 @@
    "old_line_sha256": "ceea7b42ba830081e72bddef3010eaaa79e0d6f51494e02c32800103cfba5b1d",
    "old_line_display": "gate: >=9,000 and <=18,000 stripped chars, structural blocks (`[ARCHETYPE ...]` /",
    "reason": "KDOCS (XMAS-KDOCS-STALE-TABLES): line stated the retired 9,000-18,000 character house band; rewritten to KIE prompt rule 12 (95 to 100 percent of maxLength, hard floor 80 percent; 20,000 pin floor 16,000, target 19,000 to 20,000) per 07-kie-setup/references/kie-common-rules.md rule 12. Wording only, no code; no SOP section body or heading changed (file carries no ### SOP sections).",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/00-START-HERE.md",
+   "old_line": "> The entry script runs seven **fail-closed** gates and only then starts the presentation",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/00-START-HERE.md",
+   "old_line": "> `working/work-orders/<phase>.json` and waits for the product:",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/00-START-HERE.md",
+   "old_line": "> an AI role must author, the engine writes a work order to",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/00-START-HERE.md",
+   "old_line": "> engine (`presentation_job.py`), which walks every phase of `PIPELINE-MANIFEST.json` in",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/00-START-HERE.md",
+   "old_line": "> image, zero native on-slide text, full phase-attestation chain). For a phase a person or",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/00-START-HERE.md",
+   "old_line": "> order and refuses to skip (kie.ai GPT Image 2.6 Sunburst only, words baked into each",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/BUILDER-PROMPT.md",
+   "old_line": "- **LAYER B — THE DETERMINISTIC RENDER + DELIVERY.** `build_deck.py` (dispatched by the",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/BUILDER-PROMPT.md",
+   "old_line": "Doctrine is not something you hold in your head across 30 documents. **The presentation",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/BUILDER-PROMPT.md",
+   "old_line": "Serve whatever phase the engine's work order names; the engine will serve intake,",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/BUILDER-PROMPT.md",
+   "old_line": "The engine emits no `--next` payload on this path: `run_signature_deck.py --next` belongs",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/BUILDER-PROMPT.md",
+   "old_line": "Your loop is: read the work order, produce exactly the artifact(s) it names per the phase's",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/BUILDER-PROMPT.md",
+   "old_line": "`PIPELINE-MANIFEST.json` in order and refuses to skip. For a phase a person or an AI role",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/BUILDER-PROMPT.md",
+   "old_line": "`PIPELINE-MANIFEST.json`) before it ever serves `P4-RENDER`.",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/BUILDER-PROMPT.md",
+   "old_line": "`phase`, `owning_role`, `produces_artifact`, `verifier`, `budget_minutes` and `issued_at` —",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/BUILDER-PROMPT.md",
+   "old_line": "`sop_refs`, and stop. Do not produce anything the work order did not ask for, and do not",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/BUILDER-PROMPT.md",
+   "old_line": "and waits for the product.",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/BUILDER-PROMPT.md",
+   "old_line": "engine (`presentation_job.py`) is your interface to what is next.** It walks every phase of",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/BUILDER-PROMPT.md",
+   "old_line": "manifest phase in order. `run_signature_deck.py` → `build_deck.py` runs only on a box",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/BUILDER-PROMPT.md",
+   "old_line": "move to another phase yourself; the engine verifies the artifact and serves the next one.",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/BUILDER-PROMPT.md",
+   "old_line": "must author, the engine writes a work order to `working/work-orders/<phase>.json` — carrying",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/BUILDER-PROMPT.md",
+   "old_line": "only then starts the presentation engine (`presentation_job.py`), which walks every",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/BUILDER-PROMPT.md",
+   "old_line": "presentation engine `presentation_job.py`, fronted by `presentation-canonical-entry.sh`). It reads the",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/BUILDER-PROMPT.md",
+   "old_line": "structure, copy, copy-QC, prompt-authoring, and prompt-QC phases (per",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/BUILDER-PROMPT.md",
+   "old_line": "where the engine is not installed, and that is not a full build. The scripts directory defaults",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/TOOLS.md",
+   "old_line": "(`presentation_job.py`), which walks every phase of the manifest in order and, for the",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/TOOLS.md",
+   "old_line": "(`presentation_job.py`), which walks every phase of the pipeline manifest in order and",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/TOOLS.md",
+   "old_line": "ONE sanctioned command; it runs seven fail-closed gates and then starts the presentation",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/TOOLS.md",
+   "old_line": "That entry script runs seven fail-closed gates before starting the presentation engine",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/TOOLS.md",
+   "old_line": "bypass-scan, and the version-hash pin) and then starts the presentation engine",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/TOOLS.md",
+   "old_line": "engine (`presentation_job.py`), which walks every manifest phase in order. A direct",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/TOOLS.md",
+   "old_line": "refuses to skip. For a phase a person or an AI role must author, the engine writes a work",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/TOOLS.md",
+   "old_line": "render phase `P4-RENDER`, dispatches `build_deck.py` — the render is deterministic, with",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
+   "status": "replaced"
+  },
+  {
+   "repository": "onboarding",
+   "file": "23-ai-workforce-blueprint/templates/role-library/presentations/capacity-reliability-engineer.md",
+   "old_line": "- `python3 <SCRIPTS_DIR>/presentation_job.py --capacity` (provider capacity probe report)",
+   "reason": "PR 5110 (L23-5068): the line described the older slide maker this pull request removes (presentation_job.py and its work orders); it now names the slide maker that is installed, scripts/runner/runner.py. Wording only; no SOP section body or heading changed.",
    "status": "replaced"
   }
  ]

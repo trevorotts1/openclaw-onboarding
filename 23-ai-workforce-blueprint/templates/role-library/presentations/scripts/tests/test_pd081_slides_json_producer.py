@@ -39,7 +39,6 @@ sys.path.insert(0, str(SCRIPTS))
 
 from presentation_job import slides_assembly as sa  # noqa: E402
 import build_deck  # noqa: E402
-from presentation_job import fanout  # noqa: E402
 
 MANIFEST = (SCRIPTS.parent.parent.parent.parent.parent
             / "universal-sops" / "presentation-slide-craft" / "PIPELINE-MANIFEST.json")
@@ -205,19 +204,6 @@ def test_count_output_slides_matches_the_arc_slide_count(tmp_path):
     assert sorted(copy_map) == list(range(1, arc_count + 1))
 
 
-def test_prompt_slide_count_and_fanout_enumerator_agree(tmp_path):
-    """The two engine readers that starved the live run must both see N."""
-    from presentation_job import dispatcher
-
-    run_dir = _seed_run(tmp_path, 5)
-    sa.ensure_slides_json(run_dir)
-
-    assert dispatcher._prompt_slide_count(run_dir) == 5
-    units = fanout._slides_for_units(run_dir)
-    assert len(units) == 5
-    assert [u["ordinal"] for u in units] == [1, 2, 3, 4, 5]
-
-
 def test_arc_slides_reader_agrees_when_that_module_is_present(tmp_path):
     """PD-TEST-067's single reader must accept the emitted shape.
 
@@ -343,57 +329,6 @@ def test_producer_matches_every_manifest_consumer_of_the_index(tmp_path):
     assert not sa.phase_consumes_slides_json([sa.ARC_ALLOCATION_REL])
     assert not sa.phase_consumes_slides_json([sa.SLIDES_COPY_REL])
     assert not sa.phase_consumes_slides_json(["working/copy/style_preview_spec.json"])
-
-
-def test_engine_hook_materialises_the_index_before_the_executor(tmp_path):
-    """The ENGINE seam, not just the module: the hook writes the file.
-
-    Constructs the real Engine class without its heavy __init__ and calls the
-    one method the dispatch path calls, with the real Phase object resolved from
-    the run's own manifest -- so a deleted/renamed hook fails here.
-    """
-    from presentation_job.phases import Engine
-
-    run_dir = _seed_run(tmp_path, 3)
-    manifest = json.loads(MANIFEST.read_text())
-    consumer = next(p for p in manifest["phases"]
-                    if p["id"] == "P4-RENDER")
-
-    class _Phase:
-        id = consumer["id"]
-        consumes = consumer["consumes"]
-
-    engine = Engine.__new__(Engine)
-    engine.run_dir = run_dir
-
-    events = []
-
-    class _Report:
-        def event(self, kind, message, **extra):
-            events.append((kind, message))
-
-    engine.report = _Report()
-
-    assert not (run_dir / sa.SLIDES_JSON_REL).exists()
-    engine._materialise_slides_index(_Phase())
-    assert (run_dir / sa.SLIDES_JSON_REL).is_file(), (
-        "the engine hook must produce the renderer's index")
-    assert any(k == "phase.slides_index_produced" for k, _m in events), events
-
-    # A phase that does NOT consume the index is untouched.
-    other_run = _seed_run(tmp_path / "other", 3)
-
-    class _Other:
-        # PD-TEST-156: this stub used to borrow the id "P4-PROMPT", which was then
-        # genuinely a non-consumer. That id IS a consumer now, so the example
-        # contradicted the manifest. A deliberately FICTIONAL id keeps the example
-        # honest forever: no real phase can ever make it stale.
-        id = "P-NOT-A-CONSUMER"
-        consumes = ["working/copy/slides_copy.md"]
-
-    engine.run_dir = other_run
-    engine._materialise_slides_index(_Other())
-    assert not (other_run / sa.SLIDES_JSON_REL).exists()
 
 
 # ---------------------------------------------------------------------------

@@ -28,7 +28,9 @@ THE FIX (manifest v71).
      line naming the phase, sync_check reports it as a W2 advisory, and
      cmd_new stamps the warnings into the run record (state.json
      fanout_width_warnings). (Item 16 later promoted the sync_check W2
-     advisory to a drift failure; see the update note below.)
+     advisory to a drift failure; see the update note below.) The engine that
+     read these at dispatch and stamped the run record is removed, and so are
+     the two tests of that.
 
 WHAT THESE TESTS PROVE, AND HOW THEY FAIL ON PRISTINE ea22ed88:
   1. the shipped manifest declares workers on every fanout phase, at the
@@ -43,26 +45,13 @@ WHAT THESE TESTS PROVE, AND HOW THEY FAIL ON PRISTINE ea22ed88:
   4. sync_check flags the same condition as W2 by name (as built by
      Item 11: warn_checks, advisory; as promoted by Item 16: run_checks,
      drift) -- pristine warn_checks has no W2 class.
-  5. a declared width resolves at dispatch: resolve_effective_workers
-     returns the declared width when units and capacity allow, the unit
-     count when fewer units exist, and the capacity when capacity binds
-     below the declaration (the declaration is a ceiling, not a promise).
-  6. cmd_new's run record carries fanout_width_warnings: naming the phase
-     for a manifest copy with one declaration removed, empty for the
-     shipped manifest.
 
-NO NETWORK, NO MODEL SPEND. The cmd_new test runs the real creation path
-against a scratch copy of the shipped manifest (version and phase count
-intact, so the manifest-currency gate passes) in a tmp run dir.
+NO NETWORK, NO MODEL SPEND.
 
 ITEM 16 UPDATE (the promotion this suite's section 4 now asserts): W2 moved
 from sync_check.warn_checks (advisory warnings list, never an exit code) to
 sync_check.run_checks (drift list, class render_path): an undeclared fanout
-width now fails the drift gate, and phases.py refuses it at plan time
-(Engine._refuse_undeclared_fanout_widths, pinned in test_f6_fanout_width.py
-section 7). Points 2 and 6 above are unchanged: Manifest.load still does
-not refuse, and the run record still carries the warnings; the refusal
-lives at the gate and at plan time.
+width now fails the drift gate. Manifest.load still does not refuse.
 """
 from __future__ import annotations
 
@@ -70,7 +59,6 @@ import copy
 import json
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -241,62 +229,3 @@ def test_sync_check_w2_flags_undeclared_fanout_by_name():
             del ph["workers"]
     flagged = [d["item"] for d in _sync_check_w2_drift(broken)]
     assert flagged == ["P4-COPY"], flagged
-
-
-# ---------------------------------------------------------------------------
-# 5. Declared widths resolve at dispatch width.
-# ---------------------------------------------------------------------------
-def test_declared_widths_resolve_at_dispatch_width():
-    from presentation_job.fanout import resolve_effective_workers
-    from presentation_job.manifest import Manifest
-    m = Manifest(_canonical())
-    for pid, declared in EXPECTED_WIDTHS.items():
-        phase = m.phase(pid)
-        assert phase.workers == declared
-        # Ample units, no capacity term: the declared width is the width.
-        assert resolve_effective_workers(
-            phase.workers, unit_count=50) == declared, pid
-        # Fewer units than the declaration: the unit count binds.
-        assert resolve_effective_workers(
-            phase.workers, unit_count=2) == min(declared, 2), pid
-        # Capacity binds BELOW the declaration: the declaration is a
-        # per-phase ceiling the measured capacity still caps, never a
-        # machine promise burned into the manifest.
-        assert resolve_effective_workers(
-            phase.workers, unit_count=50, capacity_available=4) == min(declared, 4), pid
-
-
-# ---------------------------------------------------------------------------
-# 6. The run record carries the note.
-# ---------------------------------------------------------------------------
-def _cmd_new(tmp_path: Path, manifest_path: Path, run_name: str):
-    from presentation_job.__main__ import cmd_new
-    intake = tmp_path / f"intake-{run_name}.json"
-    intake.write_text(json.dumps(
-        {"presentation_type": "from_scratch",
-         "requester": {"chat_id": "item11-test"}}), encoding="utf-8")
-    run_dir = tmp_path / run_name
-    args = SimpleNamespace(run_dir=run_dir, intake=intake,
-                           manifest=str(manifest_path))
-    rc = cmd_new(args, SCRIPTS)
-    assert rc == 0
-    return json.loads((run_dir / "state.json").read_text(encoding="utf-8"))
-
-
-def test_run_record_carries_fanout_width_warnings(tmp_path):
-    raw = json.loads(_canonical().read_text(encoding="utf-8"))
-    for ph in raw["phases"]:
-        if ph["id"] == "P-IMAGE-QC":
-            del ph["workers"]
-    scratch = tmp_path / "PIPELINE-MANIFEST.json"
-    scratch.write_text(json.dumps(raw), encoding="utf-8")
-
-    state = _cmd_new(tmp_path, scratch, "run-undeclared")
-    warnings = state.get("fanout_width_warnings")
-    assert warnings is not None, (
-        "state.json carries no fanout_width_warnings key: the run record "
-        "does not note the undeclared width")
-    assert len(warnings) == 1 and "P-IMAGE-QC" in warnings[0], warnings
-
-    clean = _cmd_new(tmp_path, _canonical(), "run-declared")
-    assert clean["fanout_width_warnings"] == [], clean["fanout_width_warnings"]

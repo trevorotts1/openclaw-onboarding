@@ -3,9 +3,9 @@
 Part 1 checks the record in runner/results/u37-old-engine-green.json: every test_*.py under
 PRES/scripts (outside runner/tests) was run with PRESENTATION_ENGINE unset, set to old, and on the
 tree from before the switch existed, and every test outcome is the same in all three runs. The
-record was made while the old engine still existed. The old engine has since been removed: the
-existing tests that drove the removed files are red on this tree and are reviewed separately
-(runner/KEEP.md), so the record is checked as a record and not re-run here.
+record was made while the old engine still existed. The old engine has since been removed, and
+the tests that drove the removed files with it, so the record is checked as a record and not
+re-run here.
 
 Part 2 tests the switch itself as it is now. With the switch unset or set to new, the new runner
 starts and no old-engine module is loaded by the launcher or by the runner. With it set to old
@@ -63,15 +63,15 @@ def record():
 
 # ---- U37-OWN / U37-AT45, first part: the recorded run of the existing test set ---------------
 
-def test_the_record_covers_the_existing_test_set_as_it_is_now(record):
-    files = existing_test_files()
+def test_the_record_covers_every_existing_test_file(record):
+    files = sorted(record["file_results"])
+    assert set(existing_test_files()) <= set(files)  # the rest tested the removed engine
     assert len(files) == 377
     assert record["unit"] == "U37"
     assert record["rows"] == ["U37-AT45", "U37-OWN"]
     assert record["scope"]["files"] == len(files)
     assert record["scope"]["files_sha256"] == hashlib.sha256("\n".join(files).encode()).hexdigest()
     assert set(record["runs"]) == {"unset", "old", "before_switch"}
-    assert sorted(record["file_results"]) == files
 
 
 def test_every_existing_test_has_an_outcome_in_every_run(record):
@@ -160,9 +160,10 @@ def box(tmp_path):
 
 
 def test_switch_old_starts_nothing_and_never_the_new_runner(box):
+    (box.run_dir / "RUN.json").unlink()  # a new deck: a run the new maker already has resumes on any setting
     done = box.door("--run-dir", str(box.run_dir), setting="old")
     assert done.returncode == 1, done.stdout + done.stderr
-    assert "old engine has been removed" in done.stderr, done.stderr
+    assert "The box switch is set to old" in done.stderr, done.stderr
     assert box.new_runner_said() is None
 
 def test_with_new_the_launcher_starts_the_new_runner_and_loads_no_old_engine_module(box):

@@ -423,13 +423,34 @@ def _runner_python() -> str:
 def _new_runner_switch(run_dir: pathlib.Path):
     """runner/engine_switch.py when the new runner makes this run, else None.
     A run the old engine started (state.json) is never handed to the new one."""
-    if (run_dir / "state.json").is_file():
-        return None
     try:
         switch = importlib.import_module("runner.engine_switch")
     except ImportError:
         return None
-    return switch if switch.engine() == "new" else None
+    return switch if switch.engine() == "new" and not switch.old_deck_words(run_dir) else None
+
+
+def _refuse_old_deck(run_dir: pathlib.Path, session_id: str, doc: dict) -> str:
+    """Block a deck the older slide maker started and can no longer finish; return the plain
+    reason, or "" for any other run. Trying it again would never help, so it is not retried."""
+    pj = _load_presentation_job()
+    if pj is None or getattr(pj, "launcher", None) is not None or _ll.engine_alive(run_dir):
+        return ""
+    try:
+        importlib.import_module("presentation_job.launcher")
+        return ""  # a box that still has the old engine finishes the deck there
+    except ImportError:
+        pass
+    try:
+        said = importlib.import_module("runner.engine_switch").old_deck_words(run_dir)
+    except ImportError:
+        return ""
+    if said:
+        _ll.mark_blocked(run_dir, session_id, _ll.load(run_dir, session_id) or doc,
+                         reason=f"{said} Nothing was started and nothing was spent.",
+                         remediation="start this presentation again as a new deck; this one is left as it is",
+                         notify=True, notifier=_make_notifier())
+    return said
 
 
 def _dispatch_launch(run_dir: pathlib.Path, intake: dict, session_id: str,
@@ -441,7 +462,8 @@ def _dispatch_launch(run_dir: pathlib.Path, intake: dict, session_id: str,
                                submission moves to launching, then completes
                                on the live-worker acknowledgement below.
       "refused_retryable"   -- environment refusal: bounded backoff re-arms.
-      "refused_permanent"   -- permanent refusal: blocked_actionable.
+      "refused_permanent"   -- permanent refusal: blocked_actionable. Also a deck
+                               the older slide maker started (_refuse_old_deck).
       "lease_held"          -- another actor owns the dispatch window; the
                                submission stays launch_pending (a held lease
                                alone is NEVER completion).
@@ -452,6 +474,9 @@ def _dispatch_launch(run_dir: pathlib.Path, intake: dict, session_id: str,
     pj = _load_presentation_job()
     if pj is None:
         return "no_engine", "presentation_job not reachable"
+    said = _refuse_old_deck(run_dir, session_id, doc)
+    if said:
+        return "refused_permanent", said
     launcher = getattr(pj, "launcher", None)
     lease_mod = getattr(pj, "lease", None)
     # The new runner needs no launcher; only an old-engine run still imports it.
@@ -628,6 +653,10 @@ def _drive_submission_claimed(run_dir: pathlib.Path, intake: dict,
         return _out(8, {"verdict": "blocked", "state": _ll.BLOCKED_ACTIONABLE,
                         "detail": doc.get("blocked", {}).get("reason", ""),
                         "remediation": doc.get("blocked", {}).get("remediation", "")})
+    # Before the run-dir record and the board card: nothing is written for a deck that cannot run.
+    said = _refuse_old_deck(run_dir, session_id, doc)
+    if said:
+        return _out(8, {"verdict": "blocked", "state": _ll.BLOCKED_ACTIONABLE, "detail": said})
     # Bounded backoff: not due yet.
     if not _ll.due_for_retry(doc):
         return _out(7, {"verdict": "backoff", "state": doc.get("state"),

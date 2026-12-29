@@ -42,33 +42,7 @@ SCRIPTS = Path(__file__).resolve().parent.parent
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-from presentation_job import launcher  # noqa: E402
 from presentation_job.state import RunLock, StateStore  # noqa: E402
-
-
-def test_launcher_read_engine_pid_falls_back_to_job_lock(tmp_path):
-    """launcher._read_engine_pid reads .job.lock when state.json lacks engine_pid."""
-    run_dir = tmp_path / "run1"
-    run_dir.mkdir()
-    # state.json exists but has no engine_pid
-    (run_dir / "state.json").write_text('{"job": "test"}')
-    # .job.lock has "<pid> <timestamp>" format (what RunLock writes)
-    my_pid = os.getpid()
-    (run_dir / ".job.lock").write_text(f"{my_pid} 1234567890\n")
-
-    pid = launcher._read_engine_pid(run_dir)
-    assert pid == my_pid, f"expected {my_pid} from .job.lock, got {pid}"
-
-
-def test_launcher_read_engine_pid_prefers_state_json(tmp_path):
-    """state.json engine_pid still takes precedence over .job.lock."""
-    run_dir = tmp_path / "run2"
-    run_dir.mkdir()
-    (run_dir / "state.json").write_text('{"engine_pid": 12345}')
-    (run_dir / ".job.lock").write_text("99999 1234567890\n")
-
-    pid = launcher._read_engine_pid(run_dir)
-    assert pid == 12345, f"expected 12345 from state.json, got {pid}"
 
 
 def test_poller_read_engine_pid_finds_state_json_pid(tmp_path):
@@ -88,19 +62,6 @@ def test_poller_read_engine_pid_finds_state_json_pid(tmp_path):
     assert result.stdout.strip() == "4242", (
         f"read_engine_pid returned {result.stdout.strip()!r}, expected '4242'. "
         f"stderr: {result.stderr[-500:]}"
-    )
-
-
-def test_main_runlock_records_engine_pid():
-    """__main__.py's RunLock block sets state['engine_pid'] = os.getpid()."""
-    main_py = SCRIPTS / "presentation_job" / "__main__.py"
-    content = main_py.read_text()
-    # The assignment must be inside the RunLock block after store.load()
-    assert 'state["engine_pid"] = os.getpid()' in content, (
-        "__main__.py does not set state['engine_pid'] = os.getpid()"
-    )
-    assert "store.save(state)" in content, (
-        "__main__.py does not save state after setting engine_pid"
     )
 
 

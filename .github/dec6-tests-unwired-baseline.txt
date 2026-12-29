@@ -26,17 +26,11 @@
 23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_delivery_link.py
 23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_fix92_closeout_gates.py
 23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pd048_receipt_contract.py
-23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pd068_paid_retry_receipt_gate.py
-23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pd092_second_receipt_is_not_latched.py
-23-ai-workforce-blueprint/department-groups/creative-media/23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pd182_repair_receipt_allowance.py
 23-ai-workforce-blueprint/scripts/test-closeout-watchdog-no-client-name.sh
 23-ai-workforce-blueprint/scripts/test-resume-honours-closeout-pause.sh
 23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_delivery_link.py
 23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_fix92_closeout_gates.py
 23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pd048_receipt_contract.py
-23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pd068_paid_retry_receipt_gate.py
-23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pd092_second_receipt_is_not_latched.py
-23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pd182_repair_receipt_allowance.py
 37-zhc-closeout/scripts/test-U072-closeout-installer-state.sh
 37-zhc-closeout/scripts/test-closeout-resume-counter.sh
 37-zhc-closeout/scripts/test-closeout-without-notion.sh

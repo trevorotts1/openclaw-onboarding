@@ -436,10 +436,9 @@ def test_resume_branch_writes_no_sidecar_from_the_poller(tmp_path):
 
 
 # ---- shape parity with the REAL launcher ----------------------------------
-def _launcher_rig(monkeypatch, tmp_path, profile=None):
-    """test_fix11_mode_axis.py's rig: a real child interpreter runs a one-line
-    stub engine, so the launcher's own writer really runs."""
-    from presentation_job import capacity, launcher, resource_profile
+def _client_box(monkeypatch, tmp_path, profile=None):
+    """A box with no detected provider, the client's own profile, and keys that resolve."""
+    from presentation_job import capacity, resource_profile
     cfg = tmp_path / "cfg"
     cfg.mkdir(exist_ok=True)
     if profile is not None:
@@ -456,10 +455,6 @@ def _launcher_rig(monkeypatch, tmp_path, profile=None):
     monkeypatch.setattr(capacity, "measure_working_concurrent",
                         lambda: (0, "stub", True))
     monkeypatch.setattr(model_router, "provider_key_resolves", lambda p: True)
-    monkeypatch.setattr(launcher, "resolve_scripts_dir", lambda: tmp_path)
-    (tmp_path / "presentation_job.py").write_text("import sys; sys.exit(0)\n",
-                                                  encoding="utf-8")
-    return launcher
 
 
 def _wired(provider, models):
@@ -486,42 +481,11 @@ _PROFILE_WITH_PLAN = {
 }
 
 
-def test_both_dispatch_paths_write_the_same_sidecar_shape(monkeypatch, tmp_path):
-    """THE ANTI-DRIFT GUARD. A consumer must not need to know which branch ran.
-
-    This is why the new-intake writer may restate the launcher's dozen lines of
-    assembly rather than share them: the shapes are pinned here, executably, and
-    this fails if EITHER writer's shape moves."""
-    from presentation_job import launch_plan
-    launcher = _launcher_rig(monkeypatch, tmp_path, _PROFILE_WITH_PLAN)
-    left = tmp_path / "left"
-    launcher.dispatch(str(left), client="acme", deck_type="standard",
-                      background=False, mode="ultra")
-    right = tmp_path / "right"
-    right.mkdir(parents=True, exist_ok=True)
-    launch_plan.write_launch_plan(right, "ultra", launch_plan.SOURCE_INTAKE)
-
-    for name in (launch_plan.MODE_PLAN_SIDECAR, launch_plan.MODEL_PLAN_SIDECAR):
-        lp, rp = left / name, right / name
-        assert lp.is_file(), f"the real launcher wrote no {name}"
-        assert rp.is_file(), f"the new-intake branch wrote no {name}"
-        lj = json.loads(lp.read_text(encoding="utf-8"))
-        rj = json.loads(rp.read_text(encoding="utf-8"))
-        assert sorted(lj) == sorted(rj), (name, sorted(lj), sorted(rj))
-    lmode = json.loads((left / launch_plan.MODE_PLAN_SIDECAR).read_text())
-    rmode = json.loads((right / launch_plan.MODE_PLAN_SIDECAR).read_text())
-    assert lmode["mode"] == rmode["mode"] == "ultra"
-    assert lmode["ceiling"] == rmode["ceiling"]
-    # ... and the provenance is the ONE field that legitimately differs.
-    assert lmode["mode_source"] == "--mode"
-    assert rmode["mode_source"] == "intake-slot"
-
-
 def test_routing_stamp_carries_both_models_and_the_thinking_level(monkeypatch,
                                                                   tmp_path):
     """END check #4, verbatim: "routing stamp: both models + thinking max"."""
     from presentation_job import launch_plan
-    _launcher_rig(monkeypatch, tmp_path, _PROFILE_WITH_PLAN)
+    _client_box(monkeypatch, tmp_path, _PROFILE_WITH_PLAN)
     run_dir = tmp_path / "run"
     run_dir.mkdir(parents=True, exist_ok=True)
     launch_plan.write_launch_plan(run_dir, "ultra", launch_plan.SOURCE_INTAKE)
@@ -541,7 +505,7 @@ def test_no_client_model_plan_writes_no_routing_stamp(monkeypatch, tmp_path):
     from presentation_job import launch_plan
     profile = dict(_PROFILE_WITH_PLAN)
     profile.pop("model_plan")
-    _launcher_rig(monkeypatch, tmp_path, profile)
+    _client_box(monkeypatch, tmp_path, profile)
     run_dir = tmp_path / "run"
     run_dir.mkdir(parents=True, exist_ok=True)
     out = launch_plan.write_launch_plan(run_dir, "ultra", launch_plan.SOURCE_INTAKE)
@@ -554,7 +518,7 @@ def test_modes_rollback_writes_no_sidecar_at_all(monkeypatch, tmp_path):
     """PRESENTATION_MODES=0 is the documented rollback: the whole FIX 11
     surface goes inert, sidecar included. Inherited exactly."""
     from presentation_job import launch_plan
-    _launcher_rig(monkeypatch, tmp_path, _PROFILE_WITH_PLAN)
+    _client_box(monkeypatch, tmp_path, _PROFILE_WITH_PLAN)
     monkeypatch.setenv(model_router.MODE_FLAG_ENV, "0")
     run_dir = tmp_path / "run"
     run_dir.mkdir(parents=True, exist_ok=True)

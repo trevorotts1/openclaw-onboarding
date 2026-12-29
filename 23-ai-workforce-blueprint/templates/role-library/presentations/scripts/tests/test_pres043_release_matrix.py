@@ -165,21 +165,17 @@ def test_macos_acceptance_leg(tmp_path):
     # (no state.json anywhere): zero runs scanned is UNDETERMINED (exit 13),
     # never a pass. The run dir itself holds no state.json yet, so the tick
     # must scan a separate empty root.
-    from presentation_job import __main__ as engine_main  # noqa: E402
     from presentation_job import state as engine_state  # noqa: E402
+    from presentation_job.watchdog import watchdog  # noqa: E402
 
     empty_root = tmp_path / "empty-scan-root"
     empty_root.mkdir(parents=True, exist_ok=True)
-    rc = engine_main.main(
-        ["--watchdog", "--scan-root", str(empty_root), "--scan-depth", "3"]
-    )
+    rc = watchdog(empty_root, scan_depth=3)
     assert rc == engine_state.EXIT_WATCHDOG_NO_RUNS
 
     # (b2) Same tick against the root CONTAINING a heartbeat-less run dir:
     # the run is skipped (no heartbeat), exit stays bounded OK, never a hang.
-    rc2 = engine_main.main(
-        ["--watchdog", "--scan-root", str(tmp_path), "--scan-depth", "3"]
-    )
+    rc2 = watchdog(tmp_path, scan_depth=3)
     assert rc2 == engine_state.EXIT_OK
 
     # (c) Small-deck render: PPTX -> PDF (LibreOffice) -> PNG (pdftoppm).

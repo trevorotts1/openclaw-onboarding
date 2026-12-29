@@ -92,8 +92,8 @@ def test_poller_does_not_resume_or_rebuild_an_old_engine_run(tmp_path, box):
     (run / "RUN.json").unlink()
     (run / "state.json").write_text(json.dumps({"job_id": "pj_old", "terminal": "BLOCKED"}))
     code, log = _poll(tmp_path, scripts, run, "new")
-    assert code == 0, log
-    assert "NOT RESUMED" in log and "0 launched, 0 refused" in log, log
+    assert code == 9, log
+    assert "NOT RESUMED" in log and "0 launched, 1 refused" in log, log
     assert "No module named" not in log, log
     assert not (run / "new-runner-note.json").exists()
 

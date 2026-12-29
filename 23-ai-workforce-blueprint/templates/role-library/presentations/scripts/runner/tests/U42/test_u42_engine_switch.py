@@ -76,14 +76,15 @@ def box(tmp_path):
 
 @pytest.mark.parametrize("setting", ["old", "nwe", "NEW", "new runner", "1", "true"])
 def test_old_and_any_other_value_start_nothing_and_say_why(box, setting):
-    (box.run_dir / "state.json").write_text(json.dumps(OLD_STATE))
+    (box.run_dir / "RUN.json").unlink()  # a new deck: a run the new maker already has resumes on any setting
     answer, done = box.call(setting=setting)
     assert answer["back"] == -1 and done.returncode == 0
     assert box.new_starts() == []
-    assert "old engine" in done.stderr and "removed" in done.stderr, done.stderr
+    assert "The box switch is set to old" in done.stderr and "Nothing was started" in done.stderr, done.stderr
 
 @pytest.mark.parametrize("setting", ["nwe", "NEW", "new runner", "1", "true"])
 def test_an_unknown_value_is_named_in_the_log(box, setting):
+    (box.run_dir / "RUN.json").unlink()
     answer, done = box.call(setting=setting)
     said = [l for l in done.stderr.splitlines() if "PRESENTATION_ENGINE" in l]
     assert len(said) == 1, done.stderr
@@ -136,12 +137,13 @@ def test_a_second_start_does_not_make_a_second_runner(box):
 @pytest.mark.parametrize("setting", [None, "", "new", "old"])
 def test_a_folder_the_old_engine_made_is_never_started_by_the_new_runner(box, setting):
     """It holds the old engine's state.json: the old engine is gone, so nothing starts on it."""
+    (box.run_dir / "RUN.json").unlink()
     (box.run_dir / "state.json").write_text(json.dumps(OLD_STATE))
     answer, done = box.call(setting=setting)
     assert answer["back"] == -1
     assert box.new_starts() == [], "the new runner started on an old state.json folder"
     assert json.loads((box.run_dir / "state.json").read_text()) == OLD_STATE
-    assert ("old engine" in done.stderr) or ("PRESENTATION_ENGINE" in done.stderr), done.stderr
+    assert "it must be started again as a new deck. Nothing was started" in done.stderr, done.stderr
 
 # ---- when it cannot start ---------------------------------------------------------------------
 

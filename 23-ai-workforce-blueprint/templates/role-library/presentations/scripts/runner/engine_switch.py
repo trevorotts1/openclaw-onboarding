@@ -22,7 +22,8 @@ from typing import Optional
 SETTING = "PRESENTATION_ENGINE"
 SCRIPTS = Path(__file__).resolve().parents[1]
 PID_FILE = ".engine.pid"  # the launcher, the mini app bridge and the poller already look here
-OLD_DECK_WORDS = ("This deck was started by the older slide maker and has to be finished there.")
+OLD_DECK_WORDS = ("This deck was started by the older slide maker, which is no longer installed, "
+                  "so it must be started again as a new deck.")
 SWITCH_OLD_WORDS = "The box switch is set to old, so the new slide maker does not start on a new deck."
 
 
@@ -53,6 +54,12 @@ def may_start(run_dir) -> Optional[str]:
     if engine() != "new":
         return SWITCH_OLD_WORDS
     return None
+
+
+def old_deck_words(run_dir) -> str:
+    """OLD_DECK_WORDS when the older slide maker started this folder, else "" (asks may_start)."""
+    return OLD_DECK_WORDS if may_start(run_dir) == OLD_DECK_WORDS else ""
+
 
 def running(run_dir) -> bool:
     """True when the runner started on this folder is still alive.
