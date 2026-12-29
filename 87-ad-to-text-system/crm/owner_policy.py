@@ -22,7 +22,7 @@ SCHEMA = "ats.owner-statement.v1"
 STATEMENTS = ["Texting is not blocked for this test contact.",
               "No other bot is answering this test contact."]
 MAX_AGE = 30 * 86400
-PAGES = 10  # shortcut: 1000 messages; a longer conversation is refused until paging is widened
+PAGES = 50  # shortcut: 5,000 messages; a longer conversation is refused until history is read another way
 # Deliberately wide: a wrong refusal is fine for one test contact, a missed stop is not.
 MAYBE_STOP = re.compile(r"stop|unsubscri|cancel|quit|remov|block|spam|opt(?:ed|ing|s)?[\W_]*out", re.IGNORECASE)
 NEGATION = re.compile(r"\b(?:no|not|don'?t)\b", re.IGNORECASE)
@@ -32,6 +32,12 @@ CONTACTING = re.compile(r"text|txt|messag|msg|contact|call", re.IGNORECASE)
 def _might_be_stop(body):
     body = body.replace("\u2019", "'")
     return bool(MAYBE_STOP.search(body) or (NEGATION.search(body) and CONTACTING.search(body)))
+
+
+def _other_channel(row):
+    """Both the number and the label must say this is not a text. A record that is unclear is checked."""
+    kind, label = row.get("type"), row.get("messageType")
+    return type(kind) is int and kind not in (2, 20) and isinstance(label, str) and "SMS" not in label.upper()
 
 
 def _path(campaign):
@@ -115,7 +121,7 @@ def read(api, statement, identity, contact, message, dnd):
                   for row in (message, *rows))  # the by-id read can say more than the list
     # An exact stop is reported as an opt-out. Anything that only might be one gives no claim.
     require(stopped or not any(row.get("direction") != "outbound" and _might_be_stop(row.get("body") or "")
-                               for row in (message, *rows)))
+                               for row in (message, *(r for r in rows if not _other_channel(r)))))
     at = _timestamp(message["dateAdded"])
     answered = any(row.get("direction") == "outbound" and sms_kind(row, webhook=False) is not None
                    and _timestamp(row.get("dateAdded")) >= at for row in rows)
