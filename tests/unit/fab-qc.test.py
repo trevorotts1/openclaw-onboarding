@@ -390,6 +390,38 @@ class TestOneActionShortPage(unittest.TestCase):
                                          capture_output=True, text=True, check=False)
                     self.assertEqual(json.loads(run.stdout)["passed"], passed, run.stdout + run.stderr)
 
+    def _run_scorer(self, scorer, inp):
+        inputs = Path(scorer).parent / "inputs.json"
+        inputs.write_text(json.dumps(inp), encoding="utf-8")
+        run = subprocess.run([sys.executable, str(scorer), "--inputs", str(inputs), "--json"],
+                             capture_output=True, text=True, check=False)
+        return json.loads(run.stdout)["passed"]
+
+    def test_a_template_link_leading_out_of_its_skill_folder_is_refused(self):
+        outside_copy = {**json.loads(_AD_TO_TEXT.read_text(encoding="utf-8")), "name": "outside-copy-not-registered"}
+        with tempfile.TemporaryDirectory() as tmp:
+            scorer = Path(tmp, "shared-utils", "fab_qc.py")
+            scorer.parent.mkdir(parents=True)
+            shutil.copy(_SHARED_UTILS / "fab_qc.py", scorer)
+            outside = Path(tmp, "outside-copy.json")
+            outside.write_text(json.dumps(outside_copy), encoding="utf-8")
+            template = Path(tmp, "ghl-install-pages", "funnel-templates", "lead", "ad-to-text.json")
+            template.parent.mkdir(parents=True)
+            template.symlink_to(outside)
+            # the page claims the outside copy's own shape, which the link made look registered
+            self.assertFalse(self._run_scorer(scorer, _ad_to_text(template=outside_copy)))
+
+    def test_a_skill_folder_that_is_a_link_still_finds_the_registered_template(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scorer = Path(tmp, "skills", "shared-utils", "fab_qc.py")
+            scorer.parent.mkdir(parents=True)
+            shutil.copy(_SHARED_UTILS / "fab_qc.py", scorer)
+            real = Path(tmp, "real-ghl-install-pages", "funnel-templates", "lead")
+            real.mkdir(parents=True)
+            shutil.copy(_AD_TO_TEXT, real / "ad-to-text.json")
+            Path(tmp, "skills", "ghl-install-pages").symlink_to(Path(tmp, "real-ghl-install-pages"), target_is_directory=True)
+            self.assertTrue(self._run_scorer(scorer, _ad_to_text()))
+
     def test_ordinary_page_under_the_registered_template_fails(self):
         self._assert_miss(_ad_to_text({"headline": "Get our free swipe file",
                                        "cta": "Send me the file"}), "button must be")

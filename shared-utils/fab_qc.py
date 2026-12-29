@@ -108,11 +108,19 @@ def _registered_template(root: str) -> str:
     shared-utils on an OpenClaw box, ``ghl-install-pages`` beside it on a 999 box, and
     under ``.claude/skills`` for the two copies inside the 999 checkout."""
     file = os.path.join("funnel-templates", "lead", "ad-to-text.json")
-    paths = [os.path.join(base, skill, file)
-             for base in (root, os.path.join(root, ".claude", "skills"),
-                          os.path.join(root, os.pardir, os.pardir, ".claude", "skills"))
-             for skill in ("06-ghl-install-pages", "ghl-install-pages")]
-    return next((p for p in paths if os.path.isfile(p)), paths[0])
+    folders = [os.path.join(base, skill)
+               for base in (root, os.path.join(root, ".claude", "skills"),
+                            os.path.join(root, os.pardir, os.pardir, ".claude", "skills"))
+               for skill in ("06-ghl-install-pages", "ghl-install-pages")]
+    paths = [os.path.join(folder, file) for folder in folders]
+
+    def inside(folder):
+        # the skill folder may be a link (an installed home links it to the repo);
+        # the template inside it may not lead out of that folder.
+        real_folder = os.path.realpath(folder)
+        return os.path.commonpath([real_folder, os.path.realpath(os.path.join(folder, file))]) == real_folder
+
+    return next((p for p, folder in zip(paths, folders) if os.path.isfile(p) and inside(folder)), paths[0])
 
 
 _ONE_ACTION_TEMPLATE = _registered_template(_REPO_ROOT)
