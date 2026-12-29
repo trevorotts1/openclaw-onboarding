@@ -328,7 +328,8 @@ class ModelRegistry:
                       re.findall(r"(\d+)\s*([PpKk]):\s*[\d.]+\s*credits/s\s*\(\$(\d+(?:\.\d+)?)\)", raw)}
             if parsed:
                 price.pop("amount", None)
-                price.update(amount_by_resolution=parsed, note="Skill 74 listed per-second rates")
+                price.update(amount_by_resolution=parsed, verified=True, source="Skill 74 model list",
+                             note="Skill 74 listed per-second rates")
             return
         if unit == "usd_per_image" and listed.get("unit") == "per-1m-tokens":
             got = ModelRegistry._skill74_picture_price(row.get("id") or entry.get("provider_model_slug"))

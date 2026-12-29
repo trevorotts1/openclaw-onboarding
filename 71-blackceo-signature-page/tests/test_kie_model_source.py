@@ -82,5 +82,53 @@ class KieModelSource(unittest.TestCase):
         self.assertEqual(load("bpr_real", "build_production_request.py")
                          .kie_model_source.default_model("Image to Image"), TODAY_I2I)
 
+    def _run_fixture(self, name):
+        vie = load(name, "verify_installed_e2e.py")
+        run = Path(self.tmp.name) / name
+        vie.build_fixture(run)
+        (run / "copy" / "internal-manuscript.md").write_text(
+            (ROOT / "tests" / "fixtures" / "copy_examples" / "standard-path-b.md").read_text(encoding="utf-8"),
+            encoding="utf-8")
+        return vie, run
+
+    def test_build_production_request_main_resolves_the_default_model_from_the_list(self):
+        _, run = self._run_fixture("bpr_main")
+        os.environ["KIE_LIVE_REGISTRY"] = str(self.fake)
+        out = run / "production-request.json"
+        rc = load("bpr_list", "build_production_request.py").main([
+            "--copy-version", "standard", "--manuscript", str(run / "copy" / "internal-manuscript.md"),
+            "--stage", "visual-mockup", "--out", str(out)])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["model"],
+                         "gpt-image-9/sunburst-image-to-image")
+
+    def test_build_production_request_main_refuses_without_a_list(self):
+        _, run = self._run_fixture("bpr_nolist")
+        os.environ["KIE_LIVE_REGISTRY"] = str(self.fake.with_name("missing.json"))
+        out = run / "production-request.json"
+        rc = load("bpr_nolist", "build_production_request.py").main([
+            "--copy-version", "standard", "--manuscript", str(run / "copy" / "internal-manuscript.md"),
+            "--stage", "visual-mockup", "--out", str(out)])
+        self.assertEqual(rc, 1)
+        self.assertFalse(out.exists())
+
+    def test_verify_installed_e2e_build_resolves_the_model_from_the_list(self):
+        vie, run = self._run_fixture("e2e_list")
+        os.environ["KIE_LIVE_REGISTRY"] = str(self.fake)
+        chk = vie.Check()
+        vie.check_build(ROOT, run, chk, Path(self.tmp.name) / "home")
+        self.assertTrue(chk.ok, chk.report())
+        self.assertEqual(json.loads((run / "production-request.json").read_text(encoding="utf-8"))["model"],
+                         "gpt-image-9/sunburst-image-to-image")
+
+    def test_verify_installed_e2e_build_stops_without_a_list(self):
+        vie, run = self._run_fixture("e2e_nolist")
+        os.environ["KIE_LIVE_REGISTRY"] = str(self.fake.with_name("missing.json"))
+        chk = vie.Check()
+        self.assertIsNone(vie.check_build(ROOT, run, chk, Path(self.tmp.name) / "home"))
+        self.assertEqual(chk.rows, [(False, "build: resolve the Skill 74 image model",
+                                     "Cannot read Skill 74's model list. Install or update Skill 74.")])
+        self.assertFalse((run / "production-request.json").exists())
+
 if __name__ == "__main__":
     unittest.main()

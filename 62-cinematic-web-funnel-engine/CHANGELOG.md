@@ -2,6 +2,7 @@
 ## v2.1.15 - 2026-12-28 - Use listed Skill 74 rates and availability
 
 - Unlisted rows are deprecated. Missing lists cannot verify a local price. Read exact per-image and per-second rates; token-billed images remain unverified for paid calls.
+- Per-second rates copied from Skill 74's list are marked verified (`price.verified=true`, `source="Skill 74 model list"`) so a listed per-second model prices and passes the strict gate; an unpriced resolution still refuses.
 
 ## v2.1.14 - 2026-12-28 - Skill 74's one list replaces the local copies
 

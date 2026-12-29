@@ -339,6 +339,20 @@ class SlugAndPriceResolutionTests(unittest.TestCase):
         self.assertEqual(price["resolved_amount"], 0.175)  # dated fallback constant, Lite 1080p (live catalog 2026-12-26)
         self.assertTrue(price["verified"])
 
+    def test_per_second_model_is_verified_from_skill74_listed_rates(self) -> None:
+        for resolution, amount in (("720p", 0.045), ("1080p", 0.05), ("4k", 0.11)):
+            price = self.registry.price_for("kie-gemini-omni-video", resolution=resolution, strict=True)
+            self.assertEqual(price["resolved_amount"], amount)
+            self.assertTrue(price["verified"])
+        estimate = self.registry.estimate("kie-gemini-omni-video", quantity=8, resolution="720p")
+        self.assertEqual(estimate.unit_price, 0.045)
+        self.assertEqual(estimate.estimated_total, 0.36)
+        self.assertTrue(estimate.verified)
+
+    def test_per_second_model_with_no_resolution_still_refused(self) -> None:
+        with self.assertRaises(base.UnpricedModelError):
+            self.registry.price_for("kie-gemini-omni-video", strict=True)
+
     def test_estimate_verified_model_computes_total_and_stamps_snapshot(self) -> None:
         estimate = self.registry.estimate("kie-veo3-lite", quantity=2, resolution="1080p")
         self.assertEqual(estimate.unit_price, 0.175)
