@@ -1,3 +1,8 @@
+## [v1.0.25] - December 29, 2026
+
+### Changed
+- The F42 shared-file test pins `ghl_builder.py` to the bytes Skill 6 ships after #5117. Tests only: this skill's behaviour is unchanged.
+
 ## [v1.0.24] - December 28, 2026
 
 ### Changed

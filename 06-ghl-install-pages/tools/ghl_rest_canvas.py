@@ -826,6 +826,17 @@ def autosave_body(
     return body
 
 
+def _other_funnel_refusals(page_data: Any, *, funnel_id: str | None = None,
+                           location_id: str | None = None) -> list[str]:
+    """Sections that name a funnel or account other than the one being saved (an empty name is filled on the copy)."""
+    if not isinstance(page_data, dict) or not isinstance(page_data.get("sections"), list):
+        return []
+    return [f"sections[{i}].{key} is not the {key} being saved"
+            for i, section in enumerate(page_data["sections"]) if isinstance(section, dict)
+            for key, want in (("funnelId", funnel_id), ("locationId", location_id))
+            if want and isinstance(section.get(key), str) and section[key].strip()
+            and section[key] != want]
+
 def _autosave_body_with_record(
     funnel_id: str,
     page_data: dict,
@@ -850,6 +861,11 @@ def _autosave_body_with_record(
     if not isinstance(page_data, dict):
         raise TypeError("page_data must be a dict (the editable blob)")
     authorization: dict | None = None
+    if not publish:
+        other = _other_funnel_refusals(page_data, funnel_id=funnel_id, location_id=location_id)
+        if other:
+            # Same words the publish save gives, before any body is built. Publish keeps its own check and order.
+            raise ValueError("REFUSE draft: the page editor could not open this page: " + "; ".join(other))
     if publish:
         # Lazy: a module-level import would cycle (ghl_gate -> ghl_builder -> here).
         import ghl_publish_approval as _pa
@@ -3665,6 +3681,8 @@ def page_autosave(page_id: str, page_data: dict, *, funnel_id: str, page_version
         page_id: The page id (``POST /funnels/builder/autosave/<id>``).
         page_data: The edited (or pristine) blob to save. Never changed: empty
             section ids, and on a draft the missing editor keys, are filled on a copy.
+            A section naming another funnel or account is refused with ValueError,
+            draft or publish, before anything is written.
         funnel_id: The parent funnel id (keyword-only).
         page_version: The numeric ``pageVersion`` read from the record; the body
             sends n+1 (keyword-only).

@@ -109,6 +109,10 @@ class Ledger:
             self.drain()
         return written
 
+    def post(self, event: str, lane: Optional[str] = None, unit: Optional[str] = None, **fields: Any) -> Future:
+        """Hand over one event without writing it now: the main loop's next drain() writes it with the rest."""
+        return self._post(event, lane, unit, **fields)
+
     def drain(self, wait_s: float = 0.0) -> int:
         """Write every waiting event, waiting up to wait_s for the first one. Main loop only.
 
