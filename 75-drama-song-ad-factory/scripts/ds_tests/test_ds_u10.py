@@ -18,7 +18,10 @@ if _s75o.path.isfile(_s75f):
     _s75m.ensure_armed()
 del _s75u, _s75o
 # --- end s75 test isolation ---
+import http.client
 import json
+import ssl
+import subprocess
 import sys
 import time
 import urllib.request
@@ -281,6 +284,47 @@ def test_r_pw_6_a_quiet_call_is_resent_and_the_quiet_limit_doubles(root, monkeyp
     assert any(l["item"] == "item-002" and l["try_no"] == 1 for l in stopped)
     assert any(l["item"] == "item-003" and l["try_no"] == 1 for l in stopped)
 
+
+# ── an https road is called over https, and the key never leaves in the clear ─
+
+def test_an_https_road_is_opened_with_tls_on_443_and_an_http_road_stays_on_80():
+    for url, kind, port in (("https://openrouter.ai/api/v1/models", http.client.HTTPSConnection, 443),
+                            ("http://road.example/v1/models", http.client.HTTPConnection, 80),
+                            ("https://road.example:8443/v1/models", http.client.HTTPSConnection, 8443),
+                            ("http://127.0.0.1:20128/v1/models", http.client.HTTPConnection, 20128)):
+        conn, _ = writers._connection(url, 1)               # nothing is sent until a request
+        assert (type(conn), conn.port) == (kind, port), url
+
+def test_the_model_list_and_the_words_both_come_over_an_https_road(tmp_path, monkeypatch):
+    cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+                    "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+                    "-addext", "keyUsage=critical,digitalSignature,keyCertSign",
+                    "-keyout", str(key), "-out", str(cert)], check=True, capture_output=True)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(cert, key)
+    monkeypatch.setenv("FAKE_ROAD_KEY", "fake-road-key")
+    body = writers.request_body("fake-writer", [{"role": "user", "content": "WRITE item-000"}],
+                                writers.START_LEVEL)
+    with FakeWriter(seconds=0) as writer:
+        accept = writer.server.get_request
+
+        def over_tls():
+            sock, address = accept()
+            return tls.wrap_socket(sock, server_side=True), address
+
+        writer.server.get_request = over_tls
+        pool = writers.Pool(road(writer, url=writer.url.replace("http:", "https:") + "/v1",
+                                 key_env="FAKE_ROAD_KEY"))
+        ask = lambda: writers._stream(pool._url("chat/completions"), pool._head(), body, 5, 5)  # noqa: E731
+        with pytest.raises(writers.Stuck, match="CERTIFICATE_VERIFY_FAILED"):
+            ask()                                           # a road nobody vouches for gets no key
+        assert writer.calls == []
+        monkeypatch.setenv("SSL_CERT_FILE", str(cert))
+        assert [m["id"] for m in pool.models()] == ["fake-writer", "fake-checker"]
+        words, finish, thought = ask()
+    assert (words, finish, thought) == ("Fake words for: WRITE item-000", "stop", "Thinking.")
+    assert len(writer.calls) == 1
 
 # ── R-PW-7: a writer and checker that never agree stop after 6 rewrites ─────
 
