@@ -668,8 +668,8 @@ def install(job: dict, fragment: str, journal: Path, emit) -> dict:
         return {**bindings, "published": True}
 
 
-def _bot_off(job):
-    """Switch the CRM bot off on the v3 agent route the arm step uses, and read it back.
+def _bot_off(job, agent_id=None):
+    """Switch one CRM bot (by default the one in the bindings) off on the v3 agent route the arm step uses, and read it back.
 
     Needs no captured record. Never call managed.py's "agent-arm" to do this: it always writes auto-pilot.
     Writing "off" twice is harmless, so it is not journaled.
@@ -678,7 +678,7 @@ def _bot_off(job):
     bridge.check_location()
     if bridge.routes.get("agentApi") != "v3":
         raise InstallationBlocked("This CRM connection has no way to switch the bot off")
-    agent_id = native_id((job.get("bindings") or {}).get("agentId"))
+    agent_id = native_id(agent_id or (job.get("bindings") or {}).get("agentId"))
     path = "/conversation-ai/agents/" + agent_id
 
     def mode():
@@ -709,7 +709,8 @@ def command(job: dict, journal: Path, emit) -> dict:
     automation is unpublished only within 30 minutes of a sign-in approval; the page is always a hand click.
     A pause that cannot finish tells Command Center how far it got by a fixed code: not_stopped,
     bot_off_published (automation not proven stopped), bot_off_page_up, bot_off_unfinished (page read paused).
-    An external responder has no CRM bot to switch off.
+    An external responder has no CRM bot of its own to switch off. job["bots"] lists every bot still on, old and
+    new; each is tried whatever happens to the others, and job["botsOff"] is left holding those read back off.
     """
     from .plan import external_requested
     if job.get("command") != "pause":
@@ -729,9 +730,20 @@ def command(job: dict, journal: Path, emit) -> dict:
         error.pause_state = code  # worker.py sends this code, never the words or a provider error
         raise error from cause
 
+    own = [] if external else [(job.get("bindings") or {}).get("agentId")]  # the one holding the contacts
+    bots, off = list(dict.fromkeys(own + list(job.get("bots") or []))), []
+
     def bot_off():
-        if not external:
-            _bot_off(job)
+        off.clear()
+        failure = None
+        for bot in bots:
+            try:
+                _bot_off(job, bot)
+                off.append(bot)
+            except Exception as exc:
+                failure = exc
+        if failure:
+            raise failure
 
     try:
         bot_off()  # first; the fresh read below decides what gets reported
@@ -745,8 +757,10 @@ def command(job: dict, journal: Path, emit) -> dict:
     try:
         bot_off()  # never report stopped on an old read: the bot may have been turned on since
     except Exception as exc:
+        job["botsOff"] = list(off)
         ended("agent", "not_stopped", "NOT stopped. The CRM bot could not be shown off, so it may still answer "
               "texts. Turn the bot off, unpublish the automation and take the page down by hand now.", exc)
+    job["botsOff"] = list(off)
     if failed and not unpublished:
         if external:
             raise failed  # no fixed code: Command Center keeps its by-hand notice

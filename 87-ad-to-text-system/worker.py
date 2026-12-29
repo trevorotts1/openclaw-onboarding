@@ -140,6 +140,8 @@ def install_one():
                 stopped.set()
     def final_report(pause_state, **payload):
         # pauseState: the fixed codes Command Center reads (only these, never free text).
+        if job.get("botsOff"):
+            payload["botsOff"] = job["botsOff"]  # which of job["bots"] a pause read back off
         if pause_state:
             try:
                 return report(**payload,pauseState=pause_state)

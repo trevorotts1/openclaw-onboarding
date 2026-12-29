@@ -93,7 +93,7 @@ Pause has four parts. They do not all last as long as a campaign.
 | Part | When it happens |
 | --- | --- |
 | Ad to Text stops answering and claiming new texts; contacts go to a person | Always, the instant Pause is pressed. It is Command Center's own record and needs no sign-in. |
-| The CRM bot is switched off and read back as off | By the box while its captures are under 24 hours old; no sign-in approval is needed. Otherwise, or if it cannot be shown off, Pause says NOT stopped: turn it off by hand. |
+| Every CRM bot the campaign switched on, old and new, is switched off and read back as off | By the box while its captures are under 24 hours old; no sign-in approval is needed. Otherwise, or if one cannot be shown off, Pause says NOT stopped and names it: turn it off by hand. An update that builds a new bot leaves the old one on until Pause. |
 | The automation is unpublished (Skill 44 driver) | By the box only within 30 minutes of a sign-in approval. After that it is a hand click, and Pause says so. |
 | The page is taken down | Always a hand click. No page-pause recipe ships; Pause says the page is still up. |
 

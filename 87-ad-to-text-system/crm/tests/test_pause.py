@@ -40,9 +40,28 @@ class Api:
         return {"id": "bot1", "locationId": "loc", "mode": self.mode}
 
 
+class Bots(Api):
+    """HighLevel with several bots; the named ones refuse the off write."""
+
+    def __init__(self, *refusing, **modes):
+        super().__init__()
+        self.modes, self.refusing = modes or {"bot1": "auto-pilot", "bot2": "auto-pilot"}, refusing
+
+    def request(self, method, path, *, version="v3", body=None, **_):
+        if path == "/locations/loc":
+            return super().request(method, path, version=version)
+        bot = path.rsplit("/", 1)[1]
+        self.log.append(f"{method} {bot}")
+        if method == "PUT":
+            if bot in self.refusing:
+                raise InstallationBlocked("refused by the CRM: private provider detail")
+            self.modes[bot] = body["mode"]
+        return {"id": bot, "locationId": "loc", "mode": self.modes[bot]}
+
+
 class PauseTests(unittest.TestCase):
     @contextlib.contextmanager
-    def box(self, api, *, agent_api="v3", bindings=None):
+    def box(self, api, *, agent_api="v3", bindings=None, bots=None):
         """An installed box with no page-pause, workflow-draft or handoff-active record."""
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -63,6 +82,8 @@ class PauseTests(unittest.TestCase):
             job = {**SCOPE, **IDENTITY, "commandOrigin": IDENTITY["origin"], "version": "ad-to-text.v1",
                    "command": "pause", "commandRevision": 2, "runId": "run", "planDigest": "plan",
                    "answers": {"owner": "o", "backupOwner": "b"}, "bindings": bindings or dict(BINDINGS)}
+            if bots:
+                job["bots"] = bots
             env = {"AD_TO_TEXT_CRM_STATE_DIR": str(root / "state"), "AD_TO_TEXT_CRM_PERMISSION_REVISION": "p1",
                    "AD_TO_TEXT_LOCATION_ID": "loc"}
             with patch.dict(os.environ, env), patch.object(managed, "HighLevel", return_value=api), \
@@ -181,6 +202,24 @@ class PauseTests(unittest.TestCase):
         first, second = self.report(Api(refuse=True), old_center=True)
         self.assertEqual(first["pauseState"], "not_stopped")
         self.assertEqual(second, {"stage": "agent", "state": "blocked", "final": "Needs attention"})
+
+    def test_every_listed_bot_is_switched_off_and_named_as_read_off(self):
+        def finished(job, journal, emit):
+            return {**job["bindings"], "published": False, "lifecycle": "pause"}
+
+        api = Bots()
+        (only,) = self.report(api, lifecycle=finished, bots=["bot1", "bot2"])
+        self.assertEqual(api.modes, {"bot1": "off", "bot2": "off"})
+        self.assertEqual((only["pauseState"], only["botsOff"]), ("off", ["bot1", "bot2"]))
+
+    def test_a_bot_that_will_not_switch_off_never_hides_or_skips_another(self):
+        for refusing, off in (("bot2", ["bot1"]), ("bot1", ["bot2"])):
+            with self.subTest(refusing):
+                api = Bots(refusing)
+                (only,) = self.report(api, bots=["bot1", "bot2"])
+                self.assertEqual({bot: mode for bot, mode in api.modes.items() if mode == "off"}, {off[0]: "off"})
+                self.assertEqual((only["final"], only["pauseState"], only["botsOff"]),
+                                 ("Needs attention", "not_stopped", off))
 
 
 if __name__ == "__main__":
