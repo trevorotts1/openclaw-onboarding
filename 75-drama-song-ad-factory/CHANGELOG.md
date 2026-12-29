@@ -4,9 +4,10 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
-## v2.9.273 - 2026-12-28 - the Drama Studio switch ships ON
+## v2.9.274 - 2026-12-28 - the Drama Studio switch ships ON
 
-- `references/engine-settings.json`: `engine_enabled` is `true` (Trevor's 3:33 PM order, 2026-12-28). A fresh chat now opens on the 16-question Studio card; the old 10-question purpose-flow card stays reachable when the operator sets the switch off on the box.
+- `references/engine-settings.json`: `engine_enabled` is `true` (Trevor's 7:39 PM order, 2026-12-28). A fresh chat now opens on the 16-question Studio card; the old 10-question purpose-flow card stays reachable when the operator sets the switch off on the box.
+- Agent docs corrected to match (F3, F5): `INSTRUCTIONS.md`, `references/choice-card-spec.md` and `SKILL.md` no longer say a new run opens on PURPOSE; `intake_card.conversation` / `new_run_flow` docstrings and the `--purpose-flow` help in `intake_card.py` and `factory.py` say the API does not read the switch and the launcher asks the 16-question card while `engine_enabled` is on.
 - Tests updated for the ON default: `tests/unit/s75-switch-survives.test.py` (shipped default asserts ON; added `test_install_keeps_the_switch_off` / `test_update_keeps_the_switch_off` so a box copy still survives OFF), `scripts/ds_tests/test_ds_u40.py` (A2 ships-ON assert; old-flow baseline runs with an explicit OFF copy), `scripts/ds_tests/test_ds_u18.py` and `test_ds_u24a.py` (fixture pins the switch OFF to walk the legacy purpose-flow card).
 - `scripts/core/engine/writers.py`: the writer pool calls an https road over https on port 443. It opened every road as plain http on port 80, so on OpenRouter the model list and every writing call failed, and a key would have been sent unencrypted. `roads.py` now uses the same connection helper.
 - Tests: `scripts/ds_tests/test_ds_u10.py` (a fake road over TLS); the opening-card tests assert the 16-question card and keep the old card's checks with the switch off.

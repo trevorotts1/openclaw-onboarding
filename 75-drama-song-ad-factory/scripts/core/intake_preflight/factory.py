@@ -6368,11 +6368,13 @@ def _recorded_session_flow(run_dir):
 
 
 def _purpose_flow_for(run_dir, forced):
-    """The card this launcher asks (SPEC B1 / W3-U2). An explicit flag always
-    wins. Otherwise a run that already carries the method record, or a Studio
-    order (a new Drama-to-Demand run by definition), or one that has recorded
-    nothing yet, gets the purpose card; a run with no run folder, and a resumed
-    run, keep the list they have today."""
+    """The purpose-flow answer for the launcher (SPEC B1 / W3-U2). An explicit
+    flag always wins. Otherwise a run that already carries the method record,
+    or a Studio order (a new Drama-to-Demand run by definition), or one that
+    has recorded nothing yet, gets the purpose card; a run with no run folder,
+    and a resumed run, keep the list they have today. Only used when
+    card_session_cli is NOT asking from questions.json: with engine_enabled on
+    (as shipped) a new chat is asked the 16-question questions.json card."""
     if forced is not None:
         return forced
     if not run_dir:
@@ -6645,8 +6647,10 @@ def main(argv=None):
                    default=None,
                    help="Force the purpose card on (SPEC B1): PURPOSE is asked "
                         "first and a confirmed recap writes control/method.json "
-                        "to --run-dir. Default: on for a NEW run, off for a "
-                        "resumed one (W3-U2).")
+                        "to --run-dir. Default: when engine_enabled is off, on "
+                        "for a NEW run and off for a resumed one (W3-U2); when "
+                        "engine_enabled is on (as shipped) a new chat asks the "
+                        "16-question questions.json card instead.")
     c.add_argument("--no-purpose-flow", dest="purpose_flow", action="store_false",
                    help="Keep the pre-method card (a run that started on it).")
     ch = sub.add_parser("character", help="Per-client character library: ask / save / "

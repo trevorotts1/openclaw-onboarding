@@ -2,7 +2,7 @@
 """Skill 75's engine switch survives an update and a reinstall.
 
 FIX 22, lists/drama.md line 4. 75-drama-song-ad-factory/references/engine-settings.json is the
-operator's engine switch: the release ships it true (Trevor's 3:33 PM order, 2026-12-28), and the
+operator's engine switch: the release ships it true (Trevor's 7:39 PM order, 2026-12-28), and the
 operator may turn it off on the box.
 Before the repair:
   - install.sh copied the release over the installed folder, so a reinstall turned the switch

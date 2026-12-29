@@ -257,7 +257,9 @@ def test_a_chat_resume_past_the_intro_keeps_the_old_card_through_the_api(tmp_pat
 
 def test_the_api_and_the_launcher_agree_on_the_default(tmp_path, capsys, monkeypatch):
     """One decision, two entry points: on today's card the default must not
-    depend on which one the caller used. Only the launcher reads the switch."""
+    depend on which one the caller used. Only the launcher reads the switch, so
+    agreement holds with the switch off; with it on (as shipped) the launcher
+    asks the 16-question questions.json card and the API asks the purpose card."""
     run = tmp_path / "run"
     run.mkdir()
     state = run / "run-state.json"
