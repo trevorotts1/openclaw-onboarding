@@ -69,7 +69,7 @@ import wave
 from array import array
 from pathlib import Path
 
-from . import ledger
+from . import decisions, ledger
 
 MODEL_VOICE = "elevenlabs/text-to-dialogue-v3"
 MODEL_SCORE = "ai-music-api/generate"
@@ -267,8 +267,7 @@ def voice_model():
             voices, labels, limit = got
             return {"model": MODEL_VOICE, "voices": voices, "labels": labels,
                     "max_chars": limit, "source": label}
-    raise VoiceListError("No voice list can be read (the one beside this skill, or Skill 74's): "
-                         "neither names elevenlabs/text-to-dialogue-v3, so no voice can be chosen.")
+    raise VoiceListError(decisions.client_line("voice-list-missing"))
 
 
 def assign_voices(speakers, fixed=None, info=None, avoid=()):

@@ -7,6 +7,7 @@ frontmatter `version:` field).
 ## v2.9.274 - 2026-12-28 - Hold incomplete workspace lookups and missing voice lists
 
 - A partial board schema does not use the unscoped lookup. A missing voice list stops voice planning with a plain reason and no voice request.
+- `scripts/core/engine/tv_drama.py` `voice_model`: the missing voice list message reads from `references/client-messages.json` (`voice-list-missing`), so the engine no longer types a client sentence.
 
 ## v2.9.271 - 2026-12-28 - the duplicate copy of the Kie model registry goes; the readers use Skill 74's one list
 
