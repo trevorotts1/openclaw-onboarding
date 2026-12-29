@@ -1,3 +1,9 @@
+## [v2.1.8] - 2026-12-28 - proof 11: expiring link never called finished, several outputs kept
+
+- `kie-slide-submitter.js`: `_downloadFirst` skips a 200 answer whose body is empty; a zero-byte body is not a saved output and must not count as 'done' (the file was written 0 bytes and reconciled as done).
+- `test/security.test.mjs`: new section drives the real `_downloadFirst` against a faithful stubbed fetch (`ok: status===200`): a 410 expired link -> `failed`, never `done`, no file; all links expired -> failed; one good link among several -> done with the good file on disk; a 200 with an empty body -> failed (fails on pre-fix code: got done).
+- Version v2.1.8.
+
 ## [v2.1.5] - 2026-12-28 - K-proof statement 10: duplicate / wrong-client callback and unsafe redirect tests
 
 - `test/security.test.mjs` (132 -> 156 assertions) adds the missing proof for "double, forged or
