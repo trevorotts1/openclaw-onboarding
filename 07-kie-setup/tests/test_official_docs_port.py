@@ -11,7 +11,9 @@ Six checks, no skips, standard library only:
      for a 3-day / three-day / 72-hour retention claim; a planted bad line in
      a temp copy is detected (FAIL), and the shipped kie-setup.skill zip is
      clean too;
-  4. version strings and CHANGELOG entries exist for skills 07, 74, 66, 68;
+  4. skill-version.txt, the SKILL.md front matter and the newest CHANGELOG
+     entry state one and the same version for skills 07, 74, 66, 68 (read
+     from the files, no number typed in here); planted disagreements trip;
   5. qc-kie-setup.sh is report-only: run against a temp box it leaves the box
      byte-identical, and its two planted findings print without mutating;
   6. the settings.json rule (unit KIEX-F1): the old blanket phrase trips,
@@ -97,12 +99,8 @@ FINGERPRINTS = {
     "kie-chat-agents": "f1cbf185",  # f1cbf185af32ff7162dd67d9d257cd527e79846d94cae804e2bb83e08a47e8b0
 }
 
-SKILL_VERSIONS = {
-    "07-kie-setup": "7.2.15",
-    "74-kie-live-adapter": "1.1.36",
-    "66-kie-image": "2.2.21",
-    "68-kie-audio": "2.3.13",
-}
+VERSIONED_SKILLS = ("07-kie-setup", "74-kie-live-adapter", "66-kie-image",
+                    "68-kie-audio")
 
 
 def read(path):
@@ -409,28 +407,68 @@ class TestNoRetentionClaimAnywhere(unittest.TestCase):
 
 
 
+def version_problems(skill_dir):
+    """{file: problem} for each place that disagrees with the skill's version.
+
+    skill-version.txt is the version the updater reads, so it is the one the
+    SKILL.md front matter and the newest CHANGELOG entry must repeat."""
+    stamp = read(os.path.join(skill_dir, "skill-version.txt")).strip()
+    if not re.fullmatch(r"v\d+\.\d+\.\d+", stamp):
+        return {"skill-version.txt": "not vX.Y.Z: %r" % stamp}
+    problems = {}
+    front = read(os.path.join(skill_dir, "SKILL.md")).split("\n---", 1)[0]
+    stated = re.findall(r"(?m)^version: (\S+)\s*$", front)
+    if stated != [stamp]:
+        problems["SKILL.md"] = "front matter states %s, skill-version.txt %s" % (
+            stated, stamp)
+    entries = re.findall(r"(?m)^## \[v?(\d+\.\d+\.\d+)\]",
+                         read(os.path.join(skill_dir, "CHANGELOG.md")))
+    if entries[:1] != [stamp[1:]]:
+        problems["CHANGELOG.md"] = "newest entry is %s, skill-version.txt %s" % (
+            entries[:1], stamp)
+    newest = max((tuple(map(int, e.split("."))) for e in entries), default=())
+    if tuple(map(int, stamp[1:].split("."))) < newest:
+        problems["skill-version.txt"] = "%s is older than CHANGELOG entry %s" % (
+            stamp, newest)
+    return problems
+
+
 class TestVersionsAndChangelogs(unittest.TestCase):
-    """4. version strings and CHANGELOG entries for all four skills."""
+    """4. one version per skill, stated the same in all three places."""
+
+    def _assert_agrees(self, filename):
+        for skill in VERSIONED_SKILLS:
+            with self.subTest(skill=skill):
+                self.assertIsNone(
+                    version_problems(os.path.join(REPO, skill)).get(filename))
 
     def test_skill_version_files(self):
-        for skill, version in SKILL_VERSIONS.items():
-            path = os.path.join(REPO, skill, "skill-version.txt")
-            self.assertEqual(read(path).strip(), "v" + version,
-                             "%s skill-version.txt not v%s" % (skill, version))
+        self._assert_agrees("skill-version.txt")
 
     def test_skill_md_frontmatter(self):
-        for skill, version in SKILL_VERSIONS.items():
-            text = read(os.path.join(REPO, skill, "SKILL.md"))
-            self.assertRegex(
-                text, r"(?m)^version: v%s\s*$" % re.escape(version),
-                "%s SKILL.md frontmatter not v%s" % (skill, version))
+        self._assert_agrees("SKILL.md")
 
     def test_changelog_entries(self):
-        for skill, version in SKILL_VERSIONS.items():
-            text = read(os.path.join(REPO, skill, "CHANGELOG.md"))
-            pattern = r"(?m)^## \[v?%s\]" % re.escape(version)
-            self.assertRegex(text, pattern,
-                             "%s CHANGELOG.md missing a %s entry" % (skill, version))
+        self._assert_agrees("CHANGELOG.md")
+
+    def test_planted_disagreements_trip(self):
+        """Each file changed on its own, and a rollback of all three, trips."""
+        names = ("skill-version.txt", "SKILL.md", "CHANGELOG.md")
+        for skill in VERSIONED_SKILLS:
+            clean = {n: read(os.path.join(REPO, skill, n)) for n in names}
+            real = clean["skill-version.txt"].strip()[1:]
+            plants = {n: {n: clean[n].replace(real, "99.0.0", 1)} for n in names}
+            plants["no newest CHANGELOG.md entry"] = {
+                "CHANGELOG.md": clean["CHANGELOG.md"].replace("## [", "## was [", 1)}
+            plants["all three rolled back"] = {
+                n: clean[n].replace(real, "0.0.1", 1) for n in names}
+            for label, plant in plants.items():
+                with self.subTest(skill=skill, plant=label), \
+                        tempfile.TemporaryDirectory(prefix="kie-ver-") as tmp:
+                    for n, text in dict(clean, **plant).items():
+                        with open(os.path.join(tmp, n), "w", encoding="utf-8") as fh:
+                            fh.write(text)
+                    self.assertTrue(version_problems(tmp), "plant was not caught")
 
 
 class TestQcReportOnly(unittest.TestCase):
