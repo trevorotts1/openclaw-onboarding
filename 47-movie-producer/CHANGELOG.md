@@ -1,5 +1,13 @@
 # Changelog — Skill 47 (Movie Producer / Automated Video Production)
 
+## v15.2.29 - 2026-12-29 - the two copied adapters work on their own again (Docker image, bare OpenMontage clone)
+
+- Fault: on a box with no installed skills (the `Dockerfile` image, a bare clone) the embedded Skill 74 client could not find three files it loads from disk before a paid job, so `kie_image.py` refused every picture (`policy_unavailable`, and behind it `kie_counter_missing`), and `kie_video.py` ran `veo3_lite` instead of the requested `gemini-omni-video`. Boxes with the skills installed were not affected.
+- `scripts/embed_kie_client.py` now generates a third block in `kie_image.py` that carries `shared-utils/prompt_policy.py`, `shared-utils/kie_counter.py` and the one pace file (`75-drama-song-ad-factory/references/speed-limits.json`), byte for byte and hash-stamped. Installed files always win; a broken installed pace file still refuses. `kie_video.py` reads the same block. No band, count or pace is typed in by hand.
+- `kie_image.py` regenerated: the client block carries Skill 74 v1.1.41 (it said v1.1.38; the client text itself was already current).
+- `scripts/test_kie_embedded_client_hashlock.py`: locks the new block to its three sources, and runs the clone checks with an empty HOME, so skills installed on the testing machine can no longer hide this fault. `qc-movie-producer.sh` checks the block is present.
+- When `prompt_policy.py`, `kie_counter.py` or `speed-limits.json` changes, run `python3 47-movie-producer/scripts/embed_kie_client.py`. An existing Docker image must be rebuilt to get the fix.
+
 ## v15.2.25 - 2026-12-26 - Skill 47 picture price: "price unavailable", never a per-token price; Veo fallback veo3_lite
 
 - `kie-adapters/tools/graphics/kie_image.py`: the live list now prices `gpt-image-2-6/sunburst-text-to-image` and `.../sunburst-image-to-image` per 1M tokens, so plain `cmd_preflight(model)` (units=1) quoted a token rate as one picture's price: 900 credits -> `cost_usd` $4.50 (5,400 credits -> $27.00 after the parser fix) and a token-sized preflight demand that refused a 500-credit balance. The wrapper now reads the price unit first: a model whose unit is not a per-picture unit (`per-image` / `per-job`) is reported as price unavailable (`warnings`: "price unavailable: <model> is priced per-1m-tokens, not per picture"), quotes no `cost_usd` (`None`) and skips the token-derived preflight; the run proceeds. A per-picture price preflights exactly as before. Test: `scripts/test_kie_adapter_safety.py` section 4 (red on main with the fixed parser: `cost_usd` 27.0, no price-unavailable warning, 500-credit balance refused; green after).
