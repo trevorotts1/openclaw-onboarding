@@ -2919,7 +2919,7 @@ def _live_build(task: dict, plan: dict, click_list: dict, fields: List[dict],
         if form_url and zhc_custom:
             verify_block = {"preview_url": form_url,
                             "marker": zhc_custom[0]["field_key"],
-                            "page_id": form_id}
+                            "page_id": form_id, "surface": "form"}
         built = {
             "form_id": form_id, "form_name": plan["form_name"], "form_url": form_url,
             "location_id": location_id,  # qc-built-form.sh reads a host page back with it
@@ -2936,9 +2936,11 @@ def _live_build(task: dict, plan: dict, click_list: dict, fields: List[dict],
                                                    "qc-built-form.sh after the F11 splice"}
         if verify_block and _ghl_verify_available():
             import ghl_verify  # type: ignore
-            rec = ghl_verify.verify_page(   # already inside the active browser_session
-                {"step": "form", "surface": "form", "name": plan["form_name"], "page_id": form_id,
-                 "preview_url": verify_block["preview_url"], "marker": verify_block["marker"]},
+            # verify excuses a form page only by the routing record written above.
+            rec = ghl_verify.verify_page(
+                {"step": "form", "surface": verify_block.get("surface"), "name": plan["form_name"],
+                 "page_id": form_id, "preview_url": verify_block["preview_url"],
+                 "marker": verify_block["marker"]},
                 run_dir=evidence_root, live=True)
             verify_result = {"status": "ran", "PASS": bool(rec.get("PASS")),
                              "http": rec.get("http"),

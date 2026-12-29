@@ -581,16 +581,25 @@ def test_the_form_gate_hands_verify_the_account_of_the_run(tmp_path):
         "import json, os\n"
         "def verify_page(page, run_dir, live):\n"
         "    json.dump(page, open(os.path.join(run_dir, 'page.json'), 'w'))\n"
-        "    return {'http': 200, 'marker_in_rendered_dom': True, 'render_errors': []}\n")
+        "    shape = page.get('_shape') or []\n"
+        "    return {'http': 200, 'marker_in_rendered_dom': True, 'render_errors': shape}\n")
+    shutil.copy(os.path.join(_TOOLS_DIR, "ghl_rest_canvas.py"), skill / "tools")
     (root / "routing" / "form-built.json").write_text(json.dumps({
-        "form_id": "FORMfake", "location_id": "LOCfake",
+        "form_id": "PAGEfake", "location_id": "LOCfake",
         "verify": {"page_id": "PAGEfake", "marker": "zhc_x",
-                   "preview_url": "https://www.example.com/preview/PAGEfake"}}))
+                   "preview_url": "https://www.example.com/host"}}))
     env = {k: v for k, v in os.environ.items() if k not in ("CC_TASK_ID", "GHL_LOCATION_ID")}
     done = subprocess.run(["bash", str(skill / "qc-built-form.sh"), str(root)],
                           capture_output=True, text=True, timeout=60, env=env)
     assert done.returncode == 0, done.stderr
     page = json.loads((root / "page.json").read_text())
     assert (page["location_id"], page["page_id"]) == ("LOCfake", "PAGEfake")
-    assert gv._shape_exempt(page) is False  # the host page is a funnel page
-    assert gv._shape_exempt({**page, "preview_url": "https://link.example.com/widget/form/FORMfake"})
+    # A refused host-page shape fails the gate: the form's own record does not excuse a host page.
+    (root / "routing" / "form-built.json").write_text(json.dumps({"form_id": "PAGEfake"}))
+    shape_page = gv._editor_shape_errors  # the host page's shape is checked by the real verifier
+    assert shape_page({"step": "x", "page_id": "PAGEfake", "surface": page["surface"],
+                       "preview_url": page["preview_url"], "page_data": {"sections": []}},
+                      "LOCfake", False, str(root))
+    assert shape_page({"step": "x", "page_id": "PAGEfake", "surface": "form",
+                       "preview_url": "https://link.example.com/widget/form/FORMfake"},
+                      None, False, str(root)) == []

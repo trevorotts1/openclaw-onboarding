@@ -724,6 +724,8 @@ installation. Capability-class mapping and legacy lane detail live in
   rebuild it: save the draft once more with `page_autosave`, which adds the missing
   keys to a page in the standard layout, verify that draft, then publish it. A page
   still refused after that needs a rebuild with `new_page_blob`.
+- **A form, survey, quiz, course or community page** needs no saved page shape: verify
+  excuses it only when the run's own `routing/<kind>-built.json` names it.
 - **Splice guards (`ghl_rest_canvas.html_fragment` / `new_page_blob` / `lint_ghl_fragment`).**
   Head assets are carried into the fragment, never dropped: `<style>`, inline and
   remote `<script>`, remote `<link>` (stylesheet, fonts, preconnect) and the

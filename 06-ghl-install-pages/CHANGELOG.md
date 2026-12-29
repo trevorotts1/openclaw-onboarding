@@ -4,7 +4,7 @@
 - An empty `bgImage` (`{}` or an empty `value`) is refused like a missing one.
 - Verify fails a page whose `location_id` is not the account the run is for. Before, the page's own value replaced it.
 - The LIVE read-back fails a saved page that names another funnel than its own page record.
-- `surface` no longer excuses a page with a funnel id, saved page data or a `/preview/` address from the shape check, and the dispatcher keeps a surface the page names itself. `qc-built-form.sh` passes the account, so a form's host page is read back and checked.
+- Verify no longer accepts a page's own `surface` as proof. It excuses a form, survey, quiz, course or community page only when the run's own routing record in `run_dir` names that page (`form-built.json`, `survey-built.json`, `course-built.json`, `community-built.json`), and never one with a funnel id, saved page data or a `/preview/` address. The survey, form, community and course builders write that record before they verify. With no such record the page is not checked, so it never passes. The dispatcher keeps a surface the page names itself, and `qc-built-form.sh` passes the account, so a form's host page is read back and checked.
 - `tests/test_s06_drive_click_and_instrument.py`: the `-I` test compares each run with what its own interpreter can import, and adds nothing to `sys.path`, so it catches a lost path bootstrap again.
 
 ## [v27.1.146] - 2026-12-28 - Default KIE image model read from Skill 74's one model list

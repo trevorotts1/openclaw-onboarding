@@ -205,12 +205,25 @@ def _verify_entry(**extra):
         fetcher=lambda u, m: {"ok": True, "http": 200, "marker_in_rendered_dom": True})
 
 
-def test_a_page_with_no_page_data_fails_and_exempt_surfaces_pass():
+def test_a_page_with_no_page_data_fails_and_no_surface_settles_it():
     assert _verify_entry()["PASS"] is False
-    for surface in ("funnel", "website"):
+    for surface in ("funnel", "website", *ghl_verify.SHAPE_EXEMPT_SURFACES):
         assert _verify_entry(surface=surface)["PASS"] is False
-    for surface in ghl_verify.SHAPE_EXEMPT_SURFACES:
-        assert _verify_entry(surface=surface)["PASS"] is True
+
+@pytest.mark.parametrize("surface,key", [("form", "form_id"), ("survey", "survey_id"),
+                                         ("quiz", "survey_id"), ("course", "course_slug"),
+                                         ("community", "community_id")])
+def test_the_runs_own_record_excuses_its_form_survey_quiz_course_or_community_page(tmp_path, surface, key):
+    page = {**_BARE, "surface": surface, "page_id": "PAGEfake"}
+    assert ghl_verify._shape_exempt(page, str(tmp_path)) is False  # no record yet
+    record = tmp_path / "routing" / ("survey-built.json" if surface == "quiz" else f"{surface}-built.json")
+    record.parent.mkdir()
+    record.write_text(json.dumps({key: "PAGEfake", "name": "x"}))
+    assert ghl_verify._shape_exempt(page, str(tmp_path)) is True
+    assert ghl_verify._editor_shape_errors(page, None, False, str(tmp_path)) == []
+    assert ghl_verify._shape_exempt({**page, "page_id": "OTHERfake"}, str(tmp_path)) is False
+    assert ghl_verify._shape_exempt(page, "") is False  # a run with no folder records nothing
+    assert ghl_verify._shape_exempt({**page, "funnel_id": "FUNNELfake"}, str(tmp_path)) is False
 
 @pytest.mark.parametrize("sign", [
     {"funnel_id": "FUNNELfake"}, {"page_data": {"sections": []}},
