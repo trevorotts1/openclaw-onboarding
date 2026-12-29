@@ -9,8 +9,8 @@
       "repo": "trevorotts1/openclaw-onboarding"
     },
     {
-      "blob_sha": "e4feb4e3824d83851cc9c33f22e0b1ac9075f01a",
-      "checked_on": "2026-12-26",
+      "blob_sha": "6f76daaebec2cc38db8b63562f8910a9e5144a83",
+      "checked_on": "2026-12-29",
       "description": "Shared prompt-budget enforcer imported by this skill's prompt validation (budget_for / length band enforcement against Skill 74's adapter and registry).",
       "name": "kie-prompt-enforcer",
       "path": "shared-utils/kie_prompt_enforcer.py",
