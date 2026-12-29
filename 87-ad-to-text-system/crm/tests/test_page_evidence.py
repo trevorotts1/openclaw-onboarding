@@ -349,7 +349,7 @@ class MeasuredDraftReadTests(unittest.TestCase):
     def test_the_measured_answer_is_the_saved_draft(self):
         for host in (EDITOR_HOST, "https://services.leadconnectorhq.com", "https://app.example.test"):
             with self.subTest(host):
-                self.assertEqual(self.read(record_reply(), builder_reply(host=host)), ("code", self.SAVED))
+                self.assertEqual(self.read(record_reply(), builder_reply(host=host)), ("code", self.SAVED, page_data()))
 
     def test_any_id_that_is_not_this_page_is_refused(self):
         for key in ("pageId", "stepId", "funnelId", "locationId"):
@@ -388,8 +388,8 @@ class MeasuredDraftReadTests(unittest.TestCase):
                 self.refused("page data was not seen", record_reply(), answer)
 
     def test_the_download_still_works_and_both_must_agree(self):
-        self.assertEqual(self.read(download=page_data()), ("code", self.SAVED))
-        self.assertEqual(self.read(record_reply(), builder_reply(), download=page_data()), ("code", self.SAVED))
+        self.assertEqual(self.read(download=page_data()), ("code", self.SAVED, page_data()))
+        self.assertEqual(self.read(record_reply(), builder_reply(), download=page_data()), ("code", self.SAVED, page_data()))
         self.refused("two copies .* disagree", record_reply(), builder_reply(),
                      download=page_data(pageStyles=":root{--a:b;}"))
         self.refused("different page", record_reply(), builder_reply(builder_data(funnelId="other")),
