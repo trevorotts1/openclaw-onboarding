@@ -5,6 +5,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import time
 
 from .domain import publication_permitted
 from .fence import fenced, require_fence
@@ -155,15 +156,20 @@ def _refresh_external_binding_digest(bindings):
         bindings["bindingDigest"] = _external_binding_digest(bindings)
 
 
-# shortcut: empty. CRM Sender Pro answers on its own, and OpenClaw follow-ups or CRM workflows can send without
-# asking our receiver. Add a responder once do-not-disturb is set on opt-out, or its every send is held.
+# shortcut: empty until the sealed stop check passes. A stop turns on the contact's CRM SMS Do Not Disturb
+# (crm/dnd.py); add "openclaw" then, behind the live proof below. CRM Sender Pro stays off until proven live.
 ARMABLE_RESPONDERS = ()
 
 
-def _require_armable(responder):
-    """The one refusal for every arming route: install and resume, and import adoption."""
+def _require_armable(responder, plan):
+    """The one refusal for every arming route: install, resume and import adoption."""
     if responder not in ARMABLE_RESPONDERS:
         raise InstallationBlocked(f'{responder} cannot be armed: nothing here stops every text after an opt-out')
+    from . import dnd
+    if not dnd.valid_proof(plan.get("locationId"), plan.get("number"), time.time()):
+        raise InstallationBlocked(
+            f'{responder} cannot be armed: this account has no current proof that a stop blocks every text '
+            '(run python3 -m crm.dnd prove CONTACT_ID)')
 
 
 def _require_external_install_responder(job, plan):
@@ -185,7 +191,7 @@ def _require_external_install_responder(job, plan):
             or not isinstance(record.get("scope"), dict)):
         raise InstallationBlocked("Verified external responder binding is incomplete")
     _require_external_responder_binding(plan, record=record)
-    _require_armable(record["conversationResponder"])
+    _require_armable(record["conversationResponder"], plan)
     planned = plan.get("responderBinding")
     if planned is not None and (not isinstance(planned, dict) or digest(planned) != digest(record)):
         raise InstallationBlocked("Frozen responder binding does not match the verified operator binding")
@@ -439,7 +445,7 @@ def reconcile_import(bridge, plan, saved, observed):
         _require_pilot(plan, plan.get("pilot"))
     if external:
         _require_external_responder_binding(plan)
-        _require_armable(plan["conversationResponder"])  # adoption opens the deployment
+        _require_armable(plan["conversationResponder"], plan)  # adoption opens the deployment
         for label, source in (("plan", plan), ("saved", saved)):
             if not isinstance(source, dict):
                 raise InstallationBlocked(f"External {label} binding must be a JSON object")
@@ -668,8 +674,8 @@ def install(job: dict, fragment: str, journal: Path, emit) -> dict:
         return {**bindings, "published": True}
 
 
-def _bot_off(job):
-    """Switch the CRM bot off on the v3 agent route the arm step uses, and read it back.
+def _bot_off(job, agent_id=None):
+    """Switch one CRM bot (by default the one in the bindings) off on the v3 agent route the arm step uses, and read it back.
 
     Needs no captured record. Never call managed.py's "agent-arm" to do this: it always writes auto-pilot.
     Writing "off" twice is harmless, so it is not journaled.
@@ -678,7 +684,7 @@ def _bot_off(job):
     bridge.check_location()
     if bridge.routes.get("agentApi") != "v3":
         raise InstallationBlocked("This CRM connection has no way to switch the bot off")
-    agent_id = native_id((job.get("bindings") or {}).get("agentId"))
+    agent_id = native_id(agent_id or (job.get("bindings") or {}).get("agentId"))
     path = "/conversation-ai/agents/" + agent_id
 
     def mode():
@@ -694,21 +700,34 @@ def _bot_off(job):
             raise InstallationBlocked("The bot still does not read off")
 
 
+PAGE_STILL_UP = ("Bot off. Automation unpublished. The page is still up: unpublish it by hand in the page "
+                 "editor.")
+NOT_PROVEN = ("Bot off. The automation is not proven stopped and the page was not taken down: unpublish both by "
+              "hand.")
+
+
 @fenced
 def command(job: dict, journal: Path, emit) -> dict:
     """Run a lifecycle command. A pause switches the CRM bot off before anything that needs a record.
 
-    A pause that cannot finish tells Command Center how far it got by the last blocked stage:
-    "agent" NOT stopped, "workflow" bot off but automation published, "page" both off.
+    What a pause can do over a whole campaign (crm/README.md has the table): Command Center stops replying
+    always; the bot is switched off and read back while the box holds current (24 hour) captures; a Skill 44
+    automation is unpublished only within 30 minutes of a sign-in approval; the page is always a hand click.
+    A pause that cannot finish tells Command Center how far it got by a fixed code: not_stopped,
+    bot_off_published (automation not proven stopped), bot_off_page_up, bot_off_unfinished (page read paused).
+    An external responder has no CRM bot of its own to switch off. job["bots"] lists every bot still on, old and
+    new; each is tried whatever happens to the others, and job["botsOff"] is left holding those read back off.
     """
     from .plan import external_requested
-    if job.get("command") != "pause" or external_requested(job):
+    if job.get("command") != "pause":
         return _lifecycle(job, journal, emit)
-    unpublished = False
+    external = external_requested(job)
+    unpublished = page_down = False
 
     def seen(name, status, details=None):
-        nonlocal unpublished
+        nonlocal unpublished, page_down
         unpublished = unpublished or (name, status) == ("workflow", "review")
+        page_down = page_down or (name, status) == ("page", "review")
         emit(name, status, details)
 
     def ended(stage, code, words, cause):
@@ -717,8 +736,23 @@ def command(job: dict, journal: Path, emit) -> dict:
         error.pause_state = code  # worker.py sends this code, never the words or a provider error
         raise error from cause
 
+    own = [] if external else [(job.get("bindings") or {}).get("agentId")]  # the one holding the contacts
+    bots, off = list(dict.fromkeys(own + list(job.get("bots") or []))), []
+
+    def bot_off():
+        off.clear()
+        failure = None
+        for bot in bots:
+            try:
+                _bot_off(job, bot)
+                off.append(bot)
+            except Exception as exc:
+                failure = exc
+        if failure:
+            raise failure
+
     try:
-        _bot_off(job)  # first; the fresh read below decides what gets reported
+        bot_off()  # first; the fresh read below decides what gets reported
     except Exception:
         pass
     failed = result = None
@@ -727,14 +761,21 @@ def command(job: dict, journal: Path, emit) -> dict:
     except Exception as exc:
         failed = exc
     try:
-        _bot_off(job)  # never report stopped on an old read: the bot may have been turned on since
+        bot_off()  # never report stopped on an old read: the bot may have been turned on since
     except Exception as exc:
+        job["botsOff"] = list(off)
         ended("agent", "not_stopped", "NOT stopped. The CRM bot could not be shown off, so it may still answer "
-              "texts. Turn the bot off and unpublish the automation by hand now.", exc)
-    if failed and unpublished:
-        ended("page", "bot_off_unfinished", "Bot off and automation unpublished, but the pause did not finish", failed)
+              "texts. Turn the bot off, unpublish the automation and take the page down by hand now.", exc)
+    job["botsOff"] = list(off)
+    if failed and not unpublished:
+        if external:
+            raise failed  # no fixed code: Command Center keeps its by-hand notice
+        ended("workflow", "bot_off_published", NOT_PROVEN, failed)
+    if failed and not page_down:
+        # No page-pause click recipe ships, so this is where a shipped pause of a published page ends.
+        ended("page", "bot_off_page_up", PAGE_STILL_UP, failed)
     if failed:
-        ended("workflow", "bot_off_published", "Bot off, automation still published, unpublish by hand", failed)
+        ended("page", "bot_off_unfinished", "Bot off and automation unpublished, but the pause did not finish", failed)
     return result
 
 
@@ -880,6 +921,8 @@ def _lifecycle(job: dict, journal: Path, emit) -> dict:
             try:
                 _operation(state, bridge, "page-pause", plan, bindings, {"pausedNotice": True}, (),
                            expected_id=bindings["pageId"])
+                if action == "pause":
+                    emit("page", "review", {"command": action})  # the page now reads paused
             finally:
                 # A stale page approval must not strand a conversation with automation.
                 if not external:

@@ -97,6 +97,7 @@ def validate(binding, *, scope, permission, company, tenant, installation, now=N
         verify(os.environ.get('AD_TO_TEXT_SESSION_BOARD_DB',''),os.environ.get('AD_TO_TEXT_SESSION_APPROVAL_ID',''),result,tenant,result['ownerSubject'])
         return result
     require(os.environ.get('AD_TO_TEXT_PILOT_ONLY')=='1')
+    from pilot_permissions import PILOT_OBSERVATION_SECONDS
     now = time.time() if now is None else now
     require(isinstance(binding,dict) and set(binding)=={'schema','scope','permissionRevision','ownerSubject','observed','observedAt','expiresAt','evidenceRef','grant','permissions'})
     observed=binding['observed']; subject=binding['ownerSubject']; stamp=binding['observedAt']; expiry=binding['expiresAt']
@@ -118,8 +119,8 @@ def validate(binding, *, scope, permission, company, tenant, installation, now=N
             and isinstance(binding['evidenceRef'],str) and bool(binding['evidenceRef'].strip())
             and isinstance(observed,dict) and observed.get('schema')=='ats.managed-permissions.v1'
             and observed.get('pilotOnly') is True
-            and type(stamp) is int and type(expiry) is int and 0<=now-stamp<=1800
-            and now<expiry<=stamp+1800)
+            and type(stamp) is int and type(expiry) is int and 0<=now-stamp<=PILOT_OBSERVATION_SECONDS
+            and now<expiry<=stamp+PILOT_OBSERVATION_SECONDS)
     require(isinstance(permission,str) and re.fullmatch(r'managed-[a-f0-9]{64}',permission) is not None
             and binding['permissionRevision']==permission and 'managed-'+digest(observed)==permission
             and observed.get('locationId')==scope.get('locationId')

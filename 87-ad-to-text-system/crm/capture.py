@@ -41,8 +41,11 @@ SESSION_FIELDS = ("principalBinding", "reference", "workflowFolderName", "workfl
                   "folderEvidenceRef")
 # When the assistant stops and what it says last, in one place. The activation check accepts only
 # crm.plan's STOP_TRIGGER and CLOSING_MESSAGE; a test compares these with them once they exist.
-STOP = {"stopBotTriggerCondition": "The customer clearly refuses, asks to stop, or says they need nothing else",
-        "stopBotExamples": ["stop", "not interested"],
+STOP = {"stopBotTriggerCondition": "The customer refuses, asks to stop or not be texted, says wrong number or wrong "
+                                   "person, or writes anything that is not clearly a normal reply about the offer. "
+                                   "If unsure, stop and say nothing.",
+        "stopBotExamples": ["stop", "not interested", "please stop texting me", "leave me alone", "wrong number",
+                            "take me off this list", "opt me out"],
         "finalMessage": "Got it. I'll stop replying here."}
 NO_PIN = ("'guardCredentialSha256' in the answers file: the 64-character SHA-256 fingerprint of the saved "
           "credential on the reply safety check (authorization.data.token on the saved guard step). It comes "
@@ -275,6 +278,9 @@ def _clock(text):
 
 def working_hours(answer):
     """'always', or {"mon": ["09:00", "17:00"], ...} with closed days left out."""
+    if isinstance(answer, str) and " ".join(answer.split()).lower() in (
+            "24/7", "24 hours", "24 hours a day", "00:00 to 24:00"):
+        answer = "always"
     require(answer == "always" or (isinstance(answer, dict) and answer and set(answer) <= set(DAYS)
                                    and all(isinstance(v, list) and len(v) == 2 for v in answer.values())),
             "Answer 'workingHours' with \"always\" or days such as {\"mon\": [\"09:00\", \"17:00\"]}.")
