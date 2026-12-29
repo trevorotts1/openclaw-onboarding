@@ -34,9 +34,10 @@ Skill 74 client travels inside `kie_image.py` as a generated, hash-locked block
 (`# >>> BEGIN EMBEDDED SKILL-74 CLIENT ... # <<< END`), and `kie_video.py` reads it from its
 sibling `tools/graphics/kie_image.py` (same relative layout in the skill and in the clone).
 When Skill 74 is installed beside the skills (`~/.openclaw/skills/74-kie-live-adapter`), the
-adapters use it instead. No installer or Dockerfile change is needed: the two `cp` lines below
-carry everything. After any change to Skill 74's `kie_live_adapter.py`, regenerate the block
-with `python3 47-movie-producer/scripts/embed_kie_client.py`.
+adapters use it instead. A second generated block (`EMBEDDED SHARED-UTILS`) carries the prompt
+policy, the pace counter and the pace file the client needs before it sends a paid job. No
+installer or Dockerfile change is needed: the two `cp` lines below carry everything. After any change to Skill 74's `kie_live_adapter.py` or those shared
+files, regenerate the blocks with `python3 47-movie-producer/scripts/embed_kie_client.py`.
 
 ---
 
