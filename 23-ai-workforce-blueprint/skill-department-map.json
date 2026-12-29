@@ -1223,7 +1223,7 @@
    "slug": "kie-video",
    "name": "kie-video",
    "client_facing": false,
-   "description": "Setup/reference: KIE video generation via the KIE.ai API; owns model selection across 35 models (Wan 3.0/2.7, Kling 3.0 Omni/3.0/2.6/2.5 Turbo, PixVerse V6, MiniMax H3, HappyHorse 1.1/1.0, HappyWan Video, Gemini Omni Video, Veo 3.1 Lite Dedicated, Agnes Video 3.0 Preview), payload validation against a machine-readable registry, prompt sizing against published limits, async task dispatch with callbacks or polling, and real visual QC.",
+   "description": "Setup/reference: KIE video generation via the KIE.ai API; owns model selection across 34 models (Wan 3.0/2.7, Kling 3.0 Omni/3.0/2.6/2.5 Turbo, PixVerse V6, MiniMax H3, HappyHorse 1.1/1.0, HappyWan at 480P, Veo 3.1 Lite Dedicated, Agnes Video 3.0 Preview), payload validation against a machine-readable registry, prompt sizing against published limits, async task dispatch with callbacks or polling, and real visual QC.",
    "dept_owner": "openclaw-maintenance",
    "intent_triggers": [],
    "execution_sops": []

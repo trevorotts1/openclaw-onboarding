@@ -42,7 +42,7 @@ trap 'kill "${MOCK_PID:-}" 2>/dev/null; rm -rf "$WORK"' EXIT
 # Modes via the X-Test-Mode header on createTask are not used; instead the mock
 # reads a control file each request so a single server serves all scenarios.
 MODE_FILE="$WORK/mode"
-REFLOG="$WORK/job-image-urls.log"   # every image_urls array the job was given
+REFLOG="$WORK/job-image-urls.log"   # every reference_image_urls array the job was given
 UPLOG="$WORK/uploads.log"            # every upload the script performed
 PROMPTLOG="$WORK/job-prompts.log"    # every prompt the job was given (BU-76)
 : > "$REFLOG"; : > "$UPLOG"; : > "$PROMPTLOG"
@@ -96,7 +96,7 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, {"success": True, "code": 200,
                 "data": {"downloadUrl": "http://%s/hosted/%s" % (self.headers["Host"], fn)}})
         if p == "/api/v1/jobs/createTask":
-            imgs = (body.get("input", {}) or {}).get("image_urls", [])
+            imgs = (body.get("input", {}) or {}).get("reference_image_urls", [])
             with open(REFLOG, "a") as f: f.write(json.dumps(imgs) + "\n")
             prompt = (body.get("input", {}) or {}).get("prompt", "")
             with open(PROMPTLOG, "a") as f: f.write(json.dumps({"prompt": prompt}) + "\n")
@@ -181,7 +181,7 @@ run_script() {
   HOME="$WORK/nohome" \
   ZHC_STATE_FILE="$STATE" ZHC_LOG_FILE="$LOG" \
   KIE_API_KEY="zhc-test-key-0123456789" KIE_UPLOAD_BASE="$BASE" KIE_API_BASE="$BASE" \
-  ZHC_CELEBRATION_VIDEO_MODEL="gemini-omni-video" \
+  ZHC_CELEBRATION_VIDEO_MODEL="happywan/video" \
   ZHC_VIDEO_POLL_TIMEOUT_SEC=30 \
   OC_ROOT_OVERRIDE="$OC/.openclaw" \
   bash "$TARGET" >"$WORK/run.out" 2>&1
@@ -206,13 +206,13 @@ jq -n --arg i1 "file://$ORG_PNG" --arg i1l "$ORG_PNG" \
     infographic1Url:$i1, infographic1LocalPath:$i1l}' > "$STATE"
 rc=$(HOME="$WORK/nohome" ZHC_STATE_FILE="$STATE" ZHC_LOG_FILE="$LOG" \
   KIE_API_KEY="zhc-test-key-0123456789" KIE_UPLOAD_BASE="$BASE" KIE_API_BASE="$BASE" \
-  ZHC_CELEBRATION_VIDEO_MODEL="gemini-omni-video" ZHC_VIDEO_POLL_TIMEOUT_SEC=30 \
+  ZHC_CELEBRATION_VIDEO_MODEL="happywan/video" ZHC_VIDEO_POLL_TIMEOUT_SEC=30 \
   bash "$TARGET" >"$WORK/t1.out" 2>&1; echo $?)
 
 if [[ "$rc" == "0" ]]; then pass "T1: script exited 0 (success)"; else fail "T1: script exited $rc"; info "$(tail -5 "$WORK/t1.out")"; fi
 # The base64 uploader must have been called for the local file.
 if grep -q '^base64' "$UPLOG"; then pass "T1: local file:// reference was base64-uploaded to public host"; else fail "T1: local reference was NOT uploaded"; info "$(cat "$UPLOG")"; fi
-# The image_urls handed to the job must be the mock-hosted http URL, never file://.
+# The reference_image_urls handed to the job must be the mock-hosted http URL, never file://.
 job_imgs=$(tail -1 "$REFLOG")
 if echo "$job_imgs" | grep -q "$BASE/hosted/"; then pass "T1: job received the public hosted URL as reference"; else fail "T1: job did not get public URL"; info "imgs=$job_imgs"; fi
 if echo "$job_imgs" | grep -q "file://"; then fail "T1: a file:// URL LEAKED into the video request"; else pass "T1: NO file:// URL reached the video request (guaranteed public)"; fi
@@ -229,7 +229,7 @@ jq -n --arg i1 "file://$ORG_PNG" --arg i1l "$ORG_PNG" \
     infographic1Url:$i1, infographic1LocalPath:$i1l}' > "$STATE"
 rc=$(HOME="$WORK/nohome" ZHC_STATE_FILE="$STATE" ZHC_LOG_FILE="$LOG" \
   KIE_API_KEY="zhc-test-key-0123456789" KIE_UPLOAD_BASE="$BASE" KIE_API_BASE="$BASE" \
-  ZHC_CELEBRATION_VIDEO_MODEL="gemini-omni-video" ZHC_VIDEO_POLL_TIMEOUT_SEC=30 \
+  ZHC_CELEBRATION_VIDEO_MODEL="happywan/video" ZHC_VIDEO_POLL_TIMEOUT_SEC=30 \
   bash "$TARGET" >"$WORK/t2.out" 2>&1; echo $?)
 
 if [[ "$rc" == "0" ]]; then pass "T2: recovered from image-fetch failure and exited 0"; else fail "T2: did not recover (rc=$rc)"; info "$(tail -8 "$WORK/t2.out")"; fi
@@ -249,7 +249,7 @@ jq -n --arg i1 "https://tempfile.aiquickdraw.com/abc/expired-org.png" \
     infographic1Url:$i1, infographic1LocalPath:""}' > "$STATE"
 rc=$(HOME="$WORK/nohome" ZHC_STATE_FILE="$STATE" ZHC_LOG_FILE="$LOG" \
   KIE_API_KEY="zhc-test-key-0123456789" KIE_UPLOAD_BASE="$BASE" KIE_API_BASE="$BASE" \
-  ZHC_CELEBRATION_VIDEO_MODEL="gemini-omni-video" ZHC_VIDEO_POLL_TIMEOUT_SEC=30 \
+  ZHC_CELEBRATION_VIDEO_MODEL="happywan/video" ZHC_VIDEO_POLL_TIMEOUT_SEC=30 \
   bash "$TARGET" >"$WORK/t3.out" 2>&1; echo $?)
 if [[ "$rc" == "0" ]]; then pass "T3: exited 0 with an existing public URL"; else fail "T3: exited $rc"; info "$(tail -5 "$WORK/t3.out")"; fi
 if grep -q '^url' "$UPLOG"; then pass "T3: existing http URL was re-hosted via file-url-upload"; else fail "T3: existing URL was NOT re-hosted"; info "$(cat "$UPLOG")"; fi
@@ -268,7 +268,7 @@ jq -n --arg i1 "$PUBURL" \
     infographic1Url:$i1, infographic1LocalPath:""}' > "$STATE"
 rc=$(HOME="$WORK/nohome" ZHC_STATE_FILE="$STATE" ZHC_LOG_FILE="$LOG" \
   KIE_API_KEY="zhc-test-key-0123456789" KIE_UPLOAD_BASE="$BASE" KIE_API_BASE="$BASE" ZHC_REHOST_PUBLIC_REFS=0 \
-  ZHC_CELEBRATION_VIDEO_MODEL="gemini-omni-video" ZHC_VIDEO_POLL_TIMEOUT_SEC=30 \
+  ZHC_CELEBRATION_VIDEO_MODEL="happywan/video" ZHC_VIDEO_POLL_TIMEOUT_SEC=30 \
   bash "$TARGET" >"$WORK/t4.out" 2>&1; echo $?)
 job_imgs=$(tail -1 "$REFLOG")
 if echo "$job_imgs" | grep -q "$PUBURL"; then pass "T4: with re-host disabled, the public URL passed through unchanged"; else fail "T4: public URL not passed through"; info "imgs=$job_imgs"; fi
@@ -284,7 +284,7 @@ jq -n --arg i1 "file://$ORG_PNG" --arg i1l "$ORG_PNG" \
     infographic1Url:$i1, infographic1LocalPath:$i1l}' > "$STATE"
 rc=$(HOME="$WORK/nohome" ZHC_STATE_FILE="$STATE" ZHC_LOG_FILE="$LOG" \
   KIE_API_KEY="zhc-test-key-0123456789" KIE_UPLOAD_BASE="$BASE" KIE_API_BASE="$BASE" \
-  ZHC_CELEBRATION_VIDEO_MODEL="gemini-omni-video" ZHC_VIDEO_POLL_TIMEOUT_SEC=30 \
+  ZHC_CELEBRATION_VIDEO_MODEL="happywan/video" ZHC_VIDEO_POLL_TIMEOUT_SEC=30 \
   bash "$TARGET" >"$WORK/t5.out" 2>&1; echo $?)
 # Genuine non-recoverable failure: script exits non-zero. run-closeout.sh's
 # run_step catches this and marks STEP_VIDEO_STATUS=failed -> soft "deferred".
@@ -299,7 +299,7 @@ if grep -q 'ensure_public_url' "$TARGET"; then pass "T6: ensure_public_url() pre
 if grep -q 'kie74_upload_file' "$TARGET" && grep -q 'kie74_upload_url' "$TARGET"; then pass "T6: both uploads go through Skill 74 (upload --file / --url)"; else fail "T6: Skill 74 upload wiring missing"; fi
 LIB="$SCRIPT_DIR/lib-kie74.sh"
 if ! grep -qE 'api\.kie\.ai|redpandaai|Authorization: Bearer|recordInfo|jobs/createTask' "$TARGET" "$LIB"; then pass "T6: no KIE host, endpoint or auth header in the script or its lib (one KIE path)"; else fail "T6: a second KIE client crept back in"; fi
-if grep -qE 'INFOGRAPHIC1_URL" == https://\*' "$TARGET" || grep -q '== https://\*' "$TARGET"; then pass "T6: https-only guard on image_urls (no non-https reference ever sent)"; else fail "T6: https-only guard missing"; fi
+if grep -qE 'INFOGRAPHIC1_URL" == https://\*' "$TARGET" || grep -q '== https://\*' "$TARGET"; then pass "T6: https-only guard on reference_image_urls (no non-https reference ever sent)"; else fail "T6: https-only guard missing"; fi
 if grep -qi 'image fetch failed' "$TARGET"; then pass "T6: image-fetch-failed transient classification present"; else fail "T6: image-fetch transient handling missing"; fi
 
 # ==========================================================================
@@ -314,7 +314,7 @@ jq -n --arg i1 "file://$ORG_PNG" --arg i1l "$ORG_PNG" --arg cn "Smith & Sons | C
     infographic1Url:$i1, infographic1LocalPath:$i1l}' > "$STATE"
 rc=$(HOME="$WORK/nohome" ZHC_STATE_FILE="$STATE" ZHC_LOG_FILE="$LOG" \
   KIE_API_KEY="zhc-test-key-0123456789" KIE_UPLOAD_BASE="$BASE" KIE_API_BASE="$BASE" \
-  ZHC_CELEBRATION_VIDEO_MODEL="gemini-omni-video" ZHC_VIDEO_POLL_TIMEOUT_SEC=30 \
+  ZHC_CELEBRATION_VIDEO_MODEL="happywan/video" ZHC_VIDEO_POLL_TIMEOUT_SEC=30 \
   bash "$TARGET" >"$WORK/t7.out" 2>&1; echo $?)
 if [[ "$rc" == "0" ]]; then pass "T7: exited 0 with & and | in the company name"; else fail "T7: exited $rc"; info "$(tail -5 "$WORK/t7.out")"; fi
 req_prompt=$(tail -1 "$PROMPTLOG" | jq -r '.prompt // empty')

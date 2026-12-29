@@ -177,7 +177,7 @@ configuration change.
    prompt, keeping it at 95-100% of the model's maximum so the style-bible
    block stays whole.
 5. Compute the shot plan from the chosen model's maximum shot length (15 s
-   for MiniMax H3, 8 s for Veo 3.1, 10 s for Gemini Omni Flash). Never fix a
+   for MiniMax H3, 8 s for Veo 3.1, 45 s for HappyWan). Never fix a
    shot count per length.
 6. Reserve the ceiling in `scripts/core/spend_ledger.py` before the first
    paid submission.

@@ -6,11 +6,13 @@
 #      and the client logo still carry through.
 #   2. minimax-h3/text-to-video       prompt only; also the FIRST attempt when no reference
 #      picture could be made public (the reference route requires at least one).
-#   3. gemini-omni-video              the previous default, kept as the last backstop.
-# Three things a name-only switch breaks, all handled below: Gemini Omni needs duration as a
-# STRING and H3 a whole NUMBER; H3's prompt floor is 5,000 characters (Skill 74 refuses a
-# shorter paid submit), so the H3 routes use templates/minimax-h3-prompt.txt; and a supplied
-# short celebration clip (<=15s) goes through reference_audio_urls (decision 4).
+#   3. happywan/video                 the last backstop, at 480P (owner order 2026-12-29: it
+#      replaces Gemini Omni; a saved setting naming Gemini Omni runs as this).
+# H3's prompt floor is 5,000 characters (Skill 74 refuses a shorter paid submit), so the H3
+# routes use templates/minimax-h3-prompt.txt; a supplied short celebration clip (<=15s) goes
+# through reference_audio_urls (decision 4).
+# KNOWN LIMIT: templates/veo-prompt.txt (about 2,000 characters) is under the floor of the
+# backstop (16,000), so Skill 74 refuses attempt 3 before any spend. It was so with Gemini Omni.
 #   OVERRIDE: ZHC_CELEBRATION_VIDEO_MODEL keeps the old order: that model twice, then H3_PRIMARY.
 #
 # KIE transport: every call (upload, createTask, poll, download) is Skill 74's CLI via lib-kie74.sh; Skill 74
@@ -20,9 +22,9 @@
 # Env overrides:
 #   ZHC_CELEBRATION_VIDEO_MODEL  default: minimax-h3/reference-to-video
 #                                accepts:  minimax-h3/reference-to-video | minimax-h3/text-to-video
-#                                          | gemini-omni-video
-#   ZHC_VIDEO_DURATION           default: 8 (H3, Gemini Omni and Veo)
-#                                H3: whole number 4-15. Gemini Omni: 4/6/8/10 (sent as a string).
+#                                          | happywan/video
+#   ZHC_VIDEO_DURATION           default: 8
+#                                H3: whole number 4-15. HappyWan: whole number 2-45.
 #                                Other models: 4, 6 or 8.
 #   ZHC_CELEBRATION_VIDEO_ASPECT default: 16:9. Accepts 16:9 or 9:16.
 #   ZHC_CELEBRATION_AUDIO_URL    default: empty. One optional clip of 15s or less, public or
@@ -33,16 +35,16 @@
 #                                aborted before completion on a prior run.
 #
 # v10.X.4 fixes (2026-05-26 closeout postmortem):
-#   - submit_gemini_omni() now always sets aspect_ratio (KIE 422 fix)
+#   - the request builder always sets aspect_ratio (KIE 422 fix)
 #   - VEO poll timeout bumped to 1800s + transient 500 retry (max 3)
 #
 # PUBLIC-REFERENCE-IMAGE fix (2026-06-20 closeout postmortem -- recurring
-# "Gemini Omni: Image fetch failed" across multiple recent closeouts):
+# "Image fetch failed" across multiple recent closeouts):
 #   ROOT CAUSE: the reference images handed to the video model were not
-#   reliably reachable by KIE/Gemini's own servers. The org-chart infographic
+#   reliably reachable by KIE's own servers. The org-chart infographic
 #   (infographic1Url) is rendered LOCALLY and stored as a file:// path; the
 #   AI-generated infographics are stored as KIE tempfile.* URLs that auto-delete
-#   after a few days and whose CDN the Gemini Omni backend intermittently
+#   after a few days and whose CDN the model backend intermittently
 #   cannot fetch. file:// was silently dropped (losing the brand reference) and
 #   tempfile URLs were passed verbatim with NO retry -> "Image fetch failed".
 #   FIX: ensure_public_url() now GUARANTEES every reference image is a fresh,
@@ -51,7 +53,7 @@
 #     - existing http(s) URL     -> KIE re-host (Skill 74 `upload --url`), so an expired
 #                                   or flaky tempfile becomes a fresh KIE-hosted
 #                                   URL the model can fetch.
-#   Both uploaders retry-with-backoff. submit_gemini_omni()/poll also treat
+#   Both uploaders retry-with-backoff. The job run also treats
 #   "image fetch failed" as a transient and retry. Uploaded files are
 #   retained ~3 days -- ample for the closeout window. If a reference still can't
 #   be made public, it is simply OMITTED (the video renders prompt-only) rather
@@ -78,7 +80,7 @@ fi
 STATE_FILE="${ZHC_STATE_FILE:-$OC_ROOT/workspace/.workforce-build-state.json}"
 LOG_FILE="${ZHC_LOG_FILE:-$OC_ROOT/workspace/.zhc-closeout.log}"
 SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# Gemini Omni / Veo share the original prompt; the H3 routes need their own (5,000-char floor).
+# HappyWan uses the original prompt; the H3 routes need their own (5,000-char floor).
 TEMPLATE="$SKILL_DIR/templates/veo-prompt.txt"
 TEMPLATE_H3="$SKILL_DIR/templates/minimax-h3-prompt.txt"
 STEP_LABEL="celebration-video"
@@ -138,7 +140,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-kie74.sh"
 # ----------------------------------------------------------------------
 # PUBLIC REFERENCE IMAGE RESOLUTION (2026-06-20 "Image fetch failed" fix)
 #
-# The video model (Gemini Omni via KIE) downloads each reference image from
+# The video model (via KIE) downloads each reference image from
 # its OWN servers. So every reference MUST be a publicly reachable https URL.
 # Two failure modes we have to defeat:
 #   1. file:// / on-disk path  -> not reachable by anyone but this box.
@@ -314,7 +316,7 @@ if [[ -n "${ZHC_CELEBRATION_AUDIO_URL:-}" && "${ZHC_CELEBRATION_AUDIO_URL}" != "
     log "WARN" "celebration audio could not be made public; dropping it"
   fi
 fi
-# The H3 routes need their own prompt; the Gemini one is refused below the 5,000-char floor.
+# The H3 routes need their own prompt; the original one is refused below the 5,000-char floor.
 if [[ ! -f "$TEMPLATE_H3" ]]; then
   log "ERROR" "H3 video prompt template missing: $TEMPLATE_H3"
   exit 1
@@ -345,6 +347,11 @@ PROMPT_H3="$(build_prompt "$TEMPLATE_H3")"
 
 MODEL="${ZHC_CELEBRATION_VIDEO_MODEL:-${ZHC_VIDEO_MODEL:-minimax-h3/reference-to-video}}"
 # An operator override keeps the old attempt order: that model twice, then H3_PRIMARY.
+case "$(printf '%s' "$MODEL" | tr '[:upper:]' '[:lower:]')" in
+  *gemini-omni*|*gemini_omni*|*"gemini omni"*)
+    log "WARN" "$MODEL is no longer used (owner order 2026-12-29); using happywan/video instead"
+    MODEL="happywan/video" ;;
+esac
 OVERRODE=0
 [[ -n "${ZHC_CELEBRATION_VIDEO_MODEL:-}${ZHC_VIDEO_MODEL:-}" ]] && OVERRODE=1
 
@@ -355,9 +362,10 @@ snap_duration() {
     if [[ "$i" =~ ^[0-9]+$ ]] && (( i >= 4 && i <= 15 )); then DURATION="$i"; else
       DURATION="8"; [[ -n "$i" ]] && log "WARN" "ZHC_VIDEO_DURATION='$i' is not a whole number in the H3 range (4-15); using 8"
     fi
-  elif [[ "$m" == "gemini-omni-video" ]]; then
-    case "$i" in 4|6|8|10) DURATION="$i" ;; "") DURATION="8" ;;
-      *) DURATION="8"; log "WARN" "ZHC_VIDEO_DURATION='$i' is not a Gemini Omni duration (4/6/8/10); using 8" ;; esac
+  elif [[ "$m" == "happywan/video" ]]; then
+    if [[ "$i" =~ ^[1-9][0-9]?$ ]] && (( i >= 2 && i <= 45 )); then DURATION="$i"; else
+      DURATION="8"; [[ -n "$i" ]] && log "WARN" "ZHC_VIDEO_DURATION='$i' is not a whole number in the HappyWan range (2-45); using 8"
+    fi
   else
     case "$i" in 4|6|8) DURATION="$i" ;; "") DURATION="8" ;;
       *) DURATION="8"; log "WARN" "ZHC_VIDEO_DURATION='$i' is not a 4/6/8 duration; using 8" ;; esac
@@ -374,7 +382,7 @@ fi
 snap_duration "$MODEL"
 
 # ----------------------------------------------------------------------
-# Request builders: MiniMax H3 (two routes) or Gemini Omni Video. Skill 74 runs it:
+# Request builders: MiniMax H3 (two routes) or HappyWan. Skill 74 runs it:
 # validate against the model's live schema, submit to the path that schema declares, poll, save.
 # ----------------------------------------------------------------------
 # _ref_ok <url>: only a model-reachable http(s) URL is ever sent as a reference.
@@ -417,62 +425,21 @@ build_request_h3() {
   jq -n --arg model "minimax-h3/$route" --argjson input "$input_obj" '{model: $model, input: $input}'
 }
 
-build_request_gemini_omni() {
-  # v10.X.4: KIE rejects requests without aspect_ratio with 422 "Aspect ratio
-  # only supports [16:9, 9:16]". Always inject one. Env override is validated
-  # to those two values to avoid round-tripping a 422 back to the operator.
-  local aspect="${ZHC_CELEBRATION_VIDEO_ASPECT:-16:9}"
-  case "$aspect" in
-    16:9|9:16) ;;
-    *)
-      log "WARN" "ZHC_CELEBRATION_VIDEO_ASPECT='$aspect' not in [16:9, 9:16]; falling back to 16:9"
-      aspect="16:9"
-      ;;
-  esac
-  # KIE gemini-omni-video requires duration as a STRING ("8"), not an integer - returns error otherwise (verified 2026-05-27).
-  # We use jq --arg (NOT --argjson) for duration so it is always emitted as a
-  # quoted JSON string. aspect_ratio stays "16:9" (validated above).
-  # PRD step 4: audio flag added to primary Gemini Omni body (was absent before,
-  # only the Veo fallback had generate_audio). Logo URL composited when available.
-  local input_obj
-  # Build image_urls array: infographic first, then logo if available.
-  # HARD RULE (Image-fetch fix): ONLY public http(s) URLs are ever placed here.
-  # By this point ensure_public_url() has already converted file://, on-disk
-  # paths, and flaky tempfile URLs into durable, model-reachable URLs (or emptied
-  # them). This guard is belt-and-suspenders: any value that is not http(s) --
-  # a file://, a bare path, an unknown scheme -- is NEVER sent to the model, so
-  # the model can never be handed an unfetchable reference. (https is strongly
-  # preferred; a plain-http public URL is still model-reachable, so we keep it
-  # but warn.)
-  local img_urls_arr="[]"
+# build_request_happywan: the same pictures (org chart, then logo) and optional audio clip as the
+# H3 reference route, at 480P with sound. Only public http(s) URLs are ever sent.
+build_request_happywan() {
+  local aspect imgs="[]" auds="[]"
+  aspect="$(_aspect16x9)"
   PROMPT="$(build_prompt "$TEMPLATE")"
-  if _ref_ok "$INFOGRAPHIC1_URL"; then
-    [[ "$INFOGRAPHIC1_URL" == http://* ]] && log "WARN" "submit: infographic reference is plain http (https preferred): $INFOGRAPHIC1_URL"
-    img_urls_arr=$(jq -n --arg img "$INFOGRAPHIC1_URL" '[$img]')
-  elif [[ -n "$INFOGRAPHIC1_URL" && "$INFOGRAPHIC1_URL" != "null" ]]; then
-    log "WARN" "submit: dropping non-public infographic reference '$INFOGRAPHIC1_URL' (model cannot fetch it)"
-  fi
-  if _ref_ok "$LOGO_URL"; then
-    [[ "$LOGO_URL" == http://* ]] && log "WARN" "submit: logo reference is plain http (https preferred): $LOGO_URL"
-    img_urls_arr=$(echo "$img_urls_arr" | jq --arg logo "$LOGO_URL" '. + [$logo]')
-  elif [[ -n "$LOGO_URL" && "$LOGO_URL" != "null" ]]; then
-    log "WARN" "submit: dropping non-public logo reference '$LOGO_URL' (model cannot fetch it)"
-  fi
-  if [[ $(echo "$img_urls_arr" | jq 'length') -gt 0 ]]; then
-    input_obj=$(jq -n \
-      --arg prompt "$PROMPT" \
-      --argjson imgs "$img_urls_arr" \
-      --arg dur "$DURATION" \
-      --arg aspect "$aspect" \
-      '{prompt: $prompt, image_urls: $imgs, duration: $dur, aspect_ratio: $aspect, generate_audio: true}')
-  else
-    input_obj=$(jq -n \
-      --arg prompt "$PROMPT" \
-      --arg dur "$DURATION" \
-      --arg aspect "$aspect" \
-      '{prompt: $prompt, duration: $dur, aspect_ratio: $aspect, generate_audio: true}')
-  fi
-  jq -n --arg model "$MODEL" --argjson input "$input_obj" '{model: $model, input: $input}'
+  if _ref_ok "$INFOGRAPHIC1_URL"; then imgs=$(jq -n --arg i "$INFOGRAPHIC1_URL" '[$i]')
+  elif [[ -n "$INFOGRAPHIC1_URL" ]]; then log "WARN" "submit: dropping non-public infographic reference '$INFOGRAPHIC1_URL' (model cannot fetch it)"; fi
+  if _ref_ok "$LOGO_URL"; then imgs=$(printf '%s' "$imgs" | jq --arg l "$LOGO_URL" '. + [$l]')
+  elif [[ -n "$LOGO_URL" ]]; then log "WARN" "submit: dropping non-public logo reference '$LOGO_URL' (model cannot fetch it)"; fi
+  _ref_ok "$CELEBRATION_AUDIO_URL" && auds=$(jq -n --arg a "$CELEBRATION_AUDIO_URL" '[$a]')
+  jq -n --arg prompt "$PROMPT" --argjson imgs "$imgs" --argjson auds "$auds" --argjson dur "$DURATION" --arg aspect "$aspect" \
+    '{model: "happywan/video", input: ({prompt: $prompt, aspect_ratio: $aspect, duration: $dur, resolution: "480P", audio: true}
+       + (if ($imgs | length) > 0 then {reference_image_urls: $imgs} else {} end)
+       + (if ($auds | length) > 0 then {reference_audio_urls: $auds} else {} end))}'
 }
 
 # run_video_job <request_json>: Skill 74 `run` (submit, wait, save the MP4). Sets JOB_JSON and
@@ -498,7 +465,7 @@ run_video_job() {
 }
 
 # ----------------------------------------------------------------------
-# Retry loop. Default order: H3 reference (or text), H3 text, Gemini Omni.
+# Retry loop. Default order: H3 reference (or text), H3 text, HappyWan.
 # Override order: the named model twice, then H3_PRIMARY.
 # ----------------------------------------------------------------------
 # next_model <attempt>: pick this attempt's model.
@@ -511,7 +478,7 @@ next_model() {
   case "$a" in
     1) MODEL="$H3_PRIMARY" ;;
     2) MODEL="minimax-h3/text-to-video" ;;
-    3) MODEL="gemini-omni-video" ;;
+    3) MODEL="happywan/video" ;;
   esac
   log "INFO" "attempt $a: using $MODEL"
 }
@@ -531,7 +498,7 @@ while (( attempt < 3 )); do
   case "$MODEL" in
     minimax-h3/reference-to-video) build_request_h3 reference-to-video > "$REQ_FILE" || { rm -f "$REQ_FILE"; REQ_FILE=""; } ;;
     minimax-h3/text-to-video)      build_request_h3 text-to-video      > "$REQ_FILE" ;;
-    gemini-omni-video)             build_request_gemini_omni           > "$REQ_FILE" ;;
+    happywan/video)                build_request_happywan              > "$REQ_FILE" ;;
   esac
   if [[ -z "$REQ_FILE" ]]; then
     job_rc=1
