@@ -244,6 +244,8 @@ _UNSIGNED_TRANSCRIPT = ("you finished the questions, but the record of your answ
 _INCOMPLETE_RECORD = ("you finished the questions, but the record of your answers is not whole, "
                       "so the build cannot start yet. Restart the questions, then start again")
 
+OLD_DECK = "This deck was started by the older slide maker and has to be finished there"
+
 # One deliverable tick -> the lanes that make it. The deck and its plan are always asked for.
 _TICK_LANES = {
     "script": ("speech",),
@@ -395,7 +397,8 @@ def _write_cost_from_interview(root: Path, answers: Mapping[str, Any], look_samp
     A slow or unreadable live price read never holds the start: after a short wait the guess
     falls back to the last written-down price and its date, with no live read at all. When even
     that cannot be read, no file is left behind: a guess of 0 or a credit rate of 0 would turn
-    the money guard off in silence, where no file at all brings the runner's plain warning.
+    the money guard off in silence, where no file at all brings the runner's plain warning and
+    its built-in guess (money.BUILT_IN_GUESS).
     """
     target = root / "plan" / "cost.json"
     if target.is_file():
@@ -483,11 +486,21 @@ def _save_interview_look(root: Path, intake: Mapping[str, Any], sp: Optional[Map
             save(root, "plan/cast.json", json.dumps({"default": cast}, indent=2, ensure_ascii=False) + "\n")
 
 
+def refuse_old_deck(run_dir: Union[str, Path]) -> None:
+    """ValueError when the older slide maker started this folder: a new run would pay for its work twice.
+
+    Same test as the launcher and presentation-canonical-entry.sh. A folder with RUN.json is already ours.
+    """
+    root = Path(run_dir)
+    if (root / "state.json").is_file() and not (root / "RUN.json").is_file():
+        raise ValueError(OLD_DECK)
+
 def ensure_run_from_interview(run_dir: Union[str, Path]) -> Path:
     """Make the run from a finished interview when RUN.json is missing; leave an existing run alone.
 
     Raises FileNotFoundError (NOT_A_RUN words) when the interview is not finished, and ValueError
-    in plain words when a ticked deliverable, mode or setting cannot be made into lanes. Two doors
+    in plain words when a ticked deliverable, mode or setting cannot be made into lanes, or when
+    the older slide maker started this deck. Two doors
     starting the same folder at once are serialized on one lock file; a crash before RUN.json is
     written leaves the folder exactly as it was, ready to be tried again.
     """
@@ -496,6 +509,7 @@ def ensure_run_from_interview(run_dir: Union[str, Path]) -> Path:
         return root
     if not root.is_dir():
         raise FileNotFoundError(NOT_A_RUN)
+    refuse_old_deck(root)
     intake, sp = _finished_interview(root)
     signature = sp is not None or str(_answer_of(intake, sp, "presentation_type") or "") == "signature"
 

@@ -267,8 +267,14 @@ class Runner:
         else:
             self._money = self._load_money()
 
-    _NO_GUESS_WORDS = ("No cost guess was found in this run folder, so the run goes on, the run "
-                      "cannot watch its cost, and the money guard will not ask about cost.")
+    def _built_in_money(self, guess: float = 0.0, rate: float = 0.0) -> MoneyGuard:
+        """The guard when no price could be read. A guess saved without a credit rate may have left
+        the pictures out, so it only counts when it is above the built-in one."""
+        guard = MoneyGuard(max(money_module.BUILT_IN_GUESS, guess),
+                           usd_per_credit=rate if rate > 0 else money_module.BUILT_IN_USD_PER_CREDIT)
+        self._warn(f"No usable cost guess was found in this run folder, so the run goes on with a guess "
+                   f"of about ${guard.guess:.2f}. It asks about cost once spending passes ${guard.line:.2f}.")
+        return guard
 
     def _healed_money(self, guess: float, rate: float) -> Optional[Tuple[float, float]]:
         """A usable (guess, credit rate) from the last written-down Skill 74 price, or None.
@@ -339,8 +345,7 @@ class Runner:
             healed = self._healed_money(guess, rate)
             if healed is not None:
                 return MoneyGuard(healed[0], usd_per_credit=healed[1])
-            self._warn(self._NO_GUESS_WORDS)
-            return MoneyGuard(max(0.0, guess), usd_per_credit=max(0.0, rate))
+            return self._built_in_money(guess, rate)
         guess = self._folder.run.get("cost_guess") if self._folder else None
         if isinstance(guess, (int, float)) and not isinstance(guess, bool):
             rate = float(self._folder.run.get("usd_per_credit", self._usd_per_credit) or 0.0)
@@ -349,10 +354,8 @@ class Runner:
             healed = self._healed_money(float(guess), rate)
             if healed is not None:
                 return MoneyGuard(healed[0], usd_per_credit=healed[1])
-            self._warn(self._NO_GUESS_WORDS)
-            return MoneyGuard(max(0.0, float(guess)), usd_per_credit=rate)
-        self._warn(self._NO_GUESS_WORDS)
-        return MoneyGuard(0.0, usd_per_credit=self._usd_per_credit)
+            return self._built_in_money(float(guess), rate)
+        return self._built_in_money(rate=self._usd_per_credit)
 
     # --- the writer's ledger lines and the twin -----------------------------------
     # ponytail: the sink is set wherever a `sink` attribute is found within three hops of the
