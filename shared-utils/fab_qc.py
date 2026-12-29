@@ -103,8 +103,19 @@ _PAGE_WORD_FLOOR = {
 # must say (button label, disclosure wording) is declared in the template's own
 # ``copyStandard``; only the registered file counts, never a caller's copy of it.
 # --------------------------------------------------------------------------- #
-_ONE_ACTION_TEMPLATE = os.path.join(
-    _REPO_ROOT, "06-ghl-install-pages", "funnel-templates", "lead", "ad-to-text.json")
+def _registered_template(root: str) -> str:
+    """Skill 6's own ad-to-text.json. The folder is ``06-ghl-install-pages`` beside
+    shared-utils on an OpenClaw box, ``ghl-install-pages`` beside it on a 999 box, and
+    under ``.claude/skills`` for the two copies inside the 999 checkout."""
+    file = os.path.join("funnel-templates", "lead", "ad-to-text.json")
+    paths = [os.path.join(base, skill, file)
+             for base in (root, os.path.join(root, ".claude", "skills"),
+                          os.path.join(root, os.pardir, os.pardir, ".claude", "skills"))
+             for skill in ("06-ghl-install-pages", "ghl-install-pages")]
+    return next((p for p in paths if os.path.isfile(p)), paths[0])
+
+
+_ONE_ACTION_TEMPLATE = _registered_template(_REPO_ROOT)
 # Headline and promise line: the headline can be the offer name alone
 # ("Free consultation"), so 2 words; one word promises nothing.
 _ONE_ACTION_MIN_WORDS = 2

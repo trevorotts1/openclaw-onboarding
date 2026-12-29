@@ -16,7 +16,10 @@ import copy
 import importlib.util
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -362,6 +365,30 @@ class TestOneActionShortPage(unittest.TestCase):
         ):
             with self.subTest(template=template["id"]):
                 self._assert_miss(_ad_to_text(template=template), "not the registered template")
+
+    def test_registered_template_is_found_in_every_shipped_layout(self):
+        # (shared-utils folder, Skill 6 folder) of each place this scorer runs from
+        layouts = {
+            "openclaw box": ("skills/shared-utils", "skills/06-ghl-install-pages"),
+            "999 box": ("skills/shared-utils", "skills/ghl-install-pages"),
+            "999 checkout": ("shared-utils", ".claude/skills/ghl-install-pages"),
+            "999 pinned helper": ("installer-registration/helpers/shared-utils",
+                                  ".claude/skills/ghl-install-pages"),
+        }
+        altered = {**json.loads(_AD_TO_TEXT.read_text(encoding="utf-8")), "copyStandard": {"cta": "Submit"}}
+        for name, (utils, skill6) in layouts.items():
+            with self.subTest(layout=name), tempfile.TemporaryDirectory() as tmp:
+                scorer = Path(tmp, utils, "fab_qc.py")
+                template = Path(tmp, skill6, "funnel-templates", "lead", "ad-to-text.json")
+                for src, dst in ((_SHARED_UTILS / "fab_qc.py", scorer), (_AD_TO_TEXT, template)):
+                    dst.parent.mkdir(parents=True)
+                    shutil.copy(src, dst)
+                for inp, passed in ((_ad_to_text(), True), (_ad_to_text(template=altered), False)):
+                    inputs = Path(tmp, "inputs.json")
+                    inputs.write_text(json.dumps(inp), encoding="utf-8")
+                    run = subprocess.run([sys.executable, str(scorer), "--inputs", str(inputs), "--json"],
+                                         capture_output=True, text=True, check=False)
+                    self.assertEqual(json.loads(run.stdout)["passed"], passed, run.stdout + run.stderr)
 
     def test_ordinary_page_under_the_registered_template_fails(self):
         self._assert_miss(_ad_to_text({"headline": "Get our free swipe file",
