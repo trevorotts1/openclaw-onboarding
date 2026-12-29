@@ -83,7 +83,7 @@ def test_poller_set_to_old_refuses_and_says_why(tmp_path, box):
     scripts, run = box
     code, log = _poll(tmp_path, scripts, run, "old")
     assert code == 2, log
-    assert "PRESENTATION_ENGINE is not new" in log, log
+    assert "engine switch (runner/engine_switch.py) is not new" in log, log
     assert not (run / "new-runner-note.json").exists()
 
 

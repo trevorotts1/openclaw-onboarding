@@ -1900,7 +1900,7 @@ else
         engine_fail "AF-ENGINE-ABSENT" 9 "presentation_job.py is not installed on this \
 box. The legacy runner builds 2 of the manifest's phases and is not a deliverable \
 build. A run started on the old engine must be started again as a new run; otherwise \
-set PRESENTATION_ENGINE to new and update the Presentations department, or have the owner log owner_skip_approval \
+set the engine switch (runner/engine_switch.py) to new and update the Presentations department, or have the owner log owner_skip_approval \
 for LEGACY-RUNNER-FALLBACK."
     fi
     # PD-002a: the LEGACY runner is the only dispatch that needs --slides/--out, so

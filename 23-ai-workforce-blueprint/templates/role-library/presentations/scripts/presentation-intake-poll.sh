@@ -940,7 +940,7 @@ auto_resume_refund() {
 
 # Only the old engine needs its launcher; the new runner starts without it.
 if [ ! -f "$LAUNCHER" ] && ! _engine_is_new; then
-    log "engine launcher not found at $LAUNCHER and PRESENTATION_ENGINE is not new -- cannot dispatch jobs"
+    log "engine launcher not found at $LAUNCHER and the engine switch (runner/engine_switch.py) is not new -- cannot dispatch jobs"
     exit 2
 fi
 

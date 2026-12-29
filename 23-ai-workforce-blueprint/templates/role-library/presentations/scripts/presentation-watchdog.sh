@@ -187,6 +187,23 @@ if [ -n "${SCAN_ROOTS_CONFIG:-}" ]; then
     ROOTS_FLAGS="--roots-config ${SCAN_ROOTS_CONFIG}"
 fi
 
+# The new runner's runs: each has its own watchdog twin, and nothing else starts
+# that twin again after the computer restarts. Before the notify gate on purpose:
+# the new runner does not send through PRESENTATION_NOTIFY_CMD.
+if [ -f "${SCRIPT_DIR}/runner/scheduled.py" ]; then
+    ( cd "${SCRIPT_DIR}" && python3 -m runner.scheduled twins \
+        --scan-root "${SCAN_ROOT}" \
+        ${ROOTS_FLAGS} \
+        --scan-depth "${SCAN_DEPTH:-3}" ) >> "${LOG}" 2>&1 \
+        || echo "WARNING: the new runner's twin pass did not finish cleanly -- see the lines above" >> "${LOG}" 2>&1
+fi
+
+# Every pass below reads the old engine's state.json files through presentation_job.py.
+if [ ! -f "${SCRIPT_DIR}/presentation_job.py" ]; then
+    echo "[old engine] not installed: its stall, board, restart, discovery and unsent-message passes are skipped" >> "${LOG}" 2>&1
+    exit 0
+fi
+
 if [ -z "${PRESENTATION_NOTIFY_CMD:-}" ]; then
     if [ "${NOTIFY_FAIL_CLOSED}" != "0" ]; then
         echo "AF-NOTIFY-UNCONFIGURED: PRESENTATION_NOTIFY_CMD is unset -- refusing to run the watchdog pass (fail-closed)" >> "${LOG}" 2>&1
