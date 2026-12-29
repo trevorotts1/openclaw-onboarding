@@ -275,6 +275,9 @@ def _clock(text):
 
 def working_hours(answer):
     """'always', or {"mon": ["09:00", "17:00"], ...} with closed days left out."""
+    if isinstance(answer, str) and " ".join(answer.split()).lower() in (
+            "24/7", "24 hours", "24 hours a day", "00:00 to 24:00"):
+        answer = "always"
     require(answer == "always" or (isinstance(answer, dict) and answer and set(answer) <= set(DAYS)
                                    and all(isinstance(v, list) and len(v) == 2 for v in answer.values())),
             "Answer 'workingHours' with \"always\" or days such as {\"mon\": [\"09:00\", \"17:00\"]}.")
