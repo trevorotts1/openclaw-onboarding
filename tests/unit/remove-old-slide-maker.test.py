@@ -242,6 +242,18 @@ class Box(unittest.TestCase):
             finally:
                 process.kill()
                 process.wait()
+        # Launched through a link under another name, the old engine is still this folder's.
+        link = self.home / "old_slides_link.py"
+        link.symlink_to(self.scripts / "presentation_job.py")
+        process = subprocess.Popen(sleep + [str(link)], cwd=str(self.home))
+        try:
+            out = self.update()
+            self.assertEqual(self.left(), sorted(GONE), out)
+            self.assertIn("still running", out)
+            self.assertIn("process %d" % process.pid, out)
+        finally:
+            process.kill()
+            process.wait()
         # A module launch from another folder that has its own copy is not this box's old slide maker.
         other = self.home / "other"
         (other / "presentation_job").mkdir(parents=True)

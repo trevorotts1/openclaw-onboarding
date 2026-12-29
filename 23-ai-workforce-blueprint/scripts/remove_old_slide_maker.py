@@ -132,6 +132,29 @@ def _module_from_folder(pid, folder):
     return True  # not on a path we can see: cannot prove it is another copy
 
 
+def _linked_engine(pid, command, folder, engine):
+    """A python process whose script path, through a link, is this folder's old engine."""
+    names = {os.path.basename(e) for e in engine}
+    cwd = None
+    for word in re.finditer(r"(?<!\S)\S", command):
+        if "python" not in command[:word.start()].lower():
+            continue
+        tail = command[word.start():]
+        for end in [m.start() for m in re.finditer(r"\s", tail)] + [len(tail)]:
+            if cwd is None:
+                cwd = _cwd(pid)
+            path = os.path.join(cwd, tail[:end])
+            if not os.path.isfile(path):
+                continue
+            real = os.path.realpath(path)
+            if os.path.basename(real) not in names:
+                continue
+            mine = os.path.join(folder, os.path.basename(real))
+            if os.path.exists(mine) and os.path.samefile(real, mine):
+                return True
+    return False
+
+
 def running_from(folder, listed):
     """The pid of an old slide maker process using this folder, or None. Doubt counts as running."""
     engine = [rel for rel in listed if not rel.startswith("tests/")]
@@ -142,6 +165,8 @@ def running_from(folder, listed):
         found = script.search(command)
         if not found or "python" not in command[:found.start()].lower():
             if module.search(command) and _module_from_folder(pid, folder):
+                return pid
+            if _linked_engine(pid, command, folder, engine):
                 return pid
             continue
         # ps does not quote, and folders have spaces: try every word start as the path's start.
