@@ -10,8 +10,8 @@ THE ORIGINAL BUG (confirmed live against api.kie.ai during the v14.1.x render pr
   three poll shapes, with no network and no real key (tools.base_tool is stubbed):
 
     1. image gpt-image-2-6     createTask -> /jobs/recordInfo         (Skill 74 run)
-    2. video gemini-omni-video createTask -> /jobs/recordInfo         (Skill 74 run)
-    3. video veo3_fast         veo/generate -> /veo/record-info       (legacy Veo route over Skill 74's Adapter)
+    2. video happywan/video    createTask -> /jobs/recordInfo         (Skill 74 run)
+    3. video veo3_lite         veo/generate -> /veo/record-info       (legacy Veo route over Skill 74's Adapter)
 
   and that a malformed / empty resultJson degrades to a failed ToolResult (never a crash).
 
@@ -248,20 +248,20 @@ def main() -> int:
     prompt = "a calm lake"
     t = FakeKieTransport()
     t.prompt_max = len(prompt)
-    res = fresh_tool(vid, "KieVideo", t).execute({"prompt": prompt, "output_path": str(tmp / "gem.mp4")})
-    check("video gemini-omni-video createTask->recordInfo: success", res.success and res.data.get("model") == "gemini-omni-video",
+    res = fresh_tool(vid, "KieVideo", t).execute({"prompt": prompt, "output_path": str(tmp / "happywan.mp4")})
+    check("video happywan/video createTask->recordInfo: success", res.success and res.data.get("model") == "happywan/video",
           detail=str(getattr(res, "error", "")))
-    check("video gemini-omni-video: kie_result_url decoded", res.data.get("kie_result_url") == RESULT_URL)
+    check("video happywan/video: kie_result_url decoded", res.data.get("kie_result_url") == RESULT_URL)
 
     t = FakeKieTransport()
     t.prompt_max = len("a calm lake")
     t.veo_record = {"code": 200, "data": {"successFlag": 1, "response": {}, "resultJson": json.dumps({"resultUrls": [RESULT_URL]})}}
-    res = fresh_tool(vid, "KieVideo", t).execute({"prompt": "a calm lake", "model": "veo3_fast", "duration": "8",
+    res = fresh_tool(vid, "KieVideo", t).execute({"prompt": "a calm lake", "model": "veo3_lite", "duration": "8",
                                                   "output_path": str(tmp / "veo.mp4")})
-    check("video veo3_fast generate->record-info (resultJson string fallback): success", res.success and res.data.get("model") == "veo3_fast",
+    check("video veo3_lite generate->record-info (resultJson string fallback): success", res.success and res.data.get("model") == "veo3_lite",
           detail=str(getattr(res, "error", "")))
-    check("video veo3_fast: result URL decoded from the JSON string", res.data.get("kie_result_url") == RESULT_URL)
-    check("video veo3_fast: legacy body keeps a top-level prompt and an INTEGER duration",
+    check("video veo3_lite: result URL decoded from the JSON string", res.data.get("kie_result_url") == RESULT_URL)
+    check("video veo3_lite: legacy body keeps a top-level prompt and an INTEGER duration",
           t.veo_calls and t.veo_calls[0].get("prompt") == "a calm lake" and t.veo_calls[0].get("duration") == 8 and "input" not in t.veo_calls[0])
 
     print("== malformed / empty resultJson degrades to a failed ToolResult, never a crash ==")

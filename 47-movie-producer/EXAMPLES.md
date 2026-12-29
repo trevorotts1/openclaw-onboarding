@@ -4,7 +4,7 @@
 
 1. [Free documentary-montage path (zero API keys)](#free-documentary-montage-path)
 2. [Kie.AI image generation example](#kieai-image-generation)
-3. [Kie.AI video generation example (gemini-omni-video)](#kieai-video-generation)
+3. [Kie.AI video generation example (happywan/video)](#kieai-video-generation)
 4. [Validate a rendered MP4 with ffprobe](#validate-a-rendered-mp4)
 5. [Run make preflight to see available providers](#run-make-preflight)
 6. [Remotion zero-key demo](#remotion-zero-key-demo)
@@ -99,7 +99,7 @@ print("Kie task ID:", result.data.get("kie_task_id"))
 
 ## Kie.AI video generation
 
-### Image-to-video with gemini-omni-video (primary)
+### Image-to-video with happywan/video (primary)
 
 ```python
 from tools.tool_registry import registry
@@ -109,7 +109,8 @@ selector = registry.get_tool("video_selector")
 result = selector.execute({
     "prompt": "The skyline transforms as the sun sets, casting long shadows over the city",
     "image_urls": ["https://example.com/hero-shot.png"],
-    "duration": "8",          # STRING not integer — required by gemini-omni-video
+    "duration": "8",          # 2 to 45 seconds
+    "resolution": "480p",     # the default; "720p" is the most HappyWan runs at
     "aspect_ratio": "16:9",
     "generate_audio": True,
     "output_path": "outputs/hero-video.mp4"
@@ -124,7 +125,7 @@ Expected `selected_provider`: `kie`
 
 ### Text-to-video (no source image)
 
-`gemini-omni-video` is the default model even without a source image. The `kie_video.py` adapter falls back to `veo3_lite` (POST `/api/v1/veo/generate`) only when the primary model fails, not because an image is missing:
+`happywan/video` is the default model even without a source image. The `kie_video.py` adapter falls back to `veo3_lite` (POST `/api/v1/veo/generate`) only when the primary model fails, not because an image is missing:
 
 ```python
 from tools.tool_registry import registry

@@ -2,7 +2,7 @@
 """test_kie_video_seedance.py — KIE retired bytedance/seedance-1.5-pro (absent from
 the 2026-12-26 live list). Skill 47's kie_video.py refuses any request naming a
 seedance model with one plain sentence naming the live options (veo3_lite or
-gemini-omni-video): nothing is sent, no task is created and no clip is written.
+happywan/video): nothing is sent, no task is created and no clip is written.
 
 WHAT THIS TEST PROVES (no network, no KIE_API_KEY, AGPLv3-safe — tools.base_tool is
 stubbed so the adapter imports standalone, same harness pattern as
@@ -11,7 +11,7 @@ test_kie_adapter_resultjson_decode.py):
   1. The model option list offers the live models and does NOT advertise the
      retired bytedance/seedance-1.5-pro.
   2. A seedance request (any slug containing 'seedance') is refused with the
-     exact plain sentence naming veo3_lite or gemini-omni-video; nothing is sent
+     exact plain sentence naming veo3_lite or happywan/video; nothing is sent
      (no schema/catalog/credit/createTask/veo HTTP call), result.data is empty and
      no output file is written.
   3. The refusal comes before prompt-length validation and before any createTask
@@ -19,7 +19,7 @@ test_kie_adapter_resultjson_decode.py):
      refusal sentence and makes no HTTP call.
   4. The retired helper constants/functions that remain in kie_video.py still
      behave as their unit tests describe (kept so a stale helper fails here).
-  5. Live-model paths still work through Skill 74: gemini-omni-video transient
+  5. Live-model paths still work through Skill 74: happywan/video transient
      image-fetch retry, non-transient fallback to veo3_lite, an over-limit prompt
      refused with the exact CUT count, and a real credit shortfall blocking
      before createTask.
@@ -170,10 +170,10 @@ def main() -> int:
           vid._SEEDANCE_VALID_ASPECT_RATIOS == {"1:1", "4:3", "3:4", "16:9", "9:16", "21:9"})
     check("model enum offers the live options and does NOT advertise retired Seedance",
           "veo3_lite" in KieVideo.input_schema["properties"]["model"]["enum"]
-          and "gemini-omni-video" in KieVideo.input_schema["properties"]["model"]["enum"]
+          and "happywan/video" in KieVideo.input_schema["properties"]["model"]["enum"]
           and vid._SEEDANCE_MODEL not in KieVideo.input_schema["properties"]["model"]["enum"])
 
-    print("== _snap_duration (Seedance: 4/8/12, snapped to NEAREST not gemini/veo sets) ==")
+    print("== _snap_duration (Seedance: 4/8/12, snapped to NEAREST not the veo set) ==")
     check("valid '4' passes through", instance._snap_duration("4", vid._SEEDANCE_MODEL) == "4")
     check("valid '8' passes through", instance._snap_duration("8", vid._SEEDANCE_MODEL) == "8")
     check("valid '12' passes through", instance._snap_duration("12", vid._SEEDANCE_MODEL) == "12")
@@ -181,8 +181,8 @@ def main() -> int:
     check("invalid '2' snaps to '4' (nearest)", instance._snap_duration("2", vid._SEEDANCE_MODEL) == "4")
     check("invalid '99' snaps to '12' (nearest)", instance._snap_duration("99", vid._SEEDANCE_MODEL) == "12")
     check("non-numeric snaps to default '8'", instance._snap_duration("bogus", vid._SEEDANCE_MODEL) == "8")
-    check("gemini-omni-video path unaffected by Seedance branch",
-          instance._snap_duration("6", "gemini-omni-video") == "6")
+    check("happywan/video path unaffected by Seedance branch",
+          instance._snap_duration("6", "happywan/video") == "6")
 
     print("== _snap_aspect (Seedance's WIDER set must not be clamped to 16:9/9:16) ==")
     for ratio in ("1:1", "4:3", "3:4", "16:9", "9:16", "21:9"):
@@ -190,10 +190,10 @@ def main() -> int:
               instance._snap_aspect(ratio, vid._SEEDANCE_MODEL) == ratio)
     check("Seedance invalid ratio snaps to 16:9",
           instance._snap_aspect("bogus", vid._SEEDANCE_MODEL) == "16:9")
-    check("gemini-omni-video still rejects '21:9' (snaps to 16:9) — narrower set unaffected",
-          instance._snap_aspect("21:9", "gemini-omni-video") == "16:9")
-    check("gemini-omni-video still accepts '9:16' unaffected by Seedance change",
-          instance._snap_aspect("9:16", "gemini-omni-video") == "9:16")
+    check("veo3_lite still rejects '21:9' (snaps to 16:9): narrower set unaffected",
+          instance._snap_aspect("21:9", "veo3_lite") == "16:9")
+    check("happywan/video accepts '9:16', '21:9' and 'adaptive', and snaps an unknown shape to 16:9",
+          [instance._snap_aspect(a, "happywan/video") for a in ("9:16", "21:9", "adaptive", "5:4")] == ["9:16", "21:9", "adaptive", "16:9"])
 
     print("== _snap_resolution ==")
     for res in ("480p", "720p", "1080p"):
@@ -229,8 +229,8 @@ def main() -> int:
         "generate_audio": True,
         "output_path": str(tmp / "clip.mp4"),
     })
-    expected_refusal = "kie_video: bytedance/seedance-1.5-pro is no longer offered by KIE; choose veo3_lite or gemini-omni-video instead."
-    check("execute() is refused with the exact plain sentence naming veo3_lite and gemini-omni-video",
+    expected_refusal = "kie_video: bytedance/seedance-1.5-pro is no longer offered by KIE; choose veo3_lite or happywan/video instead."
+    check("execute() is refused with the exact plain sentence naming veo3_lite and happywan/video",
           result_tool.success is False and result_tool.error == expected_refusal, detail=repr(result_tool.error))
     check("nothing is sent: zero HTTP calls of any kind (no schema, catalog, credit, createTask or veo)",
           ft.calls == [] and ft.create_calls == [] and ft.veo_calls == [], detail=str(ft.calls))
@@ -241,7 +241,7 @@ def main() -> int:
         ft = base.FakeKieTransport()
         r = base.fresh_tool(vid, "KieVideo", ft).execute({"prompt": "a calm lake", "model": slug, "output_path": str(tmp / "x.mp4")})
         check(f"any seedance slug ({slug}) is refused naming the requested slug and sends nothing",
-              r.success is False and r.error == f"kie_video: {slug} is no longer offered by KIE; choose veo3_lite or gemini-omni-video instead."
+              r.success is False and r.error == f"kie_video: {slug} is no longer offered by KIE; choose veo3_lite or happywan/video instead."
               and ft.calls == [] and r.data == {}, detail=repr(r.error))
 
     ft = base.FakeKieTransport()
@@ -267,12 +267,12 @@ def main() -> int:
           res_err.success is False and res_err.error == expected_refusal and ft.create_calls == [] and ft.calls == [],
           detail=repr(res_err.error))
 
-    print("== live model gemini-omni-video: prompt length comes from Skill 74 (live schema / prompt-budget) ==")
+    print("== live model happywan/video: prompt length comes from Skill 74 (live schema / prompt-budget) ==")
     ft = base.FakeKieTransport()
     ft.prompt_max = 60
-    ft.input_props = {"gemini-omni-video": {}}
+    ft.input_props = {"happywan/video": {}}
     res_long = base.fresh_tool(vid, "KieVideo", ft).execute({
-        "prompt": "x" * 90, "model": "gemini-omni-video", "output_path": str(tmp / "l2.mp4")})
+        "prompt": "x" * 90, "model": "happywan/video", "output_path": str(tmp / "l2.mp4")})
     check("a prompt over the schema maximum is refused with the exact characters to CUT",
           res_long.success is False and "CUT exactly 30" in (res_long.error or ""), detail=res_long.error)
     check("no createTask and no veo job for the over-long prompt", ft.create_calls == [] and ft.veo_calls == [])
@@ -284,27 +284,27 @@ def main() -> int:
     err_tool = base.fresh_tool(vid, "KieVideo", ft)
     ft.create_error = vid._kie_client()[0].KieError("network", "simulated network failure")
     res_err = err_tool.execute({
-        "prompt": prompt, "model": "gemini-omni-video"})
+        "prompt": prompt, "model": "happywan/video"})
     check("submit failure surfaces as success=False, outcome unknown, no veo fallback",
           res_err.success is False and res_err.data.get("kie_task_state") == "createTask_outcome_unknown"
           and res_err.data.get("needs_repoll") is True and ft.veo_calls == [], detail=str(res_err.data))
-    check("submit failure error text attributes gemini-omni-video and says not to switch model",
-          "gemini-omni-video" in (res_err.error or "") and "do not switch model" in (res_err.error or ""), detail=res_err.error)
+    check("submit failure error text attributes happywan/video and says not to switch model",
+          "happywan/video" in (res_err.error or "") and "do not switch model" in (res_err.error or ""), detail=res_err.error)
     check("createTask was sent exactly once (never retried after a network error)", len(ft.create_calls) == 1)
 
-    print("== gemini-omni-video: transient image-fetch -> one retry; other failure -> veo3_lite fallback ==")
+    print("== happywan/video: transient image-fetch -> one retry; other failure -> veo3_lite fallback ==")
     ft = base.FakeKieTransport()
     ft.prompt_max = len("a calm lake")
     ft.record_queue = [{"code": 200, "data": {"taskId": "a", "state": "fail", "failMsg": "image fetch failed"}}]
     res_retry = base.fresh_tool(vid, "KieVideo", ft).execute({"prompt": "a calm lake", "output_path": str(tmp / "g1.mp4")})
-    check("transient image-fetch failure is retried once and then succeeds on gemini-omni-video",
-          res_retry.success and res_retry.data["model"] == "gemini-omni-video" and len(ft.create_calls) == 2 and not ft.veo_calls,
+    check("transient image-fetch failure is retried once and then succeeds on happywan/video",
+          res_retry.success and res_retry.data["model"] == "happywan/video" and len(ft.create_calls) == 2 and not ft.veo_calls,
           detail=str(getattr(res_retry, "error", "")))
     ft = base.FakeKieTransport()
     ft.prompt_max = len("a calm lake")
     ft.record_queue = [{"code": 200, "data": {"taskId": "a", "state": "fail", "failMsg": "content policy violation"}}]
     res_fb = base.fresh_tool(vid, "KieVideo", ft).execute({"prompt": "a calm lake", "output_path": str(tmp / "g2.mp4")})
-    check("a non-transient gemini failure is NOT resubmitted (one createTask) and falls back to veo3_lite",
+    check("a non-transient happywan failure is NOT resubmitted (one createTask) and falls back to veo3_lite",
           res_fb.success and res_fb.data["model"] == "veo3_lite" and len(ft.create_calls) == 1 and len(ft.veo_calls) == 1,
           detail=str(getattr(res_fb, "error", "")))
 
@@ -312,9 +312,9 @@ def main() -> int:
     ft = base.FakeKieTransport()
     prompt = "A boy rides a bike at sunset"
     ft.prompt_max = len(prompt)
-    ft.catalog = [{"model": "gemini-omni-video", "taskType": ["Text to Video"], "pricingDesc": "A 5-second video costs 160 credits"}]
+    ft.catalog = [{"model": "happywan/video", "taskType": ["Text to Video"], "pricingDesc": "A 5-second video costs 160 credits"}]
     ft.balance = 100
-    res_broke = base.fresh_tool(vid, "KieVideo", ft).execute({"prompt": prompt, "model": "gemini-omni-video"})
+    res_broke = base.fresh_tool(vid, "KieVideo", ft).execute({"prompt": prompt, "model": "happywan/video"})
     check("insufficient credits -> refused, no createTask, no veo job",
           res_broke.success is False and ft.create_calls == [] and ft.veo_calls == []
           and "insufficient_credits" in (res_broke.error or ""), detail=res_broke.error)

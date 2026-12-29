@@ -2,7 +2,7 @@
 """test_kie_adapter_safety.py - the money and key safety rules of the Skill 47 adapters (fake Skill 74 transport,
 no network, no real key):
 
-  1. NO FALLBACK ON AN UNKNOWN OUTCOME. When gemini-omni-video times out (the task may still finish) or its
+  1. NO FALLBACK ON AN UNKNOWN OUTCOME. When happywan/video times out (the task may still finish) or its
      createTask answer is lost to a network error, execute() does NOT start a second paid job on veo3_lite and does
      NOT resubmit: it fails with data.needs_repoll and the task id for the Dispatcher to re-poll. A definite
      failure (KIE reported the task failed) still falls back, and a prompt refusal never falls back.
@@ -46,7 +46,7 @@ def main() -> int:
     vid = base._load_module(base.VIDEO_PY, "kie_video_safety")
     img = base._load_module(base.IMAGE_PY, "kie_image_safety")
     tmp = Path(tempfile.mkdtemp(prefix="kie47-safety-"))
-    GEM = {"prompt": "a calm lake", "output_path": str(tmp / "o.mp4")}
+    HAPPYWAN = {"prompt": "a calm lake", "output_path": str(tmp / "o.mp4")}
     RUNNING = {"code": 200, "data": {"taskId": "t", "state": "generating"}}
 
     def transport(prompt: str = "a calm lake"):
@@ -60,29 +60,29 @@ def main() -> int:
     ft = transport()
     ft.record_queue = [RUNNING] * 400   # the task never finishes inside the 30-minute deadline
     tool = base.fresh_tool(vid, "KieVideo", ft)
-    res = tool.execute(dict(GEM))
-    check("gemini timeout: success=False", res.success is False)
-    check("gemini timeout: NO veo3_lite fallback job was started", ft.veo_calls == [])
-    check("gemini timeout: createTask was sent exactly once (no resubmit)", len(ft.create_calls) == 1)
-    check("gemini timeout: the task id is recorded for the Dispatcher to re-poll",
+    res = tool.execute(dict(HAPPYWAN))
+    check("happywan timeout: success=False", res.success is False)
+    check("happywan timeout: NO veo3_lite fallback job was started", ft.veo_calls == [])
+    check("happywan timeout: createTask was sent exactly once (no resubmit)", len(ft.create_calls) == 1)
+    check("happywan timeout: the task id is recorded for the Dispatcher to re-poll",
           res.data.get("kie_task_id") == "task-1" and res.data.get("needs_repoll") is True and res.data.get("kie_task_state") == "unresolved",
           detail=str(res.data))
-    check("gemini timeout: the error says to re-poll and not to resubmit or switch model",
+    check("happywan timeout: the error says to re-poll and not to resubmit or switch model",
           "re-poll task task-1" in (res.error or "") and "do not resubmit or switch model" in (res.error or ""), detail=res.error)
 
     ft = transport()
     tool = base.fresh_tool(vid, "KieVideo", ft)
     ft.create_error = vid._kie_client()[0].KieError("network", "connection reset after send")
-    res = tool.execute(dict(GEM))
-    check("gemini createTask network error: no fallback job, createTask not resent",
+    res = tool.execute(dict(HAPPYWAN))
+    check("happywan createTask network error: no fallback job, createTask not resent",
           res.success is False and ft.veo_calls == [] and len(ft.create_calls) == 1)
-    check("gemini createTask network error: flagged as an unknown createTask outcome (no task id exists)",
+    check("happywan createTask network error: flagged as an unknown createTask outcome (no task id exists)",
           res.data.get("kie_task_state") == "createTask_outcome_unknown" and res.data.get("needs_repoll") is True
           and res.data.get("kie_task_id") is None, detail=str(res.data))
 
     ft = transport()
     ft.record_queue = [{"code": 200, "data": {"taskId": "a", "state": "fail", "failMsg": "content policy violation"}}]
-    res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(GEM))
+    res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(HAPPYWAN))
     check("a DEFINITE failure (KIE reported the task failed) still falls back to veo3_lite",
           res.success and res.data["model"] == "veo3_lite" and ft.veo_calls[0].get("model") == "veo3_lite"
           and len(ft.create_calls) == 1 and len(ft.veo_calls) == 1, detail=str(getattr(res, "error", "")))
@@ -90,7 +90,7 @@ def main() -> int:
     ft = transport()
     ft.record_queue = [{"code": 200, "data": {"taskId": "a", "state": "fail", "failMsg": "content policy violation"}}]
     ft.veo_record = {"code": 200, "data": {"successFlag": 0}}   # the fallback itself never finishes
-    res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(GEM))
+    res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(HAPPYWAN))
     check("a fallback that times out is also unresolved: task id recorded, nothing resubmitted",
           res.success is False and res.data.get("kie_task_id") == "veo-task-1" and res.data.get("needs_repoll") is True
           and len(ft.veo_calls) == 1, detail=str(res.data))
@@ -106,20 +106,20 @@ def main() -> int:
     res = base.fresh_tool(vid, "KieVideo", ft).execute({"prompt": "a calm lake", "model": "bytedance/seedance-1.5-pro", "output_path": str(tmp / "s.mp4")})
     check("seedance is refused before any call: exact retirement sentence, no createTask, no task id",
           res.success is False
-          and res.error == "kie_video: bytedance/seedance-1.5-pro is no longer offered by KIE; choose veo3_lite or gemini-omni-video instead."
+          and res.error == "kie_video: bytedance/seedance-1.5-pro is no longer offered by KIE; choose veo3_lite or happywan/video instead."
           and ft.create_calls == [] and ft.calls == [] and res.data.get("kie_task_id") is None, detail=repr(res.error))
 
     print("== 1b. a LOST createTask answer that is not a socket error is unknown too (gateway 502 page, any 5xx) ==")
     ft = transport()
     ft.create_raw = (502, b"<html><body>502 Bad Gateway</body></html>")
-    res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(GEM))
+    res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(HAPPYWAN))
     check("createTask HTTP 502 with a non-JSON body: no fallback, createTask sent once, veo never called",
           res.success is False and len(ft.create_calls) == 1 and ft.veo_calls == [], detail=str(res.data))
     check("createTask HTTP 502: needs_repoll with an unknown-outcome state and no task id",
           res.data.get("needs_repoll") is True and res.data.get("kie_task_state") == "createTask_outcome_unknown" and res.data.get("kie_task_id") is None)
     ft = transport()
     ft.create_raw = (200, json.dumps({"code": 503, "msg": "service unavailable"}).encode())
-    res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(GEM))
+    res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(HAPPYWAN))
     check("createTask body code 503: no fallback, needs_repoll", res.success is False and ft.veo_calls == [] and res.data.get("needs_repoll") is True)
     ft2 = transport()
     ft2.create_raw = (502, b"Bad Gateway")
@@ -136,13 +136,13 @@ def main() -> int:
     ft = transport()
     ft.record_queue = [{"code": 200, "data": {"taskId": "a", "state": "fail", "failMsg": "content policy violation"}}]
     ft.veo_raw = (502, b"Bad Gateway")
-    res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(GEM))
-    check("a gemini failure then a veo3_fast submit 502: unresolved, the veo job is not resubmitted",
+    res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(HAPPYWAN))
+    check("a happywan failure then a veo3_fast submit 502: unresolved, the veo job is not resubmitted",
           res.success is False and len(ft.veo_calls) == 1 and res.data.get("needs_repoll") is True)
 
     print("== 1c. an unexpected client fault (a truncated read) never raises out of execute() ==")
     import http.client
-    for name, mod, cls, inputs in (("video", vid, "KieVideo", dict(GEM)), ("image", img, "KieImage", {"prompt": "a barn", "output_path": str(tmp / "i.png")})):
+    for name, mod, cls, inputs in (("video", vid, "KieVideo", dict(HAPPYWAN)), ("image", img, "KieImage", {"prompt": "a barn", "output_path": str(tmp / "i.png")})):
         ft = transport(inputs["prompt"])
         ft.schema_error = http.client.IncompleteRead(b"")
         try:
@@ -154,7 +154,7 @@ def main() -> int:
               raised is None and res is not None and res.success is False and ft.create_calls == [] and ft.veo_calls == [], detail=str(raised or getattr(res, "error", "")))
     ft = transport()
     ft.create_error = http.client.IncompleteRead(b"")
-    res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(GEM))
+    res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(HAPPYWAN))
     check("a truncated read AFTER createTask was sent: unresolved, no fallback, sent once",
           res.success is False and ft.veo_calls == [] and len(ft.create_calls) == 1 and res.data.get("needs_repoll") is True, detail=str(res.data or res.error))
 
@@ -195,7 +195,7 @@ def main() -> int:
                 os.environ[k] = v
 
     print("== 3. owner rule 12: below 80 percent rejected, 80-95 percent warns and expands, 95 passes, 101 refused ==")
-    for name, mod, cls, extra in (("image", img, "KieImage", {}), ("video gemini", vid, "KieVideo", {})):
+    for name, mod, cls, extra in (("image", img, "KieImage", {}), ("video happywan", vid, "KieVideo", {})):
         def run(n):
             ft = transport()
             ft.prompt_max = 1000   # hard floor 800, 95 percent target 950
@@ -220,12 +220,12 @@ def main() -> int:
             "prompt": "x" * n, "model": "bytedance/seedance-1.5-pro", "output_path": str(tmp / f"sd{n}.mp4")})
         check(f"video seedance: {n} chars -> retirement sentence, no prompt-band text, nothing sent",
               res.success is False
-              and res.error == "kie_video: bytedance/seedance-1.5-pro is no longer offered by KIE; choose veo3_lite or gemini-omni-video instead."
+              and res.error == "kie_video: bytedance/seedance-1.5-pro is no longer offered by KIE; choose veo3_lite or happywan/video instead."
               and ft.calls == [], detail=repr(res.error))
     ft = transport()
     ft.prompt_max = 1000
     res = base.fresh_tool(vid, "KieVideo", ft).execute({"prompt": "x" * 100, "output_path": str(tmp / "gf.mp4")})
-    check("a gemini prompt refused for the floor does NOT fall back to veo3_lite (no way around the rule)",
+    check("a happywan prompt refused for the floor does NOT fall back to veo3_lite (no way around the rule)",
           res.success is False and ft.veo_calls == [] and ft.create_calls == [], detail=str(ft.veo_calls))
 
     print("== 4. a per-1M-tokens image model shows price unavailable, never a token price as one picture's price ==")
@@ -273,11 +273,70 @@ def main() -> int:
               retired in notice and "no longer available" in notice and "veo3_lite" in notice, detail=notice)
     ft = transport()
     ft.record_queue = [{"code": 200, "data": {"taskId": "a", "state": "fail", "failMsg": "content policy violation"}}]
-    res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(GEM))
-    check("gemini fallback runs veo3_lite and says so in the output",
+    res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(HAPPYWAN))
+    check("happywan fallback runs veo3_lite and says so in the output",
           res.success and res.data.get("model") == "veo3_lite" and ft.veo_calls[0].get("model") == "veo3_lite"
           and any("falling back to veo3_lite" in w for w in (res.data.get("warnings") or [])),
           detail=str(res.data.get("warnings")))
+
+    print("== 6. HappyWan: what is really sent (owner order 2026-12-29: 480P by default, 720P at most) ==")
+    pic = "https://fixtures.example/org-chart.png"
+    base_body = {"prompt": "a calm lake", "duration": 8, "aspect_ratio": "16:9", "resolution": "480P", "audio": True}
+    for label, asked, want in (
+            ("nothing chosen", {}, {}),
+            ("480p", {"resolution": "480p"}, {}),
+            ("720p", {"resolution": "720p"}, {"resolution": "720P"}),
+            ("1080p", {"resolution": "1080p"}, {"resolution": "720P"}),
+            ("4K", {"resolution": "4K"}, {"resolution": "720P"}),
+            ("an unknown size", {"resolution": "huge"}, {}),
+            ("20 seconds, 1:1, no sound", {"duration": "20", "aspect_ratio": "1:1", "generate_audio": False},
+             {"duration": 20, "aspect_ratio": "1:1", "audio": False}),
+            ("a length outside 2-45", {"duration": "60"}, {}),
+            ("pictures", {"image_urls": [pic]}, {"reference_image_urls": [pic]})):
+        ft = transport()
+        res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(HAPPYWAN, **asked))
+        check(f"asked {label}: the body is exactly HappyWan's fields",
+              res.success and ft.create_calls == [{"model": "happywan/video", "input": dict(base_body, **want)}],
+              detail=f"{ft.create_calls} {getattr(res, 'error', '')}")
+        check(f"asked {label}: a size above 720p is cut with a notice, otherwise no notice",
+              any("720P at most" in w for w in res.data["warnings"]) == (label in ("1080p", "4K")), detail=str(res.data["warnings"]))
+    for old in ("gemini-omni-video", "kie-gemini-omni-video", "google/gemini-omni-flash-1-2", "Gemini Omni"):
+        ft = transport()
+        res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(HAPPYWAN, model=old))
+        check(f"an old saved setting '{old}' runs as happywan/video and says so",
+              res.success and res.data["model"] == "happywan/video" and ft.create_calls[0]["model"] == "happywan/video"
+              and any(old in w and "happywan/video" in w for w in res.data["warnings"]), detail=str(getattr(res, "error", "")))
+    ft = transport()
+    ft.record_queue = [{"code": 200, "data": {"taskId": "a", "state": "fail", "failMsg": "content policy violation"}}]
+    res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(HAPPYWAN, aspect_ratio="1:1"))
+    check("the veo3_lite fallback gets a shape it takes (1:1 becomes 16:9) and reports it",
+          res.success and ft.veo_calls[0]["aspect_ratio"] == "16:9" and res.data["aspect_ratio"] == "16:9" and res.data["resolution"] == "")
+
+    print("== 7. HappyWan's price is the listed one for the size and length sent, times 1.30 ==")
+    registry = json.loads((base.REPO_ROOT / "74-kie-live-adapter" / "references" / "kie-model-registry.json").read_text(encoding="utf-8"))
+    listed = next(m for m in registry["models"] if m["id"] == "happywan/video")
+    row = [{"model": "happywan/video", "taskType": listed["taskType"], "pricingDesc": listed["pricing"]["raw"]}]
+    for size, balance, runs in (("480p", 104, True), ("480p", 103, False), ("720p", 208, True), ("720p", 207, False)):
+        ft = transport()
+        ft.catalog, ft.balance = row, balance
+        res = base.fresh_tool(vid, "KieVideo", ft).execute(dict(HAPPYWAN, resolution=size))
+        check(f"8 seconds at {size} with {balance} credits: {'runs' if runs else 'refused before anything is sent'}",
+              res.success is runs and len(ft.create_calls) == int(runs) and ft.veo_calls == []
+              and (runs or "insufficient_credits" in res.error), detail=str(getattr(res, "error", "")))
+        if runs:
+            check(f"8 seconds at {size}: the cost reported is the listed one", res.cost_usd == {"480p": 0.4, "720p": 0.8}[size],
+                  detail=str(res.cost_usd))
+    for size, usd in ((None, 0.4), ("720p", 0.8), ("1080p", 0.8)):
+        est = vid.KieVideo().estimate_cost({"duration": "8", "resolution": size})
+        check(f"the estimate for 8 seconds, asked {size}, is ${usd}", est == usd, detail=str(est))
+
+    print("== 8. every field and value sent is one the KIE list has for HappyWan ==")
+    ft = transport()
+    base.fresh_tool(vid, "KieVideo", ft).execute(dict(HAPPYWAN, image_urls=[pic], resolution="720p", aspect_ratio="9:16"))
+    fields, types = listed["input_fields"], {"string": str, "integer": int, "boolean": bool, "array": list}
+    sent = ft.create_calls[0]["input"]
+    check("names, types and allowed values match", sent and all(
+        k in fields and type(v) is types[fields[k]["type"]] and v in fields[k].get("enum", [v]) for k, v in sent.items()), detail=str(sent))
 
     print(f"\n{_PASS} passed, {_FAIL} failed")
     return 1 if _FAIL else 0

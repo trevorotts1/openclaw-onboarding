@@ -1,4 +1,8 @@
 # Changelog — video-creator (Skill 25)
+## [7.1.10] - 2026-12-29 - HappyWan replaces Gemini Omni
+
+- Owner order 2026-12-29: Gemini Omni is no longer used; HappyWan at 480P, 720P at most. `scripts/ai_providers.py` maps `happywan/video` (picture sent as `first_frame_url`, whole seconds 2 to 45). It runs at `480P` unless 720p is asked for; `1080P` is refused even through `--input-extra`.
+- A saved `--model` naming Gemini Omni runs as `happywan/video` with a printed notice. `--seed` and `--negative-prompt` are not sent to HappyWan, which has no such inputs, and the run says so.
 ## [7.1.9] - 2026-12-28 - I2V model facts and prices read from Skill 74's one model list
 
 - `scripts/ai_providers.py` no longer keeps its own copy of the KIE I2V input-field table or input spec table. `KIE_I2V_IMAGE_FIELD` and `KIE_INPUT_SPECS` are derived at import from Skill 74's one model list (`74-kie-live-adapter/references/kie-model-registry.json`; `KIE_LIVE_REGISTRY` overrides the path, as in Skill 74). Skill 25 keeps only its policy: the 13 model ids it maps (`KIE_I2V_MODELS`) and the rules its own docs pin (`KIE_INPUT_POLICY`: Wan 3.0 duration 2 to 30 or -1, Gemini Omni seed range, Kling 3.0 required inputs). The derived tables equal the old hardcoded ones exactly.

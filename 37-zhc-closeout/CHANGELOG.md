@@ -1,4 +1,9 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.39 - 2026-12-29 - the last backup for the celebration video is happywan/video at 480P, not Gemini Omni
+
+- Owner order 2026-12-29: Gemini Omni is no longer used; HappyWan at 480P, 720P at most. `scripts/generate-celebration-video.sh`: attempt 3 is `happywan/video` with the org chart and logo in `reference_image_urls`, the supplied clip in `reference_audio_urls` (Gemini Omni never got the clip), a whole-number `duration` and `audio` true. A saved `ZHC_CELEBRATION_VIDEO_MODEL` naming Gemini Omni runs as `happywan/video`.
+- Known limit, not new: `templates/veo-prompt.txt` (about 2,000 characters) is under the 16,000-character floor of both Gemini Omni and HappyWan, so Skill 74 refuses this attempt before any spend. MiniMax H3 stays first and makes the film.
+- Tests: `scripts/test-celebration-video-minimax-h3.sh` section 3b (what is sent, old names, lengths, order) and the known limit; the two sibling tests moved to the new model.
 ## v13.2.37 - 2026-12-21 - the welcome step never messages a client during a fleet roll
 - `scripts/run-closeout.sh` `zhc_welcome_step` returns 0 when `BFR_ROLL_TAG` is set (the roll tool exports it), as well as when `OC_ZHC_WELCOME=0`, so a roll never invokes the welcome script.
 ## v13.2.37 - 2026-12-21 - closeout script: bash 3.2 quoted env values, unbuilt notice honours every hold (Fable repo-fix PR I)
