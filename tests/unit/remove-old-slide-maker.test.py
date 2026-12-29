@@ -281,6 +281,37 @@ class Box(unittest.TestCase):
         self.assertIn("cannot load", out)
         self.assertEqual(self.left(), sorted(GONE))
 
+    def test_a_nested_engine_file_through_a_link_keeps_its_files_and_a_copy_elsewhere_does_not(self):
+        sleep = [sys.executable, "-c", "import time; time.sleep(120)"]
+        # A link under another name to a nested engine file (presentation_job/launcher.py):
+        # samefile against folder/<rel>, not folder/<basename>.
+        link = self.home / "run_alias.py"
+        link.symlink_to(self.scripts / "presentation_job/launcher.py")
+        process = subprocess.Popen(sleep + [str(link)], cwd=str(self.home))
+        try:
+            out = self.update()
+            self.assertEqual(self.left(), sorted(GONE), out)
+            self.assertIn("still running", out)
+            self.assertIn("process %d" % process.pid, out)
+        finally:
+            process.kill()
+            process.wait()
+        # Control: a byte-identical copy elsewhere, linked under the same link name, is a different
+        # file and must not refuse the cleanup.
+        elsewhere = self.home / "elsewhere"
+        (elsewhere / "presentation_job").mkdir(parents=True)
+        shutil.copy2(self.scripts / "presentation_job/launcher.py",
+                     elsewhere / "presentation_job/launcher.py")
+        other_link = self.home / "run_other_alias.py"
+        other_link.symlink_to(elsewhere / "presentation_job/launcher.py")
+        process = subprocess.Popen(sleep + [str(other_link)], cwd=str(self.home))
+        try:
+            out = self.update()
+            self.assertEqual(self.left(), [], out)
+        finally:
+            process.kill()
+            process.wait()
+
     def test_a_reinstall_cleans_the_saved_copy_and_the_skills_folder(self):
         saved = self.home / ".openclaw/onboarding"
         shutil.copytree(RELEASE, saved, symlinks=True)
