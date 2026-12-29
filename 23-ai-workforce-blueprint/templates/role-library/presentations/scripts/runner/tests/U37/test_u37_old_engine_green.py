@@ -1,14 +1,16 @@
-"""U37: the old-engine switch is still green. Rows U37-AT45 and U37-OWN.
+"""U37: the switch the old-engine tests were recorded against, and what it does now. Rows U37-AT45 and U37-OWN.
 
 Part 1 checks the record in runner/results/u37-old-engine-green.json: every test_*.py under
 PRES/scripts (outside runner/tests) was run with PRESENTATION_ENGINE unset, set to old, and on the
-tree from before the switch existed, and every test outcome is the same in all three runs. A few
-real existing tests are also run again here on old, so the record is not merely believed.
+tree from before the switch existed, and every test outcome is the same in all three runs. The
+record was made while the old engine still existed. The old engine has since been removed, and
+the tests that drove the removed files with it, so the record is checked as a record and not
+re-run here.
 
-Part 2 starts the switch itself. With the switch set to old, the old engine is the one
-that starts. With it unset or set to new, the new runner starts and no old-engine module is loaded
-by the launcher or by the runner. The new runner is a stand-in until U7 lands. No provider is
-called.
+Part 2 tests the switch itself as it is now. With the switch unset or set to new, the new runner
+starts and no old-engine module is loaded by the launcher or by the runner. With it set to old
+nothing new is started: the old engine is removed. The new runner is a stand-in until U7 lands.
+No provider is called.
 """
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -30,19 +33,10 @@ ROOT = SCRIPTS.parents[4]
 RESULTS = RUN / "results" / "u37-old-engine-green.json"
 SCRIPTS_REL = "23-ai-workforce-blueprint/templates/role-library/presentations/scripts"
 
-# What the old path's launcher loads when it answers on the new path: the door, nothing deeper.
-DOOR = {"presentation_job", "presentation_job.launcher", "presentation_job.vocab",
-        "presentation_job.env_store", "presentation_job.oc_paths"}
-
 COUNT_KEYS = ("passed", "failed", "errors", "skipped", "xfail", "xpass", "timeouts")
 OUTCOME_KEYS = {"PASSED": "passed", "FAILED": "failed", "ERROR": "errors", "SKIPPED": "skipped",
                 "XFAIL": "xfail", "XPASS": "xpass", "TIMEOUT": "timeouts"}
 VERBOSE = re.compile(r"^(.*?::.*?)\s+(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)(?:\s.*)?$")
-
-SPOT_CHECKS = ("tests/test_f03_poll_resume_invocation.py",
-               "tests/test_fix03_env_store_restored.py",
-               "tests/test_fix5_fresh_intake_preflight.py")
-
 
 def existing_test_files():
     """Every test_*.py under PRES/scripts outside the new runner's own tests folder."""
@@ -69,15 +63,15 @@ def record():
 
 # ---- U37-OWN / U37-AT45, first part: the recorded run of the existing test set ---------------
 
-def test_the_record_covers_the_existing_test_set_as_it_is_now(record):
-    files = existing_test_files()
+def test_the_record_covers_every_existing_test_file(record):
+    files = sorted(record["file_results"])
+    assert set(existing_test_files()) <= set(files)  # the rest tested the removed engine
     assert len(files) == 377
     assert record["unit"] == "U37"
     assert record["rows"] == ["U37-AT45", "U37-OWN"]
     assert record["scope"]["files"] == len(files)
     assert record["scope"]["files_sha256"] == hashlib.sha256("\n".join(files).encode()).hexdigest()
     assert set(record["runs"]) == {"unset", "old", "before_switch"}
-    assert sorted(record["file_results"]) == files
 
 
 def test_every_existing_test_has_an_outcome_in_every_run(record):
@@ -114,35 +108,8 @@ def test_every_outcome_is_the_same_unset_old_and_before_the_switch(record):
     assert record["verdict"].startswith("green:")
 
 
-@pytest.mark.parametrize("rel", SPOT_CHECKS)
-def test_a_real_existing_test_still_passes_with_the_switch_on_old(record, rel):
-    """Run three of the existing tests from this tree with the switch on old and compare the
-    outcome counts with the recorded ones. Each one calls the launcher or the poller, so a
-    switch that sent an old setting to the new runner would fail it here."""
-    row = record["file_results"][rel]
-    recorded = {key: row[key] for key in COUNT_KEYS}
-    assert row["exit"] == 0 and recorded["passed"] > 0
-    assert recorded["failed"] == recorded["errors"] == recorded["timeouts"] == 0
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PRESENTATION_ENGINE="old")
-    done = subprocess.run([sys.executable, "-m", "pytest", "-v", "--color=no",
-                           "-p", "no:cacheprovider", f"{SCRIPTS_REL}/{rel}"],
-                          cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=240)
-    assert done.returncode == 0, done.stdout + done.stderr
-    seen = {}
-    for line in done.stdout.splitlines():
-        found = VERBOSE.match(line)
-        if found:
-            seen[found.group(1)] = found.group(2)
-    assert count_outcomes(seen) == recorded, ("old", seen)
+# ---- U37-AT45, second part: old starts nothing; new starts the new runner --------------------
 
-
-# ---- U37-AT45, second part: old starts the old engine; new starts the new runner -------------
-
-OLD_ENGINE = """import json, pathlib, sys
-run = pathlib.Path(sys.argv[sys.argv.index("--run-dir") + 1])
-run.mkdir(parents=True, exist_ok=True)
-(run / "old-engine.json").write_text(json.dumps(sys.argv[1:]))
-"""
 
 NEW_RUNNER = """import json, os, sys
 from pathlib import Path
@@ -152,34 +119,22 @@ report = {"pid": os.getpid(), "arguments": sys.argv[1:], "folder": os.getcwd(),
 (run_dir / "new-runner.json").write_text(json.dumps(report))
 """
 
-CALL = """import json, sys
-from presentation_job import launcher
-answer = launcher.dispatch_new(sys.argv[1], "operator", "standard", background=False)
-print("ANSWER " + json.dumps({"back": answer, "loaded": sorted(
-    m for m in sys.modules if m.split(".")[0] == "presentation_job")}))
-"""
 
 
 class Box:
-    """The department installed in a throwaway folder: the real launcher and switch, and only
-    the two engines are stand-ins. The old engine leaves a note and ends; the new runner writes
-    down how it was started and what it has loaded."""
+    """The department installed in a throwaway folder: the real runner package with a stand-in
+    runner.py that writes down how it was started and what it has loaded."""
 
     def __init__(self, folder):
         self.scripts = folder / "the scripts"
         self.home = folder / "home"
         self.run_dir = folder / "runs" / "pres-one"
         self.runner = self.scripts / "runner"
-        shutil.copytree(SCRIPTS / "presentation_job", self.scripts / "presentation_job",
-                        ignore=shutil.ignore_patterns("__pycache__"))
-        self.runner.mkdir()
-        shutil.copy(SCRIPTS / "runner" / "engine_switch.py", self.runner)
+        shutil.copytree(SCRIPTS / "runner", self.runner, ignore=shutil.ignore_patterns("__pycache__", "tests", "tools"))
         (self.runner / "runner.py").write_text(NEW_RUNNER)
-        (self.scripts / "presentation_job.py").write_text(OLD_ENGINE)
-        for name in ("build_deck.py", "run_signature_deck.py"):  # how the launcher finds the folder
-            (self.scripts / name).touch()
         self.home.mkdir()
         self.run_dir.mkdir(parents=True)
+        (self.run_dir / "RUN.json").write_text(json.dumps({"run": "run-1", "state": "asking", "asked": []}))
 
     def python(self, *arguments, setting=None, **more):
         env = {"PATH": os.environ["PATH"], "HOME": str(self.home), "OPENCLAW_PLATFORM": "mac",
@@ -189,55 +144,44 @@ class Box:
         return subprocess.run([sys.executable, *arguments], cwd=self.scripts, env=env,
                               capture_output=True, text=True, timeout=120)
 
-    def old_ready(self, *arguments, setting=None):
-        """The same, on a box where the old engine's own start checks let it start."""
-        return self.python(*arguments, setting=setting, PRESENTATION_NOTIFY_CMD="/usr/bin/true",
-                           PRESENTATION_OCR_VERIFY="0", PRESENTATION_ENV_STORE="0")
+    def door(self, *arguments, setting=None, **more):
+        return self.python("-m", "runner.doors.openclaw", "start", *arguments, setting=setting, **more)
 
-    def new_runner_said(self):
+    def new_runner_said(self, wait=20.0):
         path = self.run_dir / "new-runner.json"
+        until = time.time() + wait
+        while not path.exists() and time.time() < until:
+            time.sleep(0.05)
         return json.loads(path.read_text()) if path.exists() else None
-
-    @property
-    def old_started(self):
-        return (self.run_dir / "old-engine.json").exists()
-
 
 @pytest.fixture
 def box(tmp_path):
     return Box(tmp_path)
 
 
-def test_switch_old_starts_the_old_engine_and_never_the_new_runner(box):
-    done = box.old_ready("-m", "presentation_job.launcher", "--new", "--run-dir",
-                         str(box.run_dir), "--foreground", setting="old")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert box.old_started
+def test_switch_old_starts_nothing_and_never_the_new_runner(box):
+    (box.run_dir / "RUN.json").unlink()  # a new deck: a run the new maker already has resumes on any setting
+    done = box.door("--run-dir", str(box.run_dir), setting="old")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "The box switch is set to old" in done.stderr, done.stderr
     assert box.new_runner_said() is None
 
-
 def test_with_new_the_launcher_starts_the_new_runner_and_loads_no_old_engine_module(box):
-    done = box.python("-c", CALL, str(box.run_dir), setting="new")
-    lines = [line for line in done.stdout.splitlines() if line.startswith("ANSWER ")]
-    assert lines, done.stdout + done.stderr
-    answer = json.loads(lines[0][len("ANSWER "):])
+    done = box.door("--run-dir", str(box.run_dir), "--mode", "standard", setting="new")
+    assert done.returncode == 0, done.stdout + done.stderr
     runner = box.new_runner_said()
-    assert runner is not None and not box.old_started
-    assert answer["back"] == 0, done.stdout + done.stderr
-    assert set(answer["loaded"]) <= DOOR, answer["loaded"]
+    assert runner is not None
     assert runner["old_engine"] == []
     assert runner["arguments"] == ["--run-dir", str(box.run_dir)]
     assert Path(runner["folder"]).resolve() == box.scripts.resolve()
 
-
-def test_with_new_from_the_command_line_the_new_runner_starts_and_no_old_module_loads(box):
-    done = box.python("-m", "presentation_job.launcher", "--new", "--run-dir",
-                      str(box.run_dir), "--foreground", setting="new")
-    assert done.returncode == 0, done.stdout + done.stderr
-    runner = box.new_runner_said()
-    assert runner is not None and not box.old_started
-    assert runner["old_engine"] == []
-
+def test_importing_the_door_loads_no_old_engine_module():
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); from runner.doors import openclaw; "
+            "print(sorted(m for m in sys.modules if m.split('.')[0] == 'presentation_job'))")
+    done = subprocess.run([sys.executable, "-c", code, str(SCRIPTS)],
+                          capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "[]"
 
 def test_the_switch_asks_for_the_old_engine_only_when_set_to_old(monkeypatch):
     if str(SCRIPTS) not in sys.path:

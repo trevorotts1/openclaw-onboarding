@@ -85,9 +85,9 @@ def _stub_dept(root: Path) -> Path:
 
 
 def _copy_engine_scripts(dest: Path) -> None:
-    """Copy the REAL engine (presentation_job + sentinels) so the CLI's
+    """Copy the REAL builder (runner, presentation_job + sentinels) so the CLI's
     worker-ack probe runs real code, not a stub."""
-    for name in ("presentation_job.py", "presentation_job", "build_deck.py",
+    for name in ("runner", "presentation_job", "build_deck.py",
                  "run_signature_deck.py", "presentation-canonical-entry.sh"):
         src = SCRIPTS_DIR / name
         dst = dest / name
@@ -339,6 +339,31 @@ if '--run-dir' in sys.argv:
         assert json.loads(result.stdout)["revision"] == 2
     else:
         assert "cannot be passed to the new builder" in result.stderr
+
+
+@pytest.mark.parametrize("files, rc, words", [
+    (("state.json",), 1, "it must be started again as a new deck"),
+    (("RUN.json",), 0, ""),
+    ((), 1, "Nothing was started"),
+], ids=["older deck", "new run", "no finished interview"])
+def test_cli_resume_where_the_old_engine_is_gone(tmp_path, files, rc, words):
+    ws = _ws_with_engine(tmp_path)
+    runner = ws / "departments" / "Presentations" / "scripts" / "runner" / "runner.py"
+    env = _clean_env(PRESENTATION_NOTIFY_CMD="true", PRESENTATION_CREDENTIAL_PROFILE="p|p $X",
+                     PRESENTATION_ENGINE="new", HOME=str(tmp_path / "home"))
+    base = _cli_base(ws)
+    start = _run_cli(base + ["start"], env, tmp_path)
+    assert start.returncode == 0, start.stdout + start.stderr
+    started = json.loads(start.stdout)
+    run = Path(started["run_dir"])
+    runner.write_text("import pathlib, sys\n"
+                      "pathlib.Path(sys.argv[2], 'new.json').write_text('{}')\n")
+    for name in files:
+        (run / name).write_text("{}")
+    result = _run_cli(base + ["resume", "--run-id", started["run_id"]], env, tmp_path)
+    assert result.returncode == rc, result.stdout + result.stderr
+    assert words in result.stderr
+    assert (run / "new.json").is_file() is (rc == 0)
 
 
 def test_cli_optional_delivery_does_not_block_unrelated_production(tmp_path):

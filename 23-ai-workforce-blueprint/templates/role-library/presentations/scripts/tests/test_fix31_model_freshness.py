@@ -51,7 +51,6 @@ if str(SCRIPTS) not in sys.path:
 
 from presentation_job import capacity as cap  # noqa: E402
 from presentation_job import launch_plan  # noqa: E402
-from presentation_job import launcher  # noqa: E402
 from presentation_job import model_freshness as mf  # noqa: E402
 from presentation_job import model_router as router  # noqa: E402
 from presentation_job import resource_profile as rp  # noqa: E402
@@ -594,7 +593,7 @@ def test_ollama_cloud_suffix_listing_is_a_successor(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# FT-01 / FT-12 / FT-18: the real launcher paths
+# FT-01 / FT-12: the check the intake poller runs before a start
 # ---------------------------------------------------------------------------
 class _patched_transport:
     """Context manager: swap capacity's default transport (the seam
@@ -617,10 +616,9 @@ class _patched_transport:
 
 
 def _dispatch_rig(monkeypatch, tmp_path, cfg):
-    """The no-config-box dispatch rig (the same shape as
-    test_capacity_detection's): isolated detection, a stub engine that
-    proves it ran by writing state.json, gates declared or rolled back
-    so the freshness behavior is what is under test."""
+    """The no-config-box rig (the same shape as test_capacity_detection's):
+    isolated detection, gates declared or rolled back so the freshness
+    behavior is what is under test."""
     monkeypatch.setattr(cap, "NINEROUTER_DB", tmp_path / "absent.sqlite")
     monkeypatch.setattr(cap, "HARNESS_SETTINGS_CANDIDATES",
                         (tmp_path / "absent.json",))
@@ -632,19 +630,9 @@ def _dispatch_rig(monkeypatch, tmp_path, cfg):
     monkeypatch.setenv("PRESENTATION_OCR_VERIFY", "0")
     monkeypatch.setenv("PRESENTATION_RESOURCE_PROFILE_DIR", str(cfg))
     monkeypatch.setenv("PRESENTATION_CAPACITY_CONFIG_DIR", str(cfg))
-    scripts_dir = tmp_path / "scripts"
-    scripts_dir.mkdir(exist_ok=True)
-    (scripts_dir / "presentation_job.py").write_text(
-        "import json, pathlib, sys\n"
-        "args = sys.argv[1:]\n"
-        "rd = pathlib.Path(args[args.index('--run-dir') + 1])\n"
-        "(rd / 'state.json').write_text(json.dumps({'stub': True}))\n",
-        encoding="utf-8")
-    monkeypatch.setattr(launcher, "resolve_scripts_dir",
-                        lambda: scripts_dir)
 
 
-def test_ft01_catalog_unreachable_dispatches_and_records_offline(
+def test_ft01_catalog_unreachable_never_stops_a_start_and_records_offline(
         monkeypatch, tmp_path):
     cfg = tmp_path / "cfg"
     _seed(cfg, {DS: ["deepseek-v4.1-flash", "deepseek-flash"]}, DS_PLAN)
@@ -656,9 +644,8 @@ def test_ft01_catalog_unreachable_dispatches_and_records_offline(
         raise RuntimeError("catalog unreachable")
 
     monkeypatch.setattr(cap, "probe_transport", _down)
-    pid = launcher.dispatch(str(run_dir), client="acme",
-                            deck_type="standard", background=True)
-    assert isinstance(pid, int) and pid > 0
+    result = launch_plan.write_launch_plan(run_dir)
+    assert ".model-freshness.json" in result["wrote"]
     record = json.loads((run_dir / ".model-freshness.json").read_text())
     assert record["status"] == "unknown-offline"
     assert record["checks"]
@@ -677,9 +664,8 @@ def test_ft12_one_provider_down_never_contaminates_the_other(
     run_dir = tmp_path / "run"
     monkeypatch.setattr(cap, "probe_transport", _transport(
         {DS: (500, []), OR: ["z-ai/glm-5.3-flash", "z-ai/glm-6-flash"]}))
-    pid = launcher.dispatch(str(run_dir), client="acme",
-                            deck_type="standard", background=True)
-    assert isinstance(pid, int) and pid > 0
+    result = launch_plan.write_launch_plan(run_dir)
+    assert ".model-freshness.json" in result["wrote"]
     record = json.loads((run_dir / ".model-freshness.json").read_text())
     by_provider = {r["provider"]: r for r in record["checks"]}
     assert by_provider[DS]["status"] == "unknown-offline"
@@ -692,38 +678,3 @@ def test_ft12_one_provider_down_never_contaminates_the_other(
     out = capsys.readouterr().out
     assert "model freshness: GLM 6 Flash is available as the successor" in out
     assert "check offline for DeepSeek Direct" in out
-
-
-def test_ft18_launch_paths_leave_the_same_record(monkeypatch, tmp_path):
-    cfg = tmp_path / "cfg"
-    _seed(cfg, {DS: ["deepseek-v4.1-flash", "deepseek-flash"]}, DS_PLAN)
-    _dispatch_rig(monkeypatch, tmp_path, cfg)
-    monkeypatch.setattr(cap, "probe_transport",
-                        _transport({DS: DS_CATALOG}))
-    run_a = tmp_path / "run-a"
-    pid = launcher.dispatch(str(run_a), client="acme",
-                            deck_type="standard", background=True)
-    assert isinstance(pid, int) and pid > 0
-    cap._INVENTORY_SNAPSHOT.clear()
-    run_b = tmp_path / "run-b"
-    result = launch_plan.write_launch_plan(run_b)
-    assert ".model-freshness.json" in result["wrote"]
-    rec_a = json.loads((run_a / ".model-freshness.json").read_text())
-    rec_b = json.loads((run_b / ".model-freshness.json").read_text())
-    assert sorted(rec_a.keys()) == sorted(rec_b.keys())
-    assert sorted(rec_a["checks"][0].keys()) == \
-        sorted(rec_b["checks"][0].keys())
-
-    def _verdicts(rec):
-        return (rec["status"],
-                [(r["provider"], r["selected_model"], r["status"],
-                  r["successor_model"], r["catalog_source"])
-                 for r in rec["checks"]],
-                (rec["decision"] or {}).get("outcome"))
-
-    assert _verdicts(rec_a) == _verdicts(rec_b)
-
-
-# ---------------------------------------------------------------------------
-# Hook A on the real driver surface
-# ---------------------------------------------------------------------------

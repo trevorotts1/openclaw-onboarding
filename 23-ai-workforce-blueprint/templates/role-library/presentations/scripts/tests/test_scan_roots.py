@@ -37,7 +37,7 @@ from presentation_job.state import EXIT_OK, EXIT_STALLED, EXIT_SWEEP_NO_RUNS
 from presentation_job.watchdog import watchdog
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_sweep import _make_state, _write_state, _run_sweep  # noqa: E402
+from test_sweep import _run_sweep  # noqa: E402
 
 
 def _w(fd: Path, phase="P4-RENDER", iv=10, age=12, jid=None, terminal=None):
@@ -235,65 +235,6 @@ class TestColonPackedPrimary:
 class TestColonPackedThroughCLI:
     """End-to-end through the real argparse entry points: the exact shape the
     live launchd plist passes must reach every pass's own machinery."""
-
-    def test_cli_watchdog_packed_scan_root_scans_both(self, tmp_path, monkeypatch):
-        dep = tmp_path / "dep"; dep.mkdir()
-        extra = tmp_path / "webinar-decks"
-        run_dep = _w(dep / "pres-run", age=40)
-        run_extra = _w(extra / "client" / "deck" / "2026-08-27", age=40)
-        packed = os.pathsep.join([str(dep), str(extra)])
-        monkeypatch.delenv("PRESENTATION_NOTIFY_CMD", raising=False)
-        monkeypatch.delenv("COMMAND_CENTER_URL", raising=False)
-        monkeypatch.delenv("MISSION_CONTROL_URL", raising=False)
-        from presentation_job import __main__ as pj_main
-        rc = pj_main.main(["--watchdog", "--scan-root", packed,
-                           "--scan-depth", "3", "--enforce"])
-        assert rc == EXIT_STALLED
-        # both roots scanned; findings/audit owned by the FIRST chunk
-        lines = [json.loads(l) for l in
-                 (dep / "watchdog-findings.jsonl").read_text().splitlines()
-                 if l.strip()]
-        assert any(str(run_extra) in l["run_dir"] for l in lines), \
-            "the second packed root's stalled run must be found and recorded"
-        assert any(str(run_dep) in l["run_dir"] for l in lines)
-        assert all(str(extra) in l["scan_roots"] for l in lines)
-        rec = json.loads((dep / "watchdog-scan-audit.jsonl")
-                         .read_text().splitlines()[-1])
-        assert rec["scanned"] == 2 and rec["complete"] is True
-
-    def test_cli_watchdog_single_root_unchanged(self, tmp_path, monkeypatch):
-        dep = tmp_path / "dep"
-        _w(dep / "pres-run", age=40)
-        monkeypatch.delenv("PRESENTATION_NOTIFY_CMD", raising=False)
-        monkeypatch.delenv("COMMAND_CENTER_URL", raising=False)
-        monkeypatch.delenv("MISSION_CONTROL_URL", raising=False)
-        from presentation_job import __main__ as pj_main
-        rc = pj_main.main(["--watchdog", "--scan-root", str(dep),
-                           "--scan-depth", "1", "--enforce"])
-        assert rc == EXIT_STALLED
-        rec = json.loads((dep / "watchdog-scan-audit.jsonl")
-                         .read_text().splitlines()[-1])
-        assert rec["scanned"] == 1
-        assert [str(r["path"]) for r in rec["scan_roots"] if isinstance(r, dict)] \
-            or str(dep) in rec["scan_roots"]
-
-    def test_cli_reconcile_packed_scan_root_sweeps_both(self, tmp_path, monkeypatch):
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from test_sweep import _make_state, _write_state
-        dep = tmp_path / "dep"; dep.mkdir()
-        extra = tmp_path / "webinar-decks"
-        _write_state(dep / "run1", _make_state(dep / "run1", deck_slug="deck-1"))
-        run_extra = extra / "client" / "deck" / "2026-08-27"
-        _write_state(run_extra, _make_state(run_extra, deck_slug="deck-extra"))
-        packed = os.pathsep.join([str(dep), str(extra)])
-        monkeypatch.delenv("COMMAND_CENTER_URL", raising=False)
-        monkeypatch.delenv("MISSION_CONTROL_URL", raising=False)
-        from presentation_job import __main__ as pj_main
-        rc = pj_main.main(["--reconcile-board", "--scan-root", packed,
-                           "--scan-depth", "3"])
-        assert rc == EXIT_OK
-        assert str(run_extra) in (dep / "reconcile-findings.jsonl").read_text(), \
-            "the second packed root's card_missing run must be recorded"
 
     def test_cli_run_discovery_packed_runs_root_finds_both(self, tmp_path):
         import run_discovery as rd

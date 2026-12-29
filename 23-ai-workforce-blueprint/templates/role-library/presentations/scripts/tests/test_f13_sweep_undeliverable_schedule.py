@@ -79,7 +79,7 @@ sys.path.insert(0, str(_SCRIPTS_DIR))
 WATCHDOG_SCRIPT = _SCRIPTS_DIR / "presentation-watchdog.sh"
 ENTRY = _SCRIPTS_DIR / "presentation_job.py"
 
-from presentation_job.state import STATE_SCHEMA_VERSION, EXIT_OK  # noqa: E402
+from presentation_job.state import STATE_SCHEMA_VERSION  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -202,84 +202,6 @@ class TestWatchdogSchedulesTheSweep:
             "the sweep invocation must capture or swallow its exit status; an "
             f"uncaptured nonzero aborts the whole watchdog under set -e: {cmd}"
         )
-
-
-# ---------------------------------------------------------------------------
-# Leg 2 -- WIRING: main() dispatches the flag
-# ---------------------------------------------------------------------------
-
-class TestFlagIsWiredToItsCommand:
-    def test_main_does_not_demand_a_run_dir(self, tmp_path, capsys):
-        """On pristine main this raised SystemExit(2) 'FATAL: --run-dir is
-        required' -- the flag was declared and never dispatched."""
-        from presentation_job.__main__ import main
-
-        root = tmp_path / "runs"
-        root.mkdir()
-        rc = main(["--sweep-undeliverable-roots", "--scan-root", str(root)])
-        out = capsys.readouterr().out
-        assert rc == EXIT_OK, f"sweep over an empty root should pass; rc={rc}\n{out}"
-        assert "sweep-undeliverable-roots: 0 run dirs" in out, (
-            f"the sweep printed no ROOTS summary line:\n{out}"
-        )
-
-
-# ---------------------------------------------------------------------------
-# Leg 3 -- RUNTIME: the command body actually executes and drains a queue
-# ---------------------------------------------------------------------------
-
-class TestSweepActuallyRetriesQueuedMessages:
-    def test_queued_message_is_delivered_and_leaves_the_queue(self, tmp_path, monkeypatch, capsys):
-        """On pristine main the body raised NameError before touching a run
-        dir (resolve_scan_roots / format_roots_report / _find_run_dirs_multi /
-        EXIT_SWEEP_HAD_FAILURES were never imported, and resolve_scan_roots was
-        called with a `roots_config=` keyword it does not accept)."""
-        from presentation_job.__main__ import main
-
-        root = tmp_path / "runs"
-        root.mkdir()
-        run_dir = _write_run_dir(root, "pres-f13", [_queued()])
-        notify_cmd, record = _notify_stub(tmp_path)
-        monkeypatch.setenv("PRESENTATION_NOTIFY_CMD", notify_cmd)
-
-        rc = main(["--sweep-undeliverable-roots", "--scan-root", str(root),
-                   "--scan-depth", "3"])
-        out = capsys.readouterr().out
-
-        assert rc == EXIT_OK, f"rc={rc}\n{out}"
-        assert record.exists(), (
-            "the sweep never reached the transport boundary -- nothing was "
-            f"retried:\n{out}"
-        )
-        payload = json.loads(record.read_text(encoding="utf-8").strip().splitlines()[0])
-        assert payload["kind"] == "blocked"
-        assert payload["message"] == "your deck is paused"
-
-        after = _read_state(run_dir)
-        assert after["undeliverable"] == [], (
-            "the delivered message is still queued -- the sweep did not write "
-            f"the drained state back:\n{out}"
-        )
-        assert "sweep-undeliverable-roots: 1 run dirs, 1 swept" in out, out
-
-    def test_run_dirs_without_a_queue_are_left_alone(self, tmp_path, monkeypatch, capsys):
-        """Cheap pre-check: a run dir with an empty queue must never be locked
-        or rewritten -- a watchdog tick runs this every cycle over every run."""
-        from presentation_job.__main__ import main
-
-        root = tmp_path / "runs"
-        root.mkdir()
-        idle = _write_run_dir(root, "pres-idle", [])
-        before = (idle / "state.json").read_text(encoding="utf-8")
-        monkeypatch.delenv("PRESENTATION_NOTIFY_CMD", raising=False)
-
-        rc = main(["--sweep-undeliverable-roots", "--scan-root", str(root)])
-        out = capsys.readouterr().out
-        assert rc == EXIT_OK, f"rc={rc}\n{out}"
-        assert (idle / "state.json").read_text(encoding="utf-8") == before, (
-            "an idle run dir's state.json was rewritten by the sweep"
-        )
-        assert "0 queued messages remaining across 0 run dirs seen" in out, out
 
 
 # ---------------------------------------------------------------------------

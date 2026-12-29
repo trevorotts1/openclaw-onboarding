@@ -23,8 +23,8 @@ A deck is built by **ONE pipeline with TWO layers**, always in this order:
   RICH per-slide image prompt** (sized to the prompt budget of the pinned model (rule 12 of `07-kie-setup/references/kie-common-rules.md`: target 95 to 100 percent of the model maximum, hard floor 80 percent), read with `kie_live_adapter.py prompt-budget --check`; the renderer gate enforces rule 12 through the shared enforcer shared-utils/kie_prompt_enforcer.py, so write to the enforcer's floor and target for the pin) for every slide
   (`working/prompts/slide-NN.txt`). You (or the role you are standing in for) AUTHOR
   these artifacts. Nothing renders until they exist.
-- **LAYER B — THE DETERMINISTIC RENDER + DELIVERY.** `build_deck.py` (dispatched by the
-  presentation engine `presentation_job.py`, fronted by `presentation-canonical-entry.sh`). It reads the
+- **LAYER B — THE DETERMINISTIC RENDER + DELIVERY.** `build_deck.py` (called by the
+  slide maker `scripts/runner/runner.py`, fronted by `presentation-canonical-entry.sh`). It reads the
   Layer-A rich prompts **VERBATIM** — it does **not** compose them, does **not** have an
   image tool of its own, and does **not** turn a bare `scene`/`copy` pair into a prompt.
   It submits each rich prompt to `gpt-image-2-6/sunburst-text-to-image` / `-image-to-image` (16:9,
@@ -52,17 +52,16 @@ never choose between them, and you never skip ahead.
 
 ## THE ENGINE IS YOUR INTERFACE — SERVE THE PROCESS ONE STEP AT A TIME
 
-Doctrine is not something you hold in your head across 30 documents. **The presentation
-engine (`presentation_job.py`) is your interface to what is next.** It walks every phase of
-`PIPELINE-MANIFEST.json` in order and refuses to skip. For a phase a person or an AI role
-must author, the engine writes a work order to `working/work-orders/<phase>.json` — carrying
-`phase`, `owning_role`, `produces_artifact`, `verifier`, `budget_minutes` and `issued_at` —
-and waits for the product.
+Doctrine is not something you hold in your head across 30 documents. **The slide maker
+(`scripts/runner/runner.py`) is your interface to what is next.** It cuts the deck into small
+units, starts each one when the units it needs are done, and writes every step to
+`ledger.jsonl` in the run folder. It does its own writing and checking and hands out no work
+orders; when it needs a decision it asks a question and waits for the answer.
 
-Your loop is: read the work order, produce exactly the artifact(s) it names per the phase's
-`sop_refs`, and stop. Do not produce anything the work order did not ask for, and do not
-move to another phase yourself; the engine verifies the artifact and serves the next one.
-The engine emits no `--next` payload on this path: `run_signature_deck.py --next` belongs
+Your loop is: start the run, pass each question to the owner, and hand back the owner's own
+answer (`python3 -m runner.doors.openclaw answer`). Do not make a piece of the deck yourself
+and do not skip ahead; the slide maker checks each piece and starts the next one.
+The slide maker emits no `--next` payload on this path: `run_signature_deck.py --next` belongs
 to the legacy runner, which runs only on a box where the engine is not installed.
 
 **SLICED READS — FIX-19 (D18).** The SOP/role files `sop_refs` point at are 25–125KB.
@@ -73,9 +72,8 @@ never whole. The truncation counter
 (`working/checkpoints/read_slice_truncations.json`) must stay 0 across the build.
 
 **Do not hand-author `slides.json` in isolation and skip straight to a render command.**
-Serve whatever phase the engine's work order names; the engine will serve intake,
-structure, copy, copy-QC, prompt-authoring, and prompt-QC phases (per
-`PIPELINE-MANIFEST.json`) before it ever serves `P4-RENDER`.
+The slide maker makes the plan, the copy, the copy check, the picture prompts and the prompt
+check before it ever makes a picture.
 
 ---
 
@@ -95,9 +93,9 @@ check**, the **intake-trace check**, the **drift gates** (warning-only), a runti
 check**, the **Skill-48 GHL module co-location** check, a **bypass-scan** that refuses to
 start if any hand-rolled renderer/assembler exists in your run directory, and a
 **version/hash pin** that confirms the deployed renderer is the pinned governed one — and
-only then starts the presentation engine (`presentation_job.py`), which walks every
-manifest phase in order. `run_signature_deck.py` → `build_deck.py` runs only on a box
-where the engine is not installed, and that is not a full build. The scripts directory defaults
+only then starts the slide maker (`scripts/runner/runner.py`), which makes every piece the
+owner asked for. `run_signature_deck.py` → `build_deck.py` runs only when the owner has
+approved it by name, and that is not a full build. The scripts directory defaults
 to the materialized department's `scripts/` folder; `--scripts-dir` overrides it. The
 script refuses rather than searching. That canonical path, for every
 slide, reads the pre-authored rich prompt **verbatim**, calls KIE.ai, polls, downloads

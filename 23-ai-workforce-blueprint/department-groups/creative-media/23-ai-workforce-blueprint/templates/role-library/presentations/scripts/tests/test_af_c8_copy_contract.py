@@ -1,1 +1,0 @@
-../../../../../../../../templates/role-library/presentations/scripts/tests/test_af_c8_copy_contract.py

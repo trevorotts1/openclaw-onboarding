@@ -1,1 +1,0 @@
-../../../../../../../../templates/role-library/presentations/scripts/tests/test_f8_one_governor_per_wave.py

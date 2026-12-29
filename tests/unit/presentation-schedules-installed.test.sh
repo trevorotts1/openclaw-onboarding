@@ -318,19 +318,18 @@ fi
 # ---------------------------------------------------------------------------
 # The half of PRES-019 that F1 cannot see: when the operator said nothing,
 # no plist value is carried, and the department on disk IS recovery-ready
-# (entry script + the real recovery_gate.py + supervisor/auto_resume/lease
+# (runner/scheduled.py + the real recovery_gate.py + the modules a restart needs
 # + a co-located notify transport, launchctl stubbed on PATH), the health
 # gate passes and the default render carries PRESENTATION_SUPERVISE_APPLY=1.
 echo ""
 echo "--- (F4) PRES-019 HEALTH-GATED DEFAULT: recovery-ready arms ---"
 if [ -f "$SCHED_LIB" ]; then
   HEALTHY="$SANDBOX/healthy-dept"
-  mkdir -p "$HEALTHY/presentation_job"
+  mkdir -p "$HEALTHY/presentation_job" "$HEALTHY/runner"
   cp "$DEPT_SRC/presentation-watchdog.plist.template" "$HEALTHY/" 2>/dev/null || true
   printf '#!/bin/sh\nexit 0\n' > "$HEALTHY/presentation-watchdog.sh"
   printf '#!/bin/sh\nexit 0\n' > "$HEALTHY/presentation-intake-poll.sh"
   printf '#!/usr/bin/env python3\n' > "$HEALTHY/presentation-notify.py"
-  printf '#!/usr/bin/env python3\n' > "$HEALTHY/presentation_job.py"
   chmod +x "$HEALTHY/presentation-watchdog.sh" "$HEALTHY/presentation-intake-poll.sh"
   # PRES-035 modules (real copies, same as the main fixture) plus the real
   # PRES-019 gate module; the recovery modules are presence-checked only.
@@ -338,8 +337,8 @@ if [ -f "$SCHED_LIB" ]; then
     cp "$DEPT_SRC/presentation_job/$_m" "$HEALTHY/presentation_job/$_m" 2>/dev/null || true
   done
   unset _m
-  for _m in supervisor.py auto_resume.py lease.py; do
-    printf '#!/usr/bin/env python3\n' > "$HEALTHY/presentation_job/$_m"
+  for _m in runner/scheduled.py runner/watchdog.py runner/runner.py presentation_job/scan_roots.py; do
+    printf '#!/usr/bin/env python3\n' > "$HEALTHY/$_m"
   done
   unset _m
   rm -f "$PLIST"; : > "$LAUNCHCTL_LOG"

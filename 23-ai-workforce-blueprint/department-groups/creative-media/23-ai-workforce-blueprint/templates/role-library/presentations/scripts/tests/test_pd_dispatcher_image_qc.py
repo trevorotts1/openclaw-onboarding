@@ -1,1 +1,0 @@
-../../../../../../../../templates/role-library/presentations/scripts/tests/test_pd_dispatcher_image_qc.py

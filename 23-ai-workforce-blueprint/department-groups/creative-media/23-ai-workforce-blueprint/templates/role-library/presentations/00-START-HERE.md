@@ -21,12 +21,12 @@
 >     --run-dir <RUN_DIR> --slides slides.json --out <OUT>.pptx
 > ```
 >
-> The entry script runs seven **fail-closed** gates and only then starts the presentation
-> engine (`presentation_job.py`), which walks every phase of `PIPELINE-MANIFEST.json` in
-> order and refuses to skip (kie.ai GPT Image 2.6 Sunburst only, words baked into each
-> image, zero native on-slide text, full phase-attestation chain). For a phase a person or
-> an AI role must author, the engine writes a work order to
-> `working/work-orders/<phase>.json` and waits for the product:
+> The entry script runs seven **fail-closed** gates and only then starts the slide maker
+> (`scripts/runner/runner.py`), which cuts the deck into small units, starts each one when the
+> units it needs are done, and writes every step to `ledger.jsonl` in the run folder (kie.ai
+> GPT Image 2.6 Sunburst only, words baked into each image, zero native on-slide text). It
+> does its own writing and checking, and asks the owner when it needs a decision. A deck the
+> older slide maker started must be started again as a new deck. The seven gates:
 > 1. **intake-ledger check** (GATE 0) — the interview ledger must exist and be complete.
 > 2. **intake-trace check** (GATE 0b) — intake must be a real conversation, no owner override.
 > 3. **drift gates** (GATE 0c) — warning-only: drift is reported and the build continues.

@@ -84,7 +84,6 @@ HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent
 DRIVER_PATH = SCRIPTS / "deck-intake-driver.py"
 RESOLVE_INTAKE_PATH = SCRIPTS / "presentation_job" / "resolve_intake.py"
-ENGINE_ENTRY = SCRIPTS / "presentation_job.py"
 
 sys.path.insert(0, str(SCRIPTS))
 
@@ -210,17 +209,6 @@ def _read_intake_copy(run_dir: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _run_engine_new(run_dir: Path, env: dict, intake_path: Path) -> subprocess.CompletedProcess:
-    """Exactly the launcher's invocation (launcher.py:1745-1771): the engine
-    entry, `--new`, `--run-dir`, and the intake FILE the launcher would pass.
-    No resolve_intake.py in the loop -- that is the whole point."""
-    return subprocess.run(
-        [sys.executable, str(ENGINE_ENTRY), "--new", "--run-dir", str(run_dir),
-         "--intake", str(intake_path), "--manifest", str(MANIFEST)],
-        capture_output=True, text=True, env=env,
-    )
-
-
 def _run_resolve_intake(run_dir: Path, env: dict, out_path: Path) -> subprocess.CompletedProcess:
     ledger_path = run_dir / "working" / "interview" / "intake_ledger.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -235,7 +223,7 @@ def _run_resolve_intake(run_dir: Path, env: dict, out_path: Path) -> subprocess.
 # 1 + 2 -- THE REGRESSION: the launcher's own consumption of the driver's file
 # ---------------------------------------------------------------------------
 class TestLauncherPathGetsANestedRequester:
-    def test_driver_intake_file_alone_satisfies_the_engine_f1_gate(self, tmp_path):
+    def test_driver_intake_file_alone_carries_the_nested_requester(self, tmp_path):
         run_dir = tmp_path / "run"
         env = _isolated_env(tmp_path,
                             config_vars={"OPERATOR_TELEGRAM_CHAT_ID": "TESTOP-PD049-0001"})
@@ -244,22 +232,11 @@ class TestLauncherPathGetsANestedRequester:
 
         intake_copy = _intake_copy_path(run_dir)
         assert intake_copy.is_file()
-        # The file the launcher passes is the REAL driver output -- not a
-        # hand-built object that already carries the nested shape.
         pre = _read_intake_copy(run_dir)
         assert pre.get("requester_chat_id") == "TESTOP-PD049-0001"
 
-        r = _run_engine_new(run_dir, env, intake_copy)
-        assert r.returncode == 0, (
-            "the launcher hands the engine the driver's own working/copy/"
-            "intake.json (launcher.py:1763-1771) -- it must satisfy F1 on its "
-            f"own, without resolve_intake.py. rc={r.returncode}\n"
-            f"stdout={r.stdout}\nstderr={r.stderr}")
-        assert "no requester.chat_id in intake" not in (r.stdout + r.stderr), (
-            "F1 must not fire: the file DID carry a requester (flat) and the "
-            "producer must also emit the nested shape the engine reads")
-        state = json.loads((run_dir / "state.json").read_text(encoding="utf-8"))
-        assert state["requester"]["chat_id"] == "TESTOP-PD049-0001"
+        assert pre.get("requester", {}).get("chat_id") == "TESTOP-PD049-0001", (
+            "the producer must also emit the nested shape")
 
     def test_nested_object_is_the_products_canonical_shape(self, tmp_path):
         run_dir = tmp_path / "run"
@@ -286,8 +263,6 @@ class TestLauncherPathGetsANestedRequester:
         intake = _read_intake_copy(run_dir)
         assert intake.get("requester_chat_id") == "REAL-CLIENT-7777"
         assert intake.get("requester", {}).get("chat_id") == "REAL-CLIENT-7777"
-        r = _run_engine_new(run_dir, env, _intake_copy_path(run_dir))
-        assert r.returncode == 0, f"F1 not satisfied: {r.stdout}\n{r.stderr}"
 
 
 # ---------------------------------------------------------------------------
@@ -314,11 +289,6 @@ class TestPreExistingFlatRequesterIsMirrored:
             "the nested mirror must be derived from the value ALREADY on disk "
             "-- the fallback must not have to resolve anything for this")
         assert intake.get("requester", {}).get("channel") == "telegram"
-
-        r = _run_engine_new(run_dir, env, _intake_copy_path(run_dir))
-        assert r.returncode == 0, (
-            "an upstream-stamped flat-requester intake must also satisfy F1 "
-            f"when the launcher passes it straight through: {r.stdout}\n{r.stderr}")
 
     def test_pre_existing_nested_requester_is_never_rewritten(self, tmp_path):
         run_dir = tmp_path / "run"
@@ -413,20 +383,6 @@ class TestF1GateIsNotWeakened:
         assert not (intake.get("requester") or {}).get("chat_id"), (
             "a genuinely requester-less run must NOT have a nested requester "
             "invented -- the mirror only ever moves a value that really exists")
-
-    def test_engine_still_refuses_the_requester_less_real_intake(self, tmp_path):
-        run_dir = tmp_path / "run"
-        env = _isolated_env(tmp_path)
-        r = _drive_standard_intake(run_dir, env)
-        assert r.returncode == 0
-        intake_copy = _intake_copy_path(run_dir)
-        assert intake_copy.is_file()
-        r = _run_engine_new(run_dir, env, intake_copy)
-        assert r.returncode != 0, (
-            "F1 must still refuse this run: no requester exists anywhere")
-        assert "no requester.chat_id in intake" in (r.stdout + r.stderr)
-        assert not (run_dir / "state.json").exists(), (
-            "a refused run must not have created a job state")
 
 
 if __name__ == "__main__":

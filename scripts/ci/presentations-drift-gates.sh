@@ -115,17 +115,19 @@ trap cleanup EXIT
 FAILED=0
 
 # ---------------------------------------------------------------------------
-echo "== GATE 1: import smoke (presentation_job.phases) =="
+echo "== GATE 1: import smoke (every kept presentation_job module) =="
 if [ ! -d "$SCRIPTS_DIR" ]; then
   echo "GATE 1 FAILED: scripts dir not found at $SCRIPTS_DIR" >&2
   FAILED=1
 else
   GATE1_TMP="$(mktemp -d)"
   cp -R "$SCRIPTS_DIR/." "$GATE1_TMP/"
-  if GATE1_OUT="$(cd "$GATE1_TMP" && python3 -c "import sys; sys.path.insert(0,'.'); import presentation_job.phases" 2>&1)"; then
-    echo "GATE 1 PASSED: presentation_job.phases imports cleanly."
+  # The old engine's phases.py is removed (runner/KEEP.md). Import every module the
+  # package still ships, so a broken module is caught without naming a deleted one.
+  if GATE1_OUT="$(cd "$GATE1_TMP" && python3 -c "import importlib, pathlib, sys; sys.path.insert(0,'.'); names=sorted(p.stem for p in pathlib.Path('presentation_job').glob('*.py') if p.stem != '__init__'); [importlib.import_module('presentation_job.' + n) for n in names]; print(len(names), 'module(s) imported')" 2>&1)"; then
+    echo "GATE 1 PASSED: every kept presentation_job module imports cleanly ($GATE1_OUT)."
   else
-    echo "GATE 1 FAILED: import of presentation_job.phases raised an error (missing symbol/module below):" >&2
+    echo "GATE 1 FAILED: import of a kept presentation_job module raised an error (missing symbol/module below):" >&2
     echo "$GATE1_OUT" >&2
     FAILED=1
   fi

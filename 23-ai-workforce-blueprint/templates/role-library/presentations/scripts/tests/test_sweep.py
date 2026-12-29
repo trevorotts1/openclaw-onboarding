@@ -970,24 +970,6 @@ class TestEmptyScan:
         assert rc == EXIT_SWEEP_NO_RUNS
 
 
-class TestApplyWithoutReconcileBoard:
-    """--apply without --reconcile-board exits 2."""
-
-    def test_apply_without_reconcile_board_exits_2(self, tmp_path):
-        root = tmp_path / "scan"
-        root.mkdir()
-
-        from presentation_job.__main__ import main, build_parser
-        p = build_parser()
-        try:
-            p.parse_args(["--apply", "--scan-root", str(root)])
-            # If no error, verify that main catches it
-            rc = main(["--apply", "--scan-root", str(root)])
-            assert rc == 2
-        except SystemExit as exc:
-            assert exc.code == 2
-
-
 class TestScanDepthHonoured:
     """--scan-depth is honoured, both directions."""
 

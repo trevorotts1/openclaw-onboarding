@@ -22,18 +22,14 @@ against this checkout's REAL PIPELINE-MANIFEST.json:
   T4  An identical-byte mirror on sys.path is recorded, not fatal:
       preflight() returns 0 and notes the mirror.
   T5  The live contract holds on this tree (_check_contract -> no
-      problems); a tampered copy whose launcher.py reads
+      problems); a leftover launcher.py that reads
       "DISPATCH_NOTIFY_REFUSED = -70" is flagged naming
       DISPATCH_NOTIFY_REFUSED (the line-anchor regex rejects -70), and a
       tampered "DISPATCH_ENGINE_REFUSED = -120" is flagged likewise
       (canonical numbering: -8 is DISPATCH_OCR_REFUSED in this tree, so
-      the PRES-039 engine sentinel is -12; see launcher.py).
-  T6  cmd_new records engine_origin into state.json, cmd_status and
-      diagnose.describe_park print it, and a state without it reports
-      origin NOT RECORDED (the pre-PRES-039 shape).
-  T7  The launcher path invokes the preflight: dispatch() with a stale
-      duplicate on sys.path returns DISPATCH_ENGINE_REFUSED (-12) before
-      any other gate runs, and prints the origin line.
+      the PRES-039 engine sentinel is -12).
+  T6  diagnose.describe_park prints the origin recorded in state.json, and
+      a state without it reports origin NOT RECORDED (the pre-PRES-039 shape).
   T8  Step 6 digest exclusion: a PARITY-MANIFEST.json inside a copied
       tree changes neither its package_digest nor its census count (the
       recorded digest is computed over the manifest-excluded census, so
@@ -57,7 +53,6 @@ import json
 import shutil
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -71,22 +66,6 @@ PACKAGE = SCRIPTS / "presentation_job"
 def _eo():
     from presentation_job import engine_origin
     return engine_origin
-
-
-def _canonical_manifest() -> Path:
-    """Same resolution order as tests/test_f02_auto_repin.py's own copy."""
-    deployed = SCRIPTS.parent / "sops" / "PIPELINE-MANIFEST.json"
-    if deployed.is_file():
-        return deployed
-    cur = SCRIPTS
-    for _ in range(12):
-        cand = cur / "universal-sops" / "presentation-slide-craft" / "PIPELINE-MANIFEST.json"
-        if cand.is_file():
-            return cand
-        if cur.parent == cur:
-            break
-        cur = cur.parent
-    raise AssertionError("canonical PIPELINE-MANIFEST.json not found")
 
 
 def _copy_top_level(dst_pkg: Path) -> Path:
@@ -151,7 +130,7 @@ def test_t3_stale_duplicate_refused(tmp_path, monkeypatch):
     stale = tmp_path / "stale" / "presentation_job"
     stale.mkdir(parents=True)
     for name in ("__init__.py", "engine_origin.py", "state.py",
-                 "board.py", "launcher.py"):
+                 "board.py"):
         shutil.copy2(PACKAGE / name, stale / name)
     with (stale / "state.py").open("a", encoding="utf-8") as fh:
         fh.write("\n# stale copy: one byte of drift is enough\n")
@@ -191,11 +170,16 @@ def test_t5_contract_holds_and_tamper_detected(tmp_path):
     drift = tmp_path / "drift" / "presentation_job"
     drift.mkdir(parents=True)
     for name in ("__init__.py", "engine_origin.py", "state.py",
-                 "board.py", "launcher.py"):
+                 "board.py"):
         shutil.copy2(PACKAGE / name, drift / name)
+    assert eo._check_contract(drift) == (True, [])
+    # A box updated in place can still hold the old launcher; its numbers are still checked.
     launcher_copy = drift / "launcher.py"
-    src = launcher_copy.read_text(encoding="utf-8")
-    assert "DISPATCH_NOTIFY_REFUSED = -7" in src
+    src = ("DISPATCH_CAPACITY_REFUSED = -4\nDISPATCH_UNKNOWN_DECK_TYPE = -5\n"
+           "DISPATCH_CREDIT_REFUSED = -6\nDISPATCH_NOTIFY_REFUSED = -7\n"
+           "DISPATCH_ENGINE_REFUSED = -12\nCAPACITY_STATUS_UNDETERMINED = 1\n")
+    launcher_copy.write_text(src, encoding="utf-8")
+    assert eo._check_contract(drift) == (True, [])
     launcher_copy.write_text(
         src.replace("DISPATCH_NOTIFY_REFUSED = -7",
                     "DISPATCH_NOTIFY_REFUSED = -70"), encoding="utf-8")
@@ -214,76 +198,20 @@ def test_t5_contract_holds_and_tamper_detected(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# T6 -- cmd_new records origin; status + diagnose print it (CC pres039 T5)
+# T6 -- diagnose prints the recorded origin (CC pres039 T5)
 # ---------------------------------------------------------------------------
-def test_t6_cmd_new_records_origin(tmp_path, capsys):
+def test_t6_describe_park_prints_the_recorded_origin(tmp_path):
     eo = _eo()
-    from presentation_job import __main__ as pj_main
     from presentation_job import diagnose
 
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    intake = {
-        "presentation_type": "from_scratch",
-        "requester": {"chat_id": "pres039-test"},
-    }
-    intake_path = tmp_path / "intake.json"
-    intake_path.write_text(json.dumps(intake), encoding="utf-8")
-
-    args = SimpleNamespace(run_dir=run_dir, intake=intake_path,
-                           manifest=str(_canonical_manifest()))
-    rc = pj_main.cmd_new(args, SCRIPTS)
-    assert rc == 0
-    out = capsys.readouterr().out
-    assert "engine origin: distributor=ONB" in out
-
-    state = json.loads((run_dir / "state.json").read_text(encoding="utf-8"))
-    recorded = state.get("engine_origin") or {}
-    assert recorded.get("distributor") == "ONB"
-    assert recorded.get("copy_role") == "canonical-source-authoritative"
-    assert recorded.get("package_digest") == eo.package_digest()["digest"]
-
-    rc = pj_main.cmd_status(SimpleNamespace(run_dir=run_dir, json=False))
-    assert rc == 0
-    out = capsys.readouterr().out
-    assert "engine   : distributor=ONB" in out
-
-    lines = diagnose.describe_park(state, run_dir)
+    state = {"schema_version": 1, "job_id": "pj_t6", "phases": [],
+             "engine_origin": eo.engine_origin()}
+    lines = diagnose.describe_park(state, tmp_path)
     assert any(ln.startswith("engine   : distributor=ONB") for ln in lines)
 
-    legacy = dict(state)
-    legacy.pop("engine_origin", None)
-    legacy_lines = diagnose.describe_park(legacy, run_dir)
-    assert legacy_lines[0] == "engine   : origin NOT RECORDED (pre-PRES-039 run)"
-
-
-# ---------------------------------------------------------------------------
-# T7 -- the launcher path invokes the preflight
-# ---------------------------------------------------------------------------
-def test_t7_launcher_dispatch_invokes_preflight(tmp_path, monkeypatch, capsys):
-    eo = _eo()
-    from presentation_job import launcher
-
-    assert launcher.DISPATCH_ENGINE_REFUSED == -12
-    assert launcher.EXIT_ENGINE_REFUSED == 13
-
-    stale = tmp_path / "stale" / "presentation_job"
-    stale.mkdir(parents=True)
-    for name in ("__init__.py", "engine_origin.py", "state.py",
-                 "board.py", "launcher.py"):
-        shutil.copy2(PACKAGE / name, stale / name)
-    with (stale / "state.py").open("a", encoding="utf-8") as fh:
-        fh.write("\n# stale copy\n")
-    monkeypatch.setattr(sys, "path", sys.path + [str(tmp_path / "stale")])
-
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    rc = launcher.dispatch(str(run_dir))
-    assert rc == launcher.DISPATCH_ENGINE_REFUSED
-    captured = capsys.readouterr()
-    assert "engine origin: distributor=ONB" in captured.out
-    assert "AF-ENGINE-STALE-DUPLICATE" in captured.err
-
+    del state["engine_origin"]
+    assert diagnose.describe_park(state, tmp_path)[0] == (
+        "engine   : origin NOT RECORDED (pre-PRES-039 run)")
 
 # ---------------------------------------------------------------------------
 # T8 -- Step 6: the digest census excludes PARITY-MANIFEST.json

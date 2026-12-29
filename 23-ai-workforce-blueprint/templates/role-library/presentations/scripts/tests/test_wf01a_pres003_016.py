@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import json
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -41,7 +40,6 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from presentation_job import capacity  # noqa: E402
-from presentation_job import dispatcher  # noqa: E402
 from presentation_job import governor  # noqa: E402
 
 
@@ -60,9 +58,6 @@ def gov_env(tmp_path, monkeypatch):
     governor.set_log_path(str(tmp_path / "governor_log.jsonl"))
     with governor._lock:
         governor._state.clear()
-    with dispatcher._GOVERN_DEPTH_LOCK:
-        dispatcher._GOVERN_DEPTH.clear()
-        dispatcher._GOVERN_ACTIVE.clear()
     _reset_circuit(governor)
     try:
         yield tmp_path
@@ -70,9 +65,6 @@ def gov_env(tmp_path, monkeypatch):
         governor.set_log_path(saved_log)
         with governor._lock:
             governor._state.clear()
-        with dispatcher._GOVERN_DEPTH_LOCK:
-            dispatcher._GOVERN_DEPTH.clear()
-            dispatcher._GOVERN_ACTIVE.clear()
         _reset_circuit(governor)
 
 
@@ -86,190 +78,6 @@ def _reset_circuit(g):
     if hasattr(g, "_circuit_lock"):
         with g._circuit_lock:
             g.__dict__.setdefault("_circuit_cache", {})
-
-
-@pytest.fixture
-def no_transport(monkeypatch):
-    """Count every outbound HTTP attempt. A fail-open admission would call it;
-    fail-closed admission must leave it at zero."""
-    calls = {"n": 0}
-
-    def _boom(*a, **k):  # pragma: no cover - must never run
-        calls["n"] += 1
-        raise AssertionError("TRANSPORT CALLED after admission refusal")
-
-    import urllib.request
-    monkeypatch.setattr(urllib.request, "urlopen", _boom)
-    return calls
-
-
-@pytest.fixture
-def ds_key(monkeypatch):
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "wf01a-not-a-key")
-
-
-# ---------------------------------------------------------------------------
-# PRES-003: refusal classes -> zero transport calls
-# ---------------------------------------------------------------------------
-
-def _cap_config(**over):
-    cfg = dict(governor._DEFAULTS)
-    cfg.update({"rps": 100.0, "burst": 100, "max_inflight": 100, "daily_cap": 0})
-    cfg.update(over)
-    return cfg
-
-
-def test_budget_cap_refusal_blocks_transport(gov_env, monkeypatch, no_transport, ds_key):
-    """Daily cap exhausted -> acquire raises -> admission is a typed refusal,
-    deepseek_complete raises GOVERNOR-* with ZERO outbound calls."""
-    monkeypatch.setattr(governor, "provider_config",
-                        lambda p: _cap_config(daily_cap=1))
-    held = governor.acquire("deepseek-direct", timeout_s=1.0)  # consume the cap
-    with pytest.raises(governor.GovernorTimeout):
-        governor.acquire("deepseek-direct", timeout_s=0.01)
-    governor.release(held)
-    with pytest.raises(Exception) as exc:
-        dispatcher.deepseek_complete("s", "u")
-    text = str(exc.value)
-    assert "GOVERNOR-" in text, text
-    assert "not attempted" in text.lower() or "no outbound" in text.lower(), text
-    assert no_transport["n"] == 0
-
-
-def test_acquire_timeout_refusal_blocks_transport(gov_env, monkeypatch, no_transport, ds_key):
-    """Acquire timeout (no tokens, tiny window) -> typed retry refusal,
-    zero transport calls."""
-    # drain the bucket under a generous config, then starve it
-    monkeypatch.setattr(governor, "provider_config",
-                        lambda p: _cap_config(rps=1000.0, burst=10))
-    held = governor.acquire("deepseek-direct", timeout_s=1.0)
-    governor.release(held)
-
-    def _starved(p):
-        return _cap_config(rps=0.001, burst=0, max_inflight=100)
-
-    monkeypatch.setattr(governor, "provider_config", _starved)
-    with pytest.raises(governor.GovernorTimeout):
-        governor.acquire("deepseek-direct", timeout_s=0.01)
-    # inject a short admission timeout so the proof does not spend the real
-    # 120 s ceiling; the refusal semantics are identical either way
-    monkeypatch.setattr(dispatcher, "_GOVERN_ACQUIRE_TIMEOUT_S", 0.05)
-    with pytest.raises(Exception) as exc:
-        dispatcher.deepseek_complete("s", "u")
-    assert "GOVERNOR-" in str(exc.value)
-    assert no_transport["n"] == 0
-
-
-def test_broken_governor_config_refusal_blocks_transport(gov_env, monkeypatch, no_transport, ds_key):
-    """Governor raising an unexpected error (broken config/store) -> typed
-    retry refusal, zero transport calls."""
-    def _broken(provider):
-        raise RuntimeError("providers.yaml unreadable")
-    monkeypatch.setattr(governor, "provider_config", _broken)
-    with pytest.raises(Exception) as exc:
-        dispatcher.deepseek_complete("s", "u")
-    text = str(exc.value)
-    assert "GOVERNOR-" in text
-    assert "providers.yaml unreadable" in text
-    assert no_transport["n"] == 0
-
-
-def test_missing_governor_blocks_transport(gov_env, monkeypatch, no_transport, ds_key):
-    """Missing governor module -> PERMANENT blocked refusal naming the
-    remediation, zero transport calls."""
-    monkeypatch.setattr(dispatcher, "_governor", None)
-    adm = dispatcher._govern_admit("deepseek-direct")
-    assert adm is not None and not adm.admitted and adm.blocked
-    assert "governor" in adm.reason.lower()
-    with pytest.raises(Exception) as exc:
-        dispatcher.deepseek_complete("s", "u")
-    assert "GOVERNOR-BLOCKED" in str(exc.value)
-    assert no_transport["n"] == 0
-
-
-def test_missing_governor_blocks_dispatch_complete_end_to_end(gov_env, monkeypatch, no_transport, ds_key):
-    """dispatch_complete (router absent -> default provider) refuses BEFORE any
-    transport work when the governor module is missing."""
-    monkeypatch.setattr(dispatcher, "_model_router", None)
-    monkeypatch.setattr(dispatcher, "_governor", None)
-    with pytest.raises(Exception) as exc:
-        dispatcher.dispatch_complete("s", "u", phase_id="P-TEST")
-    assert "GOVERNOR-BLOCKED" in str(exc.value)
-    assert no_transport["n"] == 0
-
-
-def test_admitted_path_invokes_transport(gov_env, monkeypatch, ds_key):
-    """POSITIVE control: with the governor healthy, the transport IS reached
-    (proving the refusals above are not dead stubs gating everything)."""
-    monkeypatch.setattr(governor, "provider_config",
-                        lambda p: _cap_config(rps=1000.0, burst=1000, max_inflight=100))
-    import urllib.request
-    seen = {"n": 0}
-
-    def _ok(req, timeout=None, **k):
-        seen["n"] += 1
-        raise AssertionError("stop at the transport boundary (success expected "
-                             "to reach it; the stub response is out of scope)")
-
-    monkeypatch.setattr(urllib.request, "urlopen", _ok)
-    with pytest.raises(AssertionError, match="transport boundary"):
-        dispatcher.deepseek_complete("s", "u")
-    assert seen["n"] == 1  # exactly one attempt reached the wire boundary
-
-
-def test_local_bypass_allowlist(gov_env):
-    """Only explicitly classified local tokens bypass the provider gate, and
-    they consume NO governor bucket."""
-    for token in ("local-image-inspection", "local-file", "local-cpu"):
-        adm = dispatcher._govern_admit(token)
-        assert adm.admitted, token
-        assert adm.lease is None
-        assert "local" in adm.reason.lower()
-    assert "deepseek-direct" not in governor._state
-    # a NON-allowlisted provider still gates
-    adm = dispatcher._govern_admit("kie")
-    assert adm.admitted  # healthy governor admits it
-    assert "kie" in governor._state
-
-
-def test_reentrant_nested_admission_takes_one_real_lease(gov_env, monkeypatch):
-    """Outer admission + nested per-attempt admission on one thread take
-    exactly ONE real governor acquire (one logical request, one lease)."""
-    monkeypatch.setattr(governor, "provider_config",
-                        lambda p: _cap_config())
-    real = {"n": 0}
-    orig = governor.acquire
-
-    def _counting(provider, **k):
-        real["n"] += 1
-        return orig(provider, **k)
-
-    monkeypatch.setattr(governor, "acquire", _counting)
-    outer = dispatcher._govern_admit("deepseek-direct")
-    assert outer.admitted and outer.lease is not None
-    inner = dispatcher._govern_admit("deepseek-direct")
-    assert inner.admitted
-    assert real["n"] == 1, "nested admission must reuse the outer lease"
-    assert inner.lease is outer.lease
-    dispatcher._govern_release("deepseek-direct", inner.lease)
-    dispatcher._govern_release("deepseek-direct", outer.lease)
-
-
-def test_failed_outer_admission_does_not_leak_a_dead_lease(gov_env, monkeypatch, no_transport, ds_key):
-    """Reentrant fix: an outer frame whose acquire FAILED must not be counted
-    as depth -- the next admission re-attempts the governor instead of
-    believing a lease exists."""
-    def _boom(provider, **k):
-        raise RuntimeError("governor wedged")
-    monkeypatch.setattr(governor, "acquire", _boom)
-    a1 = dispatcher._govern_admit("deepseek-direct")
-    assert not a1.admitted
-    a2 = dispatcher._govern_admit("deepseek-direct")
-    assert not a2.admitted  # re-attempted (and failed again), no dead lease
-    key = f"{threading.get_ident()}:deepseek-direct"
-    with dispatcher._GOVERN_DEPTH_LOCK:
-        assert dispatcher._GOVERN_DEPTH.get(key, 0) == 0
-        assert key not in dispatcher._GOVERN_ACTIVE
 
 
 # ---------------------------------------------------------------------------

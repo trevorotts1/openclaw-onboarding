@@ -21,7 +21,6 @@ SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS))
 
 from presentation_job import context_pack as cp
-from presentation_job import dispatcher as d
 
 SENTINEL = "RESEARCH_SENTINEL_7f3a9c"
 
@@ -40,19 +39,6 @@ def _run_dir(*, intake_chars: int = 1000, with_research: bool = True) -> Path:
         (tmp / "working" / "research" / "brief-test.md").write_text(
             f"{SENTINEL} " + "grounded fact. " * 400)
     return tmp
-
-
-# -- baseline: the defect exists pre-fix -------------------------------------
-
-def test_baseline_large_intake_drops_research_silently():
-    """Pre-fix gather_upstream_context: intake >100K excludes the sentinel
-    with no truncation warning (the QC-PRES-027 row-1 fixture)."""
-    run = _run_dir(intake_chars=120_000)
-    out = d.gather_upstream_context(run, phase_id="P4-COPY")
-    assert SENTINEL not in out
-    lowered = out.lower()
-    assert "truncat" not in lowered and "overflow" not in lowered \
-        and "shard" not in lowered
 
 
 # -- candidate: required research included or explicit overflow ----------------

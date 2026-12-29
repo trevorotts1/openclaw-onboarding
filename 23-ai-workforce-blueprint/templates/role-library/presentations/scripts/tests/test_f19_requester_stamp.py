@@ -68,7 +68,6 @@ SCRIPTS = HERE.parent
 PRES_DEPT = SCRIPTS.parent
 DRIVER_PATH = SCRIPTS / "deck-intake-driver.py"
 RESOLVE_INTAKE_PATH = SCRIPTS / "presentation_job" / "resolve_intake.py"
-ENGINE_ENTRY = SCRIPTS / "presentation_job.py"
 OPERATOR_REQUESTER_PATH = SCRIPTS / "operator_requester.py"
 
 sys.path.insert(0, str(SCRIPTS))
@@ -205,14 +204,6 @@ def _run_resolve_intake(run_dir: Path, env: dict, out_path: Path) -> subprocess.
     )
 
 
-def _run_engine_new(run_dir: Path, env: dict, intake_path: Path) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [sys.executable, str(ENGINE_ENTRY), "--new", "--run-dir", str(run_dir),
-         "--intake", str(intake_path), "--manifest", str(MANIFEST)],
-        capture_output=True, text=True, env=env,
-    )
-
-
 # ---------------------------------------------------------------------------
 # 1 + 2 + 3 -- the mandated end-to-end chain, POSITIVE (operator fallback,
 # env tier of operator_requester.py)
@@ -227,7 +218,7 @@ class TestEndToEndChainOperatorFallbackEnvTier:
         assert intake.get("requester_chat_id") == "TESTOP-ENV-0001"
         assert intake.get("requester_channel") == "telegram"
 
-    def test_resolve_intake_then_satisfies_engine_f1_gate(self, tmp_path):
+    def test_resolve_intake_carries_the_requester(self, tmp_path):
         run_dir = tmp_path / "run"
         env = _isolated_env(tmp_path, overrides={"OPERATOR_TELEGRAM_CHAT_ID": "TESTOP-ENV-0002"})
         r = _drive_standard_intake(run_dir, env)
@@ -238,17 +229,6 @@ class TestEndToEndChainOperatorFallbackEnvTier:
         assert r.returncode == 0, f"resolve_intake failed: {r.stdout}\n{r.stderr}"
         engine_intake = json.loads(out_path.read_text(encoding="utf-8"))
         assert engine_intake.get("requester", {}).get("chat_id") == "TESTOP-ENV-0002"
-
-        r = _run_engine_new(run_dir, env, out_path)
-        assert r.returncode == 0, (
-            f"presentation_job.py --new should satisfy F1 and create the job, "
-            f"got rc={r.returncode}\nstdout={r.stdout}\nstderr={r.stderr}")
-        assert "no requester.chat_id" not in (r.stdout + r.stderr), (
-            "F1 gate message must not appear -- the requester DID resolve")
-        state_path = run_dir / "state.json"
-        assert state_path.is_file()
-        state = json.loads(state_path.read_text(encoding="utf-8"))
-        assert state.get("requester", {}).get("chat_id") == "TESTOP-ENV-0002"
 
 
 # ---------------------------------------------------------------------------
@@ -264,7 +244,7 @@ class TestOperatorFallbackConfigTier:
         assert intake.get("requester_chat_id") == "TESTOP-CFG-0001"
         assert intake.get("requester_channel") == "telegram"
 
-    def test_config_chain_also_satisfies_f1(self, tmp_path):
+    def test_config_chain_also_reaches_the_resolved_intake(self, tmp_path):
         run_dir = tmp_path / "run"
         env = _isolated_env(tmp_path, config_vars={"OPERATOR_TELEGRAM_CHAT_ID": "TESTOP-CFG-0002"})
         r = _drive_standard_intake(run_dir, env)
@@ -273,9 +253,8 @@ class TestOperatorFallbackConfigTier:
         out_path = run_dir / "working" / "checkpoints" / ".engine-intake.json"
         r = _run_resolve_intake(run_dir, env, out_path)
         assert r.returncode == 0, f"resolve_intake failed: {r.stdout}\n{r.stderr}"
-
-        r = _run_engine_new(run_dir, env, out_path)
-        assert r.returncode == 0, f"F1 gate not satisfied: {r.stdout}\n{r.stderr}"
+        engine_intake = json.loads(out_path.read_text(encoding="utf-8"))
+        assert engine_intake.get("requester", {}).get("chat_id") == "TESTOP-CFG-0002"
 
 
 # ---------------------------------------------------------------------------
@@ -306,20 +285,6 @@ class TestNoLegitimateSourceStillFailsLoudly:
         assert not out_path.exists(), (
             "resolve_intake must write NOTHING when it cannot resolve a requester "
             "-- a partial/empty artifact handed to the engine is exactly FAULT-04")
-
-    def test_engine_new_also_hard_fails_when_handed_a_chat_idless_intake(self, tmp_path):
-        """Belt-and-suspenders: even if some OTHER caller bypassed
-        resolve_intake.py entirely and handed presentation_job.py --new an
-        intake with no requester, F1 must still fire. This fix must never
-        weaken that gate -- it only ever adds a legitimate way to clear it."""
-        run_dir = tmp_path / "run"
-        env = _isolated_env(tmp_path)
-        bare_intake = tmp_path / "bare-intake.json"
-        bare_intake.write_text(json.dumps({"presentation_type": "from_scratch"}), encoding="utf-8")
-        r = _run_engine_new(run_dir, env, bare_intake)
-        assert r.returncode != 0
-        assert "no requester.chat_id in intake" in (r.stdout + r.stderr)
-        assert not (run_dir / "state.json").exists()
 
 
 # ---------------------------------------------------------------------------

@@ -44,17 +44,36 @@ LOG_DIR="$(dirname "${LOG_FILE}")"
 mkdir -p "${LOG_DIR}" 2>/dev/null || true
 echo "[$(date '+%Y-%m-%dT%H:%M:%S')] board-reconcile-sweep starting" >> "${LOG_FILE}" || true
 
-# FIX 37: use || to capture exit code despite set -e; the old pattern
-# placed rc=$? after the python call, so set -e killed the script before
-# reaching the error-reporting branch.
-python3 "${SCRIPT_DIR}/presentation_job.py" \
-  --reconcile-board \
-  --scan-root "${SCAN_ROOT}" \
-  ${ROOTS_FLAGS:-} \
-  --scan-depth "${SCAN_DEPTH}" \
-  --max-age-hours "${MAX_AGE_HOURS}" \
-  --apply \
-  >> "${LOG_FILE}" 2>&1 && rc=0 || rc=$?
+# The new runner's cards: a finished run moves its card to done.
+new_rc=0
+if [ -f "${SCRIPT_DIR}/runner/scheduled.py" ]; then
+  ( cd "${SCRIPT_DIR}" && python3 -m runner.scheduled board \
+    --scan-root "${SCAN_ROOT}" \
+    ${ROOTS_FLAGS:-} \
+    --scan-depth "${SCAN_DEPTH}" \
+    --max-age-hours "${MAX_AGE_HOURS}" ) >> "${LOG_FILE}" 2>&1 || new_rc=$?
+fi
+
+if [ -f "${SCRIPT_DIR}/presentation_job.py" ]; then
+  # FIX 37: use || to capture exit code despite set -e; the old pattern
+  # placed rc=$? after the python call, so set -e killed the script before
+  # reaching the error-reporting branch.
+  python3 "${SCRIPT_DIR}/presentation_job.py" \
+    --reconcile-board \
+    --scan-root "${SCAN_ROOT}" \
+    ${ROOTS_FLAGS:-} \
+    --scan-depth "${SCAN_DEPTH}" \
+    --max-age-hours "${MAX_AGE_HOURS}" \
+    --apply \
+    >> "${LOG_FILE}" 2>&1 && rc=0 || rc=$?
+else
+  echo "[old engine] not installed: its board pass is skipped" >> "${LOG_FILE}" || true
+  rc=0
+fi
+# A failed new-runner pass is reported below exactly like a failed old one.
+if [ "$new_rc" -ne 0 ]; then
+  case "$rc" in 0|10) rc=$new_rc ;; esac
+fi
 
 if [ $rc -ne 0 ]; then
   echo "[$(date '+%Y-%m-%dT%H:%M:%S')] board-reconcile-sweep exited non-zero (exit $rc)" >> "${LOG_FILE}" || true

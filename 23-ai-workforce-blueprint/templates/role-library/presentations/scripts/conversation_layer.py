@@ -77,7 +77,9 @@ kind, each through the ONE sanctioned writer for that need:
     resolves A/B/C, "variant B", and 1/2/3 against the offered variants.
     RESUME SIGNAL: exactly one dispatch of the existing resume machinery,
     python3 -m presentation_job.launcher --resume --run-dir <dir> (the
-    argv the board's resume button and the poller both use). No automatic
+    argv the board's resume button and the poller both use). Where that
+    launcher is no longer installed the reply is REFUSED instead, before
+    anything is written, in engine_switch's plain words. No automatic
     path resumes an owner-decision park (auto_resume BOUND 1 / Item 10
     BOUND 2b refuse it by design), so the dispatch is the signal; the
     launcher itself refuses when an engine is already running.
@@ -792,6 +794,15 @@ def _default_resume_dispatch(run_dir: Path) -> Dict[str, Any]:
             "stderr_tail": (proc.stderr or "")[-400:]}
 
 
+def _old_deck_refusal(run_dir: Path) -> str:
+    """The plain reason no reply can resume this deck: the older slide maker
+    started it and its launcher is no longer installed. Else ""."""
+    if (_SCRIPTS_DIR / "presentation_job" / "launcher.py").is_file():
+        return ""
+    from runner import engine_switch
+    return engine_switch.old_deck_words(run_dir)
+
+
 def _route_style_pick(run_dir: Path, state: Dict[str, Any], value: str,
                       message_id: str, resume_dispatch) -> Dict[str, Any]:
     blocked = state.get("blocked") if isinstance(state.get("blocked"), dict) else {}
@@ -816,6 +827,11 @@ def _route_style_pick(run_dir: Path, state: Dict[str, Any], value: str,
                            f"reply (exit {proc.returncode}): "
                            f"{(proc.stdout or proc.stderr or '')[:300]}")}
     dispatch = resume_dispatch(run_dir)
+    if dispatch.get("returncode"):
+        return {"outcome": "refused",
+                "dispatch": dispatch,
+                "detail": "the pick is recorded, but the deck did not start "
+                          f"again (exit {dispatch['returncode']})"}
     return {"outcome": "reply_routed",
             "writer": "deck-intake-driver.py --style-pick (sanctioned writer)",
             "resume_signal": {"type": "launcher_resume_dispatch",
@@ -932,10 +948,15 @@ def route_reply(run_dir: Path, *, message_id: str, kind: str, value: str,
     state = _read_state(run_dir)
     base = {"message_id": message_id, "kind": kind, "at": _utcnow(),
             "by": "presentations.conversation_layer"}
+    # A caller that brings its own resume_dispatch does not need the removed launcher.
+    old_deck = "" if resume_dispatch else _old_deck_refusal(run_dir)
     if state is None or str(state.get("terminal") or "") != "BLOCKED":
         result = {"outcome": "not_parked",
                   "detail": "the run is not parked; a reply cannot resume "
                             "a run that is not waiting"}
+    elif old_deck:
+        result = {"outcome": "refused", "detail": old_deck,
+                  "reply_text": str(value)[:500]}
     elif kind == "style_pick":
         result = _route_style_pick(
             run_dir, state, value, message_id,
@@ -956,7 +977,7 @@ def route_reply(run_dir: Path, *, message_id: str, kind: str, value: str,
     append_receipt(run_dir, {
         "seam": SEAM_PARK, "kind": "reply",
         "outcome": result["outcome"], "message_id": message_id,
-        "reply_kind": kind,
+        "reply_kind": kind, "detail": result.get("detail"),
         "resume_signal": (result.get("resume_signal") or {}).get("type")})
     return {"status": result["outcome"], "record": record}
 

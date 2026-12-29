@@ -70,7 +70,7 @@ class TestStrippedEnvSchedulerUsesVenv:
         has them. Run the REAL poller under a stripped env; the readiness
         receipt must name the venv's sys.executable, and the dispatch
         boundary must be reached through the venv interpreter (a stub
-        launcher records its own sys.executable)."""
+        start door records its own sys.executable)."""
         venv = _venv(tmp_path, modules=True)
         pin = str(venv / "bin" / "python")
         home = tmp_path / "home"
@@ -78,9 +78,9 @@ class TestStrippedEnvSchedulerUsesVenv:
         scripts = dept / "scripts"
         runs = dept / "runs"
         scripts.mkdir(parents=True)
-        # Real department: poller + module + launcher stub recording argv.
+        # Real department: poller + module + start door stub recording argv.
         for name in ("presentation-intake-poll.sh",
-                     "presentation_job.py",
+                     "runner",
                      "presentation_job"):
             src = _SCRIPTS_DIR / name
             if src.is_dir():
@@ -88,7 +88,7 @@ class TestStrippedEnvSchedulerUsesVenv:
             else:
                 shutil.copy2(src, scripts / name)
         record = tmp_path / "interp-calls.jsonl"
-        (scripts / "presentation_job" / "launcher.py").write_text(
+        (scripts / "runner" / "doors" / "openclaw.py").write_text(
             "import json, os, sys\n"
             "from pathlib import Path\n"
             f"Path({str(record)!r}).open('a').write("
@@ -96,22 +96,13 @@ class TestStrippedEnvSchedulerUsesVenv:
             "sys.exit(0)\n", encoding="utf-8")
         (scripts / "presentation_job" / "launch_plan.py").write_text(
             "import sys\nsys.exit(0)\n", encoding="utf-8")
-        # auto_resume EXITS 0 = resume AUTHORISED — so the --resume branch
-        # (the one that runs `python3 -m presentation_job.launcher`) fires,
-        # and the launcher stub records the interpreter that reached it.
-        (scripts / "presentation_job" / "auto_resume.py").write_text(
-            "import sys\nsys.exit(0)\n", encoding="utf-8")
         (scripts / "presentation_job" / "env_store.py").write_text(
             "import sys\n"
             "print('[env-store] stub', file=sys.stderr)\n"
             "sys.exit(1)\n", encoding="utf-8")
-        # A BLOCKED run (parked engine): the poller's resume branch runs
-        # through the launcher — the boundary whose interpreter we record.
+        # A finished intake: the poller starts the new builder through its
+        # door — the boundary whose interpreter we record.
         run_dir = _make_run_dir(runs, "ready", ledger_complete=True)
-        (run_dir / "state.json").write_text(json.dumps({
-            "schema_version": 1, "job_id": "pj_pres035", "terminal": "BLOCKED",
-            "blocked": {"phase": "P9.6-WEBINAR-VIDEO", "reason": "test",
-                        "at": "2026-09-09T00:00:00+00:00"}}), encoding="utf-8")
         log = home / "Library" / "Logs" / "openclaw" / "presentation-intake-poll.log"
         log.parent.mkdir(parents=True)
 
@@ -128,10 +119,10 @@ class TestStrippedEnvSchedulerUsesVenv:
             (runs / "scheduler-readiness-intake-poll.json").read_text())
         assert receipt["actual_executable"].startswith(str(venv)), receipt
         assert receipt["status"] == "READY", receipt["reasons"]
-        # The launcher boundary was invoked by the venv interpreter — the
-        # helper that dispatches the engine reached it through the pin.
+        # The start door was invoked by the venv interpreter — the helper
+        # that starts the builder reached it through the pin.
         calls = [json.loads(l) for l in record.read_text().splitlines()]
-        assert calls, "launcher stub never invoked — resume branch not reached"
+        assert calls, "start door stub never invoked — start branch not reached"
         assert calls[-1]["sys.executable"].startswith(str(venv)), calls
 
     def test_watchdog_passes_run_under_the_venv(self, tmp_path):
@@ -143,8 +134,8 @@ class TestStrippedEnvSchedulerUsesVenv:
         runs = dept / "runs"
         scripts.mkdir(parents=True)
         for name in ("presentation-watchdog.sh",
-                     "presentation_job.py",
                      "run_discovery.py",
+                     "runner",
                      "presentation_job"):
             src = _SCRIPTS_DIR / name
             if src.is_dir():

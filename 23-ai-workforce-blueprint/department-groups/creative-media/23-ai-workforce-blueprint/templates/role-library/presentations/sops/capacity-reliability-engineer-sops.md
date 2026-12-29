@@ -4,6 +4,8 @@
 **Extract:** Section 9 (Standard Operating Procedures) verbatim mirror.
 **Authority:** This file mirrors the role file. The role file is authoritative. If they diverge, the role file wins and this mirror must be regenerated.
 
+**Command:** wherever SOP 9.1 says `presentation_job.py --capacity`, run `cd <SCRIPTS_DIR> && python3 -m presentation_job.capacity`. The old file is no longer installed, and this prints the same report.
+
 ---
 
 ## 9. Standard Operating Procedures (Numbered)

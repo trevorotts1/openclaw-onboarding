@@ -47,7 +47,6 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS))
 
-from presentation_job import phases as _phases_mod  # noqa: E402
 
 BUILDERS = ("sales_checkout_builder", "workbook_builder", "vsl_builder",
             "build_webinar_video")
@@ -240,21 +239,3 @@ def test_mismatched_nonce_is_refused(tmp_path, monkeypatch, modname):
     monkeypatch.setenv("OC_DECK_ENTRY_NONCE", "ffffffffffffffff")
     monkeypatch.setenv("OC_DECK_ENTRY_NONCE_FILE", "P-U-CHECKOUT-BUILD")
     assert mod._verify_entry_nonce(rd) is False
-
-
-# ---------------------------------------------------------------------------
-# 4 -- DRIFT GUARD: the builder's token derivation must equal the engine's.
-# ---------------------------------------------------------------------------
-@pytest.mark.parametrize("modname", BUILDERS)
-@pytest.mark.parametrize("phase_id", PHASE_IDS)
-def test_phase_file_derivation_matches_the_engine(tmp_path, modname, phase_id):
-    """`phases._entry_nonce_phase_file` is the MINT; the builder's is the COMPARE
-    target. If they ever disagree, every script phase fails its front door --
-    which is precisely the PD-TEST-115 shape, so pin the equality directly."""
-    mod = _load(modname)
-    rd = _run_dir(tmp_path)
-    mine = mod._entry_nonce_phase_file(rd, phase_id)
-    theirs = _phases_mod._entry_nonce_phase_file(rd, phase_id)
-    assert mine == theirs, (
-        f"{modname}: token derivation drifted from the engine's mint -- "
-        f"builder={mine.name!r} engine={theirs.name!r}")
