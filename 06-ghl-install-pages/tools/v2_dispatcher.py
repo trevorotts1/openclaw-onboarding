@@ -1552,9 +1552,10 @@ def dispatch_one(
     pages = build.get("pages", [])
     # Form, survey, quiz, course and community pages are exempt from the editor
     # shape check. Funnel and website pages are not: verify reads each one back.
+    # The job names the surface only of a page that does not name its own.
     job_type = str(task.get("job_type") or "").lower().strip()
     if job_type in ghl_verify.SHAPE_EXEMPT_SURFACES:
-        pages = [dict(p, surface=job_type) if isinstance(p, dict) else p for p in pages]
+        pages = [{"surface": job_type, **p} if isinstance(p, dict) else p for p in pages]
 
     if _production_path:
         # Production path: call ghl_verify.verify_all directly, live=True, no fetcher,

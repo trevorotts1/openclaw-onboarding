@@ -1,5 +1,7 @@
 """Splice safety for ghl_rest_canvas: head assets kept (S06-09), raw card fields
 refused (S06-10), images must be GHL media for funnel builds (S06-11)."""
+import copy
+import json
 import os
 import sys
 
@@ -174,6 +176,8 @@ def test_new_page_blob_writes_the_full_editor_shape():
 
 @pytest.mark.parametrize("break_it", [
     lambda b: b["settings"]["settings"]["background"].update(bgImage=None),
+    lambda b: b["settings"]["settings"]["background"].update(bgImage={}),
+    lambda b: b["settings"]["settings"]["background"].update(bgImage={"value": {}}),
     lambda b: b["sections"][0]["elements"][0].update(tabletStyles=None),
     lambda b: b["sections"][0].update(pageId="OTHERfake"),
     lambda b: b["sections"][0].update(pageId=" "),
@@ -208,6 +212,23 @@ def test_a_page_with_no_page_data_fails_and_exempt_surfaces_pass():
     for surface in ghl_verify.SHAPE_EXEMPT_SURFACES:
         assert _verify_entry(surface=surface)["PASS"] is True
 
+@pytest.mark.parametrize("sign", [
+    {"funnel_id": "FUNNELfake"}, {"page_data": {"sections": []}},
+    {"preview_url": "https://www.example.com/preview/PAGEfake"},
+])
+def test_a_surface_never_excuses_a_page_that_is_a_funnel_page(sign):
+    for surface in ghl_verify.SHAPE_EXEMPT_SURFACES:
+        assert _verify_entry(surface=surface, **sign)["PASS"] is False
+
+def test_a_page_that_names_another_account_than_the_run_fails():
+    blob = _full_blob()
+    assert ghl_verify._editor_shape_errors(
+        {**_BARE, "location_id": "LOCfake", "page_data": blob}, "LOCfake", False) == []
+    blob["sections"][0]["locationId"] = "OTHERfake"
+    page = {**_BARE, "location_id": "OTHERfake", "page_data": blob}
+    assert "another account" in ghl_verify._editor_shape_errors(page, "LOCfake", False)[0]
+    assert ghl_verify._editor_shape_errors({**page, "surface": "form"}, "LOCfake", False)
+
 
 def test_live_verify_reads_the_saved_page_itself(monkeypatch):
     saved, asked = [_full_blob()], []
@@ -228,7 +249,6 @@ def test_live_verify_reads_the_saved_page_itself(monkeypatch):
 def test_read_page_data_signs_in_reads_the_record_and_closes(monkeypatch):
     import contextlib
     import io
-    import json
 
     import ghl_form_builder as fb
     closed, evals = [], []
@@ -249,6 +269,14 @@ def test_read_page_data_signs_in_reads_the_record_and_closes(monkeypatch):
                         lambda url, timeout: io.BytesIO(b'{"sections": []}'))
     assert ghl_verify.read_page_data("PAGEfake", "LOCfake") == {"sections": []}
     assert "/funnels/page/PAGEfake" in evals[-1] and closed == ["LOCfake"]
+    # the page record says which funnel the page is in
+    monkeypatch.setattr(ghl_verify.urllib.request, "urlopen",
+                        lambda url, timeout: io.BytesIO(json.dumps(_full_blob()).encode()))
+    record["body"]["funnelId"] = "FUNNELfake"
+    assert ghl_verify._editor_shape_errors(_BARE, "LOCfake", True) == []
+    record["body"]["funnelId"] = "OTHERfake"
+    assert "another funnel" in ghl_verify._editor_shape_errors(_BARE, "LOCfake", True)[0]
+    closed[:] = ["LOCfake"]
     record["status"] = 401
     with pytest.raises(RuntimeError):
         ghl_verify.read_page_data("PAGEfake", "LOCfake")
@@ -265,3 +293,69 @@ def test_autosave_fills_only_the_empty_section_names():
         "PAGEfake", "FUNNELfake", "LOCfake")
     assert second == {"pageId": "KEPT"}
     assert blob["sections"][0]["pageId"] == ""  # the caller's blob is untouched
+
+# ── drafts made before the editor keys were written ──────────────────────────
+def _old_draft(blob):
+    """*blob* as new_page_blob wrote it before v27.1.143."""
+    old = copy.deepcopy(blob)
+    old["settings"] = {"settings": {"typography": {
+        "colors": old["settings"]["settings"]["typography"]["colors"]}}}
+    old["general"] = {"general": {"colors": old["general"]["general"]["colors"]}}
+    section = old["sections"][0]
+    section.update(pageId="", funnelId="", locationId="")
+    row, col, code = section["elements"]
+    for node in (section["metaData"], row, col):
+        for key in ("tabletStyles", "tabletWrapper", "classStr"):
+            node.pop(key, None)
+        for key in (*rc._EDITOR_ANIMATION_CLASS, "nestedColumn"):
+            node["class"].pop(key, None)
+    for node in (section["metaData"], row, col, code):
+        del node["extra"]["visibility"]["value"]["hideTablet"]
+    return old
+
+def _draft_save(blob, page_id="PAGEfake", funnel_id="FUNNELfake", location_id="LOCfake"):
+    return rc.page_autosave(page_id, blob, funnel_id=funnel_id, page_version=1,
+                            location_id=location_id)["body"]["pageData"]
+
+def test_a_draft_save_turns_an_old_draft_into_what_a_new_build_writes():
+    new = _full_blob()
+    old = _old_draft(new)
+    kept = copy.deepcopy(old)
+    why = rc.editor_shape_refusals(old)
+    assert any("bgImage" in w for w in why) and any("tabletStyles" in w for w in why)
+    assert any("page_autosave" in w for w in why)  # the refusal names the way out
+    assert _draft_save(old) == new
+    assert old == kept  # the caller's page is untouched, so a revert stays exact
+
+def test_a_draft_save_repairs_the_captured_funnel_page():
+    golden = os.path.join(os.path.dirname(rc.__file__), "..", "references", "golden",
+                          "funnel-optin.page-data.json")
+    with open(golden, encoding="utf-8") as f:
+        page = json.load(f)
+    section = page["sections"][0]
+    ids = dict(page_id=section["pageId"], funnel_id=section["funnelId"],
+               location_id=section["locationId"])
+    assert rc.editor_shape_refusals(page, **ids)
+    saved = _draft_save(page, **ids)
+    assert rc.editor_shape_refusals(saved, **ids) == []
+    assert saved["sections"][0]["elements"][2]["extra"]["customCode"] == \
+        section["elements"][2]["extra"]["customCode"]
+    assert saved["pageStyles"] == page["pageStyles"]
+
+def test_editor_keys_never_replace_what_a_page_holds():
+    whole = _full_blob()
+    del whole["sections"][0]["elements"][0]["class"]["animationScale"]  # not required
+    assert rc.add_editor_keys(copy.deepcopy(whole)) == whole  # accepted: not touched
+    picture = {"value": {"url": "https://example.com/a.png", "options": "bgFixed"}}
+    page = _full_blob()
+    page["settings"]["settings"]["background"]["bgImage"] = picture
+    page["sections"][0]["elements"][0].update(tabletStyles={"paddingTop": {"value": 1}}, tabletWrapper=None)
+    filled = rc.add_editor_keys(copy.deepcopy(page))
+    assert filled["settings"]["settings"]["background"]["bgImage"] == picture
+    assert filled["sections"][0]["elements"][0]["tabletStyles"] == {"paddingTop": {"value": 1}}
+    assert filled["sections"][0]["elements"][0]["tabletWrapper"] == {}
+
+def test_a_class_with_no_known_class_string_stays_refused():
+    page = _old_draft(_full_blob())
+    page["sections"][0]["metaData"]["class"]["width"] = {"value": "someOtherWidth"}
+    assert any("metaData lacks classStr" in w for w in rc.editor_shape_refusals(_draft_save(page)))

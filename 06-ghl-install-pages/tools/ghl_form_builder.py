@@ -2922,6 +2922,7 @@ def _live_build(task: dict, plan: dict, click_list: dict, fields: List[dict],
                             "page_id": form_id}
         built = {
             "form_id": form_id, "form_name": plan["form_name"], "form_url": form_url,
+            "location_id": location_id,  # qc-built-form.sh reads a host page back with it
             "builder_url": f"https://{GHL_FORM_BUILDER_HOST}/form-builder-v2/{form_id}",
             "embed_snippet": embed, "verify": verify_block,
             "warnings": warnings, "steps_done": steps_done, "built_at": _ts(),

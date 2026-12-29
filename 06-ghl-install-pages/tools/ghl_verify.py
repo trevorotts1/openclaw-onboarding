@@ -65,6 +65,7 @@ import re
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 import uuid
 from typing import Any, Callable, Iterator
@@ -935,10 +936,25 @@ def supplementary_evidence(
 SHAPE_EXEMPT_SURFACES = ("form", "survey", "quiz", "course", "community")
 
 
+def _shape_exempt(page: dict) -> bool:
+    """True only for a page of one of those surfaces that shows no sign of being
+    a funnel or website page (a funnel id, saved page data, a ``/preview/``
+    address). A caller's ``surface`` alone never excuses one of those."""
+    address = urllib.parse.urlsplit(str(page.get("preview_url") or "")).path
+    return (page.get("surface") in SHAPE_EXEMPT_SURFACES
+            and not page.get("funnel_id") and page.get("page_data") is None
+            and not address.startswith("/preview/"))
+
+
+class WrongFunnel(RuntimeError):
+    """The saved page names another funnel than its own page record."""
+
+
 def read_page_data(page_id: str, location_id: str) -> dict:
     """The blob the saved page record names, read through Skill 6's signed-in browser.
 
-    Same sign-in and read steps as the presentation page install lane."""
+    Same sign-in and read steps as the presentation page install lane. Raises
+    ``WrongFunnel`` when a section names another funnel than the record does."""
     import ghl_form_builder as browser  # lazy: only a live read signs in
 
     with _live_browser_session(location_id):
@@ -957,7 +973,13 @@ def read_page_data(page_id: str, location_id: str) -> dict:
             if not url.startswith("https://"):
                 raise RuntimeError("the page record names no saved page")
             with urllib.request.urlopen(url, timeout=60) as reply:
-                return json.loads(reply.read().decode("utf-8"))
+                saved = json.loads(reply.read().decode("utf-8"))
+            funnel = answer["body"].get("funnelId")
+            named = {s["funnelId"] for s in saved.get("sections") or []
+                     if isinstance(s, dict) and s.get("funnelId")}
+            if funnel and named - {funnel}:
+                raise WrongFunnel("the saved page names another funnel than its page record")
+            return saved
         finally:
             browser._close_session(location_id)
 
@@ -966,14 +988,20 @@ def _editor_shape_errors(page: dict, location_id: str | None, live: bool) -> lis
     """A render check passes a page the editor cannot open, so the shape is checked here.
 
     ``page_data`` is the blob read back after the save; a LIVE run reads it
-    itself when the page does not carry it."""
-    if page.get("surface") in SHAPE_EXEMPT_SURFACES:
+    itself when the page does not carry it. ``location_id`` is the account the
+    run is for; a page that names another one fails, it never replaces it."""
+    named = page.get("location_id")
+    if named and location_id and named != location_id:
+        return ["editor_shape: the page names another account than the one this run is for"]
+    if _shape_exempt(page):
         return []
-    location_id = page.get("location_id") or location_id
+    location_id = location_id or named
     data = page.get("page_data")
     if data is None and live and page.get("page_id") and location_id:
         try:
             data = read_page_data(page["page_id"], location_id)
+        except WrongFunnel as exc:
+            return [f"editor_shape: {exc}"]
         except Exception as exc:  # noqa: BLE001 - type only: the message can hold a signed URL
             return [f"editor_shape: the saved page could not be read back "
                     f"({type(exc).__name__}), so the shape is unchecked"]
@@ -1027,8 +1055,10 @@ def verify_page(
     A funnel or website page is ``PASS: False`` unless its saved shape was
     checked: from ``page_data`` (the blob read back from
     ``pageDataDownloadUrl``), or, LIVE only, read here using ``location_id``
-    (or ``expected_location_id``). ``surface`` in ``SHAPE_EXEMPT_SURFACES``
-    skips the check.
+    (or ``expected_location_id``; the two may not differ). ``funnel_id``, when
+    given, is the funnel the saved page must name; the LIVE read also holds it to
+    its own page record. ``surface`` in ``SHAPE_EXEMPT_SURFACES`` skips the check,
+    except on a page ``_shape_exempt`` knows for a funnel or website page.
 
     In LIVE mode (``live=True``), the check is ``ghl_builder.render_check``
     (headless browser, waits for hydration, captures RENDERED DOM + PNG +
@@ -2045,7 +2075,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="JSON file: a list of {step,page_id,preview_url,marker,"
                         "location_id} (or {pages:[...]}). REAL preview URLs are "
                         "fetched. A funnel or website page also needs location_id "
-                        "(its saved shape is read back) or page_data; form, survey, "
+                        "(its saved shape is read back) or page_data, and may carry "
+                        "funnel_id (the funnel its saved page must name); form, survey, "
                         "quiz, course and community pages set surface instead.")
     p.add_argument("--run-id", default="")
     p.add_argument("--version", default="")

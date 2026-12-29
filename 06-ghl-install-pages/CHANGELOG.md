@@ -1,3 +1,12 @@
+## [v27.1.148] - 2026-12-29 - An older draft publishes after one more draft save; verify holds a page to its account and funnel
+
+- A draft made before v27.1.143 no longer has to be rebuilt. A draft save (`page_autosave`) adds the editor keys the page lacks, on a copy (`add_editor_keys`, also used by `new_page_blob`, so the result is the page a new build writes). Nothing a page holds is replaced, a page already accepted is not touched, and a restore still sends the exact old page. The publish check still refuses every missing key: only `bgImage` is named in a captured editor crash, and nothing shows the tablet and class keys can be left out. A publish save adds no keys; the save plan (`emit_rest_save_plan`) publishes the same page its draft save saved. The refusal names this way out.
+- An empty `bgImage` (`{}` or an empty `value`) is refused like a missing one.
+- Verify fails a page whose `location_id` is not the account the run is for. Before, the page's own value replaced it.
+- The LIVE read-back fails a saved page that names another funnel than its own page record.
+- `surface` no longer excuses a page with a funnel id, saved page data or a `/preview/` address from the shape check, and the dispatcher keeps a surface the page names itself. `qc-built-form.sh` passes the account, so a form's host page is read back and checked.
+- `tests/test_s06_drive_click_and_instrument.py`: the `-I` test compares each run with what its own interpreter can import, and adds nothing to `sys.path`, so it catches a lost path bootstrap again.
+
 ## [v27.1.146] - 2026-12-28 - Default KIE image model read from Skill 74's one model list
 
 - `tools/ghl_media.py`: `IMAGE_MODEL_DEFAULT` is read from Skill 74's registry (`74-kie-live-adapter/references/kie-model-registry.json`, `KIE_LIVE_REGISTRY` override) — the newest GPT Image generation in the Sunburst variant (AGENTS.md N43) with a readable schema; the literal pin is the fallback when the list is absent or unreadable.

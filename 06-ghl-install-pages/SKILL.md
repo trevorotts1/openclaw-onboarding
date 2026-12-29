@@ -10,7 +10,7 @@ description: >
   publish-with-approval, all without the human touching the builder.
 metadata:
   
-  version: "v27.1.146"
+  version: "v27.1.148"
   priority: HIGH
 ---
 
@@ -719,6 +719,11 @@ installation. Capability-class mapping and legacy lane detail live in
   the exact 18-entry shape (and `apply_palette_to_page_styles` keeps the
   `:root{--primary:…}` CSS vars in sync). A 201 autosave status does NOT prove a
   page renders; it only proves bytes were stored.
+- **A draft refused with `editor_shape` or "the page editor could not open this
+  page"** lacks keys the page editor needs (drafts made before v27.1.143). Do not
+  rebuild it: save the draft once more with `page_autosave`, which adds the missing
+  keys to a page in the standard layout, verify that draft, then publish it. A page
+  still refused after that needs a rebuild with `new_page_blob`.
 - **Splice guards (`ghl_rest_canvas.html_fragment` / `new_page_blob` / `lint_ghl_fragment`).**
   Head assets are carried into the fragment, never dropped: `<style>`, inline and
   remote `<script>`, remote `<link>` (stylesheet, fonts, preconnect) and the

@@ -278,6 +278,22 @@ def test_a_thin_page_is_never_published_even_with_record_and_gate(store, tmp_pat
     assert b.page_autosave(PAGE, thin, publish=False, **kw)["body"]["pageType"] == "draft"
 
 
+def test_a_thin_draft_publishes_after_one_draft_save(store, tmp_path):
+    thin = _page_data()
+    del thin["settings"]["settings"]["background"]
+    kw = dict(funnel_id=FUNNEL, page_version=1, location_id=LOC)
+    saved = b.page_autosave(PAGE, thin, **kw)["body"]["pageData"]
+    ref, evidence = store(), _evidence(tmp_path)
+    step = b.page_autosave(PAGE, saved, publish=True, approval=ref, evidence_root=evidence, **kw)
+    assert step["body"]["pageType"] == "live" and step["body"]["pageData"] == saved
+    # the save plan starts from the old page both times: it publishes the page its draft save saved
+    draft = b.emit_rest_save_plan(**_save_kwargs(page_data=thin))
+    live = b.emit_rest_save_plan(**_save_kwargs(page_data=thin, approval=ref, evidence_root=evidence))
+    assert _save_step(live)["body"]["pageType"] == "live"
+    assert _save_step(live)["body"]["pageData"] == _save_step(draft)["body"]["pageData"]
+    revert = next(s for s in live["steps"] if s["step"] == "revert_baseline")
+    assert revert["body"]["pageData"] == thin  # the restore is still exact
+
 def test_page_autosave_default_is_draft(store):
     assert _autosave(publish=False)["body"]["pageType"] == "draft"
 
