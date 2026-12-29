@@ -3,7 +3,7 @@
 It runs the SHIPPED walk-loop body and POLLER-LAUNCH-VERIFY helpers against a scratch
 scripts dir and runs root. `python3` is a stand-in: the switch probe and the JSON probes
 run the real interpreter against the scratch tree, only the dispatch steps are stubbed.
-With the switch on new, a new intake is started through the launcher's --new and counted
+With the switch on new, a new intake is started through the runner's own door and counted
 launched when the runner holds runner.lock. With the switch off, the old path runs as
 before. Nothing is installed, no engine is started, no network.
 """
@@ -61,7 +61,7 @@ if [ "$1" = "-c" ]; then
   esac
 fi
 case " $* " in
-  *" -m presentation_job.launcher "*)
+  *" -m presentation_job.launcher "*|*" -m runner.doors.openclaw start "*)
     _run_dir_from_argv "$@"
     printf '%s\\n' "$*" >> "{launcher_marker}"
     echo "launcher: New runner started (stub)"
@@ -199,7 +199,8 @@ def test_poller_new_intake_starts_new_builder_when_switch_is_new(tmp_path):
     assert "scan complete: 1 launched, 0 refused" in log_text, log_text
     assert "[new-builder] launcher: New runner started (stub)" in log_text, log_text
     assert "LAUNCHED: engine pid" in log_text and "runner.lock (new builder)" in log_text, log_text
-    assert (tmp_path / "launcher-called.txt").is_file(), "the launcher was not called"
+    called = (tmp_path / "launcher-called.txt").read_text(encoding="utf-8")
+    assert called.startswith("-m runner.doors.openclaw start --run-dir "), called
     assert not (tmp_path / "old-new-called.txt").exists(), "the old engine --new ran on a new switch"
 
 

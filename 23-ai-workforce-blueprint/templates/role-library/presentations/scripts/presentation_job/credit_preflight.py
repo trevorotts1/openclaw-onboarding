@@ -832,11 +832,11 @@ def launcher_gate(run_dir: Optional[Path], mode: Optional[str], *,
             # rollback path is that same DeepSeek-direct default.
             try:
                 try:
-                    from presentation_job import dispatcher as _dsp
+                    from presentation_job import model_catalog as _mc
                 except ImportError:
-                    import dispatcher as _dsp  # type: ignore[no-redef]
-                model = getattr(_dsp, "DEEPSEEK_MODEL", None) or "deepseek-flash"
-            except Exception:  # noqa: BLE001 -- no dispatcher default known
+                    import model_catalog as _mc  # type: ignore[no-redef]
+                model = _mc.model_id("text.fast")
+            except Exception:  # noqa: BLE001 -- no catalog default known
                 model = "deepseek-flash"
             decision = dict(decision)
             decision["route"] = {"provider": "deepseek-direct", "model": model}

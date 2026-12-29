@@ -412,6 +412,26 @@ def _ensure_board_card(run_dir: pathlib.Path, intake: dict, session_id: str,
     return "no-cc-board", ""
 
 
+def _runner_python() -> str:
+    """The box's pinned pipeline interpreter when it is usable, else this one."""
+    pin = (os.environ.get("PRESENTATION_PIPELINE_INTERPRETER") or "").strip()
+    if os.path.isabs(pin) and os.path.isfile(pin) and os.access(pin, os.X_OK):
+        return pin
+    return sys.executable or "python3"
+
+
+def _new_runner_switch(run_dir: pathlib.Path):
+    """runner/engine_switch.py when the new runner makes this run, else None.
+    A run the old engine started (state.json) is never handed to the new one."""
+    if (run_dir / "state.json").is_file():
+        return None
+    try:
+        switch = importlib.import_module("runner.engine_switch")
+    except ImportError:
+        return None
+    return switch if switch.engine() == "new" else None
+
+
 def _dispatch_launch(run_dir: pathlib.Path, intake: dict, session_id: str,
                      doc: dict, policy: dict, verbose: bool) -> tuple[str, str]:
     """Attempt the engine launch for an already-registered submission.
@@ -434,10 +454,12 @@ def _dispatch_launch(run_dir: pathlib.Path, intake: dict, session_id: str,
         return "no_engine", "presentation_job not reachable"
     launcher = getattr(pj, "launcher", None)
     lease_mod = getattr(pj, "lease", None)
-    if launcher is None or lease_mod is None:
+    # The new runner needs no launcher; only an old-engine run still imports it.
+    switch = _new_runner_switch(run_dir) if launcher is None else None
+    if (launcher is None and switch is None) or lease_mod is None:
         try:
             import importlib as _importlib
-            if launcher is None:
+            if launcher is None and switch is None:
                 launcher = _importlib.import_module("presentation_job.launcher")
             if lease_mod is None:
                 lease_mod = _importlib.import_module("presentation_job.lease")
@@ -482,9 +504,15 @@ def _dispatch_launch(run_dir: pathlib.Path, intake: dict, session_id: str,
         # makes launcher preflight, the immutable mode plan and engine env use
         # the exact declared Ultra/Standard/Economy choice.
         run_mode = intake.get("run_mode")
-        pid = launcher.dispatch_new(str(run_dir), client=client,
-                                    deck_type=presentation_type, background=True,
-                                    mode=run_mode)
+        if switch is None:
+            pid = launcher.dispatch_new(str(run_dir), client=client,
+                                        deck_type=presentation_type, background=True,
+                                        mode=run_mode)
+        elif switch.running(run_dir):
+            pid = -2
+        else:
+            pid = switch.start_new_runner(run_dir, _runner_python(), background=True,
+                                          mode=run_mode)
         if isinstance(pid, int) and pid > 0:
             _ll.mark_launching(run_dir, session_id, doc, exec_id,
                                why="dispatch in flight under run lease")
@@ -889,7 +917,7 @@ def _load_presentation_job():
     ):
         if root is None:
             continue
-        if (root / "presentation_job" / "launcher.py").is_file():
+        if (root / "presentation_job" / "lease.py").is_file():
             if str(root) not in sys.path:
                 sys.path.insert(0, str(root))
             try:

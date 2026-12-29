@@ -12,7 +12,7 @@
 #
 # Exit codes:
 #   0 - scan completed (may or may not have found jobs to launch)
-#   2 - launcher module not found
+#   2 - no scripts dir, or the switch says old and the old engine is not installed
 #   The engine's own exit code does NOT affect this script -- it spawns the engine
 #   in the background and returns immediately.
 #
@@ -135,18 +135,20 @@ _pres35_init_interpreter() {
     fi
     return 1
 }
+# A scripts dir holds the new runner, or the old engine on a box not updated yet.
+_has_engine() { [ -f "$1/runner/engine_switch.py" ] || [ -f "$1/presentation_job.py" ]; }
 # Resolve SCRIPTS_DIR relative to this script, via the canonical OC workspace
 _resolve_scripts_dir() {
     local candidate
     # 1) This script's own dir (when already in the dept workspace)
     candidate="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
-    if [ -f "$candidate/presentation_job.py" ]; then echo "$candidate"; return 0; fi
+    if _has_engine "$candidate"; then echo "$candidate"; return 0; fi
     # 2) Canonical agent workspace (OC_WS_RESOLVED is set by openclaw)
     candidate="${OC_WS_RESOLVED:-${HOME}/.openclaw/workspace}/departments/Presentations/scripts"
-    if [ -f "$candidate/presentation_job.py" ]; then echo "$candidate"; return 0; fi
+    if _has_engine "$candidate"; then echo "$candidate"; return 0; fi
     # 3) OC config root fallback
     candidate="${OPENCLAW_CONFIG_ROOT:-${HOME}/.openclaw}/workspace/departments/Presentations/scripts"
-    if [ -f "$candidate/presentation_job.py" ]; then echo "$candidate"; return 0; fi
+    if _has_engine "$candidate"; then echo "$candidate"; return 0; fi
     return 1
 }
 SCRIPTS_DIR="$(_resolve_scripts_dir)" || { log "cannot resolve scripts dir"; exit 2; }
@@ -333,11 +335,6 @@ fi
 
 LAUNCHER="$SCRIPTS_DIR/presentation_job/launcher.py"
 ENGINE_ENTRY="$SCRIPTS_DIR/presentation_job.py"
-
-if [ ! -f "$LAUNCHER" ]; then
-    log "engine launcher not found at $LAUNCHER -- cannot dispatch jobs"
-    exit 2
-fi
 
 # PRES-035: pin the interpreter now that SCRIPTS_DIR, the env store and
 # RUNS_ROOT all exist. Refusing the tick here (rather than running helpers
@@ -575,6 +572,8 @@ LEASE_TTL_S="${PRESENTATION_INTAKE_LEASE_TTL:-900}"
 # exits the moment lease_write returns (a lease pinned to that pid is takeover
 # bait for every later acquire; see lease_write above).
 
+# PYTHONPATH below: launchd and cron start this script outside SCRIPTS_DIR, where
+# presentation_job does not import and every dispatch reads as "lease held".
 # lease_write <run_dir> -- atomically write working/.lease.json naming this
 # bridge as holder. Returns 0 when written, 1 when refused (live foreign
 # holder), so the caller must re-check rather than dispatch.
@@ -592,7 +591,7 @@ lease_write() {
     # dispatch window (acquire -> spawn engine -> release), so its pid is the
     # real liveness anchor. lease_release (below) removes the lease by holder
     # name on every exit path, so no path leaks a lease pinned to a dead pid.
-    python3 -c '
+    PYTHONPATH="$SCRIPTS_DIR" python3 -c '
 from presentation_job import lease
 from pathlib import Path
 import json, sys
@@ -642,7 +641,7 @@ lease_release() {
     # FIX 14: use the shared lease module for release. Removes the lease
     # iff this holder (intake-poll-bridge) still owns it. Never fights a
     # successor: if the holder name differs (takeover happened), the file stays.
-    python3 -c '
+    PYTHONPATH="$SCRIPTS_DIR" python3 -c '
 from presentation_job import lease
 from pathlib import Path
 import sys
@@ -939,6 +938,12 @@ auto_resume_refund() {
 }
 # <<< POLLER-LAUNCH-VERIFY-END
 
+# Only the old engine needs its launcher; the new runner starts without it.
+if [ ! -f "$LAUNCHER" ] && ! _engine_is_new; then
+    log "engine launcher not found at $LAUNCHER and PRESENTATION_ENGINE is not new -- cannot dispatch jobs"
+    exit 2
+fi
+
 # ---------------------------------------------------------------------------
 # F4 -- the walk must not descend into the PARK SHELF.
 #
@@ -1108,6 +1113,14 @@ except Exception:
         if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
             # Already running
             SKIPPED_RUNNING=$((SKIPPED_RUNNING + 1))
+            continue
+        fi
+
+        # state.json is the old engine's. With that engine removed nothing can
+        # resume this run, so say so once per tick and take no lease.
+        if [ ! -f "$LAUNCHER" ]; then
+            log "  NOT RESUMED: $run_dir was started on the old engine, which is no longer installed. Start this presentation again as a new run."
+            SKIPPED_TERMINAL=$((SKIPPED_TERMINAL + 1))
             continue
         fi
 
@@ -1475,10 +1488,10 @@ for phase_id, cap in router.PHASE_CAPABILITY.items():
             REFUSED_DISPATCH=$((REFUSED_DISPATCH + 1))
         elif [ ! -f "$run_dir/state.json" ] && _engine_is_new; then
             # U42: the box switch is new and the old engine never started this
-            # run, so the new builder makes it. Start through the launcher, the
-            # one place every start passes, whose own switch calls runner.runner.
+            # run, so the new builder makes it. Start through the runner's own
+            # OpenClaw door, which needs no old-engine file.
             LOCK_MTIME_BEFORE="$(file_mtime "$run_dir/.job.lock")"
-            ( cd "$SCRIPTS_DIR" && python3 -m presentation_job.launcher --new --run-dir "$run_dir" ${RUN_MODE:+--mode "$RUN_MODE"} ) 2>&1 | while IFS= read -r line; do
+            ( cd "$SCRIPTS_DIR" && python3 -m runner.doors.openclaw start --run-dir "$run_dir" ${RUN_MODE:+--mode "$RUN_MODE"} ) 2>&1 | while IFS= read -r line; do
                 log "  [new-builder] $line"
             done
             DISPATCH_RC=${PIPESTATUS[0]}
@@ -1487,12 +1500,12 @@ for phase_id, cap in router.PHASE_CAPABILITY.items():
                     log "  LAUNCHED: $VERIFY_WHY"
                     NEW_LAUNCHES=$((NEW_LAUNCHES + 1))
                 else
-                    log "  NOT LAUNCHED: the new builder launcher exited 0 but no engine is RUNNING for $run_dir after ${LAUNCH_VERIFY_S}s -- $VERIFY_WHY. A spawn that dies is not a launch. Counted as REFUSED, never as a launch."
+                    log "  NOT LAUNCHED: the new builder start exited 0 but no engine is RUNNING for $run_dir after ${LAUNCH_VERIFY_S}s -- $VERIFY_WHY. A spawn that dies is not a launch. Counted as REFUSED, never as a launch."
                     engine_stderr_tail "$run_dir"
                     REFUSED_DISPATCH=$((REFUSED_DISPATCH + 1))
                 fi
             else
-                log "  NOT LAUNCHED: the launcher refused this new-builder dispatch (exit $DISPATCH_RC) -- see the launcher lines above. Counted as REFUSED, never as a launch."
+                log "  NOT LAUNCHED: the new builder refused to start (exit $DISPATCH_RC) -- see the [new-builder] lines above. Counted as REFUSED, never as a launch."
                 REFUSED_DISPATCH=$((REFUSED_DISPATCH + 1))
             fi
         elif [ -f "$run_dir/state.json" ]; then
