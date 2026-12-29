@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import re
 import time
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from .fence import require_fence
 from .highlevel import native_id
@@ -113,6 +113,11 @@ _ANSWER_FIELDS = {"data", "count", "total", "traceId"}
 _ROW_FIELDS = {"_id", "id", "locationId", "funnelId", "type", "typeId", "domain", "path", "deleted",
                "pathLowercase", "steps", "dateAdded", "dateUpdated", "updatedAt", "publishStatus",
                "publishStatusUpdatedAt", "publishStatusUpdatedBy", "action", "target"}
+# Only the names were measured live. These value types are assumed; any other type refuses, by name.
+_TIME = (str, int, float)
+_VALUE_TYPES = {"steps": (list,), "action": (str,), "target": (str,), "publishStatus": (str,),
+                "publishStatusUpdatedBy": (str,), "publishStatusUpdatedAt": _TIME, "dateAdded": _TIME,
+                "dateUpdated": _TIME, "updatedAt": _TIME}
 
 
 def _uses(row, path):
@@ -123,6 +128,11 @@ def _text(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def _lowercase_agrees(row):
+    lower = row.get("pathLowercase")
+    return lower is None or _text(lower) and _path(lower) == _path(row.get("path"))
+
+
 def _lookup_rows(site, data, location, identifier):
     """The rows of a fully recognised lookup answer. A refusal names fields, never their values."""
     found = data.get("data") if isinstance(data, dict) else None
@@ -131,6 +141,8 @@ def _lookup_rows(site, data, location, identifier):
         wrong.add("data")
     else:
         wrong |= {f"unknown {key}" for key in set(data) - _ANSWER_FIELDS}
+        if data.get("traceId") is not None and not isinstance(data["traceId"], str):
+            wrong.add("traceId")
         wrong |= {key for key in ("count", "total")
                   if key in data and (type(data[key]) is not int or data[key] != len(found))}
         for row in found:
@@ -142,12 +154,14 @@ def _lookup_rows(site, data, location, identifier):
                 wrong.add("id")
             if type(row.get("deleted")) is not bool:
                 wrong.add("deleted")
-            if row.get("pathLowercase") is not None and not _text(row["pathLowercase"]):
+            if not _lowercase_agrees(row):
                 wrong.add("pathLowercase")
+            wrong |= {key for key, types in _VALUE_TYPES.items()
+                      if row.get(key) is not None and type(row[key]) not in types}
     if wrong:
         raise InstallationBlocked(f"{_unobservable(site)}: unrecognised or missing fields: {', '.join(sorted(wrong))}")
-    # No action value has been shown to be harmless. "target" alone was plain text on ordinary saved rows.
-    if any(row.get("action") is not None or "redirect" in row["type"].lower() for row in found):
+    # A row with an action or target on one of our paths is a clash like any other row there (see the caller).
+    if any("redirect" in row["type"].lower() for row in found):
         raise InstallationBlocked(
             f"The {site.get('type')} \"{site.get('name')}\" on this domain has a route row that could be a redirect")
     return found
@@ -188,7 +202,9 @@ def _observe_routes(client, page, ui, domain_id, host, paths, linked):
         source = f"{_BACKEND}lookup/list?funnelId={identifier}&locationId={location}"
         try:
             data = _load(page, ui, workspace, {"routes": source})["routes"]
-        except InstallationBlocked:
+        except InstallationBlocked as error:
+            if str(error) == _FILTERED:
+                raise InstallationBlocked(f"{_unobservable(site)}: {_FILTERED}") from None
             raise
         except Exception:
             raise _unobservable(site) from None
@@ -350,16 +366,44 @@ def _tenant(page, ui, workspace):
         raise InstallationBlocked("Native domain control left the approved funnel settings")
 
 
+_FILTERED = ("the screen asked for the route lookup only with a typeId filter; a filtered answer is not the full "
+             "list, so it cannot show that an address is free")
+
+
+def _typed(seen, url):
+    """The same lookup as ``url``, narrowed by a typeId."""
+    seen, url = urlsplit(seen), urlsplit(url)
+    query = parse_qs(seen.query, keep_blank_values=True)
+    return (seen[:3] == url[:3] and url.path.endswith("/lookup/list") and "typeId" in query
+            and parse_qs(url.query).items() <= query.items())
+
+
 def _load(page, ui, workspace, sources):
+    filtered = []
+
+    def wanted(response, url):
+        if response.request.method != "GET":
+            return False
+        if response.url != url and _typed(response.url, url):
+            filtered.append(url)
+        return response.url == url
+
     # Reopening the exact native settings discards all unsaved UI state.
-    with ExitStack() as stack:
-        pending = {
-            key: stack.enter_context(page.expect_response(
-                lambda response, url=url: response.request.method == "GET" and response.url == url, timeout=45000))
-            for key, url in sources.items()
-        }
-        page.goto(workspace["start_url"], wait_until="domcontentloaded", timeout=45000)
-        _tenant(page, ui, workspace)
+    try:
+        with ExitStack() as stack:
+            pending = {
+                key: stack.enter_context(page.expect_response(
+                    lambda response, url=url: wanted(response, url), timeout=45000))
+                for key, url in sources.items()
+            }
+            page.goto(workspace["start_url"], wait_until="domcontentloaded", timeout=45000)
+            _tenant(page, ui, workspace)
+    except InstallationBlocked:
+        raise
+    except Exception:
+        if filtered:
+            raise InstallationBlocked(_FILTERED) from None
+        raise
     result = {}
     for name, event in pending.items():
         response = event.value
@@ -615,6 +659,7 @@ def _lookup(page, ui, client, capture):
     selected = [row for row in rows if row.get("type") == "step" and row.get("typeId") == step
                 or str(row.get("domain", "")).lower() == capture["host"] and _uses(row, capture["path"])]
     if (len(selected) != 1 or selected[0].get("deleted") is not False or selected[0].get("typeId") != step
+            or not all(map(_lowercase_agrees, rows))
             or selected[0].get("type") != "step" or selected[0].get("action") is not None
             or selected[0].get("domain") != capture["host"] or selected[0].get("path") != capture["path"]):
         raise InstallationBlocked("Native step lookup did not return the exact selected hostname and path")

@@ -1,4 +1,5 @@
 """Page records built during a run: synthetic recipe, fake CRM, real Skill 6 step validator."""
+import contextlib
 import os
 from pathlib import Path
 import sys
@@ -520,12 +521,18 @@ class PageRecordTests(unittest.TestCase):
 
     def test_busy_shared_domain_refusals_click_nothing(self):
         cases = {
-            "used path": ({"path": PATH}, "already answers /text-test"),
-            "used lowercase path": ({"pathLowercase": PATH}, "already answers /text-test"),
-            "used path, deleted row": ({"path": PATH, "deleted": True}, "already answers /text-test"),
-            "used path, unpublished": ({"path": PATH.upper(), "publishStatus": "draft"}, "already answers /text-test"),
-            "redirect action": ({"action": "url", "target": "https://elsewhere.example.test"}, "could be a redirect"),
-            "empty action": ({"action": ""}, "could be a redirect"),
+            "used path": ({"path": PATH, "pathLowercase": PATH}, "already answers /text-test"),
+            "used lowercase path": ({"path": PATH.upper(), "pathLowercase": PATH}, "already answers /text-test"),
+            "lowercase path disagrees": ({"pathLowercase": "/another"}, "fields: pathLowercase"),
+            "used path, deleted row": ({"path": PATH, "pathLowercase": PATH, "deleted": True},
+                                       "already answers /text-test"),
+            "used path, unpublished": ({"path": PATH.upper(), "pathLowercase": PATH, "publishStatus": "draft"},
+                                       "already answers /text-test"),
+            "action on our path": ({"path": PATH, "pathLowercase": PATH, "action": "url",
+                                    "target": "https://elsewhere.example.test"}, "already answers /text-test"),
+            "target on our root": ({"path": "/root-abc", "pathLowercase": "/root-abc",
+                                    "target": "https://elsewhere.example.test"}, "already answers /root-abc"),
+            "action on a pattern": ({"path": "/*", "pathLowercase": "/*", "action": "url"}, "requires reconciliation"),
             "redirect type": ({"type": "Redirect"}, "could be a redirect"),
             "unknown row name": ({"redirectTo": None}, "unknown redirectTo"),
             "lowercase path not text": ({"pathLowercase": [PATH]}, "fields: pathLowercase"),
@@ -539,11 +546,94 @@ class PageRecordTests(unittest.TestCase):
         client.answer["cursor"] = None
         self.refused(client, "unknown cursor")
 
+    def test_measured_names_with_the_wrong_value_type_are_refused(self):
+        wrong = {"steps": "x", "action": 1, "target": {}, "publishStatus": True, "publishStatusUpdatedBy": [],
+                 "dateAdded": {}, "dateUpdated": True, "updatedAt": [], "publishStatusUpdatedAt": {}}
+        for name, value in wrong.items():
+            client = self.busy()
+            client.lookups["site9"][5][name] = value
+            with self.subTest(name):
+                self.refused(client, f"fields: {name}$")
+        client = self.busy()
+        client.answer["traceId"] = {}
+        self.refused(client, "fields: traceId$")
+
+    def test_rows_shaped_as_the_live_read_are_accepted(self):
+        """11 funnels and 1 website, 108 rows, `steps` on 107, five more names on 48. Values are made up."""
+        client, stamp, number = self.client(), "2026-01-01T00:00:00.000Z", 0
+        client.answer = {"traceId": "trace"}
+        for index in range(12):
+            site, kind = f"site{index}", "website" if index == 11 else "funnel"
+            steps = [{"id": f"{site}-s{n}", "url": f"/{site}-p{n}"} for n in range(9)]
+            client.others.append({**client.funnel, "_id": site, "type": kind, "name": site, "domainId": "domain",
+                                  "url": f"{site}-root", "steps": steps})
+            client.lookups[site] = []
+            for step in steps:
+                row = {"_id": f"l-{step['id']}", "dateAdded": stamp, "dateUpdated": stamp, "deleted": False,
+                       "domain": HOST, "funnelId": site, "locationId": "loc", "path": step["url"],
+                       "pathLowercase": step["url"], "type": "step", "typeId": step["id"], "updatedAt": stamp}
+                if number != 107:
+                    row["steps"] = []
+                if number < 48:
+                    row.update(action="made-up", target="made-up", publishStatus="made-up",
+                               publishStatusUpdatedAt=stamp, publishStatusUpdatedBy="made-up")
+                client.lookups[site].append(row)
+                number += 1
+        rows = [row for found in client.lookups.values() for row in found]
+        self.assertEqual((len(rows), sum("steps" in r for r in rows), sum("action" in r for r in rows)), (108, 107, 48))
+        self.assertEqual(self.bind(client), [1])
+        checks = self.saved()["install/pageOperations/funnel-domain"]["value"]["routeChecks"]
+        self.assertEqual((checks[PATH]["inventorySteps"], checks[PATH]["stepsWithIdenticalLookupPath"]), (108, 108))
+
+    # -- a lookup the screen filtered by typeId is not the full list -----
+
+    @staticmethod
+    def screen(*urls):
+        """A browser page that only answers the given GET addresses."""
+        page = Mock()
+
+        @contextlib.contextmanager
+        def expect_response(predicate, timeout):
+            event = types.SimpleNamespace()
+            yield event
+            for url in urls:
+                response = Mock(url=url, status=200, from_service_worker=False)
+                response.request = Mock(method="GET", redirected_from=None)
+                response.json.return_value = {"data": [], "traceId": "trace"}
+                if predicate(response):
+                    event.value = response
+                    return
+            raise TimeoutError
+
+        page.expect_response = expect_response
+        page.goto = lambda url, **kwargs: setattr(page, "url", url)
+        return page
+
+    def test_a_typeid_filtered_lookup_is_never_the_full_list(self):
+        full = domain._BACKEND + "lookup/list?funnelId=near&locationId=loc"
+        ui = types.SimpleNamespace(assert_tenant=lambda *a: None)
+        client = self.client()
+        self.neighbour(client)
+
+        def observe(*urls):
+            return domain._observe_routes(client, self.screen(*urls), ui, "domain", HOST, (PATH,), client.others)
+
+        for filtered in (full + "&typeId=near-step",
+                         domain._BACKEND + "lookup/list?typeId=near-step&funnelId=near&locationId=loc"):
+            with self.subTest(filtered), self.assertRaisesRegex(
+                    InstallationBlocked, 'funnel "Approved".*only with a typeId filter'):
+                observe(filtered)
+        # Another funnel's filtered request says nothing about this one.
+        with self.assertRaisesRegex(InstallationBlocked, "cannot be observed$"):
+            observe(domain._BACKEND + "lookup/list?funnelId=other&locationId=loc&typeId=x")
+        self.assertEqual(observe(full + "&typeId=near-step", full)[PATH]["matchingRouteCount"], 0)
+
     def test_own_route_readback_refuses_a_redirect_or_second_user_of_the_path(self):
         row = {"locationId": "loc", "funnelId": "funnel", "type": "redirect", "typeId": "x", "domain": HOST,
                "path": "/o", "deleted": False}
         cases = {"second path": {**row, "path": PATH}, "second lowercase path": {**row, "pathLowercase": PATH},
-                 "redirect action": {**row, "type": "step", "typeId": "step", "path": PATH, "action": "url"}}
+                 "redirect action": {**row, "type": "step", "typeId": "step", "path": PATH, "action": "url"},
+                 "lowercase path disagrees": {**row, "pathLowercase": "/another"}}
         for name, extra in cases.items():
             self.setUp()
             client = self.busy()
