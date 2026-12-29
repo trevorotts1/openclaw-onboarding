@@ -37,8 +37,8 @@ required, never merely a present-but-unconfirmed one) — this is the strict
 bar `providers/base.py`'s `ModelRegistry.price_for()` docstring explicitly
 names this gate as the owner of (see base.py `_is_priced()`'s comment: "that
 stricter bar belongs to the budget gate (U7, AF-CWFE-PAID-GATE)"). A model
-whose registry entry is unpriced or merely unverified — for example
-`kie-gemini-omni-video`, whose price is an internal estimate — correctly, deliberately FAILS
+whose registry entry is unpriced or merely unverified, or a size with no listed
+price (for example `kie-happywan-video` above 720p), correctly, deliberately FAILS
 this gate until a live price is confirmed and the registry is updated. This
 is fail-closed behavior working as designed, not a defect.
 
@@ -644,11 +644,12 @@ def self_test() -> int:
         unverified_result = evaluate_paid_call_preconditions(
             tmp,
             provider="kie",
-            model_id="kie-gemini-omni-video",
+            model_id="kie-happywan-video",
             operation="generate_video",
             params={"scene": "scene-01-unverified"},
             duration_seconds=8,
             generation_count=1,
+            resolution="1080p",
         )
         check(
             "an unpriced/unverified registry model fails cost_estimate_exists, not silently priced at $0",

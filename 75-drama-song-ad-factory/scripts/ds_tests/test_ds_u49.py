@@ -561,7 +561,7 @@ def test_u49_a1_r_vid_8_yes_makes_the_full_video_at_full_size_and_reuses_no_test
     sends = clip_sends(made_sends(studio))
     test_part, full = sends[:before], sends[before:]
     assert request_problems(test_part, STANDARD, "480P", 45, 1, 30) == []
-    assert len(full) == 2 and request_problems(full, STANDARD, "720P", 45, 2, 60) == []
+    assert len(full) == 2 and request_problems(full, STANDARD, "480P", 45, 2, 60) == []
     assert sorted(s["input"]["duration"] for s in full) == [15, 45]
     assert {s["input"]["prompt"] for s in full}.isdisjoint({test_part[0]["input"]["prompt"]})
 
@@ -630,9 +630,9 @@ def test_u49_a1_r_vid_8_own_plan_makes_two_or_three_requests_of_its_longest_clip
 
 
 def test_u49_a1_r_vid_8_ultra_tests_on_standard_happywan_at_480p_and_says_so(studio):
-    modes = json.loads((studio.at.skill / "references" / "quality-modes.json").read_text())
+    modes = json.loads((studio.at.skill / "references" / "quality-modes-legacy.json").read_text())
     note = modes["ultra"]["quick_test"]["note"]
-    folder = studio.run(gaps=(29.4, 45), quality="ultra", video_model=PRIME, resolution="4K",
+    folder = studio.run(gaps=(29.4, 45), quality="ultra", quality_card_version=2, video_model=PRIME, resolution="4K",
                         quick_test=SWITCH)
     run = studio.engine(folder)
     sends = clip_sends(made_sends(studio))
@@ -793,11 +793,10 @@ def test_u49_a1_r_vid_8_with_a_spending_limit_the_run_asks_before_the_test_spend
 
 def test_u49_a1_r_vid_8_the_test_spent_counts_against_the_spending_limit(studio):
     rate = rate_of(studio.at)
-    full_rate = rate_of(studio.at, STANDARD, "720P")
     studio.kie.price = 30 * rate / 0.005                            # the fake KIE bills 30 s at 480P
-    # a 30-second video: the full one piece costs $3.00 at 720P; the test costs $1.50. The limit fits
+    # a 30-second video: the full one piece costs $1.50 at 480P, and the test the same. The limit fits
     # the full video alone and not the test on top of it.
-    limit = round(rate * 30 + full_rate * 30 - 0.5, 2)
+    limit = round(2 * rate * 30 - 0.5, 2)
     folder = studio.run(length=30, gaps=(29.4,), quick_test=SWITCH, spend_limit_usd=limit)
     run = studio.engine(folder)
     assert not [d for d in run.decisions.values() if d.get("kind") == "money"]
@@ -811,7 +810,7 @@ def test_u49_a1_r_vid_8_the_test_spent_counts_against_the_spending_limit(studio)
     assert sys.modules["engine.decisions"].answer(folder, money["id"], "Yes", "Telegram")["saved"]
     run = studio.engine(folder)
     full = clip_sends(made_sends(studio))[before:]
-    assert len(full) == 1 and request_problems(full, STANDARD, "720P", 45, 1, 30) == []
+    assert len(full) == 1 and request_problems(full, STANDARD, "480P", 45, 1, 30) == []
     assert full[0]["input"]["duration"] == 30
     assert run.finished()
 
@@ -950,7 +949,7 @@ def test_u49_a2_t04_21_the_test_is_made_and_shown_in_chat_and_mini_app_and_yes_w
     run = studio.engine(folder)
     assert run.finished()
     sends = clip_sends(made_sends(studio))
-    assert len(sends) == 3 and [s["input"]["resolution"] for s in sends] == ["480P", "720P", "720P"]
+    assert len(sends) == 3 and [s["input"]["resolution"] for s in sends] == ["480P", "480P", "480P"]
     assert Path(run.items["join"]["file"]).is_file()
 
 
@@ -1215,7 +1214,8 @@ class Page:
             (skills / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(SKILL.parent / rel, skills / rel)
         (self.skill / "references").mkdir(parents=True, exist_ok=True)
-        shutil.copy(SKILL / "references" / "quality-modes.json", self.skill / "references")
+        for card in ("quality-modes.json", "quality-modes-legacy.json"):
+            shutil.copy(SKILL / "references" / card, self.skill / "references")
         self.world = folder / "world.json"
         self.world.write_text('{"kv": {}, "r2": {}}', encoding="utf-8")
         self.env = {"DS_ADMIN_KEY": "admin-value-for-tests"}
@@ -1387,7 +1387,7 @@ def test_u49_a1_r_vid_8_a_kill_while_the_yes_is_carried_out_makes_the_full_video
                                          if i["status"] != "done"])
         sends = [s for s in studio.kie.sends[base:] if s.get("code") == 200]
         assert sorted((s["input"]["resolution"], s["input"]["duration"]) for s in sends) == [
-            ("480P", 30), ("720P", 15), ("720P", 45)], moment
+            ("480P", 15), ("480P", 30), ("480P", 45)], moment
         assert (end.order["resolution"] if "resolution" in end.order else None) != "480P", moment
         if not death.died:
             break
@@ -1402,7 +1402,7 @@ def test_u49_a1_quick_test_off_changes_nothing(studio):
     assert run.finished()
     assert "quick-test-stage" not in run.items and card(run) is None
     sends = clip_sends(made_sends(studio))
-    assert len(sends) == 1 and sends[0]["input"]["resolution"] == "720P"
+    assert len(sends) == 1 and sends[0]["input"]["resolution"] == "480P"
     assert sends[0]["input"]["duration"] == 30
 
 

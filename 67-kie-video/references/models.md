@@ -39,18 +39,18 @@ Authoritative Sources: First-party documentation from `docs.kie.ai` and `kie.ai`
 | **HappyHorse 1.0 (I2V)** | `happyhorse/image-to-video` | 5,000 non-CN / 2,500 CN | 3–15s (default 5) | 720p, 1080p | Exactly 1 image (≤10MB, ≥300px) | No (not exposed) | Legacy HappyHorse image animation (10MB limit) |
 | **HappyHorse 1.0 (R2V)** | `happyhorse/reference-to-video` | 5,000 non-CN / 2,500 CN | 3–15s (default 5) | 720p, 1080p | 1–9 images (≤10MB each), referenced via `character1`, etc. | No (not exposed) | Legacy HappyHorse reference composition (10MB limit) |
 | **HappyHorse 1.0 (Edit)** | `happyhorse/video-edit` | 5,000 non-CN / 2,500 CN | Source 3–60s | 720p, 1080p | Exactly 1 video (3–60s, ≤100MB) + 0–5 images (≤10MB) | Yes (`audio_setting`: auto/origin) | Legacy HappyHorse video modification workflow |
-| **Gemini Omni** | `gemini-omni-video` | 20,000 chars | 4, 6, 8, 10s (auto if video) | 720p, 1080p, 4k | Slots system: imgs ≤7 (1 slot), video ≤1 (2 slots), char_ids ≤3 (1 slot); sum ≤ 7 | Built-in audio track | Character-consistent and slot-governed multimodal video synthesis |
+| **HappyWan** | `happywan/video` | 20,000 chars | 2–45s (or -1 auto; edit only -1) | 480P (default), 720P (the most used here; 1080P is sold and not used) | first and/or last frame, OR 50 imgs (30MB), 10 vids (100MB, ≤45s total), 10 audios (15MB, ≤45s total) | Yes (`audio: bool`) | Character-consistent multimodal video at $0.05/s (480P) or $0.10/s (720P); input video seconds are billed too |
 | **Veo 3.1 Lite (Dedicated)** | `veo3_lite` | NOT_PUBLISHED (null) | 4, 6, 8s (default 8) | 720p (base), 1080p / 4K upgrade | 1–2 images (1–3 for `REFERENCE_2_VIDEO`) | Yes (always-on background audio) | Dedicated `/api/v1/veo/generate` route; lightweight cost-effective tier |
 
 ---
 
 ## 2. Clip Planning for Long Targets
 
-No KIE video model generates a continuous take longer than 30 seconds. When the requested target duration exceeds the routed model's maximum, do NOT stretch one prompt past the vendor limit and do NOT silently truncate the creative intent. Build a multi-clip plan:
+The longest continuous takes are 45 seconds (`happywan/video`) and 30 seconds (`wan/3-0-video`). When the requested target duration exceeds the routed model's maximum, do NOT stretch one prompt past the vendor limit and do NOT silently truncate the creative intent. Build a multi-clip plan:
 
 1. **Compute N = ceil(target / model_max).** Example: a 90-second trailer on `wan/3-0-video` (max 30s) becomes N = 3 clips of 30s; a 60-second piece on `kling-3.0-omni` (max 15s) becomes N = 4 clips.
 2. **Segment the narrative.** Split the prompt into N sequential scenes with continuity hooks: shared characters, recurring wardrobe/props, consistent visual language, and explicit carry-over ("continuing the shot...", "same character now...").
-3. **Optionally switch to a longer-max model first.** `wan/3-0-video` reaches 30s per clip and reduces N. Prefer them for long-form targets before planning many short clips.
+3. **Optionally switch to a longer-max model first.** `wan/3-0-video` reaches 30s and `happywan/video` 45s per clip, which reduces N. Prefer them for long-form targets before planning many short clips.
 4. **Stitch downstream.** Concatenate the generated clips in order (single hard cuts or a transition model such as `pixverse-v6/transition` for state changes). Preserve per-clip resolutions and aspect ratios to avoid re-encoding artifacts.
 
 The selector (`select_video_model.py`) emits a note with the computed clip count whenever a detected target duration exceeds the routed model's maximum.
@@ -89,10 +89,10 @@ When an explicit model is specified by the user, department manifest, or workflo
                                          [Cinematic / Multi-Shot]     [High Resolution 2K]        [Character Consistency]
                                                  │                             │                             │
                                                  ▼                             ▼                             ▼
-                                         [Kling 3.0 Omni]              [MiniMax H3]                  [Gemini Omni]
-                                         - Up to 6 shots / 15s         - Up to 15s / 2K native       - Slot-based (sum ≤ 7)
-                                         - 3,072 char prompt cap       - 7,000 char prompt cap       - Character IDs (≤3)
-                                         - First/last keyframes        - Multimodal R2V (9 img/3 vid)- 4/6/8/10s duration
+                                         [Kling 3.0 Omni]              [MiniMax H3]                  [HappyWan]
+                                         - Up to 6 shots / 15s         - Up to 15s / 2K native       - 50 reference pictures
+                                         - 3,072 char prompt cap       - 7,000 char prompt cap       - 480P, 720P at most
+                                         - First/last keyframes        - Multimodal R2V (9 img/3 vid)- 2-45s duration
                                                  │
                                                  ├─────────────────────────────┬─────────────────────────────┐
                                                  ▼                             ▼                             ▼
@@ -113,7 +113,7 @@ When an explicit model is specified by the user, department manifest, or workflo
 3. **High-Resolution 2K Native Output:**
    - **Primary:** `minimax-h3/text-to-video` or `minimax-h3/reference-to-video` (7,000 char cap, default 2K resolution).
 4. **Slot-Governed Subject & Voice Control:**
-   - **Primary:** `gemini-omni-video` (up to 3 character IDs, 7 total reference slots, 20K prompt cap).
+   - **Primary:** `happywan/video` (up to 50 reference pictures, 10 videos and 10 sounds, 20K prompt cap; 480P unless the client asks for more, 720P at most; never `happywan/video-prime`).
 5. **Video Modification & Style Inpainting:**
    - **Primary:** `wan/2-7-videoedit` (1 source video ≤100MB, 2–10s, optional reference image).
 6. **Character Motion Transfer (Puppeteering):**

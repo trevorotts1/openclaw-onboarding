@@ -249,7 +249,8 @@ class RegistryResolutionTests(unittest.TestCase):
         video_models = self.registry.list_models(capability="image-to-video")
         ids = {m["model_id"] for m in video_models}
         self.assertIn("kie-veo3-lite", ids)
-        self.assertIn("kie-gemini-omni-video", ids)
+        self.assertIn("kie-happywan-video", ids)
+        self.assertNotIn("kie-gemini-omni-video", ids)
         self.assertNotIn("kie-gpt-image-2-6/sunburst-text-to-image", ids)
 
     def test_list_models_filters_by_status_active(self) -> None:
@@ -340,18 +341,25 @@ class SlugAndPriceResolutionTests(unittest.TestCase):
         self.assertTrue(price["verified"])
 
     def test_per_second_model_is_verified_from_skill74_listed_rates(self) -> None:
-        for resolution, amount in (("720p", 0.045), ("1080p", 0.05), ("4k", 0.11)):
-            price = self.registry.price_for("kie-gemini-omni-video", resolution=resolution, strict=True)
+        for resolution, amount in (("480p", 0.05), ("720p", 0.10)):
+            price = self.registry.price_for("kie-happywan-video", resolution=resolution, strict=True)
             self.assertEqual(price["resolved_amount"], amount)
             self.assertTrue(price["verified"])
-        estimate = self.registry.estimate("kie-gemini-omni-video", quantity=8, resolution="720p")
-        self.assertEqual(estimate.unit_price, 0.045)
-        self.assertEqual(estimate.estimated_total, 0.36)
+        estimate = self.registry.estimate("kie-happywan-video", quantity=8, resolution="720p")
+        self.assertEqual(estimate.unit_price, 0.10)
+        self.assertEqual(estimate.estimated_total, 0.80)
         self.assertTrue(estimate.verified)
 
-    def test_per_second_model_with_no_resolution_still_refused(self) -> None:
-        with self.assertRaises(base.UnpricedModelError):
-            self.registry.price_for("kie-gemini-omni-video", strict=True)
+    def test_per_second_model_size_above_the_720p_limit_is_refused(self) -> None:
+        for resolution in ("1080p", "4k", "default"):  # 1080P is on Skill 74's list and still gets no price here
+            with self.assertRaises(base.UnpricedModelError):
+                self.registry.price_for("kie-happywan-video", resolution=resolution, strict=True)
+
+    def test_old_gemini_omni_ids_resolve_to_happywan(self) -> None:
+        for old in ("kie-gemini-omni-video", "gemini-omni-video"):
+            self.assertEqual(self.registry.get_model(old)["model_id"], "kie-happywan-video")
+            self.assertEqual(self.registry.slug_for(old), "happywan/video")
+            self.assertEqual(self.registry.price_for(old)["resolved_amount"], 0.05)
 
     def test_estimate_verified_model_computes_total_and_stamps_snapshot(self) -> None:
         estimate = self.registry.estimate("kie-veo3-lite", quantity=2, resolution="1080p")

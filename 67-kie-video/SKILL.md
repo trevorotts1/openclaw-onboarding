@@ -2,12 +2,12 @@
 name: kie-video
 description: >
   KIE Video generation via the KIE.ai API. Owns model selection across
-  37 video models across all major families (Wan 3.0/2.7, Kling 3.0 Omni/3.0/2.6/2.5 Turbo,
+  34 video models across all major families (Wan 3.0/2.7, Kling 3.0 Omni/3.0/2.6/2.5 Turbo,
   PixVerse V6, MiniMax H3, HappyHorse 1.1/1.0,
-  Gemini Omni Video, Veo 3.1 Lite Dedicated), payload validation
+  HappyWan, Veo 3.1 Lite Dedicated), payload validation
   against a machine-readable registry, prompt sizing against published limits,
   asynchronous task dispatch with callbacks or polling, and mandatory real visual QC.
-version: v2.1.21
+version: v2.1.23
 metadata:
   version: "2.1.4"
   priority: HIGH
@@ -15,8 +15,8 @@ metadata:
 
 # KIE Video — Model Selection, Validation, Dispatch, and QC
 
-The KIE.ai API serves 37 video models across two primary integration tiers:
-1. **Unified Market API** (`POST https://api.kie.ai/api/v1/jobs/createTask`) for Wan, Kling, PixVerse, MiniMax, HappyHorse, and Gemini Omni.
+The KIE.ai API serves 34 video models across two primary integration tiers:
+1. **Unified Market API** (`POST https://api.kie.ai/api/v1/jobs/createTask`) for Wan, Kling, PixVerse, MiniMax, HappyHorse, and HappyWan.
 2. **Dedicated API** (`POST /api/v1/veo/generate`) for Google Veo 3.1 Lite (`veo3_lite`).
 
 All video tasks are asynchronous: HTTP 200 from createTask or dedicated endpoints means the task was CREATED/QUEUED, never completed. This skill owns the entire lifecycle: pick the model, size the prompt, validate the payload, dispatch, wait (callback or poll), and visually QC the multi-frame video result.
@@ -29,12 +29,12 @@ All video tasks are asynchronous: HTTP 200 from createTask or dedicated endpoint
   1. **Long-Form Narrative / Multi-Reference (>15s to 30s):** `wan/3-0-video` (or `wan/3-0-video-prime` for high throughput). Supports up to 20K char prompts, 10 images, 5 video clips, 5 audio tracks.
   2. **Multi-Shot Storyboards & Sequence Control:** `kling-3.0-omni/text-to-video` (up to 6 shots, 512 chars/shot, 3,072 total cap) or `kling-3.0/video` (up to 5 shots).
   3. **High-Resolution 2K Native:** `minimax-h3/text-to-video` or `minimax-h3/reference-to-video` (7,000 char cap, default 2K resolution).
-  4. **Slot-Governed Subject & Character Consistency:** `gemini-omni-video` (up to 3 character IDs, 7 reference slots, 20K prompt cap).
+  4. **Slot-Governed Subject & Character Consistency:** `happywan/video` (up to 50 reference pictures, 10 videos and 10 sounds, 2-45s, 20K prompt cap). 480P unless the client asks for more, 720P at most, the size always sent and in capitals; never `happywan/video-prime`. Gemini Omni is no longer used; its names resolve here.
   5. **Video Editing & Repainting:** `wan/2-7-videoedit` (1 source video ≤100MB, 2–10s, optional reference image).
   6. **Puppet Motion Transfer:** `kling-3.0/motion-control` (1 driving video + 1 character portrait).
   7. **Short + Cheap / Fast Turnaround:** `kling/v2-5-turbo-text-to-video-pro` or `kling/v2-5-turbo-image-to-video-pro`.
   8. **Dedicated Provider:** `veo3_lite` (`POST /api/v1/veo/generate`).
-  9. **Targets above 30s:** multi-clip plan per references/models.md "Clip Planning for Long Targets" (N = ceil(target/max)); no single continuous clip exceeds 30s on any KIE model.
+  9. **Targets above 30s:** multi-clip plan per references/models.md "Clip Planning for Long Targets" (N = ceil(target/max)); HappyWan makes the longest single clip (45s).
 
 ## Mandatory Sequence: route -> select -> validate -> dispatch
 
@@ -47,7 +47,7 @@ All video tasks are asynchronous: HTTP 200 from createTask or dedicated endpoint
 
 ## Registry & Prompt Doctrine
 
-- `models.json` is this skill's CURATED POLICY and verified-override registry (37 verified entries with exact first-party endpoints, caps, and parameters). It is not the exhaustive KIE catalog and not the live source of limits or prices: Skill 74 `validate` (live schema, registry fallback) and `price` are. A model missing here is DISCOVERED, never an automatic default; there is no auto-latest for video. When a request names a model the static registry does not carry (a canonical id, or a versioned title such as Kling 4.5 Preview or Muse Video 2.0), `scripts/select_video_model.py` asks the Skill 74 catalog (`discover` + `catalog --model`), selects it as an explicit pick only, refuses it if the catalog marks it retired/not listed or not a video model, and never makes it a default; an explicit id or alias in `models.json` still wins. An explicit model id that is in neither `models.json` nor the catalog is refused by name, never replaced by the autonomous default.
+- `models.json` is this skill's CURATED POLICY and verified-override registry (34 verified entries with exact first-party endpoints, caps, and parameters). It is not the exhaustive KIE catalog and not the live source of limits or prices: Skill 74 `validate` (live schema, registry fallback) and `price` are. A model missing here is DISCOVERED, never an automatic default; there is no auto-latest for video. When a request names a model the static registry does not carry (a canonical id, or a versioned title such as Kling 4.5 Preview or Muse Video 2.0), `scripts/select_video_model.py` asks the Skill 74 catalog (`discover` + `catalog --model`), selects it as an explicit pick only, refuses it if the catalog marks it retired/not listed or not a video model, and never makes it a default; an explicit id or alias in `models.json` still wins. An explicit model id that is in neither `models.json` nor the catalog is refused by name, never replaced by the autonomous default.
 - Prompt sizing follows KIE prompt rule 12 (owner order 2026-10-05): 95-100% of the model's verified maximum is the target, 80% is the hard floor, 100% the ceiling, enforced by `scripts/validate_prompt.py` via `shared-utils/kie_prompt_enforcer.py` (Skill 74 `prompt-budget --check`). For smaller cap models, enforce high-density compression without losing control domains. The retired 5,000/9,000/19,000 house band no longer stands as a live rule.
 
 ## Prerequisites & Auth
@@ -59,7 +59,7 @@ All video tasks are asynchronous: HTTP 200 from createTask or dedicated endpoint
 ## Files in This Folder
 
 1. **SKILL.md** — You are here.
-2. **models.json** — 37-model machine-readable registry.
+2. **models.json** — 34-model machine-readable registry.
 3. **references/models.md** — Golden limits matrix and routing guide.
 4. **references/prompt-policy.md** — Character prompt policy and 17-part prompt structure.
 5. **references/api-patterns.md** — API endpoints, callback HMAC verification, and polling.

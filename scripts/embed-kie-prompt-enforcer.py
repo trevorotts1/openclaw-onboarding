@@ -43,7 +43,7 @@ def table():
     out = {}
     for m in json.loads(REGISTRY.read_text(encoding="utf-8"))["models"]:
         d = adapter.cmd_prompt_budget(m["id"])["data"]
-        if d.get("max") and not d.get("verbatim"):
+        if d.get("max") and not d.get("verbatim") and "gemini-omni" not in m["id"]:  # no longer used (2026-12-29)
             out[m["id"]] = int(d["max"])
     return dict(sorted(out.items()))
 
@@ -57,7 +57,8 @@ def block(tab):
     lines += ['    %s: %d,' % (json.dumps(k), v) for k, v in tab.items()]
     lines += ["}", "",
               "def last_known(model):", '    """Last-known prompt maxLength for a model id, or None when the id is not in the table."""',
-              "    return LAST_KNOWN_MAX.get(model)", END, ""]
+              "    # an old Gemini Omni id is made with HappyWan now",
+              '    return LAST_KNOWN_MAX.get("happywan/video" if "gemini-omni" in str(model) else model)', END, ""]
     return "\n".join(lines)
 
 

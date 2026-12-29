@@ -1,13 +1,14 @@
 """video_happywan.py - the request of every video piece that HappyWan makes, standard or Prime.
 
-R-VID-2  The piece's length rounded up to a whole second, the size of the quality answer (720P unless
-         changed), the shape answer, the piece's pictures, and its voice alone as Audio1. Only a piece
+R-VID-2  The piece's length rounded up to a whole second, the size of the quality answer (480P unless
+         changed, 720P at most), the shape answer, the piece's pictures, and its voice alone as Audio1. Only a piece
          with nobody singing or speaking in it gets the full mix. A start or end picture together with
          a reference is refused: KIE does not take the two at once.
 R-VID-3  All pieces go at the same time.
 R-VID-4  A piece the cut plan marks "continuous" goes after the one before it is done, and gets the end
          of that one as one more picture. The planner kept a place free for it.
-R-VID-6  Ultra is Prime at the first size of quality-modes.json that has a price (4K, else 1080P), and
+         An order approved on the old quality card (ladder.is_legacy_quality) keeps the size it said.
+R-VID-6  Only the old quality card has Ultra: Prime at the first size it lists that has a price (4K, else 1080P), and
          every piece is made twice at once. The take with more passed checks is in the film; on a tie the
          one that landed first. ultra() is what the card needs to know.
 R-VID-7  sender.py sends the piece, and saves its file in the same call that finds it finished.
@@ -33,8 +34,7 @@ import json
 import re
 import subprocess
 
-from . import (clips, cut_plan, decisions, eyes, ladder, planner, reference_planner, sender, song, story,
-               timings)
+from . import clips, cut_plan, decisions, eyes, ladder, planner, reference_planner, sender, story
 
 MODELS = (ladder.VIDEO_BEST, ladder.VIDEO_PRIME)
 NAME = re.compile(r"clip-(\d+(?:%s)?)(-take-\d+)?" % planner.WIDE)      # the piece in its shape, and the take
@@ -54,18 +54,18 @@ def mixed(request):
 
 # ── what the order says ─────────────────────────────────────────────────────
 
-def _modes():
-    return timings._json(song.SKILL_ROOT / "references" / "quality-modes.json")
-
-
 def _size(run, model, row):
     """The size of the quality answer in the capitals KIE wants, or this model's usual one when the
-    answer is a size it does not make. Prime is not made at a size with no price while it has one."""
-    asked, modes = run.order.get("resolution") or reference_planner._quality(run).get("resolution"), _modes()
-    usual = next(m["resolution"] for m in modes["modes"] + [modes["ultra"]] if m["video_model"] == model)
+    answer is a size it does not make. Nothing goes above the list's `max_resolution`, but an order of
+    the old quality card. Prime is not made at a size with no price while it has one."""
+    asked = run.order.get("resolution") or reference_planner._quality(run).get("resolution")
+    usual = next(m["resolution"] for m in ladder.quality_rows(run.order) if m["video_model"] == model)
     size = str(asked).upper() if str(asked).upper() in row["resolutions"] else usual
     if model == ladder.VIDEO_PRIME and not ladder._priced(row, size):
-        size = _ultra_size(row) or size
+        size = _ultra_size(row, run.order) or size
+    sizes, top = row["resolutions"], row.get("max_resolution")
+    if top in sizes and not ladder.is_legacy_quality(run.order):
+        size = min(size, top, key=sizes.index)
     return size
 
 
@@ -79,9 +79,18 @@ def _shape(order, clip):
 
 # ── Ultra: its size, and what the card says (R-VID-6) ───────────────────────
 
-def _ultra_size(row):
-    """The first size on Ultra's list that has a price with its link, or None."""
-    return next((size for size in _modes()["ultra"]["shown_when_priced"]["sizes_in_order"]
+TODAY = {"quality_card_version": ladder.CARD_VERSION}       # what a new client is shown
+
+
+def _ultra(order):
+    return next((mode for mode in ladder.quality_rows(order) if mode["id"] == "ultra"), None)
+
+
+def _ultra_size(row, order=None):
+    """The first size on Ultra's list that has a price with its link, or None. None too where the card
+    of this order has no Ultra."""
+    mode = _ultra(order or TODAY)
+    return next((size for size in (mode["shown_when_priced"]["sizes_in_order"] if mode else ())
                  if size in (row.get("resolutions") or ()) and ladder._priced(row, size)
                  and str(row["pricing"]["source_url"]).startswith("http")), None)
 
@@ -91,8 +100,8 @@ def ultra(length_s):
     `usd` and `price_line` count every take of every clip. `size_line` is the card's own line with the
     size in it, only when that is not the usual one."""
     from choice_card.intake_card import questionnaire
-    mode, lists = _modes()["ultra"], ladder._catalogs()
-    row = ladder._row(lists, "video", mode["video_model"])
+    mode, lists = _ultra(TODAY), ladder._catalogs()
+    row = mode and ladder._row(lists, "video", mode["video_model"])
     size = row and _ultra_size(row)
     if not size or not length_s or length_s <= 0:
         return None

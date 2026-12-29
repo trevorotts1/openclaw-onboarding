@@ -1,0 +1,124 @@
+{
+ "_doc": "The quality-mode card: Best, Lower cost and Ultra replace the old Standard / Premium / Ultra / Hybrid rows. Best is HappyWan at 720P (1080P one tap away under Which tools?; 480P only for a quick test); Lower cost is MiniMax H3; Ultra is HappyWan Prime and shows ONLY when the model list holds its price for the size it will run at. Names, ids and sizes live here. Limits and prices are read from the model list (67-kie-video/models.json), never copied here.",
+ "checked": "2026-12-23",
+ "recommended": "best",
+ "run_file": "storyboard/quality-mode.json",
+ "shot_fields": [
+  "picture_mode",
+  "picture_mode_reason",
+  "reference_image_ids",
+  "look_drifted",
+  "video_model",
+  "max_resolution"
+ ],
+ "shot_field_rules": {
+  "picture_mode": "one-picture | two-picture | nine-picture | lip-sync (the Shot Router's four routes, 3E.1). Every clip is image-to-video from its own checked keyframe; text-to-video is refused (N-32). 'two-picture' only where the live registry shows one request accepting both first and last pictures.",
+  "picture_mode_reason": "plain words: why this route was used for this shot",
+  "reference_image_ids": "list of this run's own reference or keyframe picture ids used, never a URL copied from another run",
+  "look_drifted": "boolean: the style check found the take away from the run's locked look",
+  "video_model": "the registry model id the shot was made with (the run owner's choice, N-12)",
+  "max_resolution": "the resolution cap this shot was made under: one of 720p, 768P, 1080p, 2K, 4K"
+ },
+ "lipsync": {
+  "model": "omnihuman-2-0",
+  "on_card": false,
+  "note": "The lip-sync model is fixed: OmniHuman 2.0 on every run, no alternative, no backup (3C.1a). It is not a card choice and never appears as one."
+ },
+ "codes": {
+  "not_chosen": "QUALITY_MODE_NOT_CHOSEN",
+  "unknown": "UNKNOWN_QUALITY_MODE",
+  "price_missing": "PRICE_MISSING",
+  "modes_unavailable": "QUALITY_MODES_UNAVAILABLE"
+ },
+ "modes": [
+  {
+   "id": "best",
+   "label": "Best",
+   "blurb": "long, smooth scenes",
+   "description": "HappyWan at 720P; 1080P one tap away under Which tools?; 480P only for a quick test",
+   "recommended": true,
+   "default": true,
+   "video_model": "happywan/video",
+   "resolution": "720P",
+   "one_tap_away": {
+    "resolution": "1080P",
+    "behind": "which_tools"
+   },
+   "max_resolution": "1080P",
+   "sizes": [
+    "480P",
+    "720P",
+    "1080P"
+   ],
+   "quick_test": {
+    "model": "happywan/video",
+    "size": "480P",
+    "pieces": {
+     "15": 1,
+     "30": 1
+    }
+   }
+  },
+  {
+   "id": "lower-cost",
+   "label": "Lower cost",
+   "blurb": "still looks good",
+   "description": "MiniMax H3 at 768P; pieces of 15 seconds or less; 768P is the smallest size it makes",
+   "video_model": "minimax-h3/reference-to-video",
+   "resolution": "768P",
+   "max_resolution": "2K",
+   "sizes": [
+    "768P",
+    "2K"
+   ],
+   "quick_test": {
+    "model": "minimax-h3/reference-to-video",
+    "size": "768P",
+    "pieces": {
+     "15": 1,
+     "30": 2
+    }
+   }
+  }
+ ],
+ "ultra": {
+  "id": "ultra",
+  "label": "Ultra",
+  "blurb": "sharpest picture, two tries at every scene",
+  "description": "HappyWan Prime at 4K; two takes of every piece at once, the better take kept; runs at 1080P Prime when only the 1080P price is in the model list; shown only when its price is in the model list",
+  "video_model": "happywan/video-prime",
+  "resolution": "4K",
+  "max_resolution": "4K",
+  "sizes": [
+   "480P",
+   "720P",
+   "1080P",
+   "4K"
+  ],
+  "takes_per_piece": 2,
+  "shown_when_priced": {
+   "model_list": "67-kie-video/models.json",
+   "video_model": "happywan/video-prime",
+   "sizes_in_order": [
+    "4K",
+    "1080P"
+   ],
+   "requires_link": true
+  },
+  "quick_test": {
+   "model": "happywan/video",
+   "size": "480P",
+   "pieces": {
+    "15": 1,
+    "30": 1
+   },
+   "note": "the quick test is a preview of the story, not of the 4K sharpness"
+  }
+ },
+ "mode_prices": {
+  "unit": "second",
+  "credits_usd": 0.005,
+  "source": "model_list",
+  "note": "No rate is copied here. Read the rate from the model list row of the mode's video_model at its resolution (67-kie-video/models.json pricing.usd_per_second and credits_per_second, with pricing.source_url as the link it came from); Ultra is priced from the HappyWan Prime row at the size it runs at."
+ }
+}

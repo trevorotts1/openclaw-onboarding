@@ -256,6 +256,48 @@ class PaidGateFailClosedTests(GateOrderingTestCase):
         self.assertIn("AF-CWFE-PAID-GATE", detail)
 
 
+class HappyWanDraftAndFinalTests(GateOrderingTestCase):
+    def test_draft_and_final_are_priced_pass_the_gate_and_send_capital_480p(self) -> None:
+        """A saved scene plan that names Gemini Omni: draft and final both go out as HappyWan at 480P."""
+        bodies = []
+
+        class Recording(gv.FixtureKieTransport):
+            def post_json(self, url, *, headers, body, timeout):
+                if url.endswith("/createTask"):
+                    bodies.append(body)
+                return super().post_json(url, headers=headers, body=body, timeout=timeout)
+
+        provider = kie_provider.KieProvider(transport=Recording(self.tmp / "_rec"))
+        pvj.build_fixture_project_and_content_manifest(self.tmp, project_id="proj-happywan", sections=["hero"])
+        state = se.ProjectState(self.tmp)
+        state.transition_project_status("journey", reason="test")
+        pvj.plan_visual_journey(self.tmp)
+        plan = state.load("scene-plan")
+        plan["scenes"][0]["generation_model"] = "kie-gemini-omni-video"
+        state.save("scene-plan", plan)
+        apr.approve(self.tmp, cap_usd=50.0, approved_by="test-operator")
+        _drive_p6_p7(self.tmp, provider.transport, gv.build_verified_media_registry_copy(self.tmp))
+        bodies.clear()
+
+        real = providers_base.ModelRegistry.resolve_default
+
+        def happywan_draft(registry, tier, **kw):
+            return registry.get_model("kie-happywan-video") if tier == "draft_motion" else real(registry, tier, **kw)
+
+        with patch.object(providers_base.ModelRegistry, "resolve_default", happywan_draft):
+            passed, detail = gv.generate_draft_clips(self.tmp, provider=provider)
+        self.assertTrue(passed, detail)
+        gv.approve_draft_clips(self.tmp, approved_by="test-operator")
+        passed, detail = gv.generate_final_scene_clips(self.tmp, provider=provider)
+        self.assertTrue(passed, detail)
+
+        seconds = plan["scenes"][0]["duration_seconds"]
+        self.assertEqual([(b["model"], b["input"]["resolution"], b["input"]["duration"]) for b in bodies],
+                         [("happywan/video", "480P", seconds)] * 2)
+        tasks = [t for t in state.load("cost-ledger")["entries"] if t["operation"] == "generate_video"]
+        self.assertEqual([(t["model"], round(t["estimated_cost_usd"], 4)) for t in tasks],
+                         [("kie-happywan-video", round(0.05 * seconds, 4))] * 2)
+
 class OrderingTests(GateOrderingTestCase):
     def test_draft_clips_refuse_before_p6_anchor_exists(self) -> None:
         pvj.build_fixture_project_and_content_manifest(self.tmp, project_id="proj-order-tests")

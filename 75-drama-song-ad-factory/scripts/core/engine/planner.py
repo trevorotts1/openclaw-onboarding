@@ -84,6 +84,8 @@ after the beats, in the layout of the page: ## CHARACTERS, ## PLACES or ## KEY P
 
 def plan(run_dir, order, clock=time.time):
     """Write the run down, or find it already written. Gives back its Ledger."""
+    if "quality_card_version" not in order:      # a new run is approved on today's quality card
+        order = dict(order, quality_card_version=3)          # ladder.CARD_VERSION, which may not be here
     if order.get("episode_after"):
         order = _next_episode(Path(run_dir).resolve(), order)
     rows = items(order)
