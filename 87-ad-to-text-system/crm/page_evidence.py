@@ -104,7 +104,8 @@ def _check_draft(root, facts, preview):
     # No expected_location_id: a preview need not name its account, and Skill 6 refuses an unnamed pass when
     # one is given. The page id was read from this account's own editor.
     ghl_verify.verify_all(str(root), [{"step": "ad-to-text", "page_id": facts["pageId"],
-                                       "preview_url": preview, "marker": MARKER}])
+                                       "preview_url": preview, "marker": MARKER,
+                                       "location_id": facts["locationId"]}])
     why = gate.gate_refusals(str(root), facts["pageId"])
     if why:
         raise InstallationBlocked(f"The draft page failed its check, so the owner was not asked: {why}. "

@@ -7,6 +7,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
 import ghl_rest_canvas as rc  # noqa: E402
+import ghl_verify  # noqa: E402
 
 GHL_IMG = "https://storage.googleapis.com/msgsndr/loc123/media/hero.png"
 
@@ -169,6 +170,89 @@ def test_new_page_blob_writes_the_full_editor_shape():
     for node in (section["metaData"], row, col):
         assert "tabletStyles" in node and "tabletWrapper" in node
         assert node["extra"]["visibility"]["value"]["hideTablet"] is False
+
+
+@pytest.mark.parametrize("break_it", [
+    lambda b: b["settings"]["settings"]["background"].update(bgImage=None),
+    lambda b: b["sections"][0]["elements"][0].update(tabletStyles=None),
+    lambda b: b["sections"][0].update(pageId="OTHERfake"),
+    lambda b: b["sections"][0].update(pageId=" "),
+    lambda b: b["sections"][0].update(locationId="OTHERfake"),
+    lambda b: b["sections"][0].update(elements=b["sections"][0]["elements"][2:]),
+])
+def test_verify_refuses_keys_that_are_there_but_wrong(break_it):
+    blob = _full_blob()
+    break_it(blob)
+    rec = ghl_verify.verify_page(
+        {"step": "home", "page_id": "PAGEfake", "marker": "MARK", "page_data": blob,
+         "location_id": "LOCfake", "preview_url": "https://www.example.com/p"},
+        fetcher=lambda u, m: {"ok": True, "http": 200, "marker_in_rendered_dom": True})
+    assert rec["PASS"] is False
+    assert any(e.startswith("editor_shape: ") for e in rec["render_errors"])
+
+
+_BARE = {"step": "home", "page_id": "PAGEfake", "marker": "MARK",
+         "preview_url": "https://www.example.com/p"}
+
+
+def _verify_entry(**extra):
+    return ghl_verify.verify_page(
+        {**_BARE, **extra},
+        fetcher=lambda u, m: {"ok": True, "http": 200, "marker_in_rendered_dom": True})
+
+
+def test_a_page_with_no_page_data_fails_and_exempt_surfaces_pass():
+    assert _verify_entry()["PASS"] is False
+    for surface in ("funnel", "website"):
+        assert _verify_entry(surface=surface)["PASS"] is False
+    for surface in ghl_verify.SHAPE_EXEMPT_SURFACES:
+        assert _verify_entry(surface=surface)["PASS"] is True
+
+
+def test_live_verify_reads_the_saved_page_itself(monkeypatch):
+    saved, asked = [_full_blob()], []
+    monkeypatch.setattr(ghl_verify, "read_page_data",
+                        lambda page_id, loc: asked.append((page_id, loc)) or saved[-1])
+    check = lambda: ghl_verify._editor_shape_errors(_BARE, "LOCfake", True)
+    assert check() == [] and asked == [("PAGEfake", "LOCfake")]
+    saved.append({"sections": []})
+    assert check() == ["editor_shape: page data has no sections"]
+
+    def boom(*_):
+        raise RuntimeError("https://signed.invalid/?token=hidden")
+    monkeypatch.setattr(ghl_verify, "read_page_data", boom)
+    assert check() and "hidden" not in check()[0]
+    assert ghl_verify._editor_shape_errors(_BARE, None, True)  # no location, no read
+
+
+def test_read_page_data_signs_in_reads_the_record_and_closes(monkeypatch):
+    import contextlib
+    import io
+    import json
+
+    import ghl_form_builder as fb
+    closed, evals = [], []
+
+    def seed(session, location_id, folder):
+        os.makedirs(os.path.join(folder, "auth"))
+        with open(os.path.join(folder, "auth", "ghl-auth-seed.json"), "w") as f:
+            json.dump({"indexeddb": {"entry": {"value": {"stsTokenManager": {
+                "accessToken": "TOKENfake"}}}}}, f)
+
+    record = {"status": 200, "body": {"pageDataDownloadUrl": "https://blob.invalid/p"}}
+    monkeypatch.setattr(fb, "_seed_and_land", seed)
+    monkeypatch.setattr(fb, "_eval", lambda s, js, timeout=20: evals.append(js) or json.dumps(record))
+    monkeypatch.setattr(fb, "_close_session", closed.append)
+    monkeypatch.setattr(ghl_verify, "_live_browser_session",
+                        lambda slug: contextlib.nullcontext(slug))
+    monkeypatch.setattr(ghl_verify.urllib.request, "urlopen",
+                        lambda url, timeout: io.BytesIO(b'{"sections": []}'))
+    assert ghl_verify.read_page_data("PAGEfake", "LOCfake") == {"sections": []}
+    assert "/funnels/page/PAGEfake" in evals[-1] and closed == ["LOCfake"]
+    record["status"] = 401
+    with pytest.raises(RuntimeError):
+        ghl_verify.read_page_data("PAGEfake", "LOCfake")
+    assert closed == ["LOCfake", "LOCfake"]
 
 
 def test_autosave_fills_only_the_empty_section_names():

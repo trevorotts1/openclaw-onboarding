@@ -11,6 +11,7 @@
 06-ghl-install-pages/tools/ghl_selector_drift_probe.py	with urllib.request.urlopen(url, timeout=20) as resp:  # noqa: S310 - public GET, read-only	NOT KEYED: published page GET, no headers
 06-ghl-install-pages/tools/ghl_survey_builder.py	with urllib.request.urlopen(req, timeout=timeout) as resp:	NOT KEYED: public URL receipt GET, User-Agent only
 06-ghl-install-pages/tools/ghl_vercel.py	with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:	NOT KEYED: public embeddability GET, User-Agent only
+06-ghl-install-pages/tools/ghl_verify.py	with urllib.request.urlopen(url, timeout=60) as reply:	NOT KEYED: GET saved-page URL from the page record, no headers (same as page_install.py's saved-page read)
 23-ai-workforce-blueprint/department-groups/quality-reliability/23-ai-workforce-blueprint/templates/role-library/rescue-rangers/scripts/verify.sh	urllib.request.urlopen(req, timeout=5)	NOT KEYED: verify.sh loopback test case with a fake signature
 23-ai-workforce-blueprint/scripts/generate-role-library.py	with urllib.request.urlopen("http://localhost:11434/api/tags", timeout=5) as r:	NOT KEYED: localhost:11434 Ollama tags
 23-ai-workforce-blueprint/templates/presentation-render/render_deck.py	with urllib.request.urlopen(req, timeout=120) as resp:	NOT KEYED: public result image download, User-Agent only

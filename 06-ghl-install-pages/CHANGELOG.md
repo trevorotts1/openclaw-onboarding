@@ -1,12 +1,19 @@
-## [v27.1.144] - 2026-12-28 - The -I preflight test compares the same Playwright visibility on both runs
-
-- `tests/test_s06_drive_click_and_instrument.py`: `test_dash_I_run_reports_playwright_ok_not_a_false_fail` put the user site-packages dir back on `sys.path` inside its child script. `-I` implies `-s` (no user site), so on a box whose Playwright lives only in the user site the isolated run reported Playwright not importable while the plain run reported importable — an install-layout fact, not the isolated-bootstrap fault the test guards. The verdict equality assertion is unchanged. Risk: LOW.
 ## [v27.1.146] - 2026-12-28 - Default KIE image model read from Skill 74's one model list
 
 - `tools/ghl_media.py`: `IMAGE_MODEL_DEFAULT` is read from Skill 74's registry (`74-kie-live-adapter/references/kie-model-registry.json`, `KIE_LIVE_REGISTRY` override) — the newest GPT Image generation in the Sunburst variant (AGENTS.md N43) with a readable schema; the literal pin is the fallback when the list is absent or unreadable.
 - `tools/ghl_image_stage.py`: `KIE_IMAGE_MODEL_DEFAULT` is bound to the same Skill 74-derived value; `_deepen_to_band` uses it.
 - New `tests/test_kie_model_source.py`: offline test with a fake Skill 74 list.
 
+## [v27.1.145] - 2026-12-28 - Verify and publish refuse a page the editor cannot open
+
+- Verify fails a funnel or website page whose saved shape was not checked: from `page_data`, or, LIVE only, read back by verify itself with `location_id` (`read_page_data`). Form, survey, quiz, course and community pages set `surface` and are exempt.
+- A publish save of a page the editor cannot open is refused (`editor_shape_refusals` with `page_id`, `funnel_id` and `location_id`: missing values, another page's or account's ids, no row or column).
+- The published read-back step ends by fetching the public page (GET the URL last: answer 200, serve this page).
+- The dispatcher marks form, survey, quiz, course and community task pages `surface`; the form, community and course builders and `qc-built-form.sh` do the same. The Skill 86 read-back passes the location id. Ad to Text's draft check passes its page's location id.
+
+## [v27.1.144] - 2026-12-28 - The -I preflight test compares the same Playwright visibility on both runs
+
+- `tests/test_s06_drive_click_and_instrument.py`: `test_dash_I_run_reports_playwright_ok_not_a_false_fail` put the user site-packages dir back on `sys.path` inside its child script. `-I` implies `-s` (no user site), so on a box whose Playwright lives only in the user site the isolated run reported Playwright not importable while the plain run reported importable — an install-layout fact, not the isolated-bootstrap fault the test guards. The verdict equality assertion is unchanged. Risk: LOW.
 ## [v27.1.143] - 2026-12-28 - Publish with the word the service accepts; write the page shape the editor opens
 
 - A publish save sends `pageType: "live"`. The service answered 422 to `published`. The publish gate and approval record are unchanged. The published page type is read by `page_type_at_pointer` from the NEWEST `versionHistory` entry, and only when the record points at it (`pageDataUrl` or the signed `pageDataDownloadUrl` path); a newer draft over an older `live` entry is not published. Capture: `tests/fixtures/publish-capture-20261228.json`.
