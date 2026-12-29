@@ -187,10 +187,12 @@ That entry is the department's **engine entry** — the single-sourced
 mirror — never edit the mirror). It runs the six fail-closed gates (GATE 0 intake ledger,
 GATE 0b signed intake transcript, GATE 1 deps, GATE 1b GHL module co-location, GATE 2
 bypass-scan, GATE 3 version/hash pin), then resolves `working/interview/intake_ledger.json`
-through `presentation_job/resolve_intake.py` and dispatches **`presentation_job.py` — the
-mechanical full-manifest engine** (every `PIPELINE-MANIFEST.json` phase walked in order,
-nothing skippable, fail-closed gates at close()). An engine that is installed but refuses the
-job is a **blocking failure (exit 9, `ENGINE DISPATCH FAILED`) — never a silent downgrade**;
+through `presentation_job/resolve_intake.py` and starts the department's runner through the
+box switch **`runner/engine_switch.py` `start_new_runner`** (default `new`; it runs
+`python -m runner.runner --run-dir <RUN_DIR>` — the only slide maker the department installs;
+on the 999 host the front door is `bin/presentation-999 --start --run-dir <RUN_DIR>` and
+`--status --run-dir <RUN_DIR>`). A run the installed engine refuses is a **blocking failure
+(exit 9, `ENGINE DISPATCH FAILED`) — never a silent downgrade**;
 `run_signature_deck.py` runs ONLY as a loudly announced fallback when the engine component is
 genuinely absent from the box, and that fallback is recorded in
 `working/checkpoints/.fallback-legacy-runner-used`. Rendering (kie.ai through the department's image pin in `presentation_job/model_catalog.json`, today GPT Image 2.6 Sunburst, bumped only by an operator catalog change; every
@@ -203,7 +205,7 @@ on top.
 **What the engine gives us for free (no new code):** the rich-prompt gate (9,000 to 18,000 characters in the renderer today; the authoring target is the rule 12 prompt budget),
 
 **What the engine gives us for free (no new code):** the rich-prompt gate (owner rule 12: 80 to 100 percent of the pinned model's maximum, which is 16,000 to 20,000 characters for the current pin),
-phase-skip impossibility (the `presentation_job.py` mechanical manifest walk), the delivery-blocking process certificate
+phase-skip impossibility (the runner's unit ledger: a piece counts done only when its last ledger line says done and its file is on disk — `runner/run_folder.py` `update`), the delivery-blocking process certificate
 (`prove-deck.py`), and the full existing auto-fail battery (hook, one-big-idea, density, typography,
 logo, canonical-render, image-QC). The three SP provers add ONLY the sacred-method rules and install
 as manifest phases + thin `_chk_sp_*` preflight wrappers that DEFER unless
@@ -261,8 +263,9 @@ The skill ships a **supported plugin hook package** — `.claude-plugin/plugin.j
   revision before claiming any worker.
 - **PreToolUse / PostToolUse / Stop (not registered by default)** — the handlers remain in
   `scripts/hooks/` for explicit use. PreToolUse: for the relevant supported entry tools only
-  (Bash containing `presentation_job.py --close/--resume/--run` or
-  `presentation-canonical-entry.sh`), delegates to the engine validator and surfaces state;
+  (Bash containing the canonical door `presentation-canonical-entry.sh`; the handler's
+  declared prefix list in `scripts/hooks/sp_pre_tool_use.py` is the source of truth),
+  delegates to the engine validator and surfaces state;
   never blocks, unknown/malformed relevant requests are never certified, unrelated tools pass.
   PostToolUse: records observed tool_use_id/status digests locally; a successful shell exit is
   never a fabricated uploaded/complete receipt. Stop: bounded corrective feedback with the
@@ -271,10 +274,10 @@ The skill ships a **supported plugin hook package** — `.claude-plugin/plugin.j
   supervisor is not configured to outlive the host, the hook says suspended. A plain session
   runs none of these because `hooks.json` does not register them.
 - **Enforcement** — prerequisite, lease, persona, artifact/QC and completion gates stay in
-  engine transactions (`presentation_job.py` `Gates` / `close()`). Hooks delegate read-only
-  (`--status --json`, `--resume --diagnose-only` are the only engine invocations allowed) and
-  surface state; direct CLI or disabled hooks cannot waive a gate. Async hook output never
-  approves a transition.
+  the runner's own transactions (`runner/runner.py`, `runner/run_folder.py` `tick` / `update`).
+  Hooks delegate read-only (the handler's own read-only allow-list is the only engine
+  invocation allowed) and surface state; direct CLI or disabled hooks cannot waive a gate.
+  Async hook output never approves a transition.
 - **Doctor** — `python3 scripts/hooks/sp_doctor.py --skill-dir <skill> --handshake` classifies
   files-present, registered, event-observed and engine-gate-tested separately on each actual
   host; `--check-registration --settings <path>` proves owned registrations (SessionStart
