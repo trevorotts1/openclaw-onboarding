@@ -1,6 +1,7 @@
 """U7 runner core: rows AT2, AT3, AT7, AT9, AT16 and the rules under them. Fake providers only."""
 import ast
 import json
+import os
 import re
 import sys
 import threading
@@ -298,6 +299,35 @@ def test_at9_100_ready_prompt_units_are_all_in_flight_within_5_seconds(tmp_path)
     assert max(writer.starts) - begin <= 5.0, "all 100 were in flight within 5 seconds"
     assert room.calls, "safe_width.room() was asked"
 
+
+def test_at9_a_slow_disk_does_not_delay_starting_ready_prompt_units(tmp_path, monkeypatch):
+    real_save, spent = os.fsync, []
+
+    def slow_save(fd):  # a busy disk: 20 ms for each save that reaches it
+        began = time.monotonic()
+        real_save(fd)
+        time.sleep(0.02)
+        spent.append(time.monotonic() - began)
+
+    monkeypatch.setattr(os, "fsync", slow_save)
+    run_dir = make_run(tmp_path, asked=("deck",))
+    writer = FakeWriter(delay=0.4)
+    units = [Unit(f"prompt/slide-{n:03d}", "deck", "bulk", f"prompts/slide-{n:03d}.txt",
+                  lambda given: given.save(given.writer.write("shared", "own").text)) for n in range(1, 101)]
+    runner = Runner(run_dir, modules=[lane(units)], writer=writer, provider_limit=500,
+                    safe_width=FakeRoom(1000), money=MoneyGuard(100.0))
+    begin = time.monotonic()
+    thread = start(runner)
+    thread.join(timeout=60)
+    assert not thread.is_alive() and run_state(run_dir) == "done"
+    assert spent, "the slow disk was used"
+    assert writer.calls == 100 and len(writer.starts) == 100
+    assert writer.most == 100, "all 100 were in flight together on a slow disk"
+    assert max(writer.starts) - begin <= 5.0, (
+        f"all 100 were in flight within 5 seconds on a slow disk: took {max(writer.starts) - begin:.2f}s, "
+        f"the last unit started {sum(spent):.2f}s after saves in total")
+    assert all(line["event"] in ("ready", "started", "done")
+               for line in (json.loads(raw) for raw in (run_dir / "ledger.jsonl").read_text().splitlines()))
 
 @pytest.mark.parametrize("provider, safe, expected", [(3, 100, 3), (100, 4, 4), (2, 2, 2)])
 def test_width_is_the_smallest_of_ready_provider_and_computer(tmp_path, provider, safe, expected):
