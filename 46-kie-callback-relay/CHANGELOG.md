@@ -1,3 +1,7 @@
+## [v2.1.10] - 2026-12-29 - the proof 11 checks keep to their own temporary folder
+
+- `test/security.test.mjs`: the proof 11 section was the one place that did not pass its temporary folder as `dataRoot`, so it failed on a machine with no `~/.openclaw` and wrote job folders into the real `~/.openclaw/data/kie-jobs` on a machine that has one. It now passes `dataRoot` like every other section. The path itself was never the problem: a folder name with spaces works. Test-only change.
+
 ## [v2.1.9] - 2026-12-28 - Read the presentations prompt band from Skill 74
 
 - The opt-in gate checks both the authored prompt and the final prompt with the spelling pin. No verified band means no submit.

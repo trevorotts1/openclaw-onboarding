@@ -49,3 +49,7 @@ Each entry: decision, evidence, files, why safer, rollback, tests.
 
 ## D11. Registry entry shape
 - The department map uses the key dept_owner (not owner). Skill 74 copies the 66, 67, 68 shape: client_facing false, dept_owner openclaw-maintenance, empty triggers.
+
+## D12. Gemini Omni video runs as happywan/video
+- Evidence: owner order 2026-12-29 (Gemini Omni no longer used; HappyWan at the cheapest size, 480P, 720P at most). Skills map the old name themselves; this catches an old id from a saved plan or a direct call as well.
+- Files: scripts/kie_live_adapter.py (`is_omni_video`, `happywan_input`, `_no_omni`). Safer: the old id can not reach createTask, and a request HappyWan can not make is refused before any spend. Rollback: revert v1.1.42. Tests: tests/test_omni_is_happywan.py.
