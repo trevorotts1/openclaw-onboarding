@@ -93,6 +93,19 @@ class Skill74Source(unittest.TestCase):
         self.assertEqual(self.bridge("cover-model", FAKE_74_FAIL="1"), (0, ""))
         self.assertEqual(self.bridge("cover-model", KIE_LIVE_ADAPTER_PATH=""), (0, ""))
 
+    def test_cover_model_lookup_has_an_overall_time_limit(self):
+        with open(self.fake, "w", encoding="utf-8") as fh:
+            slow = FAKE_74.replace(
+                '        if os.environ.get("FAKE_74_FAIL") == "1":\n'
+                '            return {"state": "fail", "error": {"code": "latest_unavailable", "msg": "fake"}}\n',
+                "        import time\n        time.sleep(30)\n", 1)
+            self.assertNotEqual(slow, FAKE_74)
+            fh.write(slow)
+        run = ("import sys; sys.path.insert(0, %r); import skill74_bridge as b; b.COVER_MODEL_TIMEOUT = 1; "
+               "sys.exit(b._main(['cover-model']))" % SCRIPTS)
+        p = subprocess.run([sys.executable, "-c", run], capture_output=True, text=True, env=self.env(), timeout=15)
+        self.assertEqual((p.returncode, p.stdout.strip()), (0, ""))
+
     def test_cover_price_is_the_2k_tier_of_skill74_default_price(self):
         self.assertEqual(self.bridge("cover-price"), (0, "0.045"))
 

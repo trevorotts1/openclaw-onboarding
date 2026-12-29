@@ -1036,6 +1036,9 @@ def build_verified_media_registry_copy(dest_dir: Path, *, source_registry_path: 
                 "TEST FIXTURE ONLY — verified flipped true for an offline self-test; NOT a real "
                 "Kie.ai pricing confirmation."
             )
+            by_res = entry["price"].get("amount_by_resolution") or {}
+            if "1K" not in by_res and "720p" in by_res:
+                by_res["1K"] = by_res["720p"]
     dest_path = dest_dir / "model-registry-verified-media.json"
     dest_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     return dest_path

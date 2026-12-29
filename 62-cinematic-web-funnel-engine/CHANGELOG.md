@@ -1,4 +1,8 @@
 # Changelog — Cinematic and Web Funnel Engine (Skill 62)
+## v2.1.15 - 2026-12-28 - Use listed Skill 74 rates and availability
+
+- Unlisted rows are deprecated. Missing lists cannot verify a local price. Read exact per-image and per-second rates; token-billed images remain unverified for paid calls.
+
 ## v2.1.14 - 2026-12-28 - Skill 74's one list replaces the local copies
 
 - `providers/_kie_legacy.py` DELETED: Skill 62 has no local Kie client or fallback. `providers/kie.py` now refuses any media call when Skill 74 is absent (`path=missing`); every call goes through Skill 74 (`path=skill74`).

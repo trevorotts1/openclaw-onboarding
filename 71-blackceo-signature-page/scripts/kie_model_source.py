@@ -9,10 +9,9 @@ N43; never flare) with a readable schema -- the same answer Skill 74
 `latest-family --family gpt-image` gives. `KIE_LIVE_REGISTRY` overrides the list path,
 the same env var Skill 74's own Adapter.registry() reads.
 
-When the list cannot be read (absent, unreadable, or no matching row) the pinned fallback
-is returned: the default never changes on a read failure and no model id is ever invented.
+When the list cannot supply a model, refuse to guess.
 
-Stdlib only. Never raises. Never reads a key.
+Stdlib only. Never reads a key.
 """
 from __future__ import annotations
 
@@ -22,9 +21,8 @@ from pathlib import Path
 
 FAMILY = "gpt-image"
 VARIANT = "sunburst"  # AGENTS.md N43: the GPT Image default is Sunburst, never flare
-# Today's default (also Skill 74's PINNED_DEFAULTS); the value before Skill 74 answers.
-PINNED = {"Text to Image": "gpt-image-2-6/sunburst-text-to-image",
-          "Image to Image": "gpt-image-2-6/sunburst-image-to-image"}
+class ModelSourceError(ValueError):
+    pass
 
 def registry_path():
     """Skill 74's model list (kie-model-registry.json), or None.
@@ -59,28 +57,27 @@ def _version_key(model):
 
 def default_model(capability="Text to Image"):
     """The default GPT Image model id for one capability: Skill 74's newest Sunburst generation."""
-    pin = PINNED[capability]
+    path = registry_path()
     try:
-        path = registry_path()
-        if path is None:
-            return pin
-        doc = json.loads(Path(path).read_text(encoding="utf-8"))
-        rows = doc.get("models") if isinstance(doc, dict) else None
-        if not isinstance(rows, list):
-            return pin
-        candidates = [m for m in rows if isinstance(m, dict)
-                      and m.get("family") == FAMILY and m.get("variant") == VARIANT
-                      and capability in (m.get("taskType") or [])
-                      and (m.get("schema") or {}).get("readable") is not False
-                      and m.get("availability", "listed") == "listed"]
-        if not candidates:
-            return pin
-        best = max(candidates, key=_version_key)
-        model_id = best.get("id")
-        return model_id if isinstance(model_id, str) and model_id.strip() else pin
-    except Exception:  # an unreadable list is the pinned fallback, never a crash
-        return pin
+        doc = json.loads(path.read_text(encoding="utf-8")) if path else None
+    except (OSError, ValueError):
+        doc = None
+    rows = doc.get("models") if isinstance(doc, dict) else None
+    if not isinstance(rows, list):
+        raise ModelSourceError("Cannot read Skill 74's model list. Install or update Skill 74.")
+    candidates = [m for m in rows if isinstance(m, dict)
+                  and m.get("family") == FAMILY and m.get("variant") == VARIANT
+                  and isinstance(m.get("taskType"), list) and capability in m["taskType"]
+                  and isinstance(m.get("schema"), dict) and m["schema"].get("readable") is True
+                  and m.get("availability") == "listed"
+                  and isinstance(m.get("id"), str) and m["id"].strip()]
+    if not candidates:
+        raise ModelSourceError(f"Skill 74's model list has no listed Sunburst model for {capability!r}.")
+    return max(candidates, key=_version_key)["id"]
 
 if __name__ == "__main__":
     import sys
-    print(default_model(sys.argv[1] if len(sys.argv) > 1 else "Text to Image"))
+    try:
+        print(default_model(sys.argv[1] if len(sys.argv) > 1 else "Text to Image"))
+    except ModelSourceError as exc:
+        sys.exit(str(exc))

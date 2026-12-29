@@ -4,6 +4,10 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.274 - 2026-12-28 - Hold incomplete workspace lookups and missing voice lists
+
+- A partial board schema does not use the unscoped lookup. A missing voice list stops voice planning with a plain reason and no voice request.
+
 ## v2.9.271 - 2026-12-28 - the duplicate copy of the Kie model registry goes; the readers use Skill 74's one list
 
 - `scripts/core/lip_sync/references/kie-model-registry.json`: deleted. It was a byte-identical copy of `74-kie-live-adapter/references/kie-model-registry.json`; Skill 74 is the one place that learns a Kie model or price.

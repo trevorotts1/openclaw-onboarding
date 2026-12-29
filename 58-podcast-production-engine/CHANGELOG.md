@@ -1,4 +1,8 @@
 # Changelog - 58 Podcast Production Engine (58-podcast-production-engine)
+## v1.1.8 - 2026-12-28 - Bound the cover model lookup
+
+- If Skill 74 takes more than 60 seconds, the cover step uses its existing fallback.
+
 ## v1.1.7 - 2026-12-28 - cover model and cover price read from Skill 74 (no default change)
 
 - `scripts/skill74_bridge.py` (new): stdlib read-only bridge that loads Skill 74's `kie_live_adapter.py` and asks `latest-family` for the newest GPT Image text-to-image model and `cmd_default_price` (KIE's published per-picture reference table, medium quality, 2K tier; a per-picture priced model via `cmd_price`) for its USD price. Adapter absent, offline or failing returns None, so the caller keeps its pin and fallback table. `KIE_LIVE_ADAPTER_PATH` overrides or disables it. CLI: `cover-model`, `cover-price`.

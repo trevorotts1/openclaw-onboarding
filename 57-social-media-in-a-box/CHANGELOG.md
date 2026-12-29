@@ -1,4 +1,8 @@
 # Changelog — Social Media in a Box (Skill 57)
+## v1.8.13 - 2026-12-28 - Keep the credit adapter separate from other skills
+
+- The preflight credit reader imports `kie_credit_bridge`, so Skill 35 can share the same Python process.
+
 ## v1.8.12 - 2026-12-28 - preflight reads Kie credits through Skill 74
 
 - `scripts/preflight_gate.py`: `_live_kie_credits` no longer calls `https://api.kie.ai/api/v1/chat/credit` itself; it reads the balance through Skill 74's `kie_live_adapter.py credits --json` via a new sibling `scripts/adapter_bridge.py` (same bridge pattern as Skills 66/67/68; `KIE_LIVE_ADAPTER_PATH` overrides, empty disables). Adapter absent, down, non-JSON or a fail state -> None (unverifiable, fail-closed). Body-code checking stays in Skill 74. Commands, outputs, credit floor/defaults and thresholds unchanged. `ENGINE-PIN.sha256` re-recorded.

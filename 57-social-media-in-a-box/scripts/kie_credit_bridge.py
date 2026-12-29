@@ -4,6 +4,7 @@
 The adapter is optional: absent, unreachable, slow or broken -> every function returns None and the caller
 fails closed (the Kie credit balance then cannot be confirmed). Never raises. Never prints or stores the key;
 the resolved client key is passed in the child environment only.
+Named apart from the adapter_bridge.py of Skills 35 and 66-68, so one Python process can hold both.
 Env: KIE_LIVE_ADAPTER_PATH overrides the adapter location; set it to the empty string to disable the bridge.
 """
 import json
