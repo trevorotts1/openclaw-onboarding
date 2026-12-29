@@ -748,7 +748,109 @@ def _load_run(workspace: Path, run_id: str) -> tuple[dict, dict]:
     return board_path, rec
 
 
+# The progress bars runner/unit_api.py counts, keyed by the first part of a unit name.
+_RUN_BARS = {"copy": "Copy", "prompt": "Prompts", "picture": "Pictures", "script": "Speech",
+             "clip": "Video", "install": "Pages", "workbook": "Workbook",
+             "infographic": "Infographic", "email": "Emails", "motion": "Moving graphics"}
+
+def _run_progress(run_dir: Path, state: str | None) -> str:
+    """The one progress line, from the same units.json the card and the page show."""
+    try:
+        data = json.loads((run_dir / "units.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    units = data.get("units") if isinstance(data, dict) else None
+    if not isinstance(units, dict):
+        return ""
+    bars: dict[str, list[int]] = {}
+    for name, unit in units.items():
+        label = _RUN_BARS.get(str(name).split("/")[0])
+        if label and isinstance(unit, dict):
+            count = bars.setdefault(label, [0, 0])
+            count[0] += unit.get("state") == "done"
+            count[1] += 1
+    parts = [f"{label} {done}/{total}" for label, (done, total) in bars.items() if total]
+    if not parts:
+        return ""
+    lead = "It is finished." if state == "done" else "Building now."
+    return f"{lead} " + ", ".join(parts) + "."
+
+def _run_questions(run_dir: Path) -> list[dict]:
+    """Open questions: the last decisions.jsonl line for each (id, unit), state open."""
+    try:
+        raw = (run_dir / "decisions.jsonl").read_bytes()
+    except OSError:
+        return []
+    latest: dict[tuple, dict] = {}
+    for line in raw.splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict) and isinstance(rec.get("id"), str):
+            unit = rec.get("unit") if isinstance(rec.get("unit"), str) else "run"
+            latest[(rec["id"], unit)] = rec
+    out = []
+    for rec in latest.values():
+        if rec.get("state") != "open":
+            continue
+        choices = [{"key": c.get("key"), "label": c.get("label")}
+                   for c in (rec.get("choices") or []) if isinstance(c, dict)]
+        out.append({"id": rec.get("id"), "unit": rec.get("unit"),
+                    "question": rec.get("question"), "choices": choices,
+                    "recommended": rec.get("recommended")})
+    return out
+
+def _run_newest_error(run_dir: Path) -> dict | None:
+    """The newest errors.log row a person should see: {t, message}. Never the code or the detail."""
+    try:
+        row = json.loads((run_dir / "errors.log").read_text(encoding="utf-8").splitlines()[-1])
+    except (OSError, ValueError, IndexError):
+        return None
+    return {"t": row.get("t"), "message": row.get("message")} if isinstance(row, dict) else None
+
+def _run_running(run_dir: Path) -> bool:
+    """True while a runner holds the run's lock (the system frees it when its owner dies)."""
+    import fcntl
+    try:
+        fd = os.open(run_dir / "runner.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        return False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        except OSError:
+            return False
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(fd)
+
+def cmd_run_status(args: argparse.Namespace) -> int:
+    """status --run-dir: a run folder alone, no workspace or account binding needed."""
+    run_dir = Path(args.run_dir).expanduser()
+    try:
+        run_dir = run_dir.resolve(strict=True)
+    except OSError:
+        return _fail(EXIT_USAGE, "run folder not found: %s" % run_dir)
+    try:
+        run = json.loads((run_dir / "RUN.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return _fail(EXIT_USAGE, "that folder is not a run yet: RUN.json is missing or unreadable",
+                     run_dir=str(run_dir))
+    state = run.get("state") if isinstance(run, dict) else None
+    _emit({"ok": True, "verb": "status", "run_dir": str(run_dir), "state": state,
+           "running": _run_running(run_dir), "progress": _run_progress(run_dir, state),
+           "questions": _run_questions(run_dir), "newest_error": _run_newest_error(run_dir)})
+    return EXIT_OK
+
 def cmd_status(args: argparse.Namespace) -> int:
+    if getattr(args, "run_dir", ""):
+        return cmd_run_status(args)
+    if not getattr(args, "run_id", ""):
+        return _fail(EXIT_USAGE, "status needs --run-id (a board run) or --run-dir (a run folder)")
     ctx = _require_context(args)
     if isinstance(ctx, int):
         return ctx
@@ -1024,7 +1126,10 @@ def build_parser() -> argparse.ArgumentParser:
                          "refusing start (unrelated production proceeds)")
     _cc_flags(st)
     s = sub.add_parser("status", help="structured run status (local; CC completion never implied)")
-    s.add_argument("--run-id", required=True)
+    s.add_argument("--run-id", default="")
+    s.add_argument("--run-dir", default="",
+                   help="a run folder (RUN.json): prints its state, progress, open questions "
+                        "and newest error; needs no workspace or account binding")
     r = sub.add_parser("resume", help="reattach the same run (no duplicate worker)")
     r.add_argument("--run-id", required=True)
     _cc_flags(r)

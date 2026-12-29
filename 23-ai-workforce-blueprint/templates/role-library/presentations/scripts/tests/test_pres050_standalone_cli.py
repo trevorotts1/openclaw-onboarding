@@ -503,3 +503,39 @@ def test_cli_connected_proof_live_health_vs_anonymous_401(tmp_path):
         assert json.loads(proc.stdout)["cc"]["proven"] is False
     finally:
         dead.shutdown()
+
+# ---------------------------------------------------------------------------
+# 7. CLI verbs — status --run-dir reads one run folder with no workspace.
+# ---------------------------------------------------------------------------
+
+def test_cli_status_run_dir_reads_the_run_folder(tmp_path):
+    run_dir = tmp_path / "a run folder"
+    run_dir.mkdir()
+    (run_dir / "RUN.json").write_text(json.dumps({"run": "r1", "state": "working"}), encoding="utf-8")
+    (run_dir / "units.json").write_text(json.dumps({"units": {
+        "copy/intro": {"lane": "copy", "state": "done"},
+        "picture/slide-001": {"lane": "picture", "state": "waiting"}}}), encoding="utf-8")
+    (run_dir / "decisions.jsonl").write_text(
+        json.dumps({"id": "picture_fix", "unit": "picture/slide-001", "state": "open",
+                    "question": "Slide 1 needs a picture.",
+                    "choices": [{"key": "A", "label": "Use it"}], "recommended": "A"}) + "\n" +
+        json.dumps({"id": "build_it", "unit": None, "state": "answered", "question": "Build?",
+                    "choices": []}) + "\n", encoding="utf-8")
+    (run_dir / "errors.log").write_text(json.dumps({
+        "t": "2026-12-29T13:04:00-05:00", "code": "E01",
+        "message": "The picture service is slow."}) + "\n", encoding="utf-8")
+    home = tmp_path / "home"
+    home.mkdir()
+    env = _clean_env(HOME=str(home))
+    proc = _run_cli([sys.executable, str(CLI), "status", "--run-dir", str(run_dir)], env, tmp_path)
+    assert proc.returncode == 0, (proc.stdout + proc.stderr)[-2000:]
+    doc = json.loads(proc.stdout)
+    assert doc["state"] == "working"
+    assert doc["running"] is False
+    assert doc["progress"] == "Building now. Copy 1/1, Pictures 0/1."
+    assert [q["id"] for q in doc["questions"]] == ["picture_fix"]
+    assert doc["newest_error"] == {"t": "2026-12-29T13:04:00-05:00",
+                                   "message": "The picture service is slow."}
+    missing = _run_cli([sys.executable, str(CLI), "status", "--run-dir",
+                        str(tmp_path / "not a run")], env, tmp_path)
+    assert missing.returncode == 2, missing.stdout

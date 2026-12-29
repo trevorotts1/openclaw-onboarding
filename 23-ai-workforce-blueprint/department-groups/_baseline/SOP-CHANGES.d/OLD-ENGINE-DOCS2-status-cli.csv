@@ -1,0 +1,2 @@
+key,path,old_sha256,new_sha256,ledger_row,reason
+onboarding:23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pres050_standalone_cli.py,23-ai-workforce-blueprint/templates/role-library/presentations/scripts/tests/test_pres050_standalone_cli.py,cbcb7891a6cc4c599b6f71e341a8f51ab84ebe0bd8c30c1400b5a95ebb1c09ba,86dccd7fd3e1bd51b723255dd3100083e89848268d42de8d83f365b9d1379064,OLD-ENGINE-DOCS2,"test for presentation-cli status --run-dir (run-folder status mode); no SOP text changed or removed"
