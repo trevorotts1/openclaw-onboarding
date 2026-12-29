@@ -165,6 +165,14 @@ case " $* " in
     _run_dir_from_argv "$@"
     {LAUNCHER_BODY}
     ;;
+  *" -m presentation_job.auto_resume --crash --run-dir "*)
+    # FIX 35: "engine-dead, NONTERMINAL resumes go through auto_resume --crash"
+    # before the launcher. Default {CRASH_RC} is 0 (authorised), so every leg
+    # about a non-terminal run still reaches the dispatch it is about.
+    _run_dir_from_argv "$@"
+    echo "auto-resume --crash [STUB] decision rc {CRASH_RC} for $_dir"
+    exit {CRASH_RC}
+    ;;
   *" -m presentation_job.auto_resume "*)
     # F1's decider. Its own bounds -- class, phase, cap, backoff -- are proven
     # in tests/test_auto_resume.py; here it is only a seam, because these
@@ -219,7 +227,7 @@ _DEAD_LAUNCHER = 'echo "launcher: dispatched (stub); engine died"\n    exit 0'
 
 def _write_shim(tmp_path: Path, *, launcher_body: str,
                 spawner_body: str, spawner_rc: int = 0,
-                auto_resume_rc: int = 3) -> Path:
+                auto_resume_rc: int = 3, crash_rc: int = 0) -> Path:
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
     stub = bindir / "python3"
@@ -229,6 +237,7 @@ def _write_shim(tmp_path: Path, *, launcher_body: str,
             .replace("{SPAWNER_BODY}", spawner_body)
             .replace("{SPAWNER_RC}", str(spawner_rc))
             .replace("{AUTO_RESUME_RC}", str(auto_resume_rc))
+            .replace("{CRASH_RC}", str(crash_rc))
             .replace("{LAUNCHER_BODY}", launcher_body))
     stub.write_text(text, encoding="utf-8")
     stub.chmod(0o755)
@@ -292,6 +301,7 @@ def _run_walk(tmp_path: Path, runs_root: Path, bindir: Path,
         "SKIPPED_RUNNING=0",
         "SKIPPED_NO_INTAKE=0",
         "SKIPPED_TERMINAL=0",
+        "SKIPPED_CRASH_REFUSED=0",
         "SKIPPED_LEASE_HELD=0",
         "SKIPPED_REFUSED_STICKY=0",
         "LEASE_TAKEOVERS=0",
@@ -302,7 +312,7 @@ def _run_walk(tmp_path: Path, runs_root: Path, bindir: Path,
         f"done < <({find_cmd})",
         'log "scan complete: $NEW_LAUNCHES launched, $REFUSED_DISPATCH refused,'
         ' $SKIPPED_TERMINAL terminal, $SKIPPED_REFUSED_STICKY sticky,'
-        ' $RUN_DIRS_SEEN seen"',
+        ' $RUN_DIRS_SEEN seen, $SKIPPED_CRASH_REFUSED crash-refused"',
         "",
     ])
     result = subprocess.run(["bash", "-c", harness], capture_output=True,
@@ -530,6 +540,20 @@ def test_a_non_terminal_run_is_still_dispatched(tmp_path):
                          spawner_body=":")
     log_text = _run_walk(tmp_path, runs_root, bindir)
     assert "0 terminal" in log_text and "1 launched" in log_text, log_text
+
+def test_a_crashed_run_the_crash_check_refuses_is_left_dead(tmp_path):
+    """FIX 35: the same run dir and the same live launcher as the control
+    above, but the crash check says no. It must not be dispatched, and it is
+    counted in its own column, "never as a dispatch failure"."""
+    runs_root = tmp_path / "runs"
+    _make_run(runs_root, "active", ledger=_ledger(),
+              state={"schema_version": 1, "job_id": "pj_a", "terminal": ""})
+    bindir = _write_shim(tmp_path, launcher_body=_ALIVE_LAUNCHER,
+                         spawner_body=":", crash_rc=3)
+    log_text = _run_walk(tmp_path, runs_root, bindir)
+    assert ("scan complete: 0 launched, 0 refused, 0 terminal, 0 sticky, "
+            "1 seen, 1 crash-refused") in log_text, log_text
+    assert "resuming parked job" not in log_text, log_text
 
 
 # ---------------------------------------------------------------------------
