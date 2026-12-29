@@ -664,26 +664,20 @@ video_prompt="$SKILL_DIR/templates/veo-prompt.txt"
 if [[ ! -f "$video_script" ]]; then
   fail "T16: generate-celebration-video.sh not found"
 else
-  # T16a: default duration is 8 (not 4)
-  if grep -qE 'DURATION="8".*#.*PRD|PRD.*DURATION.*8|""\s*\)\s*DURATION="8"' "$video_script"; then
-    pass "T16a: Gemini Omni default duration is 8 (meets 8s floor)"
-  elif grep -A2 '"")' "$video_script" | grep -q 'DURATION="8"'; then
-    pass "T16a: Gemini Omni default duration is 8 (meets 8s floor)"
+  # T16a: default duration is 8 (not 4), for the HappyWan branch and for every other model
+  _hw_snap=$(sed -n '/== "happywan\/video" \]\]; then/,/^  else/p' "$video_script")
+  if grep -q 'DURATION="8"' <<<"$_hw_snap" && grep -q '"") DURATION="8"' "$video_script"; then
+    pass "T16a: HappyWan default duration is 8 (meets 8s floor)"
   else
-    fail "T16a: Gemini Omni default duration may still be 4 -- check generate-celebration-video.sh"
+    fail "T16a: HappyWan default duration may not be 8 -- check generate-celebration-video.sh"
   fi
 
-  # T16b: generate_audio in PRIMARY Gemini Omni body (submit_gemini_omni function).
-  # The function lives around lines 120-200. Check the relevant band + also a global check
-  # that generate_audio appears BEFORE submit_veo (which was the ONLY place it lived before).
-  _veo_line=$(grep -n 'submit_veo()' "$video_script" 2>/dev/null | head -1 | cut -d: -f1)
-  [[ -z "$_veo_line" ]] && _veo_line=999
-  # Count generate_audio lines that appear before the veo function (= in the gemini body)
-  _audio_before_veo=$(awk -v stop="$_veo_line" 'NR < stop && /generate_audio/' "$video_script" | wc -l)
-  if [[ "$_audio_before_veo" -gt 0 ]]; then
-    pass "T16b: PRIMARY Gemini Omni body includes generate_audio (audio flag set, $_audio_before_veo line(s) before submit_veo)"
+  # T16b: the HappyWan body asks for sound, at the size the owner set (480P).
+  _hw_body=$(sed -n '/^build_request_happywan()/,/^}/p' "$video_script")
+  if grep -q 'audio: true' <<<"$_hw_body" && grep -q 'resolution: "480P"' <<<"$_hw_body"; then
+    pass "T16b: HappyWan body asks for sound and 480P"
   else
-    fail "T16b: PRIMARY Gemini Omni body missing generate_audio flag (only found in Veo fallback, not before line $_veo_line)"
+    fail "T16b: HappyWan body is missing audio: true or resolution 480P"
   fi
 
   # T16c: logo URL read from state/branding-questions.json

@@ -1,7 +1,7 @@
 {
   "algo": "sha256(CRLF->LF normalized bytes)",
   "generator": "scripts/hash-universal-sops-manifest.py",
-  "generated_at": "2026-12-28T15:22:34Z",
+  "generated_at": "2026-12-29T13:19:31Z",
   "file_count": 126,
   "files": {
     "CLIENT-WEBINAR-DECK-SOP.md": {
@@ -469,12 +469,12 @@
       "bytes": 6522
     },
     "video-production/SOP-PVC-01-PERSONAL-VIDEO-CREATOR.md": {
-      "sha256": "53b97f433d46af64025449d924d0405a72c819ac4b365b2f728bde6a507d14aa",
-      "bytes": 65075
+      "sha256": "71888e03f4a6c7a2e6d34d4f8408f8a809ae32ecc7fbe753861978280f592fe8",
+      "bytes": 65087
     },
     "video-production/VIDEO-PRODUCTION-MANIFEST.json": {
-      "sha256": "4f65f4ef2db8fad20d6fae16d88468030433bbd531fc8a6f2f35447711b720b5",
-      "bytes": 8107
+      "sha256": "6db008ea0de04e7ad4c87f84d1dbad4a63384e307ea0d6d6beb7854c87ba0747",
+      "bytes": 8104
     },
     "website-craft/MASTER-WEBSITE-QC-AUTOFAIL-RULESET.md": {
       "sha256": "78cd2377f66433fbe6b77d4e1564d83ab1bc39e07a2dc06e65ca679bba6bb6d2",

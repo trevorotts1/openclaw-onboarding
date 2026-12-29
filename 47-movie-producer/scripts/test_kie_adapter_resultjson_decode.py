@@ -10,7 +10,7 @@ THE ORIGINAL BUG (confirmed live against api.kie.ai during the v14.1.x render pr
   three poll shapes, with no network and no real key (tools.base_tool is stubbed):
 
     1. image gpt-image-2-6     createTask -> /jobs/recordInfo         (Skill 74 run)
-    2. video gemini-omni-video createTask -> /jobs/recordInfo         (Skill 74 run)
+    2. video happywan/video    createTask -> /jobs/recordInfo         (Skill 74 run)
     3. video veo3_lite         veo/generate -> /veo/record-info       (legacy Veo route over Skill 74's Adapter)
 
   and that a malformed / empty resultJson degrades to a failed ToolResult (never a crash).
@@ -246,10 +246,10 @@ def main() -> int:
     prompt = "a calm lake"
     t = FakeKieTransport()
     t.prompt_max = len(prompt)
-    res = fresh_tool(vid, "KieVideo", t).execute({"prompt": prompt, "output_path": str(tmp / "gem.mp4")})
-    check("video gemini-omni-video createTask->recordInfo: success", res.success and res.data.get("model") == "gemini-omni-video",
+    res = fresh_tool(vid, "KieVideo", t).execute({"prompt": prompt, "output_path": str(tmp / "happywan.mp4")})
+    check("video happywan/video createTask->recordInfo: success", res.success and res.data.get("model") == "happywan/video",
           detail=str(getattr(res, "error", "")))
-    check("video gemini-omni-video: kie_result_url decoded", res.data.get("kie_result_url") == RESULT_URL)
+    check("video happywan/video: kie_result_url decoded", res.data.get("kie_result_url") == RESULT_URL)
 
     t = FakeKieTransport()
     t.prompt_max = len("a calm lake")

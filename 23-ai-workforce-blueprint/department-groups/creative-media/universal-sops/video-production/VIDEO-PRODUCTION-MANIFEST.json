@@ -68,7 +68,7 @@
   ],
   "fallback_hierarchies": {
     "image": ["gpt-image-2", "agnes-image-2.1-flash", "kie-ai"],
-    "video": ["agnes-video-v2.0", "kie-gemini-omni-video", "kie-veo3_fast"],
+    "video": ["agnes-video-v2.0", "kie-happywan/video", "kie-veo3_fast"],
     "voice": ["s2.1-pro", "s2.1-pro-free", "elevenlabs"],
     "lip_sync": ["lipsync-2-pro", "sync-3", "lipsync-2", "musetalk-1.5"],
     "music": ["suno", "other-licensed", "none"]
