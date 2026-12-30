@@ -1136,7 +1136,7 @@ This role is a specialist and does not manage sub-specialists. Score with indepe
 
 *End of how-to.md. All 19 sections present and filled.*
 ## Restored SOP wording (append-only; worker-consolidation loss recovery)
-Today: the Wall of Wins carries real named wins only; bracketed placeholders are banned by AF-AUD-6 (active line 507).
+Today: the wall-of-wins slide carries real named wins only; bracketed placeholders are banned by AF-AUD-6 (active line 507).
 
 Today: there are 24 Copy QC criteria (c1-c24, active line 474) and thirteen image auto-fails (AF-I1 through AF-I13, active line 623) — the 17 Copy QC criteria (c1-c17) and the ten image auto-fails (AF-I1 through AF-I10) below are superseded. The 17 image QC criteria are unchanged.
 
