@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+import tempfile
 
 from .domain import (_OPERATION, _inventory, domain_capture, publication_permitted,
                      require_unbound_funnel, write_intent)
@@ -182,19 +183,18 @@ def mobile_copy_offline(fragment, keywords):
     """Plan 4.3: the same visible-copy check in a throwaway offline headless Chrome."""
     from playwright.sync_api import sync_playwright
     executable = _installed_chrome()
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(
-            executable_path=executable, headless=True,
+    with tempfile.TemporaryDirectory(prefix="ats-mobile-copy-") as profile, \
+            sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            profile, executable_path=executable, headless=True, service_workers="block",
             args=["--disable-background-networking", "--disable-sync",
                   "--host-resolver-rules=MAP * ~NOTFOUND", "--no-first-run", "--no-default-browser-check"])
         try:
-            context = browser.new_context(service_workers="block")
             context.set_offline(True)
             context.route("**/*", lambda route: route.abort())
-            page = context.new_page()
-            _verify_mobile_copy(page, fragment, keywords)
+            _verify_mobile_copy(context.pages[0], fragment, keywords)
         finally:
-            browser.close()
+            context.close()
 
 
 def draft_page(bridge, plan, fragment, seo, state, *, location, origin, names, page_target):
