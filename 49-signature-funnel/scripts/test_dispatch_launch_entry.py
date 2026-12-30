@@ -458,6 +458,21 @@ def command_center_holds(testcase, *records):
     testcase.addCleanup(patcher.stop)
 
 
+def _reviewed_adapters(td: Path, *roles):
+    """Adapters for a live launch: since Issue 30 / M2 "only a local rehearsal may skip the independent review",
+    so each page comes back locally_verified with its own review record, by a reviewer in the dispatch ledger."""
+    out = td / "dispatch"
+    out.mkdir(exist_ok=True)
+    (out / "dispatch-session-registry.json").write_text(
+        json.dumps({"sessions": [{"session_id": "rev-1", "model": "m"}]}), encoding="utf-8")
+    consumer = td / "consumer-reviewed.py"
+    consumer.write_text(REVIEWED_CONSUMER + """
+json.dump({'schema': 'signature-launch-review-record/v1', 'reviewer_session': 'rev-1', 'reviewer_model': 'm',
+           'verdict': 'PASS', 'request_id': req['request_id'], 'reviewed_artifacts': res['artifacts']},
+          open(sys.argv[3], 'w'))
+""", encoding="utf-8")
+    return {r: {"command": [sys.executable, str(consumer), "{request}", "{result}", "{review}"]} for r in roles}
+
 class APaidKieRunNeedsItsBudgetApproval(unittest.TestCase):
     """IMG-03: a paid (kie) execution that is not test_only needs a
     paid_asset_budget approval, whatever the write target is."""
@@ -480,10 +495,25 @@ class APaidKieRunNeedsItsBudgetApproval(unittest.TestCase):
                 _dispatch(tdp, adapters, pair, image_inputs=self.INPUTS, scoped_approvals=[uncapped])
             self.assertIn("spend cap", str(ctx.exception))
             command_center_holds(self, pair[1], budget)
-            manifest, _ = _dispatch(tdp, adapters, pair, image_inputs=self.INPUTS,
+            manifest, _ = _dispatch(tdp, _reviewed_adapters(tdp, *dl.PAGE_ROLES), pair, image_inputs=self.INPUTS,
                                     scoped_approvals=[budget])
             self.assertEqual(manifest["execution"], "executed")
             self.assertEqual(len(manifest["results"]), len(dl.PAGE_ROLES))
+
+    def test_the_budget_approval_never_stands_in_for_a_page_review(self):
+        # paid for and approved, every page reviewed but one: the launch is refused and names that page
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            pair = live_launch()
+            budget = dict(pair[1], approval_id="APPR-PAID-1", kind="paid_asset_budget",
+                          cap_minor=8_000_000, currency="USD")
+            command_center_holds(self, pair[1], budget)
+            adapters = dict(_reviewed_adapters(tdp, *dl.PAGE_ROLES), **_adapters(tdp, "checkout"))
+            with self.assertRaises(dl.DispatchError) as ctx:
+                _dispatch(tdp, adapters, pair, image_inputs=self.INPUTS, scoped_approvals=[budget])
+            self.assertIn("client_delivery needs an independent review record", str(ctx.exception))
+            self.assertEqual([r for r in dl.PAGE_ROLES if f"consumer result for {r} failed" in str(ctx.exception)],
+                             ["checkout"])
 
     def test_a_test_only_kie_launch_needs_no_budget_approval(self):
         with tempfile.TemporaryDirectory() as td:
