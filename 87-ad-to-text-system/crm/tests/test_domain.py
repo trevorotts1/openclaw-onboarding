@@ -163,3 +163,24 @@ class DomainTests(unittest.TestCase):
         self.client.api.request.side_effect = [{"count": 2, "funnels": [row, row]}]
         with self.assertRaises(InstallationBlocked):
             _inventory(self.client)
+
+    def test_read_domain_api_mode_name_is_read_exact(self):
+        from crm.domain import read_domain_api
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "owner-tab"}), \
+                patch("crm.domain.domain_capture", return_value=self.capture), \
+                patch("crm.domain._sources", return_value={"domains": "url"}), \
+                patch("crm.domain._api_answer", return_value={}), \
+                patch("crm.domain._reconcile", return_value=None) as reconcile:
+            self.assertIsNone(read_domain_api(self.client, self.plan, self.bindings))
+        reconcile.assert_called_once_with(self.client, self.plan, self.capture, {"domains": {}}, None)
+        for value in (" owner-tab", "owner-tab ", "OWNER-TAB", "Owner-Tab", "owner-tab\n", "", "other"):
+            with self.subTest(value=value), patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": value}), \
+                    patch("crm.domain.domain_capture") as capture:
+                with self.assertRaisesRegex(InstallationBlocked, "only for owner-tab mode"):
+                    read_domain_api(self.client, self.plan, self.bindings)
+                capture.assert_not_called()
+        with patch.dict(os.environ), patch("crm.domain.domain_capture") as capture:
+            os.environ.pop("AD_TO_TEXT_CRM_SCREEN", None)
+            with self.assertRaisesRegex(InstallationBlocked, "only for owner-tab mode"):
+                read_domain_api(self.client, self.plan, self.bindings)
+            capture.assert_not_called()

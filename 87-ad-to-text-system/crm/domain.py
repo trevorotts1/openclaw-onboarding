@@ -438,7 +438,7 @@ def read_domain_api(client, plan, bindings, before=None):
     page, the visible tenant and the page URL) have no equivalent here. The three
     native JSON answers keep every check of _reconcile, _lookup and _clearance.
     """
-    if os.environ.get("AD_TO_TEXT_CRM_SCREEN", "").strip().lower() != "owner-tab":
+    if os.environ.get("AD_TO_TEXT_CRM_SCREEN") != "owner-tab":
         raise InstallationBlocked("The token domain read is only for owner-tab mode")
     capture = domain_capture(client, plan, bindings)
     record = {name: _api_answer(client, url) for name, url in _sources(client, capture).items()}
