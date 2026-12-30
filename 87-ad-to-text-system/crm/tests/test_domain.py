@@ -1,15 +1,20 @@
 """Deferred coverage using only synthetic captures and in-memory native forms."""
+import contextlib
 import os
 from pathlib import Path
 import tempfile
 import time
+import types
 from datetime import datetime, timezone
 import unittest
 from unittest.mock import Mock, patch
 
+from crm import domain, registry, token_read
 from crm.domain import domain_capture, _selection, _reconcile, bind_domain, require_unbound_funnel
+from crm.managed import ManagedClient
 from crm.native import verify_domain
-from crm.journal import InstallationBlocked, open_journal
+from crm.journal import InstallationBlocked, WriteRefused, digest, open_journal
+from crm.owner_tab_page import attach_domain as owner_tab_attach_domain
 from crm.plan import FOLDER
 
 
@@ -163,3 +168,272 @@ class DomainTests(unittest.TestCase):
         self.client.api.request.side_effect = [{"count": 2, "funnels": [row, row]}]
         with self.assertRaises(InstallationBlocked):
             _inventory(self.client)
+
+
+SCOPE = {"companyId": "company", "workspaceId": "workspace", "locationId": "loc",
+         "campaignId": "campaign", "revision": 1}
+ORIGIN, HOST, PATH = "https://app.example.test", "site.example.test", "/text-test"
+BACKEND = domain._BACKEND
+
+
+class OwnerReply:
+    """A recorded-shape token GET answer: direct GET from the approved address only."""
+
+    from_service_worker = False
+
+    def __init__(self, url, body):
+        self.url, self.status, self._body = url, 200, body
+        self.request = types.SimpleNamespace(method="GET", redirected_from=None)
+
+    def json(self):
+        return self._body
+
+
+class OwnerClient:
+    """Owner-tab client: a real private registry, a fake CRM inventory and token answers."""
+
+    def __init__(self, directory, state_root):
+        self.scope, self.origin, self.location, self.location_name = SCOPE, ORIGIN, "loc", "Account"
+        self.state_root = Path(state_root)
+        stored, _ = registry.profile(Path(directory), SCOPE, "grant", allow_empty=True)
+        self.profile = {**stored, "target": {"providerCompanyId": "agency", "setupApprovalRef": "setup-ok"}}
+        self.funnel = {"_id": "funnel", "locationId": "loc", "name": "Approved", "deleted": False,
+                       "type": "funnel", "domainId": "", "parentId": "folder", "url": "root-abc",
+                       "steps": [{"id": "step", "url": PATH, "pages": ["page"]}]}
+        self.others, self.redirects, self.lookups = [], [], {}
+        self.domains = [{"id": "domain", "url": HOST, "deleted": False, "locationId": "loc",
+                         "companyId": "agency"}]
+        self.token_calls, self.api_calls, self.token_refuse = [], [], None
+        self.api = Mock(request=self.request)
+
+    def request(self, method, route, query):
+        self.api_calls.append((method, route, query))
+        if method != "GET":
+            raise AssertionError("owner-tab mode sent a non-GET inventory request")
+        key, rows = (("data", self.redirects) if "redirect" in route else ("funnels", [self.funnel, *self.others]))
+        return {"count": len(rows), key: rows}
+
+    def _section(self, name):
+        if not isinstance(self.profile.get(name), dict):
+            raise InstallationBlocked(f"missing {name}")
+        return self.profile[name]
+
+
+class OwnerTabDomainRecordTests(unittest.TestCase):
+    def setUp(self):
+        registry_dir, state_dir = tempfile.TemporaryDirectory(), tempfile.TemporaryDirectory()
+        self.addCleanup(registry_dir.cleanup)
+        self.addCleanup(state_dir.cleanup)
+        self.directory, self.state_root = registry_dir.name, state_dir.name
+        self.plan = {**SCOPE, "url": f"https://{HOST}{PATH}", "name": "Approved", "folder": FOLDER,
+                     "permissionRevision": "grant", "installationId": "install", "publish": True}
+        self.bindings = {"funnelFolderId": "folder", "funnelId": "funnel", "stepId": "step", "pageId": "page"}
+
+    def client(self, directory=None):
+        return OwnerClient(directory or self.directory, self.state_root)
+
+    def saved(self, directory=None):
+        files = list(Path(directory or self.directory).glob("*.json"))
+        return registry.private_read(files[0])["entries"] if files else {}
+
+    def answer(self, client, url):
+        """Recorded-shape JSON for each approved token GET; anything else is a test bug."""
+        if url == f"{BACKEND}domain/?locationId={client.location}":
+            return {"domains": client.domains}
+        if url == f"{BACKEND}funnel/fetch/{client.funnel['_id']}":
+            return {"data": client.funnel}
+        prefix, suffix = f"{BACKEND}lookup/list?funnelId=", f"&locationId={client.location}"
+        if url.startswith(prefix) and url.endswith(suffix):
+            return {"data": client.lookups.get(url[len(prefix):-len(suffix)], [])}
+        raise AssertionError(f"unexpected token GET {url}")
+
+    def token_get(self, client, url, *, method="GET", operator=None):
+        if method != "GET":
+            raise AssertionError("the token reader only allows GET")
+        token_read._route(url, client.location)  # the real allowlist accepts every address used
+        client.token_calls.append(url)
+        if client.token_refuse is not None and client.token_refuse(url):
+            raise InstallationBlocked("The CRM token read was refused with status 401")
+        return OwnerReply(url, self.answer(client, url))
+
+    @contextlib.contextmanager
+    def owner_tab(self, directory=None):
+        """Mode on, with every browser door patched to raise: _load, _options, ui and the managed browser."""
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, {
+                "AD_TO_TEXT_CRM_SCREEN": "owner-tab",
+                "AD_TO_TEXT_CRM_CAPTURE_REGISTRY": directory or self.directory,
+                "GOHIGHLEVEL_DRAFT_ONLY": ""}))
+            stack.enter_context(patch.object(domain, "_load", side_effect=AssertionError("browser _load called")))
+            stack.enter_context(patch.object(domain, "_options", side_effect=AssertionError("browser _options called")))
+            stack.enter_context(patch.object(domain, "_tenant", side_effect=AssertionError("browser ui tenant check called")))
+            stack.enter_context(patch.object(ManagedClient, "browser", side_effect=AssertionError("managed browser opened")))
+            stack.enter_context(patch("crm.native._load_skill6", side_effect=AssertionError("Skill 6 ui loaded")))
+            stack.enter_context(patch("crm.token_read.get", self.token_get))
+            yield
+
+    def browser_record(self, client):
+        """The same inputs through the browser builder: its write intent must equal the token record's."""
+        def load(page, ui, workspace, sources):
+            return {name: self.answer(client, url) for name, url in sources.items()}
+        with patch.object(domain, "_load", load):
+            value = domain._build_domain(client, Mock(), Mock(), self.plan, self.bindings)
+        value = {**value, "scope": client.scope, "observedAt": time.time()}
+        value["evidenceRef"] = domain.IN_RUN + digest([domain._OPERATION, value.get("pageId"), value.get("url")])
+        return value
+
+    def add_neighbour(self, client, *, path="/elsewhere", location="loc", kind="funnel"):
+        client.others.append({**client.funnel, "_id": "near", "name": "Near", "type": kind,
+                              "domainId": "domain", "url": "near-root",
+                              "steps": [{"id": "near-step", "url": "/elsewhere"}]})
+        row = {"_id": "l1", "locationId": location, "funnelId": "near", "type": "step",
+               "typeId": "near-step", "domain": HOST, "path": path, "deleted": False}
+        client.lookups["near"] = [row]
+        return row
+
+    def add_many(self, client):
+        client.others = [{**client.funnel, "_id": f"site{n}", "name": f"Site {n}", "domainId": "domain",
+                          "url": f"site{n}-root", "steps": [{"id": f"s{n}", "url": f"/p{n}"}]}
+                         for n in range(domain.MAX_LINKED_SITES + 1)]
+
+    def test_unconnected_record_is_built_and_saved_from_token_reads_only(self):
+        client = self.client()
+        with self.owner_tab():
+            domain.record_domain_api(client, self.plan, self.bindings)
+        value = self.saved()["install/pageOperations/funnel-domain"]["value"]
+        self.assertEqual(set(value["routeChecks"]), {"/root-abc", PATH})
+        self.assertTrue(all(check["evidenceRef"] == "in-run:token-lookups"
+                            for check in value["routeChecks"].values()))
+        self.assertEqual(value["inventory"]["draftSafe"], domain.ASSUMED)
+        self.assertEqual(value["inventory"]["evidenceRef"], "in-run:token-inventory")
+        self.assertTrue(value["evidenceRef"].startswith("in-run:"))
+        self.assertEqual((value["approvalRef"], value["domainId"], value["fields"]["funnelPath"]),
+                         ("setup-ok", "domain", "root-abc"))
+        browser = self.browser_record(self.client())
+        self.assertEqual((browser["inventory"]["evidenceRef"], browser["routeChecks"][PATH]["evidenceRef"]),
+                         ("in-run:inventory", "in-run:native-lookups"))
+        self.assertEqual(domain.write_intent(browser), domain.write_intent(value))
+        domains, funnel = f"{BACKEND}domain/?locationId=loc", f"{BACKEND}funnel/fetch/funnel"
+        self.assertEqual((client.token_calls.count(domains), client.token_calls.count(funnel),
+                          len(client.token_calls)), (2, 2, 4))
+        self.assertEqual([route for _, route, _ in client.api_calls],
+                         ["/funnels/funnel/list", "/funnels/funnel/list", "/funnels/lookup/redirect/list"])
+        self.assertTrue(all(method == "GET" and query["locationId"] == "loc"
+                            for method, _, query in client.api_calls))
+
+    def test_other_sites_on_the_host_are_read_by_one_token_lookup_each(self):
+        client = self.client()
+        self.add_neighbour(client, kind="website")
+        with self.owner_tab():
+            domain.record_domain_api(client, self.plan, self.bindings)
+        self.assertIn(f"{BACKEND}lookup/list?funnelId=near&locationId=loc", client.token_calls)
+        self.assertEqual(len(client.token_calls), 5)
+        checks = self.saved()["install/pageOperations/funnel-domain"]["value"]["routeChecks"]
+        for path in ("/root-abc", PATH):
+            self.assertEqual(checks[path]["evidenceRef"], "in-run:token-lookups")
+            self.assertEqual(checks[path]["lookupIdsDigest"], digest(["l1"]))
+            self.assertEqual((checks[path]["linkedInventory"], checks[path]["inventorySteps"],
+                              checks[path]["stepsWithIdenticalLookupPath"]), ({"website": 1, "funnel": 0}, 1, 1))
+
+    def test_a_fresh_stored_record_sends_no_build_get(self):
+        first = self.client()
+        with self.owner_tab():
+            domain.record_domain_api(first, self.plan, self.bindings)
+        saved = self.saved()
+        again = self.client()
+        self.assertIn("funnel-domain", again.profile.get("pageOperations", {}))
+        with self.owner_tab():
+            domain.record_domain_api(again, self.plan, self.bindings)
+        self.assertEqual((again.token_calls, again.api_calls), ([], []))
+        self.assertEqual(self.saved(), saved)
+
+    def test_an_expired_record_is_rebuilt_and_the_registry_accepts_the_replacement(self):
+        first = self.client()
+        with self.owner_tab():
+            domain.record_domain_api(first, self.plan, self.bindings)
+        original = self.saved()["install/pageOperations/funnel-domain"]
+        with tempfile.TemporaryDirectory() as aged:
+            old = time.time() - 90000
+            old_value = {**original["value"], "observedAt": old}
+            registry.assemble(Path(aged), {
+                "schema": registry.PATCH, "scope": SCOPE, "permissionRevision": "grant",
+                "observations": [{"section": "pageOperations", "operation": "funnel-domain",
+                                  "value": old_value, "evidenceRef": old_value["evidenceRef"],
+                                  "approvalRef": old_value["approvalRef"], "observedAt": old,
+                                  "approved": True}]}, now=old)
+            stored, expired = registry.profile(Path(aged), SCOPE, "grant", allow_empty=True)
+            self.assertNotIn("funnel-domain", stored.get("pageOperations", {}))
+            self.assertEqual(expired, ["install/pageOperations/funnel-domain"])
+            client = self.client(aged)
+            with self.owner_tab(aged):
+                domain.record_domain_api(client, self.plan, self.bindings)
+            self.assertTrue(client.token_calls)
+            entry = registry.private_read(next(Path(aged).glob("*.json")))["entries"][
+                "install/pageOperations/funnel-domain"]
+            self.assertEqual(entry["replacesDigest"], digest(old_value))
+            self.assertGreater(entry["observedAt"], old)
+            fresh, expired = registry.profile(Path(aged), SCOPE, "grant", allow_empty=True)
+            self.assertEqual((fresh["pageOperations"]["funnel-domain"], expired), (entry["value"], []))
+            self.assertEqual(entry["value"]["inventory"]["evidenceRef"], "in-run:token-inventory")
+            self.assertEqual(set(entry["value"]["routeChecks"]), {"/root-abc", PATH})
+
+    def test_refusals_save_and_send_no_writes(self):
+        cases = {
+            "host none": (lambda c: c.domains.clear(), "exactly one connected domain"),
+            "host duplicate": (lambda c: c.domains.append(dict(c.domains[0])), "exactly one connected domain"),
+            "other site answers root": (lambda c: self.add_neighbour(c, path="/root-abc"), "already answers /root-abc"),
+            "other site answers step": (lambda c: self.add_neighbour(c, path=PATH), "already answers /text-test"),
+            "lookup row from another location": (lambda c: self.add_neighbour(c, location="other"),
+                                                 "unrecognised or missing fields: locationId"),
+            "more than 20 other sites": (self.add_many, "more than 20 cannot be checked"),
+            "token reader refused": (lambda c: setattr(c, "token_refuse", lambda url: True),
+                                     "token read was refused with status 401"),
+            "token reader refused on lookup": (
+                lambda c: (self.add_neighbour(c), setattr(c, "token_refuse", lambda url: "lookup/list" in url)),
+                "token read was refused with status 401"),
+            "missing setup approval": (lambda c: c.profile["target"].pop("setupApprovalRef"),
+                                       "saved setup approval"),
+        }
+        for name, (change, message) in cases.items():
+            client = self.client()
+            change(client)
+            with self.subTest(name), self.owner_tab(), self.assertRaisesRegex(InstallationBlocked, message):
+                domain.record_domain_api(client, self.plan, self.bindings)
+            self.assertEqual(self.saved(), {})
+            self.assertNotIn("funnel-domain", client.profile.get("pageOperations", {}))
+        client = self.client()
+        with self.owner_tab():
+            del os.environ["AD_TO_TEXT_CRM_CAPTURE_REGISTRY"]
+            with self.assertRaisesRegex(InstallationBlocked, "no private capture registry"):
+                domain.record_domain_api(client, self.plan, self.bindings)
+        self.assertEqual(self.saved(), {})
+
+    def test_mode_off_refuses_the_owner_tab_record(self):
+        client = self.client()
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": ""}), \
+                patch.object(domain, "_load", side_effect=AssertionError("browser _load called")):
+            with self.assertRaisesRegex(InstallationBlocked, "only for owner-tab mode"):
+                domain.record_domain_api(client, self.plan, self.bindings)
+        self.assertEqual((self.saved(), client.token_calls, client.api_calls), ({}, [], []))
+
+    def test_builder_with_page_none_never_touches_the_ui(self):
+        class RefusingUi:
+            def __getattr__(self, name):
+                raise AssertionError(f"browser ui.{name} called in owner-tab mode")
+        client = self.client()
+        with self.owner_tab():
+            value = domain._build_domain(client, None, RefusingUi(), self.plan, self.bindings)
+        self.assertEqual(value["inventory"]["evidenceRef"], "in-run:token-inventory")
+        self.assertEqual(value["routeChecks"][PATH]["evidenceRef"], "in-run:token-lookups")
+
+    def test_attach_domain_records_from_tokens_then_asks_for_the_click(self):
+        client = self.client()
+        with self.owner_tab(), open_journal(Path(self.state_root) / "journal.json", SCOPE) as state:
+            for name, key in (("step", "stepId"), ("page-shell", "pageId"), ("page-content", "pageId")):
+                state.state["operations"][name] = {"state": "observed", "id": self.bindings[key]}
+            with self.assertRaises(WriteRefused) as refused:
+                owner_tab_attach_domain(client, self.plan, self.bindings, state)
+        self.assertIn(f'choose "{HOST}"', str(refused.exception))
+        value = self.saved()["install/pageOperations/funnel-domain"]["value"]
+        self.assertEqual(set(value["routeChecks"]), {"/root-abc", PATH})
+        self.assertNotIn("funnel-domain", state.state["operations"])

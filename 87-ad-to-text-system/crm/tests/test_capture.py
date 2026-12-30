@@ -617,5 +617,43 @@ class ReadOnlyTests(Base):
         self.assertEqual(self.crm.calls, [])
 
 
+class OwnerTabPublishTests(unittest.TestCase):
+    """Row 8: owner-tab mode refuses the automation Publish click with the card; reads unchanged."""
+
+    EMPTY = SimpleNamespace(_section=lambda _: {"nativeOperations": {}})
+
+    def test_owner_tab_refuses_the_automation_publish_click(self):
+        from crm.captured import run_capture
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "owner-tab"}):
+            with self.assertRaisesRegex(InstallationBlocked, "press Publish on the automation"):
+                run_capture(SimpleNamespace(), "workflow-published", {"name": "Sample SMS"}, {},
+                            mutate=True)
+            with self.assertRaisesRegex(InstallationBlocked, "press Publish on the automation"):
+                ManagedClient.__new__(ManagedClient).mutate(
+                    "workflow-published", {"name": "Sample SMS", "publish": True},
+                    {"workflowId": "saved"}, "key")
+            # Publication approval is still required before the click card.
+            with self.assertRaisesRegex(InstallationBlocked, "publication approval"):
+                ManagedClient.__new__(ManagedClient).mutate(
+                    "workflow-published", {"name": "Sample SMS"},
+                    {"workflowId": "saved"}, "key")
+            # Reads keep their own path: the click card belongs only to the click.
+            with self.assertRaisesRegex(InstallationBlocked, "Missing independently readable scoped capture"):
+                run_capture(self.EMPTY, "workflow-published", {"name": "Sample SMS"}, {})
+            with self.assertRaisesRegex(InstallationBlocked, "Missing independently readable scoped capture"):
+                run_capture(self.EMPTY, "workflow-draft", {"name": "Sample SMS"}, {}, mutate=True)
+
+    def test_other_setting_keeps_capture_paths_unchanged(self):
+        from crm.captured import run_capture
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "other"}):
+            with self.assertRaisesRegex(InstallationBlocked, "Missing independently readable scoped capture"):
+                run_capture(self.EMPTY, "workflow-published", {"name": "Sample SMS"}, {},
+                            mutate=True)
+            with self.assertRaisesRegex(InstallationBlocked, "Nothing was published"):
+                ManagedClient.__new__(ManagedClient).mutate(
+                    "workflow-published", {"name": "Sample SMS", "publish": True},
+                    {"workflowId": "saved"}, "key")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,7 +16,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 
 import crm
-from crm import native, publication, page_evidence, page_seen, registry
+from crm import native, publication, page_evidence, page_seen, registry, token_read
 from crm.journal import InstallationBlocked, WriteRefused, open_journal
 from crm.managed import ManagedClient
 from crm.tests import test_page_evidence as base
@@ -32,6 +32,8 @@ STUCK = (f"Cloudflare's browser check stopped the build from reading {URL}, so a
          "Command Center.")
 CLICKS = ('in the CRM open Sites, then Funnels, folder "Folder", funnel "Name", step "Name SMS", press Edit, '
           "press Publish, then press Retry")
+TOKEN_RECORD = "https://backend.leadconnectorhq.com/funnels/page/page1?locationId=loc"
+TOKEN_DRAFT = "https://backend.leadconnectorhq.com/funnels/builder/page/data?pageId=page1"
 
 
 def refused(code=403, mark="challenge"):
@@ -65,6 +67,15 @@ def record(*newest_first, pointer=0, **changes):
             "pageType": "", "deleted": False, "pageDataUrl": f"path/{pointer}",
             "versionHistory": [{"pageType": kind, "pageDownloadPath": f"path/{index}"}
                                for index, kind in enumerate(newest_first or ("live",))], **changes}
+
+
+def saved_page(code=CODE, **changes):
+    """The saved draft as the builder page-data GET returns it, one Code block carrying the fragment."""
+    data = base.page_data()
+    element = next(item for item in data["sections"][0]["elements"] if item.get("meta") == "custom-code")
+    element.update(id="code1", extra={"customCode": {"value": {"rawCustomCode": code}}})
+    return {**data, "pageId": "page1", "stepId": "step", "funnelId": "funnel", "locationId": "loc",
+            "traceId": "t", **changes}
 
 
 class HandPagePublishTests(unittest.TestCase):
@@ -520,6 +531,87 @@ class HandPagePublishTests(unittest.TestCase):
             page_seen.main(["show", "--review", str(moved / "review.json")])
         with self.assertRaisesRegex(InstallationBlocked, "all required"):
             page_seen.main(["record", "--review", str(review), "--page-version", "2"])
+
+    def owner_tab(self):
+        env = patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "owner-tab"})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def token_replies(self, record_body=None, draft_body=None):
+        self.token_calls = []
+        record_body = record() if record_body is None else record_body
+        draft_body = saved_page() if draft_body is None else draft_body
+
+        def get(_client, url):
+            self.token_calls.append(url)
+            body = record_body if url == TOKEN_RECORD else draft_body
+            return token_read._Reply(url, 200, json.dumps(body).encode())
+
+        return patch.object(token_read, "get", side_effect=get)
+
+    def test_owner_tab_mode_reads_the_page_record_and_saved_draft_by_token(self):
+        self.owner_tab()
+        self.yes()
+        self.client.browser = lambda _plan: self.fail("owner-tab mode leased the managed browser")
+        with self.token_replies() as fetch:
+            done = self.step()
+        self.assertEqual((done["id"], self.kept), ("page1", "observed"))
+        self.assertEqual(self.token_calls, [TOKEN_RECORD, TOKEN_DRAFT])
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(self.page.goto.call_args_list, [])
+
+    def test_owner_tab_mode_refuses_wrong_unpublished_or_unread_page_data(self):
+        self.owner_tab()
+        self.yes()
+        cases = {
+            "draft record": (CLICKS, dict(record_body=record("draft"))),
+            "other page record": ("deleted or different page", dict(record_body=record(_id="page2"))),
+            "deleted record": ("deleted or different page", dict(record_body=record(deleted=True))),
+            "partial record": ("page record was not read", dict(record_body={"_id": "page1"})),
+            "record without version": ("could not be read", dict(record_body=record(pageVersion=None))),
+            "other saved page": ("different page", dict(draft_body=saved_page(pageId="page2"))),
+            "other saved location": ("different page", dict(draft_body=saved_page(locationId="other"))),
+            "other saved words": ("do not press Publish", dict(draft_body=saved_page(CODE + "<p>x</p>"))),
+            "extra tracking code": (r"tracking code \(head\)",
+                                    dict(draft_body=saved_page(trackingCode={"head": "<script></script>"}))),
+            "code missing": ("do not press Publish", dict(draft_body=saved_page(None))),
+        }
+        for case, (words, kwargs) in cases.items():
+            with self.subTest(case), self.token_replies(**kwargs), \
+                    self.assertRaisesRegex(InstallationBlocked, words):
+                self.step()
+            self.assertIsNone(self.kept)
+
+    def test_owner_tab_mode_still_needs_the_owners_yes(self):
+        self.owner_tab()
+        with self.assertRaisesRegex(InstallationBlocked, "has not approved"):
+            self.step()
+        self.assertIsNone(self.kept)
+
+    def test_owner_tab_mode_never_treats_a_refused_token_read_as_a_page(self):
+        self.yes()
+        self.owner_tab()
+        refused_read = InstallationBlocked("The CRM token read was refused with status 403")
+        with patch.object(token_read, "get", side_effect=refused_read):
+            with self.assertRaisesRegex(InstallationBlocked, "refused with status 403"):
+                self.step()
+        self.assertIsNone(self.kept)
+
+    def test_owner_tab_mode_sends_a_browser_check_straight_to_the_owner_statement(self):
+        self.yes()
+        self.owner_tab()
+        self.client.browser = lambda _plan: self.fail("owner-tab mode leased the managed browser")
+        with self.token_replies():
+            self.editor()
+            self.served = refused()
+            with self.assertRaisesRegex(InstallationBlocked, STUCK):
+                self.step()
+            self.assertIsNone(self.kept)
+            self.statement()
+            done = self.check()
+            self.assertEqual((done["published"], done["publicRead"], done["pageVersion"]),
+                             (True, "owner-seen", 2))
+            self.assertEqual(self.step()["id"], "page1")
 
     def test_it_never_clicks_and_still_needs_the_owner(self):
         with self.assertRaisesRegex(InstallationBlocked, "has not approved"):
