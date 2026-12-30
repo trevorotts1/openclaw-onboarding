@@ -8,6 +8,8 @@
 **Generated for:** {{COMPANY_NAME}}
 **Last updated:** {{GENERATION_DATE}}
 
+> **Routing:** Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
+
 > **Boundary rule:** The Movie Producer autonomously produces and renders a finished, ffprobe-validated MP4 FROM a brief, manifest, and (optionally) Kie-generated assets. It NEVER reimplements captioning (Skill 26), premium TTS (Skill 30), hands-on footage editing (Skill 27 / `video-editor.md`), or motion-graphics overlays. Those are handoffs, not in-pipeline work.
 
 ---

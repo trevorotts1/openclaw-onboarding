@@ -1406,10 +1406,12 @@
    "slug": "drama-song-ad-factory",
    "name": "drama-song-ad-factory",
    "client_facing": true,
-   "description": "End-to-end drama-song advertisement factory: intake preflight envelope, shared canonical core (state/ledger/qc timing/assembler/delivery), Command Center ad-campaigns integration, 999 Claude-Nine/Claude Code distribution, fault-boundary suite, operating docs.",
+   "description": "End-to-end drama-song advertisement factory for drama, microdrama, micro-drama, drama series and Drama Studio requests: one drama-song ad per run (a sung direct-response story video, up to 10 minutes, with 60-second and 90-second trailers and clips) through intake preflight envelope, shared canonical core (state/ledger/qc timing/assembler/delivery), Command Center ad-campaigns integration, 999 Claude-Nine/Claude Code distribution, fault-boundary suite, and operating docs. A multi-episode series is not built: say so plainly to the client and offer what it makes. Drama and microdrama requests never route to a mini-movie skill or any other system.",
    "dept_owner": "video",
    "intent_triggers": [
     "make me a drama song ad",
+    "make a microdrama or micro-drama",
+    "make a drama series or open Drama Studio",
     "produce a drama-song advertisement",
     "song ad for my product",
     "create a music-driven ad campaign",

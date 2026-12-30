@@ -8,6 +8,8 @@
 **Generated for:** {{COMPANY_NAME}}
 **Last updated:** {{GENERATION_DATE}}
 
+> **Routing:** Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
+
 > **Rule Zero (binding):** Announce provider + model identifier + estimated cost in USD BEFORE any paid API call. Pass a human-approval checkpoint (`config.yaml` `require_approval_for_new_paid_tool: true`, `single_action_approval_usd: 0.50`) before each paid action. `ffprobe` validates every rendered MP4 before delivery. The client `config.yaml` budget cap (`budget.mode: cap`, `budget.total_usd`) MUST NOT be exceeded. Kie.AI is the ONLY generative provider on the client box; native paid providers (FAL/Runway/HeyGen/OpenAI/Google) report UNAVAILABLE. The CLIENT's own `KIE_API_KEY` is used; the operator's key NEVER appears on the client box.
 
 ---

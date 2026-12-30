@@ -185,6 +185,8 @@ This role contributes to the company revenue cascade by: **enabling {{COMPANY_NA
 
 ## 9. Standard Operating Procedures (Numbered)
 
+> **Routing:** Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
+
 ### SOP 9.1 — Pipeline Brief Intake and Manifest Authoring
 
 **When to run:** When a new video production request arrives requiring an OpenMontage pipeline run

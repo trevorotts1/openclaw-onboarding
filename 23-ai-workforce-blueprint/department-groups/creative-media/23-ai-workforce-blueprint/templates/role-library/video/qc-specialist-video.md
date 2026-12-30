@@ -217,10 +217,12 @@ The QC Specialist is a quality gate, not a revenue generator. However, every vid
 
 | Skill | Reach for it when the client says… | On-box path | Execution playbook |
 |---|---|---|---|
-| **75** drama-song-ad-factory | "make me a drama song ad" · "produce a drama-song advertisement" · "song ad for my product" | `~/.openclaw/skills/75-drama-song-ad-factory/` | `universal-sops/drama-song-ad-pipeline/` · `universal-sops/video-pipeline-craft/` |
+| **75** drama-song-ad-factory | "make me a drama song ad" · "make a microdrama or micro-drama" · "make a drama series or open Drama Studio" | `~/.openclaw/skills/75-drama-song-ad-factory/` | `universal-sops/drama-song-ad-pipeline/` · `universal-sops/video-pipeline-craft/` |
 <!-- END SKILLS_YOU_OPERATE_V1 -->
 
 ## 9. Standard Operating Procedures (SOPs)
+
+> **Routing:** Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
 
 ### SOP-01: Standard Video QC Review
 

@@ -1,7 +1,7 @@
 ---
 name: drama-song-ad-factory
-description: End-to-end drama-song advertisement factory on OpenClaw: a sung direct-response story (twelve-beat drama song) carried through intake, preflight, storyboard, shot planning, KIE music/lyric/vocal generation (Suno via Skill 68's createTask contract), timed film assembly (FFmpeg), independent music/timing/QC gates, Command Center ad-campaigns delivery, delivery variants and retake management. Standard-library Python control layer with transactional state, spend ledger with recorded ceilings, bounded worker leases and fail-closed recovery. Same canonical methodology and control CLI as the Claude-Nine / Claude Code distribution (999-setup .claude/skills/drama-song-ad-factory) — one skill folder per runtime, shared core, shared exit codes, no bypass of a failed shared guard. Use when asked to produce a drama song ad or song-driven video ad, or to run intake, preflight, resume or QC gates for an existing drama-song campaign run. Not for motion graphics (use motion-video-plus), plain AI video generation (use 67-kie-video), or landing pages (use blackceo-signature-page).
-version: v2.9.277
+description: End-to-end drama-song advertisement factory on OpenClaw: a sung direct-response story (twelve-beat drama song) carried through intake, preflight, storyboard, shot planning, KIE music/lyric/vocal generation (Suno via Skill 68's createTask contract), timed film assembly (FFmpeg), independent music/timing/QC gates, Command Center ad-campaigns delivery, delivery variants and retake management. Standard-library Python control layer with transactional state, spend ledger with recorded ceilings, bounded worker leases and fail-closed recovery. Same canonical methodology and control CLI as the Claude-Nine / Claude Code distribution (999-setup .claude/skills/drama-song-ad-factory) — one skill folder per runtime, shared core, shared exit codes, no bypass of a failed shared guard. Use when the client asks for a drama, microdrama, micro-drama, drama series or Drama Studio request, a drama song ad or a song-driven video ad, or to run intake, preflight, resume or QC gates for an existing drama-song campaign run. Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to this skill (Skill 75), never to a mini-movie skill or any other system. It makes one drama-song ad per run (a sung direct-response story video, up to 10 minutes, with 60-second and 90-second trailers and clips); a multi-episode series is not built, so say so plainly to the client and offer what it does make; never hand the job to another system quietly. Not for motion graphics (use motion-video-plus), plain AI video generation (use 67-kie-video), or landing pages (use blackceo-signature-page).
+version: v2.9.278
 priority: MEDIUM
 ---
 # Drama Song Ad Factory (Skill 75)
@@ -212,6 +212,11 @@ Full guide: `references/drama-to-demand-method.md`.
 Use this skill for song-driven direct-response video ads: a twelve-stage
 drama story carried by a sung lyric script, then storyboard, clip
 generation, assembly and delivery.
+
+Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to this skill (Skill 75), never to a mini-movie skill or any other system.
+What this skill makes is one drama-song ad per run: a sung direct-response story video, up to 10 minutes, with 60-second and 90-second trailers and clips.
+A multi-episode series is not built, so if the client asks for a series, say so plainly to the client and offer what this skill does make; never hand the job to another system quietly.
+A skill that is not installed or cannot start is never picked; the agent says which skill the job belongs to and why it cannot run.
 
 Route elsewhere when the assignment is:
 

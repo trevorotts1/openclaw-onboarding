@@ -15,6 +15,8 @@ engine. The authoritative machine spine lives in the skill folder:
   `23-ai-workforce-blueprint/templates/role-library/video/sops/SOP--drama-song-ad-pipeline.md`
   (installed on-box with the role-library materialization; manual H1).
 
+> **Routing:** Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
+
 <!-- CRAFT_INTENT_TRIGGERS_V1 -->
 ## Intent triggers
 
@@ -22,7 +24,7 @@ This craft cluster (`universal-sops/drama-song-ad-pipeline/`) is the execution p
 
 | Skill | Reach for this craft when the client says… |
 |---|---|
-| **75** drama-song-ad-factory | "make me a drama song ad" · "produce a drama-song advertisement" · "song ad for my product" · "create a music-driven ad campaign" · "run a drama song factory job" |
+| **75** drama-song-ad-factory | "make me a drama song ad" · "make a microdrama or micro-drama" · "make a drama series or open Drama Studio" · "produce a drama-song advertisement" · "song ad for my product" |
 
 Dept-scoped: only the task department's craft is offered. Operate the owning skill per the SOPs in this cluster **before** authoring by hand. Rule-Zero paid-call approval (USD announce + budget cap) still applies. Doctrine: `universal-sops/native-skill-invocation.md`.
 <!-- END CRAFT_INTENT_TRIGGERS_V1 -->

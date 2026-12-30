@@ -8,6 +8,8 @@
 **Generated for:** {{COMPANY_NAME}}
 **Last updated:** {{GENERATION_DATE}}
 
+> **Routing:** Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
+
 > **Cost profile:** ZERO paid API calls. Footage comes from the free public-domain corpus (Archive.org, NASA, Wikimedia, Library of Congress, National Archives, NOAA, European Space Agency, JAXA, Pond5 public domain); narration is Piper free offline TTS; composition is FFmpeg. `documentary-montage.yaml` ships `budget_default_usd: 1.00`. Because no paid call is made, the Rule-Zero announce/approve gate (`SOP--movie-producer-rule-zero-budget.md` RZ-3/RZ-4) is SKIPPED — but `budget.mode: cap` must still be set (RZ-1) so no accidental paid tool can fire.
 
 ---
