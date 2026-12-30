@@ -7,6 +7,7 @@ waiting 15 real minutes (the code's own clock settings, never a real wait).
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 import time
@@ -40,7 +41,11 @@ def _backdate(run_dir, unit, minutes=16):
     for row in rows:
         if row.get("unit") == unit and row.get("state") == "open":
             row["opened_at"] = when
-    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    # The runner reads decisions.jsonl every loop turn: swap a whole file in, never truncate in place,
+    # or a reader can see an older last line (a stale timer pick) and answer it a second time.
+    tmp = path.with_name(path.name + ".backdate.tmp")
+    tmp.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def _person_only_open(run_dir, unit):
