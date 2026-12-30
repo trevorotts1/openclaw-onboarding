@@ -208,6 +208,9 @@ class DomainTests(unittest.TestCase):
         gone = {"id": "r2", "typeId": "s2", "path": "/b", "deleted": True}
         check = self._observe([s1, {"id": "s2", "url": "/b"}], [live_s1, gone])
         self.assertEqual((check["stepsWithIdenticalLookupPath"], check["stepsWithoutLiveLookup"]), (1, 1))
+        # empty answer for the whole neighbour: missing evidence, nothing counted unrouted
+        check = self._observe([s1, {"id": "s2", "url": "/b"}], [])
+        self.assertEqual((check["stepsWithIdenticalLookupPath"], check["stepsWithoutLiveLookup"]), (0, 0))
 
     def test_partial_and_repeated_inventory_blocks(self):
         from crm.domain import _inventory

@@ -216,12 +216,15 @@ def _observe_routes(client, page, ui, domain_id, host, paths, linked):
                     f"A route conflicts with the approved path: the {kind} \"{site.get('name')}\" already answers {path}")
         rows += found
         steps += own
-        identical += sum(any(row.get("typeId") == step.get("id") and row.get("deleted") is not True
-                             and _path(row.get("path")) == _path(step.get("url")) for row in found)
-                         for step in own)
+        site_identical = sum(any(row.get("typeId") == step.get("id") and row.get("deleted") is not True
+                                 and _path(row.get("path")) == _path(step.get("url")) for row in found)
+                             for step in own)
+        identical += site_identical
         # A linked step with no live lookup row at all answers nothing, and _conflicts has
         # already checked its own saved path against both of ours: accounted, not a mismatch.
-        for step in own:
+        # Only when this same answer correctly lists at least one other step of this site:
+        # an answer listing none of the site's steps is missing evidence, not proof of no route.
+        for step in own if site_identical >= 1 else ():
             sid, surl = step.get("id"), step.get("url")
             if not sid or not isinstance(surl, str) or not surl.strip():
                 continue
