@@ -4,6 +4,10 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.277 - 2026-12-29 - Use physical footprint for the macOS memory meter
+
+- `scripts/core/engine/meter.py`: price workers by physical footprint on macOS. Resident memory could drop below the baseline when macOS reclaimed idle pages, pricing a 32 MiB worker at zero and letting too many local workers start. Linux and provider pacing are unchanged.
+
 ## v2.9.276 - 2026-12-29 - Gemini Omni off the menu, HappyWan at 480P
 
 - `references/price-menu.md`: the `google/gemini-omni-flash-1-1` row and its length-table rows are gone.
