@@ -198,6 +198,7 @@ SEO = {"title": "Approved title", "description": "Approved description", "author
        "canonical": "https://example.test/sms", "canonical_host": "example.test",
        "page_copy": "Text Me Now", "keywords": ["text me now", "priority code", "sms"]}
 FUNNEL_FETCH = BACKEND + "/funnels/funnel/fetch/funnel1"
+FOLDER_LIST = BACKEND + "/funnels/funnel/folder/list?locationId=loc&type=funnel"
 PAGE_RECORD = BACKEND + "/funnels/page/page1"
 PAGE_DATA = BACKEND + "/funnels/builder/page/data?pageId=page1"
 
@@ -234,7 +235,7 @@ class Row3PageAdoptionTests(unittest.TestCase):
 
     def folder_answer(self, **changes):
         row = {"id": "folder1", "name": "Folder Name", "locationId": LOC, "type": "funnel", "deleted": False}
-        return {"folders": [{**row, **changes}]}
+        return [{**row, **changes}]
 
     def funnel_row(self, **changes):
         return {"_id": "funnel1", "locationId": LOC, "deleted": False, "type": "funnel",
@@ -267,6 +268,7 @@ class Row3PageAdoptionTests(unittest.TestCase):
                   folder=None, patch_seo=False, plan=None, fragment=FRAGMENT):
         plan = plan or self.plan()
         replies = {
+            FOLDER_LIST: self.folder_answer() if folder is None else folder,
             FUNNEL_FETCH: self.funnel_answer() if funnel is None else funnel,
             PAGE_RECORD: self.record_answer() if record is None else record,
             PAGE_DATA: self.builder_answer() if builder is None else builder,
@@ -297,14 +299,14 @@ class Row3PageAdoptionTests(unittest.TestCase):
         return self.state.state["operations"]
 
     def test_row3_recorded_shape_answers_pass_the_readable_checks(self):
-        with self.assertRaisesRegex(InstallationBlocked,
-                                    "editor's Custom CSS box cannot be read in owner-tab mode"):
-            self.run_draft()
-        self.assertEqual(self.calls, [FUNNEL_FETCH] * 4 + [PAGE_RECORD, PAGE_DATA])
+        result = self.run_draft()
+        self.assertEqual(self.calls, [FOLDER_LIST, FUNNEL_FETCH] * 4 + [PAGE_RECORD, PAGE_DATA])
         ops = self.operations()
         self.assertEqual((ops["step"]["state"], ops["step"]["id"]), ("observed", "step1"))
         self.assertEqual((ops["page-shell"]["state"], ops["page-shell"]["id"]), ("observed", "page1"))
-        self.assertNotIn("page-content", ops)
+        self.assertEqual((ops["page-content"]["state"], ops["page-content"]["id"]), ("observed", "page1"))
+        self.assertEqual(result["funnelFolderId"], "folder1")
+        self.assertEqual(result["codeElementId"], "code1")
         fragment_file = Path(self.tmp.name) / "approved-page-fragment.html"
         self.assertEqual(fragment_file.read_text(), FRAGMENT)
         self.assertEqual(fragment_file.stat().st_mode & 0o077, 0)
