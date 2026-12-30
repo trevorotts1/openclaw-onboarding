@@ -23,6 +23,36 @@ class _CheckStuck(InstallationBlocked):
     """Cloudflare's browser check never gave way to the page."""
 
 
+class _PublicUnreachable(InstallationBlocked):
+    """The public address timed out or the connection failed."""
+
+
+class _PublicRedirected(InstallationBlocked):
+    """The public address redirected instead of serving the page itself."""
+
+
+class _PublicStatus(InstallationBlocked):
+    """The public address answered with an HTTP status other than 200."""
+
+
+class _PublicNotHtml(InstallationBlocked):
+    """The public address did not answer with an HTML document."""
+
+
+class _PublicMismatch(InstallationBlocked):
+    """The public page answered but does not hold the approved fragment exactly once."""
+
+
+def _unreachable(url):
+    return _PublicUnreachable(f"{url} could not be reached: the connection timed out or failed")
+
+
+def _answered(url, status):
+    if 300 <= status < 400:
+        return _PublicRedirected(f"{url} redirected with HTTP status {status} instead of serving the page itself")
+    return _PublicStatus(f"{url} answered with HTTP status {status} instead of 200")
+
+
 def _owner_tab():
     """The one writer setting that turns off the build's own browser."""
     return os.environ.get("AD_TO_TEXT_CRM_SCREEN") == "owner-tab"
@@ -140,25 +170,40 @@ def _require_saved_draft(ui, page, scope, bindings, expected):
 
 def _public(client, plan, fragment, paused):
     # No CRM credentials, redirects or cookies. Page scripts run only when a browser check forces a browser read.
-    from urllib.error import HTTPError
+    from http.client import HTTPException
+    from urllib.error import HTTPError, URLError
     from urllib.request import Request, build_opener
     from .guard import NoRedirect
-    request = Request(plan["url"], headers={"Cache-Control": "no-cache", "Accept": "text/html", "User-Agent": "AdToText-Service/1.0"})
+    url = plan["url"]
+    request = Request(url, headers={"Cache-Control": "no-cache", "Accept": "text/html", "User-Agent": "AdToText-Service/1.0"})
     try:
         with build_opener(NoRedirect()).open(request, timeout=15) as response:
-            if (response.status != 200 or response.geturl() != plan["url"]
-                    or response.headers.get_content_type() != "text/html"):
-                raise InstallationBlocked("The landing URL did not return its own HTML document")
+            if response.status != 200:
+                raise _answered(url, response.status)
+            if response.geturl() != url:
+                raise _PublicRedirected(f"{url} redirected to another address instead of serving the page itself")
+            if response.headers.get_content_type() != "text/html":
+                raise _PublicNotHtml(f"{url} did not answer with an HTML document")
             raw = response.read(8388609)
     except HTTPError as error:
         # Cloudflare's "Just a moment" check is not the page: only a browser can see what is behind it.
         if error.code != 403 or error.headers.get("cf-mitigated") != "challenge":
-            raise
-        raw = _browser_public(client, plan)
-    result = raw.decode("utf-8") if len(raw) <= 8388608 else None
+            raise _answered(url, error.code) from None
+        try:
+            raw = _browser_public(client, plan)
+        except (TimeoutError, OSError, HTTPException):
+            raise _unreachable(url) from None
+    except (URLError, TimeoutError, OSError, HTTPException):
+        raise _unreachable(url) from None
+    try:
+        result = raw.decode("utf-8") if len(raw) <= 8388608 else None
+    except UnicodeDecodeError:
+        raise _PublicNotHtml(f"{url} did not answer with an HTML document that could be read as text") from None
     if (not result or result.count(fragment) != 1 or
             (paused and re.search(r'href\s*=\s*["\']?\s*sms:', result, re.I))):
-        raise InstallationBlocked("The approved URL does not expose exactly the expected live SMS or pause fragment")
+        raise _PublicMismatch(
+            f"{url} does not expose exactly the expected live pause fragment yet" if paused
+            else f"{url} does not serve exactly the approved text button and code yet")
 
 
 def _browser_public(client, plan):
@@ -190,10 +235,16 @@ def _browser_public(client, plan):
                 "again send this to your operator.") from None
         # One reload of the same address (Chrome restarting for Cloudflare's Critical-CH header) is not a redirect.
         before = response.request.redirected_from
-        if (response.status != 200 or response.url != url or response.from_service_worker
-                or before and (before.url != url or before.redirected_from)
-                or response.headers.get("content-type", "").split(";")[0].strip().lower() != "text/html"):
-            raise InstallationBlocked("The landing URL did not return its own HTML document")
+        if 300 <= response.status < 400:
+            raise _PublicRedirected(f"{url} redirected with HTTP status {response.status} instead of serving the page itself")
+        if response.status != 200:
+            raise _answered(url, response.status)
+        if response.url != url or before and (before.url != url or before.redirected_from):
+            raise _PublicRedirected(f"{url} redirected to another address instead of serving the page itself")
+        if response.from_service_worker:
+            raise _PublicNotHtml(f"{url} did not answer with its own HTML document: a service worker answered instead")
+        if response.headers.get("content-type", "").split(";")[0].strip().lower() != "text/html":
+            raise _PublicNotHtml(f"{url} did not answer with an HTML document")
         return response.body()
 
 
@@ -269,12 +320,18 @@ def ready(client, name, plan, bindings):
 
 def _page_records(replies, expected):
     """The editor asks for the page record two or three times a load. Every complete reply, none of them wrong."""
-    records = []
-    for record in record_replies(replies, expected):
+    records, complete = [], record_replies(replies, expected)
+    for record in complete:
         version, history = record.get("pageVersion"), record.get("versionHistory")
         if type(version) is int and version >= 1 and isinstance(history, list) and history:
             records.append(record)
     if not records:
+        if complete and not any(type(record.get("pageVersion")) is int and record.get("pageVersion") >= 1
+                                for record in complete):
+            raise InstallationBlocked(
+                "The CRM's own record of this landing page could not be read: the saved page record has no "
+                "pageVersion, so nothing proves it is published; press Retry in Command Center, and if it stops "
+                "here again send this to your operator.")
         raise InstallationBlocked(
             "The CRM's own record of this landing page could not be read, so nothing proves it is published; "
             "press Retry in Command Center, and if it stops here again send this to your operator.")
@@ -301,6 +358,8 @@ def _saved_draft(draft_reply, record_reply, expected):
 def _hand_publish(client, plan, bindings, capture):
     """Read only: the editor's page record, its saved draft and the public address must all show this page live."""
     _, ui = _load_skill6()
+    from http.client import HTTPException
+    from urllib.error import HTTPError, URLError
     from ghl_publish_approval import require_published
     from ghl_rest_canvas import page_type_at_pointer
     page_id, location = capture["pageId"], client.location
@@ -340,10 +399,15 @@ def _hand_publish(client, plan, bindings, capture):
     if draft is None or hashlib.sha256(draft[1].encode()).hexdigest() != capture["pageContentDigest"]:
         raise InstallationBlocked(
             "The page saved in the CRM is not the approved page, so do not press Publish; send this to your operator.")
-    types = [page_type_at_pointer(record) for record in records]
+    record = records[-1] if records else {}
+    if not isinstance(record, dict) or "pageVersion" not in record:
+        raise InstallationBlocked(
+            "Nothing proves the landing page is published: the saved page record has no pageVersion; "
+            "press Retry in Command Center, and if it stops here again send this to your operator.")
+    types = [page_type_at_pointer(item) for item in records]
     if any(kind not in ("published", "live") for kind in types):
         raise InstallationBlocked(f"The newest saved version of your landing page is not published yet, so {click}")
-    version, page_type, owner_seen = records[-1]["pageVersion"], types[-1], {}
+    version, page_type, owner_seen = record["pageVersion"], types[-1], {}
     try:
         _public(client, plan, draft[1], False)
     except _CheckStuck:  # publishing again cannot clear the check: only the owner's own eyes can answer
@@ -357,9 +421,21 @@ def _hand_publish(client, plan, bindings, capture):
                 "Retry in Command Center. Operator, only after the owner has said it: python3 -m crm.page_seen record "
                 f"--review {review} --page-version {version} --stated-by NAME --approval-ref TEXT") from None
         owner_seen = {"publicRead": "owner-seen"}
-    except Exception:
+    except _PublicMismatch:
         raise InstallationBlocked(
             f"{plan['url']} does not serve exactly the approved text button and code yet, so {click}") from None
+    except (_PublicUnreachable, _PublicRedirected, _PublicStatus, _PublicNotHtml) as error:
+        raise InstallationBlocked(str(error)) from None
+    except InstallationBlocked:
+        raise
+    except HTTPError as error:
+        raise _answered(plan["url"], error.code) from None
+    except (URLError, TimeoutError, OSError, HTTPException):
+        raise _unreachable(plan["url"]) from None
+    except Exception:
+        raise InstallationBlocked(
+            f"{plan['url']} could not be read as the approved page, so nothing proves it is published; "
+            "send this to your operator.") from None
     actual = {"page_id": page_id, "location_id": location, "page_version": version, "page_type": page_type,
               "url": plan["url"], "source": "GET " + path, "observed_at": datetime.now(timezone.utc).isoformat()}
     require_published(capture["approvalRef"], actual, location_id=location, page_id=page_id,
