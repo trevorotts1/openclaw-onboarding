@@ -43,6 +43,11 @@ class _PublicMismatch(InstallationBlocked):
     """The public page answered but does not hold the approved fragment exactly once."""
 
 
+_PUBLIC_READ_NEXT = (
+    "The CRM shows the page as published, so do not press Publish again; wait two minutes, press Retry in "
+    "Command Center, and if it stops here again send this to your operator.")
+
+
 def _unreachable(url):
     return _PublicUnreachable(f"{url} could not be reached: the connection timed out or failed")
 
@@ -201,9 +206,7 @@ def _public(client, plan, fragment, paused):
         raise _PublicNotHtml(f"{url} did not answer with an HTML document that could be read as text") from None
     if (not result or result.count(fragment) != 1 or
             (paused and re.search(r'href\s*=\s*["\']?\s*sms:', result, re.I))):
-        raise _PublicMismatch(
-            f"{url} does not expose exactly the expected live pause fragment yet" if paused
-            else f"{url} does not serve exactly the approved text button and code yet")
+        raise _PublicMismatch("The approved URL does not expose exactly the expected live SMS or pause fragment")
 
 
 def _browser_public(client, plan):
@@ -409,7 +412,12 @@ def _hand_publish(client, plan, bindings, capture):
         raise InstallationBlocked(f"The newest saved version of your landing page is not published yet, so {click}")
     version, page_type, owner_seen = record["pageVersion"], types[-1], {}
     try:
-        _public(client, plan, draft[1], False)
+        try:
+            _public(client, plan, draft[1], False)
+        except HTTPError as error:
+            raise _answered(plan["url"], error.code) from None
+        except (URLError, TimeoutError, OSError, HTTPException):
+            raise _unreachable(plan["url"]) from None
     except _CheckStuck:  # publishing again cannot clear the check: only the owner's own eyes can answer
         from .page_seen import seen
         url = plan["url"]
@@ -425,13 +433,9 @@ def _hand_publish(client, plan, bindings, capture):
         raise InstallationBlocked(
             f"{plan['url']} does not serve exactly the approved text button and code yet, so {click}") from None
     except (_PublicUnreachable, _PublicRedirected, _PublicStatus, _PublicNotHtml) as error:
-        raise InstallationBlocked(str(error)) from None
+        raise InstallationBlocked(f"{error}. {_PUBLIC_READ_NEXT}") from None
     except InstallationBlocked:
         raise
-    except HTTPError as error:
-        raise _answered(plan["url"], error.code) from None
-    except (URLError, TimeoutError, OSError, HTTPException):
-        raise _unreachable(plan["url"]) from None
     except Exception:
         raise InstallationBlocked(
             f"{plan['url']} could not be read as the approved page, so nothing proves it is published; "

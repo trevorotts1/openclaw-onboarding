@@ -16,6 +16,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 
 import crm
+import worker
 from crm import native, publication, page_evidence, page_seen, registry, token_read
 from crm.journal import InstallationBlocked, WriteRefused, open_journal
 from crm.managed import ManagedClient
@@ -32,6 +33,9 @@ STUCK = (f"Cloudflare's browser check stopped the build from reading {URL}, so a
          "Command Center.")
 CLICKS = ('in the CRM open Sites, then Funnels, folder "Folder", funnel "Name", step "Name SMS", press Edit, '
           "press Publish, then press Retry")
+NEXT = ("The CRM shows the page as published, so do not press Publish again; wait two minutes, press Retry in "
+        "Command Center, and if it stops here again send this to your operator.")
+OLD_CLICKS = "press Publish, then press Retry"
 TOKEN_RECORD = "https://backend.leadconnectorhq.com/funnels/page/page1?locationId=loc"
 TOKEN_DRAFT = "https://backend.leadconnectorhq.com/funnels/builder/page/data?pageId=page1"
 
@@ -221,7 +225,6 @@ class HandPagePublishTests(unittest.TestCase):
             "older code still public": (CLICKS, {}, CODE.replace("ZX1", "OLD9")),
             "other line still public": (CLICKS, {}, CODE.replace("010-0100", "010-0101")),
             "block served twice": (CLICKS, {}, CODE + CODE),
-            "address does not answer": (CLICKS, {}, URLError("down")),
         }
         for case, (words, editor, served) in cases.items():
             with self.subTest(case):
@@ -230,6 +233,10 @@ class HandPagePublishTests(unittest.TestCase):
                 with self.assertRaisesRegex(InstallationBlocked, words):
                     self.step()
                 self.assertIsNone(self.kept)
+        with self.subTest("address does not answer"):
+            self.editor()
+            self.served = URLError("down")
+            self.refuses_with_next(f"{URL} could not be reached: the connection timed out or failed")
 
     def test_one_complete_matching_reply_is_enough_whatever_else_the_editor_read(self):
         self.yes()
@@ -301,26 +308,41 @@ class HandPagePublishTests(unittest.TestCase):
         }
         stuck = {"only the check page, even holding the block": [],
                  "only a script file holds the block": [answer(navigation=False)]}
+        reasons = {
+            "redirect elsewhere": f"{URL} redirected with HTTP status 307 instead of serving the page itself",
+            "reloaded twice": f"{URL} redirected to another address instead of serving the page itself",
+            "redirect": f"{URL} redirected with HTTP status 301 instead of serving the page itself",
+            "arrived by redirect": f"{URL} redirected to another address instead of serving the page itself",
+            "another address": f"{URL} redirected to another address instead of serving the page itself",
+            "missing": f"{URL} answered with HTTP status 404 instead of 200",
+            "service worker": f"{URL} did not answer with its own HTML document: a service worker answered instead",
+            "not a document": f"{URL} did not answer with an HTML document",
+        }
         for case, after in {**cases, **stuck}.items():
             with self.subTest(case):
                 self.editor()
                 self.served = refused()
                 self.browser_receives(answer(**CHECK), *after)
-                with self.assertRaisesRegex(InstallationBlocked, STUCK if case in stuck else CLICKS):
-                    self.step()
+                if case in reasons:
+                    self.refuses_with_next(reasons[case])
+                else:
+                    with self.assertRaisesRegex(InstallationBlocked, STUCK if case in stuck else CLICKS):
+                        self.step()
                 self.assertEqual(self.visits, 1)
                 self.assertIsNone(self.kept)
 
     def test_no_other_refusal_opens_the_browser(self):
         self.yes()
-        for case, served in {"blocked, not a check": refused(mark=None), "missing": refused(404),
-                             "check mark on another status": refused(503)}.items():
+        for case, (served, reason) in {
+                "blocked, not a check": (refused(mark=None), f"{URL} answered with HTTP status 403 instead of 200"),
+                "missing": (refused(404), f"{URL} answered with HTTP status 404 instead of 200"),
+                "check mark on another status": (refused(503), f"{URL} answered with HTTP status 503 instead of 200")
+                }.items():
             with self.subTest(case):
                 self.editor()
                 self.served = served
                 self.browser_receives(answer())
-                with self.assertRaisesRegex(InstallationBlocked, CLICKS):
-                    self.step()
+                self.refuses_with_next(reason)
                 self.assertEqual(self.visits, 0)
 
     def test_a_recipe_readback_frees_the_browser_before_the_public_read(self):
@@ -403,6 +425,16 @@ class HandPagePublishTests(unittest.TestCase):
         self.assertIn(words, str(raised.exception))
         self.assertIsNone(self.kept)
 
+    def refuses_with_next(self, reason):
+        with self.assertRaises(InstallationBlocked) as raised:
+            self.step()
+        message = str(raised.exception)
+        self.assertIn(reason, message)
+        self.assertIn(NEXT, message)
+        self.assertNotIn(OLD_CLICKS, message)
+        self.assertIsNone(worker.stop_code(raised.exception, {}))
+        self.assertIsNone(self.kept)
+
     def test_a_stuck_check_finishes_on_the_owners_own_word(self):
         self.yes()
         self.statement()
@@ -468,17 +500,28 @@ class HandPagePublishTests(unittest.TestCase):
         cases = {"missing": refused(404), "blocked, not a check": refused(mark=None), "redirect": refused(301, None),
                  "check mark on another status": refused(503), "down": URLError("down"),
                  "wrong content": CODE.replace("ZX1", "OLD9")}
+        reasons = {"missing": f"{URL} answered with HTTP status 404 instead of 200",
+                   "blocked, not a check": f"{URL} answered with HTTP status 403 instead of 200",
+                   "redirect": f"{URL} redirected with HTTP status 301 instead of serving the page itself",
+                   "check mark on another status": f"{URL} answered with HTTP status 503 instead of 200",
+                   "down": f"{URL} could not be reached: the connection timed out or failed"}
         for case, served in cases.items():
             with self.subTest(case):
                 self.editor()
                 self.served = served
-                self.refuses(CLICKS)
+                if case in reasons:
+                    self.refuses_with_next(reasons[case])
+                else:
+                    self.refuses(CLICKS)
         for case, after in {"browser reads wrong content": answer(CODE.replace("ZX1", "OLD9")),
                             "browser gets 404": answer(status=404)}.items():
             with self.subTest(case):
                 self.stuck()
                 self.browser_receives(answer(**CHECK), after)
-                self.refuses(CLICKS)
+                if case == "browser gets 404":
+                    self.refuses_with_next(f"{URL} answered with HTTP status 404 instead of 200")
+                else:
+                    self.refuses(CLICKS)
 
     def test_the_crm_record_and_the_saved_draft_are_checked_before_the_statement_is_read(self):
         self.yes()
