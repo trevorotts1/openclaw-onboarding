@@ -88,7 +88,9 @@ assert_install_has "MAC: LibreOffice via NONINTERACTIVE cask" 'NONINTERACTIVE=1 
 assert_install_has "VPS: real apt-get path /usr/bin/apt-get"  '_APT_GET="/usr/bin/apt-get"'
 assert_install_has "VPS: installs libreoffice-impress + poppler-utils via apt" 'apt.*install.*libreoffice-impress.*poppler-utils|libreoffice-impress poppler-utils'
 assert_install_has "VPS: reassert uses the department venv"    'VENV_DIR="/data/.openclaw/.venv-presentations"'
-assert_install_has "VPS: venv pip install (no external-management marker)" '"\$VENV_PY" -m pip install --quiet reportlab python-pptx pypdf pytesseract Pillow'
+assert_install_has "VPS: venv pip install (no external-management marker)" '"\$VENV_PY" -m pip install --quiet "\$_rl_pin_vps" python-pptx pypdf pytesseract Pillow'
+# B17: the reportlab requirement is held in $_rl_pin_vps (reportlab, or reportlab<5 on a sub-3.10 venv).
+assert_install_has "VPS: venv reportlab pin defaults to reportlab (B17)"    '_rl_pin_vps="reportlab"'
 
 # --- VPS durability: OpenClaw scheduler cron, NOT a system @reboot crontab ---
 # The reassert cron is registered via the runtime-compatible _oc_cron_silent_main

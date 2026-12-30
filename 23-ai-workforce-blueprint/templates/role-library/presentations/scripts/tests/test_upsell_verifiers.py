@@ -618,9 +618,12 @@ class TestFormCheckoutVerifier:
 # PRES-025 repair: frozen-archive runner + live-stub + Skill06 seams
 # ---------------------------------------------------------------------------
 class TestFix17FrozenArchiveRunner:
-    """fix17 archival isolation (repair item a): the 5-failed parity claim is
-    re-proven by RUNNING the suite inside frozen git-archive copies of base
-    and candidate -- never the live source tree, never a stash.
+    """fix17 archival isolation (repair item a): the 5-failed claim is
+    proven by RUNNING the suite inside a frozen git-archive copy of the FIX 17
+    base commit -- never the live source tree, never a stash. PR 5110
+    (2026-12-29) retired the old slide maker and deleted presentation_job/
+    phases.py and the fix17 node from HEAD, so only the base half still runs;
+    the test also pins that both stay gone from HEAD.
 
     Repo-root note: the git top-level is the FULL onboarding checkout, so
     archived paths are repo-relative from the worktree root
@@ -629,8 +632,7 @@ class TestFix17FrozenArchiveRunner:
     universal-sops/presentation-slide-craft/PIPELINE-MANIFEST.json -- an
     UNTRACKED working file, so the archive cannot carry it. The runner
     therefore overlays the LIVE manifest path read-only (no live source
-    module is imported; the manifest is data, and its version/sha is
-    pinned in the assertion)."""
+    module is imported; the manifest is data)."""
 
     SUB = "23-ai-workforce-blueprint/templates/role-library/presentations/scripts"
     FIX17_NODE = "tests/test_fix17_verifier_import_failclosed.py"
@@ -715,35 +717,37 @@ class TestFix17FrozenArchiveRunner:
         tail = proc.stdout.strip().splitlines()[-1] if proc.stdout.strip() else ""
         return failed, tail
 
-    def test_fix17_frozen_archives_match_live_tree_parity(self, tmp_path):
-        """Frozen base-vs-candidate archives show the IDENTICAL 5-failed set
-        the verdict recorded live -- the delta is pre-existing, proven
-        without touching the live tree."""
-        import json as _json
+    def test_fix17_frozen_archive_proof_is_retired_with_the_old_slide_maker(self, tmp_path):
+        """PR 5110 (2026-12-29) retired the old slide maker: its
+        presentation_job/phases.py Engine (the thing the fix17 proof
+        exercised) and the fix17 node itself are gone from HEAD, so the frozen
+        base-vs-HEAD parity run cannot happen any more. What stays true, and
+        is pinned here: the FIX 17 base commit in history still archives and
+        RUNS its fix17 suite to the exact recorded 5-failed / 2-passed set,
+        and HEAD carries neither the retired node nor the old-engine phases
+        module."""
+        import subprocess
         base_scripts = self._materialize("2244b00fe3a26cb8888450c881123ce21adb733e",
                                          tmp_path / "fix17base")
-        cand_scripts = self._materialize("HEAD", tmp_path / "fix17cand")
-        base_hash = __import__("hashlib").sha256(
-            (base_scripts / self.FIX17_NODE).read_bytes()).hexdigest()
-        cand_hash = __import__("hashlib").sha256(
-            (cand_scripts / self.FIX17_NODE).read_bytes()).hexdigest()
-        assert base_hash == cand_hash, (
-            "the fix17 suite file itself must be byte-identical base-vs-"
-            f"candidate (base {base_hash[:12]} vs cand {cand_hash[:12]}) -- "
-            "else 'pre-existing' is unproven")
-        overlay_manifest = _json.loads(
-            (base_scripts / "universal-sops" / "presentation-slide-craft"
-             / "PIPELINE-MANIFEST.json").read_text(encoding="utf-8"))
-        assert overlay_manifest.get("manifest_version") == 68, (
-            "frozen runs must resolve manifest_version 68 through the overlay")
-        assert len(overlay_manifest.get("phases", [])) == 62
         base_failed, base_tail = self._run_fix17(base_scripts)
-        cand_failed, cand_tail = self._run_fix17(cand_scripts)
-        assert len(base_failed) == 5, f"frozen base must show 5 failed: {base_tail}"
-        assert base_failed == cand_failed, (
-            f"frozen parity broken -- base {base_failed} vs cand {cand_failed}")
+        assert base_failed == [
+            "TestVerifierImportFailureAborts::test_no_done_attestation_minted",
+            "TestVerifierImportFailureAborts::test_persisted_state_has_no_attestation",
+            "TestVerifierImportFailureAborts::test_propagates_through_run_phase_timed",
+            "TestVerifierImportFailureAborts::test_run_phase_raises_verifier_import_error",
+            "TestVerifierImportFailureAborts::test_verifier_unavailable_event_recorded",
+        ], base_tail
         assert "5 failed, 2 passed" in base_tail, base_tail
-        assert "5 failed, 2 passed" in cand_tail, cand_tail
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, check=True,
+                             cwd=Path(__file__).resolve().parent).stdout.strip()
+        for rel in (self.FIX17_NODE, "presentation_job/phases.py"):
+            found = subprocess.run(
+                ["git", "ls-tree", "HEAD", "--name-only", "--", f"{self.SUB}/{rel}"],
+                capture_output=True, text=True, check=True, cwd=top).stdout.strip()
+            assert not found, (
+                f"{rel} is back at HEAD although PR 5110 retired the old slide "
+                "maker and its tests")
 
 
 class TestLiveAdapterDeferralsFailClosed:
