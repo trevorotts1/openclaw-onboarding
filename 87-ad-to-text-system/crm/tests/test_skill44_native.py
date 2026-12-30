@@ -1158,7 +1158,7 @@ class OwnerTabSeoCompareTests(unittest.TestCase):
                 self._compare(record=record)
 
 class OwnerTabFolderIdTests(unittest.TestCase):
-    """Outcome B: _folder_id reads the owner-tab-read file when the token GET is refused."""
+    """Outcome A: _folder_id reads the measured root-list folder answer from the token GET."""
 
     LOC = "loc"
     FOLDER = "ZHC Ad to Text"
@@ -1166,89 +1166,78 @@ class OwnerTabFolderIdTests(unittest.TestCase):
     FOLDER_URL = "https://backend.leadconnectorhq.com/funnels/funnel/folder/list?locationId=loc&type=funnel"
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.state = Journal(Path(self.tmp.name) / "crm.json", {"scope": None, "operations": {}})
         self.client = SimpleNamespace(location=self.LOC)  # no api: the key route must not be called
 
     def row(self, **changes):
-        return {"id": "folder1", "name": self.FOLDER, "locationId": self.LOC,
+        return {"_id": "folder1", "name": self.FOLDER, "locationId": self.LOC,
                 "type": "funnel", "deleted": False, **changes}
 
-    def write_file(self, record):
-        path = Path(self.tmp.name) / "owner-tab-folder-list.json"
-        path.write_text(json.dumps(record))
-        return path
-
-    def token_reply(self, url, answer):
+    def token_reply(self, url, answer, status=200):
         return SimpleNamespace(
-            status=200, url=url, from_service_worker=False,
+            status=status, url=url, from_service_worker=False,
             request=SimpleNamespace(method="GET", redirected_from=None),
             json=lambda: answer)
 
-    def folder_id(self):
+    def folder_id(self, answer, status=200):
         from crm import owner_tab_page
-        with patch("crm.token_read.get", side_effect=InstallationBlocked(
-                "The CRM token read was refused with status 401")):
-            return owner_tab_page._folder_id(self.client, self.PLAN, self.state)
+        reply = self.token_reply(self.FOLDER_URL, answer, status)
+        with patch("crm.token_read.get", return_value=reply) as token_get:
+            found = owner_tab_page._folder_id(self.client, self.PLAN)
+        token_get.assert_called_once_with(self.client, self.FOLDER_URL)
+        return found
 
-    def test_token_refused_reads_owner_tab_file_and_labels_source(self):
-        for answer in ({"folders": [self.row()], "traceId": "t"}, [self.row()]):
-            with self.subTest(answer_type=type(answer).__name__):
-                self.write_file({"source": "owner-tab-read", "answer": answer})
-                self.assertEqual(self.folder_id(), ("folder1", "owner-tab-read"))
-
-    def test_token_answer_with_unmeasured_shape_falls_back_to_owner_tab_file(self):
-        from crm import owner_tab_page
-        self.write_file({"source": "owner-tab-read", "answer": [self.row()]})
-        with patch("crm.token_read.get",
-                   lambda _client, url: self.token_reply(url, [self.row()])):
-            self.assertEqual(owner_tab_page._folder_id(self.client, self.PLAN, self.state),
-                             ("folder1", "owner-tab-read"))
-
-    def test_token_answer_in_the_old_recognised_shape_is_used(self):
-        from crm import owner_tab_page
-        with patch("crm.token_read.get",
-                   lambda _client, url: self.token_reply(url, {"folders": [self.row()]})):
-            self.assertEqual(owner_tab_page._folder_id(self.client, self.PLAN, self.state),
-                             ("folder1", "token-read"))
-
-    def test_no_file_stops_when_token_refused(self):
-        with self.assertRaisesRegex(InstallationBlocked, "missing beside the journal"):
-            self.folder_id()
-
-    def test_refuses_file_without_owner_tab_read_source(self):
-        for record in ({"answer": {"folders": [self.row()]}},
-                       {"source": "someone-else", "answer": {"folders": [self.row()]}}):
-            with self.subTest(record=record):
-                self.write_file(record)
-                with self.assertRaisesRegex(InstallationBlocked, '"source": "owner-tab-read"'):
-                    self.folder_id()
+    def test_root_list_answer_returns_the_single_exact_folder_id(self):
+        rows = [self.row(_id="folder2", name=self.FOLDER + " "), self.row(), self.row(
+            _id="folder3", name="Other folder")]
+        self.assertEqual(self.folder_id(rows), "folder1")
 
     def test_refuses_second_same_name_folder(self):
-        self.write_file({"source": "owner-tab-read",
-                         "answer": {"folders": [self.row(), self.row(id="folder2")]}})
         with self.assertRaisesRegex(InstallationBlocked, "absent or not unique"):
-            self.folder_id()
+            self.folder_id([self.row(), self.row(_id="folder2")])
 
     def test_refuses_row_from_another_location_or_wrong_kind(self):
         for change in ({"locationId": "other"}, {"type": "website"}, {"deleted": True}):
             with self.subTest(change=change):
-                self.write_file({"source": "owner-tab-read",
-                                 "answer": {"folders": [self.row(**change)]}})
                 with self.assertRaisesRegex(InstallationBlocked, "unrecognised row"):
-                    self.folder_id()
+                    self.folder_id([self.row(**change)])
 
     def test_refuses_unknown_shape(self):
-        for answer, words in (({"other": []}, "unknown shape"),
-                              ({"folders": [], "data": []}, "unknown shape"),
-                              ("text", "unavailable")):
+        for answer in ({"folders": [self.row()]}, {"other": []}, {"folders": [], "data": []}, "text", {}):
             with self.subTest(answer=answer):
-                self.write_file({"source": "owner-tab-read", "answer": answer})
-                with self.assertRaisesRegex(InstallationBlocked, words):
-                    self.folder_id()
+                with self.assertRaisesRegex(InstallationBlocked, "unknown shape"):
+                    self.folder_id(answer)
 
-    def test_read_step_records_folder_source_next_to_folder_id(self):
+    def test_refuses_non_200_reply(self):
+        for status in (500, 302):
+            with self.subTest(status=status):
+                with self.assertRaisesRegex(InstallationBlocked,
+                                            "did not come directly from the approved native GET"):
+                    self.folder_id([self.row()], status=status)
+
+    def test_token_route_refusal_propagates(self):
+        from crm import owner_tab_page
+        with patch("crm.token_read.get", side_effect=InstallationBlocked(
+                "The CRM token read was refused with status 401")):
+            with self.assertRaisesRegex(InstallationBlocked, "status 401"):
+                owner_tab_page._folder_id(self.client, self.PLAN)
+
+    def test_key_route_not_called(self):
+        from crm import owner_tab_page
+
+        class NoApiClient:
+            location = self.LOC
+
+            @property
+            def api(self):
+                raise AssertionError("the key route must not be called")
+
+        client = NoApiClient()
+        with patch("crm.token_read.get",
+                   return_value=self.token_reply(self.FOLDER_URL, [self.row()])) as token_get:
+            self.assertEqual(owner_tab_page._folder_id(client, self.PLAN), "folder1")
+        token_get.assert_called_once_with(client, self.FOLDER_URL)
+
+    def test_read_step_returns_folder_id_without_source_label(self):
         from crm import owner_tab_page
         from crm.plan import https
         target = https(self.PLAN["url"])
@@ -1258,11 +1247,10 @@ class OwnerTabFolderIdTests(unittest.TestCase):
                           "deleted": False, "type": "funnel", "parentId": "folder1", "domainId": "",
                           "steps": [{"id": "step1", "name": "Campaign SMS", "url": "/sms",
                                      "pages": ["page1"]}]}}
-        self.write_file({"source": "owner-tab-read", "answer": [self.row()]})
 
         def token_get(_client, url):
             if "folder/list" in url:
-                raise InstallationBlocked("The CRM token read was refused with status 401")
+                return self.token_reply(url, [self.row()])
             return self.token_reply(url, fetch)
 
         with patch("crm.domain._inventory", lambda _client: {"funnel1": funnel_row}), \
@@ -1271,6 +1259,6 @@ class OwnerTabFolderIdTests(unittest.TestCase):
             found = owner_tab_page._read_step(
                 SimpleNamespace(location=self.LOC), self.PLAN,
                 {"funnel": "Campaign", "step": "Campaign SMS"}, target,
-                "https://app.example.test", self.LOC, self.state)
+                "https://app.example.test", self.LOC)
         self.assertEqual(found["folderId"], "folder1")
-        self.assertEqual(found["folderSource"], "owner-tab-read")
+        self.assertEqual(set(found), {"folderId", "funnelId", "stepId", "pageId", "stepUrl"})
