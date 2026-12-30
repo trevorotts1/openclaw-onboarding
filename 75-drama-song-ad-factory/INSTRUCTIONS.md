@@ -44,6 +44,9 @@ NOT require Claude-Nine to be installed (section 25).
 Route boundaries (from SKILL.md): motion graphics -> motion-video-plus;
 landing pages -> blackceo-signature-page; plain KIE model dispatch ->
 74-kie-live-adapter; Claude-Nine/Claude Code runtime -> the 999 twin skill.
+Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
+What this skill makes is one drama-song ad per run; a multi-episode series is not built, so say so plainly to the client and offer what it does make; never hand the job to another system quietly.
+A skill that is not installed or cannot start is never picked; the agent says which skill the job belongs to and why it cannot run.
 
 ## The client's word is final (binding for every client, read this first)
 
