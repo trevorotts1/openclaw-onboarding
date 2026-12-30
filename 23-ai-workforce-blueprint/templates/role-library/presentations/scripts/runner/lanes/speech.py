@@ -53,7 +53,7 @@ TELEPROMPTER_SCRIPT = SCRIPTS / "build_teleprompter.py"
 SPEECH_PDF_SCRIPT = SCRIPTS / "speech_pdf_chain.py"
 PRESENTER_GUIDE_SCRIPT = SCRIPTS / "presenter_guide.py"
 
-DEFAULT_WPM = 130                      # speech_build_harness.DEFAULT_WPM
+DEFAULT_WPM = 140                      # SOP 9.1 TARGET_WPM = 140
 DEFAULT_MINUTES = 45.0
 PACE_LABELS = {"default": "Normal", "medium": "A little faster", "fast": "Fast"}
 # The same paced presets synthesize_full_speech.py uses for prosody.speed (a speaking rate, never a

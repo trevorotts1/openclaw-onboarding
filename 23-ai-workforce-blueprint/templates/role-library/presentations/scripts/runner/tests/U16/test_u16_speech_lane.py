@@ -161,7 +161,7 @@ def test_stitch_writes_the_canonical_speech_and_applies_one_smoothing_pass(tmp_p
     assert result == Done("speech/presenters-speech.md")
     md = (run_dir / "speech" / "presenters-speech.md").read_text(encoding="utf-8")
     assert md.startswith("# PRESENTER'S SPEECH -- The Quiet Habit\n")
-    assert "DURATION_MIN: 45 | SPOKEN_RATE_WPM: 130" in md
+    assert "DURATION_MIN: 45 | SPOKEN_RATE_WPM: 140" in md
     assert "WITHIN_10PCT_BAND: true" in md
     assert "BUILD_AT" not in md, "the same unit must make the same bytes every time"
     headers = re.findall(r"^## Slide (\d+) -- (.+?)  \((\w+)\)$", md, re.M)

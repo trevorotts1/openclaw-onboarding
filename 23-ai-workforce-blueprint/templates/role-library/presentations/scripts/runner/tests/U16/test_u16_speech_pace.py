@@ -3,8 +3,8 @@ so a talk of the asked length comes out within R53's 20 percent rule at every pa
 a person can choose, for a short talk and a long one.
 
 R53 (voice recording): "total length within 20 percent of the talk length asked for".
-The plan counts words at the documented speaking rate (130 a minute, the default in
-speech_build_harness.DEFAULT_WPM). The voice is asked to speak at prosody.speed times
+The plan counts words at the documented speaking rate (140 a minute, the default in
+speech.DEFAULT_WPM, SOP 9.1). The voice is asked to speak at prosody.speed times
 that rate (synthesize_full_speech.py calibrates its gate the same way:
 effective_wpm = wpm * prosody_speed). Spoken length is therefore
 planned words / (documented wpm * speed handed to the voice service).
@@ -63,7 +63,7 @@ def test_spoken_length_within_r53_for_each_pace_short_and_long_talk(tmp_path, mo
                                    "speech_speed_preference": pace,
                                    "deliverables": ["script", "voice"]})
         plan = speech._plan(run_dir)
-        assert plan.wpm == speech.DEFAULT_WPM == 130, "the documented speaking rate"
+        assert plan.wpm == speech.DEFAULT_WPM == 140, "the documented speaking rate"
         assert plan.minutes == minutes, "the talk length the person asked for"
         planned_words = sum(slide.budget for slide in plan.slides)
         spoken_minutes = planned_words / (plan.wpm * speed)
