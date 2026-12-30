@@ -115,7 +115,7 @@ class SignedInboundConnectionTests(unittest.TestCase):
         self.assertRegex(body["requestNonce"], r"^[0-9a-f]{32}$")
         self.assertEqual(body["serviceScope"]["locationId"], LOCATION)
         self.assertEqual(hdrs["content-type"], "application/json")
-        self.assertEqual(hdrs["user-agent"], "openclaw-onboarding/87-ad-to-text-system connection")
+        self.assertEqual(hdrs["user-agent"], "AdToText-Service/1.0")
         # no new lane/action and no legacy signed-inbound URL helper remains.
         self.assertNotIn("signed-inbound", [a for acts in ACTIONS.values() for a in acts])
         self.assertFalse(hasattr(connection, "post_signed_inbound"))
