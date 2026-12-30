@@ -83,13 +83,13 @@ def reserve(total):
 
 
 def memory_of(pid):
-    """The memory one process has now, in bytes, or None when it is gone."""
+    """Process memory in bytes, or None if unavailable. On macOS use physical footprint,
+    which accounts for compressed pages; on Linux use resident memory."""
     try:
         if sys.platform == "darwin":
-            told = (ctypes.c_uint64 * 12)()                # struct proc_taskinfo; [1] is resident
-            size = ctypes.CDLL(None).proc_pidinfo(         # 4 is PROC_PIDTASKINFO
-                pid, 4, ctypes.c_uint64(0), told, ctypes.sizeof(told))
-            return told[1] if size > 0 else None
+            buf = (ctypes.c_uint64 * 64)()
+            ok = ctypes.CDLL(None).proc_pid_rusage(pid, 4, buf)  # Slot 9 is the footprint for flavor 4 (RUSAGE_INFO_V4).
+            return buf[9] if ok == 0 else None
         return int(Path("/proc/%d/statm" % pid).read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
     except (OSError, ValueError, IndexError):
         return None
