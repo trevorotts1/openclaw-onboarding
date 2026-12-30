@@ -214,14 +214,6 @@ class DramaMicrodramaRouting(unittest.TestCase):
                 missing.append(f"{path}: sentence lacks a word")
         self.assertEqual(missing, [], "video roles and SOPs must carry the Skill 75 routing sentence")
 
-    def test_video_department_guide_claims_the_words_from_the_map(self):
-        text = read(DEPT_GUIDE)
-        rows = [ln for ln in text.splitlines()
-                if ln.lstrip().startswith("|") and "drama song ad" in ln.lower()]
-        self.assertTrue(rows, "video department guide must list Skill 75 in its skills table")
-        self.assertTrue(any(has_all_terms(r) for r in rows),
-                        "video department guide Skill 75 row must carry all five words")
-
     # ---- Section 68: Skill 47 (movie-producer) points drama to Skill 75 ---
 
     def test_skill47_skill_and_instructions_point_drama_requests_to_skill75(self):

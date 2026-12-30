@@ -1,7 +1,7 @@
 {
   "algo": "sha256(CRLF->LF normalized bytes)",
   "generator": "scripts/hash-universal-sops-manifest.py",
-  "generated_at": "2026-12-30T17:36:42Z",
+  "generated_at": "2026-12-30T17:52:11Z",
   "file_count": 126,
   "files": {
     "CLIENT-WEBINAR-DECK-SOP.md": {
@@ -77,8 +77,8 @@
       "bytes": 4324
     },
     "drama-song-ad-pipeline/README.md": {
-      "sha256": "1b585f4fa1b936e97e640bf008688e424e4e9b297c07f56d0cd3cddc4fc093a2",
-      "bytes": 2243
+      "sha256": "5c2f5fb3826298fcaae78ed65ea5bb8f230631aae2fed5569a20c8e1e214a7f8",
+      "bytes": 2232
     },
     "email-craft/EMAIL-PIPELINE-MANIFEST.json": {
       "sha256": "fe95c2abed7eba019eb0891fd457cb42a8fc11112b092c216849a47a2c3e52ee",
@@ -457,8 +457,8 @@
       "bytes": 7365
     },
     "video-pipeline-craft/README.md": {
-      "sha256": "ab7462615cb0643316e25a1b24e105cd918f1cf1df254f4c1684889cda881203",
-      "bytes": 2848
+      "sha256": "e4c9895402c902b7d487471d5214d8d327f41c7c65e7d5c34a44e04a82030007",
+      "bytes": 2837
     },
     "video-pipeline-craft/VIDEO-PIPELINE-MANIFEST.json": {
       "sha256": "2e423dc4b3785658f7e56f737b451a09a462efe5a623277886b8636f900b16fc",

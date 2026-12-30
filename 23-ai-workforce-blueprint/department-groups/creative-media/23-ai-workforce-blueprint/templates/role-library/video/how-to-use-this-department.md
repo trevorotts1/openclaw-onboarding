@@ -189,7 +189,7 @@ You never have to know these by name or type a command. Just say what you want i
 | "make a cinematic ad" · "make a cinematic reel" · "produce a polished video" · "a high-end branded video" | End-to-end AI video production concept-to-upload (VEO via KIE.ai, ElevenLabs/Suno audio, FFmpeg assembly) |
 | "produce a full finished video from a brief" · "make me a documentary" · "make me a VSL" · "make me a whole video end to end" | Autonomous multi-pipeline video production (OpenMontage) |
 | "make me a motion graphics video" · "make me an animated promo video" · "make me an animated explainer video" · "produce a kinetic typography video" | Governed motion-graphics production in four modes (PowerPoint graphic, desktop VSL insert, mobile VSL insert recomposed for vertical and never cropped, and standalone video) |
-| "make me a drama song ad" · "make a microdrama or micro-drama" · "make a drama series or open Drama Studio" · "produce a drama-song advertisement" | End-to-end drama-song advertisement factory for drama, microdrama, micro-drama, drama series and Drama Studio requests |
+| "make me a drama song ad" · "produce a drama-song advertisement" · "song ad for my product" · "create a music-driven ad campaign" | End-to-end drama-song advertisement factory |
 
 You do not have to get the routing right or name the skill. The plain-language ask is enough. See `universal-sops/native-skill-invocation.md` for how your specialists reach for these from your intent.
 <!-- END DEPT_SKILLS_V1 -->

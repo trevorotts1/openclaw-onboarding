@@ -24,7 +24,7 @@ This craft cluster (`universal-sops/drama-song-ad-pipeline/`) is the execution p
 
 | Skill | Reach for this craft when the client says… |
 |---|---|
-| **75** drama-song-ad-factory | "make me a drama song ad" · "make a microdrama or micro-drama" · "make a drama series or open Drama Studio" · "produce a drama-song advertisement" · "song ad for my product" |
+| **75** drama-song-ad-factory | "make me a drama song ad" · "produce a drama-song advertisement" · "song ad for my product" · "create a music-driven ad campaign" · "run a drama song factory job" |
 
 Dept-scoped: only the task department's craft is offered. Operate the owning skill per the SOPs in this cluster **before** authoring by hand. Rule-Zero paid-call approval (USD announce + budget cap) still applies. Doctrine: `universal-sops/native-skill-invocation.md`.
 <!-- END CRAFT_INTENT_TRIGGERS_V1 -->
