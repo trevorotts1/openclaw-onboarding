@@ -855,6 +855,8 @@ your own workers — never to another department's workers, never past the CEO.
 Reports flow back up the same chain: worker → you → {{AI_CEO_NAME}} → owner.
 *End of how-to.md. All 19 sections present and filled.*
 ## Restored SOP wording (append-only; worker-consolidation loss recovery)
+Today: a client's stated slide count is recorded as `client_requested_slide_count` and honored exactly (scripts/build_deck.py reads only that name) — `client_requested_slide_cap` below is an old name no code reads. The Content-to-Presentation Architect is ROLE-23 and First-Time Onboarding is ROLE-22, wherever this file says otherwise.
+
 
 
 

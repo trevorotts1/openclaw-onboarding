@@ -557,6 +557,8 @@ This role is a specialist and does not manage sub-specialists directly. Close co
 - **QC Specialist -- Presentations** -- audits layout variety and image-position rotation in Phase 5 against your audit.
 - **Director of Presentations** -- provides arc_allocation.json and gates Phase 2 on your output.
 ## Restored SOP wording (append-only; worker-consolidation loss recovery)
+Today: the LIVE price is flat solid brand gold — no gradient fill and no glow (AF-GRAD; active lines 250/413).
+
 
 
 

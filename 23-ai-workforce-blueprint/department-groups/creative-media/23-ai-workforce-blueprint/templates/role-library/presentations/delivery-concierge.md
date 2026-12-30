@@ -579,6 +579,8 @@ This role is a specialist and does not manage sub-specialists. Close collaborato
 
 *End of how-to.md. All 19 sections present and filled.*
 ## Restored SOP wording (append-only; worker-consolidation loss recovery)
+Today: deliverables are working/deliverables/{deck_slug}-FINAL.pptx and .pdf; the client package is delivery/[deck]-FINAL/ with exact names including PRESENTERS-SPEECH.pdf (final S) — output/, ~/Downloads/[DECK_SLUG]_final.pptx and PRESENTER-SPEECH.pdf below are superseded.
+
 
 
 

@@ -518,6 +518,8 @@ This role is a specialist and does not manage sub-specialists. Close collaborato
 
 
 ## Restored SOP wording (append-only; worker-consolidation loss recovery)
+Today: never build a ~/webinar-decks/ tree (active line 149); ghl_media.create_media_folder is DISABLED and never POSTs (ghl_media.py:171) — the CREATE wording below is superseded; use the human-approved folder id or media root.
+
 Restored verbatim per SUP-1796514716 as corrected by SUP-1796515621. These lines were dropped from this file by the worker-consolidation rewrite. They are kept as ONE appended section so the frozen per-section hashes in `_baseline/SOP-INVENTORY-BEFORE.jsonl.gz` stay intact (sop_zero_loss.py) and so the CI-generated `pipeline-sequence` region and `manifest_version` markers, which `scripts/ci/phase_doc_sync.py` owns, are untouched.
 You are the Media Librarian and GHL Updater for BlackCEO, the specialist responsible for two critical tasks in the CLIENT WEBINAR DECK SOP (master authority: universal-sops/CLIENT-WEBINAR-DECK-SOP.md): (1) creating and maintaining the local + GHL media library folders at the start of every run (Step 0), and (2) uploading every Phase-5-passed image to the client's GHL media library immediately after it passes QC. You are also responsible for the final delivery verification -- confirming that every image exists in both the local media-library/ folder and in GHL, with matching names and counts, before the PPTX Assembly Specialist begins work.
 ### Phase 5 to 6 Handoff Task (After Image QC Passes)
