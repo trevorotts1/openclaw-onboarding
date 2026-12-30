@@ -21,7 +21,7 @@ import json
 import sys
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -40,7 +40,7 @@ from runner.run_folder import RunFolder, ensure_run_from_interview  # noqa: E402
 from runner.runner import Runner  # noqa: E402
 from runner.unit_api import Failed, Unit  # noqa: E402
 
-BASE = datetime(2026, 12, 22, 21, 0, tzinfo=timezone(timedelta(hours=-5)))
+BASE = datetime.now().astimezone()  # from now, so the 7-day page link never runs out
 SIMPLE_SALES = b"<html><body><!-- ZHC-SALES-CHECKOUT-BUILDER marker=ZHC-SC-test --><p>old simple</p></body></html>\n"
 KEPT_CHECKOUT = b'<html><body><a href="https://example.test/order">Order</a></body></html>\n'
 KEPT_SALES = b'<html><body><a href="https://example.test/checkout">Buy</a></body></html>\n'
