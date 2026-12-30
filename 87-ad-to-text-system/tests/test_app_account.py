@@ -600,6 +600,22 @@ class AppAccountTests(unittest.TestCase):
         receiver.enqueue(raw, signature, KID)
         self.assertEqual(self.guard(messageId="hello"), ("claimed", ["hello"]))
 
+    def test_the_code_in_an_email_chat_or_social_message_starts_nothing(self):
+        # The automation starts on the code alone, so the receiver keeps the other channels out.
+        receiver.initialize()
+        for label in ("Email", "Live_Chat", "WhatsApp", "FB", "IG", "GMB"):
+            self.signed_copy = {"messageType": label}
+            raw, signature = self.callback()
+            receiver.enqueue(raw, signature, KID)
+            with self.subTest(signed=label), closing(receiver.database()) as db:
+                self.assertEqual(db.execute("SELECT key FROM webhook").fetchall(), [])
+        self.assertEqual(self.guard(), ("review", []))
+        for kind, label in ((3, "TYPE_EMAIL"), (29, "TYPE_LIVE_CHAT"), (11, "TYPE_FACEBOOK"), (3, "TYPE_CUSTOM_SMS")):
+            with self.subTest(record=label, type=kind):
+                self.signed_copy = {}
+                self.new_text()
+                self.refused_after(lambda: self.new_text(messageType=label, type=kind))
+
     # ---- the record itself (crm/inbound.py) --------------------------------------------------------
 
     def test_the_record_check_takes_the_shared_sample_and_refuses_each_fault(self):

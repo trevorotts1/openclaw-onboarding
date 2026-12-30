@@ -11,7 +11,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from crm.journal import InstallationBlocked, Journal, digest
-from crm.skill44 import ASSIGNMENT, TRIGGER, Workflow, bind_reference, compile_draft, definition, render
+from crm.skill44 import (ASSIGNMENT, OLD_CHANNEL, TRIGGER, Workflow, bind_reference, compile_draft, definition,
+                         render)
 
 SKILL44 = Path(__file__).resolve().parents[3] / "44-convert-and-flow-operator"
 FIXTURE = SKILL44 / "tests" / "fixtures" / "advanced-canvas-guard-first.json"
@@ -264,6 +265,12 @@ class AdvancedCanvasReadbackTests(unittest.TestCase):
             for value in ("stop", None):
                 with self.subTest(key=key, value=value), self.assertRaises(InstallationBlocked):
                     read(**{key: value})
+        # An ad published with the older channel filter still reads back, so it can be paused.
+        old = [OLD_CHANNEL, *native_trigger()["conditions"]]
+        self.assertEqual(read(conditions=old)["definition"]["triggers"][0]["conditions"], old)
+        for wrong in ([OLD_CHANNEL], [dict(OLD_CHANNEL, value=3), old[1]], [*old, old[1]]):
+            with self.subTest(conditions=wrong), self.assertRaises(InstallationBlocked):
+                read(conditions=wrong)
 
     def test_wrapped_export_reply_is_not_read_as_a_workflow(self):
         # The reader asks for the bare GET; the includeTriggers wrapper must never pass as one.
@@ -1009,14 +1016,13 @@ class Skill44NativeTests(unittest.TestCase):
         native = bind_reference(self.client, self.plan, self.capture)
         trigger = render(native["trigger"], {"PREFIX": self.plan["prefix"]})
         self.assertEqual(trigger["type"], "customer_reply")
-        sms, body = trigger["conditions"]
-        self.assertEqual((sms["field"], sms["operator"], sms["value"]), ("message.type", "==", 2))
+        body, = trigger["conditions"]  # no channel filter: a texting app's text is kind 20, not 2
         self.assertEqual((body["field"], body["operator"], body["value"]),
                          ("message.body", "string-contains-any-of", ["ABCD-"]))
         node = render(native["nodes"]["assignment"], {"AGENT_ID": "bound", "ACTIVE": "active"})
         self.assertEqual(node["attributes"]["assignedEmployeeId"], "bound")
         self.assertEqual(node["attributes"]["status"], "active")
-        self.assertEqual(TRIGGER["conditions"][1]["value"], ["$ATS.PREFIX"])
+        self.assertEqual(TRIGGER["conditions"][0]["value"], ["$ATS.PREFIX"])
 
     @patch("crm.skill44.time.time", return_value=105)
     def test_unapproved_trigger_or_location_refused(self, _clock):

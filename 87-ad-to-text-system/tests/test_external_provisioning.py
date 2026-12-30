@@ -711,12 +711,9 @@ class ExternalSkill44DraftTests(unittest.TestCase):
                 trigger = draft["trigger"]
                 self.assertEqual(trigger["name"], "Customer Replied")
                 self.assertEqual(trigger["type"], crm.skill44.TRIGGER["type"])
-                self.assertEqual(len(trigger["conditions"]), 2)
-                self.assertEqual(trigger["conditions"][0]["field"], "message.type")
-                self.assertEqual(trigger["conditions"][0]["value"], 2)
-                self.assertEqual(trigger["conditions"][1]["field"], "message.body")
-                self.assertEqual(trigger["conditions"][1]["value"], [plan["prefix"]])
-                self.assertIn(plan["prefix"], trigger["conditions"][1]["value"])
+                self.assertEqual(len(trigger["conditions"]), 1)
+                self.assertEqual(trigger["conditions"][0]["field"], "message.body")
+                self.assertEqual(trigger["conditions"][0]["value"], [plan["prefix"]])
                 self.assertTrue(client.graph_calls)
                 graph = client.graph_calls[-1]["definition"]
                 self.assertTrue(client.graph_calls[-1]["draft"])
@@ -842,7 +839,7 @@ class ExternalSkill44DraftTests(unittest.TestCase):
                     send={"type": "send_sms", "attributes": {}})
                 simple_mutations["second-webhook-end-type"] = lambda c: c["nodes"]["end"].update(
                     type="custom_webhook")
-                simple_mutations["changed-trigger-prefix"] = lambda c: c["trigger"]["conditions"][1].update(
+                simple_mutations["changed-trigger-prefix"] = lambda c: c["trigger"]["conditions"][0].update(
                     value=["OTHER-"])
                 simple_mutations["changed-trigger-name"] = lambda c: c["trigger"].update(name="Other")
                 simple_mutations["bad-capture-version"] = lambda c: c.update(version="v3")
@@ -928,7 +925,7 @@ class ExternalSkill44DraftTests(unittest.TestCase):
         mutations["branch-edge"] = lambda g: g["edges"][0].update(branch="yes")
         mutations["goto-edge"] = lambda g: g["edges"][0].update(goto=True)
         mutations["removed-edge"] = lambda g: g["edges"].clear()
-        mutations["trigger-prefix"] = lambda g: g["triggers"][0]["conditions"][1].update(
+        mutations["trigger-prefix"] = lambda g: g["triggers"][0]["conditions"][0].update(
             value=["OTHER-"])
         mutations["trigger-name"] = lambda g: g["triggers"][0].update(name="Other")
         mutations["trigger-type"] = lambda g: g["triggers"][0].update(type="other")
@@ -1165,7 +1162,7 @@ class ExternalReadbackTests(unittest.TestCase):
         mutations["branch-edge"] = lambda g: g["edges"][0].update(branch="yes")
         mutations["extra-trigger"] = lambda g: g["triggers"].append(
             copy.deepcopy(g["triggers"][0]))
-        mutations["trigger-prefix"] = lambda g: g["triggers"][0]["conditions"][1].update(
+        mutations["trigger-prefix"] = lambda g: g["triggers"][0]["conditions"][0].update(
             value=["OTHER-"])
         mutations["trigger-name"] = lambda g: g["triggers"][0].update(name="Other")
         mutations["reentry"] = lambda g: g["settings"].update(allowReEntry=True)

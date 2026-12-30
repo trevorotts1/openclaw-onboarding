@@ -89,8 +89,7 @@ class Crm:
             return [{"workflow_id": "sampleflow", "location_id": LOC, "masterType": "highlevel",
                      "type": "customer_reply", "active": False, "deleted": False,
                      "actions": [{"workflow_id": "sampleflow", "type": "add_to_workflow"}],
-                     "conditions": [skill44.TRIGGER["conditions"][0],
-                                    dict(skill44.TRIGGER["conditions"][1], value=["garden"])]}]
+                     "conditions": [dict(skill44.TRIGGER["conditions"][0], value=["garden"])]}]
         kind = parse_qs(url.query)["type"][0]
         rows = self.sample if kind == "workflow" else [
             {"id": "foldersample", "name": FOLDER, "locationId": LOC, "type": "directory", "deleted": False}]
