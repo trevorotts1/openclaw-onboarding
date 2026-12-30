@@ -51,9 +51,81 @@ def _css_rules(styles):
     return " ".join(re.sub(r":root\s*\{(?:\s*--[\w-]+\s*:[^;{}<]*;)*\s*\}", "", styles).split())
 
 
+_CURRENT_PAGE = Path(__file__).resolve().parent / "templates" / "page-data-current.json"
+
+
+def _own_ids_masked(data):
+    """A copy of the page data with its own ids (id/_id strings in sections, popups, popupsList, in walk
+    order) replaced by ID1, ID2, ... in pageStyles, popups and popupsList; longer ids are replaced first."""
+    ids = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in ("id", "_id") and isinstance(value, str) and value and value not in ids:
+                    ids.append(value)
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    for key in ("sections", "popups", "popupsList"):
+        walk(data.get(key))
+    labels = {name: f"ID{index}" for index, name in enumerate(ids, 1)}
+    ordered = sorted(labels, key=len, reverse=True)
+
+    def mask(value):
+        if isinstance(value, str):
+            for name in ordered:
+                value = value.replace(name, labels[name])
+            return value
+        if isinstance(value, list):
+            return [mask(item) for item in value]
+        if isinstance(value, dict):
+            return {key: mask(item) for key, item in value.items()}
+        return value
+
+    return {**data, **{key: mask(value) for key, value in data.items()
+                       if key in ("pageStyles", "popups", "popupsList")}}
+
+
+def _check_page_styles(data):
+    """Plan 4.2 Outcome A: Skill 6's full_bleed padding rule is the only page-wide Custom CSS.
+
+    Live proof (Dec 30): the editor's Custom CSS box saves into general.general.pageStyles.
+    The box read (native.py:259) accepts the text, whitespace stripped, only when it is empty
+    or the rule built from this page's own section, row and column ids; the same compare applies.
+    Returns the saved box text, or None when the box is missing.
+    """
+    general = data.get("general")
+    inner = general.get("general") if isinstance(general, dict) else None
+    if not isinstance(inner, dict) or "pageStyles" not in inner:
+        return None
+    written = inner["pageStyles"]
+    if isinstance(written, str):
+        try:
+            section = data["sections"][0]
+            elements = section["elements"]
+            block = next(item for item in elements if item.get("type") not in ("row", "col"))
+            cols = [item for item in elements
+                    if item.get("type") == "col" and block.get("id") in (item.get("child") or ())]
+            rows = [item for item in elements if item.get("type") == "row" and len(cols) == 1
+                    and cols[0].get("id") in (item.get("child") or ())]
+            ids = [section.get("id"), rows[0].get("id"), cols[0].get("id")] if len(cols) == len(rows) == 1 else []
+            rule = ",".join(f"#{name}" for name in ids) + "{padding:0!important}"
+            if (len(ids) == 3
+                    and all(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_-]+", name) for name in ids)
+                    and re.sub(r"\s", "", written) in ("", rule)):
+                return written
+        except (KeyError, IndexError, TypeError, AttributeError, StopIteration):
+            pass
+    raise InstallationBlocked("The page holds Custom CSS the build did not write")
+
+
 @lru_cache(maxsize=None)
 def _recorded_pages(root):
-    """({path: field names}, {path: value types}, {stylesheet rules}) from Skill 6's two recorded pages."""
+    """({path: field names}, {path: value types}, {stylesheet rules}, masked (popups, popupsList)) from
+    Skill 6's two recorded pages and Skill 87's current-editor page (stored already masked)."""
     known, kinds, styles = {}, {}, {""}
 
     def walk(node, path):
@@ -66,11 +138,14 @@ def _recorded_pages(root):
             for value in node:
                 walk(value, path + "[]")
 
-    for name in ("funnel-optin", "website-page"):
-        page = json.loads((root / "references" / "golden" / f"{name}.page-data.json").read_text())
+    golden = [json.loads((root / "references" / "golden" / f"{name}.page-data.json").read_text())
+              for name in ("funnel-optin", "website-page")]
+    current = json.loads(_CURRENT_PAGE.read_text())
+    for page in golden + [current]:
         walk(page, "")
-        styles.add(_css_rules(page["pageStyles"]))
-    return known, kinds, styles
+    styles |= {_css_rules(_own_ids_masked(page)["pageStyles"]) for page in golden}
+    styles.add(_css_rules(current["pageStyles"]))
+    return known, kinds, styles, (current["popups"], current["popupsList"])
 
 
 def _unknown_fields(node, known, kinds, path=""):
@@ -98,8 +173,20 @@ def _beyond_the_code_block(data):
         found.add("tracking code of an unknown shape")
     else:
         found |= {f"tracking code ({key})" for key, value in tracking.items() if value != ""}
-    if (data["popupsList"] != [] or not isinstance(popups, list)
-            or any(not isinstance(popup, dict) or popup.get("child") != [] for popup in popups)):
+    try:
+        box_text = _check_page_styles(data)  # the Custom CSS box is checked first, then taken out
+    except InstallationBlocked:
+        found.add("page styles the build did not write")
+        box_text = None
+    page_styles = data["pageStyles"]
+    if isinstance(box_text, str) and box_text and isinstance(page_styles, str):
+        page_styles = page_styles.replace(box_text, "", 1)  # its text appears once in the page stylesheet
+    masked = _own_ids_masked({**data, "pageStyles": page_styles})
+    known, kinds, styles, current_popups = _recorded_pages(_skill6_root())
+    if not (data["popupsList"] == [] and isinstance(popups, list)
+            and all(isinstance(popup, dict) and popup.get("child") == [] for popup in popups)) and not (
+            json.dumps(masked["popups"], sort_keys=True) == json.dumps(current_popups[0], sort_keys=True)
+            and json.dumps(masked["popupsList"], sort_keys=True) == json.dumps(current_popups[1], sort_keys=True)):
         found.add("a popup")
     try:
         # Empty rows and columns show nothing; their backgrounds are checked below.
@@ -109,11 +196,10 @@ def _beyond_the_code_block(data):
         items = None
     if not isinstance(sections, list) or len(sections) != 1 or items != [("element", "custom-code")]:
         found.add("sections or items other than the one code block")
-    known, kinds, styles = _recorded_pages(_skill6_root())
     found |= {f"an unknown field ({name})" for name in _unknown_fields(data, known, kinds)
               if name.rsplit(".", 1)[-1] not in _EDITOR_ONLY_KEYS
               and name not in {"sections[]." + key for key in _SECTION_ID_KEYS}}
-    if not isinstance(data["pageStyles"], str) or _css_rules(data["pageStyles"]) not in styles:
+    if not isinstance(masked["pageStyles"], str) or _css_rules(masked["pageStyles"]) not in styles:
         found.add("page styles the build did not write")
     nodes = [data]
     while nodes:

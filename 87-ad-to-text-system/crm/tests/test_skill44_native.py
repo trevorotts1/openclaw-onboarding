@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import tempfile
 import unittest
 from contextlib import nullcontext
@@ -11,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from crm import native
 from crm.journal import InstallationBlocked, Journal, digest
 from crm.skill44 import ASSIGNMENT, TRIGGER, Workflow, bind_reference, compile_draft, definition, render
 
@@ -1441,7 +1443,7 @@ class OwnerTabPageStylesTests(unittest.TestCase):
         for styles in ("body{color:red}", f"#other,\n#{self.ROW},\n#{self.COL}{{padding:0!important}}",
                        self.BOX_RULE + "\n#extra{color:red}", [], None):
             with self.subTest(styles=styles), \
-                    self.assertRaisesRegex(InstallationBlocked, "Custom CSS the build did not write"):
+                    self.assertRaisesRegex(InstallationBlocked, "page styles the build did not write"):
                 self.draft(styles)
 
     def test_the_css_stop_is_gone_on_a_retry_read(self):
@@ -1625,3 +1627,118 @@ class OwnerTabModeReadTests(unittest.TestCase):
         with patch.dict(os.environ):
             os.environ.pop("AD_TO_TEXT_CRM_SCREEN", None)
             self.assertFalse(_owner_tab())
+
+class SavedPageCurrentBaselineTests(unittest.TestCase):
+    """Addendum 2: the recorded current-editor page with made-up ids filled in passes; 10 tampers refuse."""
+
+    CURRENT = Path(__file__).resolve().parents[1] / "templates" / "page-data-current.json"
+    SECTION, ROW, COL, BLOCK = "section-madeUpA1", "row-madeUpB2", "col-madeUpC3", "custom-code-madeUpD4"
+    POPUP, POPUP_LIST = "popup-madeUpE5", "popup-list-madeUpF6"
+
+    def recorded_page(self):
+        """page-data-current.json with made-up ids in the ids' places (same walk order, so ID1..ID6 again)."""
+        def fill(node):
+            if isinstance(node, str):
+                return node.replace("ID5", self.POPUP).replace("ID6", self.POPUP_LIST)
+            if isinstance(node, list):
+                return [fill(item) for item in node]
+            if isinstance(node, dict):
+                return {key: fill(item) for key, item in node.items()}
+            return node
+
+        data = fill(json.loads(self.CURRENT.read_text()))
+        section = data["sections"][0]
+        section["id"] = section["metaData"]["id"] = section["metaData"]["_id"] = self.SECTION
+        row, col, block = section["elements"]
+        row.update(id=self.ROW, type="row", meta="row", child=[self.COL])
+        col.update(id=self.COL, type="col", meta="col", child=[self.BLOCK])
+        block.update(id=self.BLOCK, type="element", meta="custom-code")
+        return data
+
+    def assertRefused(self, data, finding):
+        self.assertEqual(native._beyond_the_code_block(data), [finding])
+        with self.assertRaisesRegex(InstallationBlocked, re.escape(finding)):
+            native._refuse_extras(data)
+
+    def test_recorded_current_page_passes(self):
+        data = self.recorded_page()
+        self.assertEqual(native._check_page_styles(data), "")
+        self.assertEqual(native._beyond_the_code_block(data), [])
+        self.assertIsNone(native._refuse_extras(data))
+
+    def test_padding_rule_in_the_box_and_page_styles_passes(self):
+        data = self.recorded_page()
+        rule = f"#{self.SECTION}, #{self.ROW}, #{self.COL} {{\n  padding: 0 !important\n}}"
+        data["general"]["general"]["pageStyles"] = rule
+        data["pageStyles"] = rule + "\n" + data["pageStyles"]
+        self.assertEqual(native._check_page_styles(data), rule)
+        self.assertEqual(native._beyond_the_code_block(data), [])
+
+    def test_tamper_1_a_popup_with_one_child_refuses(self):
+        data = self.recorded_page()
+        data["popups"][0]["child"] = ["made-up-child"]
+        self.assertRefused(data, "a popup")
+
+    def test_tamper_2_popups_list_elements_not_as_recorded_refuses(self):
+        grown = self.recorded_page()
+        grown["popupsList"][0]["elements"].append({"id": self.POPUP_LIST, "meta": self.POPUP})
+        empty = self.recorded_page()
+        empty["popupsList"][0]["elements"] = []
+        for name, data in (("an element added", grown), ("elements empty", empty)):
+            with self.subTest(name):
+                self.assertRefused(data, "a popup")
+
+    def test_tamper_3_a_popup_width_changed_refuses(self):
+        data = self.recorded_page()
+        data["popups"][0]["styles"]["width"]["value"] = "800"
+        self.assertRefused(data, "a popup")
+
+    def test_tamper_4_a_second_popups_list_entry_refuses(self):
+        data = self.recorded_page()
+        data["popupsList"].append(copy.deepcopy(data["popupsList"][0]))
+        self.assertRefused(data, "a popup")
+
+    def test_tamper_5_tracking_code_head_not_empty_refuses(self):
+        data = self.recorded_page()
+        data["trackingCode"]["head"] = "<meta name='made-up'>"
+        self.assertRefused(data, "tracking code (head)")
+
+    def test_tamper_6_a_second_section_or_item_refuses(self):
+        second_section = self.recorded_page()
+        second_section["sections"].append(copy.deepcopy(second_section["sections"][0]))
+        second_item = self.recorded_page()
+        second_item["sections"][0]["elements"].append(
+            {"id": self.BLOCK, "type": "element", "meta": "custom-code"})
+        for name, data in (("second section", second_section), ("second item", second_item)):
+            with self.subTest(name):
+                self.assertRefused(data, "sections or items other than the one code block")
+
+    def test_tamper_7_an_extra_rule_appended_to_page_styles_refuses(self):
+        data = self.recorded_page()
+        data["pageStyles"] += "\n.some-made-up-rule{color:red}"
+        self.assertRefused(data, "page styles the build did not write")
+
+    def test_tamper_8_an_editor_rule_rewritten_to_a_foreign_id_refuses(self):
+        data = self.recorded_page()
+        data["pageStyles"] = data["pageStyles"].replace(self.POPUP, "hl_main_popup-made-up-foreign")
+        self.assertRefused(data, "page styles the build did not write")
+
+    def test_tamper_9_other_box_text_saved_in_both_places_refuses(self):
+        data = self.recorded_page()
+        box = ".some-made-up-box-rule{color:red}"
+        data["general"]["general"]["pageStyles"] = box
+        data["pageStyles"] = box + "\n" + data["pageStyles"]
+        self.assertRefused(data, "page styles the build did not write")
+
+    def test_tamper_10_block_css_background_image_and_extra_field_refuse(self):
+        css = self.recorded_page()
+        css["sections"][0]["elements"][2]["customCss"] = ["body{color:red}"]
+        image = self.recorded_page()
+        image["settings"]["settings"]["background"]["bgImage"]["value"]["url"] = "https://example.test/bg.png"
+        field = self.recorded_page()
+        field["settings"]["settings"]["madeUpField"] = "x"
+        for name, data, finding in (("block customCss", css, "item custom CSS"),
+                                    ("background image", image, "a background image or video"),
+                                    ("made-up field", field, "an unknown field (settings.settings.madeUpField)")):
+            with self.subTest(name):
+                self.assertRefused(data, finding)
