@@ -35,7 +35,8 @@ def post(action, data, signed=False, *, timeout=25):
         raise ValueError("Service request too large")
     msg = b"\n".join((b"ats.v2",action.encode(),stamp.encode(),payload))
     headers = {"Content-Type":"application/json","x-ats-time":stamp,
-               "x-ats-signature":hmac.new(key,msg,hashlib.sha256).hexdigest()}
+               "x-ats-signature":hmac.new(key,msg,hashlib.sha256).hexdigest(),
+               "User-Agent":"AdToText-Service/1.0"}
     req = urllib.request.Request(account["origin"]+"/api/ad-to-text/"+action,data=payload,headers=headers)
     edge = access_record(os.environ, role)
     if edge:

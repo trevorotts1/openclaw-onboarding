@@ -151,6 +151,22 @@ class TokenReadTests(unittest.TestCase):
                 self.assertNotIn(TOKEN, repr(vars(reply)))
                 self.assertNotIn(TOKEN, repr(reply))
 
+    def test_folder_list_route(self):
+        url = f"{BACKEND}/funnels/funnel/folder/list?locationId={LOCATION}&type=funnel"
+        transport, session = FakeTransport(), FakeSession(reply_for(url))
+        with patch.object(token_read, "_bound", return_value=transport), \
+                patch.object(token_read, "_SESSION", session):
+            reply = token_read.get(CLIENT, url)
+        self.assertEqual((reply.status, reply.url), (200, url))
+        self.assertEqual(reply.json(), {"ok": True})
+        self.assertEqual(session.calls[0][1], url)
+        for refused in (
+            f"{BACKEND}/funnels/funnel/folder/list?type=funnel",
+            f"{BACKEND}/funnels/funnel/folder/list?locationId={OTHER}&type=funnel",
+        ):
+            with self.subTest(url=refused):
+                self.refused_before_auth(refused)
+
     def test_refuses_redirect_without_following(self):
         for status in (301, 302, 303, 307, 308):
             with self.subTest(status=status):

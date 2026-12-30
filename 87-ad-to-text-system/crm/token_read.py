@@ -29,6 +29,7 @@ _ROUTES = (
     (_SERVICES, re.compile(r"/conversations-ai/employeeConfigs")),
     (_SERVICES, re.compile(rf"/ai-employees/employees/{_ID}")),
     (_BACKEND, re.compile(r"/funnels/funnel/list")),
+    (_BACKEND, re.compile(r"/funnels/funnel/folder/list")),
     (_BACKEND, re.compile(rf"/funnels/funnel/fetch/{_ID}")),
     (_BACKEND, re.compile(rf"/funnels/page/{_ID}")),
     (_BACKEND, re.compile(r"/funnels/builder/page/data")),
@@ -39,6 +40,7 @@ _LOCATION_ROUTES = {
     (_SERVICES, "/ai-employees/employees/dashboard/search"),
     (_SERVICES, "/conversations-ai/employeeConfigs"),
     (_BACKEND, "/funnels/funnel/list"),
+    (_BACKEND, "/funnels/funnel/folder/list"),
     (_BACKEND, "/funnels/domain/"),
     (_BACKEND, "/funnels/lookup/list"),
 }

@@ -143,7 +143,7 @@ def _public(client, plan, fragment, paused):
     from urllib.error import HTTPError
     from urllib.request import Request, build_opener
     from .guard import NoRedirect
-    request = Request(plan["url"], headers={"Cache-Control": "no-cache", "Accept": "text/html"})
+    request = Request(plan["url"], headers={"Cache-Control": "no-cache", "Accept": "text/html", "User-Agent": "AdToText-Service/1.0"})
     try:
         with build_opener(NoRedirect()).open(request, timeout=15) as response:
             if (response.status != 200 or response.geturl() != plan["url"]

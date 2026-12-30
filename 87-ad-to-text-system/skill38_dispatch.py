@@ -163,7 +163,7 @@ class MappedHook:
         # The capability supplies only this exact installation hook token. No gateway token.
         bearer=self._bearer(self.url)
         require(isinstance(bearer,str) and re.fullmatch('[!-~]{16,4096}',bearer),'missing hook authorization')
-        req=Request(self.url,data=_wire(turn.body),headers={'Content-Type':'application/json'},method='POST')
+        req=Request(self.url,data=_wire(turn.body),headers={'Content-Type':'application/json','User-Agent':'AdToText-Service/1.0'},method='POST')
         req.add_unredirected_header('Authorization','Bearer '+bearer)
         remaining=expires-time.time()
         require(remaining>0,'expired before dispatch')
