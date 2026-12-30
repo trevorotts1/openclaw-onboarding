@@ -33,7 +33,8 @@ def request_read(scope, operation, params):
     payload = {**scope, "operation": operation, "lookup": params,
                "sentAt": int(time.time()), "nonce": secrets.token_hex(24)}
     request = Request(url, data=json.dumps(signed(payload)).encode(),
-                      headers={"Content-Type": "application/json", "Accept": "application/json"})
+                      headers={"Content-Type": "application/json", "Accept": "application/json",
+                               "User-Agent": "AdToText-Service/1.0"})
     with build_opener(ProxyHandler({}), RefuseRedirect()).open(request, timeout=12) as response:
         require(response.status == 200)
         raw = response.read(2 * MAX_PAYLOAD + 1)

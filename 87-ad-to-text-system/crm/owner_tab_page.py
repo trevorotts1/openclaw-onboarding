@@ -7,6 +7,7 @@ from piece A's token reader and the existing JSON checkers stay unchanged.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -22,6 +23,7 @@ from .plan import https, identity
 
 _BACKEND = "https://backend.leadconnectorhq.com"
 _FRAGMENT_FILE = "approved-page-fragment.html"
+_SNAPSHOT_FILE = "owner-tab-other-sites-before.json"
 
 
 def _reply(client, url):
@@ -41,17 +43,14 @@ def _reply(client, url):
 def _folder_id(client, plan):
     """The funnel folder id for the exact approved folder name: one row, or refuse.
 
-    The folder list route is the captured funnel-folder list; it was not among the routes P0
-    probed, so its live acceptance is pending (journal piecec).
+    Outcome A (Dec 30 live GET): the token GET answers 200 with a root JSON array of folder rows,
+    each carrying _id, name, locationId, type and deleted.
     """
-    answer = client.api.request("GET", "/funnels/funnel/folder/list",
-                                query={"locationId": client.location, "type": "funnel"})
-    if not isinstance(answer, dict):
-        raise InstallationBlocked("The funnel folder inventory is unavailable")
-    lists = [key for key in ("folders", "data") if isinstance(answer.get(key), list)]
-    if len(lists) != 1:
+    location = native_id(client.location)
+    url = f"{_BACKEND}/funnels/funnel/folder/list?locationId={location}&type=funnel"
+    rows = _reply(client, url).json()
+    if not isinstance(rows, list):
         raise InstallationBlocked("The funnel folder inventory has an unknown shape")
-    rows = answer[lists[0]]
     found = []
     for row in rows:
         if (not isinstance(row, dict) or not isinstance(row.get("name"), str)
@@ -157,6 +156,36 @@ def _write_fragment(state, fragment):
     return str(path)
 
 
+def _write_snapshot(state, before):
+    """Keep the other sites on the host from before the Save for the Retry compare."""
+    path = state.path.with_name(_SNAPSHOT_FILE)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(before, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+    finally:
+        os.chmod(path, 0o600)
+
+
+def _load_snapshot(state):
+    """The other-sites snapshot from the card raise, or empty when no snapshot is present."""
+    path = state.path.with_name(_SNAPSHOT_FILE)
+    if not path.is_file():
+        return {}
+    try:
+        record = json.loads(path.read_text())
+    except Exception:
+        raise InstallationBlocked("The other-sites snapshot file cannot be read as JSON") from None
+    if (not isinstance(record, dict)
+            or any(not isinstance(key, str) or not isinstance(held, list)
+                   or any(not isinstance(step, list) or len(step) != 4 for step in held)
+                   for key, held in record.items())):
+        raise InstallationBlocked("The other-sites snapshot file has an unknown shape")
+    return {key: [tuple(step) for step in held] for key, held in record.items()}
+
+
 def _installed_chrome():
     """The installed Chrome binary; nothing is downloaded."""
     candidates = []
@@ -252,18 +281,19 @@ def draft_page(bridge, plan, fragment, seo, state, *, location, origin, names, p
         if "fragmentDigest" in plan and digest(code) != plan.get("fragmentDigest"):
             raise InstallationBlocked("The saved Code digest differs from the frozen plan fragmentDigest")
         _compare_seo(seo, record_reply.json(), data_reply.json())
-        # Plan 4.2: the editor's Custom CSS box read has no proven page-data equivalent. The
-        # customCss expectation inside _check_saved passed only over page-data customCss arrays.
-        raise InstallationBlocked(
-            "The page is not adopted: the editor's Custom CSS box cannot be read in owner-tab mode and its "
-            "page-data customCss equivalent is unproven (plan 4.2); nothing was changed")
+        bridge.saved_page_data = checked
+        return {"id": page_id, "contentDigest": content, "codeElementId": native_id(block["id"])}
 
     def content_write(_key):
+        keywords = ", ".join(seo["keywords"])
         raise WriteRefused(
             f'Make the page: in the CRM open Sites, then Funnels, folder "{plan["folder"]}", funnel "{plan["name"]}", '
             f'step "{names["step"]}", press Edit, add one Code block, open its Code editor, paste the exact '
-            f"contents of {fragment_file} into the Code editor, save, set the SEO fields, then press Retry "
-            "in Command Center. Paste that file and nothing typed by hand.")
+            f"contents of {fragment_file} into the Code editor, save, set the SEO fields to these exact "
+            f'approved values: title "{seo["title"]}"; description "{seo["description"]}"; '
+            f'author "{seo["author"]}"; canonical "{seo["canonical"]}"; '
+            f'keywords "{keywords}", then press Retry in Command Center. '
+            "Paste that file and nothing typed by hand.")
 
     pre = _read_step(bridge, plan, names, page_target, origin, location)
     step_intent = {"funnelId": pre["funnelId"] if pre else None, "name": names["step"],
@@ -297,10 +327,10 @@ def attach_domain(client, plan, bindings, state):
         if entry.get("state") != "observed" or entry.get("id") != bindings[key]:
             raise InstallationBlocked("Only a newly journaled campaign page can be connected to a domain")
     record_domain_api(client, plan, bindings)
+    before = _load_snapshot(state)
     capture = domain_capture(client, plan, bindings)
     intent = write_intent(capture)
     host = https(plan["url"]).hostname
-    before = {}
     click = (f'Connect the domain: in the CRM open Sites, then Funnels, folder "{plan["folder"]}", '
              f'funnel "{plan["name"]}", step "{plan["name"]} SMS", open Settings, under Connected domain choose '
              f'"{host}" and press Save, then press Retry in Command Center.')
@@ -311,5 +341,9 @@ def attach_domain(client, plan, bindings, state):
     def write(_key):
         raise WriteRefused(click)
 
-    return state.apply(_OPERATION, intent, write, observe, ("url", "domainId"),
-                       known_id=bindings["funnelId"])
+    try:
+        return state.apply(_OPERATION, intent, write, observe, ("url", "domainId"),
+                           known_id=bindings["funnelId"])
+    except WriteRefused:
+        _write_snapshot(state, before)
+        raise
