@@ -48,6 +48,10 @@ role knowledge live where each layer places them.
    the specialist's role file still carries the knowledge (Layer B). If the client
    names the skill or types its slash command, that path still works.
 
+6. **Never pick a skill that is not installed or cannot start.** A skill that is not installed or cannot start is never picked; the agent says which skill the job belongs to and why it cannot run.
+
+7. **Drama and microdrama belong to Skill 75.** Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
+
 ---
 
 ## The four layers (how the doctrine is realized)

@@ -190,6 +190,8 @@ When a persona is present, this file is subordinate to it.
 
 ## 9. Standard Operating Procedures
 
+> **Routing:** Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
+
 ### SOP 1 -- Script-to-Storyboard Translation
 
 **When to run:** For every script entering the video production pipeline

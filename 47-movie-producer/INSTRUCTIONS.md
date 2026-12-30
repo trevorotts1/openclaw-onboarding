@@ -71,6 +71,8 @@ OpenMontage tree (`OPENMONTAGE_PINNED_SHA` in `install.sh`, commit
 `ce11f6a`). Run `ls pipeline_defs/` in the clone to confirm — this table is
 generated from that tree, not invented. There are **13** pipelines.
 
+Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system. A drama request is not a pipeline choice here: it belongs to Skill 75 and never to a mini-movie skill or any other system.
+
 | Brief type | Pipeline (`pipeline_defs/…`) | Cost |
 |---|---|---|
 | Documentary / educational / history — retrieval-first montage of real public-domain footage | `documentary-montage.yaml` | Free (public-domain stock) |
