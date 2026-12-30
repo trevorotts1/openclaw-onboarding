@@ -7,6 +7,7 @@ from piece A's token reader and the existing JSON checkers stay unchanged.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -21,6 +22,8 @@ from .plan import https, identity
 
 _BACKEND = "https://backend.leadconnectorhq.com"
 _FRAGMENT_FILE = "approved-page-fragment.html"
+_FOLDER_FILE = "owner-tab-folder-list.json"
+_FOLDER_SOURCE = "owner-tab-read"
 
 
 def _reply(client, url):
@@ -37,20 +40,57 @@ def _reply(client, url):
     return reply
 
 
-def _folder_id(client, plan):
-    """The funnel folder id for the exact approved folder name: one row, or refuse.
-
-    The folder list route is the captured funnel-folder list; it was not among the routes P0
-    probed, so its live acceptance is pending (journal piecec).
-    """
-    answer = client.api.request("GET", "/funnels/funnel/folder/list",
-                                query={"locationId": client.location, "type": "funnel"})
+def _folder_rows(answer):
+    """The folder rows of a list answer: the measured root array or the old folders/data key."""
+    if isinstance(answer, list):
+        return answer
     if not isinstance(answer, dict):
         raise InstallationBlocked("The funnel folder inventory is unavailable")
     lists = [key for key in ("folders", "data") if isinstance(answer.get(key), list)]
     if len(lists) != 1:
         raise InstallationBlocked("The funnel folder inventory has an unknown shape")
-    rows = answer[lists[0]]
+    return answer[lists[0]]
+
+
+def _owner_tab_folder_rows(state):
+    """Plan 4.1 weaker read: the folder list answer from the owner's tab, labelled owner-tab-read.
+
+    Private file beside the journal: {"source": "owner-tab-read", "answer": <folder list answer>}.
+    """
+    path = state.path.with_name(_FOLDER_FILE)
+    if not path.is_file():
+        raise InstallationBlocked(
+            "The owner-tab-read funnel folder list file is missing beside the journal; stop")
+    try:
+        record = json.loads(path.read_text())
+    except Exception:
+        raise InstallationBlocked(
+            "The owner-tab-read funnel folder list file cannot be read as JSON") from None
+    if not isinstance(record, dict) or record.get("source") != _FOLDER_SOURCE:
+        raise InstallationBlocked(
+            'The owner-tab-read funnel folder list file is not labelled "source": "owner-tab-read"')
+    return _folder_rows(record.get("answer"))
+
+
+def _folder_id(client, plan, state):
+    """The funnel folder id for the exact approved folder name: one row, or refuse.
+
+    Outcome B (Dec 30 live GET): the one token GET answered 200 with a bare JSON array whose
+    row fields were not measured, so the token answer is not a proven machine read. The token
+    GET is still tried; on refusal or an unrecognised shape the same answer is read from the
+    private owner-tab-read file beside the journal and labelled source owner-tab-read.
+    """
+    location = native_id(client.location)
+    url = f"{_BACKEND}/funnels/funnel/folder/list?locationId={location}&type=funnel"
+    try:
+        answer = _reply(client, url).json()
+        if not isinstance(answer, dict):
+            raise InstallationBlocked("The funnel folder inventory is unavailable")
+        rows = _folder_rows(answer)
+        source = "token-read"
+    except InstallationBlocked:
+        rows = _owner_tab_folder_rows(state)
+        source = _FOLDER_SOURCE
     found = []
     for row in rows:
         if (not isinstance(row, dict) or not isinstance(row.get("name"), str)
@@ -62,10 +102,10 @@ def _folder_id(client, plan):
             found.append(identifier)
     if len(found) != 1:
         raise InstallationBlocked(f'The approved folder "{plan["folder"]}" is absent or not unique')
-    return found[0]
+    return found[0], source
 
 
-def _read_step(client, plan, names, page_target, origin, location):
+def _read_step(client, plan, names, page_target, origin, location, state):
     """Plan 1.1 steps 1-2. None while the campaign funnel or its step is not there yet."""
     rows = _inventory(client).values()
     named = [row for row in rows if row.get("name") == plan["name"]]
@@ -74,7 +114,7 @@ def _read_step(client, plan, names, page_target, origin, location):
     if len(named) != 1 or named[0].get("type") != "funnel":
         raise InstallationBlocked("The campaign funnel name is not unique or the row is not a funnel")
     funnel = named[0]
-    folder_id = _folder_id(client, plan)
+    folder_id, folder_source = _folder_id(client, plan, state)
     funnel_id = native_id(funnel.get("_id"))
     # Plan 4.4 stand-in: the exact campaign funnel, in the approved folder, not on a live host.
     require_unbound_funnel(client, plan, folder_id, funnel_id)
@@ -105,7 +145,8 @@ def _read_step(client, plan, names, page_target, origin, location):
     page_id = native_id(pages[0]) if pages else None
     step_url = (f"{origin}/v2/location/{location}/funnels-websites/funnels/{funnel_id}"
                 f"/steps/{step_id}/overview")
-    return {"folderId": folder_id, "funnelId": funnel_id, "stepId": step_id,
+    return {"folderId": folder_id, "folderSource": folder_source,
+            "funnelId": funnel_id, "stepId": step_id,
             "pageId": page_id, "stepUrl": step_url}
 
 
@@ -206,7 +247,7 @@ def draft_page(bridge, plan, fragment, seo, state, *, location, origin, names, p
     adopted = {}
 
     def step_read(_saved, _key):
-        found = _read_step(bridge, plan, names, page_target, origin, location)
+        found = _read_step(bridge, plan, names, page_target, origin, location, state)
         if found is None:
             return None
         adopted.update(found)
@@ -219,7 +260,7 @@ def draft_page(bridge, plan, fragment, seo, state, *, location, origin, names, p
             "Retry in Command Center.")
 
     def shell_read(_saved, _key):
-        found = _read_step(bridge, plan, names, page_target, origin, location)
+        found = _read_step(bridge, plan, names, page_target, origin, location, state)
         if found is None or found["pageId"] is None:
             return None
         adopted.update(found)
@@ -232,7 +273,7 @@ def draft_page(bridge, plan, fragment, seo, state, *, location, origin, names, p
             f'step "{names["step"]}", press Edit, then Create from blank, then press Retry in Command Center.')
 
     def content_read(_saved, _key):
-        found = _read_step(bridge, plan, names, page_target, origin, location)
+        found = _read_step(bridge, plan, names, page_target, origin, location, state)
         if found is None or found["pageId"] is None:
             return None
         adopted.update(found)
@@ -265,13 +306,13 @@ def draft_page(bridge, plan, fragment, seo, state, *, location, origin, names, p
             f"contents of {fragment_file} into the Code editor, save, set the SEO fields, then press Retry "
             "in Command Center. Paste that file and nothing typed by hand.")
 
-    pre = _read_step(bridge, plan, names, page_target, origin, location)
+    pre = _read_step(bridge, plan, names, page_target, origin, location, state)
     step_intent = {"funnelId": pre["funnelId"] if pre else None, "name": names["step"],
                    "path": page_target.path}
     step = state.apply("step", step_intent, step_write, step_read, ("stepUrl",))
     shell = state.apply("page-shell", {"stepId": step["id"]}, shell_write, shell_read, ("editorUrl",))
-    bindings = {"funnelFolderId": adopted["folderId"], "funnelId": adopted["funnelId"],
-                "stepId": step["id"], "pageId": shell["id"]}
+    bindings = {"funnelFolderId": adopted["folderId"], "funnelFolderSource": adopted["folderSource"],
+                "funnelId": adopted["funnelId"], "stepId": step["id"], "pageId": shell["id"]}
     content = hashlib.sha256(fragment.encode()).hexdigest()
     stored = state.apply("page-content", {**bindings, "digest": digest([content, seo])},
                          content_write, content_read, ("contentDigest", "codeElementId"),
