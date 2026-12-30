@@ -36,11 +36,13 @@ _section "X2 — Meta-gate: no new ungated proxy writers"
 # Check for any new literal status:done WRITES (assignments) NOT in the known gated files.
 # We specifically look for assignment patterns ("status" = "done" or .status = "done"),
 # NOT read/filter patterns (select(.status == "done"), status == "done" comparisons).
+# A whole-line comment is prose, never a write, so comment lines are dropped first.
 _STATUS_DONE_HITS=$(grep -rn '["'"'"']status["'"'"'].*[=:][^=].*["'"'"']done["'"'"']\|\.status\s*=\s*["'"'"']done["'"'"']' \
   "$REPO_ROOT/23-ai-workforce-blueprint/scripts/" \
   "$REPO_ROOT/32-command-center-setup/scripts/" \
   "$REPO_ROOT/37-zhc-closeout/scripts/" \
   --include="*.sh" --include="*.py" 2>/dev/null | \
+  grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | \
   grep -v "# gated\|# GATED\|gated_done\|verif\|gate_pass\|gate pass\|gate PASS\|_GATE\|GATE_\|verify\|verifying\|TEST\|test\|_test\|expected\|# allowed\|closeoutStatus\|buildComplete\|closeout_status\|converge_status\|blocked\|wiringStatus\|_CONVERGE_STATUS\|CONVERGE_STATUS\|_new_status\|new_status\|dept_done\|_build_complete\|# B2\|# C2\|# C3\|# B5\|select(\|jq \|rl_status\|sop_status\|commsAutomation\|msg=.*done\|log.*done\|echo.*done\|print.*done\|help=\|\"status\"\s*in\s*\|IN(" \
   || true)
 
@@ -53,9 +55,16 @@ fi
 
 # Check for .onboarding-version WRITES outside update-skills.sh
 # (reads via cat/tr/open/read/path reference are allowed — only echo/write/open-for-write are flagged)
+# Not writers: whole-line comments; test fixtures under tests/, scripts/tests/ and
+# scripts/test-*.sh (they write the stamp only into throw-away temp dirs); and the
+# known readers/copiers that carry the existing stamp without writing it —
+# shared-utils/box_version_report.py, 02-back-yourself-up-protocol/scripts/full-backup.sh,
+# scripts/skills-rollback.sh.
 _STAMP_HITS=$(grep -rn '\.onboarding-version' "$REPO_ROOT" \
   --include="*.sh" --include="*.py" 2>/dev/null | \
-  grep -v "update-skills.sh\|check-updates.sh\|force-update.sh\|install.sh\|skill-content-hash.sh\|DONE-IS-GATED\|test-ungated\|test-fleet-refresh\|fleet_refresh_runner\|# read\|cat \|read \|tr \|legacy\|_LEGACY\|LEGACY_MARKER\|verify\|VERIFY\|v_file\|path\|open(" \
+  grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | \
+  grep -vF -e "$REPO_ROOT/tests/" -e "$REPO_ROOT/scripts/tests/" -e "$REPO_ROOT/scripts/test-" | \
+  grep -v "update-skills.sh\|check-updates.sh\|force-update.sh\|install.sh\|skill-content-hash.sh\|DONE-IS-GATED\|test-ungated\|test-fleet-refresh\|fleet_refresh_runner\|# read\|cat \|read \|tr \|legacy\|_LEGACY\|LEGACY_MARKER\|verify\|VERIFY\|v_file\|path\|open(\|box_version_report.py\|full-backup.sh\|skills-rollback.sh" \
   || true)
 
 if [ -n "$_STAMP_HITS" ]; then
@@ -484,8 +493,19 @@ IDXEOF
 }
 BSEOF
 
+  # Seed the on-disk departments tree the refresh measures through (DEFECT #5:
+  # rolesDone is DISK TRUTH — one role folder with a how-to.md each), and keep
+  # the run on the sandbox's own HOME (HOME="$_C4_SANDBOX" below) so it never
+  # reads a real box's ~/.openclaw tree.
+  for _role in operations-director ops-analyst ops-coordinator; do
+    mkdir -p "$_C4_SANDBOX/.openclaw/workspace/departments/operations/$_role"
+    printf '# %s\n\nRole how-to for the C4 sandbox.\n' "$_role" \
+      > "$_C4_SANDBOX/.openclaw/workspace/departments/operations/$_role/how-to.md"
+  done
+
   # Run in --strict mode (default). The dept has role NAMES but library/wiring
   # are NOT done -> status must NOT flip to done.
+  HOME="$_C4_SANDBOX" \
   WORKFORCE_INDEX_PATH="$_C4_SANDBOX/_index.json" \
   WORKFORCE_BUILD_STATE_PATH="$_C4_SANDBOX/.workforce-build-state.json" \
     python3 "$REFRESH_PY" --strict >/dev/null 2>&1 || true
@@ -516,6 +536,7 @@ d['departments']['operations']['wiringStatus']='done'
 json.dump(d, open(p,'w'), indent=2)
 " 2>/dev/null
 
+  HOME="$_C4_SANDBOX" \
   WORKFORCE_INDEX_PATH="$_C4_SANDBOX/_index.json" \
   WORKFORCE_BUILD_STATE_PATH="$_C4_SANDBOX/.workforce-build-state.json" \
     python3 "$REFRESH_PY" --strict >/dev/null 2>&1 || true
@@ -537,6 +558,7 @@ d['departments']['operations']['roleLibraryFilled']=False
 json.dump(d, open(p,'w'), indent=2)
 " 2>/dev/null
 
+  HOME="$_C4_SANDBOX" \
   WORKFORCE_INDEX_PATH="$_C4_SANDBOX/_index.json" \
   WORKFORCE_BUILD_STATE_PATH="$_C4_SANDBOX/.workforce-build-state.json" \
     python3 "$REFRESH_PY" --counts-only >/dev/null 2>&1 || true
