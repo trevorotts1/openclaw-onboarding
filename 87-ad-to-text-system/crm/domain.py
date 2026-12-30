@@ -431,6 +431,39 @@ def read_domain(client, page, ui, plan, bindings, before=None):
     return None
 
 
+def read_domain_api(client, plan, bindings, before=None):
+    """Owner-tab mode: the same read from the approved token GETs, with no browser.
+
+    The screen-only checks of read_domain (the stored expect_ steps replayed on the
+    page, the visible tenant and the page URL) have no equivalent here. The three
+    native JSON answers keep every check of _reconcile, _lookup and _clearance.
+    """
+    if os.environ.get("AD_TO_TEXT_CRM_SCREEN", "").strip().lower() != "owner-tab":
+        raise InstallationBlocked("The token domain read is only for owner-tab mode")
+    capture = domain_capture(client, plan, bindings)
+    record = {name: _api_answer(client, url) for name, url in _sources(client, capture).items()}
+    assigned = _reconcile(client, plan, capture, record, before)
+    if assigned:
+        _lookup_api(client, capture)
+        if before:
+            _others_unchanged(client, before, capture["domainId"])
+        return {"id": capture["funnelId"], "domainId": capture["domainId"], "url": capture["url"]}
+    return None
+
+
+def _api_answer(client, url):
+    """One approved token GET as the screen-shaped JSON; refusals stay InstallationBlocked."""
+    from . import token_read
+    reply = token_read.get(client, url)
+    if (reply.status != 200 or reply.request.method != "GET" or reply.request.redirected_from
+            or reply.from_service_worker or reply.url != url):
+        raise InstallationBlocked("Domain evidence did not come directly from the approved native GET")
+    try:
+        return reply.json()
+    except Exception:
+        raise InstallationBlocked("The native CRM read answer could not be read as JSON") from None
+
+
 def bind_domain(client, page, ui, plan, bindings, state):
     if not publication_permitted(plan):
         raise InstallationBlocked(
@@ -642,17 +675,10 @@ def _reconcile(client, plan, capture, record, before=None):
     return target.get("domainId") == capture["domainId"]
 
 
-def _lookup(page, ui, client, capture):
-    # The settings view does not emit the route lookup. Independently reopen
-    # the approved step overview and observe its location-scoped native GET.
+def _lookup_answer(client, capture, data):
+    """The JSON checks on the native route lookup answer, shared by the page and token reads."""
     funnel, step = capture["funnelId"], capture["stepId"]
-    overview = capture["settingsUrl"].removesuffix("/settings") + f"/steps/{step}/overview"
-    source = f"{_BACKEND}lookup/list?funnelId={funnel}&locationId={client.location}"
-    if capture["inventory"].get("lookup") != source:
-        raise InstallationBlocked("The native route lookup must be captured for this exact funnel")
-    workspace = {"location_id": client.location, "location_name": client.location_name, "start_url": overview}
-    record = _load(page, ui, workspace, {"routes": source})
-    rows = record["routes"].get("data")
+    rows = data.get("data") if isinstance(data, dict) else None
     if not isinstance(rows, list) or any(not isinstance(row, dict) or row.get("locationId") != client.location
                                         or row.get("funnelId") != funnel for row in rows):
         raise InstallationBlocked("The independently reopened campaign route is unavailable")
@@ -663,6 +689,27 @@ def _lookup(page, ui, client, capture):
             or selected[0].get("type") != "step" or selected[0].get("action") is not None
             or selected[0].get("domain") != capture["host"] or selected[0].get("path") != capture["path"]):
         raise InstallationBlocked("Native step lookup did not return the exact selected hostname and path")
+
+
+def _lookup(page, ui, client, capture):
+    # The settings view does not emit the route lookup. Independently reopen
+    # the approved step overview and observe its location-scoped native GET.
+    funnel, step = capture["funnelId"], capture["stepId"]
+    overview = capture["settingsUrl"].removesuffix("/settings") + f"/steps/{step}/overview"
+    source = f"{_BACKEND}lookup/list?funnelId={funnel}&locationId={client.location}"
+    if capture["inventory"].get("lookup") != source:
+        raise InstallationBlocked("The native route lookup must be captured for this exact funnel")
+    workspace = {"location_id": client.location, "location_name": client.location_name, "start_url": overview}
+    record = _load(page, ui, workspace, {"routes": source})
+    _lookup_answer(client, capture, record["routes"])
+
+
+def _lookup_api(client, capture):
+    """The route lookup over its token GET, with the same captured-record and JSON checks."""
+    source = f"{_BACKEND}lookup/list?funnelId={capture['funnelId']}&locationId={client.location}"
+    if capture["inventory"].get("lookup") != source:
+        raise InstallationBlocked("The native route lookup must be captured for this exact funnel")
+    _lookup_answer(client, capture, _api_answer(client, source))
 
 
 def _clearance(client, capture, linked, root):
