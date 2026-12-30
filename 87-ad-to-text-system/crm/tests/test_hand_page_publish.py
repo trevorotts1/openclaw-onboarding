@@ -613,6 +613,16 @@ class HandPagePublishTests(unittest.TestCase):
                              (True, "owner-seen", 2))
             self.assertEqual(self.step()["id"], "page1")
 
+    def test_owner_tab_mode_name_is_read_exact(self):
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "owner-tab"}):
+            self.assertTrue(publication._owner_tab())
+        for value in (" owner-tab", "owner-tab ", "OWNER-TAB", "Owner-Tab", "owner-tab\n", "", "other"):
+            with self.subTest(value=value), patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": value}):
+                self.assertFalse(publication._owner_tab())
+        with patch.dict(os.environ):
+            os.environ.pop("AD_TO_TEXT_CRM_SCREEN", None)
+            self.assertFalse(publication._owner_tab())
+
     def test_it_never_clicks_and_still_needs_the_owner(self):
         with self.assertRaisesRegex(InstallationBlocked, "has not approved"):
             self.step()  # a page already live is not accepted without the yes
