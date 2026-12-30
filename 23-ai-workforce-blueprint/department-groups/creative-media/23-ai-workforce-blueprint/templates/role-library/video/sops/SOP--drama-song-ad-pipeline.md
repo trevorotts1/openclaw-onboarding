@@ -9,6 +9,8 @@
 **Skill:** 75-drama-song-ad-factory (both distributions; one canonical methodology, two runtime adapters)
 **Last updated:** 2026-11-11 (one question per message; lip-sync share of runtime; no automatic paid retry)
 
+> **Routing:** Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
+
 > **Cost profile:** Every paid call goes through Skill 74 only, on the client's own key, with a recorded ceiling first. Operator keys are never used for client work. Skill 74 in shadow mode stops the pipeline before the choice card's approval.
 
 ---

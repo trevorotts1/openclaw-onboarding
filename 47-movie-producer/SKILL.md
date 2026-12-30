@@ -1,7 +1,7 @@
 ---
 name: movie-producer
 description: Autonomous multi-pipeline video production (the Movie Producer skill) using the OpenMontage agentic engine — real-footage documentary montage (free, zero-key), or Kie.AI-powered image/video generation. Operates on the client's own optional API keys only.
-version: v15.2.32
+version: v15.2.33
 ---
 
 # Movie Producer — Automated Video Production (Skill 47)
@@ -44,6 +44,8 @@ Autonomous, multi-pipeline video production driven by the OpenMontage engine —
 - A client asks for a full finished video produced from a brief, script, or outline (not just a clip or social media short — use Skill 25/27/28 for those).
 - A client wants a free documentary-style montage assembled from public-domain real footage.
 - A client's Kie.AI key is configured and they want a generated video asset.
+
+**Drama requests are not this skill.** Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
 
 ## Handoff boundaries
 
