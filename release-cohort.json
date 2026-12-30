@@ -1,8 +1,8 @@
 {
   "onb_sha": "f679871050ec6aab73427eb3e88532cf72bcec29",
-  "cc_sha": "ba217f41ad710a2827c98bb32dc163eee325468b",
+  "cc_sha": "d8f87c6bc0a8c35da4b909a5cb2d29644e63dacf",
   "onb_version": "v28.0.28",
-  "cc_version": "v8.0.107",
+  "cc_version": "v8.0.108",
   "contract": "1.1.0",
   "sources": {
     "onboarding": {
@@ -14,9 +14,9 @@
       "sha": "0b709be61abac41f188f857f41f4755945fa3321"
     },
     "command_center": {
-      "version": "v8.0.107",
-      "tag_object_sha": "cae9964040ebf2439ffa17c228caa2e8bfca383a",
-      "sha": "ba217f41ad710a2827c98bb32dc163eee325468b"
+      "version": "v8.0.108",
+      "tag_object_sha": "967b676112affd09c85408107bb7e804f7940130",
+      "sha": "d8f87c6bc0a8c35da4b909a5cb2d29644e63dacf"
     },
     "shared_launch_contract": {
       "launch_plan": "U-CONTRACT v1",
