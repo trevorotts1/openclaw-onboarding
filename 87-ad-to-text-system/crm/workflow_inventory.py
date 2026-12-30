@@ -19,8 +19,9 @@ MAX_ROWS = 10000
 MAX_PARALLEL = 4
 DEADLINE_SECONDS = 45
 REASONS = frozenset({
-    'page-error-429', 'page-error-5xx', 'page-auth', 'page-no-answer', 'count-changed',
-    'rows-short', 'wrong-account', 'offset', 'scans-differ', 'settings', 'sign-in',
+    'page-error-429', 'page-error-4xx', 'page-error-5xx', 'page-auth', 'page-no-answer',
+    'count-changed', 'rows-short', 'wrong-account', 'offset', 'scans-differ', 'settings',
+    'sign-in', 'other',
 })
 
 
@@ -51,6 +52,8 @@ def _answer_reason(answer):
             return 'page-error-429'
         if type(code) is int and code >= 500:
             return 'page-error-5xx'
+        if type(code) is int and 400 <= code < 500:
+            return 'page-error-4xx'
         return 'page-no-answer'
     return None
 
@@ -172,8 +175,15 @@ def _child():
         raise _Refused('settings') from None
     except (ValueError, TypeError):
         raise _Refused('settings') from None
-    _, paths, *_ = load_engine()
+    try:
+        _, paths, *_ = load_engine()
+    except InstallationBlocked as failure:
+        # skill44.require uses this exact text when the refresh-token connection is missing.
+        if 'missing managed workflow connection' not in str(failure):
+            raise
+        raise _Refused('sign-in') from None
     from cli_anything.gohighlevel.internal import transport as sdk_transport
+    from cli_anything.gohighlevel.internal.adapter_types import AdapterError
     from types import SimpleNamespace
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args, **kwargs):
@@ -203,11 +213,18 @@ def _child():
         raise _Refused('settings') from None
     _blocked(binding['scope']['locationId']==location and binding['observed']['providerCompanyId']==company, 'settings')
     transport=sdk_transport.InternalTransport()
-    bind_transport(transport,binding,scope=binding['scope'],permission=binding['permissionRevision'],
-                   company=company,tenant=os.environ.get('AD_TO_TEXT_TENANT_ID'),
-                   installation=os.environ.get('AD_TO_TEXT_INSTALLATION_ID'))
+    try:
+        bind_transport(transport,binding,scope=binding['scope'],permission=binding['permissionRevision'],
+                       company=company,tenant=os.environ.get('AD_TO_TEXT_TENANT_ID'),
+                       installation=os.environ.get('AD_TO_TEXT_INSTALLATION_ID'))
+    except InstallationBlocked:
+        raise _Refused('sign-in') from None
     def fetch(path):
-        return transport._do_request('GET', path, None, transport.get_token())
+        try:
+            token = transport.get_token()
+        except (InstallationBlocked, AdapterError):
+            raise _Refused('sign-in') from None
+        return transport._do_request('GET', path, None, token)
     # Installed SDK versions use a module-local Session instead of
     # requests.request. Both paths must use the same scoped GET guard.
     session = getattr(sdk_transport, "_SESSION", None)
@@ -225,12 +242,17 @@ def _child():
     print(json.dumps(result, separators=(',', ':')))
 
 
-if __name__ == '__main__':
+def main():
     try:
         _blocked(sys.argv[1:] == ['--child'])
         _child()
     except Exception as failure:
         # The parent never forwards stderr or raw provider output to logs.
-        reason = failure.reason if isinstance(failure, _Refused) and failure.reason in REASONS else 'sign-in'
+        reason = failure.reason if isinstance(failure, _Refused) and failure.reason in REASONS else 'other'
         sys.stdout.write(reason)
-        sys.exit(1)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

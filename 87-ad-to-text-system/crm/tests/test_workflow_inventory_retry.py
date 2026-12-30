@@ -1,7 +1,11 @@
 """Offline tests for retrying empty page reads and naming the failed condition."""
+import io
+import json
+import os
 import subprocess
 import sys
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -70,7 +74,7 @@ class RetryAndReason(unittest.TestCase):
                                      ({'_error': True, 'http_code': 429}, 'page-error-429', [2, 2]),
                                      ({'_error': True, 'http_code': 503}, 'page-error-5xx', [1, 2]),
                                      ({'_error': True, 'http_code': None}, 'page-no-answer', [1, 2]),
-                                     ({'_error': True, 'http_code': 404}, 'page-no-answer', [1, 2])):
+                                     ({'_error': True, 'http_code': 404}, 'page-error-4xx', [1, 2])):
             calls, sleeps = [], []
             def fetch(path):
                 calls.append(path)
@@ -100,6 +104,33 @@ class RetryAndReason(unittest.TestCase):
                               input='not-json', cwd=str(root), text=True, capture_output=True, timeout=30, check=False)
         self.assertNotEqual(done.returncode, 0)
         self.assertEqual(done.stdout, 'settings')
+
+    def test_404_page_answer_prints_page_error_4xx(self):
+        for code in (400, 404, 422):
+            self.assertEqual(inv._answer_reason({'_error': True, 'http_code': code}), 'page-error-4xx')
+
+    def test_unexpected_child_failure_prints_other(self):
+        out = io.StringIO()
+        with patch.object(inv, '_child', side_effect=RuntimeError('code defect')), \
+             patch.object(sys, 'argv', ['crm.workflow_inventory', '--child']), \
+             redirect_stdout(out):
+            self.assertEqual(inv.main(), 1)
+        self.assertEqual(out.getvalue(), 'other')
+
+    def test_child_prints_sign_in_only_for_missing_connection(self):
+        request = json.dumps({'location': 'loc', 'company': 'co', 'reference': 'ref', 'binding': {}})
+        for error, word in ((InstallationBlocked('Skill 44: missing managed workflow connection'), 'sign-in'),
+                            (InstallationBlocked('Skill 44: install the managed workflow engine'), 'other'),
+                            (RuntimeError('code defect'), 'other')):
+            out = io.StringIO()
+            with self.subTest(error=str(error)), \
+                 patch.dict(os.environ, {'GOHIGHLEVEL_LOCATION_ID': 'loc'}, clear=True), \
+                 patch.object(sys, 'stdin', io.StringIO(request)), \
+                 patch.object(sys, 'argv', ['crm.workflow_inventory', '--child']), \
+                 patch('crm.skill44.load_engine', side_effect=error), \
+                 redirect_stdout(out):
+                self.assertEqual(inv.main(), 1)
+            self.assertEqual(out.getvalue(), word)
 
 
 if __name__ == '__main__':
