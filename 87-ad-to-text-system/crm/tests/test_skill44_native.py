@@ -1274,3 +1274,18 @@ class OwnerTabFolderIdTests(unittest.TestCase):
                 "https://app.example.test", self.LOC, self.state)
         self.assertEqual(found["folderId"], "folder1")
         self.assertEqual(found["folderSource"], "owner-tab-read")
+
+
+class OwnerTabModeReadTests(unittest.TestCase):
+    """Mode name read exact: only the exact value owner-tab turns owner-tab mode on."""
+
+    def test_only_exact_owner_tab_turns_mode_on(self):
+        from crm.native import _owner_tab
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "owner-tab"}):
+            self.assertTrue(_owner_tab())
+        for value in (" owner-tab", "owner-tab ", "OWNER-TAB", "Owner-Tab", "owner-tab\n", "", "other"):
+            with self.subTest(value=value), patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": value}):
+                self.assertFalse(_owner_tab())
+        with patch.dict(os.environ):
+            os.environ.pop("AD_TO_TEXT_CRM_SCREEN", None)
+            self.assertFalse(_owner_tab())
