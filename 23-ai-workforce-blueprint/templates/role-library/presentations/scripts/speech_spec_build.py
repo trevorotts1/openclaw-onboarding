@@ -29,7 +29,7 @@ def build_spec(speech_path, intake_path=None, arc_path=None):
         k=(sk or "UNKNOWN").upper()
         return ov.get(k) or STAGE_LABELS.get(k,"Main Content")
     dt=data.get("deck_title","Presenter's Speech")
-    w=data.get("wpm",130)
+    w=data.get("wpm",140)
     spec={"deck_title":dt,"owner_name":intake.get("owner_name")or intake.get("client_name")or"the presenter","company_name":intake.get("company_name")or intake.get("owner_name")or"the company","duration_min":intake.get("DURATION_MIN")or intake.get("duration_min")or 60,"tone":intake.get("TONE")or intake.get("tone")or"Credible, warm, direct","hook":intake.get("HOOK")or intake.get("hook")or"","spoken_rate_wpm":int(intake.get("SPOKEN_RATE_WPM")or intake.get("spoken_rate_wpm")or w),"brand":intake.get("brand")or{}}
     slides=data["slides"]
     if not slides: return {},"no slides parsed"

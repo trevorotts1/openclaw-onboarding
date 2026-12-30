@@ -222,7 +222,7 @@ def word_count(text):
     return len([w for w in re.split(r"\s+", stripped.strip()) if w])
 
 
-def parse_speech(md_text, default_wpm=130):
+def parse_speech(md_text, default_wpm=140):
     """Parse PRESENTERS-SPEECH.md into a dict: {meta, wpm, deck_title, slides[...]}.
 
     Each slide: {no, headline, stage, kind, budget, actual, seconds, blocks[...]}

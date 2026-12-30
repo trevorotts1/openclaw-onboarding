@@ -60,6 +60,27 @@ CHECKER = REPO / CHECKER_REL
 CANONICAL_KIE = REPO / CANONICAL_TREE / "kie_generate.py"
 MIRROR_KIE = REPO / MIRROR_TREE / "kie_generate.py"
 
+# CHECKS CLEANUP 2026-12-10: the presentations-drift-gates guard was removed on
+# purpose (Trevor: keep lean; protects skill output quality, not client boxes).
+# REMOVED-CHECKS.md is the record. A case that used to demand the guard in CI
+# now asserts that decision is still recorded there.
+REMOVED_CHECKS = REPO / "REMOVED-CHECKS.md"
+KEEP_LEAN_REASON = "Trevor: keep lean; protects skill output quality, not client boxes"
+
+
+def _assert_keep_lean_decision_recorded(*names: str) -> None:
+    assert REMOVED_CHECKS.is_file(), f"missing {REMOVED_CHECKS}"
+    text = REMOVED_CHECKS.read_text(encoding="utf-8")
+    assert "CHECKS CLEANUP, 2026-12-10" in text, (
+        f"{REMOVED_CHECKS.name} no longer records the 2026-12-10 CHECKS CLEANUP decision"
+    )
+    lines = text.splitlines()
+    for name in names:
+        assert any(name in ln and KEEP_LEAN_REASON in ln for ln in lines), (
+            f"{REMOVED_CHECKS.name} no longer records the keep-lean decision for {name} "
+            f"(expected a line naming it with {KEEP_LEAN_REASON!r})"
+        )
+
 
 def _run_checker(*args, repo_root=None):
     argv = [sys.executable, str(CHECKER), *args]
@@ -233,15 +254,4 @@ def test_ci_drift_gates_script_runs_the_hashlock_checker():
 
 
 def test_ci_workflow_fires_on_the_files_the_gate_grades():
-    # The job was folded into fast-guards: its path filter is the guard entry in scripts/ci/fast-guards.json.
-    import json
-    guards = json.loads((REPO / "scripts/ci/fast-guards.json").read_text(encoding="utf-8"))
-    entry = next((g for g in guards if g["was"] == "presentations-drift-gates.yml"), None)
-    assert entry is not None, "the presentations-drift-gates guard is not in scripts/ci/fast-guards.json"
-    text = json.dumps(entry["events"]["pull_request"]["paths"])
-    for needed in (CHECKER_REL, REGISTRY_REL, MIRROR_TREE, GHL_MEDIA_REL):
-        assert needed in text, (
-            f"{needed} is not in the workflow's path filter — a PR touching it would "
-            "not fire the job that grades it (the same blind spot already measured "
-            "for GATE 6 and GATE 7)"
-        )
+    _assert_keep_lean_decision_recorded(".github/workflows/presentations-drift-gates.yml")
