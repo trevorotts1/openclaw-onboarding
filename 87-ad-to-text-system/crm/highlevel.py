@@ -19,6 +19,11 @@ def native_id(value):
     return value
 
 
+def owner_tab_mode():
+    """Writer setting AD_TO_TEXT_CRM_SCREEN=owner-tab: reads use the saved token, nothing opens a browser."""
+    return os.environ.get("AD_TO_TEXT_CRM_SCREEN") == "owner-tab"
+
+
 def _stop_switch(method, path, body):
     """The one write outside the install fence: a contact's SMS Do Not Disturb."""
     return (method == "PUT" and bool(re.fullmatch(r"/contacts/[A-Za-z0-9_-]{1,160}", path))

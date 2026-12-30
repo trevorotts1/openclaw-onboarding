@@ -116,6 +116,22 @@ def _observed(location, agents, payload, target_id):
     return primary, sms_ids
 
 
+def read_sms_dashboard_api(client, target_id=None):
+    """Owner-tab mode: one saved-token GET of the dashboard inventory, checked by _observed unchanged.
+
+    The official v3 agents/search route is not used: its rows lack the channel facts _observed needs,
+    so the single dashboard answer supplies the inventory and _observed keeps its exact checks.
+    """
+    from . import token_read
+    location = native_id(client.location)
+    reply = token_read.get(client, f"https://services.leadconnectorhq.com{_SEARCH}?locationId={location}&limit=50")
+    if not _search_response(reply, location) or reply.status != 200 or reply.from_service_worker:
+        raise InstallationBlocked("Dashboard inventory cannot be confirmed")
+    payload = reply.json()
+    rows = payload.get("employees") if isinstance(payload, dict) else None
+    return _observed(location, rows, payload, target_id)[0]
+
+
 def read_sms_dashboard(page, origin, location, location_name, agents, target_id=None):
     """Use one disposable page within the existing tenant and browser lease."""
     if origin not in {"https://app.gohighlevel.com", "https://app.convertandflow.com"} or not location_name:

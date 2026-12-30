@@ -8,10 +8,10 @@ from pathlib import Path
 import time
 from urllib.parse import urlsplit
 
-from .captured import capture_operation, run_capture
+from .captured import OWNER_TAB_PUBLISH, capture_operation, run_capture
 from .fence import require_fence, valid_fence
-from .highlevel import HighLevel, native_id
-from .journal import InstallationBlocked, digest
+from .highlevel import HighLevel, native_id, owner_tab_mode
+from .journal import InstallationBlocked, WriteRefused, digest
 from .native import _load_skill6
 from .plan import https
 
@@ -218,6 +218,9 @@ class ManagedClient:
 
     def sms_primary(self, plan, *, target_id=None):
         from .sms_primary import read_sms_dashboard
+        if owner_tab_mode():
+            from .sms_primary import read_sms_dashboard_api
+            return read_sms_dashboard_api(self, target_id=target_id)
         agents = self.api.search_agents()
         with self.browser(plan) as page:
             return read_sms_dashboard(page, self.origin, self.location, self.location_name,
@@ -242,6 +245,8 @@ class ManagedClient:
 
     @contextmanager
     def browser(self, plan):
+        if owner_tab_mode():
+            raise InstallationBlocked("owner-tab mode: the build has no browser")
         endpoint = os.environ.get("GHL_MANAGED_CDP_URL", "")
         url = urlsplit(endpoint)
         if (url.scheme not in ("http", "ws") or url.hostname not in ("localhost", "127.0.0.1", "::1")
@@ -809,6 +814,8 @@ class ManagedClient:
                 self.validate_restore(plan, bindings)
             if name in ("agent-arm", "workflow-published") and not plan.get("publish"):
                 raise InstallationBlocked("Captured native activation requires publication approval")
+            if name == "workflow-published" and owner_tab_mode():
+                raise WriteRefused(OWNER_TAB_PUBLISH)
             if name == "workflow-published" and not _is_external(plan, bindings):
                 from .routes import require_bound_guard
                 require_bound_guard(lambda: self._saved_steps(plan, bindings), lambda: self._section("guard"),
