@@ -43,7 +43,7 @@ CRM_API_HOSTS = ("backend.leadconnectorhq.com", "services.leadconnectorhq.com")
 
 def _owner_tab():
     """AD_TO_TEXT_CRM_SCREEN=owner-tab in the writer settings; absent or any other value is today's mode."""
-    return os.environ.get("AD_TO_TEXT_CRM_SCREEN", "").strip().lower() == "owner-tab"
+    return os.environ.get("AD_TO_TEXT_CRM_SCREEN") == "owner-tab"
 
 
 def _css_rules(styles):
