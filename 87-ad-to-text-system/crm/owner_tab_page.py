@@ -214,7 +214,7 @@ def draft_page(bridge, plan, fragment, seo, state, *, location, origin, names, p
 
     def step_write(_key):
         raise WriteRefused(
-            f'in the CRM open Sites, then Funnels, make folder "{plan["folder"]}" and funnel '
+            f'Make the page: in the CRM open Sites, then Funnels, make folder "{plan["folder"]}" and funnel '
             f'"{plan["name"]}" with one step "{names["step"]}" at path {page_target.path}, then press '
             "Retry in Command Center.")
 
@@ -228,7 +228,7 @@ def draft_page(bridge, plan, fragment, seo, state, *, location, origin, names, p
 
     def shell_write(_key):
         raise WriteRefused(
-            f'in the CRM open Sites, then Funnels, folder "{plan["folder"]}", funnel "{plan["name"]}", '
+            f'Make the page: in the CRM open Sites, then Funnels, folder "{plan["folder"]}", funnel "{plan["name"]}", '
             f'step "{names["step"]}", press Edit, then Create from blank, then press Retry in Command Center.')
 
     def content_read(_saved, _key):
@@ -260,7 +260,7 @@ def draft_page(bridge, plan, fragment, seo, state, *, location, origin, names, p
 
     def content_write(_key):
         raise WriteRefused(
-            f'in the CRM open Sites, then Funnels, folder "{plan["folder"]}", funnel "{plan["name"]}", '
+            f'Make the page: in the CRM open Sites, then Funnels, folder "{plan["folder"]}", funnel "{plan["name"]}", '
             f'step "{names["step"]}", press Edit, add one Code block, open its Code editor, paste the exact '
             f"contents of {fragment_file} into the Code editor, save, set the SEO fields, then press Retry "
             "in Command Center. Paste that file and nothing typed by hand.")
@@ -300,9 +300,9 @@ def attach_domain(client, plan, bindings, state):
     intent = write_intent(capture)
     host = https(plan["url"]).hostname
     before = {}
-    click = (f'in the CRM open Sites, then Funnels, folder "{plan["folder"]}", funnel "{plan["name"]}", '
-             f'step "{plan["name"]} SMS", open Settings, under Connected domain choose "{host}" and press '
-             "Save, then press Retry in Command Center.")
+    click = (f'Connect the domain: in the CRM open Sites, then Funnels, folder "{plan["folder"]}", '
+             f'funnel "{plan["name"]}", step "{plan["name"]} SMS", open Settings, under Connected domain choose '
+             f'"{host}" and press Save, then press Retry in Command Center.')
 
     def observe(_expected, _key):
         return read_domain_api(client, plan, bindings, before)
