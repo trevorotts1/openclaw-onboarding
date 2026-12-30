@@ -9,6 +9,10 @@ from isolation import scope, ACTIONS, access_record
 import uuid
 
 
+# Cloudflare's edge answers the stock Python-urllib UA with error 1010.
+USER_AGENT = "openclaw-onboarding/87-ad-to-text-system connection"
+
+
 class RefuseRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -35,7 +39,8 @@ def post(action, data, signed=False, *, timeout=25):
         raise ValueError("Service request too large")
     msg = b"\n".join((b"ats.v2",action.encode(),stamp.encode(),payload))
     headers = {"Content-Type":"application/json","x-ats-time":stamp,
-               "x-ats-signature":hmac.new(key,msg,hashlib.sha256).hexdigest()}
+               "x-ats-signature":hmac.new(key,msg,hashlib.sha256).hexdigest(),
+               "User-Agent":USER_AGENT}
     req = urllib.request.Request(account["origin"]+"/api/ad-to-text/"+action,data=payload,headers=headers)
     edge = access_record(os.environ, role)
     if edge:
