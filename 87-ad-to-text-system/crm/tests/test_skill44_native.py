@@ -1,5 +1,6 @@
 """Deferred checks for the managed Skill 44 schema. No network, credentials or CRM."""
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -1157,6 +1158,82 @@ class OwnerTabSeoCompareTests(unittest.TestCase):
             with self.assertRaisesRegex(InstallationBlocked, "no readable SEO fields"):
                 self._compare(record=record)
 
+
+class _CardState:
+    """Minimal journal stand-in that runs the first two reads and reaches the content write card."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def apply(self, name, intent, write, observe, receipt_fields, known_id=None):
+        if name == "page-content":
+            return write("card")
+        return observe(None, "card")
+
+
+class OwnerTabSeoCardTests(unittest.TestCase):
+    """Addendum 1 sec4: the 'add the Code block' card names the five exact approved SEO values."""
+
+    LABELS = ("title", "description", "author", "canonical", "keywords")
+
+    def setUp(self):
+        self.seo = {"title": "Approved title", "description": "Approved description",
+                    "author": "Approved Founder", "canonical": "https://example.test/guide",
+                    "keywords": ["alpha", "beta", "gamma"]}
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def card(self):
+        from crm import owner_tab_page
+        from crm.journal import WriteRefused
+        found = {"folderId": "folder1", "folderSource": "owner-tab-read", "funnelId": "funnel1",
+                 "stepId": "step1", "stepUrl": "https://app.example.test/step", "pageId": "page1"}
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "owner-tab"}), \
+                patch.object(owner_tab_page, "mobile_copy_offline", lambda *a: None), \
+                patch.object(owner_tab_page, "_read_step", lambda *a, **k: dict(found)), \
+                self.assertRaises(WriteRefused) as stopped:
+            owner_tab_page.draft_page(
+                None, {"folder": "ZHC Ad to Text", "name": "Campaign"}, "<div>approved</div>",
+                self.seo, _CardState(Path(self.tmp.name) / "crm.json"),
+                location="loc", origin="https://app.example.test", names={"step": "Campaign SMS"},
+                page_target=SimpleNamespace(path="/sms"))
+        return str(stopped.exception)
+
+    def pasted(self, card):
+        import re
+        values = {}
+        for label in self.LABELS:
+            found = re.search(rf'{label} "([^"]*)"', card)
+            self.assertIsNotNone(found, f"the card does not name {label}")
+            values[label] = found.group(1)
+        return values
+
+    def record(self, values):
+        return {"_id": "page1", "deleted": False,
+                "meta": {"title": values["title"], "description": values["description"],
+                         "author": values["author"],
+                         "canonicalMeta": [{"content": values["canonical"]}],
+                         "keywords": values["keywords"]}}
+
+    def test_card_names_all_five_exact_approved_values(self):
+        expected = {**self.seo, "keywords": ", ".join(self.seo["keywords"])}
+        self.assertEqual(self.pasted(self.card()), expected)
+
+    def test_pasting_the_card_values_back_passes_compare_seo(self):
+        from crm.owner_tab_page import _compare_seo
+        _compare_seo(self.seo, self.record(self.pasted(self.card())), {"pageId": "page1"})
+
+    def test_one_changed_character_in_any_field_refuses(self):
+        from crm.owner_tab_page import _compare_seo
+        values = self.pasted(self.card())
+        for field in self.LABELS:
+            changed = dict(values)
+            changed[field] = changed[field][:-1] + ("Z" if changed[field][-1] != "Z" else "Y")
+            with self.subTest(field=field), \
+                    self.assertRaisesRegex(InstallationBlocked, f"SEO {field} differs"):
+                _compare_seo(self.seo, self.record(changed), {"pageId": "page1"})
+
+
 class OwnerTabFolderIdTests(unittest.TestCase):
     """Outcome A: _folder_id reads the measured root-list folder answer from the token GET."""
 
@@ -1262,3 +1339,289 @@ class OwnerTabFolderIdTests(unittest.TestCase):
                 "https://app.example.test", self.LOC)
         self.assertEqual(found["folderId"], "folder1")
         self.assertEqual(set(found), {"folderId", "funnelId", "stepId", "pageId", "stepUrl"})
+
+
+class OwnerTabPageStylesTests(unittest.TestCase):
+    """Outcome A: general.general.pageStyles is where the editor's Custom CSS box saves.
+
+    Skill 6's full_bleed padding rule round the Code block is the only page-wide CSS a build
+    writes; the box read (native.py:259) accepts the text, whitespace stripped, only when it is
+    empty or that rule built from this page's own section, row and column ids.
+    """
+
+    FRAGMENT = "<a>Text Me Now</a>"
+    SECTION, ROW, COL = "section-vdr0-blsjW", "row-Z5JNv0qWiG", "col-V9tbXvjP_J"
+    BLOCK = "custom-code-q81UkLincT"
+    BOX_RULE = f"#{SECTION}, #{ROW}, #{COL} {{\n  padding: 0 !important\n}}"
+    GOLDEN = (Path(__file__).resolve().parents[3] / "06-ghl-install-pages" / "references"
+              / "golden" / "funnel-optin.page-data.json")
+    PAGE_KEYS = ("sections", "settings", "general", "pageStyles", "trackingCode",
+                 "fontsForPreview", "popups", "popupsList")
+    SEO = {"title": "Approved title", "description": "Approved description", "author": "Founder",
+           "canonical": "https://example.test/sms", "keywords": ["one", "two", "three"]}
+    PLAN = {"folder": "ZHC Ad to Text", "name": "Campaign",
+            "url": "https://example.test/sms", "publish": True}
+
+    def page_data(self, page_styles):
+        """The recorded golden page as a live answer: this page's ids, empty tracking, approved code."""
+        data = json.loads(self.GOLDEN.read_text())
+        data["trackingCode"] = {key: "" for key in data["trackingCode"]}
+        data["general"]["general"]["pageStyles"] = page_styles
+        for item in data["sections"][0]["elements"]:
+            if item["type"] == "element":
+                item["extra"]["customCode"]["value"]["rawCustomCode"] = self.FRAGMENT
+        return data
+
+    def draft(self, page_styles, observed=False):
+        from crm import owner_tab_page
+        from crm.plan import https
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        state = Journal(Path(tmp.name) / "crm.json", {"scope": None, "operations": {}})
+        bridge = SimpleNamespace()
+        data = {**self.page_data(page_styles), "pageId": "page1", "locationId": "loc",
+                "funnelId": "funnel1", "stepId": "step1", "traceId": "t"}
+        record = {"_id": "page1", "locationId": "loc", "funnelId": "funnel1", "stepId": "step1",
+                  "deleted": False, "meta": {
+                      "title": self.SEO["title"], "description": self.SEO["description"],
+                      "author": self.SEO["author"],
+                      "canonicalMeta": [{"content": self.SEO["canonical"]}],
+                      "keywords": ", ".join(self.SEO["keywords"])}}
+        found = {"folderId": "folder1", "funnelId": "funnel1",
+                 "stepId": "step1", "pageId": "page1",
+                 "stepUrl": "https://app.example.test/v2/location/loc/funnels-websites/"
+                            "funnels/funnel1/steps/step1/overview"}
+        names = {"funnel": "Campaign", "step": "Campaign SMS"}
+        if observed:  # every later draft is then a retry that reads the already-observed page
+            content = hashlib.sha256(self.FRAGMENT.encode()).hexdigest()
+            bindings = {"funnelFolderId": "folder1", "funnelId": "funnel1",
+                        "stepId": "step1", "pageId": "page1"}
+            done = lambda intent, **receipt: {"state": "observed", "fingerprint": digest(intent), **receipt}
+            state.state["operations"] = {
+                "step": done({"funnelId": "funnel1", "name": names["step"], "path": "/sms"},
+                             id="step1", stepUrl=found["stepUrl"]),
+                "page-shell": done({"stepId": "step1"}, id="page1",
+                                   editorUrl="https://app.example.test/location/loc/page-builder/page1"),
+                "page-content": done({**bindings, "digest": digest([content, self.SEO])},
+                                     id="page1", contentDigest=content, codeElementId=self.BLOCK)}
+
+        def reply(_client, url):
+            body = record if url.endswith("/funnels/page/page1") else data
+            return SimpleNamespace(status=200, url=url, from_service_worker=False,
+                                   request=SimpleNamespace(method="GET", redirected_from=None),
+                                   json=lambda: body)
+
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "owner-tab",
+                                     "GOHIGHLEVEL_DRAFT_ONLY": ""}), \
+                patch.object(owner_tab_page, "mobile_copy_offline"), \
+                patch.object(owner_tab_page, "_read_step", lambda *args: dict(found)), \
+                patch.object(owner_tab_page, "_reply", reply):
+            result = owner_tab_page.draft_page(
+                bridge, self.PLAN, self.FRAGMENT, self.SEO, state, location="loc",
+                origin="https://app.example.test", names=names,
+                page_target=https(self.PLAN["url"]))
+        return result, bridge, data
+
+    def test_empty_page_styles_passes(self):
+        result, bridge, data = self.draft("")
+        self.assertEqual(bridge.saved_page_data, {key: data[key] for key in self.PAGE_KEYS})
+        self.assertEqual(result["pageId"], "page1")
+        self.assertEqual(result["codeElementId"], self.BLOCK)
+        self.assertEqual(result["pageContentDigest"],
+                         hashlib.sha256(self.FRAGMENT.encode()).hexdigest())
+
+    def test_padding_rule_built_from_the_pages_own_ids_passes(self):
+        result, bridge, data = self.draft(self.BOX_RULE)
+        self.assertEqual(bridge.saved_page_data, {key: data[key] for key in self.PAGE_KEYS})
+        self.assertEqual(result["codeElementId"], self.BLOCK)
+        self.assertEqual(result["pageContentDigest"],
+                         hashlib.sha256(self.FRAGMENT.encode()).hexdigest())
+
+    def test_other_page_styles_refuse(self):
+        for styles in ("body{color:red}", f"#other,\n#{self.ROW},\n#{self.COL}{{padding:0!important}}",
+                       self.BOX_RULE + "\n#extra{color:red}", [], None):
+            with self.subTest(styles=styles), \
+                    self.assertRaisesRegex(InstallationBlocked, "Custom CSS the build did not write"):
+                self.draft(styles)
+
+    def test_the_css_stop_is_gone_on_a_retry_read(self):
+        result, bridge, _data = self.draft(self.BOX_RULE, observed=True)
+        self.assertEqual(result["codeElementId"], self.BLOCK)
+        self.assertEqual(bridge.saved_page_data["general"]["general"]["pageStyles"], self.BOX_RULE)
+
+
+class OwnerTabOtherSitesSnapshotTests(unittest.TestCase):
+    """Addendum 5: the card-raised other-sites snapshot drives the Retry compare."""
+
+    SCOPE = {"companyId": "company", "workspaceId": "workspace", "locationId": "loc",
+             "campaignId": "campaign", "revision": 1}
+    ORIGIN = "https://app.example.test"
+    HOST = "site.example.test"
+    PATH = "/text-test"
+
+    def setUp(self):
+        from crm.plan import FOLDER
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.plan = {**self.SCOPE, "url": f"https://{self.HOST}{self.PATH}", "name": "Approved",
+                     "folder": FOLDER, "permissionRevision": "grant", "installationId": "install",
+                     "publish": True}
+        self.bindings = {"funnelFolderId": "folder", "funnelId": "funnel",
+                         "stepId": "step", "pageId": "page"}
+        self.funnel = {"_id": "funnel", "locationId": "loc", "name": "Approved", "deleted": False,
+                       "type": "funnel", "domainId": "", "parentId": "folder", "url": "root-abc",
+                       "steps": [{"id": "step", "url": self.PATH, "pages": ["page"]}]}
+        self.other = {"_id": "site", "locationId": "loc", "name": "Other", "deleted": False,
+                      "type": "website", "domainId": "domain", "url": "site-root",
+                      "steps": [{"id": "site-step", "url": "/earlier",
+                                 "routeAllRequests": None, "additionalRoutes": None}]}
+        self.capture = self._capture()
+        self.state = Journal(Path(self.tmp.name) / "crm.json", {
+            "scope": self.SCOPE,
+            "operations": {name: {"state": "observed", "id": self.bindings[key]}
+                           for name, key in (("step", "stepId"), ("page-shell", "pageId"),
+                                             ("page-content", "pageId"))}})
+        self.client = SimpleNamespace(
+            scope=self.SCOPE, origin=self.ORIGIN, location="loc", location_name="Account",
+            api=SimpleNamespace(request=self.inventory),
+            _section=lambda name: {
+                "target": {"providerCompanyId": "agency", "setupApprovalRef": "setup-ok"},
+                "pageOperations": {"funnel-domain": self.capture}}[name])
+
+    def _capture(self):
+        import time
+        from datetime import datetime, timezone
+        from crm import domain
+        backend, steps = domain._BACKEND, len(self.other["steps"])
+        stamp = datetime.now(timezone.utc).isoformat()
+        checks = {path: {
+            "schema": "ats.ghl.route-observation.v1", "locationId": "loc",
+            "providerCompanyId": "agency", "domainId": "domain", "domain": self.HOST,
+            "path": path, "collisionObserved": False, "allLinkedObjectIdsCovered": True,
+            "matchingRouteCount": 0, "domainRegexCount": 0, "additionalRoutesCount": 0,
+            "inventorySteps": steps, "stepsWithIdenticalLookupPath": steps,
+            "linkedInventory": {"website": 1, "funnel": 0},
+            "lookupIdsDigest": "a" * 64, "evidenceRef": "in-run:token-lookups",
+            "observedAt": stamp} for path in ("/root-abc", self.PATH)}
+        return {
+            **self.bindings, "scope": self.SCOPE, "url": self.plan["url"],
+            "permissionRevision": "grant", "installationId": "install",
+            "host": self.HOST, "path": self.PATH, "observedAt": time.time(),
+            "evidenceRef": "in-run:token-inventory", "approvalRef": "setup-ok", "approved": True,
+            "domainId": "domain",
+            "canonicalRead": f"{backend}funnel/fetch/funnel",
+            "fields": {"funnelPath": "root-abc", "routes": ["data"], "funnel": ["data"]},
+            "inventory": {"domains": f"{backend}domain/?locationId=loc",
+                          "lookup": f"{backend}lookup/list?funnelId=funnel&locationId=loc",
+                          "complete": True, "redirectsClear": True, "noReplacement": True,
+                          "draftSafe": domain.ASSUMED, "evidenceRef": "in-run:token-inventory"},
+            "settingsUrl": f"{self.ORIGIN}/v2/location/loc/funnels-websites/funnels/funnel/settings",
+            "routeChecks": checks}
+
+    def inventory(self, method, route, query):
+        if method != "GET":
+            raise AssertionError("owner-tab mode sent a non-GET inventory request")
+        if route == "/funnels/lookup/redirect/list":
+            return {"count": 0, "data": []}
+        rows = [self.funnel, self.other]
+        return {"count": len(rows), "funnels": rows}
+
+    def read_domain_api(self, client, plan, bindings, before=None):
+        """Recorded-shape stand-in for piece D's read_domain_api, calling the real domain.py checks."""
+        from crm import domain
+        capture = domain.domain_capture(client, plan, bindings)
+        domain._sources(client, capture)
+        record = {"domains": {"domains": [{"id": "domain", "url": self.HOST, "deleted": False,
+                                          "locationId": "loc", "companyId": "agency"}]},
+                  "funnel": {"data": copy.deepcopy(self.funnel)}}
+        assigned = domain._reconcile(client, plan, capture, record, before)
+        if assigned:
+            if before:
+                domain._others_unchanged(client, before, capture["domainId"])
+            return {"id": capture["funnelId"], "domainId": capture["domainId"], "url": capture["url"]}
+        return None
+
+    def snapshot_path(self):
+        from crm.owner_tab_page import _SNAPSHOT_FILE
+        return self.state.path.with_name(_SNAPSHOT_FILE)
+
+    def attach(self):
+        from crm import domain, owner_tab_page
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "owner-tab",
+                                     "GOHIGHLEVEL_DRAFT_ONLY": ""}), \
+                patch.object(domain, "read_domain_api", create=True, new=self.read_domain_api):
+            return owner_tab_page.attach_domain(self.client, self.plan, self.bindings, self.state)
+
+    def test_card_raises_saves_private_snapshot_and_unchanged_retry_passes(self):
+        from crm.journal import WriteRefused
+        with self.assertRaises(WriteRefused) as caught:
+            self.attach()
+        self.assertIn(f'choose "{self.HOST}"', str(caught.exception))
+        path = self.snapshot_path()
+        self.assertEqual(path.parent, self.state.path.parent)
+        self.assertTrue(path.is_file())
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(path.read_text()),
+                         {"site": [["site-step", "/earlier", None, None]]})
+        self.assertNotIn("funnel-domain", self.state.state["operations"])
+        self.funnel["domainId"] = "domain"
+        self.assertEqual(self.attach(),
+                         {"id": "funnel", "domainId": "domain", "url": self.plan["url"]})
+        self.assertEqual(self.state.state["operations"]["funnel-domain"]["state"], "observed")
+
+    def test_retry_refuses_when_another_site_loses_a_step(self):
+        from crm.journal import WriteRefused
+        with self.assertRaises(WriteRefused):
+            self.attach()
+        self.funnel["domainId"] = "domain"
+        self.other["steps"] = []
+        with self.assertRaises(InstallationBlocked) as caught:
+            self.attach()
+        self.assertEqual(
+            str(caught.exception),
+            "Another site on this domain changed while your page was attached; "
+            "nothing of ours touched it. Send this to your operator.")
+        self.assertNotIn("funnel-domain", self.state.state["operations"])
+
+    def test_missing_snapshot_file_keeps_the_old_behavior(self):
+        self.funnel["domainId"] = "domain"
+        self.other["steps"] = []
+        self.assertEqual(self.attach(),
+                         {"id": "funnel", "domainId": "domain", "url": self.plan["url"]})
+        self.assertFalse(self.snapshot_path().exists())
+
+    def test_malformed_snapshot_is_refused(self):
+        path = self.snapshot_path()
+        path.write_text(json.dumps({"site": [["site-step", "/earlier", None]]}))
+        os.chmod(path, 0o600)
+        self.funnel["domainId"] = "domain"
+        with self.assertRaisesRegex(InstallationBlocked, "unknown shape"):
+            self.attach()
+
+    def test_mode_off_does_not_touch_the_snapshot(self):
+        from crm import native, owner_tab_page
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": ""}), \
+                patch("crm.publication.ready"), \
+                patch.object(native, "_load_skill6", return_value=(None, SimpleNamespace())), \
+                patch.object(native, "managed_page"), \
+                patch.object(native, "bind_domain") as bind, \
+                patch.object(owner_tab_page, "attach_domain",
+                             side_effect=AssertionError("owner-tab attach called in mode off")):
+            native.attach_domain(self.client, self.plan, self.bindings, self.state)
+        bind.assert_called_once()
+        self.assertFalse(self.snapshot_path().exists())
+
+
+class OwnerTabModeReadTests(unittest.TestCase):
+    """Mode name read exact: only the exact value owner-tab turns owner-tab mode on."""
+
+    def test_only_exact_owner_tab_turns_mode_on(self):
+        from crm.native import _owner_tab
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "owner-tab"}):
+            self.assertTrue(_owner_tab())
+        for value in (" owner-tab", "owner-tab ", "OWNER-TAB", "Owner-Tab", "owner-tab\n", "", "other"):
+            with self.subTest(value=value), patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": value}):
+                self.assertFalse(_owner_tab())
+        with patch.dict(os.environ):
+            os.environ.pop("AD_TO_TEXT_CRM_SCREEN", None)
+            self.assertFalse(_owner_tab())
