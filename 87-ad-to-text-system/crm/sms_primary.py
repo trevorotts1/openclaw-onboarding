@@ -117,19 +117,19 @@ def _observed(location, agents, payload, target_id):
 
 
 def read_sms_dashboard_api(client, target_id=None):
-    """Owner-tab mode: one saved-token GET of the dashboard inventory, checked by _observed unchanged.
+    """Owner-tab mode: v3 agent inventory cross-checked against one saved-token dashboard GET.
 
-    The official v3 agents/search route is not used: its rows lack the channel facts _observed needs,
-    so the single dashboard answer supplies the inventory and _observed keeps its exact checks.
+    The official agents route lacks the channel facts _observed needs, so agents come from
+    search_agents() (as mode-off does) and the dashboard payload supplies channels; _observed
+    keeps the set-equality, isPrimary cross-check and exactly-one-primary rules live.
     """
     from . import token_read
     location = native_id(client.location)
+    agents = client.api.search_agents()
     reply = token_read.get(client, f"https://services.leadconnectorhq.com{_SEARCH}?locationId={location}&limit=50")
     if not _search_response(reply, location) or reply.status != 200 or reply.from_service_worker:
         raise InstallationBlocked("Dashboard inventory cannot be confirmed")
-    payload = reply.json()
-    rows = payload.get("employees") if isinstance(payload, dict) else None
-    return _observed(location, rows, payload, target_id)[0]
+    return _observed(location, agents, reply.json(), target_id)[0]
 
 
 def read_sms_dashboard(page, origin, location, location_name, agents, target_id=None):

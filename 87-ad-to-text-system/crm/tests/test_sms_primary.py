@@ -152,12 +152,14 @@ class ManagedSmsTests(unittest.TestCase):
 
 
 class OwnerTabModeTests(unittest.TestCase):
-    """Owner-tab mode: no browser, row 1 reads the dashboard by saved token, default untouched."""
+    """Owner-tab mode: no browser, row 1 cross-checks v3 agents against saved-token dashboard, default untouched."""
 
     DASHBOARD = "https://services.leadconnectorhq.com/ai-employees/employees/dashboard/search"
     PAYLOAD = {"count": 2, "totalCount": 2, "employees": [
         {"id": "one", "locationId": "loc", "channels": [{"name": "SMS", "isPrimary": True}]},
         {"id": "two", "locationId": "loc", "channels": [{"name": "SMS", "isPrimary": False}]}]}
+    AGENTS = [{"id": "one", "locationId": "loc", "isPrimary": True},
+              {"id": "two", "locationId": "loc", "isPrimary": False}]
 
     def reply(self, url=None, payload=None, status=200):
         from types import SimpleNamespace
@@ -171,7 +173,12 @@ class OwnerTabModeTests(unittest.TestCase):
         from crm.managed import ManagedClient
         c = object.__new__(ManagedClient)
         c.location = "loc"
-        c.api = SimpleNamespace(search_agents=agents or (lambda: self.fail("official route used in owner-tab mode")))
+        c.search_calls = 0
+        source = agents or (lambda: self.AGENTS)
+        def search():
+            c.search_calls += 1
+            return copy.deepcopy(source())
+        c.api = SimpleNamespace(search_agents=search)
         return c
 
     def test_owner_tab_closes_the_browser_door(self):
@@ -207,6 +214,7 @@ class OwnerTabModeTests(unittest.TestCase):
                 with self.assertRaises(InstallationBlocked):
                     c.sms_primary({}, target_id=target)
         self.assertEqual(reads, [self.DASHBOARD + "?locationId=loc&limit=50"] * 4)
+        self.assertEqual(c.search_calls, 4)  # Two sources: official v3 agents, not dashboard rows fed twice.
 
     def test_owner_tab_refuses_unproven_dashboard_answers(self):
         import os
@@ -224,6 +232,36 @@ class OwnerTabModeTests(unittest.TestCase):
                     patch("crm.token_read.get", lambda client, url, r=reply: r):
                 with self.assertRaises(InstallationBlocked):
                     c.sms_primary({})
+
+    def test_owner_tab_refuses_agents_vs_dashboard_mismatch(self):
+        import os
+        from unittest.mock import patch
+        mismatches = (
+            [{"id": "one", "locationId": "loc", "isPrimary": True},
+             {"id": "three", "locationId": "loc", "isPrimary": False}],
+            [{"id": "one", "locationId": "loc", "isPrimary": True}],
+            self.AGENTS + [{"id": "voice", "locationId": "loc"}],
+            [{"id": "one", "locationId": "loc", "isPrimary": False},
+             {"id": "two", "locationId": "loc", "isPrimary": True}],
+            [{"id": "one", "locationId": "loc", "isPrimary": True},
+             {"id": "two", "locationId": "loc", "isPrimary": True}],
+            [{"id": "one", "locationId": "loc", "isPrimary": False},
+             {"id": "two", "locationId": "loc", "isPrimary": False}],
+        )
+        for rows in mismatches:
+            c = self.client(agents=lambda r=rows: r)
+            with self.subTest(rows=rows), patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "owner-tab"}), \
+                    patch("crm.token_read.get", lambda client, url: self.reply()):
+                with self.assertRaises(InstallationBlocked):
+                    c.sms_primary({})
+                self.assertEqual(c.search_calls, 1)
+        def unavailable():
+            raise InstallationBlocked("The client's agent inventory is incomplete")
+        c = self.client(agents=unavailable)
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "owner-tab"}), \
+                patch("crm.token_read.get", side_effect=AssertionError("dashboard read after agent failure")):
+            with self.assertRaises(InstallationBlocked):
+                c.sms_primary({})
 
     def test_other_setting_keeps_the_browser_path(self):
         import os
