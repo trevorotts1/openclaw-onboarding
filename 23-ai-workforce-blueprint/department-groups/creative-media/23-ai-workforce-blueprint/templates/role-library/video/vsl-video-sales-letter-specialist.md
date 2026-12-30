@@ -173,6 +173,8 @@ This role contributes to the company revenue cascade by: **producing video sales
 
 ## 9. Standard Operating Procedures (Numbered)
 
+> **Routing:** Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
+
 ### SOP 9.1 — VSL Script-to-Screen Translation
 
 **When to run:** When a finalized and approved VSL script is handed off to you for video production

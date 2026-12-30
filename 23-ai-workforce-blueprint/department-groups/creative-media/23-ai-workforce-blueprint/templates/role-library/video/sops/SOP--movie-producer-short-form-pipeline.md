@@ -8,6 +8,8 @@
 **Generated for:** {{COMPANY_NAME}}
 **Last updated:** {{GENERATION_DATE}}
 
+> **Routing:** Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
+
 > **Cost profile:** May be zero-cost (free corpus + Piper, vertically reframed) OR Kie-paid (when brand-original generated b-roll is required). When ANY paid call is in scope, `SOP--movie-producer-rule-zero-budget.md` (RZ-2/RZ-3/RZ-4) governs the announce/approve/per-call gates. Short-form is hook-first: the first 1-3 seconds must earn the watch.
 
 ---

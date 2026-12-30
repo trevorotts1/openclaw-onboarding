@@ -222,6 +222,8 @@ The QC Specialist is a quality gate, not a revenue generator. However, every vid
 
 ## 9. Standard Operating Procedures (SOPs)
 
+> **Routing:** Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
+
 ### SOP-01: Standard Video QC Review
 
 **Trigger:** A video asset is submitted to the QC queue with complete intake documentation.
