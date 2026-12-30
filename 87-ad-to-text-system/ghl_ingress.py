@@ -96,9 +96,10 @@ def routes_for_stop(event):
 
 
 def under_a_name(event):
-    """The signed recipient is a name, or a texting app's copy gives none at all."""
+    """The signed recipient is a name, or a texting app's copy gives none at all.
+    HighLevel sends an empty object for neither given; a non-empty one is never a label."""
     to = event.get("to")
-    return labeled_recipient(to) or to in (None, "") and sms_kind(event, webhook=True) == 20
+    return labeled_recipient(to) or to in (None, "", {}) and sms_kind(event, webhook=True) == 20
 
 
 def lookup_event(event, routes):

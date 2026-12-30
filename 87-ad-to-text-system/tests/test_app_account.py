@@ -387,7 +387,7 @@ class AppAccountTests(unittest.TestCase):
         self.assertEqual(posted, {k: SAMPLE["crmRecordAsPosted"][k] for k in posted})
         raw = json.loads(body["rawBody"])
         self.assertEqual((raw["messageType"], "to" in raw, "from" in raw), ("Custom", False, False))
-        for empty in (None, ""):
+        for empty in (None, "", {}):
             with self.subTest(not_given=empty):
                 self.signed_copy = {"to": empty, "from": empty}
                 self.assert_claimable()

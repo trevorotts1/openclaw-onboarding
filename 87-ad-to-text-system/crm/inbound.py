@@ -860,10 +860,10 @@ def confirm_delivery(original, candidate, observed, route, *, now_ms=None):
             or not isinstance(original, dict)):
         raise InstallationBlocked("Independent inbound message readback is missing")
     target = candidate.get("to")
-    # HighLevel signs a texting app's text as "Custom" with no `to` and no `from`; the record names both.
+    # HighLevel signs a texting app's text as "Custom" with no `to` and no `from` (null, "" or {}); the record names both.
     if original.get("messageType") == "Custom" and (observed.get("delivery") or {}).get("kind") == APP_KIND:
         original = {**original, **{key: record.get(key) for key in ("to", "from")
-                                   if original.get(key) in (None, "")}}
+                                   if original.get(key) in (None, "", {})}}
     parties = (original.get("to"), record.get("to"))
     if parties == (target, target):
         return observed
