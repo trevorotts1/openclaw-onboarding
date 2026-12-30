@@ -218,7 +218,7 @@ def _child():
                        company=company,tenant=os.environ.get('AD_TO_TEXT_TENANT_ID'),
                        installation=os.environ.get('AD_TO_TEXT_INSTALLATION_ID'))
     except InstallationBlocked:
-        raise _Refused('sign-in') from None
+        raise _Refused('settings') from None
     def fetch(path):
         try:
             token = transport.get_token()

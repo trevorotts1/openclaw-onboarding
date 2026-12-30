@@ -7,7 +7,7 @@ import sys
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -131,6 +131,33 @@ class RetryAndReason(unittest.TestCase):
                  redirect_stdout(out):
                 self.assertEqual(inv.main(), 1)
             self.assertEqual(out.getvalue(), word)
+
+    def test_bind_transport_refusal_prints_settings_never_sign_in(self):
+        request = json.dumps({'location': 'loc', 'company': 'co', 'reference': 'ref',
+                              'binding': {'scope': {'locationId': 'loc'}, 'observed': {'providerCompanyId': 'co'},
+                                          'permissionRevision': 'perm'}})
+        transport = ModuleType('cli_anything.gohighlevel.internal.transport')
+        transport.InternalTransport = SimpleNamespace
+        adapter = ModuleType('cli_anything.gohighlevel.internal.adapter_types')
+        adapter.AdapterError = RuntimeError
+        internal = SimpleNamespace(transport=transport, adapter_types=adapter)
+        sdk = {'cli_anything': SimpleNamespace(gohighlevel=SimpleNamespace(internal=internal)),
+               'cli_anything.gohighlevel': SimpleNamespace(internal=internal),
+               'cli_anything.gohighlevel.internal': internal,
+               'cli_anything.gohighlevel.internal.transport': transport,
+               'cli_anything.gohighlevel.internal.adapter_types': adapter}
+        out = io.StringIO()
+        with patch.dict(os.environ, {'GOHIGHLEVEL_LOCATION_ID': 'loc'}, clear=True), \
+             patch.dict(sys.modules, sdk), \
+             patch.object(sys, 'stdin', io.StringIO(request)), \
+             patch.object(sys, 'argv', ['crm.workflow_inventory', '--child']), \
+             patch('crm.skill44.load_engine', return_value=(None, SimpleNamespace())), \
+             patch('crm.principal_binding.check_environment', return_value=None), \
+             patch('crm.principal_binding.bind_transport',
+                   side_effect=InstallationBlocked('Managed workflow principal evidence unavailable or changed')), \
+             redirect_stdout(out):
+            self.assertEqual(inv.main(), 1)
+        self.assertEqual(out.getvalue(), 'settings')
 
 
 if __name__ == '__main__':
