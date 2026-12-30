@@ -17,6 +17,7 @@ The evaluate_run_dir() function is the single entry point imported by both calle
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -222,7 +223,7 @@ def _check_wiring(engine: Path) -> int:
     # the claim gate + the three sacred gates + intake trace.
     required = ["_chk_sp_claim", "_chk_sp_structure", "_chk_sp_no_pitch",
                 "_chk_sp_intake", "_chk_sp_intake_trace"]
-    missing = [f for f in required if f"def {f}" not in text]
+    missing = [f for f in required if not re.search(r'(?<![A-Za-z0-9_])def\s+' + re.escape(f) + r'\s*\(', text)]
     if missing:
         print(f"FAIL: engine missing SP wrappers: {', '.join(missing)}")
         return 1
@@ -248,7 +249,7 @@ def _check_wiring(engine: Path) -> int:
         print("FAIL: PREFLIGHT_REQUIRED literal is unterminated in engine")
         return 1
     preflight_text = text[pre_start:pre_end]
-    unregistered = [f for f in required if f not in preflight_text]
+    unregistered = [f for f in required if not re.search(r'(?<![A-Za-z0-9_])' + re.escape(f) + r'(?![A-Za-z0-9_])', preflight_text)]
     if unregistered:
         print(f"FAIL: SP wrappers not registered in PREFLIGHT_REQUIRED: {', '.join(unregistered)}")
         return 1

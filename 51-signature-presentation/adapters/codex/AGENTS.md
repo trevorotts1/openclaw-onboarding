@@ -3,8 +3,11 @@
 Build a signature-presentation deck by running the packaged entry, from any
 working directory:
 
-    /path/to/51-signature-presentation/bin/presentation \
+    <SKILL_DIR>/bin/presentation \
         --run-dir <RUN_DIR> --slides slides.json --out out.pptx
+
+`<SKILL_DIR>` is the installed skill folder: the folder that holds this
+skill's main `SKILL.md`, with `bin/presentation-cli` inside it.
 
 `bin/presentation` is a bash wrapper: it resolves its own skill dir, sources
 the platform secrets env with `set -a`, REFUSES if the Presentations
@@ -18,7 +21,7 @@ Notify (supervised relay, PRES-052): when `openclaw` is absent from PATH and
 transport, which appends typed notify rows (company/presentation/run/task/
 stage/event id, revision, delivery state, lease, retry deadline,
 acknowledgement) to `<run-dir>/working/outbox.jsonl`. Supervise from job
-start, not at finish: poll `python3 <REPO_ROOT>/51-signature-presentation/bin/presentation-cli
+start, not at finish: poll `python3 <SKILL_DIR>/bin/presentation-cli
 status --run-dir <RUN_DIR>` while the engine runs for the run state, one
 progress line, every open question and the newest error before final output. QUEUED IS NOT DELIVERED — only a recorded acknowledgement (local vs
 Command Center tracked separately) certifies the operator was notified.

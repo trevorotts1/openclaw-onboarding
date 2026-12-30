@@ -9,6 +9,7 @@ in a few milliseconds and its timestamps are exact.
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -1025,3 +1026,25 @@ def test_d5_missing_shared_counter_fails_closed(tmp_path, clock, monkeypatch):
     monkeypatch.setattr(bd, "_governor", _FakeGov)
     with pytest.raises(ImportError):
         bd._gov_acquire(poll=False, key="k")
+
+
+def test_first_429_on_a_new_box_is_saved_for_the_next_process(tmp_path):
+    """A new box has no ~/.openclaw/state/presentation yet. Reading must not make it; a recorded 429
+    must, or the slow-down stays in the process that saw it."""
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "OPENCLAW_PLATFORM": "mac",
+           "PRESENTATION_RUN_DIR": str(tmp_path / "run"), "PYTHONDONTWRITEBYTECODE": "1",
+           "PRESENTATION_GOVERNOR_DB": str(tmp_path / "gov.sqlite3")}
+
+    def in_a_new_process(call):
+        done = subprocess.run(
+            [sys.executable, "-c", "import json; from presentation_job import governor; "
+                                   f"print(json.dumps(governor.{call}))"],
+            cwd=SCRIPTS, env=env, capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0, done.stderr
+        return json.loads(done.stdout)
+
+    assert in_a_new_process("circuit_snapshot()") == {}
+    assert not (tmp_path / ".openclaw").exists(), "a read created the state folder"
+    in_a_new_process("report_429('kie', retry_after_s=300)")
+    assert (tmp_path / ".openclaw/state/presentation/governor_circuit.json").is_file()
+    assert in_a_new_process("circuit_snapshot()")["kie"]["retry_after_s"] == 300.0

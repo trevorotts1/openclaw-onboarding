@@ -7,8 +7,11 @@ description: Run the signature-presentation deck skill (Skill 51) from Claude Co
 
 Invoke the packaged entry, never a hand-rolled render:
 
-    <REPO_ROOT>/51-signature-presentation/bin/presentation \
+    <SKILL_DIR>/bin/presentation \
         --run-dir <RUN_DIR> --slides slides.json --out out.pptx
+
+`<SKILL_DIR>` is the installed skill folder: the folder that holds this
+skill's main `SKILL.md`, with `bin/presentation-cli` inside it.
 
 `bin/presentation` resolves the skill dir from its own path (any cwd), sources
 the platform secrets with `set -a`, refuses if the Presentations department is
@@ -22,7 +25,7 @@ task/stage/event id, revision, delivery state, lease, retry deadline,
 acknowledgement). Supervise from job start, not at finish: poll the event
 viewer while the engine runs —
 
-    python3 <REPO_ROOT>/51-signature-presentation/bin/presentation-cli status --run-dir <RUN_DIR>
+    python3 <SKILL_DIR>/bin/presentation-cli status --run-dir <RUN_DIR>
 
 — which prints the run state, one progress line, every open question and the
 newest error before final output. QUEUED IS NOT DELIVERED: a queued

@@ -34,6 +34,15 @@ _scripts_dir = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_scripts_dir))
 
 import build_deck as bd  # noqa: E402
+from presentation_job import governor  # noqa: E402
+
+
+def _empty_shared_kie_window(api_key):
+    """Start the timed batch from an empty account window: the tests before the
+    stuck-task test in this file fill the shared 20-per-10 s KIE window."""
+    counter = governor._kie_counter()
+    with counter._locked(counter.counter_file(key=api_key)) as rows:
+        rows[:] = []
 
 
 # ---------------------------------------------------------------------------
@@ -364,6 +373,7 @@ class TestBatchPollAndDownloadAsFinished:
         run_dir.mkdir(parents=True, exist_ok=True)
         renders = tmp_path / "renders"
 
+        _empty_shared_kie_window("stub-key")
         start = time.time()
         result = bd.render_slides_batch(
             _make_slides(n_slides), api_key="stub-key", renders_dir=renders,
