@@ -184,6 +184,36 @@ class PageEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(InstallationBlocked, "failed its check"):
             page_evidence.review(review_file)
 
+    def test_unmanifested_check_restored_after_success_and_exception(self):
+        html = f'<div>Text Me Now</div><img src="{self.DATA_SRC}">'
+        content = self._saved_code(html)
+        self.dom_text = html
+        original = ghl_verify._unmanifested_images
+        review_file = self.review_file(content=content)
+        page_evidence.review(review_file)
+        self.assertIs(ghl_verify._unmanifested_images, original)
+        # exception inside the render: original still restored
+        def boom(*a, **k):
+            raise RuntimeError("render exploded")
+        self.extra_render_errors = []
+        with patch.object(ghl_builder, "render_check", boom):
+            # fresh evidence root so the gate does not short-circuit on the pass above
+            self.client.saved_page_data = ghl_rest_canvas.new_page_blob(
+                html, page_id="page2", funnel_id="f", location_id="loc", require_ghl_media=False)
+            self.blocked(content=content, page="page2")
+            review2 = Path(self.capture(content=content, page="page2")["evidenceRoot"]) / "review.json"
+            with self.assertRaises(RuntimeError):
+                page_evidence.review(review2)
+        self.assertIs(ghl_verify._unmanifested_images, original)
+
+    def test_wrong_digest_approves_no_data_image(self):
+        html = f'<div>Text Me Now</div><img src="{self.DATA_SRC}">'
+        self._saved_code(html)
+        self.dom_text = html
+        review_file = self.review_file(content=b"some other code")
+        with self.assertRaisesRegex(InstallationBlocked, "failed its check"):
+            page_evidence.review(review_file)
+
     def test_another_page_changed_content_or_address_is_refused(self):
         review_file = self.review_file()
         self.status = "approved"

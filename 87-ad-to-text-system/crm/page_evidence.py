@@ -13,6 +13,7 @@ LAUNCH_APPROVAL_STORE can write a yes by hand. That is the same user who could c
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -146,35 +147,24 @@ def _approved_code(root):
     return None
 
 
-def _only_approved_data_images(root, facts):
-    """True only when every refusal is an unmanifested-image error whose every offending
-    src is a data: image byte-identical in the digest-bound approved code. Anything else
-    (blank render, https or unknown image, wrong digest, no saved code) still fails."""
-    code = _approved_code(root)
-    if code is None or hashlib.sha256(code.encode()).hexdigest() != facts["pageContentDigest"]:
-        return False
+@contextlib.contextmanager
+def _approved_data_images(root, facts):
+    """Narrow Skill 6's unmanifested-image check during this render only: a data:image/
+    src byte-identical in the saved Code block whose sha256 equals pageContentDigest is
+    approved code, not an undeclared image. Wrong digest or no saved code approves
+    nothing. The original check is restored on exit, success or failure, so the raw
+    record and every later gate re-read see the ordinary check with the row PASS."""
     import ghl_verify
+    code = _approved_code(root)
+    ok = code is not None and hashlib.sha256(code.encode()).hexdigest() == facts["pageContentDigest"]
+    approved = {s for s in _img_srcs(code) if s.startswith("data:image/")} if ok else set()
+    original = ghl_verify._unmanifested_images
+    ghl_verify._unmanifested_images = lambda page, res, run_dir: [
+        s for s in original(page, res, run_dir) if s not in approved]
     try:
-        raw = json.loads((root / ghl_verify.RAW_REL).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    rows = [r for r in raw if isinstance(r, dict) and str(r.get("page_id")) == str(facts["pageId"])]
-    if not rows:
-        return False
-    approved = _img_srcs(code)
-    for row in rows:
-        errors = row.get("render_errors") or []
-        if (row.get("http") != 200 or not row.get("marker_in_rendered_dom") or not errors
-                or not all(str(e).startswith("unmanifested_image:") for e in errors)):
-            return False
-        try:
-            dom = Path(row.get("dom_path") or "").read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return False
-        for src in _img_srcs(dom):
-            if not (src.startswith("data:") and src in approved):
-                return False
-    return True
+        yield
+    finally:
+        ghl_verify._unmanifested_images = original
 
 
 def _check_draft(root, facts, preview):
@@ -195,9 +185,10 @@ def _check_draft(root, facts, preview):
         step["page_data"] = json.loads(data_file.read_text(encoding="utf-8"))
     with ghl_verify._live_browser_session(f"verify-{step['step']}"):
         _phone_viewport()
-        ghl_verify.verify_all(str(root), [step])
+        with _approved_data_images(root, facts):
+            ghl_verify.verify_all(str(root), [step])
     why = gate.gate_refusals(str(root), facts["pageId"])
-    if why and not _only_approved_data_images(root, facts):
+    if why:
         raise InstallationBlocked(f"The draft page failed its check, so the owner was not asked: {why}. "
                                   f"See {root / ghl_verify.RAW_REL}")
 
