@@ -622,7 +622,7 @@ This role is a specialist and does not manage sub-specialists directly. Close co
 - **Director of Presentations** -- gates the build on Phase 6 QC + the talk track and confirms DELIVERABLE_SET scope.
 *End of how-to.md. All 19 sections present and filled.*
 ## Restored SOP wording (append-only; worker-consolidation loss recovery)
-Today: the finished speech files are written to `working/deliverables/` (PRESENTERS-SPEECH.md, PRESENTERS-SPEECH.pdf, PRESENTERS-SPEECH-FISH-TAGGED.md, presenter-teleprompter.html) — the `working/presenter-speech/` speech paths below are superseded; that folder now holds only support files such as notion_url.json.
+Today: the finished speech files are written to `working/deliverables/` (PRESENTERS-SPEECH.md, PRESENTERS-SPEECH.pdf, PRESENTERS-SPEECH-FISH-TAGGED.md, presenter-teleprompter.html) — the `working/presenter-speech/` speech paths below are superseded; that folder now holds only support files such as notion_url.json. Pacing uses the TARGET_WPM recorded for the run, and this role records 140 by default (active lines 28 and 29); the 130 wpm budgets below are the older default.
 
 Today: a paid voice recording is produced only when the owner ticked voice or video (runner/lanes/speech.py _wants_voice); this role does not synthesize. The demo-FAIL lines below are superseded — no demo is required, and none may be rendered, when voice/video was not ticked.
 
