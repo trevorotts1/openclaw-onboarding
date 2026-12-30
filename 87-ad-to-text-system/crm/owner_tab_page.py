@@ -284,7 +284,7 @@ def draft_page(bridge, plan, fragment, seo, state, *, location, origin, names, p
 
 def attach_domain(client, plan, bindings, state):
     """Owner-tab mode row 4: connect the domain by hand; the same token GETs reconcile it."""
-    from .domain import read_domain_api
+    from .domain import read_domain_api, record_domain_api
     if not publication_permitted(plan):
         raise InstallationBlocked(
             "Binding a connected domain exposes the saved page and CTA at its approved URL; "
@@ -296,6 +296,7 @@ def attach_domain(client, plan, bindings, state):
         entry = operations.get(name, {})
         if entry.get("state") != "observed" or entry.get("id") != bindings[key]:
             raise InstallationBlocked("Only a newly journaled campaign page can be connected to a domain")
+    record_domain_api(client, plan, bindings)
     capture = domain_capture(client, plan, bindings)
     intent = write_intent(capture)
     host = https(plan["url"]).hostname
