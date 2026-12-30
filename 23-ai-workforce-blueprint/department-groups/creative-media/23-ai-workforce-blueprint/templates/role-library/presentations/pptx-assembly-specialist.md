@@ -491,6 +491,8 @@ image), then HUMAN ESCALATION if it persists. A native text overlay is never the
 
 *End of how-to.md. All 19 sections present and filled.*
 ## Restored SOP wording (append-only; worker-consolidation loss recovery)
+Today: build_deck.assemble_pptx() via the canonical entry writes working/deliverables/{deck_slug}-FINAL.pptx/.pdf (active lines 60/65); do not run run_signature_deck.py for assembly and do not write output/.
+
 
 4. **Workspace discipline (AF-DH1 prevention):** There is NO per-deck assembly script to create: the shipped `build_deck.assemble_pptx()` assembles the deck when the canonical entry runs. The PPTX goes to `output/[DECK_SLUG].pptx` and the portable-document export to `output/[DECK_SLUG].pdf`. ALL intermediate files (prompts, renders, QC logs, manifests) stay under `working/`. Nothing may hard-code `BUNDLE_DIR = ~/Downloads/<DECK>` or any client delivery path as a working directory -- this is the documented root cause of the forensic reference deck's dev-artifact leak. A `working/scripts/assemble_pptx.py` or any other per-deck assembler found in the run directory is AF-CANONICAL-RENDER-BYPASS: stop and tell the Director.
 7. Run the assembly quality gate: both the `.pptx` and the `.pdf` exist at `output/`, are non-empty, and have matching page counts (Gate 6).

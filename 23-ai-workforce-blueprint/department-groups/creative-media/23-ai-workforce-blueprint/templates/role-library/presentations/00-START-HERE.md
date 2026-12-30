@@ -140,6 +140,8 @@ A role marked 'called by another role' is not started by the engine. Its work ha
 ---
 
 ## Pipeline Sequence (phase order)
+Today: the rule-12 prompt floor is 95% of the model's verified maximum (19,000 characters for a 20,000-character pin; shared-utils/prompt_policy.py FLOOR_PERCENT=95) — any 16,000 lower bound or 80% floor figure anywhere in this file is superseded.
+
 > **This list is generated from `phases[]` in `universal-sops/presentation-slide-craft/PIPELINE-MANIFEST.json` (manifest_version 76, 56 phases) and MUST be kept in lockstep with it — GATE 4 of `scripts/ci/presentations-drift-gates.sh` fails CI if any manifest phase id below goes missing from this file.** The **order** shown is the manifest's own `order` field, the exact number `run_signature_deck.py` sorts phases on — it is a dispatch key, not a step count, which is why it runs negative, fractional, and out of round numbers. Every id is the literal `phases[].id` string; look it up in the manifest for its full preflight/gate-code contract.
 
 > **This list is generated from `phases[]` in `universal-sops/presentation-slide-craft/PIPELINE-MANIFEST.json` (manifest_version 76, 56 phases) and MUST be kept in lockstep with it — GATE 4 of `scripts/ci/presentations-drift-gates.sh` fails CI if any manifest phase id below goes missing from this file.** The **order** shown is the manifest's own `order` field, the exact number `run_signature_deck.py` sorts phases on — it is a dispatch key, not a step count, which is why it runs negative, fractional, and out of round numbers. Every id is the literal `phases[].id` string; look it up in the manifest for its full preflight/gate-code contract.
@@ -365,6 +367,12 @@ Every error, stall, or failCode in this department is a filing event. File using
 
 
 ## Restored SOP wording (append-only; worker-consolidation loss recovery)
+Today: the rule-12 prompt floor is 95% of the model's verified maximum (19,000 characters for a 20,000-character pin; shared-utils/prompt_policy.py FLOOR_PERCENT=95) — any 16,000 lower bound or 80% floor figure anywhere in this file is superseded.
+
+Today: the 8 Questions are asked one at a time and recorded as ONE atomic record; asking all eight in one block fails the intake proof (51-signature-presentation/scripts/prove_sp_intake.py).
+
+Today: follow the generated Pipeline Sequence above, which is kept in step with PIPELINE-MANIFEST.json — the version 75 phase list below is superseded.
+
 Restored verbatim per SUP-1796514716 as corrected by SUP-1796515621. These lines were dropped from this file by the worker-consolidation rewrite. They are kept as ONE appended section so the frozen per-section hashes in `_baseline/SOP-INVENTORY-BEFORE.jsonl.gz` stay intact (sop_zero_loss.py) and so the CI-generated `pipeline-sequence` region and `manifest_version` markers, which `scripts/ci/phase_doc_sync.py` owns, are untouched.
 > The entry script runs three **fail-closed** gates and only then dispatches the canonical
 > orchestrator `run_signature_deck.py` → `build_deck.py` (kie.ai GPT Image 2.6 Sunburst only, words baked

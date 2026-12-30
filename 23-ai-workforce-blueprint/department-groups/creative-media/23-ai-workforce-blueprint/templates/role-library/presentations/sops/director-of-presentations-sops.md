@@ -421,6 +421,8 @@ Slides MUST use LIGHT / bright backgrounds by DEFAULT. DARK or black-background 
 
 
 ## Restored SOP wording (append-only; worker-consolidation loss recovery)
+Today: a client's stated slide count is recorded as `client_requested_slide_count` and honored exactly, above 90 as well as below it. The 90 figure is only the Mode A default when the client gave a duration and no count — it is never a hard maximum. The Content-to-Presentation Architect is ROLE-23 and First-Time Onboarding is ROLE-22, wherever this file says otherwise.
+
 Restored verbatim per SUP-1796514716 as corrected by SUP-1796515621. These lines were dropped from this file by the worker-consolidation rewrite. They are kept as ONE appended section so the frozen per-section hashes in `_baseline/SOP-INVENTORY-BEFORE.jsonl.gz` stay intact (sop_zero_loss.py) and so the CI-generated `pipeline-sequence` region and `manifest_version` markers, which `scripts/ci/phase_doc_sync.py` owns, are untouched.
 **When to run:** As soon as the Brainstorming Buddy (ROLE-17) hands off working/copy/deck_brief.json with brief_locked: true.
 - working/copy/deck_brief.json (locked, owner-signed, delivered by ROLE-17)
