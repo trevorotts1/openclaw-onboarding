@@ -209,13 +209,8 @@ Full guide: `references/drama-to-demand-method.md`.
 
 ## Route boundaries
 
-Use this skill for song-driven direct-response video ads: a twelve-stage
-drama story carried by a sung lyric script, then storyboard, clip
-generation, assembly and delivery.
-
-Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to this skill (Skill 75), never to a mini-movie skill or any other system.
-What this skill makes is one drama-song ad per run: a sung direct-response story video, up to 10 minutes, with 60-second and 90-second trailers and clips.
-A multi-episode series is not built, so if the client asks for a series, say so plainly to the client and offer what this skill does make; never hand the job to another system quietly.
+Use this skill for song-driven direct-response video ads and for every drama, microdrama, micro-drama, drama series or Drama Studio request: a twelve-stage drama story carried by a sung lyric script, then storyboard, clip generation, assembly and delivery.
+Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to this skill (Skill 75), never to a mini-movie skill or any other system. What this skill makes is one drama-song ad per run: a sung direct-response story video, up to 10 minutes, with 60-second and 90-second trailers and clips; a multi-episode series is not built, so if the client asks for a series, say so plainly to the client and offer what this skill does make; never hand the job to another system quietly.
 A skill that is not installed or cannot start is never picked; the agent says which skill the job belongs to and why it cannot run.
 
 Route elsewhere when the assignment is:
