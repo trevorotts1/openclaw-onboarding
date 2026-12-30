@@ -25,14 +25,11 @@ from .routes import (reject_external_credentials, validate_external_guard_attrib
 
 DRIVER = "skill44-draft"
 ROLES = ("guard", "eligible", "attribute", "assignment", "claimedEnd", "declinedEnd")
-# No Reply channel filter: "SMS" there means kind 2 only, and a texting app's text is kind 20.
-# The receiver refuses every other channel from the CRM's own message record.
 TRIGGER = {"name": "Customer Replied", "type": "customer_reply", "conditions": [
+    {"operator": "==", "field": "message.type", "value": 2, "title": "Reply channel", "type": "select"},
     {"operator": "string-contains-any-of", "field": "message.body", "value": ["$ATS.PREFIX"],
      "title": "Message body", "type": "string", "id": "message-body"},
 ]}
-# Older samples and published ads still carry this one. They stay readable, so such an ad can be paused.
-OLD_CHANNEL = {"operator": "==", "field": "message.type", "value": 2, "title": "Reply channel", "type": "select"}
 ASSIGNMENT = {"type": "update_conversation_ai_status", "workflowsActionType": "INTERNAL",
               "attributes": {"assignedEmployeeId": "$ATS.AGENT_ID", "status": "$ATS.ACTIVE",
                              "type": "update_conversation_ai_status", "__customInputs__": {}}}
@@ -41,18 +38,6 @@ ASSIGNMENT = {"type": "update_conversation_ai_status", "workflowsActionType": "I
 def require(condition, reason):
     if not condition:
         raise InstallationBlocked("Skill 44: " + reason)
-
-
-def _prefix_filter(conditions):
-    """True for exactly the one message-body filter, with or without OLD_CHANNEL before it."""
-    if not isinstance(conditions, list):
-        return False
-    body = conditions[1:] if conditions[:1] == [OLD_CHANNEL] else conditions
-    if len(body) != 1 or not isinstance(body[0], dict):
-        return False
-    value = body[0].get("value")
-    return (isinstance(value, list) and len(value) == 1 and isinstance(value[0], str) and bool(value[0].strip())
-            and [dict(body[0], value=["$ATS.PREFIX"])] == TRIGGER["conditions"])
 
 
 EXTERNAL_RESPONDER_FALLBACK = ("openclaw", "crm_sender_pro")
@@ -130,7 +115,7 @@ def _check_external_trigger(trigger, plan):
         return TRIGGER
     rendered = render(TRIGGER, {"PREFIX": plan["prefix"]})
     require(trigger == TRIGGER or trigger == rendered,
-            "external trigger conflicts with the frozen prefix")
+            "external trigger conflicts with the frozen SMS prefix")
     return TRIGGER
 
 
@@ -425,7 +410,12 @@ def read_reference(client, identifier, *, operator=None):
             and tr.get("active") is False and tr.get("deleted") is False
             and tr.get("actions") == [{"workflow_id": identifier, "type": "add_to_workflow"}],
             "reference trigger mismatch")
-    require(_prefix_filter(tr["conditions"]), "reference no longer uses the message contains filter")
+    conditions = tr["conditions"]
+    require(isinstance(conditions, list) and len(conditions) == 2
+            and isinstance(conditions[1].get("value"), list) and len(conditions[1]["value"]) == 1
+            and isinstance(conditions[1]["value"][0], str) and conditions[1]["value"][0].strip()
+            and [conditions[0], dict(conditions[1], value=["$ATS.PREFIX"])] == TRIGGER["conditions"],
+            "reference no longer uses the SMS contains filter")
     steps = row["workflowData"]["templates"]
     require(len(steps) == 1, "ambiguous reference actions")
     node = steps[0]
@@ -807,8 +797,17 @@ class Workflow:
                 and tr.get("schedule_config") == {}
                 and (entry := entry_source(tr, guard_id)),
                 "incorrect external trigger routing or status")
-        require(_prefix_filter(tr.get("conditions")),
-                "external trigger no longer uses the message contains filter")
+        conditions = tr.get("conditions")
+        require(isinstance(conditions, list) and len(conditions) == 2
+                and conditions[0] == TRIGGER["conditions"][0]
+                and isinstance(conditions[1], dict)
+                and isinstance(conditions[1].get("value"), list)
+                and len(conditions[1]["value"]) == 1
+                and isinstance(conditions[1]["value"][0], str)
+                and conditions[1]["value"][0].strip()
+                and [conditions[0], dict(conditions[1], value=["$ATS.PREFIX"])]
+                == TRIGGER["conditions"],
+                "external trigger no longer uses the SMS contains filter")
         graph = definition(normalized_templates, {k: tr[k] for k in TRIGGER},
                            row["allowMultiple"])
         graph.update(name=row["name"], folderId=native_id(row["parentId"]),

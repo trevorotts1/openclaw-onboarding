@@ -409,6 +409,10 @@ class AppAccountTests(unittest.TestCase):
             del self.hello["conversationProviderId"]
             self.signed_copy["conversationProviderId"] = APP
 
+        def signed_empty_on_type_2():
+            self.hello.update(messageType="TYPE_SMS", type=2)
+            self.signed_copy.update({"to": {}, "from": {}})
+
         for label, change in (
                 ("empty provider id", no_provider), ("record not kind 20", normal_record),
                 ("name on a record not kind 20", both(messageType="TYPE_SMS", type=2)),
@@ -423,7 +427,12 @@ class AppAccountTests(unittest.TestCase):
                 ("two route numbers", lambda: self.configure(pilot=True, also=(("second", PHONE5, "EFGH"),))),
                 ("not managed", lambda: self.configure(pilot=True, read="conversation")),
                 ("plain SMS, no to", signed(messageType="SMS", **{"from": SENDER})),
-                ("plain SMS, no from", signed(messageType="SMS", to=NAME))):
+                ("plain SMS, no from", signed(messageType="SMS", to=NAME)),
+                ("plain SMS, {} to", signed(messageType="SMS", **{"to": {}, "from": SENDER})),
+                ("plain SMS, {} from", signed(messageType="SMS", to=NAME, **{"from": {}})),
+                ("{} on a record not kind 20", signed_empty_on_type_2),
+                ("non-empty object to", signed(to={"label": NAME})),
+                ("non-empty object from", signed(**{"from": {"label": SENDER}}))):
             with self.subTest(label):
                 self.configure(pilot=True)
                 self.new_text()
