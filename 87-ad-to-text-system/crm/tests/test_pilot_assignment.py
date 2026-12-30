@@ -1,8 +1,11 @@
 """Controlled conversation lookup and negative cases."""
+import copy
+import os
 import unittest
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
 
 from crm.journal import InstallationBlocked
 from crm.pilot_assignment import Assignment, observe
@@ -129,3 +132,66 @@ class PilotAssignmentTests(unittest.TestCase):
         self.replies[1].status = 401
         with self.assertRaises(InstallationBlocked):
             self.check()
+
+
+class OwnerTabAssignmentTests(unittest.TestCase):
+    """Owner-tab mode reads the two screen answers by saved token; no browser."""
+
+    def setUp(self):
+        self.pilot = dict(locationId="loc", locationName="Workshop", pilotOnly=True,
+                          pilotContactIds=["contact"])
+        self.proof = dict(locationId="loc", contactId="contact")
+        self.config = dict(assignedEmployee={"id": "agent"}, status="active")
+        self.detail = dict(id="agent", mode="off", locationId="loc", channels=["SMS"])
+        self.thread = dict(id="thread", contactId="contact", locationId="loc")
+        self.token_config = dict(self.config)
+        self.token_detail = dict(self.detail)
+        self.status = 200
+        self.reads = []
+        api = Mock(location="loc")
+        api.search_agents.return_value = [dict(self.detail)]
+        api.request.side_effect = lambda method, path, **opts: (
+            dict(self.detail) if path.startswith("/conversation-ai/agents/") else
+            {"/contacts/contact": {"contact": {"id": "contact", "locationId": "loc"}},
+             "/conversations/search": {"conversations": [self.thread]}}[path])
+        self.client = Mock(location="loc", location_name="Workshop",
+                           origin="https://app.convertandflow.com", api=api)
+
+    def answer(self, client, url):
+        path = urlsplit(url).path
+        data = copy.deepcopy(self.token_config if path == "/conversations-ai/employeeConfigs"
+                             else self.token_detail)
+        self.reads.append(url)
+        return SimpleNamespace(url=url, status=self.status, from_service_worker=False,
+                               request=SimpleNamespace(method="GET"), json=lambda: data)
+
+    def observe(self):
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "owner-tab"}), \
+                patch("crm.token_read.get", self.answer):
+            return observe(self.client, self.pilot, self.proof)
+
+    def test_owner_tab_reads_config_and_employee_by_saved_token(self):
+        self.assertEqual(self.observe(), Assignment("agent", "active", "off"))
+        self.client.browser.assert_not_called()
+        self.assertEqual([urlsplit(url).path for url in self.reads],
+                         ["/conversations-ai/employeeConfigs", "/ai-employees/employees/agent"])
+        self.assertEqual(parse_qs(urlsplit(self.reads[0]).query),
+                         {"locationId": ["loc"], "contactId": ["contact"],
+                          "conversationId": ["thread"], "includeWorkingHours": ["true"]})
+        self.assertEqual(urlsplit(self.reads[1]).query, "")
+
+    def test_owner_tab_refuses_unproven_answers(self):
+        cases = {"wrong status": lambda: self.token_config.update(status="unknown"),
+                 "wrong location": lambda: self.token_detail.update(locationId="else"),
+                 "no SMS channel": lambda: self.token_detail.update(channels=["Email"]),
+                 "mode differs from the v3 read": lambda: self.token_detail.update(mode="auto-pilot"),
+                 "not assigned": lambda: self.token_config.update(assignedEmployee={})}
+        for name, change in cases.items():
+            self.setUp()
+            change()
+            with self.subTest(name), self.assertRaises(InstallationBlocked):
+                self.observe()
+        self.setUp()
+        self.status = 401
+        with self.subTest("status 401"), self.assertRaises(InstallationBlocked):
+            self.observe()

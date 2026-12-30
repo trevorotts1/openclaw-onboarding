@@ -6,12 +6,14 @@ import re
 from urllib.parse import quote
 
 from .fence import require_fence
-from .highlevel import native_id
-from .journal import InstallationBlocked, digest
+from .highlevel import native_id, owner_tab_mode
+from .journal import InstallationBlocked, WriteRefused, digest
 from .native import _load_skill6
 from .plan import https
 
 _BROWSER_MUTATIONS = {"click", "fill", "check", "select", "press", "drag"}
+OWNER_TAB_PUBLISH = ("Owner-tab mode has no browser: press Publish on the automation in your own tab, "
+                     "then press Retry in Command Center.")
 
 
 def _is_external(plan=None, bindings=None):
@@ -68,6 +70,8 @@ def _locator(frame, descriptor):
 
 
 def run_capture(client, name, plan, bindings, *, mutate=False):
+    if mutate and owner_tab_mode() and name == "workflow-published":
+        raise WriteRefused(OWNER_TAB_PUBLISH)
     capture = client._section("nativeOperations").get(name)
     if (not isinstance(capture, dict) or capture.get("scope") != client.scope
             or not isinstance(capture.get("evidenceRef"), str) or not capture["evidenceRef"]
