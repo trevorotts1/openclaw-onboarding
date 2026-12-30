@@ -1,4 +1,7 @@
 # Changelog - Skill 37: ZHC Closeout
+## v13.2.40 - 2026-12-30 - celebration audio-loudness test: control F finds each script's own pre-fix revision
+
+- `scripts/test-celebration-audio-loudness.sh` section F: controls B/D/E walk each script's own revisions back from HEAD to the newest one without the normalizer call, instead of `git merge-base HEAD origin/main` (which equals HEAD on main, so the controls could not bite there). Test-only change; no product script changed.
 ## v13.2.39 - 2026-12-29 - the last backup for the celebration video is happywan/video at 480P, not Gemini Omni
 
 - Owner order 2026-12-29: Gemini Omni is no longer used; HappyWan at 480P, 720P at most. `scripts/generate-celebration-video.sh`: attempt 3 is `happywan/video` with the org chart and logo in `reference_image_urls`, the supplied clip in `reference_audio_urls` (Gemini Omni never got the clip), a whole-number `duration` and `audio` true. A saved `ZHC_CELEBRATION_VIDEO_MODEL` naming Gemini Omni runs as `happywan/video`.
