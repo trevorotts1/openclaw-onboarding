@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import tempfile
 import unittest
 from contextlib import nullcontext
@@ -11,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from crm import native
 from crm.journal import InstallationBlocked, Journal, digest
 from crm.skill44 import ASSIGNMENT, TRIGGER, Workflow, bind_reference, compile_draft, definition, render
 
@@ -1282,105 +1284,156 @@ class OwnerTabPageStylesTests(unittest.TestCase):
 
     Skill 6's full_bleed padding rule round the Code block is the only page-wide CSS a build
     writes; the box read (native.py:259) accepts the text, whitespace stripped, only when it is
-    empty or that rule built from this page's own section, row and column ids.
+    empty or that rule built from this page's own section, row and column ids. The check now
+    lives in crm.native._check_page_styles and runs inside _beyond_the_code_block.
     """
 
-    FRAGMENT = "<a>Text Me Now</a>"
     SECTION, ROW, COL = "section-vdr0-blsjW", "row-Z5JNv0qWiG", "col-V9tbXvjP_J"
-    BLOCK = "custom-code-q81UkLincT"
     BOX_RULE = f"#{SECTION}, #{ROW}, #{COL} {{\n  padding: 0 !important\n}}"
     GOLDEN = (Path(__file__).resolve().parents[3] / "06-ghl-install-pages" / "references"
               / "golden" / "funnel-optin.page-data.json")
-    PAGE_KEYS = ("sections", "settings", "general", "pageStyles", "trackingCode",
-                 "fontsForPreview", "popups", "popupsList")
-    SEO = {"title": "Approved title", "description": "Approved description", "author": "Founder",
-           "canonical": "https://example.test/sms", "keywords": ["one", "two", "three"]}
-    PLAN = {"folder": "ZHC Ad to Text", "name": "Campaign",
-            "url": "https://example.test/sms", "publish": True}
 
     def page_data(self, page_styles):
-        """The recorded golden page as a live answer: this page's ids, empty tracking, approved code."""
+        """The recorded golden page as a live answer: this page's ids, empty tracking."""
         data = json.loads(self.GOLDEN.read_text())
         data["trackingCode"] = {key: "" for key in data["trackingCode"]}
         data["general"]["general"]["pageStyles"] = page_styles
-        for item in data["sections"][0]["elements"]:
-            if item["type"] == "element":
-                item["extra"]["customCode"]["value"]["rawCustomCode"] = self.FRAGMENT
         return data
 
-    def draft(self, page_styles, observed=False):
-        from crm import owner_tab_page
-        from crm.plan import https
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        state = Journal(Path(tmp.name) / "crm.json", {"scope": None, "operations": {}})
-        bridge = SimpleNamespace()
-        data = {**self.page_data(page_styles), "pageId": "page1", "locationId": "loc",
-                "funnelId": "funnel1", "stepId": "step1", "traceId": "t"}
-        record = {"_id": "page1", "locationId": "loc", "funnelId": "funnel1", "stepId": "step1",
-                  "deleted": False, "meta": {
-                      "title": self.SEO["title"], "description": self.SEO["description"],
-                      "author": self.SEO["author"],
-                      "canonicalMeta": [{"content": self.SEO["canonical"]}],
-                      "keywords": ", ".join(self.SEO["keywords"])}}
-        found = {"folderId": "folder1", "folderSource": "owner-tab-read", "funnelId": "funnel1",
-                 "stepId": "step1", "pageId": "page1",
-                 "stepUrl": "https://app.example.test/v2/location/loc/funnels-websites/"
-                            "funnels/funnel1/steps/step1/overview"}
-        names = {"funnel": "Campaign", "step": "Campaign SMS"}
-        if observed:  # every later draft is then a retry that reads the already-observed page
-            content = hashlib.sha256(self.FRAGMENT.encode()).hexdigest()
-            bindings = {"funnelFolderId": "folder1", "funnelFolderSource": "owner-tab-read",
-                        "funnelId": "funnel1", "stepId": "step1", "pageId": "page1"}
-            done = lambda intent, **receipt: {"state": "observed", "fingerprint": digest(intent), **receipt}
-            state.state["operations"] = {
-                "step": done({"funnelId": "funnel1", "name": names["step"], "path": "/sms"},
-                             id="step1", stepUrl=found["stepUrl"]),
-                "page-shell": done({"stepId": "step1"}, id="page1",
-                                   editorUrl="https://app.example.test/location/loc/page-builder/page1"),
-                "page-content": done({**bindings, "digest": digest([content, self.SEO])},
-                                     id="page1", contentDigest=content, codeElementId=self.BLOCK)}
-
-        def reply(_client, url):
-            body = record if url.endswith("/funnels/page/page1") else data
-            return SimpleNamespace(status=200, url=url, from_service_worker=False,
-                                   request=SimpleNamespace(method="GET", redirected_from=None),
-                                   json=lambda: body)
-
-        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "owner-tab",
-                                     "GOHIGHLEVEL_DRAFT_ONLY": ""}), \
-                patch.object(owner_tab_page, "mobile_copy_offline"), \
-                patch.object(owner_tab_page, "_read_step", lambda *args: dict(found)), \
-                patch.object(owner_tab_page, "_reply", reply):
-            result = owner_tab_page.draft_page(
-                bridge, self.PLAN, self.FRAGMENT, self.SEO, state, location="loc",
-                origin="https://app.example.test", names=names,
-                page_target=https(self.PLAN["url"]))
-        return result, bridge, data
-
     def test_empty_page_styles_passes(self):
-        result, bridge, data = self.draft("")
-        self.assertEqual(bridge.saved_page_data, {key: data[key] for key in self.PAGE_KEYS})
-        self.assertEqual(result["pageId"], "page1")
-        self.assertEqual(result["codeElementId"], self.BLOCK)
-        self.assertEqual(result["pageContentDigest"],
-                         hashlib.sha256(self.FRAGMENT.encode()).hexdigest())
+        data = self.page_data("")
+        self.assertEqual(native._check_page_styles(data), "")
+        self.assertEqual(native._beyond_the_code_block(data), [])
 
     def test_padding_rule_built_from_the_pages_own_ids_passes(self):
-        result, bridge, data = self.draft(self.BOX_RULE)
-        self.assertEqual(bridge.saved_page_data, {key: data[key] for key in self.PAGE_KEYS})
-        self.assertEqual(result["codeElementId"], self.BLOCK)
-        self.assertEqual(result["pageContentDigest"],
-                         hashlib.sha256(self.FRAGMENT.encode()).hexdigest())
+        data = self.page_data(self.BOX_RULE)
+        self.assertEqual(native._check_page_styles(data), self.BOX_RULE)
+        self.assertEqual(native._beyond_the_code_block(data), [])
 
     def test_other_page_styles_refuse(self):
         for styles in ("body{color:red}", f"#other,\n#{self.ROW},\n#{self.COL}{{padding:0!important}}",
                        self.BOX_RULE + "\n#extra{color:red}", [], None):
             with self.subTest(styles=styles), \
                     self.assertRaisesRegex(InstallationBlocked, "Custom CSS the build did not write"):
-                self.draft(styles)
+                native._check_page_styles(self.page_data(styles))
 
     def test_the_css_stop_is_gone_on_a_retry_read(self):
-        result, bridge, _data = self.draft(self.BOX_RULE, observed=True)
-        self.assertEqual(result["codeElementId"], self.BLOCK)
-        self.assertEqual(bridge.saved_page_data["general"]["general"]["pageStyles"], self.BOX_RULE)
+        data = self.page_data(self.BOX_RULE)
+        self.assertEqual(native._check_page_styles(data), data["general"]["general"]["pageStyles"])
+        self.assertEqual(native._beyond_the_code_block(data), [])
+
+
+class SavedPageCurrentBaselineTests(unittest.TestCase):
+    """Addendum 2: the recorded current-editor page with made-up ids filled in passes; 10 tampers refuse."""
+
+    CURRENT = Path(__file__).resolve().parents[1] / "templates" / "page-data-current.json"
+    SECTION, ROW, COL, BLOCK = "section-madeUpA1", "row-madeUpB2", "col-madeUpC3", "custom-code-madeUpD4"
+    POPUP, POPUP_LIST = "popup-madeUpE5", "popup-list-madeUpF6"
+
+    def recorded_page(self):
+        """page-data-current.json with made-up ids in the ids' places (same walk order, so ID1..ID6 again)."""
+        def fill(node):
+            if isinstance(node, str):
+                return node.replace("ID5", self.POPUP).replace("ID6", self.POPUP_LIST)
+            if isinstance(node, list):
+                return [fill(item) for item in node]
+            if isinstance(node, dict):
+                return {key: fill(item) for key, item in node.items()}
+            return node
+
+        data = fill(json.loads(self.CURRENT.read_text()))
+        section = data["sections"][0]
+        section["id"] = section["metaData"]["id"] = section["metaData"]["_id"] = self.SECTION
+        row, col, block = section["elements"]
+        row.update(id=self.ROW, type="row", meta="row", child=[self.COL])
+        col.update(id=self.COL, type="col", meta="col", child=[self.BLOCK])
+        block.update(id=self.BLOCK, type="element", meta="custom-code")
+        return data
+
+    def assertRefused(self, data, finding):
+        self.assertEqual(native._beyond_the_code_block(data), [finding])
+        with self.assertRaisesRegex(InstallationBlocked, re.escape(finding)):
+            native._refuse_extras(data)
+
+    def test_recorded_current_page_passes(self):
+        data = self.recorded_page()
+        self.assertEqual(native._check_page_styles(data), "")
+        self.assertEqual(native._beyond_the_code_block(data), [])
+        self.assertIsNone(native._refuse_extras(data))
+
+    def test_padding_rule_in_the_box_and_page_styles_passes(self):
+        data = self.recorded_page()
+        rule = f"#{self.SECTION}, #{self.ROW}, #{self.COL} {{\n  padding: 0 !important\n}}"
+        data["general"]["general"]["pageStyles"] = rule
+        data["pageStyles"] = rule + "\n" + data["pageStyles"]
+        self.assertEqual(native._check_page_styles(data), rule)
+        self.assertEqual(native._beyond_the_code_block(data), [])
+
+    def test_tamper_1_a_popup_with_one_child_refuses(self):
+        data = self.recorded_page()
+        data["popups"][0]["child"] = ["made-up-child"]
+        self.assertRefused(data, "a popup")
+
+    def test_tamper_2_popups_list_elements_not_as_recorded_refuses(self):
+        grown = self.recorded_page()
+        grown["popupsList"][0]["elements"].append({"id": self.POPUP_LIST, "meta": self.POPUP})
+        empty = self.recorded_page()
+        empty["popupsList"][0]["elements"] = []
+        for name, data in (("an element added", grown), ("elements empty", empty)):
+            with self.subTest(name):
+                self.assertRefused(data, "a popup")
+
+    def test_tamper_3_a_popup_width_changed_refuses(self):
+        data = self.recorded_page()
+        data["popups"][0]["styles"]["width"]["value"] = "800"
+        self.assertRefused(data, "a popup")
+
+    def test_tamper_4_a_second_popups_list_entry_refuses(self):
+        data = self.recorded_page()
+        data["popupsList"].append(copy.deepcopy(data["popupsList"][0]))
+        self.assertRefused(data, "a popup")
+
+    def test_tamper_5_tracking_code_head_not_empty_refuses(self):
+        data = self.recorded_page()
+        data["trackingCode"]["head"] = "<meta name='made-up'>"
+        self.assertRefused(data, "tracking code (head)")
+
+    def test_tamper_6_a_second_section_or_item_refuses(self):
+        second_section = self.recorded_page()
+        second_section["sections"].append(copy.deepcopy(second_section["sections"][0]))
+        second_item = self.recorded_page()
+        second_item["sections"][0]["elements"].append(
+            {"id": self.BLOCK, "type": "element", "meta": "custom-code"})
+        for name, data in (("second section", second_section), ("second item", second_item)):
+            with self.subTest(name):
+                self.assertRefused(data, "sections or items other than the one code block")
+
+    def test_tamper_7_an_extra_rule_appended_to_page_styles_refuses(self):
+        data = self.recorded_page()
+        data["pageStyles"] += "\n.some-made-up-rule{color:red}"
+        self.assertRefused(data, "page styles the build did not write")
+
+    def test_tamper_8_an_editor_rule_rewritten_to_a_foreign_id_refuses(self):
+        data = self.recorded_page()
+        data["pageStyles"] = data["pageStyles"].replace(self.POPUP, "hl_main_popup-made-up-foreign")
+        self.assertRefused(data, "page styles the build did not write")
+
+    def test_tamper_9_other_box_text_saved_in_both_places_refuses(self):
+        data = self.recorded_page()
+        box = ".some-made-up-box-rule{color:red}"
+        data["general"]["general"]["pageStyles"] = box
+        data["pageStyles"] = box + "\n" + data["pageStyles"]
+        self.assertRefused(data, "page styles the build did not write")
+
+    def test_tamper_10_block_css_background_image_and_extra_field_refuse(self):
+        css = self.recorded_page()
+        css["sections"][0]["elements"][2]["customCss"] = ["body{color:red}"]
+        image = self.recorded_page()
+        image["settings"]["settings"]["background"]["bgImage"]["value"]["url"] = "https://example.test/bg.png"
+        field = self.recorded_page()
+        field["settings"]["settings"]["madeUpField"] = "x"
+        for name, data, finding in (("block customCss", css, "item custom CSS"),
+                                    ("background image", image, "a background image or video"),
+                                    ("made-up field", field, "an unknown field (settings.settings.madeUpField)")):
+            with self.subTest(name):
+                self.assertRefused(data, finding)

@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 from pathlib import Path
 import shutil
 import sys
@@ -184,30 +183,6 @@ def _compare_seo(seo, *answers):
         raise InstallationBlocked("The saved page SEO keywords differs from the approved value")
 
 
-def _check_page_styles(checked, block):
-    """Plan 4.2 Outcome A: Skill 6's full_bleed padding rule is the only page-wide Custom CSS.
-
-    Live proof (Dec 30): the editor's Custom CSS box saves into general.general.pageStyles.
-    The box read (native.py:259) accepts the text, whitespace stripped, only when it is empty
-    or the rule built from this page's own section, row and column ids; the same compare applies.
-    """
-    section = checked["sections"][0]
-    elements = section["elements"]
-    cols = [item for item in elements
-            if item.get("type") == "col" and block.get("id") in (item.get("child") or ())]
-    rows = [item for item in elements if item.get("type") == "row" and len(cols) == 1
-            and cols[0].get("id") in (item.get("child") or ())]
-    ids = [section.get("id"), rows[0].get("id"), cols[0].get("id")] if len(cols) == len(rows) == 1 else []
-    general = checked.get("general")
-    inner = general.get("general") if isinstance(general, dict) else None
-    written = inner.get("pageStyles") if isinstance(inner, dict) else None
-    rule = ",".join(f"#{name}" for name in ids) + "{padding:0!important}"
-    if (not isinstance(written, str) or len(ids) != 3
-            or not all(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_-]+", name) for name in ids)
-            or re.sub(r"\s", "", written) not in ("", rule)):
-        raise InstallationBlocked("The page holds Custom CSS the build did not write")
-
-
 def _write_fragment(state, fragment):
     """Keep the approved fragment in a private file beside the journal for the paste card."""
     path = state.path.with_name(_FRAGMENT_FILE)
@@ -318,7 +293,6 @@ def draft_page(bridge, plan, fragment, seo, state, *, location, origin, names, p
         if "fragmentDigest" in plan and digest(code) != plan.get("fragmentDigest"):
             raise InstallationBlocked("The saved Code digest differs from the frozen plan fragmentDigest")
         _compare_seo(seo, record_reply.json(), data_reply.json())
-        _check_page_styles(checked, block)
         bridge.saved_page_data = checked
         return {"id": page_id, "contentDigest": content, "codeElementId": native_id(block["id"])}
 
