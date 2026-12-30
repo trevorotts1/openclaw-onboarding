@@ -1274,3 +1274,165 @@ class OwnerTabFolderIdTests(unittest.TestCase):
                 "https://app.example.test", self.LOC, self.state)
         self.assertEqual(found["folderId"], "folder1")
         self.assertEqual(found["folderSource"], "owner-tab-read")
+
+
+class OwnerTabOtherSitesSnapshotTests(unittest.TestCase):
+    """Addendum 5: the card-raised other-sites snapshot drives the Retry compare."""
+
+    SCOPE = {"companyId": "company", "workspaceId": "workspace", "locationId": "loc",
+             "campaignId": "campaign", "revision": 1}
+    ORIGIN = "https://app.example.test"
+    HOST = "site.example.test"
+    PATH = "/text-test"
+
+    def setUp(self):
+        from crm.plan import FOLDER
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.plan = {**self.SCOPE, "url": f"https://{self.HOST}{self.PATH}", "name": "Approved",
+                     "folder": FOLDER, "permissionRevision": "grant", "installationId": "install",
+                     "publish": True}
+        self.bindings = {"funnelFolderId": "folder", "funnelId": "funnel",
+                         "stepId": "step", "pageId": "page"}
+        self.funnel = {"_id": "funnel", "locationId": "loc", "name": "Approved", "deleted": False,
+                       "type": "funnel", "domainId": "", "parentId": "folder", "url": "root-abc",
+                       "steps": [{"id": "step", "url": self.PATH, "pages": ["page"]}]}
+        self.other = {"_id": "site", "locationId": "loc", "name": "Other", "deleted": False,
+                      "type": "website", "domainId": "domain", "url": "site-root",
+                      "steps": [{"id": "site-step", "url": "/earlier",
+                                 "routeAllRequests": None, "additionalRoutes": None}]}
+        self.capture = self._capture()
+        self.state = Journal(Path(self.tmp.name) / "crm.json", {
+            "scope": self.SCOPE,
+            "operations": {name: {"state": "observed", "id": self.bindings[key]}
+                           for name, key in (("step", "stepId"), ("page-shell", "pageId"),
+                                             ("page-content", "pageId"))}})
+        self.client = SimpleNamespace(
+            scope=self.SCOPE, origin=self.ORIGIN, location="loc", location_name="Account",
+            api=SimpleNamespace(request=self.inventory),
+            _section=lambda name: {
+                "target": {"providerCompanyId": "agency", "setupApprovalRef": "setup-ok"},
+                "pageOperations": {"funnel-domain": self.capture}}[name])
+
+    def _capture(self):
+        import time
+        from datetime import datetime, timezone
+        from crm import domain
+        backend, steps = domain._BACKEND, len(self.other["steps"])
+        stamp = datetime.now(timezone.utc).isoformat()
+        checks = {path: {
+            "schema": "ats.ghl.route-observation.v1", "locationId": "loc",
+            "providerCompanyId": "agency", "domainId": "domain", "domain": self.HOST,
+            "path": path, "collisionObserved": False, "allLinkedObjectIdsCovered": True,
+            "matchingRouteCount": 0, "domainRegexCount": 0, "additionalRoutesCount": 0,
+            "inventorySteps": steps, "stepsWithIdenticalLookupPath": steps,
+            "linkedInventory": {"website": 1, "funnel": 0},
+            "lookupIdsDigest": "a" * 64, "evidenceRef": "in-run:token-lookups",
+            "observedAt": stamp} for path in ("/root-abc", self.PATH)}
+        return {
+            **self.bindings, "scope": self.SCOPE, "url": self.plan["url"],
+            "permissionRevision": "grant", "installationId": "install",
+            "host": self.HOST, "path": self.PATH, "observedAt": time.time(),
+            "evidenceRef": "in-run:token-inventory", "approvalRef": "setup-ok", "approved": True,
+            "domainId": "domain",
+            "canonicalRead": f"{backend}funnel/fetch/funnel",
+            "fields": {"funnelPath": "root-abc", "routes": ["data"], "funnel": ["data"]},
+            "inventory": {"domains": f"{backend}domain/?locationId=loc",
+                          "lookup": f"{backend}lookup/list?funnelId=funnel&locationId=loc",
+                          "complete": True, "redirectsClear": True, "noReplacement": True,
+                          "draftSafe": domain.ASSUMED, "evidenceRef": "in-run:token-inventory"},
+            "settingsUrl": f"{self.ORIGIN}/v2/location/loc/funnels-websites/funnels/funnel/settings",
+            "routeChecks": checks}
+
+    def inventory(self, method, route, query):
+        if method != "GET":
+            raise AssertionError("owner-tab mode sent a non-GET inventory request")
+        if route == "/funnels/lookup/redirect/list":
+            return {"count": 0, "data": []}
+        rows = [self.funnel, self.other]
+        return {"count": len(rows), "funnels": rows}
+
+    def read_domain_api(self, client, plan, bindings, before=None):
+        """Recorded-shape stand-in for piece D's read_domain_api, calling the real domain.py checks."""
+        from crm import domain
+        capture = domain.domain_capture(client, plan, bindings)
+        domain._sources(client, capture)
+        record = {"domains": {"domains": [{"id": "domain", "url": self.HOST, "deleted": False,
+                                          "locationId": "loc", "companyId": "agency"}]},
+                  "funnel": {"data": copy.deepcopy(self.funnel)}}
+        assigned = domain._reconcile(client, plan, capture, record, before)
+        if assigned:
+            if before:
+                domain._others_unchanged(client, before, capture["domainId"])
+            return {"id": capture["funnelId"], "domainId": capture["domainId"], "url": capture["url"]}
+        return None
+
+    def snapshot_path(self):
+        from crm.owner_tab_page import _SNAPSHOT_FILE
+        return self.state.path.with_name(_SNAPSHOT_FILE)
+
+    def attach(self):
+        from crm import domain, owner_tab_page
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "owner-tab",
+                                     "GOHIGHLEVEL_DRAFT_ONLY": ""}), \
+                patch.object(domain, "read_domain_api", create=True, new=self.read_domain_api):
+            return owner_tab_page.attach_domain(self.client, self.plan, self.bindings, self.state)
+
+    def test_card_raises_saves_private_snapshot_and_unchanged_retry_passes(self):
+        from crm.journal import WriteRefused
+        with self.assertRaises(WriteRefused) as caught:
+            self.attach()
+        self.assertIn(f'choose "{self.HOST}"', str(caught.exception))
+        path = self.snapshot_path()
+        self.assertEqual(path.parent, self.state.path.parent)
+        self.assertTrue(path.is_file())
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(path.read_text()),
+                         {"site": [["site-step", "/earlier", None, None]]})
+        self.assertNotIn("funnel-domain", self.state.state["operations"])
+        self.funnel["domainId"] = "domain"
+        self.assertEqual(self.attach(),
+                         {"id": "funnel", "domainId": "domain", "url": self.plan["url"]})
+        self.assertEqual(self.state.state["operations"]["funnel-domain"]["state"], "observed")
+
+    def test_retry_refuses_when_another_site_loses_a_step(self):
+        from crm.journal import WriteRefused
+        with self.assertRaises(WriteRefused):
+            self.attach()
+        self.funnel["domainId"] = "domain"
+        self.other["steps"] = []
+        with self.assertRaises(InstallationBlocked) as caught:
+            self.attach()
+        self.assertEqual(
+            str(caught.exception),
+            "Another site on this domain changed while your page was attached; "
+            "nothing of ours touched it. Send this to your operator.")
+        self.assertNotIn("funnel-domain", self.state.state["operations"])
+
+    def test_missing_snapshot_file_keeps_the_old_behavior(self):
+        self.funnel["domainId"] = "domain"
+        self.other["steps"] = []
+        self.assertEqual(self.attach(),
+                         {"id": "funnel", "domainId": "domain", "url": self.plan["url"]})
+        self.assertFalse(self.snapshot_path().exists())
+
+    def test_malformed_snapshot_is_refused(self):
+        path = self.snapshot_path()
+        path.write_text(json.dumps({"site": [["site-step", "/earlier", None]]}))
+        os.chmod(path, 0o600)
+        self.funnel["domainId"] = "domain"
+        with self.assertRaisesRegex(InstallationBlocked, "unknown shape"):
+            self.attach()
+
+    def test_mode_off_does_not_touch_the_snapshot(self):
+        from crm import native, owner_tab_page
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": ""}), \
+                patch("crm.publication.ready"), \
+                patch.object(native, "_load_skill6", return_value=(None, SimpleNamespace())), \
+                patch.object(native, "managed_page"), \
+                patch.object(native, "bind_domain") as bind, \
+                patch.object(owner_tab_page, "attach_domain",
+                             side_effect=AssertionError("owner-tab attach called in mode off")):
+            native.attach_domain(self.client, self.plan, self.bindings, self.state)
+        bind.assert_called_once()
+        self.assertFalse(self.snapshot_path().exists())

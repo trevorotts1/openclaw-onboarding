@@ -24,6 +24,7 @@ _BACKEND = "https://backend.leadconnectorhq.com"
 _FRAGMENT_FILE = "approved-page-fragment.html"
 _FOLDER_FILE = "owner-tab-folder-list.json"
 _FOLDER_SOURCE = "owner-tab-read"
+_SNAPSHOT_FILE = "owner-tab-other-sites-before.json"
 
 
 def _reply(client, url):
@@ -197,6 +198,36 @@ def _write_fragment(state, fragment):
     return str(path)
 
 
+def _write_snapshot(state, before):
+    """Keep the other sites on the host from before the Save for the Retry compare."""
+    path = state.path.with_name(_SNAPSHOT_FILE)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(before, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+    finally:
+        os.chmod(path, 0o600)
+
+
+def _load_snapshot(state):
+    """The other-sites snapshot from the card raise, or empty when no snapshot is present."""
+    path = state.path.with_name(_SNAPSHOT_FILE)
+    if not path.is_file():
+        return {}
+    try:
+        record = json.loads(path.read_text())
+    except Exception:
+        raise InstallationBlocked("The other-sites snapshot file cannot be read as JSON") from None
+    if (not isinstance(record, dict)
+            or any(not isinstance(key, str) or not isinstance(held, list)
+                   or any(not isinstance(step, list) or len(step) != 4 for step in held)
+                   for key, held in record.items())):
+        raise InstallationBlocked("The other-sites snapshot file has an unknown shape")
+    return {key: [tuple(step) for step in held] for key, held in record.items()}
+
+
 def _installed_chrome():
     """The installed Chrome binary; nothing is downloaded."""
     candidates = []
@@ -337,10 +368,10 @@ def attach_domain(client, plan, bindings, state):
         entry = operations.get(name, {})
         if entry.get("state") != "observed" or entry.get("id") != bindings[key]:
             raise InstallationBlocked("Only a newly journaled campaign page can be connected to a domain")
+    before = _load_snapshot(state)
     capture = domain_capture(client, plan, bindings)
     intent = write_intent(capture)
     host = https(plan["url"]).hostname
-    before = {}
     click = (f'in the CRM open Sites, then Funnels, folder "{plan["folder"]}", funnel "{plan["name"]}", '
              f'step "{plan["name"]} SMS", open Settings, under Connected domain choose "{host}" and press '
              "Save, then press Retry in Command Center.")
@@ -351,5 +382,9 @@ def attach_domain(client, plan, bindings, state):
     def write(_key):
         raise WriteRefused(click)
 
-    return state.apply(_OPERATION, intent, write, observe, ("url", "domainId"),
-                       known_id=bindings["funnelId"])
+    try:
+        return state.apply(_OPERATION, intent, write, observe, ("url", "domainId"),
+                           known_id=bindings["funnelId"])
+    except WriteRefused:
+        _write_snapshot(state, before)
+        raise
