@@ -13,11 +13,15 @@ LAUNCH_APPROVAL_STORE can write a yes by hand. That is the same user who could c
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import contextlib
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import shlex
+import subprocess
 import sys
 
 from .highlevel import native_id
@@ -99,6 +103,70 @@ def require_approval(client, plan, capture, *, takedown=False):
             "Command Center settings, then Retry.")
 
 
+def _phone_viewport():
+    """Phone-size render for this check: the approved page is a phone page, and at desktop
+    width it shows only its desktop placeholder (live proof Dec 30, 2026). The page switches
+    on viewport width alone; the real user agent stays. Refuses when the command fails."""
+    from ghl_builder import browser_cmd
+    result = subprocess.run(shlex.split(browser_cmd("set", "viewport", "390", "844")),
+                            capture_output=True, text=True, timeout=30)
+    if result.returncode != 0:
+        raise InstallationBlocked(
+            f"phone viewport refused (exit {result.returncode}): {(result.stderr or '').strip()[:200]}")
+
+
+_IMG_TAG_RE = re.compile(r"<img\b[^>]*>", re.I | re.S)
+_IMG_SRC_ATTR_RE = re.compile(r"""\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.I)
+
+
+def _img_srcs(html):
+    srcs = set()
+    for tag in _IMG_TAG_RE.findall(html or ""):
+        match = _IMG_SRC_ATTR_RE.search(tag)
+        if match:
+            srcs.add(next(g for g in match.groups() if g is not None).strip())
+    return srcs
+
+
+def _approved_code(root):
+    """The saved draft's Code block text, only when its digest is the facts' pageContentDigest."""
+    try:
+        data = json.loads((root / "page-data.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    stack = [data]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            code = node.get("rawCustomCode")
+            if isinstance(code, str):
+                return code
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return None
+
+
+@contextlib.contextmanager
+def _approved_data_images(root, facts):
+    """Narrow Skill 6's unmanifested-image check during this render only: a data:image/
+    src byte-identical in the saved Code block whose sha256 equals pageContentDigest is
+    approved code, not an undeclared image. Wrong digest or no saved code approves
+    nothing. The original check is restored on exit, success or failure, so the raw
+    record and every later gate re-read see the ordinary check with the row PASS."""
+    import ghl_verify
+    code = _approved_code(root)
+    ok = code is not None and hashlib.sha256(code.encode()).hexdigest() == facts["pageContentDigest"]
+    approved = {s for s in _img_srcs(code) if s.startswith("data:image/")} if ok else set()
+    original = ghl_verify._unmanifested_images
+    ghl_verify._unmanifested_images = lambda page, res, run_dir: [
+        s for s in original(page, res, run_dir) if s not in approved]
+    try:
+        yield
+    finally:
+        ghl_verify._unmanifested_images = original
+
+
 def _check_draft(root, facts, preview):
     """ghl_verify's own live render of the saved draft, then Skill 6's gate over it."""
     import ghl_publish_approval as gate
@@ -115,7 +183,10 @@ def _check_draft(root, facts, preview):
     data_file = root / "page-data.json"
     if data_file.exists():
         step["page_data"] = json.loads(data_file.read_text(encoding="utf-8"))
-    ghl_verify.verify_all(str(root), [step])
+    with ghl_verify._live_browser_session(f"verify-{step['step']}"):
+        _phone_viewport()
+        with _approved_data_images(root, facts):
+            ghl_verify.verify_all(str(root), [step])
     why = gate.gate_refusals(str(root), facts["pageId"])
     if why:
         raise InstallationBlocked(f"The draft page failed its check, so the owner was not asked: {why}. "

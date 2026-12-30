@@ -63,6 +63,21 @@ def _matches(observed, expected):
     return type(observed) is type(expected) and observed == expected
 
 
+def agent_matches(observed, expected):
+    # The v3 read omits personality/goal/instructions when fullPrompt carries the same text
+    # (live proof Dec 30, 2026: a created agent read back without those three keys).
+    # Absent is allowed only beside an equal fullPrompt; present must still match.
+    # isPrimary stays required: callers pass the checked_responder result, which proves it false.
+    carried = ("personality", "goal", "instructions")
+    if not _matches(observed, {k: v for k, v in expected.items() if k not in carried}):
+        return False
+    for key in carried:
+        if key in expected and key in observed and not _matches(observed, {key: expected[key]}):
+            return False
+    if any(key in expected and key not in observed for key in carried):
+        return "fullPrompt" in expected and observed.get("fullPrompt") == expected["fullPrompt"]
+    return True
+
 
 def validate_working_hours(hours):
     """Validate the complete v3 capture before any provider mutation."""
@@ -151,7 +166,7 @@ def _create_agent(api, state, plan, readiness, bridge, body, agent_name):
         expected = dict(body)
         if "agent-arm" in state.state["operations"] and agent.get("mode") == "auto-pilot":
             expected["mode"] = "auto-pilot"
-        if agent.get("id") != resource_id or agent.get("locationId", api.location) != api.location or not _matches(agent, expected):
+        if agent.get("id") != resource_id or agent.get("locationId", api.location) != api.location or not agent_matches(agent, expected):
             raise InstallationBlocked("Native agent does not match the frozen approved translation")
         return {"id": resource_id}
 

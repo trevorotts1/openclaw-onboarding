@@ -184,6 +184,7 @@ def _observe_routes(client, page, ui, domain_id, host, paths, linked):
     location = native_id(client.location)
     rows, steps = [], []
     identical = 0
+    unrouted = 0
     for site in linked:
         if time.monotonic() - started > MAX_LOOKUP_SECONDS:
             raise InstallationBlocked(
@@ -215,9 +216,24 @@ def _observe_routes(client, page, ui, domain_id, host, paths, linked):
                     f"A route conflicts with the approved path: the {kind} \"{site.get('name')}\" already answers {path}")
         rows += found
         steps += own
-        identical += sum(any(row.get("typeId") == step.get("id") and row.get("deleted") is not True
-                             and _path(row.get("path")) == _path(step.get("url")) for row in found)
-                         for step in own)
+        site_identical = sum(any(row.get("typeId") == step.get("id") and row.get("deleted") is not True
+                                 and _path(row.get("path")) == _path(step.get("url")) for row in found)
+                             for step in own)
+        identical += site_identical
+        # A linked step with no live lookup row at all answers nothing, and _conflicts has
+        # already checked its own saved path against both of ours: accounted, not a mismatch.
+        # Only when this same answer correctly lists at least one other step of this site:
+        # an answer listing none of the site's steps is missing evidence, not proof of no route.
+        for step in own if site_identical >= 1 else ():
+            sid, surl = step.get("id"), step.get("url")
+            if not sid or not isinstance(surl, str) or not surl.strip():
+                continue
+            if _path(surl) in {_path(p) for p in paths}:
+                continue
+            if any(row.get("deleted") is not True
+                   and (row.get("typeId") == sid or _path(row.get("path")) == _path(surl)) for row in found):
+                continue
+            unrouted += 1
     live = [row for row in rows if row.get("deleted") is not True]
     # Anything that is not a literal path is treated as a pattern rule; their live shape is unseen.
     patterns = sum(not re.fullmatch(r"/?[A-Za-z0-9_./-]*", str(row.get("path")))
@@ -235,6 +251,7 @@ def _observe_routes(client, page, ui, domain_id, host, paths, linked):
             "linkedInventory": {kind: sum(site["type"] == kind for site in linked)
                                 for kind in ("website", "funnel")},
             "inventorySteps": len(steps), "stepsWithIdenticalLookupPath": identical,
+            "stepsWithoutLiveLookup": unrouted,
             "allLinkedObjectIdsCovered": True, "collisionObserved": matching > 0, "matchingRouteCount": matching,
             "additionalRoutesCount": sum(bool(step.get("additionalRoutes")) for step in steps),
             "domainRegexCount": patterns,
@@ -750,13 +767,18 @@ def _clearance(client, capture, linked, root):
         except (AttributeError, KeyError, ValueError, TypeError, OverflowError, OSError):
             raise InstallationBlocked("Refresh the independent native route observation") from None
         steps = sum(len(row["steps"]) for row in linked)
+        identical = check.get("stepsWithIdenticalLookupPath")
+        unrouted = check.get("stepsWithoutLiveLookup", 0)
+        if (type(identical) is not int or identical < 0 or type(unrouted) is not int or unrouted < 0
+                or identical + unrouted != steps):
+            raise InstallationBlocked("The connected site inventory or route evidence requires reconciliation")
         if (check.get("schema") != "ats.ghl.route-observation.v1" or check.get("locationId") != client.location
                 or check.get("providerCompanyId") != client._section("target").get("providerCompanyId")
                 or check.get("domainId") != capture["domainId"] or check.get("domain") != capture["host"]
                 or check.get("path") != path or check.get("collisionObserved") is not False
                 or check.get("allLinkedObjectIdsCovered") is not True or check.get("matchingRouteCount") != 0
                 or check.get("domainRegexCount") != 0 or check.get("additionalRoutesCount") != 0
-                or check.get("inventorySteps") != steps or check.get("stepsWithIdenticalLookupPath") != steps
+                or check.get("inventorySteps") != steps
                 or check.get("linkedInventory") != {kind: sum(row["type"] == kind for row in linked)
                                                    for kind in ("website", "funnel")}
                 or not re.fullmatch("[a-f0-9]{64}", str(check.get("lookupIdsDigest")))
