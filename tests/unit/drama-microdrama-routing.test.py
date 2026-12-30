@@ -64,11 +64,14 @@ VIDEO_ROLE_SOPS = [
     CM / "universal-sops" / "drama-song-ad-pipeline" / "README.md",
     CM / "universal-sops" / "video-pipeline-craft" / "README.md",
     CM / "universal-sops" / "video-production" / "README.md",
-    VIDEO_REAL / "how-to-use-this-department.md",
 ]
+
+# The Department guide is generated (generate_how_to_use_docs.py) from the map.
+DEPT_GUIDE = VIDEO_REAL / "how-to-use-this-department.md"
 
 # Routing surfaces scanned for a mini-movie / MMCS route.
 ROUTING_SURFACES = VIDEO_ROLE_SOPS + [
+    DEPT_GUIDE,
     SKILL75 / "SKILL.md",
     SKILL75 / "INSTRUCTIONS.md",
     SKILL47 / "SKILL.md",
@@ -210,6 +213,14 @@ class DramaMicrodramaRouting(unittest.TestCase):
             elif not has_all_terms(ROUTE_SENTENCE):
                 missing.append(f"{path}: sentence lacks a word")
         self.assertEqual(missing, [], "video roles and SOPs must carry the Skill 75 routing sentence")
+
+    def test_video_department_guide_claims_the_words_from_the_map(self):
+        text = read(DEPT_GUIDE)
+        rows = [ln for ln in text.splitlines()
+                if ln.lstrip().startswith("|") and "drama song ad" in ln.lower()]
+        self.assertTrue(rows, "video department guide must list Skill 75 in its skills table")
+        self.assertTrue(any(has_all_terms(r) for r in rows),
+                        "video department guide Skill 75 row must carry all five words")
 
     # ---- Section 68: Skill 47 (movie-producer) points drama to Skill 75 ---
 

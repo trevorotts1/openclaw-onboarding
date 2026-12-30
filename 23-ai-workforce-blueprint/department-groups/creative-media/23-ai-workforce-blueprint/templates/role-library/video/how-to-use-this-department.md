@@ -43,8 +43,6 @@ If you are not sure whether a request belongs here, ask anyway. The department
 head will either take it or hand it to the right department. You never have to
 get the routing right yourself.
 
-> **Routing:** Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
-
 ---
 
 ## 3. How to Ask It for Work
