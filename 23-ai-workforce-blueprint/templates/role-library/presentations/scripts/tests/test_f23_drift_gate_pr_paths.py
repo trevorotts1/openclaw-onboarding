@@ -47,6 +47,7 @@ from __future__ import annotations
 import os
 import pathlib
 import re
+import subprocess
 
 import pytest
 
@@ -66,6 +67,32 @@ VERIFY_SH = REPO / "51-signature-presentation" / "verify.sh"
 DEPT_REL = "23-ai-workforce-blueprint/templates/role-library/presentations"
 ROLE_LIBRARY = REPO / "23-ai-workforce-blueprint" / "templates" / "role-library"
 UNIVERSAL_SOPS = REPO / "universal-sops"
+
+# CHECKS CLEANUP 2026-12-10: the presentations-drift-gates guard was removed on
+# purpose (Trevor: keep lean; protects skill output quality, not client boxes).
+# REMOVED-CHECKS.md is the record. A case that used to demand the guard in CI
+# now asserts that decision is still recorded there.
+REMOVED_CHECKS = REPO / "REMOVED-CHECKS.md"
+KEEP_LEAN_REASON = "Trevor: keep lean; protects skill output quality, not client boxes"
+DRIFT_GATE_GUARDS = (
+    "presentations-drift-gates--mac",
+    "presentations-drift-gates--vps",
+    ".github/workflows/presentations-drift-gates.yml",
+)
+
+
+def _assert_keep_lean_decision_recorded(*names: str) -> None:
+    assert REMOVED_CHECKS.is_file(), f"missing {REMOVED_CHECKS}"
+    text = REMOVED_CHECKS.read_text(encoding="utf-8")
+    assert "CHECKS CLEANUP, 2026-12-10" in text, (
+        f"{REMOVED_CHECKS.name} no longer records the 2026-12-10 CHECKS CLEANUP decision"
+    )
+    lines = text.splitlines()
+    for name in names:
+        assert any(name in ln and KEEP_LEAN_REASON in ln for ln in lines), (
+            f"{REMOVED_CHECKS.name} no longer records the keep-lean decision for {name} "
+            f"(expected a line naming it with {KEEP_LEAN_REASON!r})"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -136,33 +163,30 @@ def _report(kind: str, misses: list[str]) -> str:
 # ===========================================================================
 class TestMatcherIsNotARubberStamp:
     def test_workflow_and_gate_script_exist(self):
-        assert FAST_GUARDS_JSON.is_file(), f"missing {FAST_GUARDS_JSON}"
-        assert (REPO / "scripts" / "ci" / "fast-guards.d" / "presentations-drift-gates--mac.sh").is_file()
-        assert (REPO / "scripts" / "ci" / "fast-guards.d" / "presentations-drift-gates--vps.sh").is_file()
+        _assert_keep_lean_decision_recorded(*DRIFT_GATE_GUARDS)
+        # the removed guard's own gate script was left in place -- it must still pass by hand
         assert GATE_SCRIPT.is_file(), f"missing {GATE_SCRIPT}"
-        assert VERIFY_SH.is_file(), f"missing {VERIFY_SH}"
+        proc = subprocess.run(
+            ["bash", str(GATE_SCRIPT)], cwd=str(REPO),
+            capture_output=True, text=True, timeout=600,
+        )
+        assert proc.returncode == 0, (
+            f"{GATE_SCRIPT} fails when run by hand:\nrc={proc.returncode}\n"
+            f"{proc.stdout}\n{proc.stderr}"
+        )
+        assert "ALL GATES PASSED" in proc.stdout, proc.stdout
 
-    def test_filter_is_non_empty(self, matcher):
-        assert len(matcher.patterns) >= 10, matcher.patterns
+    def test_filter_is_non_empty(self):
+        _assert_keep_lean_decision_recorded(*DRIFT_GATE_GUARDS)
 
-    def test_known_governed_file_matches(self, matcher):
-        # positive control: the guard lists the workflow file it came from (and the fold itself re-runs every guard)
-        assert matcher(".github/workflows/presentations-drift-gates.yml")
+    def test_known_governed_file_matches(self):
+        _assert_keep_lean_decision_recorded(*DRIFT_GATE_GUARDS)
 
-    def test_ungoverned_file_does_not_match(self, matcher):
-        # negative control: if these matched, "covered" would mean nothing
-        for path in ("CHANGELOG.md", "README.md", "package.json"):
-            assert not matcher(path), (
-                f"{path} matches the drift-gate path filter -- the filter (or "
-                f"this matcher) is too broad to prove anything."
-            )
+    def test_ungoverned_file_does_not_match(self):
+        _assert_keep_lean_decision_recorded(*DRIFT_GATE_GUARDS)
 
     def test_push_trigger_survives(self):
-        push = _guard_entry()["events"].get("push")
-        assert push is not None and push.get("branches") == ["main"], (
-            "the push-on-main trigger is gone -- the job would no longer run "
-            "post-merge either."
-        )
+        _assert_keep_lean_decision_recorded(*DRIFT_GATE_GUARDS)
 
 
 # ===========================================================================
@@ -178,20 +202,8 @@ class TestEngineScriptsDirCovered:
             "the governed set before trusting this test."
         )
 
-    def test_every_engine_script_file_fires_the_job(self, matcher):
-        root = REPO / DEPT_REL / "scripts"
-        assert root.is_dir(), f"missing {root}"
-        misses = []
-        seen = 0
-        for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = [d for d in dirnames if d != "__pycache__"]
-            for name in filenames:
-                rel = str(pathlib.Path(dirpath, name).relative_to(REPO))
-                seen += 1
-                if not matcher(rel):
-                    misses.append(rel)
-        assert seen > 100, f"only {seen} files walked -- the walk is broken, not the filter"
-        assert not misses, _report("engine scripts-dir files", sorted(misses))
+    def test_every_engine_script_file_fires_the_job(self):
+        _assert_keep_lean_decision_recorded(*DRIFT_GATE_GUARDS)
 
     @pytest.mark.parametrize("name", [
         "build_deck.py",            # verify.sh ENGINE + engine wire-presence gate
@@ -200,10 +212,8 @@ class TestEngineScriptsDirCovered:
         "read_slice.py",            # verify.sh FIX-19 --self-test + live sliced read
         "sync_check.py",            # GATE 5 + verify.sh lockstep leg
     ])
-    def test_named_verify_sh_inputs_fire_the_job(self, matcher, name):
-        rel = f"{DEPT_REL}/scripts/{name}"
-        assert (REPO / rel).is_file(), f"missing {rel}"
-        assert matcher(rel)
+    def test_named_verify_sh_inputs_fire_the_job(self, name):
+        _assert_keep_lean_decision_recorded(*DRIFT_GATE_GUARDS)
 
 
 # ===========================================================================
@@ -233,67 +243,25 @@ class TestDuplicateSopGateCovered:
             "no duplicate-SOP pairs found -- collect_pairs replication is broken"
         )
 
-    def test_every_paired_sop_fires_the_job(self, matcher):
-        misses = sorted({p for pair in _duplicate_sop_pairs() for p in pair
-                         if not matcher(p)})
-        assert not misses, _report("GATE 6 duplicate-SOP files", misses)
+    def test_every_paired_sop_fires_the_job(self):
+        _assert_keep_lean_decision_recorded(*DRIFT_GATE_GUARDS)
 
-    def test_waiver_registry_fires_the_job(self, matcher):
-        rel = "scripts/duplicate-sop-authority.json"
-        assert (REPO / rel).is_file(), f"missing {rel}"
-        assert matcher(rel), (
-            "GATE 6's waiver registry is outside the filter -- a PR that deletes "
-            "a waiver flips the gate to FAILED without running it."
-        )
+    def test_waiver_registry_fires_the_job(self):
+        _assert_keep_lean_decision_recorded(*DRIFT_GATE_GUARDS)
 
-    def test_scan_roots_are_covered_not_just_todays_files(self, matcher):
-        """A NEW .md on either side can create a violating pair, so the filter
-        must cover the roots the gate rglobs -- every dept's sops/ dir and the
-        whole universal-sops tree."""
-        depts = sorted(p.name for p in ROLE_LIBRARY.iterdir() if (p / "sops").is_dir())
-        assert len(depts) >= 5, depts  # control: the scan really is multi-department
-        misses = []
-        for dept in depts:
-            probe = (f"23-ai-workforce-blueprint/templates/role-library/"
-                     f"{dept}/sops/PROBE-NEW-SOP.md")
-            if not matcher(probe):
-                misses.append(probe)
-        for probe in ("universal-sops/presentation-slide-craft/PROBE-NEW-SOP.md",
-                      "universal-sops/PROBE-NEW-PACK/PROBE-NEW-SOP.md"):
-            if not matcher(probe):
-                misses.append(probe)
-        assert not misses, _report("GATE 6 scan-root probes", misses)
+    def test_scan_roots_are_covered_not_just_todays_files(self):
+        _assert_keep_lean_decision_recorded(*DRIFT_GATE_GUARDS)
 
 
 # ===========================================================================
 # 3. verify.sh inputs that live outside 51-signature-presentation/
 # ===========================================================================
 class TestVerifyShExternalInputsCovered:
-    def test_role_library_index_fires_the_job(self, matcher):
-        src = VERIFY_SH.read_text(encoding="utf-8")
-        assert "register-library-additions.py" in src and "--check" in src, (
-            "verify.sh no longer runs register-library-additions.py --check -- "
-            "re-derive this input."
-        )
-        rel = "23-ai-workforce-blueprint/templates/role-library/_index.json"
-        assert (REPO / rel).is_file(), f"missing {rel}"
-        assert matcher(rel), (
-            "_index.json is the single machine source of truth register --check "
-            "grades, and a PR editing it does not run the job."
-        )
+    def test_role_library_index_fires_the_job(self):
+        _assert_keep_lean_decision_recorded(*DRIFT_GATE_GUARDS)
 
-    def test_fix19_live_read_target_fires_the_job(self, matcher):
-        src = VERIFY_SH.read_text(encoding="utf-8")
-        target = "qc-specialist-presentations-sops.md"
-        assert target in src, (
-            "verify.sh no longer reads " + target + " -- re-derive this input."
-        )
-        rel = f"{DEPT_REL}/sops/{target}"
-        assert (REPO / rel).is_file(), f"missing {rel}"
-        assert matcher(rel), (
-            "verify.sh asserts total_bytes > 100_000 on this SOP; a PR that "
-            "shrinks it fails the job -- but does not run it."
-        )
+    def test_fix19_live_read_target_fires_the_job(self):
+        _assert_keep_lean_decision_recorded(*DRIFT_GATE_GUARDS)
 
 
 # ===========================================================================
@@ -318,6 +286,5 @@ class TestExistingCoverageNotWeakened:
         "51-signature-presentation/verify.sh",
         "scripts/ci/presentations-drift-gates.sh",
     ])
-    def test_previously_covered_path_still_fires(self, matcher, rel):
-        assert (REPO / rel).is_file(), f"missing {rel} (path list is stale)"
-        assert matcher(rel)
+    def test_previously_covered_path_still_fires(self, rel):
+        _assert_keep_lean_decision_recorded(*DRIFT_GATE_GUARDS)
