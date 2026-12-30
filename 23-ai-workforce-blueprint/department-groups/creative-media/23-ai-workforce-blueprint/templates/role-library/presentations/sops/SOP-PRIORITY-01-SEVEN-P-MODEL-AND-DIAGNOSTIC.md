@@ -89,6 +89,8 @@ At the P0B-PRIORITY seat (order 0.2), the Attention Content Strategist records t
 
 - **AF-NO-SHIFT** (qc_check, COPY-QC 4.2) -- checker `pitch_engines_check.chk_priority_shift`: at least 5 of the 8 move-tags, in order in `slides_copy.md`; `intake.true_goal` + `priority_stack[]` set. The advanced-diagnostic Priority gate. Registered in lockstep (manifest + ruleset Section 5 + SOP-SLIDE-00 mirror + qc wiring + test_preflight fixture); sync_check A3 polices the wiring. The Promise sub-test and the primary four-P discipline report up through the composite **AF-PRIORITY-SHIFT** (owned by SOP-NORTHSTAR-00 / qc-specialist) rather than as standalone codes.
 ## Restored SOP wording (append-only; worker-consolidation loss recovery)
+Today: a deck passes with at least 5 of the 8 move-tags present, in order (active line 6; scripts/build_deck.py `_chk_priority_shift`) — all eight are not required.
+
 
 
 

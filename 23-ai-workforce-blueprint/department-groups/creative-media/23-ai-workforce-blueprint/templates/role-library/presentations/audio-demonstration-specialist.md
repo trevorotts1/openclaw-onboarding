@@ -495,6 +495,8 @@ This role is a specialist and does not manage sub-specialists directly. Close co
 
 *End of how-to.md. All 19 sections present and filled.*
 ## Restored SOP wording (append-only; worker-consolidation loss recovery)
+Today: the finished voice file is `working/delivery/PRESENTER-AUDIO.mp3` (SOP 9.3) — `working/audio-demo/` holds only the chunks and the tagged script, and `<deck>_demo.mp3` below is not a deliverable. The script is `scripts/synthesize_full_speech.py`, not `Presentations/scripts/`.
+
 
 This role runs ONLY when the brief sets WANT_AUDIO_DEMO = true. Your source script is the QC-passed Presenters Speech (ROLE-20) at `working/deliverables/PRESENTERS-SPEECH.md` (the P9-SPEECH artifact, order 8.5). **Manifest ownership:** you own P9-SPEECH-WEBINAR-INTRO (order 8.54, the webinarized speech synthesis producing `working/delivery/PRESENTER-AUDIO-WEBINAR.mp3` via `scripts/synthesize_full_speech.py --webinar-intro-outro`); the Fish-tagged script you synthesize from is P8.4-FISH-TAG's `produces_artifact` (order 8.52, owned by the Fish Audio / Expression Specialist, ROLE-29); P9-DELIVER (order 9, the plain client audio `working/delivery/PRESENTER-AUDIO.mp3`) belongs to the Delivery Concierge (ROLE-13). Your SOP workdir is working/audio-demo/ (chunks, the scratch demo mp3, the tag-annotated script); the files cited to clients and gates are the manifest artifacts above. You never self-report delivery.
 - working/audio-demo/ (write: chunk mp3s, the scratch stitched <deck>_demo.mp3, the tag-annotated script; the phase's manifest artifacts are `working/delivery/PRESENTER-AUDIO-WEBINAR.mp3` (P9-SPEECH-WEBINAR-INTRO, 8.54) and, via P9-DELIVER (9), `working/delivery/PRESENTER-AUDIO.mp3`)

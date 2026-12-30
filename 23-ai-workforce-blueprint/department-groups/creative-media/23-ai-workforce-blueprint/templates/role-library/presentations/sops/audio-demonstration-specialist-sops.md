@@ -232,6 +232,8 @@ Master authority: universal-sops/CLIENT-WEBINAR-DECK-SOP.md
 
 
 ## Restored SOP wording (append-only; worker-consolidation loss recovery)
+Today: the finished voice file is `working/delivery/PRESENTER-AUDIO.mp3` (SOP 9.3) — `working/audio-demo/` holds only the chunks and the tagged script, and `<deck>_demo.mp3` below is not a deliverable. The script is `scripts/synthesize_full_speech.py`, not `Presentations/scripts/`.
+
 Restored verbatim per SUP-1796514716 as corrected by SUP-1796515621. These lines were dropped from this file by the worker-consolidation rewrite. They are kept as ONE appended section so the frozen per-section hashes in `_baseline/SOP-INVENTORY-BEFORE.jsonl.gz` stay intact (sop_zero_loss.py) and so the CI-generated `pipeline-sequence` region and `manifest_version` markers, which `scripts/ci/phase_doc_sync.py` owns, are untouched.
 - working/presenter-speech/presenters_speech.md (the QC-passed script)
 4. Enforce MAX 2 TAGS PER LINE, pairing one PHYSICAL tag (pause, breath, tempo) with one EMOTIONAL tag (conviction, excitement, warmth). More than two tags per line muddies the delivery. Follow the placement rules (emotion cue at the START of the sentence it governs; tone/sound cue anywhere, scoped forward; stack max 3 cues per sentence) and the density guide (~1 emotion tag every 80-120 words, rising into the Offer and easing either side; never a tag on every clause — tags are seasoning, not the meal).

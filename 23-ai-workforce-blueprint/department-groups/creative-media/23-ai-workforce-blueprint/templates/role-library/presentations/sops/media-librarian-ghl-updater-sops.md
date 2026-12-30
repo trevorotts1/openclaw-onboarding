@@ -458,6 +458,8 @@ See each builder SOP's own STATUS section for the full, itemized LIVE/PENDING br
 ---
 
 ## Restored SOP wording (append-only; worker-consolidation loss recovery)
+Today: never build a ~/webinar-decks/ tree (active line 114); ghl_media.create_media_folder is DISABLED and never POSTs (ghl_media.py:171) — the CREATE wording below is superseded; use the human-approved folder id or media root.
+
 
 1. Determine the local workdir path:
    - Mac clients: `~/webinar-decks/<client-slug>/<deck-slug>/<YYYY-MM-DD>/`
