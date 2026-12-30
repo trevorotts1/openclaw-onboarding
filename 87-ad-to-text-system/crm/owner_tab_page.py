@@ -112,25 +112,34 @@ def _read_step(client, plan, names, page_target, origin, location):
 def _compare_seo(seo, *answers):
     """Plan 1.1 step 5: the saved SEO fields must equal the approved values.
 
-    Skill 6 stores the SEO/AI-search fields as the top-level ``seoMeta`` object on the
-    page data (ghl_rest_canvas.py:2935, set_page_seo). No saved page-data fixture in the
-    clone or P1 carries one, so where the live builder puts it stays pending proof.
+    Live proof (saved page records, Dec 30): the SEO fields ride on the page record's
+    ``meta`` object -- title, description, author strings; ``canonicalMeta`` a list of
+    ``{"content": ...}``; ``keywords`` a comma-separated string. Builder page data
+    carries none of them.
     """
     metas = []
     for answer in answers:
         holders = [answer] + ([answer.get("data")] if isinstance(answer, dict) else [])
-        metas += [holder["seoMeta"] for holder in holders
-                  if isinstance(holder, dict) and isinstance(holder.get("seoMeta"), dict)]
+        metas += [holder["meta"] for holder in holders
+                  if isinstance(holder, dict) and isinstance(holder.get("meta"), dict)]
     if len(metas) != 1:
         raise InstallationBlocked(
-            "The saved answers carry no readable SEO fields (seoMeta), so the approved title, description, "
+            "The saved answers carry no readable SEO fields (meta), so the approved title, description, "
             "author, canonical and keywords cannot be compared; the page is not adopted")
     meta = metas[0]
     for key, approved in (("title", seo["title"]), ("description", seo["description"]),
-                          ("author", seo["author"]), ("canonicalUrl", seo["canonical"]),
-                          ("keywords", list(seo["keywords"]))):
+                          ("author", seo["author"])):
         if meta.get(key) != approved:
             raise InstallationBlocked(f"The saved page SEO {key} differs from the approved value")
+    canonical = meta.get("canonicalMeta")
+    if (not isinstance(canonical, list)
+            or any(not isinstance(row, dict) or not isinstance(row.get("content"), str) for row in canonical)
+            or [row["content"] for row in canonical] != [seo["canonical"]]):
+        raise InstallationBlocked("The saved page SEO canonical differs from the approved value")
+    keywords = meta.get("keywords")
+    if (not isinstance(keywords, str)
+            or [term.strip() for term in keywords.split(",")] != [term.strip() for term in seo["keywords"]]):
+        raise InstallationBlocked("The saved page SEO keywords differs from the approved value")
 
 
 def _write_fragment(state, fragment):
