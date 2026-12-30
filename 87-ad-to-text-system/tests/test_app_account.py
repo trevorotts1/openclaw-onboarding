@@ -387,7 +387,7 @@ class AppAccountTests(unittest.TestCase):
         self.assertEqual(posted, {k: SAMPLE["crmRecordAsPosted"][k] for k in posted})
         raw = json.loads(body["rawBody"])
         self.assertEqual((raw["messageType"], "to" in raw, "from" in raw), ("Custom", False, False))
-        for empty in (None, ""):
+        for empty in (None, "", {}):
             with self.subTest(not_given=empty):
                 self.signed_copy = {"to": empty, "from": empty}
                 self.assert_claimable()
@@ -409,6 +409,10 @@ class AppAccountTests(unittest.TestCase):
             del self.hello["conversationProviderId"]
             self.signed_copy["conversationProviderId"] = APP
 
+        def signed_empty_on_type_2():
+            self.hello.update(messageType="TYPE_SMS", type=2)
+            self.signed_copy.update({"to": {}, "from": {}})
+
         for label, change in (
                 ("empty provider id", no_provider), ("record not kind 20", normal_record),
                 ("name on a record not kind 20", both(messageType="TYPE_SMS", type=2)),
@@ -423,7 +427,12 @@ class AppAccountTests(unittest.TestCase):
                 ("two route numbers", lambda: self.configure(pilot=True, also=(("second", PHONE5, "EFGH"),))),
                 ("not managed", lambda: self.configure(pilot=True, read="conversation")),
                 ("plain SMS, no to", signed(messageType="SMS", **{"from": SENDER})),
-                ("plain SMS, no from", signed(messageType="SMS", to=NAME))):
+                ("plain SMS, no from", signed(messageType="SMS", to=NAME)),
+                ("plain SMS, {} to", signed(messageType="SMS", **{"to": {}, "from": SENDER})),
+                ("plain SMS, {} from", signed(messageType="SMS", to=NAME, **{"from": {}})),
+                ("{} on a record not kind 20", signed_empty_on_type_2),
+                ("non-empty object to", signed(to={"label": NAME})),
+                ("non-empty object from", signed(**{"from": {"label": SENDER}}))):
             with self.subTest(label):
                 self.configure(pilot=True)
                 self.new_text()
@@ -599,6 +608,22 @@ class AppAccountTests(unittest.TestCase):
         raw, signature = self.callback()
         receiver.enqueue(raw, signature, KID)
         self.assertEqual(self.guard(messageId="hello"), ("claimed", ["hello"]))
+
+    def test_the_code_in_an_email_chat_or_social_message_starts_nothing(self):
+        # The automation starts on the code alone, so the receiver keeps the other channels out.
+        receiver.initialize()
+        for label in ("Email", "Live_Chat", "WhatsApp", "FB", "IG", "GMB"):
+            self.signed_copy = {"messageType": label}
+            raw, signature = self.callback()
+            receiver.enqueue(raw, signature, KID)
+            with self.subTest(signed=label), closing(receiver.database()) as db:
+                self.assertEqual(db.execute("SELECT key FROM webhook").fetchall(), [])
+        self.assertEqual(self.guard(), ("review", []))
+        for kind, label in ((3, "TYPE_EMAIL"), (29, "TYPE_LIVE_CHAT"), (11, "TYPE_FACEBOOK"), (3, "TYPE_CUSTOM_SMS")):
+            with self.subTest(record=label, type=kind):
+                self.signed_copy = {}
+                self.new_text()
+                self.refused_after(lambda: self.new_text(messageType=label, type=kind))
 
     # ---- the record itself (crm/inbound.py) --------------------------------------------------------
 
