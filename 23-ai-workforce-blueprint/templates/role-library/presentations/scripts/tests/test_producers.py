@@ -79,6 +79,17 @@ def test_speech_spec_build_stages_have_slides(tmp_path):
             assert "kind" in slide
             assert "spoken" in slide
 
+
+def test_wpm_defaults_follow_sop_9_1_target_140(tmp_path):
+    """No SPOKEN_RATE_WPM header or spec rate -> the default spoken rate is 140."""
+    md = "## Slide 1 -- Welcome (HOOK)\nHello and welcome to the webinar.\n"
+    assert build_teleprompter.parse_speech(md)["wpm"] == 140
+    speech_file = tmp_path / "speech.md"
+    speech_file.write_text(md)
+    spec, err = speech_spec_build.build_spec(str(speech_file))
+    assert err is None and spec["spoken_rate_wpm"] == 140
+    assert presenters_speech_pdf.SpeechPDF({"stages": []}).rate == 140
+
 # ---------------------------------------------------------------------------
 # speech_fish_tag tests
 # ---------------------------------------------------------------------------

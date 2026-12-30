@@ -208,3 +208,17 @@ def test_a5_no_key_exits_3_without_calling_the_transport(monkeypatch, tmp_path, 
     assert calls == []
     assert "no LLM API key set" in captured.err
     assert not out.exists()
+
+
+def test_a6_default_wpm_is_the_sop_9_1_rate_140(monkeypatch, tmp_path, capsys):
+    """A6: with no --wpm the harness budgets and writes at SOP 9.1 TARGET_WPM = 140."""
+    assert sbh.DEFAULT_WPM == 140
+    _set_key(monkeypatch)
+    code, calls, out, _ = _run_main(
+        monkeypatch, tmp_path, capsys,
+        intake_payload={"target_talk_minutes": 45, "DECK_SLUG": "x"},
+        fraction=1.0,
+    )
+    assert code is None
+    assert "Spoken rate: 140 wpm" in calls[0]
+    assert "SPOKEN_RATE_WPM: 140" in out.read_text(encoding="utf-8")

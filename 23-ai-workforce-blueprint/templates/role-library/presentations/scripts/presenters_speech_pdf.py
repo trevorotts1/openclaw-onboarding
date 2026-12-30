@@ -39,7 +39,7 @@ Shape (unchanged from the prior version -- backward compatible):
   "duration_min": number,
   "tone": str,
   "hook": str,                       # the verbatim refrain
-  "spoken_rate_wpm": 130,            # tunable; default 130
+  "spoken_rate_wpm": 140,            # tunable; default 140
   "brand": {"primary": "#RRGGBB", "accent": "#RRGGBB", "ink": "#RRGGBB"},  # optional
   "design_system_path": "working/typography/design_system.json",  # optional; when
        # present, brand.accent_hex / brand.headline_font / brand.body_font from the
@@ -242,7 +242,7 @@ def _normalize_cue(raw):
 class SpeechPDF:
     def __init__(self, spec):
         self.spec = spec
-        self.rate = float(spec.get("spoken_rate_wpm", 130))
+        self.rate = float(spec.get("spoken_rate_wpm", 140))
         brand = spec.get("brand", {})
         # Ink is the body color; accent is the amber cue/subtitle color in the
         # reference. Defaults match the STANDARD reference look.
@@ -606,7 +606,7 @@ SAMPLE_SPEC = {
     "duration_min": 60,
     "tone": "Prolific, passionate, warm, direct",
     "hook": "You are not behind. You are one decision away.",
-    "spoken_rate_wpm": 130,
+    "spoken_rate_wpm": 140,
     "brand": {"primary": "#1A1A1A", "accent": "#C8860D", "ink": "#1A1A1A"},
     "stages": [
         {
