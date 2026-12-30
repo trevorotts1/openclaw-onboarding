@@ -41,6 +41,11 @@ _SECTION_ID_KEYS = {"pageId", "funnelId", "locationId"}
 CRM_API_HOSTS = ("backend.leadconnectorhq.com", "services.leadconnectorhq.com")
 
 
+def _owner_tab():
+    """AD_TO_TEXT_CRM_SCREEN=owner-tab in the writer settings; absent or any other value is today's mode."""
+    return os.environ.get("AD_TO_TEXT_CRM_SCREEN", "").strip().lower() == "owner-tab"
+
+
 def _css_rules(styles):
     """A page stylesheet without its :root variable blocks (those hold the theme's colours)."""
     return " ".join(re.sub(r":root\s*\{(?:\s*--[\w-]+\s*:[^;{}<]*;)*\s*\}", "", styles).split())
@@ -283,6 +288,9 @@ def attach_domain(client, plan, bindings, state):
     """The host can expose the CTA immediately, even before pressing Publish."""
     from .publication import ready
     ready(client, "page-publish", plan, bindings)
+    if _owner_tab():
+        from . import owner_tab_page
+        return owner_tab_page.attach_domain(client, plan, bindings, state)
     _, ui = _load_skill6()
     with managed_page(client, plan) as page:
         bind_domain(client, page, ui, plan, bindings, state)
@@ -291,6 +299,11 @@ def attach_domain(client, plan, bindings, state):
 def verify_domain(client, plan, bindings):
     """Read only. Called before arming and again before opening enrollment."""
     domain_capture(client, plan, bindings)
+    if _owner_tab():
+        from .domain import read_domain_api
+        if not read_domain_api(client, plan, bindings):
+            raise InstallationBlocked("The campaign route is no longer bound to the approved host")
+        return
     _, ui = _load_skill6()
     with managed_page(client, plan) as page:
         if not read_domain(client, page, ui, plan, bindings):
@@ -382,6 +395,14 @@ def draft_page(bridge, plan, readiness, fragment, state):
         raise InstallationBlocked("Unexpected payment collection in the SMS landing page")
     seo = ui.validate_job({**workspace, "publish": False,
                            "steps": [{**seo, "id": "ats-seo", "action": "seo"}]}, root)["steps"][0]
+
+    if _owner_tab():
+        # Plan 4.4: owner-tab mode adopts the hand-made step, page and Code block through
+        # owner_tab_page.draft_page; the unbound-step, unbound-page and unbound-block refusals
+        # in the browser flow below are left exactly as they were for its own path.
+        from . import owner_tab_page
+        return owner_tab_page.draft_page(bridge, plan, fragment, seo, state, location=location,
+                                         origin=origin, names=names, page_target=page_target)
 
     with managed_page(bridge, plan) as page:
         _verify_mobile_copy(page, fragment, seo["keywords"])
