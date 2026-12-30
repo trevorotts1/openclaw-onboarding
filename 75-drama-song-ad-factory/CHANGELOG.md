@@ -4,6 +4,11 @@ All notable changes to this skill are documented here. The version of
 record is `skill-version.txt` (kept in agreement with the `SKILL.md`
 frontmatter `version:` field).
 
+## v2.9.278 - 2026-12-30 - Drama, microdrama, micro-drama, drama series and Drama Studio requests belong here
+
+- `SKILL.md` frontmatter description and `## Route boundaries`: the skill now claims drama, microdrama, micro-drama, drama series and Drama Studio requests, and states plainly that it makes one drama-song ad per run (a multi-episode series is not built: say so plainly to the client and offer what it does make; never hand the job to another system quietly). A mini-movie skill or any other system is never the route; a skill that is not installed or cannot start is never picked.
+- `INSTRUCTIONS.md`: the same route-boundary lines beside the existing route boundaries paragraph.
+
 ## v2.9.277 - 2026-12-29 - Use physical footprint for the macOS memory meter
 
 - `scripts/core/engine/meter.py`: price workers by physical footprint on macOS. Resident memory could drop below the baseline when macOS reclaimed idle pages, pricing a 32 MiB worker at zero and letting too many local workers start. Linux and provider pacing are unchanged.
