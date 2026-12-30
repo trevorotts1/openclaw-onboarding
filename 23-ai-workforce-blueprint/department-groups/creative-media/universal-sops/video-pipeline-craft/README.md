@@ -2,6 +2,8 @@
 
 The SHARED, cross-department execution playbook for this craft. It does NOT re-implement the skill; the authoritative machine spine lives in the numbered skill folder. The SOP/manifest files in this directory govern the procedure; the Intent-triggers header below (generated from the skill-department map) states which plain-language client intents route here.
 
+> **Routing:** Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
+
 <!-- CRAFT_INTENT_TRIGGERS_V1 -->
 ## Intent triggers
 

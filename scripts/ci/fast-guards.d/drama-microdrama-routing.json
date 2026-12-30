@@ -1,0 +1,33 @@
+{
+ "name": "drama-microdrama-routing",
+ "was": "none (new test, 2026-12-30)",
+ "script": "scripts/ci/fast-guards.d/drama-microdrama-routing.sh",
+ "python311": true,
+ "suite": "workforce-consolidation",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "75-drama-song-ad-factory/**",
+    "47-movie-producer/**",
+    "23-ai-workforce-blueprint/skill-department-map.json",
+    "23-ai-workforce-blueprint/department-groups/**",
+    "universal-sops/**",
+    "tests/unit/drama-microdrama-routing.test.py",
+    "scripts/ci/fast-guards.d/drama-microdrama-routing.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "75-drama-song-ad-factory/**",
+    "47-movie-producer/**",
+    "23-ai-workforce-blueprint/skill-department-map.json",
+    "23-ai-workforce-blueprint/department-groups/**",
+    "universal-sops/**",
+    "tests/unit/drama-microdrama-routing.test.py",
+    "scripts/ci/fast-guards.d/drama-microdrama-routing.sh"
+   ]
+  }
+ }
+}

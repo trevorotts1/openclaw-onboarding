@@ -15,6 +15,8 @@ engine. The authoritative machine spine lives in the skill folder:
   `23-ai-workforce-blueprint/templates/role-library/video/sops/SOP--drama-song-ad-pipeline.md`
   (installed on-box with the role-library materialization; manual H1).
 
+> **Routing:** Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
+
 <!-- CRAFT_INTENT_TRIGGERS_V1 -->
 ## Intent triggers
 

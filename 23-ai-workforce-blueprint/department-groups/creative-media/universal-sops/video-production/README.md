@@ -6,6 +6,8 @@ The SHARED, cross-department execution playbook for producing a polished **perso
 **Canonical SOP:** `SOP-PVC-01-PERSONAL-VIDEO-CREATOR.md` (v2.0, hardened).
 **Enforcement:** `scripts/probe_*.py` — deterministic, fail-closed QC probes (see the gate table below).
 
+> **Routing:** Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
+
 <!-- CRAFT_INTENT_TRIGGERS_V1 -->
 ## Intent triggers
 

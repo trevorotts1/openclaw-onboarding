@@ -8,6 +8,8 @@
 **Generated for:** {{COMPANY_NAME}}
 **Last updated:** {{GENERATION_DATE}}
 
+> **Routing:** Drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
+
 > **Cost profile:** Typically PAID — VSL production usually requires brand-original generated imagery and/or talking-head video via Kie (the `latest-family` image model for stills, a Skill 67 video model for clips). `SOP--movie-producer-rule-zero-budget.md` (RZ-1 through RZ-5) governs every paid call. A VSL is a conversion asset: the offer logic and proof sequence are authoritative inputs from the VSL Specialist, not invented here.
 
 ---

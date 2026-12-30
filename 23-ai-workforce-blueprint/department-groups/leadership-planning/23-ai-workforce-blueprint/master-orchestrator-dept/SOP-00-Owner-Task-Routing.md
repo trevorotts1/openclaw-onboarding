@@ -143,6 +143,7 @@ Do NOT classify the request and do NOT choose a department. Run `mc-route.sh tas
 |--------------------------|---------------------|
 | Images, graphics, design, visual assets | `graphics` |
 | Videos, reels, editing, captions | `video` |
+| Drama, microdrama, micro-drama, drama series or Drama Studio request (Skill 75 `drama-song-ad-factory`) | `video` |
 | Full podcast EPISODE PRODUCTION: an intake survey turned into a written, produced, and published episode (interview-style or personal); "produce/publish my podcast episode", "run the podcast engine" | `podcast` |
 | Audio, TTS, voiceover, podcasting | `audio` |
 | Anthology chapter production: a participant's Convert and Flow intake into a curated, multi-contributor anthology; gate approvals; the readiness-to-assemble decision ("produce my anthology chapter", "who's ready to assemble", "check on [participant]'s chapter") | `anthology` |

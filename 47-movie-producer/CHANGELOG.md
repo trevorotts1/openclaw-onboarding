@@ -1,5 +1,10 @@
 # Changelog — Skill 47 (Movie Producer / Automated Video Production)
 
+## v15.2.33 - 2026-12-30 - Drama and microdrama requests are not this skill
+
+- `SKILL.md` (When to invoke this skill) and `INSTRUCTIONS.md` (Pipeline selection guide): drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.
+- Version bump v15.2.32 -> v15.2.33: `skill-version.txt`, `SKILL.md` frontmatter.
+
 ## v15.2.32 - 2026-12-29 - INSTRUCTIONS re-stamped for the embedded Kie shared-file block (#5132)
 
 - `INSTRUCTIONS.md`: restored the #5132 wording for the third generated, hash-locked block (`shared-utils/prompt_policy.py`, `shared-utils/kie_counter.py`, `75-drama-song-ad-factory/references/speed-limits.json`); installed copies always win, and changes to any of those three files require re-running `scripts/embed_kie_client.py`.
