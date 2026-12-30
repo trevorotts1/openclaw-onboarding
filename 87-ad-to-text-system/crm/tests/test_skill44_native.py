@@ -1,5 +1,6 @@
 """Deferred checks for the managed Skill 44 schema. No network, credentials or CRM."""
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -1274,3 +1275,112 @@ class OwnerTabFolderIdTests(unittest.TestCase):
                 "https://app.example.test", self.LOC, self.state)
         self.assertEqual(found["folderId"], "folder1")
         self.assertEqual(found["folderSource"], "owner-tab-read")
+
+
+class OwnerTabPageStylesTests(unittest.TestCase):
+    """Outcome A: general.general.pageStyles is where the editor's Custom CSS box saves.
+
+    Skill 6's full_bleed padding rule round the Code block is the only page-wide CSS a build
+    writes; the box read (native.py:259) accepts the text, whitespace stripped, only when it is
+    empty or that rule built from this page's own section, row and column ids.
+    """
+
+    FRAGMENT = "<a>Text Me Now</a>"
+    SECTION, ROW, COL = "section-vdr0-blsjW", "row-Z5JNv0qWiG", "col-V9tbXvjP_J"
+    BLOCK = "custom-code-q81UkLincT"
+    BOX_RULE = f"#{SECTION}, #{ROW}, #{COL} {{\n  padding: 0 !important\n}}"
+    GOLDEN = (Path(__file__).resolve().parents[3] / "06-ghl-install-pages" / "references"
+              / "golden" / "funnel-optin.page-data.json")
+    PAGE_KEYS = ("sections", "settings", "general", "pageStyles", "trackingCode",
+                 "fontsForPreview", "popups", "popupsList")
+    SEO = {"title": "Approved title", "description": "Approved description", "author": "Founder",
+           "canonical": "https://example.test/sms", "keywords": ["one", "two", "three"]}
+    PLAN = {"folder": "ZHC Ad to Text", "name": "Campaign",
+            "url": "https://example.test/sms", "publish": True}
+
+    def page_data(self, page_styles):
+        """The recorded golden page as a live answer: this page's ids, empty tracking, approved code."""
+        data = json.loads(self.GOLDEN.read_text())
+        data["trackingCode"] = {key: "" for key in data["trackingCode"]}
+        data["general"]["general"]["pageStyles"] = page_styles
+        for item in data["sections"][0]["elements"]:
+            if item["type"] == "element":
+                item["extra"]["customCode"]["value"]["rawCustomCode"] = self.FRAGMENT
+        return data
+
+    def draft(self, page_styles, observed=False):
+        from crm import owner_tab_page
+        from crm.plan import https
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        state = Journal(Path(tmp.name) / "crm.json", {"scope": None, "operations": {}})
+        bridge = SimpleNamespace()
+        data = {**self.page_data(page_styles), "pageId": "page1", "locationId": "loc",
+                "funnelId": "funnel1", "stepId": "step1", "traceId": "t"}
+        record = {"_id": "page1", "locationId": "loc", "funnelId": "funnel1", "stepId": "step1",
+                  "deleted": False, "meta": {
+                      "title": self.SEO["title"], "description": self.SEO["description"],
+                      "author": self.SEO["author"],
+                      "canonicalMeta": [{"content": self.SEO["canonical"]}],
+                      "keywords": ", ".join(self.SEO["keywords"])}}
+        found = {"folderId": "folder1", "folderSource": "owner-tab-read", "funnelId": "funnel1",
+                 "stepId": "step1", "pageId": "page1",
+                 "stepUrl": "https://app.example.test/v2/location/loc/funnels-websites/"
+                            "funnels/funnel1/steps/step1/overview"}
+        names = {"funnel": "Campaign", "step": "Campaign SMS"}
+        if observed:  # every later draft is then a retry that reads the already-observed page
+            content = hashlib.sha256(self.FRAGMENT.encode()).hexdigest()
+            bindings = {"funnelFolderId": "folder1", "funnelFolderSource": "owner-tab-read",
+                        "funnelId": "funnel1", "stepId": "step1", "pageId": "page1"}
+            done = lambda intent, **receipt: {"state": "observed", "fingerprint": digest(intent), **receipt}
+            state.state["operations"] = {
+                "step": done({"funnelId": "funnel1", "name": names["step"], "path": "/sms"},
+                             id="step1", stepUrl=found["stepUrl"]),
+                "page-shell": done({"stepId": "step1"}, id="page1",
+                                   editorUrl="https://app.example.test/location/loc/page-builder/page1"),
+                "page-content": done({**bindings, "digest": digest([content, self.SEO])},
+                                     id="page1", contentDigest=content, codeElementId=self.BLOCK)}
+
+        def reply(_client, url):
+            body = record if url.endswith("/funnels/page/page1") else data
+            return SimpleNamespace(status=200, url=url, from_service_worker=False,
+                                   request=SimpleNamespace(method="GET", redirected_from=None),
+                                   json=lambda: body)
+
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "owner-tab",
+                                     "GOHIGHLEVEL_DRAFT_ONLY": ""}), \
+                patch.object(owner_tab_page, "mobile_copy_offline"), \
+                patch.object(owner_tab_page, "_read_step", lambda *args: dict(found)), \
+                patch.object(owner_tab_page, "_reply", reply):
+            result = owner_tab_page.draft_page(
+                bridge, self.PLAN, self.FRAGMENT, self.SEO, state, location="loc",
+                origin="https://app.example.test", names=names,
+                page_target=https(self.PLAN["url"]))
+        return result, bridge, data
+
+    def test_empty_page_styles_passes(self):
+        result, bridge, data = self.draft("")
+        self.assertEqual(bridge.saved_page_data, {key: data[key] for key in self.PAGE_KEYS})
+        self.assertEqual(result["pageId"], "page1")
+        self.assertEqual(result["codeElementId"], self.BLOCK)
+        self.assertEqual(result["pageContentDigest"],
+                         hashlib.sha256(self.FRAGMENT.encode()).hexdigest())
+
+    def test_padding_rule_built_from_the_pages_own_ids_passes(self):
+        result, bridge, data = self.draft(self.BOX_RULE)
+        self.assertEqual(bridge.saved_page_data, {key: data[key] for key in self.PAGE_KEYS})
+        self.assertEqual(result["codeElementId"], self.BLOCK)
+        self.assertEqual(result["pageContentDigest"],
+                         hashlib.sha256(self.FRAGMENT.encode()).hexdigest())
+
+    def test_other_page_styles_refuse(self):
+        for styles in ("body{color:red}", f"#other,\n#{self.ROW},\n#{self.COL}{{padding:0!important}}",
+                       self.BOX_RULE + "\n#extra{color:red}", [], None):
+            with self.subTest(styles=styles), \
+                    self.assertRaisesRegex(InstallationBlocked, "Custom CSS the build did not write"):
+                self.draft(styles)
+
+    def test_the_css_stop_is_gone_on_a_retry_read(self):
+        result, bridge, _data = self.draft(self.BOX_RULE, observed=True)
+        self.assertEqual(result["codeElementId"], self.BLOCK)
+        self.assertEqual(bridge.saved_page_data["general"]["general"]["pageStyles"], self.BOX_RULE)
