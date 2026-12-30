@@ -159,6 +159,59 @@ class DomainTests(unittest.TestCase):
         with self.assertRaises(InstallationBlocked):
             assigned()
 
+    def _clearance(self, identical, unrouted="missing"):
+        from crm.domain import _clearance
+        linked = [{"type": "funnel", "steps": [{"id": "s1"}, {"id": "s2"}]}]
+        evidence = {"schema": "ats.ghl.route-observation.v1", "locationId": "loc", "providerCompanyId": "agency",
+                    "domain": "site.example.test", "domainId": "domain", "collisionObserved": False,
+                    "allLinkedObjectIdsCovered": True, "matchingRouteCount": 0, "domainRegexCount": 0,
+                    "additionalRoutesCount": 0, "inventorySteps": 2, "stepsWithIdenticalLookupPath": identical,
+                    "linkedInventory": {"website": 0, "funnel": 1}, "lookupIdsDigest": "a" * 64,
+                    "evidenceRef": "test", "observedAt": datetime.now(timezone.utc).isoformat()}
+        if unrouted != "missing":
+            evidence["stepsWithoutLiveLookup"] = unrouted
+        capture = {"domainId": "domain", "host": "site.example.test", "path": "/ours",
+                   "routeChecks": {p: dict(evidence, path=p) for p in ("/root", "/ours")}}
+        client = types.SimpleNamespace(location="loc", _section=lambda n: {"providerCompanyId": "agency"})
+        return _clearance(client, capture, linked, "/root")
+
+    def test_clearance_unrouted_accounted(self):
+        self._clearance(1, 1)   # 47 + 1 unrouted of 48 shape: accounted, no raise
+        self._clearance(2, 0)
+        for identical, unrouted in ((1, 0), (1, "missing"), ("1", 1), (1, -1)):
+            with self.assertRaises(InstallationBlocked):
+                self._clearance(identical, unrouted)
+
+    def _observe(self, steps, found):
+        from crm.domain import _observe_routes
+        client = types.SimpleNamespace(location="loc", origin="https://app.test", location_name="x",
+                                       _section=lambda n: {"providerCompanyId": "agency"})
+        site = {"_id": "site1", "type": "funnel", "name": "Other", "steps": steps}
+        with patch("crm.domain._read", return_value={"routes": {"data": []}}), \
+                patch("crm.domain._lookup_rows", return_value=found):
+            return _observe_routes(client, None, None, "domain", "site.example.test",
+                                   {"/root", "/ours"}, [site])["/ours"]
+
+    def test_observe_unrouted_counting(self):
+        s1 = {"id": "s1", "url": "/a"}
+        live_s1 = {"id": "r1", "typeId": "s1", "path": "/a", "deleted": False}
+        check = self._observe([s1, {"id": "s2", "url": "/b"}], [live_s1])
+        self.assertEqual((check["stepsWithIdenticalLookupPath"], check["stepsWithoutLiveLookup"]), (1, 1))
+        # live row with a DIFFERENT path: routed (not identical, not unrouted)
+        other = {"id": "r2", "typeId": "s2", "path": "/other", "deleted": False}
+        check = self._observe([s1, {"id": "s2", "url": "/b"}], [live_s1, other])
+        self.assertEqual((check["stepsWithIdenticalLookupPath"], check["stepsWithoutLiveLookup"]), (1, 0))
+        # unrouted step whose own path is ours: never counted unrouted
+        check = self._observe([s1, {"id": "s2", "url": "/ours"}], [live_s1])
+        self.assertEqual((check["stepsWithIdenticalLookupPath"], check["stepsWithoutLiveLookup"]), (1, 0))
+        # only a deleted row: counts as unrouted
+        gone = {"id": "r2", "typeId": "s2", "path": "/b", "deleted": True}
+        check = self._observe([s1, {"id": "s2", "url": "/b"}], [live_s1, gone])
+        self.assertEqual((check["stepsWithIdenticalLookupPath"], check["stepsWithoutLiveLookup"]), (1, 1))
+        # empty answer for the whole neighbour: missing evidence, nothing counted unrouted
+        check = self._observe([s1, {"id": "s2", "url": "/b"}], [])
+        self.assertEqual((check["stepsWithIdenticalLookupPath"], check["stepsWithoutLiveLookup"]), (0, 0))
+
     def test_partial_and_repeated_inventory_blocks(self):
         from crm.domain import _inventory
         row = self._fixtures()["funnel"]["data"]

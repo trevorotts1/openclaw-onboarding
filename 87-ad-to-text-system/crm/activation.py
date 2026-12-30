@@ -7,7 +7,7 @@ from .captured import run_capture
 from .highlevel import native_id
 from .journal import InstallationBlocked, digest
 from .plan import CLOSING_MESSAGE, STOP_TRIGGER
-from .provider import native_agent_body, _matches, captured_working_hours
+from .provider import agent_matches, native_agent_body, _matches, captured_working_hours
 
 
 _RESPONDER_SCOPE_FIELDS = ("origin", "tenantId", "companyId", "installationId",
@@ -226,7 +226,7 @@ def verify_agent(client, plan, bindings, readiness, *, armed):
         expected["mode"] = "auto-pilot"
     if client.routes["agentApi"] == "v3":
         _, agent = client._agent(bindings)
-        if not _matches(agent, expected):
+        if not agent_matches(agent, expected):
             raise InstallationBlocked("Native agent settings no longer match the approved playbook")
     if client.routes["agentActionsApi"] == "managed":
         current = run_capture(client, "agent-arm" if armed else "agent-actions", plan, bindings)
