@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from urllib.parse import urlencode, urlsplit, parse_qs
 
 from .highlevel import native_id
@@ -17,11 +18,56 @@ PAGE_SIZE = 100
 MAX_ROWS = 10000
 MAX_PARALLEL = 4
 DEADLINE_SECONDS = 45
+REASONS = frozenset({
+    'page-error-429', 'page-error-4xx', 'page-error-5xx', 'page-auth', 'page-no-answer',
+    'count-changed', 'rows-short', 'wrong-account', 'offset', 'scans-differ', 'settings',
+    'sign-in', 'other',
+})
 
 
-def _blocked(condition):
+class _Refused(InstallationBlocked):
+    """Scan refusal carrying one fixed reason word."""
+
+    def __init__(self, reason):
+        super().__init__('Managed workflow inventory is incomplete or changed: ' + reason)
+        self.reason = reason
+
+
+def _blocked(condition, reason=None):
     if not condition:
-        raise InstallationBlocked('Managed workflow inventory is incomplete or changed')
+        if reason is None:
+            raise InstallationBlocked('Managed workflow inventory is incomplete or changed')
+        raise _Refused(reason)
+
+
+def _answer_reason(answer):
+    """Fixed reason for a missing or error answer; None when it is a page."""
+    if answer is None:
+        return 'page-auth'
+    if not isinstance(answer, dict):
+        return 'page-no-answer'
+    if answer.get('_error'):
+        code = answer.get('http_code')
+        if type(code) is int and code == 429:
+            return 'page-error-429'
+        if type(code) is int and code >= 500:
+            return 'page-error-5xx'
+        if type(code) is int and 400 <= code < 500:
+            return 'page-error-4xx'
+        return 'page-no-answer'
+    return None
+
+
+def _read_page(fetch, path):
+    """Re-read an empty or error page at most twice: pause 1s then 2s, 2s after a 429."""
+    for attempt in range(3):
+        answer = fetch(path)
+        if answer is not None and not (isinstance(answer, dict) and answer.get('_error')):
+            return answer
+        if attempt == 2:
+            return answer
+        code = answer.get('http_code') if isinstance(answer, dict) else None
+        time.sleep(2 if attempt or code == 429 else 1)
 
 
 def scan_stable(fetch, location, company, reference, *, page_size=PAGE_SIZE, cap=MAX_ROWS, parallel=MAX_PARALLEL):
@@ -33,35 +79,41 @@ def scan_stable(fetch, location, company, reference, *, page_size=PAGE_SIZE, cap
     def page(offset):
         query = urlencode(dict(type='workflow', limit=page_size, offset=offset, sortBy='name', sortOrder='asc',
                                includeCustomObjects='true', includeObjectiveBuilder='true'))
-        return fetch('/workflow/' + location + '/list?' + query)
+        return _read_page(fetch, '/workflow/' + location + '/list?' + query)
 
     def scan():
         first = page(0)
-        _blocked(isinstance(first, dict) and not first.get('_error') and type(first.get('count')) is int
-                 and 0 <= first['count'] <= cap)
+        reason = _answer_reason(first)
+        _blocked(reason is None, reason)
+        _blocked(type(first.get('count')) is int and 0 <= first['count'] <= cap, 'count-changed')
         total = first['count']
         offsets = list(range(page_size, total, page_size))
         with ThreadPoolExecutor(max_workers=parallel) as pool:
             others = list(pool.map(page, offsets))
         seen = {}
         for offset, result in zip([0, *offsets], [first, *others]):
-            _blocked(isinstance(result, dict) and not result.get('_error') and result.get('count') == total
-                     and type(result.get('count')) is int and isinstance(result.get('rows'), list)
-                     and result.get('locationId', location) == location and result.get('companyId', company) == company
-                     and result.get('offset', offset) == offset and len(result['rows']) == min(page_size, total - offset))
+            reason = _answer_reason(result)
+            _blocked(reason is None, reason)
+            _blocked(type(result.get('count')) is int and result.get('count') == total, 'count-changed')
+            _blocked(isinstance(result.get('rows'), list) and len(result['rows']) == min(page_size, total - offset), 'rows-short')
+            _blocked(result.get('locationId', location) == location and result.get('companyId', company) == company, 'wrong-account')
+            _blocked(result.get('offset', offset) == offset, 'offset')
             for row in result['rows']:
-                _blocked(isinstance(row, dict) and row.get('locationId') == location
-                         and row.get('companyId', company) == company and row.get('type') == 'workflow'
-                         and row.get('deleted') is False and isinstance(row.get('name'), str)
-                         and 0 < len(row['name'].strip()) <= 512)
-                identifier = native_id(row.get('id'))
-                _blocked(identifier not in seen)
+                _blocked(isinstance(row, dict), 'rows-short')
+                _blocked(row.get('locationId') == location and row.get('companyId', company) == company, 'wrong-account')
+                _blocked(row.get('type') == 'workflow' and row.get('deleted') is False
+                         and isinstance(row.get('name'), str) and 0 < len(row['name'].strip()) <= 512, 'rows-short')
+                try:
+                    identifier = native_id(row.get('id'))
+                except InstallationBlocked:
+                    raise _Refused('rows-short') from None
+                _blocked(identifier not in seen, 'count-changed')
                 seen[identifier] = row['name']
-        _blocked(len(seen) == total and reference in seen)
+        _blocked(len(seen) == total and reference in seen, 'count-changed')
         return seen
 
     first = scan()
-    _blocked(first == scan())
+    _blocked(first == scan(), 'scans-differ')
     return [{'id': identifier, 'name': name} for identifier, name in first.items()]
 
 
@@ -87,7 +139,11 @@ def bounded_inventory(location, company, reference, binding, *, timeout=DEADLINE
         done = subprocess.run([sys.executable, '-B', '-m', 'crm.workflow_inventory', '--child'], input=request,
                               cwd=str(Path(__file__).resolve().parents[1]), env=env,
                               text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, check=False)
-        _blocked(done.returncode == 0 and len(done.stdout) <= 8_000_000)
+        if done.returncode != 0:
+            reason = (done.stdout or '').strip()
+            raise InstallationBlocked('Managed workflow inventory is incomplete or changed'
+                                      + (': ' + reason if reason in REASONS else ''))
+        _blocked(len(done.stdout) <= 8_000_000)
         result = json.loads(done.stdout)
         _blocked(isinstance(result, list) and 1 <= len(result) <= MAX_ROWS)
         ids = set()
@@ -110,12 +166,24 @@ def _child():
     import urllib.request
     import requests
     from .skill44 import load_engine
-    request = json.load(sys.stdin)
-    _blocked(isinstance(request, dict) and set(request) == {'location', 'company', 'reference', 'binding'})
-    location, company, reference = (native_id(request[k]) for k in ('location', 'company', 'reference'))
-    _blocked(os.environ.get('GOHIGHLEVEL_LOCATION_ID', os.environ.get('CAF_LOCATION_ID')) == location)
-    _, paths, *_ = load_engine()
+    try:
+        request = json.load(sys.stdin)
+        _blocked(isinstance(request, dict) and set(request) == {'location', 'company', 'reference', 'binding'})
+        location, company, reference = (native_id(request[k]) for k in ('location', 'company', 'reference'))
+        _blocked(os.environ.get('GOHIGHLEVEL_LOCATION_ID', os.environ.get('CAF_LOCATION_ID')) == location)
+    except InstallationBlocked:
+        raise _Refused('settings') from None
+    except (ValueError, TypeError):
+        raise _Refused('settings') from None
+    try:
+        _, paths, *_ = load_engine()
+    except InstallationBlocked as failure:
+        # skill44.require uses this exact text when the refresh-token connection is missing.
+        if 'missing managed workflow connection' not in str(failure):
+            raise
+        raise _Refused('sign-in') from None
     from cli_anything.gohighlevel.internal import transport as sdk_transport
+    from cli_anything.gohighlevel.internal.adapter_types import AdapterError
     from types import SimpleNamespace
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args, **kwargs):
@@ -138,14 +206,25 @@ def _child():
         return response
     requests.request = get_only
     from .principal_binding import bind_transport, check_environment
-    binding=request['binding']; check_environment(binding)
-    _blocked(binding['scope']['locationId']==location and binding['observed']['providerCompanyId']==company)
+    binding=request['binding']
+    try:
+        check_environment(binding)
+    except InstallationBlocked:
+        raise _Refused('settings') from None
+    _blocked(binding['scope']['locationId']==location and binding['observed']['providerCompanyId']==company, 'settings')
     transport=sdk_transport.InternalTransport()
-    bind_transport(transport,binding,scope=binding['scope'],permission=binding['permissionRevision'],
-                   company=company,tenant=os.environ.get('AD_TO_TEXT_TENANT_ID'),
-                   installation=os.environ.get('AD_TO_TEXT_INSTALLATION_ID'))
+    try:
+        bind_transport(transport,binding,scope=binding['scope'],permission=binding['permissionRevision'],
+                       company=company,tenant=os.environ.get('AD_TO_TEXT_TENANT_ID'),
+                       installation=os.environ.get('AD_TO_TEXT_INSTALLATION_ID'))
+    except InstallationBlocked:
+        raise _Refused('settings') from None
     def fetch(path):
-        return transport._do_request('GET', path, None, transport.get_token())
+        try:
+            token = transport.get_token()
+        except (InstallationBlocked, AdapterError):
+            raise _Refused('sign-in') from None
+        return transport._do_request('GET', path, None, token)
     # Installed SDK versions use a module-local Session instead of
     # requests.request. Both paths must use the same scoped GET guard.
     session = getattr(sdk_transport, "_SESSION", None)
@@ -156,14 +235,24 @@ def _child():
     finally:
         if session is not None:
             sdk_transport._SESSION = session
-    check_environment(binding)
+    try:
+        check_environment(binding)
+    except InstallationBlocked:
+        raise _Refused('settings') from None
     print(json.dumps(result, separators=(',', ':')))
 
 
-if __name__ == '__main__':
+def main():
     try:
         _blocked(sys.argv[1:] == ['--child'])
         _child()
-    except Exception:
+    except Exception as failure:
         # The parent never forwards stderr or raw provider output to logs.
-        sys.exit(1)
+        reason = failure.reason if isinstance(failure, _Refused) and failure.reason in REASONS else 'other'
+        sys.stdout.write(reason)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
