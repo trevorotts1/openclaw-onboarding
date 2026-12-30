@@ -101,7 +101,7 @@ def compile_sample(plan, capture=None, guard=None):
 
 class ShippedFileTests(unittest.TestCase):
     def test_no_identifier_in_any_shipped_file(self):
-        self.assertEqual(len(SHIPPED), 4)
+        self.assertEqual(len(SHIPPED), 5)
         for path in SHIPPED:
             with self.subTest(path=path.name):
                 text = path.read_text()

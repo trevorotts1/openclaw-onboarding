@@ -277,7 +277,7 @@ class ReportedCodeTests(unittest.TestCase):
 class PageShapeTests(unittest.TestCase):
     def test_markup_in_a_theme_value_or_a_replaced_block_is_refused(self):
         from crm import native
-        _, kinds, _ = native._recorded_pages(native._skill6_root())
+        _, kinds, _, _ = native._recorded_pages(native._skill6_root())
         known = {"": {"general", "settings"}, ".settings": set()}
         breakout = ":root{--a:</style><script src=//x.example/a.js></script>;}"
         self.assertTrue(native._css_rules(breakout))
