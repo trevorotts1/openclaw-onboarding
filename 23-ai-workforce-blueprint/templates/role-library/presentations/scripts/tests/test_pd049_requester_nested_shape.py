@@ -199,6 +199,27 @@ def _drive_standard_intake(run_dir: Path, env: dict) -> subprocess.CompletedProc
     return _run_driver(run_dir, env, "--complete")
 
 
+# _sig_finalize signs the turn ledger, and stops with exit 5 on a computer with
+# no signing key. This one is made up, as in test_pd_intake_signature.py.
+_MADE_UP_SIGNING_KEY = {
+    "PRESENTATION_SP_TURN_LEDGER_KEYS_FILE": "",
+    "PRESENTATION_SP_TURN_LEDGER_CURRENT_KEY": "made-up-test-key-material",
+    "PRESENTATION_SP_TURN_LEDGER_CURRENT_KEY_ID": "made-up-test-1",
+    "PRESENTATION_SP_TURN_LEDGER_ROTATION_STARTED_AT": "2026-01-01T00:00:00+00:00",
+}
+
+
+def _answer_the_eight(run_dir: Path, env: dict) -> None:
+    """PD-001: "BOTH modes walk the eight questions, then the frame question",
+    so a QUICK signature interview answers all eight too, each confirmed
+    quote-back. An answer left unconfirmed would finish as needs_attention."""
+    for n in range(1, 9):
+        r = _run_driver(run_dir, env, "--signature", "--sig-answer", f"q{n}", f"Client answer {n}")
+        assert r.returncode == 0, f"--sig-answer q{n} failed: {r.stdout}\n{r.stderr}"
+        r = _run_driver(run_dir, env, "--signature", "--sig-confirm", f"q{n}", "--sig-confirmed")
+        assert r.returncode == 0, f"--sig-confirm q{n} failed: {r.stdout}\n{r.stderr}"
+
+
 def _intake_copy_path(run_dir: Path) -> Path:
     return run_dir / "working" / "copy" / "intake.json"
 
@@ -355,10 +376,11 @@ class TestSignatureFinalizePathsAlsoNest:
 
     def test_sig_finalize_stamps_both_shapes(self, tmp_path):
         run_dir = tmp_path / "run"
-        env = _isolated_env(tmp_path,
+        env = _isolated_env(tmp_path, overrides=_MADE_UP_SIGNING_KEY,
                             config_vars={"OPERATOR_TELEGRAM_CHAT_ID": "TESTOP-PD049-SIGFIN"})
         r = _run_driver(run_dir, env, "--signature", "--sig-answer", "sp_mode", "QUICK")
         assert r.returncode == 0, f"--sig-answer sp_mode failed: {r.stdout}\n{r.stderr}"
+        _answer_the_eight(run_dir, env)
         r = _run_driver(run_dir, env, "--signature", "--sig-answer",
                         "signature_frame", "vault")
         assert r.returncode == 0, f"--sig-answer signature_frame failed: {r.stdout}\n{r.stderr}"

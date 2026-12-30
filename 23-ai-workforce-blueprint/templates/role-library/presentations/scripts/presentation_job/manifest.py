@@ -1015,7 +1015,11 @@ def _resolve_deck_slug(run_dir: Path) -> str:
 # step composed with PR #2040's weave above; PR #2038's refresh then landed 74
 # first, so at this refresh's assembly the composed tree takes the next free
 # number, 75, per the standing settlement.
-MIN_MANIFEST_VERSION = 75  # MUST EQUAL PIPELINE-MANIFEST.json's manifest_version. U019 step 8
+# 75 -> 76 (PD-062, 683c1e932, 2026-11-13): P8-ASSEMBLE declares the deck at
+# working/deliverables/*-FINAL.pptx and runs scripts/pd_assemble_step.py, and
+# P9.5-NOTES-SYNC runs build_deck.py --notes-sync into the delivered deck; the
+# manifest moved 75 -> 76 in that commit and this floor was missed.
+MIN_MANIFEST_VERSION = 76  # MUST EQUAL PIPELINE-MANIFEST.json's manifest_version. U019 step 8
     # (42 = WORKBOOK REDESIGN 2026-08-07: AF-WORKBOOK-PROMPT-NO-CONTENT / AF-WORKBOOK-EMPTY /
     #  AF-WORKBOOK-BOTH autofails + the P8.25-WORKBOOK phase rework)
     # (43 = F-H WEBINARIZED SPEECH 2026-08-07: P9-SPEECH-WEBINAR-INTRO phase + AF-WEBINAR-INTRO)

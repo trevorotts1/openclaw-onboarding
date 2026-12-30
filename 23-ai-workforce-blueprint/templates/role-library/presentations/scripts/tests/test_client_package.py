@@ -94,16 +94,14 @@ def _manifest_path() -> pathlib.Path:
 
 
 # ---------------------------------------------------------------------------
-# Package-directory fixture helper (mirrors delivery_gate.py's own _mk_pkg, kept
-# independent so this file has no import-order dependency on delivery_gate's
-# selftest internals beyond the public/module-level names it already exposes).
+# Package-directory fixture helper: delivery_gate's own _mk_pkg, so every slot
+# holds a real minimal file (PD-203: byte floor and leading bytes are checked).
 # ---------------------------------------------------------------------------
 def _mk_pkg(names):
-    d = pathlib.Path(tempfile.mkdtemp()) / "demo-deck-FINAL"
-    d.mkdir(parents=True)
-    for n in names:
-        (d / n).write_bytes(b"x" * 4096)
-    return d
+    # PD-203 (1bb03d1b8): "check_af_dh1 now enforces the DELIVERABLE_AUDIT_SPEC byte floor
+    # and the leading bytes each client-package kind requires", so the package holds
+    # delivery_gate's own minimal real files, one per slot, at those bytes.
+    return dg._mk_pkg(pathlib.Path(tempfile.mkdtemp()), names)
 
 
 def _six_names() -> list[str]:

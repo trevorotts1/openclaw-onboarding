@@ -767,11 +767,16 @@ _circuit_loaded_at: float = 0.0
 def _circuit_dir(create: bool) -> Optional[Path]:
     """Where the shared circuit document lives: the resource-profile store's
     directory when it resolves, else the capacity-config env dirs, else the
-    documented state defaults.  ``create`` only ever makes the ENV-REDIRECTED
-    directory (a test/explicit operator path); the default on-disk homes are
-    only created when a write actually needs them."""
+    documented state defaults.  ``create`` (a write) makes whichever directory
+    is chosen, so the first write on a new box lands; without it (a read)
+    nothing is ever created."""
     path = _resource_profile_path()
     if path is not None:
+        if create:
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                return None
         return path.parent
     for env in ("PRESENTATION_CAPACITY_CONFIG_DIR",
                 "PRESENTATION_RESOURCE_PROFILE_DIR"):
