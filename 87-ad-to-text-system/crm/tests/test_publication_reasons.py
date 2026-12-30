@@ -8,6 +8,9 @@ from crm import publication
 from crm.journal import InstallationBlocked
 from crm.tests import test_hand_page_publish as hand
 
+NEXT = ("The CRM shows the page as published, so do not press Publish again; wait two minutes, press Retry in "
+        "Command Center, and if it stops here again send this to your operator.")
+
 
 class PublicationReasonTests(unittest.TestCase):
     def setUp(self):
@@ -57,7 +60,8 @@ class PublicationReasonTests(unittest.TestCase):
                     message = self.refusal()
                 self.assertIn("connection", message.lower())
                 self.assertIn("timed out", message.lower())
-                self.assertNotIn("press publish", message.lower())
+                self.assertNotIn("press Publish, then press Retry", message)
+                self.assertIn(NEXT, message)
 
     def test_non_200_status_names_the_status_without_press_publish(self):
         for status in (404, 503):
@@ -65,18 +69,21 @@ class PublicationReasonTests(unittest.TestCase):
                 self.h.editor()
                 self.h.served = hand.refused(status)
                 message = self.refusal(f"HTTP status {status}")
-                self.assertNotIn("press publish", message.lower())
+                self.assertNotIn("press Publish, then press Retry", message)
+                self.assertIn(NEXT, message)
 
     def test_redirect_and_non_html_answers_get_their_own_reason(self):
         self.h.editor()
         self.h.served = hand.refused(301, None)
         redirect = self.refusal("redirected with HTTP status 301")
-        self.assertNotIn("press publish", redirect.lower())
+        self.assertNotIn("press Publish, then press Retry", redirect)
+        self.assertIn(NEXT, redirect)
         self.h.editor()
         self.h.served = hand.refused()
         self.h.browser_receives(hand.answer(**hand.CHECK), hand.answer(kind="application/json"))
         not_html = self.refusal("HTML document")
-        self.assertNotIn("press publish", not_html.lower())
+        self.assertNotIn("press Publish, then press Retry", not_html)
+        self.assertIn(NEXT, not_html)
 
 
 if __name__ == "__main__":
