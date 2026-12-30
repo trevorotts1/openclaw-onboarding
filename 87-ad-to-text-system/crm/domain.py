@@ -201,7 +201,7 @@ def _observe_routes(client, page, ui, domain_id, host, paths, linked):
         workspace = {"location_id": location, "location_name": client.location_name, "start_url": view}
         source = f"{_BACKEND}lookup/list?funnelId={identifier}&locationId={location}"
         try:
-            data = _load(page, ui, workspace, {"routes": source})["routes"]
+            data = _read(client, page, ui, workspace, {"routes": source})["routes"]
         except InstallationBlocked as error:
             if str(error) == _FILTERED:
                 raise InstallationBlocked(f"{_unobservable(site)}: {_FILTERED}") from None
@@ -230,7 +230,7 @@ def _observe_routes(client, page, ui, domain_id, host, paths, linked):
             "schema": "ats.ghl.route-observation.v1", "locationId": location,
             "providerCompanyId": client._section("target").get("providerCompanyId"),
             "domainId": domain_id, "domain": host, "path": path,
-            "observedAt": datetime.now(timezone.utc).isoformat(), "evidenceRef": IN_RUN + "native-lookups",
+            "observedAt": datetime.now(timezone.utc).isoformat(), "evidenceRef": IN_RUN + ("token-lookups" if page is None else "native-lookups"),
             "lookupIdsDigest": digest(sorted(str(row.get("_id") or row.get("id")) for row in rows)),
             "linkedInventory": {kind: sum(site["type"] == kind for site in linked)
                                 for kind in ("website", "funnel")},
@@ -254,7 +254,7 @@ def _build_domain(client, page, ui, plan, bindings):
     sources = {"domains": f"{_BACKEND}domain/?locationId={location}",
                "funnel": f"{_BACKEND}funnel/fetch/{ids['funnelId']}"}
     workspace = {"location_id": location, "location_name": client.location_name, "start_url": settings}
-    answer = _load(page, ui, workspace, sources)["domains"]
+    answer = _read(client, page, ui, workspace, sources)["domains"]
     domains = answer.get("domains") if isinstance(answer, dict) else None
     if not isinstance(domains, list):
         raise InstallationBlocked("Connected domain inventory is unavailable")
@@ -270,7 +270,7 @@ def _build_domain(client, page, ui, plan, bindings):
     linked = [row for key, row in rows.items() if key != ids["funnelId"] and row.get("domainId") == domain_id]
     values = {**ids, "appOrigin": client.origin, "locationId": location, "url": plan["url"],
               "host": url.hostname, "path": url.path, "funnelPath": root, "domainId": domain_id,
-              "evidenceRef": IN_RUN + "inventory"}
+              "evidenceRef": IN_RUN + ("token-inventory" if page is None else "inventory")}
     # The recipe asserts the inventory flags. read_domain confirms a complete inventory, clear redirects and
     # no replaced domain before anything is saved; bind_domain has already required publication approval.
     value = {**recipe_values(_OPERATION, values), "approved": True, "approvalRef": approval,
@@ -451,6 +451,18 @@ def read_domain_api(client, plan, bindings, before=None):
     return None
 
 
+def record_domain_api(client, plan, bindings):
+    """Owner-tab mode: save the domain record built from the approved token GETs, with no browser."""
+    if os.environ.get("AD_TO_TEXT_CRM_SCREEN", "").strip().lower() != "owner-tab":
+        raise InstallationBlocked("The token domain read is only for owner-tab mode")
+
+    def check():
+        domain_capture(client, plan, bindings)
+        read_domain_api(client, plan, bindings)
+
+    page_record(client, _OPERATION, plan, lambda: _build_domain(client, None, None, plan, bindings), check)
+
+
 def _api_answer(client, url):
     """One approved token GET as the screen-shaped JSON; refusals stay InstallationBlocked."""
     from . import token_read
@@ -462,6 +474,13 @@ def _api_answer(client, url):
         return reply.json()
     except Exception:
         raise InstallationBlocked("The native CRM read answer could not be read as JSON") from None
+
+
+def _read(client, page, ui, workspace, sources):
+    """The same sources from the screen, or from the approved token GETs when page is None."""
+    if page is None:
+        return {name: _api_answer(client, url) for name, url in sources.items()}
+    return _load(page, ui, workspace, sources)
 
 
 def bind_domain(client, page, ui, plan, bindings, state):
