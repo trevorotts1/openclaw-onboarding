@@ -1162,9 +1162,15 @@ oc_pydeps_export() {
 #            has no pip module the result is NOT_READY with one plain operator
 #            line (Debian: apt-get install python3-pip); nothing is bootstrapped.
 #   Returns 0 satisfied, 2 still missing/too old, 1 no python3 / bad argument.
-#   The probe puts the existing pydeps folder(s) first on sys.path before it
-#   imports, which is exactly what every importer does at run time, so OK here
-#   means the skills will see it.
+#   The probe puts the existing pydeps folder(s) first on sys.path, as every
+#   importer does. The first probe and the check after an install run the
+#   interpreter isolated (-I -S), so only pydeps counts there: READY from them
+#   means the skills find jsonschema with the interpreter's own site-packages
+#   excluded (the presentation runner's moving-picture step runs that way).
+#   jsonschema that is importable only outside pydeps (user site or system
+#   site) is still reported OK "(outside pydeps; ...)" and stays READY, and the
+#   install is still attempted when pip is available to fill pydeps. --check
+#   uses the same rule, so a box that passes today still passes.
 #   Interpreter: the ONE canonical python (oc_python, platform/common.sh;
 #   v27.1.80). On a Linux box that is the image's /usr/bin/python3 -- the one the
 #   gateway (the agent runtime) runs -- never the Homebrew python3 a `docker exec`
@@ -1174,7 +1180,7 @@ oc_pydeps_export() {
 #   (83-black-friday-launcher launcher_core/dependencies.py).
 # ------------------------------------------------------------
 oc_ensure_jsonschema() {
-  local _mode=apply _py _spec="jsonschema>=4.0" _f _s _why _out _self_dir _dir
+  local _mode=apply _py _spec="jsonschema>=4.0" _f _s _why _out _self_dir _dir _where
   case "${1:-}" in
     --check|check)    _mode=check ;;
     --apply|apply|"") ;;
@@ -1209,11 +1215,12 @@ for p in json.load(open(sys.argv[1])).get("prerequisites", []):
   # A REAL import, never find_spec: jsonschema with its own dependency missing
   # passes find_spec and then fails at first use (L25-BF-40). Also enforces the
   # ">=X.Y" floor, since an old jsonschema imports fine. The existing pydeps
-  # folder(s) go first on sys.path, as they do in every importer.
+  # folder(s) go first on sys.path, as they do in every importer. Interpreter
+  # flags may be passed; the first probe and the post-install probe pass -I -S.
   _oc_jsonschema_probe() {
     local _dirs=() _l
     while IFS= read -r _l; do [ -n "$_l" ] && _dirs+=("$_l"); done < <(oc_pydeps_lookup "$_py")
-    "$_py" -c 'import re, sys
+    "$_py" "$@" -c 'import re, sys
 sys.path[:0] = [d for d in sys.argv[2:] if d not in sys.path]
 need = re.match(r"^[A-Za-z0-9_.-]+\s*>=\s*(\d+)(?:\.(\d+))?", sys.argv[1])
 need = (int(need.group(1)), int(need.group(2) or 0)) if need else (0, 0)
@@ -1225,6 +1232,16 @@ except Exception as e:
     print("%s: %s" % (type(e).__name__, e)); sys.exit(1)
 if got < need:
     print("installed %d.%d is older than the required %d.%d" % (got + need)); sys.exit(1)' "$_spec" "${_dirs[@]+"${_dirs[@]}"}" 2>&1
+  }
+
+  # Sets _why and _where in the caller. pydeps = importable from the pydeps
+  # folder alone by an isolated interpreter; outside = plain import only (the
+  # interpreter's own user or system site); missing = neither. _why is the
+  # isolated probe's message.
+  _oc_jsonschema_where() {
+    if _why="$(_oc_jsonschema_probe -I -S)"; then _where=pydeps
+    elif _oc_jsonschema_probe >/dev/null 2>&1; then _where=outside
+    else _where=missing; fi
   }
 
   # The readiness receipt (apply mode only; --check never mutates). Same place and
@@ -1256,7 +1273,8 @@ os.replace(out + ".tmp", out)
 RECEOF
   }
 
-  if _why="$(_oc_jsonschema_probe)"; then
+  _oc_jsonschema_where
+  if [ "$_where" = "pydeps" ]; then
     echo "  jsonschema-prereq: OK: $_spec importable in $_py"
     _oc_jsonschema_receipt READY "already importable"
     # B17: publish the pydeps folder for bare-python consumers (skills 49/59
@@ -1273,11 +1291,20 @@ RECEOF
     return 0
   fi
   if [ "$_mode" = "check" ]; then
+    if [ "$_where" = "outside" ]; then
+      echo "  jsonschema-prereq: OK: $_spec importable in $_py (outside pydeps; not in $_dir)"
+      return 0
+    fi
     echo "  [prereq][83-black-friday-launcher][required] jsonschema :: $_spec NOT importable in $_py ($_why) :: $_py -m pip install --target \"$_dir\" \"$_spec\""
     return 2
   fi
   echo "  jsonschema-prereq: $_spec missing in $_py ($_why) -> installing into $_dir"
   if ! "$_py" -m pip --version >/dev/null 2>&1; then
+    if [ "$_where" = "outside" ]; then
+      echo "  jsonschema-prereq: OK: $_spec importable in $_py (outside pydeps; pip unavailable to fill pydeps)"
+      _oc_jsonschema_receipt READY "importable outside pydeps; pip unavailable to fill pydeps"
+      return 0
+    fi
     _why="pip is not installed for $_py (Debian: apt-get install python3-pip), so $_spec cannot be installed"
     _oc_jsonschema_receipt NOT_READY "$_why"
     echo "  jsonschema-prereq: FAILED: $_why. Skills 49, 71, 78-83, 44 and 38 will fail until it is." >&2
@@ -1286,7 +1313,8 @@ RECEOF
   # --target is the one install an externally-managed Python (PEP 668) accepts without a flag.
   mkdir -p "$_dir" 2>/dev/null || true
   _out="$("$_py" -m pip install --quiet --disable-pip-version-check --no-input --upgrade --target "$_dir" "$_spec" 2>&1)" || true
-  if _why="$(_oc_jsonschema_probe)"; then
+  _oc_jsonschema_where
+  if [ "$_where" = "pydeps" ]; then
     echo "  jsonschema-prereq: OK: installed $_spec into $_dir and verified the import"
     _oc_jsonschema_receipt READY "installed into $_dir by oc_ensure_jsonschema"
     local _pp2; _pp2="$(oc_pydeps_export "$_py" 2>/dev/null || true)"
@@ -1295,6 +1323,11 @@ RECEOF
       command -v _shared_write_env >/dev/null 2>&1 && _shared_write_env "PYTHONPATH" "$_pp2" || true
       command -v _shared_write_ocjson >/dev/null 2>&1 && _shared_write_ocjson "PYTHONPATH" "$_pp2" || true
     fi
+    return 0
+  fi
+  if [ "$_where" = "outside" ]; then
+    echo "  jsonschema-prereq: OK: $_spec importable in $_py (outside pydeps; pydeps fill unavailable)"
+    _oc_jsonschema_receipt READY "importable outside pydeps; pydeps fill unavailable"
     return 0
   fi
   _oc_jsonschema_receipt NOT_READY "$_spec still not importable in $_py after install into $_dir: $_why"

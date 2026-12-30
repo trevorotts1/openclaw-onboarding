@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 ## [Unreleased]  -  2026-12-29  -  Presentations (Skill 23 role library): the speech writer's restored lines no longer promise a paid voice demo or a Google Docs/hosted-text publish
 
 - `presenters-speech-writer.md`: two today-lines sit directly under the "Restored SOP wording" heading, before the first restored line — a paid voice recording is produced only when the owner ticked voice or video (`runner/lanes/speech.py` `_wants_voice`), this role does not synthesize, and the demo-FAIL lines are superseded; Notion is used only when the client's box has a Notion connection, with no Google Docs or hosted-text fallback. The active tools line 158 now reads: `- Notion (only when the client's box has a Notion connection; no Google Docs or hosted-text fallback)`.
@@ -22,6 +23,11 @@
 
 - `presentation_job/governor.py` `_circuit_dir`: a write now makes the state folder (`~/.openclaw/state/presentation`) when it is missing, as saving the resource profile already does. Before, on a box where nothing had made that folder yet, every start tried to write `governor_circuit.json` five times, waited 0.3 seconds in all, logged `circuit-persist-failed`, and the slow-down and the day's count never reached the file the next process reads first. A read still makes no folder. The shared KIE counter that paces picture starts was not affected.
 - Test: `runner/tests/U4/test_kie_pacing.py` `test_first_429_on_a_new_box_is_saved_for_the_next_process` (fails on the old code). `tests/test_fix6_auth_fail_fast.py` passes again with an empty home. Skill 23's skill-version is the root release marker; no release bump here. Risk: LOW.
+=======
+## [Unreleased]  -  2026-12-29  -  The updater's jsonschema probe fills the pydeps folder instead of trusting a copy outside it
+
+- `lib-onboarding-state.sh` (`oc_ensure_jsonschema`): the first probe and the check after an install now run the interpreter isolated (`-I -S`) with only the pydeps folder(s) on `sys.path`, so a copy of `jsonschema` in the user's own Python folder or the system folder no longer counts as READY. The presentation runner's moving-picture step runs `python -I` in the deck venv, which cannot see those copies, and failed on every try while the receipt said READY. A box whose `jsonschema` is only outside pydeps stays READY (`OK: ... (outside pydeps; ...)` and a receipt detail of `importable outside pydeps; ...`), and pip still installs into pydeps when pip is available, so a box that is READY today stays READY; a box with nothing still gets NOT_READY and exit 2. `--check` uses the same rule and still exits 0 when `jsonschema` is importable outside pydeps. Test: `tests/test_jsonschema_pydeps_probe.sh`. Risk: LOW.
+>>>>>>> origin/XMAS-UPDATER-PROBE
 
 ## [Unreleased]  -  2026-12-29  -  Skill 74 (v1.1.42): a request for any Gemini Omni video id runs as `happywan/video` with one plain line saying so, at 480P unless more is asked for, 720P at most, and only at a size with a listed price. What HappyWan can not do is refused before any spend, and the old id can no longer reach a paid call. `price` and `preflight` answer for the HappyWan job. The Gemini Omni voice and character endpoints and the saved copy of KIE's model list are unchanged. Test: `74-kie-live-adapter/tests/test_omni_is_happywan.py`. Risk: MEDIUM.
 
