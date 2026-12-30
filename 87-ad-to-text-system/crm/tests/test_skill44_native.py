@@ -1157,6 +1157,82 @@ class OwnerTabSeoCompareTests(unittest.TestCase):
             with self.assertRaisesRegex(InstallationBlocked, "no readable SEO fields"):
                 self._compare(record=record)
 
+
+class _CardState:
+    """Minimal journal stand-in that runs the first two reads and reaches the content write card."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def apply(self, name, intent, write, observe, receipt_fields, known_id=None):
+        if name == "page-content":
+            return write("card")
+        return observe(None, "card")
+
+
+class OwnerTabSeoCardTests(unittest.TestCase):
+    """Addendum 1 sec4: the 'add the Code block' card names the five exact approved SEO values."""
+
+    LABELS = ("title", "description", "author", "canonical", "keywords")
+
+    def setUp(self):
+        self.seo = {"title": "Approved title", "description": "Approved description",
+                    "author": "Approved Founder", "canonical": "https://example.test/guide",
+                    "keywords": ["alpha", "beta", "gamma"]}
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def card(self):
+        from crm import owner_tab_page
+        from crm.journal import WriteRefused
+        found = {"folderId": "folder1", "folderSource": "owner-tab-read", "funnelId": "funnel1",
+                 "stepId": "step1", "stepUrl": "https://app.example.test/step", "pageId": "page1"}
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "owner-tab"}), \
+                patch.object(owner_tab_page, "mobile_copy_offline", lambda *a: None), \
+                patch.object(owner_tab_page, "_read_step", lambda *a, **k: dict(found)), \
+                self.assertRaises(WriteRefused) as stopped:
+            owner_tab_page.draft_page(
+                None, {"folder": "ZHC Ad to Text", "name": "Campaign"}, "<div>approved</div>",
+                self.seo, _CardState(Path(self.tmp.name) / "crm.json"),
+                location="loc", origin="https://app.example.test", names={"step": "Campaign SMS"},
+                page_target=SimpleNamespace(path="/sms"))
+        return str(stopped.exception)
+
+    def pasted(self, card):
+        import re
+        values = {}
+        for label in self.LABELS:
+            found = re.search(rf'{label} "([^"]*)"', card)
+            self.assertIsNotNone(found, f"the card does not name {label}")
+            values[label] = found.group(1)
+        return values
+
+    def record(self, values):
+        return {"_id": "page1", "deleted": False,
+                "meta": {"title": values["title"], "description": values["description"],
+                         "author": values["author"],
+                         "canonicalMeta": [{"content": values["canonical"]}],
+                         "keywords": values["keywords"]}}
+
+    def test_card_names_all_five_exact_approved_values(self):
+        expected = {**self.seo, "keywords": ", ".join(self.seo["keywords"])}
+        self.assertEqual(self.pasted(self.card()), expected)
+
+    def test_pasting_the_card_values_back_passes_compare_seo(self):
+        from crm.owner_tab_page import _compare_seo
+        _compare_seo(self.seo, self.record(self.pasted(self.card())), {"pageId": "page1"})
+
+    def test_one_changed_character_in_any_field_refuses(self):
+        from crm.owner_tab_page import _compare_seo
+        values = self.pasted(self.card())
+        for field in self.LABELS:
+            changed = dict(values)
+            changed[field] = changed[field][:-1] + ("Z" if changed[field][-1] != "Z" else "Y")
+            with self.subTest(field=field), \
+                    self.assertRaisesRegex(InstallationBlocked, f"SEO {field} differs"):
+                _compare_seo(self.seo, self.record(changed), {"pageId": "page1"})
+
+
 class OwnerTabFolderIdTests(unittest.TestCase):
     """Outcome B: _folder_id reads the owner-tab-read file when the token GET is refused."""
 

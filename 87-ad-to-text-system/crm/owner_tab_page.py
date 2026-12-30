@@ -300,11 +300,15 @@ def draft_page(bridge, plan, fragment, seo, state, *, location, origin, names, p
             "page-data customCss equivalent is unproven (plan 4.2); nothing was changed")
 
     def content_write(_key):
+        keywords = ", ".join(seo["keywords"])
         raise WriteRefused(
             f'in the CRM open Sites, then Funnels, folder "{plan["folder"]}", funnel "{plan["name"]}", '
             f'step "{names["step"]}", press Edit, add one Code block, open its Code editor, paste the exact '
-            f"contents of {fragment_file} into the Code editor, save, set the SEO fields, then press Retry "
-            "in Command Center. Paste that file and nothing typed by hand.")
+            f"contents of {fragment_file} into the Code editor, save, set the SEO fields to these exact "
+            f'approved values: title "{seo["title"]}"; description "{seo["description"]}"; '
+            f'author "{seo["author"]}"; canonical "{seo["canonical"]}"; '
+            f'keywords "{keywords}", then press Retry in Command Center. '
+            "Paste that file and nothing typed by hand.")
 
     pre = _read_step(bridge, plan, names, page_target, origin, location, state)
     step_intent = {"funnelId": pre["funnelId"] if pre else None, "name": names["step"],
