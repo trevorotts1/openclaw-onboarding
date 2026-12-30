@@ -197,6 +197,8 @@ python3 <SCRIPTS_DIR>/pd_step_gate.py complete --run-dir <RUN_DIR> --manifest <M
 Report `TASK_COMPLETE` only when that command exits 0, and paste its output. Any other
 exit code: report `TASK_BLOCKED` with its output.
 ## Restored SOP wording (append-only; worker-consolidation loss recovery)
+Today: the slide maker (`scripts/runner/runner.py`) is your interface, and `presentation-canonical-entry.sh` runs seven fail-closed gates before starting it. The `run_signature_deck.py --next` / `--phase` loop below belongs to the legacy runner, which runs only on a box where the engine is not installed. Report `TASK_COMPLETE` only when `pd_step_gate.py complete` exits 0 (REPORT COMPLETION above), never because the entry script exited 0.
+
 
 
 
