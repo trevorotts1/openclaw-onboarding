@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from crm import domain, registry
 from crm.domain import bind_domain
-from crm.journal import InstallationBlocked, open_journal
+from crm.journal import InstallationBlocked, NoRecipe, open_journal
 from crm.native import _load_skill6
 from crm.plan import FOLDER
 from crm.publication import ready
@@ -206,6 +206,38 @@ class PageRecordTests(unittest.TestCase):
                               "observedAt": old, "approved": True}]}, now=old)
         with self.assertRaisesRegex(InstallationBlocked, "never rebuilt"):
             ready(self.client(), "page-publish", self.plan, self.bindings)
+
+    def test_owner_tab_mode_refuses_a_shipped_page_recipe(self):
+        shipped = types.SimpleNamespace(recipe=lambda name, values: {"terminal": {
+            "by": "role", "role": "button", "value": "Publish"}})
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "owner-tab"}), \
+                patch.dict(sys.modules, {"crm.templates": shipped}):
+            with self.assertRaisesRegex(InstallationBlocked, "Owner-tab mode refuses a stored page click recipe"):
+                ready(self.client(), "page-publish", self.plan, self.bindings)
+        self.assertEqual(self.saved(), {})
+
+    def test_owner_tab_mode_refuses_a_stored_page_record(self):
+        ready(self.client(), "page-publish", self.plan, self.bindings)
+        self.built.clear()
+
+        def no_recipe(name, values):
+            raise NoRecipe("No reviewed click recipe for page-publish ships yet.")
+
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "owner-tab"}), \
+                patch.dict(sys.modules, {"crm.templates": types.SimpleNamespace(recipe=no_recipe)}):
+            with self.assertRaisesRegex(InstallationBlocked, "Owner-tab mode refuses a stored page click recipe"):
+                ready(self.client(), "page-publish", self.plan, self.bindings)
+        self.assertEqual(self.built, [])
+
+    def test_owner_tab_mode_returns_the_by_hand_record_when_no_page_recipe_exists(self):
+        def no_recipe(name, values):
+            raise NoRecipe("No reviewed click recipe for page-publish ships yet.")
+
+        with patch.dict(os.environ, {"AD_TO_TEXT_CRM_SCREEN": "owner-tab"}), \
+                patch.dict(sys.modules, {"crm.templates": types.SimpleNamespace(recipe=no_recipe)}):
+            hand = ready(self.client(), "page-publish", self.plan, self.bindings)
+        self.assertEqual((hand["pageId"], hand["approvalRef"]), ("page", "owner-ok"))
+        self.assertEqual((self.built, self.saved()), ([], {}))
 
     # -- funnel-domain ---------------------------------------------------
 
