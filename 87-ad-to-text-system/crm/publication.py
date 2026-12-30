@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import importlib
+import os
 from pathlib import Path
 import re
 import shlex
@@ -13,13 +14,18 @@ from .domain import IN_RUN, page_record, recipe_values
 from .fence import require_fence
 from .highlevel import native_id
 from .journal import InstallationBlocked, NoRecipe, WriteRefused
-from .native import (CRM_API_HOSTS, _load_skill6, editor_address, managed_page, read_draft,
-                     record_replies)
+from .native import (CRM_API_HOSTS, _check_saved, _load_skill6, editor_address, managed_page,
+                     read_draft, record_replies)
 from .plan import https, identity, valid_page_fields
 
 
 class _CheckStuck(InstallationBlocked):
     """Cloudflare's browser check never gave way to the page."""
+
+
+def _owner_tab():
+    """The one writer setting that turns off the build's own browser."""
+    return os.environ.get("AD_TO_TEXT_CRM_SCREEN") == "owner-tab"
 
 
 def _field(record, path):
@@ -158,6 +164,9 @@ def _public(client, plan, fragment, paused):
 def _browser_public(client, plan):
     """The same address rule, read through the managed browser the hand-publish check uses."""
     url = plan["url"]
+    if _owner_tab():
+        raise _CheckStuck(
+            f"Cloudflare's browser check on {url} stopped the build, and owner-tab mode has no browser to clear it.")
     with managed_page(client, plan) as page:
         def arrived(response):  # the document that replaces the check: never the check, never a reload of this address
             to = response.headers.get("location")
@@ -199,7 +208,7 @@ def _page_evidence(page_id):
     return page_evidence
 
 
-def _build_page(client, name, plan, bindings):
+def _recipe_for(client, name, plan, bindings):
     location, page_id = native_id(client.location), native_id(bindings.get("pageId"))
     known = {"url": plan.get("url"), "pageId": page_id, "pageContentDigest": bindings.get("pageContentDigest"),
              "editorUrl": f"{client.origin}/location/{location}/page-builder/{page_id}"}
@@ -207,8 +216,13 @@ def _build_page(client, name, plan, bindings):
     recipe = recipe_values(name, {**known, "appOrigin": client.origin, "locationId": location,
                                   "funnelId": bindings.get("funnelId"), "stepId": bindings.get("stepId"),
                                   "evidenceRef": IN_RUN + "page"})
-    approval, root = _page_evidence(page_id).binding(
-        client.state_root, location, page_id, known["url"], known["pageContentDigest"])
+    return recipe, known, location
+
+
+def _build_page(client, name, plan, bindings):
+    recipe, known, location = _recipe_for(client, name, plan, bindings)
+    approval, root = _page_evidence(known["pageId"]).binding(
+        client.state_root, location, known["pageId"], known["url"], known["pageContentDigest"])
     return {**recipe, **known, "approvalRef": approval, "evidenceRoot": str(root)}
 
 
@@ -229,6 +243,20 @@ def _by_hand(client, plan, bindings):
 def ready(client, name, plan, bindings):
     """The checks before anything can make the page public. Returns the by-hand record when no recipe ships."""
     # Pause and resume need a recorded paused notice, so they stay capture-only.
+    if name == "page-publish" and _owner_tab():
+        try:
+            stored = client._section("pageOperations").get(name)
+        except InstallationBlocked:
+            stored = None
+        refuse = ("Owner-tab mode refuses a stored page click recipe; publish the page by hand in the CRM, "
+                  "then press Retry in Command Center.")
+        if stored is not None:
+            raise InstallationBlocked(refuse)
+        try:
+            _recipe_for(client, name, plan, bindings)
+        except NoRecipe:
+            return _by_hand(client, plan, bindings)
+        raise InstallationBlocked(refuse)
     if name == "page-publish":
         try:
             page_record(client, name, plan, lambda: _build_page(client, name, plan, bindings),
@@ -253,6 +281,23 @@ def _page_records(replies, expected):
     return records
 
 
+def _saved_draft(draft_reply, record_reply, expected):
+    """The saved draft from its builder-page-data GET, checked exactly as the editor's own read."""
+    data = _check_saved([], [draft_reply], [record_reply], expected)
+    try:
+        element = next(item for section in data["sections"] for item in section["elements"]
+                       if isinstance(item, dict) and item.get("type") == "element"
+                       and item.get("meta") == "custom-code")
+        code = element["extra"]["customCode"]["value"]["rawCustomCode"]
+        if not isinstance(code, str):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, StopIteration):
+        raise InstallationBlocked(
+            "The saved page's code block could not be read from its page data, so do not press Publish; "
+            "send this to your operator.") from None
+    return element.get("id"), code, data
+
+
 def _hand_publish(client, plan, bindings, capture):
     """Read only: the editor's page record, its saved draft and the public address must all show this page live."""
     _, ui = _load_skill6()
@@ -263,24 +308,35 @@ def _hand_publish(client, plan, bindings, capture):
              f'"{plan["name"]} SMS", press Edit, press Publish, then press Retry in Command Center (the build '
              "already connected your domain, so leave that as it is).")
     path = f"/funnels/page/{page_id}"
-    hosts = (*CRM_API_HOSTS, urlsplit(client.origin).netloc)
-    seen = []
+    expected = {"_id": page_id, "id": page_id, "locationId": location,
+                "funnelId": bindings.get("funnelId"), "stepId": bindings.get("stepId")}
+    if _owner_tab():
+        from . import token_read
+        backend = "https://backend.leadconnectorhq.com"
+        record = token_read.get(client, f"{backend}{path}?locationId={location}")
+        saved = token_read.get(client, f"{backend}/funnels/builder/page/data?pageId={page_id}")
+        draft = _saved_draft(saved, record, {"pageId": page_id, "locationId": location,
+                                             "funnelId": bindings.get("funnelId"),
+                                             "stepId": bindings.get("stepId")})
+        records = _page_records([record], expected)
+    else:
+        hosts = (*CRM_API_HOSTS, urlsplit(client.origin).netloc)
+        seen = []
 
-    def keep(response):
-        # The editor's own GET; nothing here builds a private request.
-        url = urlsplit(response.url)
-        if response.request.method == "GET" and url.netloc in hosts and url.path == path:
-            seen.append(response)
+        def keep(response):
+            # The editor's own GET; nothing here builds a private request.
+            url = urlsplit(response.url)
+            if response.request.method == "GET" and url.netloc in hosts and url.path == path:
+                seen.append(response)
 
-    scope = {"location_id": location, "location_name": client.location_name, "start_url": capture["editorUrl"]}
-    with managed_page(client, plan) as page:
-        page.on("response", keep)
-        try:
-            draft = read_draft(page, ui, scope, page_id, bindings)
-        finally:
-            page.remove_listener("response", keep)
-        records = _page_records(seen, {"_id": page_id, "id": page_id, "locationId": location,
-                                       "funnelId": bindings.get("funnelId"), "stepId": bindings.get("stepId")})
+        scope = {"location_id": location, "location_name": client.location_name, "start_url": capture["editorUrl"]}
+        with managed_page(client, plan) as page:
+            page.on("response", keep)
+            try:
+                draft = read_draft(page, ui, scope, page_id, bindings)
+            finally:
+                page.remove_listener("response", keep)
+            records = _page_records(seen, expected)
     if draft is None or hashlib.sha256(draft[1].encode()).hexdigest() != capture["pageContentDigest"]:
         raise InstallationBlocked(
             "The page saved in the CRM is not the approved page, so do not press Publish; send this to your operator.")

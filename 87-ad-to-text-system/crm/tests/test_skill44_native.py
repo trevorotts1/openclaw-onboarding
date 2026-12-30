@@ -1103,3 +1103,56 @@ class ApprovalReaderTests(unittest.TestCase):
                 post.return_value = {"status": status, "approval": row}
                 with self.assertRaises(InstallationBlocked):
                     decision(plan, intent)
+
+class OwnerTabSeoCompareTests(unittest.TestCase):
+    """_compare_seo reads the live-proven page-record meta shape (Dec 30 saved records)."""
+
+    def setUp(self):
+        self.seo = {"title": "Approved title", "description": "Approved description",
+                    "author": "Approved Founder", "canonical": "https://example.test/guide",
+                    "keywords": ["alpha", "beta", "gamma", "delta", "epsilon"]}
+        self.record = {"_id": "page1", "locationId": "loc", "deleted": False,
+                       "meta": {"title": self.seo["title"], "description": self.seo["description"],
+                                "author": self.seo["author"],
+                                "canonicalMeta": [{"content": self.seo["canonical"]}],
+                                "keywords": ", ".join(self.seo["keywords"]),
+                                "language": "en", "imageUrl": "", "customMeta": []}}
+
+    def _compare(self, record=None, data=None):
+        from crm.owner_tab_page import _compare_seo
+        return _compare_seo(self.seo, self.record if record is None else record,
+                            {"pageId": "page1"} if data is None else data)
+
+    def test_accepts_live_record_meta_shape(self):
+        self._compare()
+
+    def test_seo_meta_is_not_where_the_live_fields_live(self):
+        old = dict(self.record["meta"])
+        for record, data in (({"pageId": "page1", "seoMeta": old}, {"pageId": "page1"}),
+                             ({"pageId": "page1"}, {"pageId": "page1", "seoMeta": old})):
+            with self.assertRaisesRegex(InstallationBlocked, "no readable SEO fields"):
+                self._compare(record=record, data=data)
+
+    def test_each_changed_field_refuses(self):
+        for key in ("title", "description", "author"):
+            record = copy.deepcopy(self.record)
+            record["meta"][key] = "Other"
+            with self.subTest(key=key), self.assertRaisesRegex(InstallationBlocked, f"SEO {key} differs"):
+                self._compare(record=record)
+        for canonical in ([{"content": "https://example.test/other"}], [], "https://example.test/guide",
+                          [{"url": self.seo["canonical"]}]):
+            record = copy.deepcopy(self.record)
+            record["meta"]["canonicalMeta"] = canonical
+            with self.assertRaisesRegex(InstallationBlocked, "SEO canonical differs"):
+                self._compare(record=record)
+        for keywords in ("alpha, beta, gamma, delta, other", "",
+                         ["alpha", "beta", "gamma", "delta", "epsilon"]):
+            record = copy.deepcopy(self.record)
+            record["meta"]["keywords"] = keywords
+            with self.assertRaisesRegex(InstallationBlocked, "SEO keywords differs"):
+                self._compare(record=record)
+
+    def test_null_or_missing_meta_refuses(self):
+        for record in ({"_id": "page1", "deleted": False}, {"_id": "page1", "meta": None}):
+            with self.assertRaisesRegex(InstallationBlocked, "no readable SEO fields"):
+                self._compare(record=record)

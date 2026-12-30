@@ -4,9 +4,9 @@ A configured agent can be switched off. Neither value establishes SMS consent,
 ownership of a new delivery, or permission to replace an existing responder.
 """
 from dataclasses import dataclass
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
-from .highlevel import native_id
+from .highlevel import native_id, owner_tab_mode
 from .journal import InstallationBlocked
 from .sms_primary import _permitted
 
@@ -89,46 +89,62 @@ def observe(client, pilot, proof):
         else:
             route.abort()
 
-    try:
-        with client.browser({}) as page:
-            responses = []
+    if owner_tab_mode():
+        from . import token_read
+        base = "https://services.leadconnectorhq.com"
+        query_text = urlencode({"locationId": location, "contactId": contact,
+                                "conversationId": conversation, "includeWorkingHours": "true"})
+        response = token_read.get(client, base + "/conversations-ai/employeeConfigs?" + query_text)
+        _check(config(response))
+        identifier, status = _assignment(_payload(response), location, contact, conversation)
+        response = token_read.get(client, base + "/ai-employees/employees/" + identifier)
+        _check(_matches(response, "/ai-employees/employees/" + identifier, {}))
+        detail = _payload(response)
+        _check(detail.get("locationId") == location and "SMS" in detail.get("channels", [])
+               and isinstance(detail.get("channels"), list))
+        modes = {_verify(detail, location, identifier)}
+        _check(len(modes) == 1)
+    else:
+        try:
+            with client.browser({}) as page:
+                responses = []
 
-            def collect(r):
-                if config(r) or urlsplit(r.url).path.startswith("/ai-employees/employees/"):
-                    responses.append(r)
+                def collect(r):
+                    if config(r) or urlsplit(r.url).path.startswith("/ai-employees/employees/"):
+                        responses.append(r)
 
-            page.route("**/*", restrict)
-            page.route_web_socket("**/*", lambda ws: ws.close())
-            page.on("response", collect)
-            with page.expect_response(config, timeout=25000) as event:
-                page.goto(destination, wait_until="domcontentloaded", timeout=25000)
-            page.get_by_text(client.location_name, exact=True).filter(visible=True).first.wait_for(
-                state="visible", timeout=12000)
-            identifier, status = _assignment(_payload(event.value), location, contact, conversation)
+                page.route("**/*", restrict)
+                page.route_web_socket("**/*", lambda ws: ws.close())
+                page.on("response", collect)
+                with page.expect_response(config, timeout=25000) as event:
+                    page.goto(destination, wait_until="domcontentloaded", timeout=25000)
+                page.get_by_text(client.location_name, exact=True).filter(visible=True).first.wait_for(
+                    state="visible", timeout=12000)
+                identifier, status = _assignment(_payload(event.value), location, contact, conversation)
 
-            def employee(r):
-                return _matches(r, "/ai-employees/employees/" + identifier, {})
+                def employee(r):
+                    return _matches(r, "/ai-employees/employees/" + identifier, {})
 
-            if not any(employee(r) for r in responses):
-                with page.expect_response(employee, timeout=12000):
-                    pass
-            modes = set()
-            for response in responses:
-                if config(response):
-                    _check(_assignment(_payload(response), location, contact, conversation) == (identifier, status))
-                if employee(response):
-                    detail = _payload(response)
-                    _check(detail.get("locationId") == location and "SMS" in detail.get("channels", [])
-                           and isinstance(detail.get("channels"), list))
-                    modes.add(_verify(detail, location, identifier))
-            final = urlsplit(page.url)
-            _check(len(modes) == 1 and final._replace(query="").geturl().rstrip("/") == destination
-                   and set(parse_qs(final.query, keep_blank_values=True)) <= {"center"})
-            page.remove_listener("response", collect)
-    except InstallationBlocked:
-        raise
-    except Exception:
-        raise InstallationBlocked("Managed conversation assignment read failed") from None
+                if not any(employee(r) for r in responses):
+                    with page.expect_response(employee, timeout=12000):
+                        pass
+                modes = set()
+                for response in responses:
+                    if config(response):
+                        _check(_assignment(_payload(response), location, contact, conversation) == (identifier, status))
+                    if employee(response):
+                        detail = _payload(response)
+                        _check(detail.get("locationId") == location and "SMS" in detail.get("channels", [])
+                               and isinstance(detail.get("channels"), list))
+                        modes.add(_verify(detail, location, identifier))
+                final = urlsplit(page.url)
+                _check(len(modes) == 1 and final._replace(query="").geturl().rstrip("/") == destination
+                       and set(parse_qs(final.query, keep_blank_values=True)) <= {"center"})
+                page.remove_listener("response", collect)
+        except InstallationBlocked:
+            raise
+        except Exception:
+            raise InstallationBlocked("Managed conversation assignment read failed") from None
     agents = [a for a in client.api.search_agents() if a.get("id") == identifier]
     _check(len(agents) == 1 and _verify(agents[0], location, identifier) in modes)
     detail = client.api.request("GET", "/conversation-ai/agents/" + identifier)
