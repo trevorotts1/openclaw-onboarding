@@ -172,27 +172,35 @@ GEN_AFTER="$(mean_lufs "$WORK/gen.mp4")"
   || fail "the generator helper did not normalize (rc=$rcb, ${GEN_BEFORE} -> ${GEN_AFTER} LUFS)"
 
 echo "=== F. anti-vacuity: the same checks FAIL on the pre-fix tree ==="
-# Fetch the script as it was BEFORE this branch touched it, from the merge-base
-# of the working tree and origin/main (main may already carry other fixes; the
-# pre-fix body is what the assertions must bite on). No network beyond the local
-# repo.
-BASE="$(git -C "$REPO" merge-base HEAD origin/main 2>/dev/null || true)"
-if [[ -z "$BASE" ]]; then
-  fail "could not compute the pre-fix base; anti-vacuity is UNPROVEN (report, do not green this)"
-else
-  for pair in "B:$GEN" "D:$SEND" "E:$GHL"; do
-    kind="${pair%%:*}"; file="${pair#*:}"
-    if git -C "$REPO" show "$BASE:${file#$REPO/}" 2>/dev/null > "$WORK/pre.sh"; then
-      if grep -q 'normalize-celebration-audio.sh\|_normalize_celebration_audio' "$WORK/pre.sh"; then
-        fail "control $kind: the PRE-FIX $file already calls the normalizer -- this test cannot bite"
-      else
-        pass "control $kind: PRE-FIX $file has no normalizer call, so the assertions fail there"
-      fi
-    else
-      fail "control $kind: could not read the pre-fix $file from $BASE"
+# Fetch each script as it was BEFORE the normalizer call entered its own history:
+# walk the file's revisions back from HEAD to the newest one that has no
+# normalizer call. This holds on main (where origin/main == HEAD) and on a
+# branch, and stays true after later commits touch the file. No network beyond
+# the local repo.
+pre_fix_rev() {  # <repo-relative path> -> newest revision of it without the normalizer call
+  local rel="$1" rev
+  while IFS= read -r rev; do
+    if ! git -C "$REPO" show "$rev:$rel" 2>/dev/null | grep -q 'normalize-celebration-audio.sh\|_normalize_celebration_audio'; then
+      printf '%s\n' "$rev"; return 0
     fi
-  done
-fi
+  done < <(git -C "$REPO" rev-list HEAD -- "$rel" 2>/dev/null)
+  return 1
+}
+for pair in "B:$GEN" "D:$SEND" "E:$GHL"; do
+  kind="${pair%%:*}"; file="${pair#*:}"; rel="${file#$REPO/}"
+  BASE="$(pre_fix_rev "$rel" || true)"
+  if [[ -z "$BASE" ]]; then
+    fail "control $kind: no pre-fix revision of $file in history; anti-vacuity is UNPROVEN (report, do not green this)"
+  elif git -C "$REPO" show "$BASE:$rel" 2>/dev/null > "$WORK/pre.sh"; then
+    if grep -q 'normalize-celebration-audio.sh\|_normalize_celebration_audio' "$WORK/pre.sh"; then
+      fail "control $kind: the PRE-FIX $file ($BASE) already calls the normalizer -- this test cannot bite"
+    else
+      pass "control $kind: PRE-FIX $file ($BASE) has no normalizer call, so the assertions fail there"
+    fi
+  else
+    fail "control $kind: could not read the pre-fix $file from $BASE"
+  fi
+done
 
 echo "TOTAL PASS=$PASS FAIL=$FAIL"
 [[ "$FAIL" -eq 0 ]] && exit 0 || exit 1
