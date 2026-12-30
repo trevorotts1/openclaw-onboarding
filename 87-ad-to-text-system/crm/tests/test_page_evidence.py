@@ -22,6 +22,7 @@ import ghl_publish_approval  # noqa: E402
 import ghl_verify  # noqa: E402
 import ghl_rest_canvas  # noqa: E402
 
+_REAL_PHONE_VIEWPORT = page_evidence._phone_viewport
 asking = page_evidence._shared("owner_approval", "owner_approval", "owner_approval.py")
 verifier = page_evidence._shared("launch_approval_record", "signature_launch_contract", "approval_record.py")
 
@@ -37,6 +38,7 @@ class PageEvidenceTests(unittest.TestCase):
         self.client = SimpleNamespace(location="loc", state_root=state)
         self.plan = {"url": "https://example.test/sms", "publish": True}
         self.status, self.row, self.renders, self.http = "pending", {}, [], 200
+        self.dom_text, self.extra_render_errors = "<div>Text Me Now</div>", []
         for patcher in (
                 patch.dict(os.environ, {"LAUNCH_APPROVAL_STORE": str(store), "COMPANY_SLUG": "tenant",
                                         "GHL_VERIFY_NONCE_DIR": str(base / "nonces"),
@@ -52,7 +54,8 @@ class PageEvidenceTests(unittest.TestCase):
                     "<p>x</p>", page_id=page_id, funnel_id="f", location_id=loc)),
                 patch.object(browser_manager, "session_active", lambda: False),
                 patch.object(browser_manager, "browser_session",
-                             lambda slug=None: contextlib.nullcontext("fake"))):
+                             lambda slug=None: contextlib.nullcontext("fake")),
+                patch.object(page_evidence, "_phone_viewport", lambda: None)):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -78,8 +81,9 @@ class PageEvidenceTests(unittest.TestCase):
         self.renders.append(url)
         folder = Path(run_dir) / "render"
         folder.mkdir(exist_ok=True)
-        out = {"ok": self.http == 200, "http": self.http, "marker_in_rendered_dom": True, "render_errors": []}
-        for key, text in (("dom", "<div>Text Me Now</div>"), ("png", "pixels"), ("console", "[]")):
+        out = {"ok": self.http == 200, "http": self.http, "marker_in_rendered_dom": True,
+               "render_errors": list(self.extra_render_errors)}
+        for key, text in (("dom", self.dom_text), ("png", "pixels"), ("console", "[]")):
             path = folder / f"{step}.{key}"
             path.write_text(text)
             out[key + "_path"] = str(path)
@@ -101,8 +105,8 @@ class PageEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(InstallationBlocked, "has not approved"):
             self.require(self.capture(**draft))
 
-    def review_file(self):
-        self.blocked()
+    def review_file(self, **draft):
+        self.blocked(**draft)
         return next((self.client.state_root / "page-evidence").glob("*/review.json"))
 
     def test_happy_path_passes_skill6_gate(self):
@@ -119,6 +123,66 @@ class PageEvidenceTests(unittest.TestCase):
         _approve(self.client, "page-publish", self.plan, self.capture())
         self.assertIn("Publishing stops if its text has changed, or if another item, tracking code or custom CSS is "
                       "found on the page; tracking code set on the whole funnel is not checked", self.asked["summary"])
+
+    DATA_SRC = "data:image/svg+xml;base64,QUJD"
+
+    def _saved_code(self, html):
+        self.client.saved_page_data = ghl_rest_canvas.new_page_blob(
+            html, page_id="page1", funnel_id="f", location_id="loc", require_ghl_media=False)
+        return html.encode()
+
+    def test_phone_viewport_command_and_refusal(self):
+        calls = []
+        class Done:
+            returncode = 0
+            stderr = ""
+        def fake_run(cmd, **kw):
+            calls.append(cmd)
+            return Done()
+        with patch.object(ghl_builder, "browser_cmd", lambda *a: "agent-browser " + " ".join(a)), \
+                patch.object(page_evidence.subprocess, "run", fake_run):
+            _REAL_PHONE_VIEWPORT()
+        self.assertEqual(calls[0][-4:], ["set", "viewport", "390", "844"])
+        class Refused:
+            returncode = 1
+            stderr = "nope"
+        with patch.object(ghl_builder, "browser_cmd", lambda *a: "agent-browser " + " ".join(a)), \
+                patch.object(page_evidence.subprocess, "run", lambda *a, **k: Refused()):
+            with self.assertRaisesRegex(InstallationBlocked, "phone viewport refused"):
+                _REAL_PHONE_VIEWPORT()
+
+    def test_data_image_in_approved_code_passes(self):
+        html = f'<div>Text Me Now</div><img src="{self.DATA_SRC}">'
+        content = self._saved_code(html)
+        self.dom_text = html
+        review_file = self.review_file(content=html.encode())
+        self.assertEqual(page_evidence.review(review_file)[0], "pending")  # asked, not blocked
+        self.assertEqual(self.asked["object_key"], "page1")
+
+    def test_blank_render_still_fails(self):
+        html = f'<div>Text Me Now</div><img src="{self.DATA_SRC}">'
+        self._saved_code(html)
+        self.dom_text = html
+        self.extra_render_errors = ["screenshot_blank_render: single_color_0.99"]
+        review_file = self.review_file(content=html.encode())
+        with self.assertRaisesRegex(InstallationBlocked, "failed its check"):
+            page_evidence.review(review_file)
+
+    def test_data_image_not_in_approved_code_fails(self):
+        html = f'<div>Text Me Now</div><img src="{self.DATA_SRC}">'
+        self._saved_code(html)
+        self.dom_text = '<div>Text Me Now</div><img src="data:image/svg+xml;base64,WFla">'
+        review_file = self.review_file(content=html.encode())
+        with self.assertRaisesRegex(InstallationBlocked, "failed its check"):
+            page_evidence.review(review_file)
+
+    def test_https_image_not_in_manifest_fails(self):
+        html = f'<div>Text Me Now</div><img src="https://example.test/x.png">'
+        self._saved_code(html)
+        self.dom_text = html
+        review_file = self.review_file(content=html.encode())
+        with self.assertRaisesRegex(InstallationBlocked, "failed its check"):
+            page_evidence.review(review_file)
 
     def test_another_page_changed_content_or_address_is_refused(self):
         review_file = self.review_file()
