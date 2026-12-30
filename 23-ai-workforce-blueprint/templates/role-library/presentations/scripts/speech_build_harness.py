@@ -39,7 +39,7 @@ USAGE (REAL MODE — requires OLLAMA_API_KEY, or OPENROUTER_API_KEY)
       --workdir working/presenter-speech \
       [--research-map working/research/research_map.json] \
       [--model glm-5.2:cloud] [--fallback-model minimax-m3:cloud] \
-      [--wpm 130] [--max-expand-rounds 3] [--dry-run]
+      [--wpm 140] [--max-expand-rounds 3] [--dry-run]
 
   --research-map defaults to working/research/research_map.json beside --intake;
   when present, the speech injects each slide's assigned research anchor and
@@ -125,7 +125,7 @@ _open_keyed = _safe_http().open_keyed
 DEFAULT_RESEARCH_MAP_REL = "working/research/research_map.json"  # P-3.5 artifact (AF-RESEARCH-WEAVE)
 RESEARCH_WEAVE_FLOOR_PCT = 60   # mirror of build_deck.RESEARCH_WEAVE_FLOOR_PCT (AF-RESEARCH-WEAVE)
 MIN_DISTINCT_RESEARCH_ITEMS = 8 # mirror of build_deck.MIN_DISTINCT_RESEARCH_ITEMS
-DEFAULT_WPM: int = 130                  # per SOP 9.1 and 9A
+DEFAULT_WPM: int = 140                  # SOP 9.1 TARGET_WPM = 140
 DEFAULT_PAUSE_PER_DROP_SEC: float = 3.0 # per SOP 9.1 step 1
 DEFAULT_PAUSE_MISC_SEC: float = 2.0
 DEFAULT_MAX_EXPAND_ROUNDS: int = 3
@@ -891,7 +891,7 @@ def generate_slide_text(
         f"Presenter note: {slide.presenter_note}\n"
         f"{research_directive}"
         f"WORD BUDGET: exactly {slide.word_budget} words (tolerance +/-10%).\n"
-        f"Spoken rate: 130 wpm. Write prolific, passionate, vivid spoken English. "
+        f"Spoken rate: 140 wpm. Write prolific, passionate, vivid spoken English. "
         f"No em dashes. Direct address ('you', 'we'). Stories before statistics.\n\n"
         f"EMOTIONAL ARC MANDATE (the audio is voiced over a warm/confident host-voice "
         f"reference and performed with Fish Audio S2 reader tags downstream):\n"
