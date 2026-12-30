@@ -376,6 +376,7 @@ def load_engine():
     web_key = os.environ.get("GOHIGHLEVEL_FIREBASE_API_KEY")
     if web_key:
         transport.FIREBASE_TOKEN_URL = "https://securetoken.googleapis.com/v1/token?key=" + quote(web_key, safe="")
+    transport.CHROME_UA = "openclaw-onboarding/87-ad-to-text-system token-read"
     require(callable(getattr(transport, "_resolve_refresh_token", None)) and transport._resolve_refresh_token(), "missing managed workflow connection")
     return adapter, endpoints, contract, write_lock, snapshot_manager, safety_gate, degrade
 
