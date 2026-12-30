@@ -284,7 +284,8 @@ def test_deliverables_reexports_helper_family():
 
 
 # ---------------------------------------------------------------------------
-# 6. The prompt band is KIE rule 12: no hard-coded constants, floor 80 percent of the model max.
+# 6. The prompt band is KIE rule 12: no hard-coded constants, floor 95 percent of the model max
+# (307c9eefb F18: strict 95-100 band; F18.4: "the integral lower bound at ceil(0.95 x verified maximum)").
 # ---------------------------------------------------------------------------
 
 def test_prompt_floor_untouched():
@@ -292,5 +293,5 @@ def test_prompt_floor_untouched():
     for name in ("PROMPT_CHAR_FLOOR", "PROMPT_CHAR_CEILING", "PROMPT_CHAR_TARGET_HIGH"):
         assert not hasattr(build_deck, name), f"{name}: the 9,000-18,000 band is retired (rule 12)"
     b = build_deck.length_budget()
-    assert b["floor"] == -(-b["max"] * 80 // 100)
+    assert b["floor"] == -(-b["max"] * 95 // 100)
     assert b["target_min"] == -(-b["max"] * 95 // 100)

@@ -44,9 +44,9 @@ directions.
 
 WHAT THIS FILE DOES NOT TOUCH
 -----------------------------
-`ULTRA_OPERATOR_CEILING` (100) and `STANDARD_MODE_CEILING` (100) are the
-OPERATOR's numbers. U3 restored standard to 100 after it was narrowed to 25
-without approval; whether ultra may exceed 100 is not this fix's call.
+`ULTRA_OPERATOR_CEILING` (400) and `STANDARD_MODE_CEILING` (25) are the
+OPERATOR's numbers. FIX 61.5 (7e5c4d6f3) set them: "ultra 400, standard 25,
+economy 100", with standard "set ... back to 25 AS the operator's call".
 Section 6 asserts both constants are unmoved.
 
 WHICH ASSERTIONS ARE THE CATCH, AND WHICH ARE GUARDS
@@ -260,12 +260,16 @@ def test_a_cap_still_only_ever_narrows():
 
 
 def test_standard_is_capped_the_same_way_as_ultra():
-    """U3 left standard at the operator's 100. The per-route read must not
-    quietly re-narrow it (nor widen it)."""
+    """The same min() in both modes. FIX 61.5 put standard at the operator's
+    25, so a DeepSeek 100 is 100 under ultra (400) and 25 under standard. The
+    per-route read must not quietly re-narrow it (nor widen it): below 25 the
+    provider's own number is still the answer in both."""
     prof = _two_provider_profile()
-    for mode in ("ultra", "standard"):
+    for mode, ceiling in (("ultra", 100), ("standard", 25)):
         assert model_router.mode_ceiling(
-            mode, profile=prof, provider="deepseek-direct")["ceiling"] == 100
+            mode, profile=prof, provider="deepseek-direct")["ceiling"] == ceiling
+        assert model_router.mode_ceiling(
+            mode, profile=prof, provider="ollama-cloud")["ceiling"] == 8
 
 
 def test_an_unknown_mode_is_still_refused_with_a_provider():
@@ -311,7 +315,9 @@ def test_a_route_on_the_low_provider_still_gets_its_own_low_ceiling(
         monkeypatch, tmp_path):
     """ANTI-VACUITY. If the fix simply stopped applying client ceilings, the
     two tests above would pass and the operator's Ollama reserve would be
-    gone. A phase that really routes to ollama-cloud must still read 8."""
+    gone. A phase that really routes to ollama-cloud must still read 8.
+    That is a standard run: "ultra never routes ollama-cloud" (FIX 61.1), so
+    the same client under ultra gets no route at all, never the Ollama one."""
     prof = _two_provider_profile()
     # P-IMAGE-QC is vision_ocr: [deepseek-v4.1-flash, glm-5.3, glm-ocr]. Strip
     # DeepSeek (and never add OpenRouter) so the only eligible candidate left
@@ -319,13 +325,15 @@ def test_a_route_on_the_low_provider_still_gets_its_own_low_ceiling(
     prof["providers"].pop("deepseek-direct")
     prof["providers"]["ollama-cloud"]["wired_models"] = ["glm-ocr"]
     _env(monkeypatch, tmp_path, prof, mode="ultra")
+    assert model_router.resolve_route("P-IMAGE-QC")["route"] is None
+    _env(monkeypatch, tmp_path, prof, mode="standard")
     decision = model_router.resolve_route("P-IMAGE-QC")
     assert decision["route"] is not None, \
         f"no ollama-cloud route resolved -- {decision.get('reason')}"
     assert model_router._norm_provider(decision["route"]["provider"]) == \
         "ollama-cloud", decision["route"]
     assert decision["mode_ceiling"]["ceiling"] == 8, decision["mode_ceiling"]
-    assert model_router.capped_width(2500, "ultra", decision=decision)["width"] == 8
+    assert model_router.capped_width(2500, "standard", decision=decision)["width"] == 8
 
 
 def test_a_parked_phase_keeps_the_whole_client_floor(monkeypatch, tmp_path):
@@ -383,13 +391,13 @@ def test_the_no_arg_meaning_is_byte_identical_to_before():
 
 
 def test_the_operator_constants_are_not_this_fixs_to_move():
-    """PASSES ON MAIN. U3 restored standard to 100 this morning after it was
-    narrowed to 25 without approval; whether ultra may exceed 100 is an
-    OPERATOR decision and explicitly not F3's."""
+    """PASSES ON MAIN. The numbers are an OPERATOR decision and explicitly
+    not F3's. FIX 61.5: "ultra 400, standard 25, economy 100"."""
     assert model_router.ULTRA_OPERATOR_CEILING == 400
-    assert model_router.STANDARD_MODE_CEILING == 100
+    assert model_router.STANDARD_MODE_CEILING == 25
     assert model_router.MODE_OPERATOR_CEILING["ultra"] == 400
-    assert model_router.MODE_OPERATOR_CEILING["standard"] == 100
+    assert model_router.MODE_OPERATOR_CEILING["standard"] == 25
+    assert model_router.MODE_OPERATOR_CEILING["economy"] == 100
 
 
 # ===========================================================================

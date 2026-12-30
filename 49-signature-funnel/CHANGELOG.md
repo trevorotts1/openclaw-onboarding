@@ -1,3 +1,8 @@
+## [v2.1.79] - 2026-12-29 - the launch entry test follows the review scope
+
+- `scripts/test_dispatch_launch_entry.py`: the paid Kie approval case now sends reviewed pages for a live launch (c8ff9fe8a: "only a local rehearsal may skip the independent review"). Both money refusals are unchanged, and a new case shows an unreviewed page is refused. Test only.
+- Version bump v2.1.78 -> v2.1.79: `VERSION`, `skill-version.txt`, `SKILL.md` frontmatter (G3). `scripts/SF-PROVER-PIN.sha256` is untouched here: the `sf-prover-pin-authority` workflow mints it.
+
 ## [v2.1.78] - 2026-12-26 - LAUNCH_MODE.md names only represented stages
 
 - `LAUNCH_MODE.md`: the scope sentence drops the backticked `--location-id <location_id of launch.json>` placeholder and reads "ask with --location-id set to the location id of launch.json", so every backticked token after "What the launch chain enforces" is a real write target or Skill 83 stage; `scripts/test_launch_mode_doc.py` `test_every_backticked_stage_is_represented` passes again.

@@ -33,6 +33,31 @@ SENDERS = (
     "86-ultimate-funnel-ai/ufa/adapters/skill06/bridge.py")
 
 
+SKILL86_FORM = r'''def _safe_http():
+    """shared-utils/safe_http.py: a key never follows a redirect. A box whose shared-utils is older gets the same in short."""
+    import importlib.util, pathlib, types
+    roots = [*pathlib.Path(globals().get("__file__") or "/").resolve().parents]
+    for helper in (r / "shared-utils" / "safe_http.py" for r in roots):
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("safe_http", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    def open_keyed(request, *args, context=None, **kwargs):
+        https = urllib.request.HTTPSHandler(context=context)
+        return urllib.request.build_opener(Refuse, https).open(request, *args, **kwargs)
+
+    def open_download(request, *args, **kwargs):
+        for name in set(request.headers) - {"User-agent", "Accept", "Range"}:
+            request.add_unredirected_header(name, request.headers.pop(name))
+        return urllib.request.urlopen(request, *args, **kwargs)
+    return types.SimpleNamespace(open_keyed=open_keyed, open_download=open_download)'''
+
 def load(path):
     spec = importlib.util.spec_from_file_location(pathlib.Path(path).stem.replace("-", "_"), ROOT / path)
     module = importlib.util.module_from_spec(spec)
@@ -92,11 +117,14 @@ class SkillsKeepTheirKey(unittest.TestCase):
     def test_every_sender_carries_the_readme_function_unchanged(self):
         function = re.search(r"```python\n(def _safe_http\(\):\n.*?)\n\n_open_keyed = ",
                              (ROOT / "shared-utils/README.md").read_text(encoding="utf-8"), re.S).group(1)
+        # Skill 86 has its own approved form (a02643941: "keeps only the file's own parents so the
+        # engine names no home folder"). Its two senders are held to it word for word.
         for path in SENDERS:
             with self.subTest(path=path):
                 text = (ROOT / path).read_text(encoding="utf-8")
-                self.assertIn("\n" + function + "\n", text)
-                self.assertNotIn("urllib.request.urlopen(", text.replace(function, ""))
+                wanted = SKILL86_FORM if path.startswith("86-ultimate-funnel-ai/") else function
+                self.assertIn("\n" + wanted + "\n", text)
+                self.assertNotIn("urllib.request.urlopen(", text.replace(wanted, ""))
 
     def test_65_rescue_escalation_waits_and_tries_again(self):
         escalate = load("65-rescue-receiver/rr_escalate.py")

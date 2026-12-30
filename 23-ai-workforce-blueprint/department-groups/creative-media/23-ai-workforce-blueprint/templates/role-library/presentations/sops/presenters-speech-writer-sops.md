@@ -233,6 +233,10 @@ The Audio procedure (audio-demonstration-specialist) is the single owner of voic
 ---
 
 ## Restored SOP wording (append-only; worker-consolidation loss recovery)
+Today: a paid voice recording is produced only when the owner ticked voice or video (runner/lanes/speech.py _wants_voice); this role does not synthesize. The demo-FAIL lines below are superseded — no demo is required, and none may be rendered, when voice/video was not ticked.
+
+Today: Notion only when the client's box has a Notion connection (lines 88, 147, 151); there is no Google Docs or hosted-text fallback — never publish the speech anywhere else.
+
 
 
 
