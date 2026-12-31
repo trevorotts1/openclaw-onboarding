@@ -138,6 +138,33 @@ class CcPaths(unittest.TestCase):
         self.assertIn("stale database", (out["refusal_reason"] or ""))
         self.assertIn(str(old), out["stale_candidates"])
 
+    def test_k4_checkout_db_beats_a_stale_shadow_in_parent_data(self):
+        # 2026-12-31: an abandoned copy at <cc.parent>/data (migration 148) sits
+        # beside the live checkout DB (198); the checkout's own DB must win.
+        cc = make_checkout(self.base / "projects" / "command-center", ["001", "148", "198"])
+        live = make_db(cc / "mission-control.db", ["001", "198"])
+        shadow = make_db(self.base / "projects" / "data" / "mission-control.db", ["001", "148"])
+        write_state(self.root, cc)
+
+        out = self.run_cli(None)
+
+        self.assertEqual(out["cc_db_path"], str(live), out)
+        self.assertFalse(out["refused"], out)
+        self.assertNotIn(str(live), out["stale_candidates"])
+        self.assertTrue(shadow.is_file(), "the shadow copy is never deleted")
+        self.assertEqual(out["db_max_migration"], 198)
+
+    def test_k5_a_current_candidate_still_wins_over_a_stale_checkout_db(self):
+        cc = make_checkout(self.base / "projects" / "command-center", ["001", "198"])
+        make_db(cc / "mission-control.db", ["001", "148"])
+        current = make_db(self.base / "projects" / "data" / "mission-control.db", ["001", "198"])
+        write_state(self.root, cc)
+
+        out = self.run_cli(None)
+
+        self.assertEqual(out["cc_db_path"], str(current), out)
+        self.assertFalse(out["refused"], out)
+
 
 class Deployment(unittest.TestCase):
     """Z22: one deployment status every consumer publishes, and no empty DB is ever created."""
@@ -278,6 +305,19 @@ class Deployment(unittest.TestCase):
         proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=60)
         out = json.loads(proc.stdout)
         self.assertEqual(out["workspace"], "ws-known", out)
+
+    def test_d13_interview_pending_resolves_the_current_database_over_a_shadow(self):
+        # 2026-12-31: the box's interview is incomplete (status interview-pending)
+        # yet the deployment tuple must still name the live DB, not the stale copy.
+        cc = make_checkout(self.base / "projects" / "command-center", ["001", "148", "198"])
+        live = make_db(cc / "mission-control.db", ["001", "198"])
+        make_db(self.base / "projects" / "data" / "mission-control.db", ["001", "148"])
+        write_state(self.root, cc)
+        self.build_state(interviewComplete=False)
+        _, out = self.run_dep()
+        self.assertEqual(out["status"], "interview-pending", out)
+        self.assertEqual(out["database"], str(live), out)
+        self.assertEqual(out["db_max_migration"], 198, out)
 
     def test_d7_healthy_box_is_current(self):
         cc = make_checkout(self.base / "cc", ["001", "187"])

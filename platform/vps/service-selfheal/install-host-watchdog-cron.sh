@@ -111,6 +111,28 @@ if [ -z "$CUSER" ]; then
   CUSER="$(docker inspect "$CONTAINER" --format '{{.Config.User}}' 2>/dev/null || true)"
   [ -z "$CUSER" ] && CUSER="node"
 fi
+sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+
+# Host path of the container's OpenClaw root (the folder holding openclaw.json
+# and fleet-refresh/). The host relay watches it for the container's rebind
+# pause request, so it must be the HOST side of the bind mount.
+CONTAINER_ROOT="${OPENCLAW_HOST_CONTAINER_ROOT:-}"
+if [ -z "$CONTAINER_ROOT" ]; then
+  CONTAINER_ROOT="$(docker inspect -f '{{json .Mounts}}' "$CONTAINER" 2>/dev/null | python3 -c '
+import json, os, sys
+try:
+    mounts = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+for m in mounts if isinstance(mounts, list) else []:
+    src, dst = str(m.get("Source") or ""), str(m.get("Destination") or "")
+    cands = ([src] if os.path.basename(dst) == ".openclaw" else []) + \
+            ([os.path.join(src, ".openclaw")] if dst == "/data" else [])
+    for c in cands:
+        if c and os.path.isdir(c):
+            print(c); sys.exit(0)
+sys.exit(1)' 2>/dev/null || true)"
+fi
 
 # Run a command inside the resolved container with the gateway CLI on PATH.
 # (bootstrap.sh installs the CLI at /data/.npm-global/bin; older images at
@@ -289,6 +311,31 @@ else
   echo "Installed host crontab entry (*/${INTERVAL_MIN} min)"
 fi
 
+# ---- 2b) Arm the HOST relay for the container rebind handshake --------------
+# `oc-atomic-upgrade.sh --rebind-workspaces` INSIDE this container stops the
+# gateway and asks the HOST relay (host-watchdog-relay.sh) in
+# <oc-root>/fleet-refresh/host-watchdog/ to pause the host watchdog first. No
+# answer = refused reason=host-watchdog-no-answer (2026-12-31: the departments
+# step runs in an updater job no Big Fleet Roll relay covers). Arm ONE watcher
+# for this container: ensure now, and a */2 cron keepalive that restarts it
+# after a reboot or a crash.
+RELAY_SRC="$HERE/host-watchdog-relay.sh"
+RELAY_DEST="$WATCHDOG_DIR/host-watchdog-relay.sh"
+RELAY_ARMED=0
+if [ -n "$CONTAINER_ROOT" ] && [ -d "$CONTAINER_ROOT" ] && [ -f "$RELAY_SRC" ]; then
+  cp "$RELAY_SRC" "$RELAY_DEST" && chmod 700 "$RELAY_DEST"
+  RELAY_CRON="*/2 * * * * /bin/sh $(sq "$RELAY_DEST") ensure --root $(sq "$CONTAINER_ROOT") --container $(sq "$CONTAINER") --host-watchdog-dir $(sq "$WATCHDOG_DIR") >> $(sq "$WATCHDOG_DIR/relay-${CONTAINER}.log") 2>&1"
+  _relay_cron_now="$(crontab -l 2>/dev/null || true)"
+  if printf '%s\n' "$_relay_cron_now" | grep -qF "host-watchdog-relay.sh"; then
+    { printf '%s\n' "$_relay_cron_now" | grep -vF "host-watchdog-relay.sh" || true; echo "$RELAY_CRON"; } | crontab -
+  else
+    { [ -n "$_relay_cron_now" ] && printf '%s\n' "$_relay_cron_now"; echo "$RELAY_CRON"; } | crontab -
+  fi
+  /bin/sh "$RELAY_DEST" ensure --root "$CONTAINER_ROOT" --container "$CONTAINER" \
+    --host-watchdog-dir "$WATCHDOG_DIR" >> "$WATCHDOG_DIR/relay-${CONTAINER}.log" 2>&1 || true
+  RELAY_ARMED=1
+fi
+
 # ---- 3) Report --------------------------------------------------------------
 echo ""
 echo "OK: gateway-health watchdog cron installed on this HOST."
@@ -299,6 +346,14 @@ echo "    Cron log:  $CRON_LOG  (durable)"
 echo "    Watchdog state/log on vps-host defaults to /tmp/gateway-watchdog.{log,state}."
 echo "    It HTTP-probes the gateway and 'docker restart's the openclaw container"
 echo "    ONLY after consecutive health failures + cooldown."
+echo ""
+if [ "$RELAY_ARMED" = "1" ]; then
+  echo "    Host relay: armed for the container rebind (root $CONTAINER_ROOT; cron keepalive */2 min)"
+else
+  echo "    Host relay: NOT armed — container oc-root mount not resolved." >&2
+  echo "                Set OPENCLAW_HOST_CONTAINER_ROOT to the host path of the container's .openclaw and re-run," >&2
+  echo "                else the departments rebind refuses host-watchdog-no-answer." >&2
+fi
 echo ""
 echo "Verify:   crontab -l | grep gateway-health-watchdog"
 echo "Dry-run:  GATEWAY_WATCHDOG_PORT=$HOST_PORT GATEWAY_WATCHDOG_DRYRUN=1 /bin/sh $DEST_WATCHDOG --report-only; tail -n 20 /tmp/gateway-watchdog.log"

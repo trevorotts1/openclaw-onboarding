@@ -961,4 +961,16 @@ class ReadyCheck(unittest.TestCase):
         rc, out = self.verify(before)
         self.assertEqual(rc, 1, out); self.assertIn("no active Command Center database", out)
 
+    def test_cc_db_found_now_when_snapshot_was_interview_pending_without_db(self):
+        # 2026-12-31: the resolver picked a stale shadow copy, so an
+        # interview-pending snapshot recorded no db path. Now cc_db() resolves
+        # the current database: accept it, do not fail "no active database".
+        before = self.snap("before.json")
+        s = json.loads(before.read_text())
+        s.update({"deployment": {"status": "interview-pending", "database": None},
+                  "cc_db_path": None, "sop_row_ids": []}); before.write_text(json.dumps(s))
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out); self.assertIn("CC-DB-FOUND-NOW", out)
+        self.assertNotIn("no active Command Center database", out)
+
 if __name__ == "__main__": unittest.main(verbosity=2)

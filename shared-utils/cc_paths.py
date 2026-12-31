@@ -133,16 +133,26 @@ def _default_db(cc: Path) -> Path | None:
     The server resolves DB_PATH = DATABASE_PATH || <cwd>/mission-control.db
     (src/lib/db/index.ts), and the shipped ecosystem config points cwd's data
     folder at INSTALL_DIR/../data (resolve_db.py documents the same Mac fact).
+    The checkout's own mission-control.db is preferred: an abandoned copy under
+    <cc.parent>/data can shadow it (148 behind a 198 checkout on 2026-12-31),
+    so a candidate behind the checkout's migrations is skipped while a current
+    one exists.
     """
-    for cand in (
-        cc.parent / "data" / "mission-control.db",
+    present = [c for c in (
         cc / "mission-control.db",
+        cc.parent / "data" / "mission-control.db",
         cc / "data" / "mission-control.db",
         cc / "db" / "mission-control.db",
-    ):
-        if cand.is_file():
-            return cand
-    return None
+    ) if c.is_file()]
+    if not present:
+        return None
+    checkout_max = _checkout_max_migration(cc)
+    if checkout_max is not None:
+        for cand in present:
+            db_max = _db_max_migration(cand)
+            if db_max is not None and db_max >= checkout_max:
+                return cand
+    return present[0]
 
 
 def _db_companies(db: Path) -> list[str] | None:
