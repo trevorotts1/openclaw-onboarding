@@ -14174,6 +14174,62 @@ PYEOF
   }
 
 
+  # ---- Per-skill Python venv (Skills 22 and 47) ----
+  # NOT sentinel-gated (called above the .wired gate): the venv is PINNED to the
+  # box's canonical interpreter by oc_skill_venv (platform/common.sh) and must
+  # be rebuilt when python3 moves. A new Homebrew/Debian python leaves an old
+  # venv's packages invisible to the new interpreter, and a version bump does
+  # not track that. Each venv gets its skill's package list in full (the
+  # partial-venv fault: a box venv that had only some of them). Idempotent: a
+  # pinned venv with every package importable installs nothing. Fail-soft: a
+  # venv problem is named here and never fails the roll.
+  oc_skill_python_env() {
+    local skill="$1" root venv_name pkg_list venv py total=0 miss="" _pe mod
+    case "$skill" in
+      22-book-to-persona-coaching-leadership-system)
+        venv_name=".venv-skill22"
+        pkg_list="google-genai:google.genai numpy:numpy pdfplumber:pdfplumber pypdf:pypdf ebooklib:ebooklib aiohttp:aiohttp beautifulsoup4:bs4 mobi:mobi lxml:lxml" ;;
+      47-movie-producer)
+        venv_name=".venv-skill47"
+        pkg_list="pyyaml:yaml pydantic:pydantic jsonschema:jsonschema python-dotenv:dotenv Pillow:PIL requests:requests" ;;
+      *) return 0 ;;
+    esac
+    if ! declare -F oc_skill_venv >/dev/null 2>&1; then
+      echo "    ⚠ Skill python env: oc_skill_venv not loaded (platform/common.sh) -- skipped for $skill"
+      return 0
+    fi
+    root="$(oc_python_root 2>/dev/null || true)"
+    [ -n "$root" ] || root="${OC_CONFIG:-${OPENCLAW_ROOT:-$HOME/.openclaw}}"
+    if [ ! -d "$root" ] && [ -d "/data/.openclaw" ]; then root="/data/.openclaw"; fi
+    venv="$root/$venv_name"
+    if ! oc_skill_venv "$venv" >> "$LOG_FILE" 2>&1; then
+      echo "    ⚠ Skill python env: could not build $venv on the canonical python for $skill — its QC will report the missing packages (see $LOG_FILE)"
+      return 0
+    fi
+    py="$venv/bin/python"
+    for _pe in $pkg_list; do
+      total=$((total + 1))
+      mod="${_pe#*:}"
+      "$py" -c "import $mod" >/dev/null 2>&1 || miss="$miss ${_pe%%:*}"
+    done
+    if [ -n "$miss" ]; then
+      echo "    Skill python env: installing missing packages into $venv:$miss ..."
+      # shellcheck disable=SC2086
+      "$py" -m pip install --quiet --disable-pip-version-check $miss >> "$LOG_FILE" 2>&1 || true
+    fi
+    miss=""
+    for _pe in $pkg_list; do
+      mod="${_pe#*:}"
+      "$py" -c "import $mod" >/dev/null 2>&1 || miss="$miss ${_pe%%:*}"
+    done
+    if [ -z "$miss" ]; then
+      echo "    ✓ Skill python env: $venv on $(oc_python 2>/dev/null) — $total/$total packages importable"
+    else
+      echo "    ⚠ Skill python env: MISSING from $py:$miss — install: $py -m pip install$miss (see $LOG_FILE)"
+    fi
+    return 0
+  }
+
   # ---- Main wiring loop ----
   echo ""
   echo "  Wiring installed skills (CORE_UPDATES, prereqs, MCP registration)..."
@@ -14223,6 +14279,13 @@ PYEOF
     # mcp.servers entry and backgrounds ghl-mcp-autostart.sh, which fast-paths to
     # a no-op when the server is already healthy, pinned and answering JSON-RPC).
     wire_ghl_mcp "$SKILL_NAME"
+
+    # Per-skill Python venv converge (Skills 22 and 47) -- NOT sentinel-gated:
+    # it follows the box's python3, which moves on its own schedule.
+    case "$SKILL_NAME" in
+      22-book-to-persona-coaching-leadership-system|47-movie-producer)
+        oc_skill_python_env "$SKILL_NAME" ;;
+    esac
 
     # DEFECT FIX: the Skill 38 AGENTS.md pointer-stanza rewriter
     # (05-update-agents-md.sh -- the source of the ~24k-char AGENTS.md size

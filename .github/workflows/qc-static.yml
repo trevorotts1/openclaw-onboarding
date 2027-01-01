@@ -137,6 +137,16 @@ jobs:
           # Read-only fleet check: one user tree, venvs on /usr/bin, no CUDA
           # wheels without a GPU.
           bash tests/unit/one-python-box-check.test.sh
+          # Per-skill venv pin (Skills 22/47): oc_skill_venv is pinned to the
+          # canonical python and rebuilt when python3 moves (new path or new
+          # version); a same-version pre-pin venv is adopted, a failed rebuild
+          # puts the old venv back. Simulated path changes, hermetic.
+          bash tests/unit/skill-venv-pin.test.sh
+          # Skills 22/47 QC after python3 moved: Skill 47 says "yaml missing"
+          # (never "budget.mode: cap") and passes through a yaml-capable clone
+          # .venv; Skill 22 runs in its venv, names a missing package with the
+          # interpreter probed, and warns when the venv pin went stale.
+          bash tests/unit/skill22-47-python-moved.test.sh
 
       - name: DEFAULT_WEIGHTS sums to 1.0
         shell: python {0}

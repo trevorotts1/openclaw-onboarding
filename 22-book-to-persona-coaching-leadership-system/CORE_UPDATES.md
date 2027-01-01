@@ -7,14 +7,15 @@ Add concise summaries and file paths only. Never paste full documentation into c
 
 ## Quick Reference - Dependency Installation
 
-**One-line install for all Python packages:**
+**Install all Python packages into the Skill 22 environment** (`~/.openclaw/.venv-skill22`, built on the box's ONE canonical python and rebuilt by the updater when `python3` moves; never `pip3 install --break-system-packages` or a bare `pip3 install` — the box's AGENTS.md rules forbid it):
 ```bash
-pip3 install google-genai numpy pdfplumber pypdf ebooklib aiohttp beautifulsoup4 mobi lxml --break-system-packages
+bash ~/.openclaw/skills/shared-utils/oc-python.sh skill-venv ~/.openclaw/.venv-skill22
+~/.openclaw/.venv-skill22/bin/python -m pip install --quiet google-genai numpy pdfplumber pypdf ebooklib aiohttp beautifulsoup4 mobi lxml
 ```
 
-**Verify all packages:**
+**Verify all packages (in the Skill 22 interpreter):**
 ```bash
-python3 -c "import google.genai, numpy, pdfplumber, pypdf, ebooklib, aiohttp, bs4, mobi, lxml; print('ALL PASS')"
+~/.openclaw/.venv-skill22/bin/python -c "import google.genai, numpy, pdfplumber, pypdf, ebooklib, aiohttp, bs4, mobi, lxml; print('ALL PASS')"
 ```
 
 ---

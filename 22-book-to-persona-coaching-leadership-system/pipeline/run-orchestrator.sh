@@ -28,6 +28,18 @@ ORCH="$SELF_DIR/orchestrator.py"
 GUARD="$SELF_DIR/orphan_guard.py"
 [ -f "$ORCH" ] || { echo "run-orchestrator: orchestrator.py not found at $ORCH" >&2; exit 1; }
 
+# Skill 22's own interpreter environment (created by oc_skill_venv and pinned
+# to the box's canonical python; the updater rebuilds it when python3 moves).
+# Use it when it exists so the pipeline keeps its packages, else plain python3.
+S22_VENV="${OC_CONFIG:-${OPENCLAW_ROOT:-$HOME/.openclaw}}/.venv-skill22"
+if [ ! -x "$S22_VENV/bin/python" ] && [ -x "/data/.openclaw/.venv-skill22/bin/python" ]; then
+    S22_VENV="/data/.openclaw/.venv-skill22"
+fi
+S22_PY="python3"
+if [ -x "$S22_VENV/bin/python" ] && "$S22_VENV/bin/python" -c 'import sys' >/dev/null 2>&1; then
+    S22_PY="$S22_VENV/bin/python"
+fi
+
 RUN_ID="${OPENCLAW_RUN_ID:-book-$(date +%s)-$$}"
 RUN_DIR="${OPENCLAW_RUN_DIR:-$HOME/.openclaw/pipeline-runs}"
 mkdir -p "$RUN_DIR"
@@ -38,7 +50,7 @@ cleanup() {
     rm -f "$LOCK" 2>/dev/null || true
     # TARGETED reap of exactly this run's process group (never a blind pkill).
     if [ -f "$GUARD" ]; then
-        python3 "$GUARD" --run-dir "$RUN_DIR" --reap "$RUN_ID" >/dev/null 2>&1 || true
+        "$S22_PY" "$GUARD" --run-dir "$RUN_DIR" --reap "$RUN_ID" >/dev/null 2>&1 || true
     fi
 }
 trap cleanup EXIT INT TERM HUP
@@ -56,6 +68,6 @@ echo "run-orchestrator: run_id=$RUN_ID run_dir=$RUN_DIR (reapable; watchdog arme
 # recorded group reaps its whole child tree. No dependency on a `setsid` binary
 # (absent on macOS). We WAIT on the child so this launcher stays the live parent
 # its watchdog monitors; the trap fires if this launcher is signalled or exits.
-python3 "$ORCH" "$@" &
+"$S22_PY" "$ORCH" "$@" &
 CHILD=$!
 wait "$CHILD"

@@ -138,10 +138,15 @@ This step must complete successfully before proceeding. The pipeline will fail i
 
 ### Step 2a - Install All Python Packages
 
-**Run this ONE command to install all required packages:**
+Skill 22 runs its Python in its own environment, `~/.openclaw/.venv-skill22` (VPS: `/data/.openclaw/.venv-skill22`). It is built on the box's ONE canonical interpreter through the ONE-PYTHON resolver and is rebuilt by the updater whenever `python3` moves, so it keeps working across python upgrades.
+
+**Run these TWO commands to install all required packages:**
 ```bash
-pip3 install google-genai numpy pdfplumber pypdf ebooklib aiohttp beautifulsoup4 mobi lxml --break-system-packages
+bash ~/.openclaw/skills/shared-utils/oc-python.sh skill-venv ~/.openclaw/.venv-skill22
+~/.openclaw/.venv-skill22/bin/python -m pip install --quiet google-genai numpy pdfplumber pypdf ebooklib aiohttp beautifulsoup4 mobi lxml
 ```
+
+Never run `pip3 install ... --break-system-packages` or a bare `pip3 install`: the box's AGENTS.md rules forbid that shortcut, and packages installed outside the Skill 22 environment are not visible to its interpreter.
 
 **What each package does:**
 - `google-genai` + `numpy`: Gemini Engine vector search
@@ -155,20 +160,21 @@ pip3 install google-genai numpy pdfplumber pypdf ebooklib aiohttp beautifulsoup4
 
 ### Step 2b - Verify Each Package Individually
 
-**Run this verification script. Each line should print "PASS":**
+**Run this verification script against the Skill 22 interpreter. Each line should print "PASS":**
 ```bash
-echo "Testing google.genai..."; python3 -c "import google.genai; print('PASS')" 2>&1 | grep -q "PASS" && echo "  google.genai: PASS" || echo "  google.genai: FAIL"
-echo "Testing numpy..."; python3 -c "import numpy; print('PASS')" 2>&1 | grep -q "PASS" && echo "  numpy: PASS" || echo "  numpy: FAIL"
-echo "Testing pdfplumber..."; python3 -c "import pdfplumber; print('PASS')" 2>&1 | grep -q "PASS" && echo "  pdfplumber: PASS" || echo "  pdfplumber: FAIL"
-echo "Testing pypdf..."; python3 -c "import pypdf; print('PASS')" 2>&1 | grep -q "PASS" && echo "  pypdf: PASS" || echo "  pypdf: FAIL"
-echo "Testing ebooklib..."; python3 -c "import ebooklib; print('PASS')" 2>&1 | grep -q "PASS" && echo "  ebooklib: PASS" || echo "  ebooklib: FAIL"
-echo "Testing aiohttp..."; python3 -c "import aiohttp; print('PASS')" 2>&1 | grep -q "PASS" && echo "  aiohttp: PASS" || echo "  aiohttp: FAIL"
-echo "Testing bs4..."; python3 -c "import bs4; print('PASS')" 2>&1 | grep -q "PASS" && echo "  beautifulsoup4: PASS" || echo "  beautifulsoup4: FAIL"
-echo "Testing mobi..."; python3 -c "import mobi; print('PASS')" 2>&1 | grep -q "PASS" && echo "  mobi: PASS" || echo "  mobi: FAIL"
-echo "Testing lxml..."; python3 -c "import lxml; print('PASS')" 2>&1 | grep -q "PASS" && echo "  lxml: PASS" || echo "  lxml: FAIL"
+S22_PY=~/.openclaw/.venv-skill22/bin/python; [ -x "$S22_PY" ] || S22_PY=python3
+echo "Testing google.genai..."; "$S22_PY" -c "import google.genai; print('PASS')" 2>&1 | grep -q "PASS" && echo "  google.genai: PASS" || echo "  google.genai: FAIL"
+echo "Testing numpy..."; "$S22_PY" -c "import numpy; print('PASS')" 2>&1 | grep -q "PASS" && echo "  numpy: PASS" || echo "  numpy: FAIL"
+echo "Testing pdfplumber..."; "$S22_PY" -c "import pdfplumber; print('PASS')" 2>&1 | grep -q "PASS" && echo "  pdfplumber: PASS" || echo "  pdfplumber: FAIL"
+echo "Testing pypdf..."; "$S22_PY" -c "import pypdf; print('PASS')" 2>&1 | grep -q "PASS" && echo "  pypdf: PASS" || echo "  pypdf: FAIL"
+echo "Testing ebooklib..."; "$S22_PY" -c "import ebooklib; print('PASS')" 2>&1 | grep -q "PASS" && echo "  ebooklib: PASS" || echo "  ebooklib: FAIL"
+echo "Testing aiohttp..."; "$S22_PY" -c "import aiohttp; print('PASS')" 2>&1 | grep -q "PASS" && echo "  aiohttp: PASS" || echo "  aiohttp: FAIL"
+echo "Testing bs4..."; "$S22_PY" -c "import bs4; print('PASS')" 2>&1 | grep -q "PASS" && echo "  beautifulsoup4: PASS" || echo "  beautifulsoup4: FAIL"
+echo "Testing mobi..."; "$S22_PY" -c "import mobi; print('PASS')" 2>&1 | grep -q "PASS" && echo "  mobi: PASS" || echo "  mobi: FAIL"
+echo "Testing lxml..."; "$S22_PY" -c "import lxml; print('PASS')" 2>&1 | grep -q "PASS" && echo "  lxml: PASS" || echo "  lxml: FAIL"
 ```
 
-**If any show FAIL:** Re-run the pip3 install command and check for error messages.
+**If any show FAIL:** Re-run the Step 2a install commands and check for error messages. The QC script names the interpreter it probed and every package missing from it.
 
 ### Step 2c - Install Calibre (ebook-convert)
 
@@ -780,9 +786,9 @@ This triggers the full sequence:
 Run one book through the complete 3-phase pipeline to verify the entire system works end-to-end:
 
 1. Pick any PDF from the books/ folder (or use a provided sample book)
-2. Run the orchestrator:
+2. Run the orchestrator with the Skill 22 interpreter (the venv from Step 2a; plain `python3` when that venv is absent):
 ```bash
-python3 ~/.openclaw/skills/22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py --single [book-slug]
+~/.openclaw/.venv-skill22/bin/python ~/.openclaw/skills/22-book-to-persona-coaching-leadership-system/pipeline/orchestrator.py --single [book-slug]
 ```
 Replace `[book-slug]` with the filename slug of the book (e.g., `clear-atomic-habits` for a book by James Clear on Atomic Habits).
 
@@ -888,7 +894,8 @@ chmod +x ~/.openclaw/scripts/gemini-*.py
 
 #### Step 2: INSTALL Python dependencies
 ```bash
-pip3 install google-genai numpy pdfplumber pypdf ebooklib aiohttp beautifulsoup4 mobi lxml --break-system-packages
+bash ~/.openclaw/skills/shared-utils/oc-python.sh skill-venv ~/.openclaw/.venv-skill22
+~/.openclaw/.venv-skill22/bin/python -m pip install --quiet google-genai numpy pdfplumber pypdf ebooklib aiohttp beautifulsoup4 mobi lxml
 ```
 
 #### Step 3: INSTALL prebuilt index (download — no Gemini credits consumed)

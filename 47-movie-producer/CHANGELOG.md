@@ -1,5 +1,12 @@
 # Changelog — Skill 47 (Movie Producer / Automated Video Production)
 
+## v15.2.34 - 2027-01-01 - python3 moved: test `import yaml` first and say "yaml missing"
+
+- `qc-movie-producer.sh`: `config.yaml has budget.mode: cap` used to run `python3 -c "import yaml; ..."` directly, so a missing PyYAML on the `python3` it happened to use read as "mode wrong". It now resolves a yaml-capable interpreter first — the OpenMontage clone `.venv`, the per-skill venv `<root>/.venv-skill47`, `$VIRTUAL_ENV`, `$CONDA_PREFIX`, then `python3` — and the Python dependency checks probe that same interpreter. When no candidate can `import yaml` the budget check fails with an explicit `yaml missing` line (FAIL on a post-install box, PRE note in the repo/CI), never as a wrong mode.
+- `install.sh` Step 6: the yaml-capable interpreter probe also considers `<root>/.venv-skill47` (the per-skill venv the updater keeps pinned to the box python) and names it in the failure text (`yaml missing`).
+- The updater fills `<root>/.venv-skill47` with this skill's Python package list (`pyyaml`, `pydantic`, `jsonschema`, `python-dotenv`, `Pillow`, `requests`) and rebuilds it when `python3` moves.
+- Version bump v15.2.33 -> v15.2.34: `skill-version.txt`, `SKILL.md` frontmatter.
+
 ## v15.2.33 - 2026-12-30 - Drama and microdrama requests are not this skill
 
 - `SKILL.md` (When to invoke this skill) and `INSTRUCTIONS.md` (Pipeline selection guide): drama, microdrama, micro-drama, drama series and Drama Studio requests belong to Skill 75 (drama-song-ad-factory); never route them to a mini-movie skill or any other system.

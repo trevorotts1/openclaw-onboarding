@@ -46,25 +46,27 @@ All dependencies must be installed and verified before running the pipeline.
 | Prerequisite | Required For | Install Command | Verify Command |
 |--------------|--------------|-----------------|----------------|
 | Python 3.8+ | Entire pipeline | `python3 --version` | `python3 --version` (should show 3.8 or higher) |
-| google-genai | Gemini Engine indexing | `pip3 install google-genai` | `python3 -c "import google.genai; print('PASS')"` |
-| numpy | Gemini embeddings | `pip3 install numpy` | `python3 -c "import numpy; print('PASS')"` |
-| pdfplumber | PDF text extraction | `pip3 install pdfplumber` | `python3 -c "import pdfplumber; print('PASS')"` |
-| pypdf | PDF fallback extraction | `pip3 install pypdf` | `python3 -c "import pypdf; print('PASS')"` |
-| ebooklib | EPUB text extraction | `pip3 install ebooklib` | `python3 -c "import ebooklib; print('PASS')"` |
-| aiohttp | Async HTTP for pipeline | `pip3 install aiohttp` | `python3 -c "import aiohttp; print('PASS')"` |
-| beautifulsoup4 | HTML parsing for MOBI | `pip3 install beautifulsoup4` | `python3 -c "import bs4; print('PASS')"` |
-| mobi | MOBI file extraction | `pip3 install mobi` | `python3 -c "import mobi; print('PASS')"` |
-| lxml | XML parsing (ebooklib uses this) | `pip3 install lxml` | `python3 -c "import lxml; print('PASS')"` |
+| google-genai | Gemini Engine indexing | `~/.openclaw/.venv-skill22/bin/python -m pip install google-genai` | `~/.openclaw/.venv-skill22/bin/python -c "import google.genai; print('PASS')"` |
+| numpy | Gemini embeddings | `~/.openclaw/.venv-skill22/bin/python -m pip install numpy` | `~/.openclaw/.venv-skill22/bin/python -c "import numpy; print('PASS')"` |
+| pdfplumber | PDF text extraction | `~/.openclaw/.venv-skill22/bin/python -m pip install pdfplumber` | `~/.openclaw/.venv-skill22/bin/python -c "import pdfplumber; print('PASS')"` |
+| pypdf | PDF fallback extraction | `~/.openclaw/.venv-skill22/bin/python -m pip install pypdf` | `~/.openclaw/.venv-skill22/bin/python -c "import pypdf; print('PASS')"` |
+| ebooklib | EPUB text extraction | `~/.openclaw/.venv-skill22/bin/python -m pip install ebooklib` | `~/.openclaw/.venv-skill22/bin/python -c "import ebooklib; print('PASS')"` |
+| aiohttp | Async HTTP for pipeline | `~/.openclaw/.venv-skill22/bin/python -m pip install aiohttp` | `~/.openclaw/.venv-skill22/bin/python -c "import aiohttp; print('PASS')"` |
+| beautifulsoup4 | HTML parsing for MOBI | `~/.openclaw/.venv-skill22/bin/python -m pip install beautifulsoup4` | `~/.openclaw/.venv-skill22/bin/python -c "import bs4; print('PASS')"` |
+| mobi | MOBI file extraction | `~/.openclaw/.venv-skill22/bin/python -m pip install mobi` | `~/.openclaw/.venv-skill22/bin/python -c "import mobi; print('PASS')"` |
+| lxml | XML parsing (ebooklib uses this) | `~/.openclaw/.venv-skill22/bin/python -m pip install lxml` | `~/.openclaw/.venv-skill22/bin/python -c "import lxml; print('PASS')"` |
 | Calibre (ebook-convert) | Kindle format conversion | Mac: `brew install --cask calibre`<br>Linux: `sudo apt-get install calibre` | `ebook-convert --version` |
 | GOOGLE_API_KEY env var | Gemini Engine | Add to `secrets/.env` (in your agent workspace) | `[ -n "$GOOGLE_API_KEY" ] && echo "GOOGLE_API_KEY: SET" \|\| echo "GOOGLE_API_KEY: NOT-SET"` |
 | Provider key for the resolved model's route | All phases | Depends on the resolved model (the client's choice, or the client's configured default): Ollama Cloud via `OLLAMA_API_KEY` in env or `models.providers.ollama.apiKey` in openclaw.json; OpenRouter via `OPENROUTER_API_KEY`; OAuth GPT via the OpenClaw OAuth token | `[ -n "$OLLAMA_API_KEY" ] && echo "OLLAMA_API_KEY: SET" \|\| echo "OLLAMA_API_KEY: NOT-SET"` |
 
 > **Credential verification is presence-only.** These checks report `SET` or `NOT-SET` and emit no character of any key — the same pattern `qc-book-to-persona-coaching-leadership-system.sh` uses. Never `grep`, `echo`, `cat` or `head` a secrets file to confirm a credential: the matching line carries the value, and terminal transcripts, agent logs and shell history retain it.
 
-**One-line install for all pip packages:**
+**Install all packages into the Skill 22 environment** (`~/.openclaw/.venv-skill22`, built on the box's ONE canonical python by the ONE-PYTHON resolver and rebuilt by the updater when `python3` moves; VPS: `/data/.openclaw/.venv-skill22`):
 ```bash
-pip3 install google-genai numpy pdfplumber pypdf ebooklib aiohttp beautifulsoup4 mobi lxml --break-system-packages
+bash ~/.openclaw/skills/shared-utils/oc-python.sh skill-venv ~/.openclaw/.venv-skill22
+~/.openclaw/.venv-skill22/bin/python -m pip install --quiet google-genai numpy pdfplumber pypdf ebooklib aiohttp beautifulsoup4 mobi lxml
 ```
+Never use `pip3 install ... --break-system-packages` (the box's AGENTS.md rules forbid it) or a bare `pip3 install`.
 
 ---
 

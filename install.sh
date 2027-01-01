@@ -5392,7 +5392,10 @@ _ensure_s22_fallback_venv() {
     if [ -d "/data/.openclaw" ]; then VENV_ROOT="/data/.openclaw"; else VENV_ROOT="${OC_CONFIG:-$HOME/.openclaw}"; fi
     local VENV_DIR="$VENV_ROOT/.venv-skill22"
     local VENV_PY="$VENV_DIR/bin/python"
-    if oc_venv "$VENV_DIR" >> "$LOG_FILE" 2>&1; then
+    # oc_skill_venv (platform/common.sh): the Skill 22 venv is PINNED to the
+    # canonical interpreter and rebuilt when python3 moves; oc_venv alone never
+    # re-points an existing venv.
+    if oc_skill_venv "$VENV_DIR" >> "$LOG_FILE" 2>&1; then
         echo "$VENV_PY"; return 0
     fi
     return 1
@@ -5447,15 +5450,44 @@ _install_py_pkg_mac "beautifulsoup4" "bs4"         "beautifulsoup4 (HTML parser)
 _install_py_pkg_mac "aiohttp"        "aiohttp"     "aiohttp (async HTTP client)"
 _install_py_pkg_mac "numpy"          "numpy"       "numpy (embeddings math)"
 
+# Skill 22's own interpreter environment: <root>/.venv-skill22, pinned to the
+# canonical python (oc_skill_venv) and rebuilt when python3 moves. Fill the
+# WHOLE package list into it — a box venv that only ever received some of the
+# packages is the fault that left Skill 22 QC red (skill22-qc-box-venv-partial).
+_s22_venv_missing() {   # prints the pip names not importable in the Skill 22 venv
+    local pair
+    for pair in "google-genai:google.genai" "numpy:numpy" "pdfplumber:pdfplumber" "pypdf:pypdf" "ebooklib:ebooklib" "aiohttp:aiohttp" "beautifulsoup4:bs4" "mobi:mobi" "lxml:lxml"; do
+        "$1" -c "import ${pair#*:}" 2>/dev/null || printf '%s ' "${pair%%:*}"
+    done
+}
+S22_VENV_PY="$(_ensure_s22_fallback_venv || true)"
+if [ -n "$S22_VENV_PY" ]; then
+    _s22_need="$(_s22_venv_missing "$S22_VENV_PY")"
+    if [ -n "$_s22_need" ]; then
+        note "Completing the Skill 22 venv ($S22_VENV_PY) — installing missing: $_s22_need"
+        # shellcheck disable=SC2086
+        "$S22_VENV_PY" -m pip install --quiet --disable-pip-version-check $_s22_need >> "$LOG_FILE" 2>&1 || true
+    fi
+    _s22_still="$(_s22_venv_missing "$S22_VENV_PY")"
+    if [ -z "$_s22_still" ]; then
+        success "Skill 22 venv complete: all 9 packages importable in $S22_VENV_PY"
+    else
+        warn "Skill 22 venv INCOMPLETE ($S22_VENV_PY) — MISSING: $_s22_still (install: $S22_VENV_PY -m pip install $_s22_still; see $LOG_FILE)"
+    fi
+fi
+
 _s22_deps_ok_mac=true
+_S22_CHECK_PY="$S22_VENV_PY"
+[ -n "$_S22_CHECK_PY" ] || _S22_CHECK_PY="$(oc_python 2>/dev/null || true)"
+[ -n "$_S22_CHECK_PY" ] || _S22_CHECK_PY="python3"
 for _dep_check in "pdfplumber" "pypdf" "ebooklib" "bs4" "aiohttp" "numpy"; do
-    if ! python3 -c "import $_dep_check" 2>/dev/null; then
-        warn "  MISSING after install attempts: $_dep_check"
+    if ! "$_S22_CHECK_PY" -c "import $_dep_check" 2>/dev/null; then
+        warn "  MISSING after install attempts: $_dep_check (interpreter: $_S22_CHECK_PY)"
         _s22_deps_ok_mac=false
     fi
 done
 if [ "$_s22_deps_ok_mac" = "true" ]; then
-    success "All Skill 22 Python deps verified (pdfplumber, pypdf, ebooklib, mobi, bs4, aiohttp, numpy)"
+    success "All Skill 22 Python deps verified in $_S22_CHECK_PY (pdfplumber, pypdf, ebooklib, mobi, bs4, aiohttp, numpy)"
 else
     warn "One or more Skill 22 Python deps are missing. See $LOG_FILE for details."
 fi
