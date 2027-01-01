@@ -68,9 +68,9 @@ The respondent's transparency answer (their number-one current struggle, stored 
 
 ## FISH AUDIO TAG TENDENCIES AND MANDATORY LOCATIONS
 
-Palette tendencies for this engine (square-bracket S2.1 Pro syntax; the tagging module owns the canonical palette and density law): favor [excited] and [playful], [whispering] for a moment of intimacy, then [powerful and rising] for the crescendo. The respondent's stated speaking tone still governs the overall palette; these are the engine's leanings.
+Palette tendencies for this engine (Drama 3 direction syntax; the tagging module owns the canonical palette and density law): favor [excited] and [playful], [whispering] for a moment of intimacy, then [powerful and rising] for the crescendo. The respondent's stated speaking tone still governs the overall palette; these are the engine's leanings.
 
-Mandatory tag locations for this arc: the cold open (set an energetic, hooking register on the provocative question), each transition between the seven beats, a lesson-stamp tag after each story beat in The Episodes, the softest and most honest register on The Transparency Beat, a [pause] before the one-sentence Universal Principle, and a [powerful and rising] build across The Crescendo Call that lands hard on the final commanding line or echoing question. Density roughly one tag every two to five sentences, concentrated at these pivots. Tags are excluded from the spoken word count and must stay short.
+Mandatory tag locations for this arc: the cold open (set an energetic, hooking register on the provocative question), each transition between the seven beats, a lesson-stamp tag after each story beat in The Episodes, the softest and most honest register on The Transparency Beat, a [pause] before the one-sentence Universal Principle, and a [powerful and rising] build across The Crescendo Call that lands hard on the final commanding line or echoing question. Density roughly one tag every two to three sentences, concentrated at these pivots. Tags are excluded from the spoken word count and must stay short.
 
 ## MODE INTERACTION
 
@@ -101,7 +101,7 @@ FORBIDDEN NAMES (Tier 1 check 10): this engine is modeled on a real, well-known 
 
 ## WORKED-EXAMPLE CALIBRATION
 
-CALIBRATION ONLY. The passage below is a target-voice sample of beat 1 (The Provocative Question Open) with correct S2.1 Pro tag placement, on an illustrative topic. It exists so the writer can hear the engine before drafting. Never copy its wording, its topic, or its phrasing into a real episode. Every real episode is built fresh from the respondent's own material. Illustrative topic, used for calibration only: starting the thing you keep postponing until conditions feel perfect.
+CALIBRATION ONLY. The passage below is a target-voice sample of beat 1 (The Provocative Question Open) with correct Drama 3 direction placement, on an illustrative topic. It exists so the writer can hear the engine before drafting. Never copy its wording, its topic, or its phrasing into a real episode. Every real episode is built fresh from the respondent's own material. Illustrative topic, used for calibration only: starting the thing you keep postponing until conditions feel perfect.
 
 [energetic] Let me ask you one thing, and I want an honest answer, just between you and you. [pause] What would you already be building right now, today, if you knew for a fact you could not fail at it?
 
