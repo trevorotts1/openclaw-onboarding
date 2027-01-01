@@ -83,7 +83,7 @@ DA="$H/ws-sales"; DB="$H/ws-ops"
 mkdir -p "$OCR" "$WS" "$MF" "$BK" "$DA" "$DB"
 cat > "$OCR/openclaw.json" <<JSON
 {"agents":{"defaults":{"workspace":"$WS"},
- "entries":{"main":{"workspace":"$WS"},"sales":{"workspace":"$DA"},"ops":{"workspace":"$DB"}},
+ "entries":{"main":{"workspace":"$WS"},"dept-sales":{"workspace":"$DA"},"dept-ops":{"workspace":"$DB"}},
  "list":[{"id":"main","workspace":"$WS"}]}}
 JSON
 printf '# AGENTS.md\n\nOperator rulebook text.\n\n## Section\nbody\n' > "$WS/AGENTS.md"

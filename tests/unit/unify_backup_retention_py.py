@@ -91,4 +91,30 @@ with tempfile.TemporaryDirectory() as td:
     check(other.exists() and manual.exists(),
           "sibling + non-unify backups survive the prune")
 
+# Legacy hash-named backups (core_ceo_repair.unify_shared writes
+# <name>.bak-unify-<sha8>) sort lexicographically AFTER a date stamp: by NAME
+# the new backup looked oldest and was pruned (2026-12-31 tail-loss). Order is
+# mtime, and the backup just written is never pruned.
+with tempfile.TemporaryDirectory() as td:
+    d = Path(td)
+    f = d / "AGENTS.md"
+    for hx in ("aaaaaaaa", "bbbbbbbb", "e5e1067f"):
+        p = d / ("AGENTS.md.bak-unify-%s" % hx)
+        p.write_text("legacy %s\n" % hx)
+        os.utime(p, (1577836800, 1577836800))  # 2020-01-01, older than the new one
+    f.write_text("fresh divergent body\n")
+    bak = _unify_backup(f)
+    left = baks(f)
+    check(bak is not None and len(left) == 3,
+          "hash-named legacy backups + new backup -> 3 kept (got %d)" % len(left))
+    check(bak is not None and bak.exists() and bak.read_text() == "fresh divergent body\n",
+          "the backup just written survived the prune")
+    check(not (d / "AGENTS.md.bak-unify-aaaaaaaa").exists(),
+          "the oldest legacy backup (by mtime) was pruned")
+    # repeat run on identical content: no new copy, the fresh backup stays
+    f.write_text("fresh divergent body\n")
+    bak2 = _unify_backup(f)
+    check(bak2 is None and len(baks(f)) == 3 and bak.exists(),
+          "repeat run de-dupes and keeps the fresh backup")
+
 sys.exit(1 if fails else 0)

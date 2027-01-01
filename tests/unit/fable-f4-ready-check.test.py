@@ -133,6 +133,20 @@ class ReadyCheck(unittest.TestCase):
         rc, out = self.run_tool("snapshot", "--out", str(before), "--root", str(self.root))
         self.assertNotEqual(rc, 0, out)
 
+    def test_empty_main_instruction_file_not_ready(self):
+        # 2026-12-31: main/canonical TOOLS.md sat at 0 bytes for two runs and the
+        # receipt never flagged it. A present-but-empty main instruction file
+        # must fail the ready check; a non-empty one passes again.
+        before = self.snap("before-empty-tools.json")
+        (self.root / "workspace" / "TOOLS.md").write_text("", encoding="utf-8")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("main instruction file is EMPTY (TOOLS.md", out)
+        (self.root / "workspace" / "TOOLS.md").write_text("tools text\n", encoding="utf-8")
+        rc, out = self.verify(before)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("main instruction file is EMPTY", out)
+
     def test_deleted_sop_and_memory_not_ready(self):
         before = self.snap("before.json")
         (self.root / "workspace/departments/marketing-growth/how-to.md").unlink()

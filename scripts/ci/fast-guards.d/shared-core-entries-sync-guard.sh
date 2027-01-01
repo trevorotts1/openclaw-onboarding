@@ -14,9 +14,23 @@ bash -n scripts/qc-system-integrity.sh
 bash -n tests/unit/shared-core-entries-sync.test.sh
 bash -n tests/unit/link-shared-tools-create.test.sh
 bash -n tests/unit/dec8-row-a15-own-files.test.sh
+bash -n tests/unit/xmas-u8-tools-md-empty-restore.test.sh
 python3 -m py_compile 23-ai-workforce-blueprint/scripts/shared_core_copy.py
 python3 -m py_compile 23-ai-workforce-blueprint/scripts/create_role_workspaces.py
+python3 -m py_compile tests/unit/xmas-u8-custom-agent-keeps-own-core.test.py
 echo "syntax OK"
+)
+( # step: Custom agents (not a department) keep their own AGENTS/TOOLS/USER
+set -e -o pipefail
+python3 -I tests/unit/xmas-u8-custom-agent-keeps-own-core.test.py
+)
+( # step: Canonical TOOLS.md is never empty-created; link-shared restores it from matching copies
+set -e -o pipefail
+bash tests/unit/xmas-u8-tools-md-empty-restore.test.sh
+)
+( # step: Custom department folders are never written (TOP1)
+set -e -o pipefail
+python3 -I tests/unit/hotfix-h2-link-shared-custom.test.py
 )
 ( # step: Fixture box (entries + command-center + backup + vendored trees), mutation proof, QC 9.9
 set -e -o pipefail

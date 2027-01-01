@@ -2667,27 +2667,17 @@ PYEOF
   note "[link-shared] CANON_DIR (this box's own canonical) = $CANON_DIR"
   mkdir -p "$CANON_DIR" 2>/dev/null || true
 
-  # B13 seed: a fresh box has NO canonical core files yet, so the touch below
-  # created an EMPTY TOOLS.md and the hash pass then WARNed "empty or
-  # unreadable" for a file this installer itself just made. Seed each missing
-  # canonical from the bundle root (TOOLS.md ships; AGENTS.md/USER.md are
-  # written by earlier steps and win when present). Never overwrites an
-  # existing file. ponytail: seed-from-bundle only; per-box personalization
-  # still happens in later steps.
+  # Never create an EMPTY canonical core file (2026-12-31: an unconditional
+  # seed/touch left a 0-byte canonical TOOLS.md, and the hash pass then WARNed
+  # "empty or unreadable" on a file the updater itself just made). A missing or
+  # empty canonical file is restored AFTER the candidate scan, from the unique
+  # matching copies the agent workspaces already hold (or the bundle seed when
+  # no copies exist). Never overwrites an existing non-empty file.
   local _lsc_seed_dir=""
   for _lsc_cand in "${_SCRIPT_DIR:-}" "${ONBOARDING_DIR:-}"; do
     [ -n "$_lsc_cand" ] && [ -s "$_lsc_cand/TOOLS.md" ] && { _lsc_seed_dir="$_lsc_cand"; break; }
   done
   local f
-  for f in AGENTS.md TOOLS.md USER.md; do
-    if [ ! -e "$CANON_DIR/$f" ]; then
-      if [ -n "$_lsc_seed_dir" ] && [ -s "$_lsc_seed_dir/$f" ]; then
-        cp -f "$_lsc_seed_dir/$f" "$CANON_DIR/$f" 2>/dev/null || touch "$CANON_DIR/$f" 2>/dev/null || true
-      else
-        touch "$CANON_DIR/$f" 2>/dev/null || true
-      fi
-    fi
-  done
 
   local CANON_REAL
   CANON_REAL="$(cd "$CANON_DIR" 2>/dev/null && pwd -P || echo "$CANON_DIR")"
@@ -2771,63 +2761,52 @@ except Exception:
     fi
   }
 
-  # _lsc_prune_baks PATH -> echoes the number of old backups it deleted.
-  # Keeps only the $UNIFY_BAK_KEEP newest <PATH>.bak-unify-<ts> siblings
-  # (default 3; 0 keeps none), deleting oldest-first. The unify backup used to
-  # be UNBOUNDED: a canonical file that differs between rolls leaves one
-  # FULL-SIZE backup per agent per roll, forever. Measured live on a client Mac
-  # Mini 2026-09-21: 25,604 AGENTS.md.bak-unify-* files / 4.3 GB across the
-  # department tree, written daily since 2026-06-23, disk at 95%. Only this
-  # target's OWN timestamped unify backups are ever touched -- nothing else is
-  # deleted, and the newest $UNIFY_BAK_KEEP are always kept, so the
-  # "never deleted" promise becomes "the last N are never deleted".
-  # Timestamps are %Y%m%d-%H%M%S, so a lexicographic sort is chronological.
-  # bash 3.2 / BSD-safe: no `head -n -N`, no associative arrays.
+  # _lsc_prune_baks PATH [PROTECT] -> echoes the number of old backups it deleted.
+  # Keeps only the $UNIFY_BAK_KEEP newest <PATH>.bak-unify-* siblings (default 3;
+  # 0 keeps none), deleting oldest-first BY MTIME. Legacy unify backups are
+  # hash-named (<name>.bak-unify-<sha8>, core_ceo_repair.unify_shared), which
+  # sort lexicographically AFTER a %Y%m%d-%H%M%S stamp -- so a name sort took
+  # the backup just written for the oldest and deleted it, losing the only copy
+  # of the client text (2026-12-31 tail-loss). PROTECT names the backup just
+  # written: never deleted while keep >= 1.
+  # bash 3.2 / BSD-safe: no associative arrays, no mapfile.
   _lsc_prune_baks() {
-    local _p="$1" _keep="${UNIFY_BAK_KEEP:-3}" _pruned=0
+    local _p="$1" _protect="${2:-}" _keep="${UNIFY_BAK_KEEP:-3}" _pruned=0
     case "$_keep" in ''|*[!0-9]*) _keep=3 ;; esac
-    # C5R: glob (shell-sorted lexicographic = chronological for %Y%m%d-%H%M%S stamps)
-    # instead of ls|sort|wc|sed forks for every file on every roll.
+    # C5R: glob instead of ls|sort|wc|sed forks for every file on every roll.
     local _cands=() _g
     for _g in "$_p".bak-unify-*; do
       [ -e "$_g" ] || continue
       _cands+=("$_g")
     done
-    local _cut=$(( ${#_cands[@]} - _keep )) _i=0
+    local _cut=$(( ${#_cands[@]} - _keep ))
     if [ "$_cut" -le 0 ]; then echo 0; return 0; fi
-    while [ "$_i" -lt "$_cut" ]; do
-      if rm -f "${_cands[_i]}" 2>/dev/null; then _pruned=$((_pruned+1)); fi
-      _i=$((_i+1))
-    done
+    # Oldest first by mtime (epoch seconds, GNU stat then BSD); a same-second tie
+    # falls back to the name, where date stamps sort chronologically.
+    local _mt _line _sorted _tab
+    _tab="$(printf '\t')"
+    _sorted="$(
+      for _g in "${_cands[@]}"; do
+        _mt="$(stat -c '%Y' "$_g" 2>/dev/null || stat -f '%m' "$_g" 2>/dev/null)"
+        case "$_mt" in ''|*[!0-9]*) _mt=0 ;; esac
+        printf '%s\t%s\n' "$_mt" "$_g"
+      done | sort -n
+    )"
+    while IFS= read -r _line; do
+      [ -n "$_line" ] || continue
+      [ "$_pruned" -ge "$_cut" ] && break
+      _line="${_line#*"$_tab"}"
+      if [ -n "$_protect" ] && [ "$_line" = "$_protect" ] && [ "$_keep" -ge 1 ]; then
+        continue
+      fi
+      if rm -f "$_line" 2>/dev/null; then _pruned=$((_pruned+1)); fi
+    done <<EOF
+$_sorted
+EOF
     echo "$_pruned"
     return 0
   }
 
-
-  # Precompute each canonical file's hash ONCE (not per-workspace; this repo
-  # targets bash 3.2 on Mac, so no associative arrays -- three scalars).
-  # FAIL-OPEN: a canonical file that is missing/unreadable/EMPTY skips every
-  # workspace for that filename entirely. Nothing is ever overwritten with
-  # emptiness.
-  local CANON_HASH_AGENTS="" CANON_HASH_TOOLS="" CANON_HASH_USER=""
-  for f in AGENTS.md TOOLS.md USER.md; do
-    local _ch=""
-    if [ -s "$CANON_REAL/$f" ]; then
-      _ch="$(_lsc_sha256 "$CANON_REAL/$f")"
-    fi
-    if [ -z "$_ch" ]; then
-      if [ ! -e "$CANON_REAL/$f" ]; then
-        echo "  ℹ️  [link-shared] canonical $f not present yet at $CANON_REAL/$f (fresh box — will be created by later steps)" >&2
-      else
-        echo "  ⚠️  [link-shared] WARN: canonical $f is empty or unreadable at $CANON_REAL/$f -- leaving EVERY agent's existing copy of $f untouched (fail-open, no overwrite, no truncation)" >&2
-      fi
-    fi
-    case "$f" in
-      AGENTS.md) CANON_HASH_AGENTS="$_ch" ;;
-      TOOLS.md)  CANON_HASH_TOOLS="$_ch" ;;
-      USER.md)   CANON_HASH_USER="$_ch" ;;
-    esac
-  done
 
   # OC_ROOT: where $OC_ROOT/workspaces (command-center/<dept> ...) lives.
   local OC_ROOT="$HOME/.openclaw"
@@ -3131,6 +3110,156 @@ PYEOF
   fi
   # <<< LSC-CANDIDATES-END
 
+  # Custom agents (registered, NOT a department) own their AGENTS/TOOLS/USER:
+  # link-shared never writes, backs up or prunes them ("not sure = custom",
+  # 2026-12-31: unify replaced a custom agent's own AGENTS.md with the shared
+  # core). A registered agent is a department workspace only when its id starts
+  # with dept-, or its workspace is the canonical/defaults workspace, or its
+  # path is under a departments folder or the workspaces/command-center
+  # department container. Everything else registered is skipped below.
+  local CUSTOM_AGENT_FILE
+  CUSTOM_AGENT_FILE="$(mktemp 2>/dev/null || echo "/tmp/link-shared-custom-agent-$$.txt")"
+  : > "$CUSTOM_AGENT_FILE"
+  if command -v python3 >/dev/null 2>&1; then
+    LSC_CA_OCJSON="${_LSC_OCJSON:-${_OCJSON:-$OC_JSON}}" LSC_CA_CANON="$CANON_REAL" LSC_CA_OUT="$CUSTOM_AGENT_FILE" \
+      python3 -I - <<'PYEOF' || true
+import json, os
+cfg = {}
+try: cfg = json.load(open(os.environ["LSC_CA_OCJSON"]))
+except Exception: cfg = {}
+ag = cfg.get("agents") if isinstance(cfg.get("agents"), dict) else {}
+ent = ag.get("entries") if isinstance(ag.get("entries"), dict) else {}
+lst = ag.get("list") if isinstance(ag.get("list"), list) else []
+dfl = ag.get("defaults") if isinstance(ag.get("defaults"), dict) else {}
+canon = os.path.realpath(os.environ.get("LSC_CA_CANON", "")).replace(os.sep, "/").rstrip("/")
+dfl_ws = dfl.get("workspace") if isinstance(dfl.get("workspace"), str) and dfl.get("workspace").strip() else ""
+dfl_real = os.path.realpath(os.path.expanduser(dfl_ws.strip())).replace(os.sep, "/").rstrip("/") if dfl_ws else ""
+rows = []
+for aid, e in ent.items():
+    if isinstance(e, dict): rows.append((str(aid), e))
+for e in lst:
+    if isinstance(e, dict) and e.get("id"): rows.append((str(e["id"]), e))
+def is_department(aid, ws):
+    if aid.lower().startswith("dept-"): return True
+    if not ws: return False
+    rp = os.path.realpath(os.path.expanduser(ws.strip())).replace(os.sep, "/").rstrip("/")
+    if rp == canon or (dfl_real and rp == dfl_real): return True
+    if "/departments/" in rp + "/": return True
+    if "/workspaces/command-center/" in rp + "/": return True
+    return False
+out = set()
+for aid, e in rows:
+    ws = e.get("workspace")
+    if not isinstance(ws, str) or not ws.strip(): continue
+    if is_department(aid, ws): continue
+    rp = os.path.realpath(os.path.expanduser(ws.strip()))
+    if os.path.isdir(rp): out.add(rp)
+with open(os.environ["LSC_CA_OUT"], "w") as fh:
+    fh.write("".join(p + "\n" for p in sorted(out)))
+PYEOF
+  fi
+
+  # RESTORE an empty or missing canonical core file from the matching copies the
+  # agent workspaces already hold (2026-12-31: canonical TOOLS.md was left at 0
+  # bytes; every agent folder held the same 19,155-byte copy). One distinct
+  # non-empty digest among candidate workspace copies -> restore it to the
+  # canonical path (never a guess when copies disagree). With no copies at all,
+  # the bundle seed may fill a MISSING file. Never writes an empty file.
+  if command -v python3 >/dev/null 2>&1 && [ -s "$WS_LIST_FILE" ]; then
+    LSC_RST_CANON="$CANON_REAL" LSC_RST_WS="$WS_LIST_FILE" LSC_RST_SEED="$_lsc_seed_dir" LSC_RST_SKIP="$CUSTOM_AGENT_FILE" \
+      python3 -I - <<'PYEOF' || true
+import hashlib, os, shutil, sys
+canon = os.environ.get("LSC_RST_CANON", "")
+wslist = [l.strip() for l in open(os.environ["LSC_RST_WS"], encoding="utf-8", errors="replace") if l.strip()]
+seed = os.environ.get("LSC_RST_SEED", "")
+try:
+    skip = {os.path.realpath(l.strip()) for l in open(os.environ.get("LSC_RST_SKIP", "")) if l.strip()}
+except OSError:
+    skip = set()
+def sha(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        for c in iter(lambda: fh.read(1 << 20), b""): h.update(c)
+    return h.hexdigest()
+for name in ("AGENTS.md", "TOOLS.md", "USER.md"):
+    target = os.path.join(canon, name)
+    try:
+        if os.path.isfile(target) and os.path.getsize(target) > 0:
+            continue
+    except OSError:
+        pass
+    digests, copies, seen = {}, 0, set()
+    canon_real = os.path.realpath(canon)
+    for ws in wslist:
+        try: rp = os.path.realpath(ws)
+        except OSError: rp = ws
+        if rp in seen or rp == canon_real or rp in skip: continue
+        seen.add(rp)
+        cand = os.path.join(ws, name)
+        try:
+            if os.path.islink(cand) or not os.path.isfile(cand) or os.path.getsize(cand) <= 0: continue
+            d = sha(cand)
+        except OSError:
+            continue
+        digests.setdefault(d, []).append(cand)
+        copies += 1
+    src, why = None, ""
+    if len(digests) == 1:
+        d, paths = next(iter(digests.items()))
+        src = sorted(paths)[0]
+        why = "%d matching copies, sha256 %s" % (copies, d[:12])
+    elif len(digests) > 1:
+        print("  [link-shared] WARN: canonical %s is empty and workspace copies disagree (%d digests) -- not guessing; left as is" % (name, len(digests)), file=sys.stderr)
+        continue
+    elif seed and os.path.isfile(os.path.join(seed, name)) and os.path.getsize(os.path.join(seed, name)) > 0:
+        src = os.path.join(seed, name)
+        why = "bundle seed %s" % name
+    if src is None:
+        print("  [link-shared] WARN: canonical %s is missing or empty and no non-empty copy exists to restore it -- leaving it (fail-open)" % name, file=sys.stderr)
+        continue
+    tmp = target + ".tmp-restore.%d" % os.getpid()
+    try:
+        shutil.copyfile(src, tmp)
+        if os.path.exists(target):
+            try: os.chmod(tmp, os.stat(target).st_mode & 0o7777)
+            except OSError: pass
+        if os.path.getsize(tmp) <= 0:
+            os.unlink(tmp); continue
+        os.replace(tmp, target)
+    except OSError as exc:
+        try: os.unlink(tmp)
+        except OSError: pass
+        print("  [link-shared] WARN: could not restore canonical %s: %s" % (name, exc), file=sys.stderr)
+        continue
+    print("  [link-shared] RESTORE canonical %s from %s -> %s" % (name, why, target))
+PYEOF
+  fi
+
+  # Precompute each canonical file's hash ONCE (not per-workspace; this repo
+  # targets bash 3.2 on Mac, so no associative arrays -- three scalars).
+  # FAIL-OPEN: a canonical file that is missing/unreadable/EMPTY skips every
+  # workspace for that filename entirely. Nothing is ever overwritten with
+  # emptiness.
+  local CANON_HASH_AGENTS="" CANON_HASH_TOOLS="" CANON_HASH_USER=""
+  for f in AGENTS.md TOOLS.md USER.md; do
+    local _ch=""
+    if [ -s "$CANON_REAL/$f" ]; then
+      _ch="$(_lsc_sha256 "$CANON_REAL/$f")"
+    fi
+    if [ -z "$_ch" ]; then
+      if [ ! -e "$CANON_REAL/$f" ]; then
+        echo "  ℹ️  [link-shared] canonical $f not present yet at $CANON_REAL/$f (fresh box — will be created by later steps)" >&2
+      else
+        echo "  ⚠️  [link-shared] WARN: canonical $f is empty or unreadable at $CANON_REAL/$f -- leaving EVERY agent's existing copy of $f untouched (fail-open, no overwrite, no truncation)" >&2
+      fi
+    fi
+    case "$f" in
+      AGENTS.md) CANON_HASH_AGENTS="$_ch" ;;
+      TOOLS.md)  CANON_HASH_TOOLS="$_ch" ;;
+      USER.md)   CANON_HASH_USER="$_ch" ;;
+    esac
+  done
+
   local COPIED=0 MIGRATED=0 BACKED_UP=0 PRESERVED=0 SKIPPED_ANT=0 NOOP=0 FAILED=0 PRUNED=0 CREATED=0 CREATE_FAILED=0
   local _LSC_PRESERVE_LIST=""
   _LSC_PRESERVE_LIST="$(mktemp 2>/dev/null || echo "/tmp/link-shared-preserve-$$.txt")"
@@ -3147,6 +3276,14 @@ PYEOF
 
     # Skip the canonical workspace itself — it OWNS the real files.
     [ "$W_REAL" = "$CANON_REAL" ] && continue
+
+    # Custom agent (registered, not a department): its own AGENTS/TOOLS/USER are
+    # the client's files -- never written, backed up or pruned here.
+    if [ -s "$CUSTOM_AGENT_FILE" ] && grep -Fxq -- "$W_REAL" "$CUSTOM_AGENT_FILE" 2>/dev/null; then
+      echo "  [link-shared] SKIP (custom agent, own files never touched): $W_REAL" >&2
+      SKIPPED_ANT=$((SKIPPED_ANT + 1))
+      continue
+    fi
 
     # NESTED WORKFLOW AGENT EXEMPTION: never touch */workflows/*/agents/* micro-agents.
     case "$W_REAL/" in
@@ -3260,9 +3397,10 @@ PYEOF
         if cp -p "$LINKPATH" "$BAK" 2>/dev/null; then
           note "[link-shared] BACKUP $LINKPATH -> $BAK"
           BACKED_UP=$((BACKED_UP + 1))
-          # Bound the backup set for THIS target (see _lsc_prune_baks).
+          # Bound the backup set for THIS target (see _lsc_prune_baks). $BAK
+          # is protected: never the backup this run just wrote.
           local _NPRUNED
-          _NPRUNED="$(_lsc_prune_baks "$LINKPATH")"
+          _NPRUNED="$(_lsc_prune_baks "$LINKPATH" "$BAK")"
           case "$_NPRUNED" in ''|*[!0-9]*) _NPRUNED=0 ;; esac
           if [ "$_NPRUNED" -gt 0 ]; then
             note "[link-shared] PRUNE $_NPRUNED stale .bak-unify backup(s) for $LINKPATH (keep=${UNIFY_BAK_KEEP:-3})"
@@ -3385,7 +3523,7 @@ EOF
   fi
   rm -f "$_LSC_PRESERVE_LIST" 2>/dev/null || true
 
-  rm -f "$WS_LIST_FILE" "$REG_LIST_FILE" "$REG_REAL_FILE" "$CUSTOM_LIST_FILE" 2>/dev/null || true
+  rm -f "$WS_LIST_FILE" "$REG_LIST_FILE" "$REG_REAL_FILE" "$CUSTOM_LIST_FILE" "$CUSTOM_AGENT_FILE" 2>/dev/null || true
 
   note "[link-shared] done: copied=$COPIED migrated=$MIGRATED backed-up=$BACKED_UP preserved=$PRESERVED workflow-agent-skipped=$SKIPPED_ANT pruned=$PRUNED created=$CREATED create-failed=$CREATE_FAILED already-ok=$NOOP failed=$FAILED"
   note "[link-shared] IDENTITY/SOUL/MEMORY/HEARTBEAT left as each agent's OWN files (per-agent, not shared)."

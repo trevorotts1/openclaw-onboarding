@@ -170,9 +170,17 @@ sync warns loudly (`verified create FAILED`, counted as `create-failed=N` in the
 summary line) and carries on; the updater still stamps the version. A failure to
 replace an EXISTING drifted file still fails the step, as before.
 
-**One rulebook includes the remote-rescue agent.** The `remote-rescue` agent's
-workspace gets the box's `USER.md` like every other registered agent. That is
-the owner's rule (one rulebook for every agent); it is not an oversight.
+**Custom agents keep their own core files (2026-12-31, "not sure = custom").**
+A registered agent is a *department* workspace only when its id starts with
+`dept-`, or its workspace is the canonical/defaults workspace, or its path sits
+under a `departments` folder or `workspaces/command-center/`. Any other
+registered agent is a **custom agent** (for example an owner's own helper bot):
+its own `AGENTS.md` / `TOOLS.md` / `USER.md` are the client's files and are
+skipped by `link_shared_core_files`, `core_ceo_repair.unify_shared` and the
+shared-file checks (QC 9.9, `consolidation-proof` F2, `core_files.py`
+`not_shared`). Custom department heads (`dept-<custom>`) are also skipped.
+Reason: the unify step had replaced a custom agent's own 40-line `AGENTS.md`
+with the 2,409-line shared core, losing its tool instructions.
 
 **Department-specific content goes in that department's own files, never in
 `AGENTS.md`, `TOOLS.md` or `USER.md`.** Hand edits to a department copy are
@@ -211,13 +219,18 @@ whose content **differs** from canonical, the unifier:
 
    **Retention is bounded (2026-09-21).** Only the newest `$UNIFY_BAK_KEEP`
    backups (default **3**) are kept per target; older ones are deleted
-   oldest-first. Set `UNIFY_BAK_KEEP` to change the count (`0` keeps none).
+   oldest-first **by modification time, never by name**, and the backup just
+   written is never pruned while `$UNIFY_BAK_KEEP` ≥ 1. Legacy hash-named
+   backups (`<name>.bak-unify-<sha8>`, written by `core_ceo_repair.unify_shared`)
+   sort lexicographically AFTER a date stamp; a name sort deleted the fresh
+   backup as "oldest" and with it the only copy of the client text (2026-12-31
+   tail-loss). Set `UNIFY_BAK_KEEP` to change the count (`0` keeps none).
    Before this, the set was unbounded: a canonical file that differs between
    rolls left one FULL-SIZE copy per target per roll, forever. Measured live on
    a client Mac Mini: 25,604 `AGENTS.md.bak-unify-*` files / 4.3 GB across the
    department tree, written daily since 2026-06-23, with the disk at 95%. Only
-   a target's OWN `.bak-unify-<timestamp>` siblings are ever pruned — no other
-   file is touched.
+   a target's OWN `.bak-unify-*` siblings are ever pruned — no other file is
+   touched.
 
    **A roll reclaims the backlog on its own (v25.1.73).** The prune runs for
    every target on every run, before the file is inspected, so it also reaches
@@ -328,6 +341,17 @@ unreadable or empty, **every** agent's existing copy of that file is left
 never write an empty or truncated core file — this is a direct regression
 guard for commit `5e181ceb`, which once emptied a shared `AGENTS.md` this
 exact way when the updater could not read the source.
+
+**A canonical core file is never created empty and never left empty (2026-12-31).**
+`wire_core_updates` no longer `touch`es missing core files (that re-created a
+deleted canonical `TOOLS.md` at 0 bytes beside `MEMORY.md`'s touch), and
+`link_shared_core_files` no longer touch-seeds an empty canonical file. When a
+canonical `AGENTS.md` / `TOOLS.md` / `USER.md` is missing or 0 bytes, it is
+restored from the unique non-empty copy the candidate workspaces already hold
+(logged `[link-shared] RESTORE canonical ...`); if the copies disagree it warns
+and refuses to guess; with no copies it may fill a MISSING file from the bundle
+seed (non-empty only). `ready-check.py` fails `1 data-safe` when an existing
+main/canonical instruction file is 0 bytes.
 
 ## Idempotency
 

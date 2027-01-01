@@ -2448,6 +2448,8 @@
      "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/rescue-rangers/TOOLS.md",
      "tests/unit/shared-core-entries-sync.test.sh",
      "tests/unit/link-shared-tools-create.test.sh",
+     "tests/unit/xmas-u8-custom-agent-keeps-own-core.test.py",
+     "tests/unit/xmas-u8-tools-md-empty-restore.test.sh",
      "scripts/ci/fast-guards.d/shared-core-entries-sync-guard.sh",
      "tests/unit/dec8-row-a15-own-files.test.sh",
      "23-ai-workforce-blueprint/scripts/core_files.py"
@@ -2471,6 +2473,8 @@
      "23-ai-workforce-blueprint/department-groups/*/23-ai-workforce-blueprint/templates/role-library/rescue-rangers/TOOLS.md",
      "tests/unit/shared-core-entries-sync.test.sh",
      "tests/unit/link-shared-tools-create.test.sh",
+     "tests/unit/xmas-u8-custom-agent-keeps-own-core.test.py",
+     "tests/unit/xmas-u8-tools-md-empty-restore.test.sh",
      "scripts/ci/fast-guards.d/shared-core-entries-sync-guard.sh",
      "tests/unit/dec8-row-a15-own-files.test.sh",
      "23-ai-workforce-blueprint/scripts/core_files.py"

@@ -288,7 +288,7 @@ LIB2="$T/unifylib.sh"
 if bash -n "$LIB2" 2>/dev/null && grep -q 'identity-archive' "$LIB2"; then
   H="$T/h"; OCR="$H/.openclaw"; UWS="$H/ws"; DA="$H/ws-a"
   mkdir -p "$OCR" "$UWS" "$DA" "$H/master-files" "$H/backups"
-  printf '{"agents":{"defaults":{"workspace":"%s"},"entries":{"main":{"workspace":"%s"},"a":{"workspace":"%s"}},"list":[{"id":"main","workspace":"%s"}]}}' \
+  printf '{"agents":{"defaults":{"workspace":"%s"},"entries":{"main":{"workspace":"%s"},"dept-a":{"workspace":"%s"}},"list":[{"id":"main","workspace":"%s"}]}}' \
     "$UWS" "$UWS" "$DA" "$UWS" > "$OCR/openclaw.json"
   printf '# AGENTS.md\n\nrulebook body\n' > "$UWS/AGENTS.md"
   printf 'tools\n' > "$UWS/TOOLS.md"; printf 'user\n' > "$UWS/USER.md"; : > "$UWS/MEMORY.md"

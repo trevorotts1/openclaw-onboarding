@@ -41,8 +41,8 @@ run_one() {
     printf 'agent own tools\n' > "$REG2/TOOLS.md"
     cat > "$HOME/.openclaw/openclaw.json" <<JSON
 {"agents":{"defaults":{"workspace":"$CANON"},
- "entries":{"main":{"workspace":"$CANON"},"newagent":{"workspace":"$REG"},"hastools":{"workspace":"$REG2"}},
- "list":[{"id":"oldagent","workspace":"$REG3"}]}}
+ "entries":{"main":{"workspace":"$CANON"},"dept-newagent":{"workspace":"$REG"},"dept-hastools":{"workspace":"$REG2"}},
+ "list":[{"id":"dept-oldagent","workspace":"$REG3"}]}}
 JSON
     OC_JSON="$HOME/.openclaw/openclaw.json"; OC_WORKSPACE_DEFAULT="$CANON"
     link_shared_core_files "$CANON" >/dev/null 2>&1
@@ -66,15 +66,20 @@ JSON
   if [ $RC -eq 0 ]; then ok "$LABEL: AGENTS/TOOLS/USER created for entries{} and list[] workspaces; divergent TOOLS.md refreshed (backup + archived, IDENTITY.md untouched); unregistered dir untouched"
   else bad "$LABEL: $(tr '\n' ' ' < "$D/out.txt")"; fi
 
-  # fail-open: an empty canonical TOOLS.md creates nothing
+  # fail-open + no guess: an empty canonical TOOLS.md whose workspace copies
+  # DISAGREE is never restored (ambiguous) and creates/overwrites nothing.
   (
     set +e; note() { :; }; warn() { :; }; . "$D/fn.sh"
     export HOME="$D/home"; OC_JSON="$HOME/.openclaw/openclaw.json"; OC_WORKSPACE_DEFAULT="$D/ws"
     : > "$D/ws/TOOLS.md"; rm -f "$D/ws-registered/TOOLS.md"
+    printf 'one tool copy\n' > "$D/ws-has-tools/TOOLS.md"
+    printf 'another tool copy\n' > "$D/ws-legacy-list/TOOLS.md"
     link_shared_core_files "$D/ws" >/dev/null 2>&1
-    [ ! -e "$D/ws-registered/TOOLS.md" ]
+    [ ! -e "$D/ws-registered/TOOLS.md" ] && [ ! -s "$D/ws/TOOLS.md" ] \
+      && [ "$(cat "$D/ws-has-tools/TOOLS.md")" = "one tool copy" ] \
+      && [ "$(cat "$D/ws-legacy-list/TOOLS.md")" = "another tool copy" ]
   )
-  [ $? -eq 0 ] && ok "$LABEL: empty canonical TOOLS.md creates nothing (fail-open)" || bad "$LABEL: created TOOLS.md from an empty canonical"
+  [ $? -eq 0 ] && ok "$LABEL: empty canonical TOOLS.md with disagreeing copies creates/overwrites nothing (fail-open, no guess)" || bad "$LABEL: empty canonical TOOLS.md was used or guessed"
 
   # a skill-15-seeded AGENTS.md is replaced by canonical WITHOUT being appended into IDENTITY.md
   (
