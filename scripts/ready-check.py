@@ -1594,10 +1594,15 @@ def verify(a):
         else: fails.append("1 data-safe: recorded CC database missing now (%s)" % before["cc_db_path"])
     elif before.get("sop_row_ids"): fails.append("1 data-safe: snapshot SOP ids but no recorded CC db path")
     elif _cc_reason: print("OPTIONAL-ABSENT cc_db: %s" % _cc_reason)
-    elif before.get("deployment") is None and (_nowdb := cc_db(root)) is not None and _nowdb.is_file():
-        # The snapshot ran before the cc_paths resolver was rolled (deployment null), so it
-        # could not record the database. Now the resolver finds one: it must open; no baseline, no loss claim.
-        try: print("CC-DB-FOUND-NOW: %d SOP row id(s) (snapshot predates the resolver, nothing to compare)" % len(sop_ids(_nowdb)))
+    elif ((before.get("deployment") is None
+           or (isinstance(before.get("deployment"), dict)
+               and before["deployment"].get("status") == "interview-pending"))
+          and (_nowdb := cc_db(root)) is not None and _nowdb.is_file()):
+        # The snapshot ran before the cc_paths resolver was rolled (deployment null),
+        # or the resolver picked a stale shadow database so an interview-pending
+        # snapshot recorded no db path. Now the resolver finds a current DB: it must
+        # open; no baseline, no loss claim.
+        try: print("CC-DB-FOUND-NOW: %d SOP row id(s) (snapshot recorded no DB, nothing to compare)" % len(sop_ids(_nowdb)))
         except sqlite3.Error as e: fails.append("1 data-safe: active CC database unread now (%s)" % type(e).__name__)
     else: fails.append("1 data-safe: no active Command Center database (no CC db path recorded and none found)")
     sop_identity_verify(before, root, fails, warns, rollout=bool(getattr(a, "rollout", False)))

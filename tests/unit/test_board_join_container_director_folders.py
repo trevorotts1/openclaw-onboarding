@@ -202,6 +202,31 @@ class ContainerDirectorFolders(unittest.TestCase):
         self.assertNotIn("identity-archive", v["provisioned"])
         self.assertFalse(v["drift_classes"], out)
 
+    def test_memory_substrate_is_not_a_provisioned_specialty(self):
+        # 2026-12-31: memory-core dreaming writes <container>/memory/.dreams and
+        # <container>/memory/dreaming under the dept agent workspace (the
+        # container itself). Machine-written agent data, never a specialty.
+        mem = self.dd / "marketing-growth" / "memory"
+        (mem / ".dreams" / "session-corpus").mkdir(parents=True)
+        (mem / ".dreams" / "session-corpus" / "2026-12-22.txt").write_text("dream\n")
+        (mem / "dreaming" / "rem").mkdir(parents=True)
+        (mem / "dreaming" / "rem" / "2026-12-23.md").write_text("rem\n")
+        os.symlink("marketing-growth/memory", self.dd / "memory", target_is_directory=True)
+        rc, v, out = self._join(self.lanes)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(v["counts"]["provisioned"], 66, out)
+        self.assertNotIn("memory", v["provisioned"])
+        self.assertFalse(v["drift_classes"], out)
+        self.assertTrue(mem.is_dir(), "nothing is deleted")
+
+    def test_plain_memory_folder_without_dreaming_still_drifts(self):
+        # Control: the skip is the memory-core signature (.dreams/dreaming), not
+        # the name alone; a client's own plain folder named memory still counts.
+        (self.dd / "memory").mkdir()
+        rc, v, out = self._join(self.lanes)
+        self.assertEqual(rc, 2, out)
+        self.assertIn("PROVISIONED_NOT_CHOSEN", v["drift_classes"])
+
     def test_chosen_department_without_a_board_column_still_fails(self):
         rc, v, out = self._join([s for s in self.lanes if s != "podcast"])
         self.assertEqual(rc, 2, out)

@@ -68,6 +68,21 @@ class TestDepartmentLayout(unittest.TestCase):
         self.assertEqual([(d, s) for d, s, _ in rows], [("marketing-growth", "marketing")])
         self.assertEqual(rows[0][2], (self.root / "marketing-growth" / "marketing").resolve())
 
+    def test_memory_substrate_is_never_a_specialty(self):
+        # memory-core dreaming writes <container>/memory/.dreams and /dreaming
+        _write(self.root / "marketing-growth" / "marketing" / "roles" / "cmo.md")
+        _write(self.root / "marketing-growth" / "memory" / ".dreams" / "session-corpus" / "x.txt")
+        _write(self.root / "marketing-growth" / "memory" / "dreaming" / "rem" / "y.md")
+        rows = self._rows()
+        self.assertEqual([(d, s) for d, s, _ in rows], [("marketing-growth", "marketing")])
+        (self.root / "memory").symlink_to("marketing-growth/memory")
+        self.assertEqual([(d, s) for d, s, _ in self._rows()],
+                         [("marketing-growth", "marketing")])
+
+    def test_plain_memory_folder_is_still_a_custom_specialty(self):
+        _write(self.root / "memory" / "MEMORY.md")
+        self.assertEqual([(d, s) for d, s, _ in self._rows()], [("custom", "memory")])
+
     def test_never_yields_department_folder_as_specialty(self):
         _write(self.root / "marketing-growth" / "marketing" / "roles" / "cmo.md")
         _write(self.root / "creative-media" / "video" / "roles" / "v.md")
