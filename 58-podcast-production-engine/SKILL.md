@@ -226,6 +226,147 @@ and verification runs BEFORE any parsing, using `hmac.compare_digest`. When the 
 configured, a missing or invalid signature is rejected with no flow created. When the secret is
 NOT configured, the handler logs a one-line warning and proceeds.
 
+## Products: Basic, Duo, Roundtable
+
+A job has a product. The three product values are fixed: `basic` (Podcast Basic), `duo`
+(Podcast Duo) and `roundtable` (Podcast Roundtable). The product is the `product` column on
+`podcast_jobs` (`product TEXT NOT NULL DEFAULT 'basic'`), set at intake from the survey,
+never guessed: `webhook/mapper.py` normalizes the survey words to the fixed values and
+`webhook/intake_handler.py` passes `--product <value>` to `podcast_state.py create`.
+
+A Duo or Roundtable job also has a gate, the `gate` column on `podcast_jobs` (`gate TEXT NOT
+NULL DEFAULT 'none'`). The gate values are fixed: `none`, `waiting_voice`, `waiting_review`,
+`waiting_group`. While the gate is not `none`, `podcast_step_driver.py next` prints a short
+JSON status that names the gate and returns 0; it emits no step. Only `podcast_state.py gate
+set` and `gate clear` move the gate. A `basic` job keeps `gate` at `none` and behaves exactly
+as before.
+
+Six tables hold the guest parts, all created and written by `podcast_state.py`:
+
+| Table | Holds |
+| --- | --- |
+| `podcast_speakers` | one row per speaker on a job; speaker 0 is always the host, and each guest row carries `answers_state`, `sample_state` and `included` |
+| `podcast_invitations` | one private invitation per guest, with the hashed link token, its 7 day expiry, the state and the saved `question_set_version` |
+| `podcast_voice_permissions` | one permission per guest per show: wording version, time granted, scope, `max_episodes` and state (`active`, `revoked`, `used_up`) |
+| `podcast_permission_uses` | one row per permission and job, `reserved` or `used`, so a retry or a re-render never counts twice |
+| `podcast_voice_samples` | one row per guest recording: the cloud file reference, the exact transcript, its size and sha256, the dates and the deletion proof |
+| `podcast_groups` | one Roundtable group: topic, main question, deadline, `min_guests`, `max_guests`, state and `cast_frozen_at` |
+
+The event names are fixed. Guest events: `voice_uploaded`, `answers_saved`,
+`interview_finished`, `voice_delete_requested`, `invite_resend_requested`. Group events:
+`group_start`, `group_extend`, `group_close`, `guest_added`. The guest pages write each
+event file to the events folder first and post it to the podcast hook; `job_events.py`
+handles each event once and writes only through `podcast_state.py` commands. No guest is
+ever messaged from these scripts; Convert and Flow sends every message.
+
+Which script does what:
+
+| Script | Job |
+| --- | --- |
+| `podcast_state.py` | the single writer: the `product` and `gate` columns, and the speaker, gate, invitation, permission, sample and group commands |
+| `webhook/intake_handler.py`, `webhook/mapper.py` | read the product from the survey and pass `--product` to `create` |
+| `podcast_step_driver.py` | stops at a gate; picks `modes/duo.md` or `modes/roundtable.md`; runs `guest_words_check.py` before step 11; calls `generate_podcast_audio_multi.sh` when the cast has 2 or more included speakers |
+| `modes/duo.md`, `modes/roundtable.md` | the writer and host rules for the two multi-voice products, in the dialogue format, one speaker per turn |
+| `voice_sound_check.py` | checks the guest clip's sound and the spoken permission before a guest counts as ready |
+| `guest_sample_store.py` | puts, fetches and deletes the guest recording in the client's own private cloud folder, plus `sweep-temp` and `status` |
+| `guest_invite.py` | creates, resends and replaces a guest's private invitation through Convert and Flow |
+| `guest_words_check.py` | checks every guest turn against that guest's own saved answers and writes `guest-words-report.json`; exit 0 or 6 |
+| `multi_voice_tts.py`, `generate_podcast_audio_multi.sh` | the saved host voice plus a guest voice made fresh at generation; writes `cast.json`, `audio-estimate.json` and `audio-progress.json` |
+| `job_events.py` | handles the guest and group events once each |
+| `delete_guest_samples.py` | deletes guest recordings on their deadline and on a removal request, and keeps the proof in `delete_proof` |
+| `group_record.py` | the Roundtable group rules: `check`, `preview` and the group events, and the cast freeze |
+| `config/voice-rules.json` | the numbers every script reads |
+
+The guest journey for each product, in order:
+
+| Product | The journey, in order |
+| --- | --- |
+| Podcast Basic | Survey in Convert and Flow, receipt on the thank-you page, production in the host's voice, publication, delivery |
+| Podcast Duo | Survey in Convert and Flow, connect screen, the questions the survey did not cover, the voice sample, receipt, internal quality review, production, publication, delivery |
+| Podcast Roundtable | The host's form in Convert and Flow, a private invitation for each guest, three questions, the voice sample, receipt, the group starts, internal quality review, production, publication, delivery |
+
+The voice sample is required for Duo and Roundtable, even when the guest typed every answer.
+The guest's part ends at the receipt. Nothing after the receipt asks the guest to do
+anything.
+
+## Voices
+
+The host keeps one saved Fish Audio voice across all episodes. Only the host has a saved
+voice. Every guest voice is made at the moment of generation from the guest's recording and
+its exact transcript. No guest voice model is ever created or saved, not for a repeat visit
+and not for a retry.
+
+Basic uses the host's saved voice alone. Duo pairs it with one guest voice. Roundtable pairs
+it with one voice for each guest who is in the recording. The right speaker, natural
+back-and-forth and steady sound come before speed.
+
+`multi_voice_tts.py` sends the host's saved `reference_id` for host turns. For each guest
+turn it gets that guest's clip with `guest_sample_store.py fetch` and sends the clip with its
+exact transcript in `references`, always with the header `model: drama-3`. Before any
+request it writes `cast.json`, reserves every guest permission and writes
+`audio-estimate.json`; `audio-progress.json` holds `state`, `turns_done`, `turns_total` and
+`last_progress`. It never calls the create-model request for a guest and never stores a
+voice ID for a guest.
+
+The full voice rules, the timing table and the removal request procedure are in
+SOP-PODCAST-08 (`23-ai-workforce-blueprint/department-groups/creative-media/universal-sops/podcast-craft/SOP-PODCAST-08-GUEST-VOICES.md`).
+Every number comes from `config/voice-rules.json`; no script holds its own copy.
+
+## Seeing every guest
+
+A guest's trip is tracked across nine handoffs, one row per handoff reached, in the
+`podcast_journey` table (created by `journey.py`):
+
+| Handoff | From and to | Proof that it happened |
+| --- | --- | --- |
+| 1 | Facebook ad to lead | a Convert and Flow contact with the lead's source ID |
+| 2 | Lead to survey | invitation sent, delivery receipt when there is one, survey started, survey submitted |
+| 3 | Survey to OpenClaw | a saved intake receipt for the final submission |
+| 4 | Intake to job | a job with an episode ID, a start time and a next expected action |
+| 5 | Writing and artwork | the last finished writing step, the judge's result, the cover status |
+| 6 | Voice and audio | the host's saved voice, each guest's ready sample and permission, finished turns, the joined audio file |
+| 7 | Publishing | the intended channel, the Podbean episode ID, the publish state and the listening link |
+| 8 | Link back | the exact episode link read back from the right Convert and Flow record |
+| 9 | Delivery | each guest's message reference and outcome for each channel |
+
+A journey starts at the survey, before any job exists. `journey.py sweep` builds and updates
+the journey rows on every run; `journey.py sweep --with-leads` also reads handoffs 1 and 2
+from Convert and Flow once a day. Each row carries one state: `ok`, `waiting_on_person`,
+`late`, `failed` or `unknown`. A person waiting on a guest is not a failure and gets no case.
+When a deadline passes, the sweep sets the row to `late` and opens a case unless one is
+already open for that journey and handoff.
+
+Cases live in `podcast_cases` with state `open`, `acknowledged` or `resolved`. A case never
+closes by age; it closes only with an outcome. `journey.py case open`, `case ack`, `case
+resolve` and `case list` manage them, and the operator's acknowledgement sends the event
+`case_acknowledged`. `journey.py recover --case-id <id> --action <refresh_link,
+resend_delivery or resume_upload> --by <who>` redoes only the one missing step from the
+receipts the engine already has; publishing is never a recover action. The cases endpoint
+(`src/app/api/podcast/cases/`) returns open cases grouped by client, show and cause for the
+operator page's Needs attention list.
+
+The monitor is `podcast_monitor.py run`, run every 5 minutes from the trigger. It runs the
+tasks in `config/monitor-tasks.json` in order; a task that fails or times out never stops the
+others. Each run writes `monitor-status.json` beside the job database with `last_run` and,
+for each task, `ok`, `last_success` and a short `reason`. Open cases are grouped by client,
+show and cause into one alert per group, sent through `alert-dedup.py` so a handled alert
+stays quiet. A case nobody has acknowledged after 30 minutes is alerted again as escalated;
+when a later check succeeds, one recovery notice is sent. If sending an alert fails, it is
+written to `alert-undelivered.json` beside the job database for the outside watchdog. Warn
+after 2 missed check-ins; escalate after 3.
+
+The delivery record is the `podcast_deliveries` table and `delivery_tracker.py`. The event
+`delivery_sent` (handled by `job_events.py`) runs `delivery_tracker.py record`, which saves
+the newest outbound message reference and state for that contact and channel. States are
+`sent`, `delivered`, `failed` or `unconfirmed`, from proof only, never guessed; `refresh`
+re-reads every `sent` or `unconfirmed` delivery less than 48 hours old. `verify-link
+--job-id <id>` compares the episode link saved on the guest's Convert and Flow record with
+the job's Podbean link: on a match it records handoff 8 as `ok` and sets the contact field
+`podcast_delivery_hold` to `no`; when they differ or the field is empty it sets
+`podcast_delivery_hold` to `yes` and opens a case of kind `link_mismatch`. `summary --job-id
+<id>` prints `guests_total`, `guests_reached` and a `failed` list with channel and reason. A
+guest counts as reached only when at least one allowed channel shows `delivered`.
+
 ## Activation layer (a queued flow never runs itself)
 
 Intake is not production. The webhook layer records a submission, claims the
