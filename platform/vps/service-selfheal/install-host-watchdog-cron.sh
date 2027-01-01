@@ -325,12 +325,9 @@ RELAY_ARMED=0
 if [ -n "$CONTAINER_ROOT" ] && [ -d "$CONTAINER_ROOT" ] && [ -f "$RELAY_SRC" ]; then
   cp "$RELAY_SRC" "$RELAY_DEST" && chmod 700 "$RELAY_DEST"
   RELAY_CRON="*/2 * * * * /bin/sh $(sq "$RELAY_DEST") ensure --root $(sq "$CONTAINER_ROOT") --container $(sq "$CONTAINER") --host-watchdog-dir $(sq "$WATCHDOG_DIR") >> $(sq "$WATCHDOG_DIR/relay-${CONTAINER}.log") 2>&1"
-  _relay_cron_now="$(crontab -l 2>/dev/null || true)"
-  if printf '%s\n' "$_relay_cron_now" | grep -qF "host-watchdog-relay.sh"; then
-    { printf '%s\n' "$_relay_cron_now" | grep -vF "host-watchdog-relay.sh" || true; echo "$RELAY_CRON"; } | crontab -
-  else
-    { [ -n "$_relay_cron_now" ] && printf '%s\n' "$_relay_cron_now"; echo "$RELAY_CRON"; } | crontab -
-  fi
+  # One line per container: replace only THIS container's, a host can carry several.
+  _relay_cron_now="$(crontab -l 2>/dev/null | grep -vF -- "--container $(sq "$CONTAINER") --host-watchdog-dir" || true)"
+  { [ -n "$_relay_cron_now" ] && printf '%s\n' "$_relay_cron_now"; echo "$RELAY_CRON"; } | crontab -
   /bin/sh "$RELAY_DEST" ensure --root "$CONTAINER_ROOT" --container "$CONTAINER" \
     --host-watchdog-dir "$WATCHDOG_DIR" >> "$WATCHDOG_DIR/relay-${CONTAINER}.log" 2>&1 || true
   RELAY_ARMED=1

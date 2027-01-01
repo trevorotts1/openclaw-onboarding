@@ -69,7 +69,7 @@ host_box() {
 F="$c/home/crontab.txt"
 case "\${1:-}" in
   -l) [ -f "\$F" ] && cat "\$F" || exit 1; exit 0 ;;
-  -)  cat > "\$F"; exit 0 ;;
+  -)  cat > "\$F.new" && mv "\$F.new" "\$F"; exit 0 ;;  # atomic, like real crontab
   -r) rm -f "\$F"; exit 0 ;;
 esac
 exit 1
@@ -257,6 +257,8 @@ fi
 
 echo "=== I: the installer arms a per-container state dir + the relay's authority file ==="
 host_box i jane-box-1
+OTHER_RELAY="*/2 * * * * /bin/sh /x/host-watchdog-relay.sh ensure --root '/x/oc' --container 'other-box-1' --host-watchdog-dir '/x' >> /x/relay.log 2>&1"
+printf '%s\n' "$OTHER_RELAY" >> "$CASE/home/crontab.txt"
 ( env -i HOME="$CASE/home" PATH="$CASE/bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$CASE" \
     OPENCLAW_CONTAINER_NAME=jane-box-1 GATEWAY_WATCHDOG_PORT=18789 \
     bash "$INSTALLER" >"$CASE/installer.out" 2>&1 ) || true
@@ -291,6 +293,12 @@ if wait_for 'grep -q "^nonce=n21 state=released" "$CASE/oc/fleet-refresh/host-wa
   pass "I4: the armed relay releases its pause"
 else
   fail "I4: ack=$(cat "$CASE/oc/fleet-refresh/host-watchdog/ack" 2>/dev/null)"
+fi
+if grep -qxF "$OTHER_RELAY" "$CASE/home/crontab.txt" 2>/dev/null \
+   && [ "$(grep -cF "host-watchdog-relay.sh' ensure" "$CASE/home/crontab.txt")" = "1" ]; then
+  pass "I6: arming one container leaves another container's relay cron line in place"
+else
+  fail "I6: cron=$(grep -F host-watchdog-relay "$CASE/home/crontab.txt" 2>/dev/null)"
 fi
 P1="$(cat "$RELAY_PIDF" 2>/dev/null)"
 ( env -i HOME="$CASE/home" PATH="$CASE/bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$CASE" \
