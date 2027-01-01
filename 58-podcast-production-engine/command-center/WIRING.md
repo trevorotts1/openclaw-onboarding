@@ -1,5 +1,10 @@
 # Podcast Client Dashboard: Command Center payload (W3.1)
 
+STATUS: this payload has been applied. The Command Center repository is now the
+source of truth for every file listed below, and several of them have changed
+there since this payload was written. Do not copy this payload over the Command
+Center tree again. Change these files in the Command Center repository.
+
 This directory is an APPLY-READY file tree for the Command Center repository.
 It implements the /podcast route group per design/dashboard-design.md in full,
 against the podcast_state.py schema (the sole writer, W2.1). It rides the
