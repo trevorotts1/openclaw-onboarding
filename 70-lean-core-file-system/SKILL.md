@@ -1,6 +1,6 @@
 ---
 name: lean-core-file-system
-version: 1.0.9
+version: 1.0.10
 description: Keeps an OpenClaw agent's core files (AGENTS.md, TOOLS.md, MEMORY.md, and also USER.md, IDENTITY.md, SOUL.md) under 40,000 characters each by moving situational blocks into one-playbook-per-system documents in the master files folder and leaving a one-line pointer (WHAT, WHERE, WHEN) behind, while always-on rules stay inline. Ships an audit script (sizes, candidate blocks, broken pointers, orphans, duplicates, index consistency, content-preservation proof) and a quiet weekly OpenClaw cron job. Use when a core file is too long or truncated, before adding a long block to a core file, or when the user mentions core files, core.md files, bootstrap files, bloat, slimming down, playbooks, or pointers.
 ---
 
@@ -85,7 +85,8 @@ differ on what may sit in a core file, skill 70 is the newer rule (see section
 ## Key things the agent needs to know
 
 1. A pointer is ONE line, at most two sentences: WHAT, WHERE (absolute path),
-   WHEN (trigger words a user would say).
+   WHEN (trigger words a user would say). WHAT is the moved block's heading,
+   word for word, so greps and another skill's QC check still find it.
 2. Only situational knowledge moves. Always-on rules stay inline, shortened.
 3. One system, one playbook, listed once in `playbooks/README.md` and pointed
    to from a core file. Later updates go into the same playbook.

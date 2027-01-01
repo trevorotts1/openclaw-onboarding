@@ -113,13 +113,18 @@ identical on purpose, so there is exactly one playbooks folder on every box.
 A pointer is **one line, at most two sentences**, and it answers three
 questions:
 
-- **WHAT** it is (the system or topic, in the words a person would use),
+- **WHAT** it is: the heading of the block being moved, word for word and
+  without the `#` marks, followed by a colon (a block headed `## Billing (v2)`
+  starts its pointer `Billing (v2): ...`). Greps, search and another skill's
+  QC check that look for a block by its heading in the core file still find it
+  in the pointer, where the block used to be. Never rename the block in the
+  pointer.
 - **WHERE** it lives (the exact absolute path, never a relative path and never
   a placeholder like `[MASTER_FILES_FOLDER]`),
 - **WHEN** to open it (concrete trigger words a user would actually say).
 
 **Template:**
-`<System>: <what the playbook covers> lives at <absolute path>. Read it whenever the user mentions <trigger>, <trigger>, or <trigger>.`
+`<moved block's heading, verbatim>: <what the playbook covers> lives at <absolute path>. Read it whenever the user mentions <trigger>, <trigger>, or <trigger>.`
 
 **Good examples**
 
@@ -135,6 +140,7 @@ questions:
 | `QuickBooks: ~/Downloads/openclaw-master-files/playbooks/quickbooks-online.md` | No WHEN. The agent does not know that "send the invoice" is its cue. |
 | `Read the QuickBooks playbook when relevant.` | "When relevant" is not a trigger. Use words the user says. |
 | `QuickBooks: [MASTER_FILES_FOLDER]/playbooks/quickbooks-online.md ...` | Unresolved placeholder; the path exists nowhere. |
+| `Billing: rules live at ...` when the moved block was headed `## Billing (v2)` | The heading was reworded, so a grep or another skill's QC check that looks for the block by its heading in the core file fails. Start with the heading, word for word. |
 | A pointer followed by five bullet points of "key facts" | That is the old block growing back. The pointer is one line. |
 
 **Writing trigger words that fire.** Pick three to six words or short phrases
@@ -345,7 +351,8 @@ playbooks folder.
       improving as you go, and run the contradiction check (section 6).
    d. Update `Last verified:` and add a "What changed" line.
    e. Add or refresh the playbook's line in the master index.
-   f. Replace the block in the core file with ONE pointer line (section 3).
+   f. Replace the block in the core file with ONE pointer line (section 3),
+      starting with the moved block's heading, word for word.
 6. **First run on this box?** (No `first-dry-run.md` yet.) Do steps 5a to 5f on
    copies in `$BK/proposed/`, show the diff, save it as `first-dry-run.md`,
    ask once, and apply only on yes.
