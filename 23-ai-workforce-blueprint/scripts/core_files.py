@@ -475,6 +475,38 @@ def canonical_shared(root, config):
     return out
 
 
+def _custom_agent_shared_skip(agent_id, workspace, config):
+    """True for a custom agent (registered, not a department: "not sure = custom"):
+    it keeps its own AGENTS/TOOLS/USER, so those are never counted not_shared."""
+    aid = str(agent_id or "").lower()
+    if aid.startswith("dept-") or aid in ("main", "ceo"):
+        return False
+    if workspace is None:
+        return False
+    try:
+        rp = os.path.realpath(str(workspace)).replace(os.sep, "/").rstrip("/")
+    except OSError:
+        rp = str(workspace).replace(os.sep, "/").rstrip("/")
+    cands = []
+    ag = config.get("agents") if isinstance(config, dict) and isinstance(config.get("agents"), dict) else {}
+    dfl = ag.get("defaults") if isinstance(ag.get("defaults"), dict) else {}
+    raw = dfl.get("workspace")
+    if isinstance(raw, str) and raw.strip():
+        cands.append(os.path.expanduser(raw.strip()))
+    _, entry = entry_of(config, ceo_id_of(config))
+    cws = workspace_of(entry)
+    if cws is not None:
+        cands.append(str(cws))
+    for c in cands:
+        try:
+            if rp == os.path.realpath(c).replace(os.sep, "/").rstrip("/"):
+                return False
+        except OSError:
+            pass
+    if "/departments/" in rp + "/" or "/workspaces/command-center/" in rp + "/":
+        return False
+    return True
+
 def read_text(path):
     try:
         return Path(path).read_text(encoding="utf-8", errors="replace")
@@ -1162,7 +1194,7 @@ def run_check(args):
     not_shared, shared_rows = 0, []
     for real_id, entry in _roster().read_live_roster(config):
         ws = workspace_of(entry)
-        if ws is None:
+        if ws is None or _custom_agent_shared_skip(real_id, ws, config):
             continue
         for name in SHARED_NAMES:
             path = ws / name
@@ -2190,7 +2222,7 @@ def _final_counters(args):
     not_shared = 0
     for _real, entry in _roster().read_live_roster(config):
         ws = workspace_of(entry)
-        if ws is None:
+        if ws is None or _custom_agent_shared_skip(_real, ws, config):
             continue
         for name in SHARED_NAMES:
             path = ws / name

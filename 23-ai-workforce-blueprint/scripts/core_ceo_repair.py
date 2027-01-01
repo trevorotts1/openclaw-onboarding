@@ -2418,16 +2418,56 @@ def guard_accepts_links():
     return ok
 
 
+def _custom_head_ids(state, cfg, tbl):
+    """Lower-cased registered ids of roster custom departments (origin client)."""
+    try:
+        plan = roster.roster(state if isinstance(state, dict) else {},
+                             config=cfg if isinstance(cfg, dict) else {}, table=tbl, jobs=[])
+    except Exception:  # noqa: BLE001 - roster degraded: no custom-head evidence
+        return set()
+    out = set()
+    head_ids = {str(h.get("id") or "").lower()
+                for h in (plan or {}).get("heads") or [] if isinstance(h, dict)}
+    for head in (plan or {}).get("custom_heads") or []:
+        if isinstance(head, dict) and head.get("id") and str(head.get("origin") or "client") == "client":
+            hid = str(head["id"]).lower()
+            if hid not in head_ids:      # a real head always wins over a custom row
+                out.add(hid)
+    return out
+
+def _is_department_workspace(agent_id, folder, canon_ws):
+    """True when this registered agent is a managed department workspace (or the
+    canonical CEO folder). A CUSTOM agent -- anything not provably a department
+    ("not sure = custom", 2026-12-31: unify replaced a custom agent's own
+    AGENTS.md with the shared core) -- keeps its own AGENTS/TOOLS/USER."""
+    aid = str(agent_id or "").lower()
+    if aid.startswith("dept-"):
+        return True
+    if folder is None:
+        return False
+    try:
+        rp = os.path.realpath(str(folder)).replace(os.sep, "/").rstrip("/")
+        cp = os.path.realpath(str(canon_ws)).replace(os.sep, "/").rstrip("/") if canon_ws else ""
+    except OSError:
+        rp = str(folder).replace(os.sep, "/").rstrip("/")
+        cp = str(canon_ws or "").replace(os.sep, "/").rstrip("/")
+    if cp and rp == cp:
+        return True
+    if "/departments/" in rp + "/" or "/workspaces/command-center/" in rp + "/":
+        return True
+    return False
+
 def unify_shared(root, cfg, state, tbl=None, dry=False):
     """One canonical AGENTS.md / TOOLS.md / USER.md (the CEO workspace's); every
-    other shipped agent workspace holds a SYMLINK to it (Trevor, Dec 15 2026), never
-    a copy, and keeps its own real MEMORY.md / SOUL.md / IDENTITY.md (never touched).
+    other department agent workspace holds a SYMLINK to it (Trevor, Dec 15 2026),
+    never a copy, and keeps its own real MEMORY.md / SOUL.md / IDENTITY.md (never
+    touched). Custom agents (not a department) and custom department heads keep
+    their own AGENTS/TOOLS/USER -- never overwritten ("not sure = custom").
 
     When the installed workspace guard rejects links (``guard_accepts_links``) a
     link would blind the agent, so the same call keeps byte-identical real copies
     instead and turns any link there back into a copy. A differing real file is kept
-    beside as ``<name>.bak-unify-<sha8>`` first. Every registered agent with a
-    workspace is covered. Returns changed
+    beside as ``<name>.bak-unify-<sha8>`` first. Returns changed
     paths; ``dry=True`` only lists them (drift).
     """
     tbl = tbl or table()
@@ -2440,16 +2480,21 @@ def unify_shared(root, cfg, state, tbl=None, dry=False):
         return []
     link = guard_accepts_links()
     changed = []
-    # Every registered agent that has a workspace (client agents and subagents
-    # included): Trevor, Dec 15 2026, "all of her agents, subagents included".
+    custom_heads = _custom_head_ids(state, cfg, tbl)
+    # Every registered DEPARTMENT agent that has a workspace. Custom agents
+    # (not a department) and custom department heads are never written.
     ids = set(_rows(cfg))
     # A workspace two agents share (a second agent on the CEO's own folder, or
     # two on one folder) is handled once, and the canonical folder never.
     done = {os.path.realpath(ws)}
     for aid in sorted(ids):
+        if str(aid).lower() in custom_heads:
+            continue
         # the agent's WORKSPACE (what core_files.py --check reads), not agents/<id>
         folder = head_workspace(cfg, aid)
         if folder is None or os.path.realpath(folder) in done:
+            continue
+        if not _is_department_workspace(aid, folder, ws):
             continue
         done.add(os.path.realpath(folder))
         if not dry:

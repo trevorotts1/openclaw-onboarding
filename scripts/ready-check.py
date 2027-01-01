@@ -622,6 +622,28 @@ def _canonical_dirs(root):
     for raw in (main.get("workspace"), main.get("agentDir"), dflt.get("workspace")):
         if isinstance(raw, str) and raw: out.append(Path(os.path.expanduser(raw)))
     return out + [root / "workspace"]
+def main_core_empty(root):
+    """Existing main/canonical instruction files that are 0 bytes.
+
+    2026-12-31: canonical (main) TOOLS.md sat at 0 bytes for two updater runs and
+    the roll receipt never flagged it. A present-but-empty AGENTS/TOOLS/USER in
+    the canonical/main workspace blinds the main agent; name every one.
+    Absent files are not flagged here (a fresh box may have none yet)."""
+    out, seen = [], set()
+    for d in _canonical_dirs(root):
+        try: rd = os.path.realpath(str(d))
+        except OSError: rd = str(d)
+        if rd in seen: continue
+        seen.add(rd)
+        for n in ("AGENTS.md", "TOOLS.md", "USER.md"):
+            p = Path(d) / n
+            try:
+                if p.is_file() and not p.is_symlink() and p.stat().st_size == 0:
+                    out.append("%s at %s" % (n, p))
+            except OSError:
+                pass
+    return out
+
 def _shipped_core_refs(root):
     """{name: [(realpath, bytes)]} of the shared core the updater copies into every
     department/role folder: the box's canonical workspace copies (the real byte
@@ -1470,6 +1492,8 @@ def verify(a):
         before = dict(before); before.setdefault("live_state", _live_old); before.setdefault("append_only", _app_old)
         before["_p6_old_snapshot"] = True
     root = root_of(a); warns += ["snapshot: %s" % w for w in before.get("warnings") or []]
+    for _e in main_core_empty(root):
+        fails.append("1 data-safe: main instruction file is EMPTY (%s)" % _e)
     table = table_of(root)
     if table is None: warns.append("unread: department-groups.json unread")
     live, w = live_of(root)

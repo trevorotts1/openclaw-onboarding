@@ -892,6 +892,31 @@ if _top1_tbl is not None:
                     _hit2 = _top1_resolve(_parent, _slug)
                     if _hit2:
                         custom_folders.add(os.path.realpath(_hit2))
+# Custom agents (registered, NOT a department: "not sure = custom") keep their
+# own AGENTS/TOOLS/USER -- never flagged for drift (same rule as link-shared).
+def _qc_custom_agent_paths():
+    ag = agents if isinstance(agents, dict) else {}
+    ent = ag.get("entries") if isinstance(ag.get("entries"), dict) else {}
+    lst = ag.get("list") if isinstance(ag.get("list"), list) else []
+    dfl = ag.get("defaults") if isinstance(ag.get("defaults"), dict) else {}
+    dfl_ws = dfl.get("workspace") if isinstance(dfl.get("workspace"), str) and dfl.get("workspace").strip() else ""
+    dfl_real = os.path.realpath(os.path.expanduser(dfl_ws.strip())).replace(os.sep, "/").rstrip("/") if dfl_ws else ""
+    rows = []
+    for aid, e in ent.items():
+        if isinstance(e, dict): rows.append((str(aid), e))
+    for e in lst:
+        if isinstance(e, dict) and e.get("id"): rows.append((str(e["id"]), e))
+    out = set()
+    for aid, e in rows:
+        ws = e.get("workspace")
+        if not isinstance(ws, str) or not ws.strip(): continue
+        if str(aid).lower().startswith("dept-"): continue
+        rp = os.path.realpath(os.path.expanduser(ws.strip())).replace(os.sep, "/").rstrip("/")
+        if rp == canon_real or (dfl_real and rp == dfl_real): continue
+        if "/departments/" in rp + "/" or "/workspaces/command-center/" in rp + "/": continue
+        out.add(rp)
+    return out
+custom_agents = _qc_custom_agent_paths()
 logical = {}
 for p in reg_paths + scan_paths:
     logical.setdefault(os.path.realpath(p), set()).add(p)
@@ -901,6 +926,8 @@ bad = []
 for w in sorted(cands):
     wr = w
     if wr == canon_real:
+        continue
+    if wr in custom_agents:
         continue
     if not os.path.isdir(wr):
         continue

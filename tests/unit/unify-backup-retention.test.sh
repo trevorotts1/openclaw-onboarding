@@ -211,6 +211,37 @@ N8B="$(count_baks)"
                  || bad "T8: identical path was pruned (expected backlog untouched at 5, got $N8B)"
 
 # -----------------------------------------------------------------------------
+hdr "T9 -- legacy hash-named backups older by mtime never evict the backup just written"
+# 2026-12-31 unify-prune-deletes-new-backup: 3 legacy hash-named .bak-unify-<sha8>
+# backups (core_ceo_repair.unify_shared) sort lexicographically AFTER a
+# date-stamped name, so a name sort deleted the NEW backup and with it the only
+# copy of the client text. Order is mtime; the new backup is never pruned.
+# -----------------------------------------------------------------------------
+reset_tree
+for h in aaaaaaaa bbbbbbbb e5e1067f; do
+  printf 'legacy backup %s\n' "$h" > "$TARGET.bak-unify-$h"
+done
+# All three legacy backups are OLDER than the backup this run will write.
+touch -t 202001010101 "$TARGET.bak-unify-aaaaaaaa" "$TARGET.bak-unify-bbbbbbbb" "$TARGET.bak-unify-e5e1067f"
+run_unify
+N9="$(count_baks)"
+[ "$N9" = "3" ] && ok "T9: 3 legacy hash-named + 1 new backup -> 3 kept" \
+               || bad "T9: expected 3 backups kept, got $N9"
+# The fresh backup is the only one holding the divergent body.
+N9_NEW="$(grep -ls 'AGENT-OWN DIVERGENT BODY' "$TARGET".bak-unify-* 2>/dev/null | wc -l | tr -d ' ')"
+[ "$N9_NEW" = "1" ] && ok "T9: the backup just written (divergent client text) SURVIVED" \
+                    || bad "T9: the backup just written was pruned (client text lost)"
+[ -e "$TARGET.bak-unify-aaaaaaaa" ] \
+  && bad "T9: the OLDEST legacy backup (by mtime) was not the one pruned" \
+  || ok "T9: the oldest legacy backup (by mtime) was the one pruned"
+# Repeat run: converged tree -> no churn, no new backup, the fresh copy stays.
+run_unify
+N9B="$(count_baks)"
+[ "$N9B" = "3" ] && [ "$(grep -ls 'AGENT-OWN DIVERGENT BODY' "$TARGET".bak-unify-* 2>/dev/null | wc -l | tr -d ' ')" = "1" ] \
+  && ok "T9: repeat run changes nothing (no churn, client-text backup still present)" \
+  || bad "T9: repeat run churned backups (count=$N9B)"
+
+# -----------------------------------------------------------------------------
 hdr "T6 -- PARITY: update-skills.sh carries the same helper and calls it"
 # -----------------------------------------------------------------------------
 US="$REPO_ROOT/update-skills.sh"
@@ -220,9 +251,14 @@ grep -q '_lsc_prune_baks() {' "$US" \
 grep -q '_NBACKLOG="$(_lsc_prune_baks "$LINKPATH")"' "$US" \
   && ok "T6: update-skills.sh prunes the backlog on non-identical targets" \
   || bad "T6: update-skills.sh has no backlog prune (non-identical targets)"
-grep -q '_NPRUNED="$(_lsc_prune_baks "$LINKPATH")"' "$US" \
-  && ok "T6: update-skills.sh calls the pruner after a backup" \
+grep -q '_NPRUNED="$(_lsc_prune_baks "$LINKPATH" "$BAK")"' "$US" \
+  && ok "T6: update-skills.sh calls the pruner after a backup (protecting the backup just written)" \
   || bad "T6: update-skills.sh never calls _lsc_prune_baks"
+PRUNE_INST="$(awk '/^  _lsc_prune_baks\(\) \{/{f=1} f{print} f && /^  \}$/{exit}' "$REPO_ROOT/install.sh")"
+PRUNE_US="$(awk '/^  _lsc_prune_baks\(\) \{/{f=1} f{print} f && /^  \}$/{exit}' "$US")"
+[ -n "$PRUNE_INST" ] && [ "$PRUNE_INST" = "$PRUNE_US" ] \
+  && ok "T6: _lsc_prune_baks is byte-identical in install.sh and update-skills.sh" \
+  || bad "T6: _lsc_prune_baks differs between install.sh and update-skills.sh"
 grep -q 'UNIFY_BAK_KEEP' "$US" \
   && ok "T6: update-skills.sh honours UNIFY_BAK_KEEP" \
   || bad "T6: update-skills.sh has no UNIFY_BAK_KEEP override"

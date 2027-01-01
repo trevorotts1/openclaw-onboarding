@@ -55,7 +55,7 @@ SHIM
       printf 'old agents %s\n' "$i" > "$W/AGENTS.md"
       printf 'old tools %s\n'  "$i" > "$W/TOOLS.md"
       printf 'old user %s\n'   "$i" > "$W/USER.md"
-      REGJSON="${REGJSON:+$REGJSON,}\"reg$i\":{\"workspace\":\"$W\"}"
+      REGJSON="${REGJSON:+$REGJSON,}\"dept-reg$i\":{\"workspace\":\"$W\"}"
     done
     cat > "$HOME/.openclaw/openclaw.json" <<JSON
 {"agents":{"defaults":{"workspace":"$CANON"},"entries":{"main":{"workspace":"$CANON"}${REGJSON:+,}$REGJSON}}}

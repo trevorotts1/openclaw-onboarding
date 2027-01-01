@@ -2444,10 +2444,35 @@ def shared_file_check(cfg):
         _custom_heads = {("dept-%s" % c).lower() for c in (custom_department_ids(department_table())[0] or ())}
     except Exception:
         _custom_heads = set()
+    # A custom agent (registered, not a department: "not sure = custom") keeps
+    # its own AGENTS/TOOLS/USER -- never a shared copy, never counted here.
+    _dfl = agents.get("defaults") if isinstance(agents.get("defaults"), dict) else {}
+    _dfl_ws = str(_dfl.get("workspace") or "").strip()
+    _canonical_ws = [w for w in (main_ws, openclaw_root() / "workspace",
+                                 Path(os.path.expanduser(_dfl_ws)) if _dfl_ws else None) if w is not None]
+    def _is_custom_agent(agent_id, workspace):
+        aid = str(agent_id or "").lower()
+        if aid.startswith("dept-") or aid in ("main", "ceo"):
+            return False
+        try:
+            rp = os.path.realpath(str(workspace)).replace(os.sep, "/").rstrip("/")
+        except OSError:
+            rp = str(workspace or "").replace(os.sep, "/").rstrip("/")
+        for cw in _canonical_ws:
+            try:
+                if rp == os.path.realpath(str(cw)).replace(os.sep, "/").rstrip("/"):
+                    return False
+            except OSError:
+                pass
+        if "/departments/" in rp + "/" or "/workspaces/command-center/" in rp + "/":
+            return False
+        return True
     for agent_id, entry in rows:
         if agent_id.lower() in _custom_heads:
             continue
         workspace = entry_workspace(entry, agent_id)
+        if _is_custom_agent(agent_id, workspace):
+            continue
         got = 0
         for name in names:
             path = workspace / name

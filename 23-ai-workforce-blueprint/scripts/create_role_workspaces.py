@@ -1921,8 +1921,16 @@ def _unify_backup(path):
     Returns the new backup Path, or None when the content was already backed up.
     Raises OSError if the rename itself fails (callers already handle that).
     """
+    def _mtime_key(p):
+        try:
+            return (p.stat().st_mtime, p.name)
+        except OSError:
+            return (0.0, p.name)
     path = Path(path)
-    existing = sorted(path.parent.glob(path.name + ".bak-unify-*"))
+    # Oldest first BY MTIME: legacy hash-named backups (<name>.bak-unify-<sha8>)
+    # sort lexicographically after a date stamp, so a name sort treated the
+    # backup just written as oldest and deleted it (2026-12-31 tail-loss).
+    existing = sorted(path.parent.glob(path.name + ".bak-unify-*"), key=_mtime_key)
     if existing:
         try:
             if filecmp.cmp(str(path), str(existing[-1]), shallow=False):
@@ -1942,7 +1950,13 @@ def _unify_backup(path):
     path.replace(bak)
     existing.append(bak)
     keep = _unify_bak_keep()
-    for old in (existing[:-keep] if keep else existing):
+    if keep:
+        # Never prune the backup just written; keep-1 other newest by mtime.
+        others = sorted((p for p in existing if p.name != bak.name), key=_mtime_key)
+        doomed = others[:max(0, len(others) - (keep - 1))] if keep > 1 else others
+    else:
+        doomed = list(existing)
+    for old in doomed:
         try:
             old.unlink()
         except OSError:

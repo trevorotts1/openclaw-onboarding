@@ -208,7 +208,7 @@ build_box() {
             "dept-onboarding":{"workspace":"$D/outside/reg/onboarding"},
             "dept-hidden":{"workspace":"$D/outside/.hidden-reg/agent"},
             "dept-ext":{"workspace":"$D/outside/ext"}},
- "list":[{"id":"legacy","workspace":"$D/outside/legacy"}]}}
+ "list":[{"id":"dept-legacy","workspace":"$D/outside/legacy"}]}}
 JSON
 }
 

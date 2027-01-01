@@ -229,7 +229,10 @@ class OperatorBox(unittest.TestCase):
                     for n in repair.SHARED:
                         self.assertTrue((ws / n).is_file() and not (ws / n).is_symlink(), n)
                         self.assertEqual((ws / n).read_text(), "canonical %s\n" % n)
-                        self.assertEqual((other / n).read_text(), "canonical %s\n" % n)
+                        # Custom agents (not a department) keep their OWN files:
+                        # unify replaced a custom agent's own AGENTS.md (Dec 31).
+                        self.assertEqual((other / n).read_text(), "rescue copy %s\n" % n)
+                    self.assertFalse((Path(str(other) + "-ol") / "AGENTS.md").exists())
                     self.assertEqual(repair.shared_drift(tmp, cfg, {}), [])
                 finally:
                     repair.CEO_WS = keep
