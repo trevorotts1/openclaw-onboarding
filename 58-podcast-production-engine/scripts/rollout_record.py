@@ -73,12 +73,12 @@ LOCATION_ALIASES = (
 # The default show channel variable (podcast_channel.DEFAULT_CHANNEL_ENV).
 CHANNEL_SETTING_KEY = "PODBEAN_PODCAST_ID"
 
-# Same env-file order as ghl_credential_gate.py ENV_FILE_PATHS.
+# Same env-file order as ghl_credential_gate.py ENV_FILE_PATHS, without the
+# retired ~/clawd legacy store (AF3 local-candidate-loop guard).
 ENV_FILE_PATHS = (
     os.path.expanduser("~/.openclaw/secrets/.env"),
     os.path.expanduser("~/.openclaw/secrets.env"),
     "/data/.openclaw/secrets/.env",
-    os.path.expanduser("~/clawd/secrets/.env"),
     os.path.expanduser("~/.openclaw/.env"),
     "/data/.openclaw/.env",
     os.path.expanduser("~/.env"),
