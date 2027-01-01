@@ -74,10 +74,32 @@ DELIVERY_STATES = ("sent", "delivered", "failed", "unconfirmed")
 RECOVER_ACTIONS = ("refresh_link", "resend_delivery", "resume_upload")
 # Recovery actions map to the one owed step they may redo. Step 15 (Publish to
 # Podbean) is never a target here: publishing is never a recover action.
+#   refresh_link    -> step 16 Link back (the step driver link-back executor)
+#   resume_upload   -> step 14 Store media (the missing asset only)
+#   resend_delivery -> step 17 per-contact workflow enrollment for the one
+#                      failed or unconfirmed guest; never the step 18 operator
+#                      delivery report
 RECOVER_TARGETS = {
     "refresh_link": ("16",),
-    "resend_delivery": ("18",),
+    "resend_delivery": ("17",),
     "resume_upload": ("14",),
+}
+# Receipt action labels mirror podcast_step_driver._checkpoint so recover uses
+# the existing receipt/idempotency rows. Step 15 publish is deliberately absent.
+RECEIPT_ACTIONS = {
+    "14": "store-media", "16": "link-back", "17": "trigger-and-enroll",
+}
+# Step 14 asset key -> job output column that proves the asset was stored.
+MEDIA_ASSET_URL_FIELDS = {
+    "cover": "cover_image_url", "mp3": "mp3_media_url",
+    "teaser": "book_teaser_url",
+}
+# Step 14 asset key -> upload_media.py job file path key.
+MEDIA_ASSET_PATH_KEYS = {
+    "cover": "cover_path", "mp3": "mp3_path", "teaser": "teaser_path",
+}
+MEDIA_ASSET_EXTENSIONS = {
+    "cover": (".jpg", ".jpeg", ".png"), "mp3": (".mp3",), "teaser": (".pdf",),
 }
 # Evidence kinds a sweep may close again when its proof is later confirmed ok.
 # Cases opened outside this set stay open until a person resolves them.
@@ -125,6 +147,8 @@ LEAD_SOURCE_KEYS = (
 JOB_COLUMNS = (
     "job_id", "client_id", "location_id", "contact_id",
     "submission_fingerprint", "invitation_id", "show_name", "host_name",
+    "submitter_first_name", "submitter_last_name", "episode_description",
+    "episode_package_url", "speech_script_url", "book_teaser_url",
     "mode", "style", "status", "resume_stage", "hold_reason",
     "attempt_count", "failed_step", "last_error", "queue_state",
     "created_at", "updated_at", "completed_at", "publish_timestamp",
@@ -2417,8 +2441,17 @@ def cmd_case_list(conn, args):
     return {"ok": True, "cases": [dict(r) for r in rows], "count": len(rows)}
 
 
-def _delivery_id_for(job_id, contact_id, channel, message_ref):
-    raw = "|".join([job_id or "", contact_id or "", channel or "", message_ref or ""])
+def _delivery_id_for(job_id, contact_id, channel, message_ref, at=None):
+    if message_ref:
+        # Proven message ids keep the original key exactly.
+        raw = "|".join([job_id or "", contact_id or "", channel or "", message_ref])
+    else:
+        # No-proof (unconfirmed) rows have no provider message id. Scope the
+        # identity to the observation time so distinct no-proof observations
+        # stay apart while an identical repeat stays one row. The extra empty
+        # segment keeps this key disjoint from every proven message_ref key.
+        raw = "|".join([job_id or "", contact_id or "", channel or "", "",
+                        "at=" + (at or "")])
     return "dlv-" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
 
 
@@ -2431,6 +2464,8 @@ def cmd_delivery_record(conn, args):
     contact_id = args.contact_id or _pick(served, ("contact_id",)) or None
     channel = args.channel or _pick(served, ("channel",))
     message_ref = args.message_ref or _pick(served, ("message_ref", "messageRef", "ref"))
+    if isinstance(message_ref, str):
+        message_ref = message_ref.strip()
     state = args.state or _pick(served, ("state", "delivery_state"))
     at_raw = args.at or _pick(served, ("at", "sent_at"))
     checked_raw = args.checked_at or _pick(served, ("checked_at",))
@@ -2440,13 +2475,17 @@ def cmd_delivery_record(conn, args):
         raise _UsageError("delivery record needs --job-id")
     if channel not in DELIVERY_CHANNELS:
         raise _UsageError("channel must be sms or email")
-    if not message_ref:
-        raise _UsageError("delivery record needs --message-ref from proof")
     if state not in DELIVERY_STATES:
         raise _UsageError("state must be one of " + ", ".join(DELIVERY_STATES))
+    if not message_ref and state != "unconfirmed":
+        # No proof is recorded as unconfirmed; every other state needs the
+        # provider message reference from proof.
+        raise _UsageError("delivery record needs --message-ref from proof "
+                          "(only state unconfirmed may omit it)")
     at = _norm_ts_arg(at_raw, "at") if at_raw else now_s
     checked_at = _norm_ts_arg(checked_raw, "checked_at") if checked_raw else now_s
-    delivery_id = _delivery_id_for(job_id, contact_id, channel, message_ref)
+    stored_ref = message_ref or None
+    delivery_id = _delivery_id_for(job_id, contact_id, channel, stored_ref, at)
     with _immediate(conn):
         prior = conn.execute(
             "SELECT state FROM podcast_deliveries WHERE delivery_id = ?", (delivery_id,)
@@ -2461,7 +2500,7 @@ def cmd_delivery_record(conn, args):
             "contact_id=excluded.contact_id, channel=excluded.channel, "
             "message_ref=excluded.message_ref, state=excluded.state, "
             "at=excluded.at, checked_at=excluded.checked_at",
-            (delivery_id, job_id, contact_id, channel, message_ref, state, at, checked_at),
+            (delivery_id, job_id, contact_id, channel, stored_ref, state, at, checked_at),
         )
         row = conn.execute(
             "SELECT * FROM podcast_deliveries WHERE delivery_id = ?", (delivery_id,)
@@ -2479,56 +2518,579 @@ def cmd_delivery_list(conn, args):
     return {"ok": True, "deliveries": rows, "count": len(rows)}
 
 
-def _recover_dispatch(action, case, db_path):
-    job_id = _text(case.get("job_id"))
-    if not job_id:
-        return {"ok": False, "step": None, "name": None,
-                "outcome": "refused: case has no job bound; nothing redone"}
-    driver = os.path.join(os.path.dirname(os.path.abspath(__file__)), "podcast_step_driver.py")
-    if not os.path.isfile(driver):
-        return {"ok": False, "step": None, "name": None,
-                "outcome": "refused: step driver missing; nothing redone"}
-    command = [sys.executable, driver, "--db-path", db_path, "--json", "next",
-               "--job-id", job_id]
+def _recover_result(status, outcome, step=None, name=None, exit_code=None,
+                    read_back=None):
+    return {
+        "ok": status in ("completed", "already_complete"),
+        "status": status, "step": step, "name": name,
+        "exit_code": exit_code, "read_back": read_back, "outcome": outcome,
+    }
+
+
+def _short_text(text, limit=200):
+    return " ".join(str(text or "").split())[:limit]
+
+
+def _parse_json_out(text):
+    text = (text or "").strip()
+    if not text:
+        return None
     try:
-        proc = subprocess.run(command, capture_output=True, text=True, timeout=60)
-    except Exception:
-        return {"ok": False, "step": None, "name": None,
-                "outcome": "refused: step driver unavailable; nothing redone"}
-    payload = None
-    for line in (proc.stdout or "").splitlines():
+        obj = json.loads(text)
+        if isinstance(obj, dict):
+            return obj
+    except ValueError:
+        pass
+    for line in text.splitlines():
         line = line.strip()
         if line.startswith("{"):
             try:
-                payload = json.loads(line)
-                break
+                obj = json.loads(line)
+                if isinstance(obj, dict):
+                    return obj
             except ValueError:
-                pass
-    if not isinstance(payload, dict):
-        return {"ok": False, "step": None, "name": None,
-                "outcome": "refused: step driver returned no readable step; nothing redone"}
-    step = payload.get("step")
-    name = _text(payload.get("name"))
-    if step is None:
-        note = _text(payload.get("note")) or _text(payload.get("status")) or "no step owed"
-        return {"ok": False, "step": None, "name": None,
-                "outcome": "refused: no missing step owed (%s); nothing redone" % note[:200]}
-    step_text = str(step)
-    if step_text == "15" or "publish" in name.lower():
-        return {"ok": False, "step": step_text, "name": name,
-                "outcome": "refused: publishing is never a recover action; nothing redone"}
-    allowed = RECOVER_TARGETS.get(action) or ()
-    if step_text not in allowed:
-        return {"ok": False, "step": step_text, "name": name,
-                "outcome": "refused: owed step %s (%s) is not the missing step for %s; nothing redone"
-                           % (step_text, name or "unknown", action)}
-    # shortcut: recovery re-emits the single owed step command from the
-    # receipt-driven step driver and never executes a model, send or publish
-    # command itself. Upgrade to a bounded per-action runner when one exists.
-    return {"ok": True, "step": step_text, "name": name or STEP_NAMES.get(step_text, ""),
-            "command": payload.get("command"),
-            "outcome": "re-emitted owed step %s (%s) for %s from receipts; completed steps untouched"
-                       % (step_text, name or STEP_NAMES.get(step_text, "step"), action)}
+                continue
+    return None
+
+
+def _run_cmd(argv, cwd=None, timeout=180):
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True,
+                              timeout=timeout, cwd=cwd)
+    except subprocess.TimeoutExpired:
+        return None, "", "", "timed out after %d seconds" % timeout
+    except OSError as exc:
+        return None, "", "", "could not start: %s" % type(exc).__name__
+    return proc.returncode, proc.stdout or "", proc.stderr or "", ""
+
+
+def _scripts_dir():
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def _receipt_key(job_id, step):
+    return "podcast:%s:%s:%s" % (job_id, step, RECEIPT_ACTIONS[step])
+
+
+def _receipt_state(conn, job_id, step):
+    if not _table_exists(conn, "podcast_step_receipts"):
+        return None
+    row = conn.execute(
+        "SELECT state FROM podcast_step_receipts WHERE job_id = ? AND step = ? AND action = ?",
+        (job_id, str(step), RECEIPT_ACTIONS[step]),
+    ).fetchone()
+    return row["state"] if row is not None else None
+
+
+def _has_artifact(conn, job_id, step, kind):
+    if not _table_exists(conn, "podcast_step_artifacts"):
+        return False
+    row = conn.execute(
+        "SELECT 1 FROM podcast_step_artifacts WHERE job_id = ? AND step = ? AND kind = ?",
+        (job_id, str(step), kind),
+    ).fetchone()
+    return row is not None
+
+
+def _state_writer_call(db_path, tail):
+    """Call the existing sole state writer (podcast_state.py) CLI with explicit
+    arguments for step receipts and step outputs. journey.py itself issues no
+    podcast_jobs write; every write goes through the sole writer."""
+    writer = os.path.join(_scripts_dir(), "podcast_state.py")
+    if not os.path.isfile(writer):
+        return None, None, "podcast_state.py missing"
+    argv = [sys.executable, writer, "--db-path", db_path, "--json"] + list(tail)
+    rc, out, err, why = _run_cmd(argv)
+    if rc is None:
+        return None, None, why
+    return rc, _parse_json_out(out), _short_text(err or out)
+
+
+def _begin_receipt(db_path, job_id, step):
+    """Acquire the step receipt claim. Returns (failure_status, detail)."""
+    rc, obj, detail = _state_writer_call(db_path, [
+        "receipt", "begin", "--job-id", job_id, "--step", str(step),
+        "--action", RECEIPT_ACTIONS[step],
+        "--idempotency-key", _receipt_key(job_id, step)])
+    if rc is None:
+        return "uncertain", "receipt begin for step %s could not run: %s" % (step, detail)
+    if rc != 0:
+        status = "refused" if rc in (2, 3, 4) else "uncertain"
+        return status, "receipt begin for step %s exited %s: %s" % (step, rc, detail)
+    disposition = _text((obj or {}).get("disposition"))
+    if disposition not in ("acquired", "already_complete", "in_progress"):
+        return "uncertain", "receipt begin for step %s returned no readable disposition" % step
+    return "", ""
+
+
+def _recover_refresh_link(conn, case, job, db_path, state_dir):
+    step = RECOVER_TARGETS["refresh_link"][0]
+    name = STEP_NAMES[step]
+    job_id = _text(job.get("job_id"))
+    handoff = case.get("handoff")
+    kind = _text(case.get("kind"))
+    failed_step = _text(job.get("failed_step"))
+    if not (handoff in (7, 8) or kind in ("link_mismatch", "refresh_link")
+            or failed_step == step):
+        return _recover_result(
+            "refused", "refused: case does not owe step 16 link back; nothing redone",
+            step=step, name=name)
+    case_contact = _text(case.get("contact_id"))
+    job_contact = _text(job.get("contact_id"))
+    if case_contact and job_contact and case_contact != job_contact:
+        return _recover_result(
+            "refused", "refused: case contact does not match the job guest; nothing redone",
+            step=step, name=name)
+    required = ("episode_title", "episode_description", "episode_package_url",
+                "speech_script_url", "podbean_permalink", "contact_id", "location_id")
+    missing = [f for f in required if not _text(job.get(f))]
+    if missing:
+        return _recover_result(
+            "refused",
+            "refused: cannot build step 16 link-back values; missing: " + ", ".join(missing),
+            step=step, name=name)
+    driver = os.path.join(_scripts_dir(), "podcast_step_driver.py")
+    if not os.path.isfile(driver):
+        return _recover_result("refused", "refused: step driver missing; nothing redone",
+                               step=step, name=name)
+    if _receipt_state(conn, job_id, step) is None:
+        status, detail = _begin_receipt(db_path, job_id, step)
+        if status:
+            return _recover_result(status, status + ": " + detail, step=step, name=name)
+    # Existing safe executor: the step driver runs the one Step 16 field
+    # write-back with read-back, artifact and receipt completion. With a
+    # complete receipt it returns already_complete (completed-step no-op).
+    argv = [sys.executable, driver, "--db-path", db_path, "--json", "link-back",
+            "--job-id", job_id, "--state-dir", state_dir]
+    rc, out, err, why = _run_cmd(argv)
+    obj = _parse_json_out(out)
+    if rc is None:
+        return _recover_result("uncertain",
+                               "uncertain: step 16 link-back could not run: " + why,
+                               step=step, name=name)
+    if rc == 0 and isinstance(obj, dict) and obj.get("disposition") == "already_complete":
+        return _recover_result(
+            "already_complete",
+            "already complete: step 16 link-back receipt is complete; nothing redone "
+            "and no contact field rewritten", step=step, name=name, exit_code=0,
+            read_back={"receipt_state": "complete"})
+    if rc == 0 and isinstance(obj, dict) and obj.get("link_back_verified") is True:
+        receipt_after = _receipt_state(conn, job_id, step)
+        artifact_after = _has_artifact(conn, job_id, step, "link-back")
+        if receipt_after != "complete" or not artifact_after:
+            return _recover_result(
+                "uncertain",
+                "uncertain: step 16 link-back exited 0 but read-back is receipt=%s artifact=%s"
+                % (receipt_after, artifact_after),
+                step=step, name=name, exit_code=0,
+                read_back={"receipt_state": receipt_after, "artifact": artifact_after})
+        return _recover_result(
+            "completed",
+            "completed: executed step 16 link-back for %s; field write-back verified "
+            "with read-back, artifact recorded, receipt complete, exit 0" % job_id,
+            step=step, name=name, exit_code=0,
+            read_back={"link_back_verified": True, "receipt_state": "complete",
+                       "artifact": True})
+    detail = _short_text(err or out)
+    if rc == 4 and "read-back" not in detail.lower():
+        status = "refused"
+    else:
+        status = "uncertain"
+    return _recover_result(
+        status,
+        "%s: step 16 link-back exited %s%s"
+        % (status, rc, (": " + detail) if detail else ""),
+        step=step, name=name, exit_code=rc)
+
+
+def _job_preset(conn, job):
+    preset = None
+    if _table_exists(conn, "podcast_job_payloads"):
+        row = conn.execute(
+            "SELECT payload_json FROM podcast_job_payloads WHERE job_id = ?",
+            (_text(job.get("job_id")),),
+        ).fetchone()
+        if row is not None and row["payload_json"]:
+            try:
+                payload = json.loads(row["payload_json"])
+            except ValueError:
+                payload = None
+            if isinstance(payload, dict) and payload.get("preset") in (
+                    "interview", "solo", "season_strategy", "episode_asset_pack"):
+                preset = payload.get("preset")
+    if preset:
+        return preset
+    if _text(job.get("mode")) == "interview_style_podcast":
+        return "interview"
+    return "solo"
+
+
+def _required_media_assets(conn, job):
+    preset = _job_preset(conn, job)
+    required = ["cover", "mp3"]
+    if preset == "interview":
+        required.append("teaser")
+    return preset, required
+
+
+def _local_asset_path(job_dir, asset):
+    """Bounded local lookup for one missing Step 14 asset. Fails closed."""
+    if asset == "cover":
+        receipt = _read_json_quiet(os.path.join(job_dir, "cover-receipt.json"))
+        if isinstance(receipt, dict):
+            raw = _text(receipt.get("cover_path"))
+            if raw:
+                path = raw if os.path.isabs(raw) else os.path.join(job_dir, raw)
+                if os.path.isfile(path):
+                    return os.path.abspath(path), ""
+    try:
+        names = sorted(os.listdir(job_dir))
+    except OSError:
+        names = []
+    exts = MEDIA_ASSET_EXTENSIONS[asset]
+    candidates = [n for n in names
+                  if not n.startswith(".") and n.lower().endswith(exts)
+                  and os.path.isfile(os.path.join(job_dir, n))]
+    if len(candidates) != 1:
+        keyword = {"cover": "cover", "teaser": "teaser"}.get(asset)
+        if keyword:
+            narrowed = [n for n in candidates if keyword in n.lower()]
+            if len(narrowed) == 1:
+                candidates = narrowed
+    if len(candidates) == 1:
+        return os.path.abspath(os.path.join(job_dir, candidates[0])), ""
+    if not candidates:
+        return None, "no local %s file in the job folder" % asset
+    return None, "more than one local %s file in the job folder" % asset
+
+
+def _recover_resume_upload(conn, case, job, db_path, state_dir):
+    step = RECOVER_TARGETS["resume_upload"][0]
+    name = STEP_NAMES[step]
+    job_id = _text(job.get("job_id"))
+    handoff = case.get("handoff")
+    kind = _text(case.get("kind"))
+    failed_step = _text(job.get("failed_step"))
+    if not (handoff in (6, 7) or kind == "resume_upload" or failed_step == step):
+        return _recover_result(
+            "refused", "refused: case does not owe step 14 Store media; nothing redone",
+            step=step, name=name)
+    case_contact = _text(case.get("contact_id"))
+    job_contact = _text(job.get("contact_id"))
+    if case_contact and job_contact and case_contact != job_contact:
+        return _recover_result(
+            "refused", "refused: case contact does not match the job guest; nothing redone",
+            step=step, name=name)
+    preset, required = _required_media_assets(conn, job)
+    missing = [a for a in required if not _text(job.get(MEDIA_ASSET_URL_FIELDS[a]))]
+    if not missing:
+        return _recover_result(
+            "already_complete",
+            "already complete: all required media outputs are recorded for %s; "
+            "nothing redone" % job_id, step=step, name=name,
+            read_back={"required": required})
+    job_dir = os.path.join(state_dir, "jobs", job_id)
+    paths = {}
+    for asset in missing:
+        path, why = _local_asset_path(job_dir, asset)
+        if path is None:
+            return _recover_result(
+                "refused",
+                "refused: cannot locate the missing %s asset for step 14: %s; "
+                "nothing uploaded" % (asset, why), step=step, name=name)
+        paths[asset] = path
+    client_name = " ".join(
+        p for p in (_text(job.get("submitter_first_name")),
+                    _text(job.get("submitter_last_name"))) if p)
+    title = _text(job.get("episode_title"))
+    location_id = _text(job.get("location_id"))
+    mode = _text(job.get("mode"))
+    if not client_name or not title or not location_id or not mode:
+        return _recover_result(
+            "refused",
+            "refused: cannot build the step 14 upload job file; missing client name, "
+            "episode title, location or mode", step=step, name=name)
+    upload_script = os.path.join(_scripts_dir(), "caf", "media_upload", "upload_media.py")
+    if not os.path.isfile(upload_script):
+        return _recover_result("refused", "refused: media upload script missing; "
+                               "nothing redone", step=step, name=name)
+    receipt_before = _receipt_state(conn, job_id, step)
+    if receipt_before is None:
+        status, detail = _begin_receipt(db_path, job_id, step)
+        if status:
+            return _recover_result(status, status + ": " + detail, step=step, name=name)
+        receipt_before = _receipt_state(conn, job_id, step)
+    upload_job = {
+        "job_id": job_id, "mode": mode, "preset": preset,
+        "client_name": client_name, "episode_title": title,
+        "location_id": location_id,
+    }
+    for asset in missing:
+        upload_job[MEDIA_ASSET_PATH_KEYS[asset]] = paths[asset]
+    job_file = os.path.join(job_dir, "step-14-resume-upload-job.json")
+    try:
+        os.makedirs(job_dir, exist_ok=True)
+        with open(job_file, "w", encoding="utf-8") as fh:
+            json.dump(upload_job, fh, ensure_ascii=False, sort_keys=True)
+    except OSError as exc:
+        return _recover_result(
+            "refused", "refused: cannot write the single-asset step 14 job file: %s"
+            % type(exc).__name__, step=step, name=name)
+    argv = [sys.executable, upload_script, "store", "--job", job_file,
+            "--required", ",".join(missing)]
+    rc, out, err, why = _run_cmd(argv, cwd=_scripts_dir())
+    obj = _parse_json_out(out)
+    if rc is None:
+        return _recover_result("uncertain",
+                               "uncertain: step 14 media store could not run: " + why,
+                               step=step, name=name)
+    if rc != 0:
+        detail = _short_text(err or out)
+        if isinstance(obj, dict):
+            pieces = [_text(obj.get("error")), _text(obj.get("detail"))[:160]]
+            detail = _short_text(": ".join(p for p in pieces if p)) or detail
+        status = "refused" if rc in (1, 2, 3) else "uncertain"
+        return _recover_result(
+            status,
+            "%s: step 14 media store exited %s%s"
+            % (status, rc, (": " + detail) if detail else ""),
+            step=step, name=name, exit_code=rc)
+    assets = obj.get("assets") if isinstance(obj, dict) else None
+    uploaded = {}
+    if isinstance(assets, dict):
+        for asset in missing:
+            info = assets.get(asset)
+            if isinstance(info, dict) and _text(info.get("url")) \
+                    and info.get("reachable") is True:
+                uploaded[asset] = _text(info.get("url"))
+    if set(uploaded) != set(missing):
+        return _recover_result(
+            "uncertain",
+            "uncertain: step 14 media store exited 0 without a verified URL for: %s"
+            % ", ".join(a for a in missing if a not in uploaded),
+            step=step, name=name, exit_code=0,
+            read_back={"uploaded": sorted(uploaded)})
+    for asset in missing:
+        field = MEDIA_ASSET_URL_FIELDS[asset]
+        rc2, _obj2, detail2 = _state_writer_call(db_path, [
+            "output", "--job-id", job_id, "--field", field,
+            "--value", uploaded[asset]])
+        if rc2 is None or rc2 != 0:
+            return _recover_result(
+                "uncertain",
+                "uncertain: step 14 upload succeeded but output %s was not recorded: %s"
+                % (field, detail2), step=step, name=name, exit_code=rc,
+                read_back={"uploaded": sorted(uploaded)})
+    evidence_path = os.path.join(job_dir, "step-14-resume-upload-result.json")
+    try:
+        with open(evidence_path, "w", encoding="utf-8") as fh:
+            json.dump({"job_id": job_id, "step": step, "exit_code": rc,
+                       "required": missing, "assets": assets},
+                      fh, ensure_ascii=False, sort_keys=True)
+    except OSError as exc:
+        return _recover_result(
+            "uncertain",
+            "uncertain: step 14 upload succeeded but evidence file write failed: %s"
+            % type(exc).__name__, step=step, name=name, exit_code=rc)
+    if receipt_before != "complete":
+        rc3, _obj3, detail3 = _state_writer_call(db_path, [
+            "receipt", "complete", "--job-id", job_id, "--step", step,
+            "--action", RECEIPT_ACTIONS[step],
+            "--idempotency-key", _receipt_key(job_id, step),
+            "--result-file", evidence_path])
+        if rc3 is None or rc3 != 0:
+            return _recover_result(
+                "uncertain",
+                "uncertain: step 14 upload and outputs succeeded but receipt "
+                "completion failed: %s" % detail3, step=step, name=name, exit_code=rc,
+                read_back={"uploaded": sorted(uploaded)})
+    fresh = _read_job(conn, job_id) or {}
+    mismatched = [a for a in missing
+                  if _text(fresh.get(MEDIA_ASSET_URL_FIELDS[a])) != uploaded[a]]
+    if mismatched:
+        return _recover_result(
+            "uncertain",
+            "uncertain: step 14 upload exited 0 but job output read-back differs for: %s"
+            % ", ".join(mismatched), step=step, name=name, exit_code=rc,
+            read_back={"uploaded": sorted(uploaded)})
+    receipt_after = _receipt_state(conn, job_id, step)
+    if receipt_after != "complete":
+        return _recover_result(
+            "uncertain",
+            "uncertain: step 14 upload finished but receipt read-back is %s" % receipt_after,
+            step=step, name=name, exit_code=rc,
+            read_back={"uploaded": sorted(uploaded), "receipt_state": receipt_after})
+    note = "" if receipt_before != "complete" else " (receipt was already complete)"
+    return _recover_result(
+        "completed",
+        "completed: executed step 14 Store media for missing asset(s) %s of %s; "
+        "uploaded and verified, outputs recorded and read back, receipt complete%s, exit 0"
+        % (", ".join(missing), job_id, note),
+        step=step, name=name, exit_code=0,
+        read_back={"assets": sorted(uploaded), "receipt_state": "complete"})
+
+
+def _guest_contacts(conn, job):
+    guests = set()
+    job_id = _text(job.get("job_id"))
+    if _table_exists(conn, "podcast_speakers"):
+        try:
+            rows = conn.execute(
+                "SELECT DISTINCT contact_id FROM podcast_speakers WHERE job_id = ? "
+                "AND lower(role) = 'guest' AND COALESCE(CAST(included AS INTEGER), 1) <> 0",
+                (job_id,),
+            ).fetchall()
+            for row in rows:
+                cid = _text(row["contact_id"])
+                if cid:
+                    guests.add(cid)
+        except sqlite3.OperationalError:
+            pass
+    cid = _text(job.get("contact_id"))
+    if cid:
+        guests.add(cid)
+    return guests
+
+
+def _recover_resend_delivery(conn, case, job, db_path, state_dir):
+    step = RECOVER_TARGETS["resend_delivery"][0]
+    name = STEP_NAMES[step]
+    job_id = _text(job.get("job_id"))
+    handoff = case.get("handoff")
+    kind = _text(case.get("kind"))
+    failed_step = _text(job.get("failed_step"))
+    # Authorization is the operator recover request (by is required in
+    # cmd_recover) on an unresolved case; the delivery rows, mode, guest
+    # identity and step 16 proof below are the safety evidence.
+    if not (handoff == 9 or kind in ("resend_delivery", "delivery_failed")
+            or failed_step in ("17", "18")):
+        return _recover_result(
+            "refused", "refused: case does not owe a guest delivery resend; nothing redone",
+            step=step, name=name)
+    if _text(job.get("mode")) != "interview_style_podcast":
+        return _recover_result(
+            "refused",
+            "refused: no safe per-contact sender for this job: workflow enrollment "
+            "applies to Interview mode only", step=step, name=name)
+    rows = _read_deliveries(conn, job_id=job_id)
+    failed_guests = sorted(set(
+        _text(r.get("contact_id")) for r in rows
+        if _text(r.get("state")) in ("failed", "unconfirmed")
+        and _text(r.get("contact_id"))))
+    # A guest who already has a delivered row on any channel is reached; never
+    # resend to them.
+    delivered_guests = set(
+        _text(r.get("contact_id")) for r in rows
+        if _text(r.get("state")) == "delivered" and _text(r.get("contact_id")))
+    failed_guests = [g for g in failed_guests if g not in delivered_guests]
+    if not failed_guests:
+        return _recover_result(
+            "refused",
+            "refused: no failed or unconfirmed guest without a delivered channel "
+            "for %s; nothing sent" % job_id, step=step, name=name)
+    if len(failed_guests) > 1:
+        return _recover_result(
+            "refused",
+            "refused: more than one guest has a failed or unconfirmed delivery; "
+            "refusing to guess a recipient", step=step, name=name)
+    guest = failed_guests[0]
+    if guest not in _guest_contacts(conn, job):
+        return _recover_result(
+            "refused",
+            "refused: the failed or unconfirmed contact is not a guest on this job; "
+            "nothing sent", step=step, name=name)
+    permalink = _text(job.get("podbean_permalink"))
+    if not permalink:
+        return _recover_result(
+            "refused", "refused: enrollment gate not met: no Podbean permalink",
+            step=step, name=name)
+    if not _has_artifact(conn, job_id, "16", "link-back"):
+        return _recover_result(
+            "refused",
+            "refused: enrollment gate not met: no verified step 16 link-back artifact",
+            step=step, name=name)
+    enroll_script = os.path.join(_scripts_dir(), "caf", "enrollment", "enroll.py")
+    if not os.path.isfile(enroll_script):
+        return _recover_result("refused", "refused: enrollment script missing; nothing sent",
+                               step=step, name=name)
+    job_dir = os.path.join(state_dir, "jobs", job_id)
+    job_file = os.path.join(job_dir, "step-17-resend-enrollment-job.json")
+    enroll_job = {
+        "job_id": job_id, "mode": "interview_style_podcast",
+        "contact_id": guest, "location_id": _text(job.get("location_id")),
+        "podbean_permalink": permalink, "field_writeback_verified": True,
+    }
+    try:
+        os.makedirs(job_dir, exist_ok=True)
+        with open(job_file, "w", encoding="utf-8") as fh:
+            json.dump(enroll_job, fh, ensure_ascii=False, sort_keys=True)
+    except OSError as exc:
+        return _recover_result(
+            "refused",
+            "refused: cannot write the per-contact enrollment job file: %s"
+            % type(exc).__name__, step=step, name=name)
+    state_file = os.path.join(state_dir, "ghl-state.json")
+    argv = [sys.executable, enroll_script, "enroll", "--job", job_file,
+            "--state", state_file]
+    rc, out, err, why = _run_cmd(argv)
+    obj = _parse_json_out(out)
+    if rc is None:
+        return _recover_result("uncertain",
+                               "uncertain: per-contact enrollment could not run: " + why,
+                               step=step, name=name)
+    if rc == 0 and isinstance(obj, dict) and obj.get("enrolled") is True \
+            and obj.get("verified") is True:
+        workflows = obj.get("workflows") if isinstance(obj.get("workflows"), dict) else {}
+        actions = [_text(info.get("action")) for info in workflows.values()
+                   if isinstance(info, dict)]
+        if any(a in ("enroll", "apply_tag") for a in actions):
+            return _recover_result(
+                "completed",
+                "completed: executed resend_delivery for the single failed or "
+                "unconfirmed guest via the per-contact workflow enrollment path; "
+                "exit 0, enrollment verified by read-back",
+                step=step, name=name, exit_code=0,
+                read_back={"enrolled": True, "verified": True, "actions": actions})
+        return _recover_result(
+            "already_complete",
+            "already complete: the guest already has the workflow enrollment tag "
+            "(double-enrollment guard); no duplicate sent; exit 0",
+            step=step, name=name, exit_code=0,
+            read_back={"enrolled": True, "verified": True, "actions": actions})
+    detail = ""
+    if isinstance(obj, dict):
+        detail = _short_text(": ".join(
+            x for x in (_text(obj.get("error")), _text(obj.get("detail"))[:160]) if x))
+    if not detail:
+        detail = _short_text(err or out)
+    if rc in (2, 4, 7):
+        return _recover_result(
+            "refused",
+            "refused: per-contact enrollment exited %s%s"
+            % (rc, (": " + detail) if detail else ""),
+            step=step, name=name, exit_code=rc)
+    return _recover_result(
+        "uncertain",
+        "uncertain: per-contact enrollment exited %s%s"
+        % (rc, (": " + detail) if detail else ""),
+        step=step, name=name, exit_code=rc)
+
+
+def _recover_dispatch(conn, action, case, db_path, state_dir):
+    job_id = _text(case.get("job_id"))
+    if not job_id:
+        return _recover_result("refused", "refused: case has no job bound; nothing redone")
+    job = _read_job(conn, job_id)
+    if job is None:
+        return _recover_result("refused",
+                               "refused: case job %s not found; nothing redone" % job_id)
+    if action not in RECOVER_TARGETS:
+        return _recover_result("refused", "refused: unknown recover action; nothing redone")
+    if action == "refresh_link":
+        return _recover_refresh_link(conn, case, job, db_path, state_dir)
+    if action == "resume_upload":
+        return _recover_resume_upload(conn, case, job, db_path, state_dir)
+    return _recover_resend_delivery(conn, case, job, db_path, state_dir)
 
 
 def cmd_recover(conn, args):
@@ -2581,7 +3143,9 @@ def cmd_recover(conn, args):
         )
         claimed = _read_case(conn, case_id)
 
-    result = _recover_dispatch(action, claimed, _resolve_db_path(args.db_path))
+    result = _recover_dispatch(conn, action, claimed,
+                               _resolve_db_path(args.db_path),
+                               _resolve_state_dir(args.state_dir))
 
     with _immediate(conn):
         current = _read_case(conn, case_id)
@@ -2594,8 +3158,10 @@ def cmd_recover(conn, args):
         final = _read_case(conn, case_id)
     out = {
         "ok": bool(result["ok"]), "command": "recover", "case_id": case_id,
-        "action": action, "by": by, "step": result.get("step"),
-        "name": result.get("name"), "step_command": result.get("command"),
+        "action": action, "by": by, "status": result.get("status"),
+        "step": result.get("step"), "name": result.get("name"),
+        "exit_code": result.get("exit_code"),
+        "read_back": result.get("read_back"),
         "outcome": result["outcome"], "case": final,
     }
     if not result["ok"]:
