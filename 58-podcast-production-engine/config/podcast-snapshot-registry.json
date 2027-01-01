@@ -15,10 +15,10 @@
       "superseded_by": "v2"
     },
     "v2": {
-      "snapshot_id": null,
+      "snapshot_id": "IEmFFkIngiskcfJk9MH6",
       "cut_from": "CjxATjhv9Gt21qSqURIt",
-      "status": "pending",
-      "blocked_on": ["GK-01/U63"],
+      "status": "cut-pending-n8n-confirm",
+      "blocked_on": [],
       "superseded_by": null,
       "note": "Per GK-05 spec Deps: cut AFTER GK-01/U63 (publish-path fix) lands, so the golden snapshot bakes in the fix rather than the known image_url=null bug. U63 is operator-gated/deferred as of this build (2 of 3 legs blocked, branch skill6-v2/U63) -- see LEDGER U63. Do not cut v2, and do not flip 'current' to v2, until U63 clears. Once Trevor cuts the snapshot live in GHL (Settings -> Snapshots -- no public create API exists for this, per PODCAST-SNAPSHOT-BUILD-MANIFEST.md Section I Phase 5), record the id with: scripts/confirm-podcast-snapshot.py --record-snapshot v2 <snapshot_id>."
     }
