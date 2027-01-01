@@ -67,9 +67,9 @@ The respondent's transparency answer (their number-one current struggle, stored 
 
 ## FISH AUDIO TAG TENDENCIES AND MANDATORY LOCATIONS
 
-Palette tendencies for this engine (square-bracket S2.1 Pro syntax; the tagging module owns the canonical palette and density law): favor [emphasis], [firm], [building intensity], and [pause] before verdicts. The respondent's stated speaking tone still governs the overall palette; these are the engine's leanings.
+Palette tendencies for this engine (Drama 3 direction syntax; the tagging module owns the canonical palette and density law): favor [emphasis], [firm], [building intensity], and [pause] before verdicts. The respondent's stated speaking tone still governs the overall palette; these are the engine's leanings.
 
-Mandatory tag locations for this arc: the cold open (set a firm, building register), each transition between the six beats, [pause] immediately before The Surprising Verdict, an energy shift on each thesis-refrain repetition so the drumbeat reads, a [pause] before each preemptive objection kill in The Escalating Evidence Waves, and a rising build into the final decisive line of The Closing Argument. Density roughly one tag every two to five sentences, concentrated at these pivots. Tags are excluded from the spoken word count and must stay short.
+Mandatory tag locations for this arc: the cold open (set a firm, building register), each transition between the six beats, [pause] immediately before The Surprising Verdict, an energy shift on each thesis-refrain repetition so the drumbeat reads, a [pause] before each preemptive objection kill in The Escalating Evidence Waves, and a rising build into the final decisive line of The Closing Argument. Density roughly one tag every two to three sentences, concentrated at these pivots. Tags are excluded from the spoken word count and must stay short.
 
 ## MODE INTERACTION
 
@@ -100,7 +100,7 @@ FORBIDDEN NAMES (Tier 1 check 10): this engine is modeled on a real, well-known 
 
 ## WORKED-EXAMPLE CALIBRATION
 
-CALIBRATION ONLY. The passage below is a target-voice sample of beat 1 (The Confession Open) and the first thesis-refrain seed, with correct S2.1 Pro tag placement, on an illustrative topic. It exists so the writer can hear the engine before drafting. Never copy its wording, its topic, or its phrasing into a real episode. Every real episode is built fresh from the respondent's own material. Illustrative topic, used for calibration only: the assumption that being reachable around the clock is what makes you valuable at work.
+CALIBRATION ONLY. The passage below is a target-voice sample of beat 1 (The Confession Open) and the first thesis-refrain seed, with correct Drama 3 direction placement, on an illustrative topic. It exists so the writer can hear the engine before drafting. Never copy its wording, its topic, or its phrasing into a real episode. Every real episode is built fresh from the respondent's own material. Illustrative topic, used for calibration only: the assumption that being reachable around the clock is what makes you valuable at work.
 
 [firm, building] Almost everything you have been told about being available is a trap. [pause] And the people who taught it to you are not the ones paying for it. You are.
 

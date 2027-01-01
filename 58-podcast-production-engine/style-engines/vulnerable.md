@@ -68,9 +68,9 @@ The respondent's transparency answer (their number-one current struggle, stored 
 
 ## FISH AUDIO TAG TENDENCIES AND MANDATORY LOCATIONS
 
-Palette tendencies for this engine (square-bracket S2.1 Pro syntax; the tagging module owns the canonical palette and density law): favor [soft], [gentle], [voice trembling slightly], and [long pause], with [light laugh] as pressure release. The respondent's stated speaking tone still governs the overall palette; these are the engine's leanings.
+Palette tendencies for this engine (Drama 3 direction syntax; the tagging module owns the canonical palette and density law): favor [soft], [gentle], [voice trembling slightly], and [long pause], with [light laugh] as pressure release. The respondent's stated speaking tone still governs the overall palette; these are the engine's leanings.
 
-Mandatory tag locations for this arc: the cold open (set a soft, intimate register), each transition between the seven beats, [long pause] and a soft tag on the definition drop in The Unraveling, a [pause] before The One Variable Reveal payoff, the softest register on the transparency admission in The Breakdown And Surrender with a [light laugh] as relief just after, and a rising-but-gentle build across The Benediction Close that lands on a quiet final tag. Density roughly one tag every two to five sentences, concentrated at these pivots. Tags are excluded from the spoken word count and must stay short.
+Mandatory tag locations for this arc: the cold open (set a soft, intimate register), each transition between the seven beats, [long pause] and a soft tag on the definition drop in The Unraveling, a [pause] before The One Variable Reveal payoff, the softest register on the transparency admission in The Breakdown And Surrender with a [light laugh] as relief just after, and a rising-but-gentle build across The Benediction Close that lands on a quiet final tag. Density roughly one tag every two to three sentences, concentrated at these pivots. Tags are excluded from the spoken word count and must stay short.
 
 ## MODE INTERACTION
 
@@ -99,7 +99,7 @@ FORBIDDEN NAMES (Tier 1 check 10): this engine is modeled on a real, well-known 
 
 ## WORKED-EXAMPLE CALIBRATION
 
-CALIBRATION ONLY. The passage below is a target-voice sample of beat 1 (The Disarming Open) with correct S2.1 Pro tag placement, on an illustrative topic. It exists so the writer can hear the engine before drafting. Never copy its wording, its topic, or its phrasing into a real episode. Every real episode is built fresh from the respondent's own material. Illustrative topic, used for calibration only: learning to let yourself be seen after a lifetime of having it all handled.
+CALIBRATION ONLY. The passage below is a target-voice sample of beat 1 (The Disarming Open) with correct Drama 3 direction placement, on an illustrative topic. It exists so the writer can hear the engine before drafting. Never copy its wording, its topic, or its phrasing into a real episode. Every real episode is built fresh from the respondent's own material. Illustrative topic, used for calibration only: learning to let yourself be seen after a lifetime of having it all handled.
 
 [soft] A while back, someone I trust looked at me across a table and asked a question I still have not fully recovered from. [pause] They said, when was the last time you let anybody see you struggle? [gentle] And I did what I always do. I smiled. I said something that sounded wise. I moved us both on to safer ground.
 
