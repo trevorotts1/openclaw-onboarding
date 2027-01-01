@@ -1,0 +1,27 @@
+{
+ "name": "cc-watchdog-cron-agent",
+ "was": "none (new test, 2027-01-01)",
+ "script": "scripts/ci/fast-guards.d/cc-watchdog-cron-agent.sh",
+ "python311": true,
+ "suite": "updater",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "32-command-center-setup/scripts/run-full-install.sh",
+    "23-ai-workforce-blueprint/scripts/core_roster.py",
+    "tests/unit/cc-watchdog-cron-agent.test.sh",
+    "scripts/ci/fast-guards.d/cc-watchdog-cron-agent.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "32-command-center-setup/scripts/run-full-install.sh",
+    "23-ai-workforce-blueprint/scripts/core_roster.py",
+    "tests/unit/cc-watchdog-cron-agent.test.sh",
+    "scripts/ci/fast-guards.d/cc-watchdog-cron-agent.sh"
+   ]
+  }
+ }
+}
