@@ -40,7 +40,7 @@ All sixteen are binary. Checks 1 to 11, 15, and 16 are deterministic string and 
 4. NO LABELS: no all-caps speaker prefix, no Intro or Host or Guest or Narrator label, no Music or SFX production cue.
 5. TITLE PLACEMENT: the word Title never precedes the title; a spoken title is woven into natural speech.
 6. SPEAKABLE CHARACTERS ONLY: no raw digits and no unspoken symbols in the spoken text; numbers, symbols, units, and abbreviations are written as spoken.
-7. TAG SYNTAX INTEGRITY: balanced, non-nested, non-empty delivery tags in the target model's delimiter, and no tag wearing the other model's delimiter.
+7. TAG SYNTAX INTEGRITY: balanced, non-nested, non-empty delivery tags in the target model's delimiter, and no tag wearing the other model's delimiter. For Drama 3 this also covers the seven paired word tags (each opened and closed inside one paragraph and one speaker turn, never nested) and the speaker tags (each inside the declared cast size).
 8. TAG-EXCLUDED WORD COUNT: the spoken word count with tags stripped falls inside the target band (roughly 980 to 2100 words for a seven to fifteen minute episode at 140 words per minute).
 9. WORD-COUNT HONESTY: the reported spoken count equals the true stripped count exactly; misreporting is an absolute failure.
 10. FORBIDDEN NAMES: none of the four reference speakers, their books, or their talks appear anywhere.
