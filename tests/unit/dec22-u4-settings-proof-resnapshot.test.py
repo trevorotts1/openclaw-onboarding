@@ -30,6 +30,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -135,6 +136,33 @@ class ProofTolerance(unittest.TestCase):
         ok, why = self.mod._prove_settings(before, after, set())
         self.assertFalse(ok)
         self.assertIn("systemPrompt", why)
+
+    # ── updater CEO tool gate on the router ──────────────────────────────
+    def test_updater_ceo_gate_on_main_passes_and_any_other_change_fails(self):
+        lib = (REPO / "hooks" / "lib-ceo-tool-gate.sh").read_text()
+        def arr(name):
+            body = lib.split("\n%s=(" % name, 1)[1]
+            body = "\n".join(line.split("#")[0] for line in body.splitlines()).split(")", 1)[0]
+            return re.findall(r'"([^"]+)"', body)
+        self.assertEqual(list(self.mod._GATE_ALLOW), arr("CEO_GATE_ALLOW_TOOLS"))
+        self.assertEqual(list(self.mod._GATE_PROVIDERS), arr("CEO_GATE_MCP_PROVIDERS"))
+        gate = {"deny": [p + "__*" for p in self.mod._GATE_PROVIDERS],
+                "allow": list(self.mod._GATE_ALLOW),
+                "byProvider": {p: {"deny": ["*"]} for p in self.mod._GATE_PROVIDERS}}
+        bare = {"name": "X", "workspace": "/w"}
+        gated = dict(bare, subagents={"allowAgents": ["*"]}, tools=gate)
+        def proof(aid, b, a):
+            return self.mod._prove_settings(_entries_cfg({aid: b}), _entries_cfg({aid: a}), set())
+        self.assertTrue(*proof("main", bare, gated))
+        for label, aid, b, a in (
+                ("not a router", "dept-plain", bare, gated),
+                ("extra tool", "main", bare, dict(gated, tools=dict(gate, allow=gate["allow"] + ["browser"]))),
+                ("gate missing a deny", "main", bare, dict(gated, tools=dict(gate, deny=[]))),
+                ("narrow allowAgents", "main", bare, dict(gated, subagents={"allowAgents": ["y"]})),
+                ("client tools replaced", "main", dict(bare, tools={"deny": ["exec"]}), gated),
+                ("plus another field", "main", bare, dict(gated, workspace="/elsewhere"))):
+            with self.subTest(label):
+                self.assertFalse(proof(aid, b, a)[0])
 
     # ── kept three package rename ────────────────────────────────────────
     def test_kept_podcast_package_rename_is_allowed(self):
