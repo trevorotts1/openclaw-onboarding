@@ -532,10 +532,10 @@
       "id": "D01",
       "file": "36-ghl-mcp-setup/ghl-mcp-setup-full.md",
       "lines": [
-        988,
-        991,
-        1030,
-        1031
+        987,
+        990,
+        1029,
+        1030
       ],
       "evidence_pattern": "create_opportunity|get_forms|get_form_submissions|ghl_get_surveys|ghl_trigger_workflow|ghl_publish_workflow",
       "former": "Historical community tool catalog (domain coverage: opportunities, forms, surveys, workflows)",
@@ -588,8 +588,8 @@
       "id": "D02",
       "file": "36-ghl-mcp-setup/GHL-LOOKUP-SOP.md",
       "lines": [
-        239,
-        240
+        240,
+        241
       ],
       "evidence_pattern": "ghl_create_workflow|ghl_update_workflow_actions",
       "former": "Historical community workflow authoring tools",
