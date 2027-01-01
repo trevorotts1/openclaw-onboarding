@@ -8,7 +8,9 @@ import importlib.util
 import sys
 from pathlib import Path
 
-_IMPL = Path(__file__).resolve().parents[2] / "79-signature-order-form/scripts/order_bumps.py"
+_IMPL_REL = "79-signature-order-form/scripts/order_bumps.py"
+_SKILLS = Path(__file__).resolve().parents[1]  # installed: flat skills root; repo: <repo>/skills
+_IMPL = (_SKILLS / _IMPL_REL) if (_SKILLS / _IMPL_REL).is_file() else (_SKILLS.parent / _IMPL_REL)
 _NAME = "_impl_order_bumps"
 _mod = sys.modules.get(_NAME)
 if _mod is None:
