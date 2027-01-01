@@ -1,0 +1,29 @@
+{
+ "name": "master-files-selector",
+ "was": "none (new test, 2027-01-01)",
+ "script": "scripts/ci/fast-guards.d/master-files-selector.sh",
+ "python311": true,
+ "suite": "updater",
+ "events": {
+  "push": {
+   "branches": null,
+   "paths": [
+    "lib-shared.sh",
+    "36-ghl-mcp-setup/qc-ghl-mcp-setup.sh",
+    "platform/common.sh",
+    "tests/unit/master-files-selector.test.sh",
+    "scripts/ci/fast-guards.d/master-files-selector.sh"
+   ]
+  },
+  "pull_request": {
+   "branches": null,
+   "paths": [
+    "lib-shared.sh",
+    "36-ghl-mcp-setup/qc-ghl-mcp-setup.sh",
+    "platform/common.sh",
+    "tests/unit/master-files-selector.test.sh",
+    "scripts/ci/fast-guards.d/master-files-selector.sh"
+   ]
+  }
+ }
+}

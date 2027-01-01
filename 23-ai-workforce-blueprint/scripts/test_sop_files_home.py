@@ -428,6 +428,46 @@ class TestAgreesWithDepartmentStep(Base):
         self.assertEqual(rc, 0, out)
         self.assertIn("to_move=0 unknown_home=0", out)
 
+    def test_client_spelled_specialty_folder_in_home_stays_put(self):
+        # department_groups.normalise_identity's client spellings
+        # (social_media, dept-sales, General-Task) name the same specialty
+        # folder: in its home department it is in_home, whatever the file name.
+        for rel in ("marketing-growth/social_media/post-research.md",
+                    "operations-delivery/General-Task/sop-research.md",
+                    "operations-delivery/general_task/sop-research.md",
+                    "sales-partnerships/dept-sales/rep-research.md"):
+            self.write(rel, "### SOP 1\n%s\n" % rel)
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("in_home=4 to_move=0 unknown_home=0", out)
+        rc, out = self.apply()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("moved=0", out)
+
+    def test_client_spelled_specialty_folder_moves_then_holds(self):
+        # Mover, then department step, then mover again: a client-spelled folder
+        # in the wrong department moves home once; the second mover moves 0.
+        self.write("leadership-planning/social_media/post-research.md", "### SOP 1\nx\n")
+        self.write("sales-partnerships/General-Task/sop-research.md", "### SOP 1\ny\n")
+        rc, out = self.check()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("WOULD MOVE leadership-planning/social_media/post-research.md -> "
+                      "marketing-growth/social_media/post-research.md", out)
+        self.assertIn("WOULD MOVE sales-partnerships/General-Task/sop-research.md -> "
+                      "operations-delivery/General-Task/sop-research.md", out)
+        self.assertEqual(self.apply()[0], 0)
+        spec_ = importlib.util.spec_from_file_location("cer_under_test", str(HERE / "core_ceo_repair.py"))
+        cer = importlib.util.module_from_spec(spec_)
+        spec_.loader.exec_module(cer)
+        with redirect_stdout(io.StringIO()):
+            cer.consolidate_homes(pathlib.Path(self.tmp.name), self.root)
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("to_move=0 unknown_home=0", out)
+        rc, out = self.apply()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("moved=0", out)
+
 
 class TestUndoKeepsClientWrites(Base):
     """F3+F4: the undo destroys nothing and restores pre-run bytes on disk.
