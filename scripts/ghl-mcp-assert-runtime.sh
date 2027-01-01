@@ -279,6 +279,46 @@ PYEOF
   return 1
 }
 
+# ── listener OWNER identity (same rule as ghl-mcp-autostart.sh) ──────────────
+# A LISTEN socket on the configured port is the GHL MCP only when its owner is
+# THIS install: its command line carries one of THIS install's launch paths, or
+# a legacy RELATIVE launch (`node dist/main.js`, `bash ./.ghl-mcp-launch.sh`)
+# whose cwd is inside $MCP_DIR. Any other program on that port (a client's own
+# app) is reported and left alone, never called a live GHL MCP.
+_listener_pids_for_port() {  # <port> -> pids from lsof; empty = owner undeterminable
+  command -v lsof >/dev/null 2>&1 || return 0
+  lsof -nP -iTCP:"$1" -sTCP:LISTEN -Fp 2>/dev/null | sed -n 's/^p//p' | LC_ALL=C sort -u
+}
+
+_pid_cwd() {  # <pid> -> cwd, empty when unreadable
+  local _p="$1" _c=""
+  if [ -e "/proc/$_p/cwd" ]; then _c="$(readlink "/proc/$_p/cwd" 2>/dev/null || true)"; fi
+  if [ -z "$_c" ] && command -v lsof >/dev/null 2>&1; then
+    _c="$(lsof -a -p "$_p" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+  fi
+  printf '%s' "$_c"
+}
+
+_pid_is_ghl_mcp() {  # <pid>: 0 = ours, 1 = other program, 2 = owner unreadable
+  local _p="$1" _cmd _pat _cwd _base
+  _cmd="$(ps -o command= -p "$_p" 2>/dev/null || true)"
+  [ -n "$_cmd" ] || return 2
+  for _pat in "$MCP_DIR/dist/main.js" "$MCP_DIR/$LAUNCHER_NAME" "$MCP_DIR/$SUPERVISE_NAME"; do
+    [ -n "$_pat" ] || continue
+    case "$_cmd" in *"$_pat"*) return 0 ;; esac
+  done
+  case "$_cmd" in
+    *dist/main.js*|*"$LAUNCHER_NAME"*|*"$SUPERVISE_NAME"*)
+      _cwd="$(_pid_cwd "$_p")"
+      if [ -n "$_cwd" ] && [ -n "$MCP_DIR" ]; then
+        _base="$MCP_DIR"
+        command -v ghl_mcp_canon_dir >/dev/null 2>&1 && { _base="$(ghl_mcp_canon_dir "$MCP_DIR")"; _cwd="$(ghl_mcp_canon_dir "$_cwd")"; }
+        case "${_cwd%/}/" in "${_base%/}/"*) return 0 ;; esac
+      fi ;;
+  esac
+  return 1
+}
+
 _receipt_field() {  # _receipt_field <receipt-file> <key> — dotted path, strings/lists
   local file="$1" key="$2"
   if command -v python3 >/dev/null 2>&1; then
@@ -485,12 +525,23 @@ _HISTORY=0
 # A listener ALONE can be a community service that was started by hand after
 # its files were removed. Probe the configured port (from the pin, if one is
 # delivered) before declaring NOT_APPLICABLE. A box with nothing on that port
-# still exits 2, so this cannot turn a fresh install into a failure.
+# still exits 2, so this cannot turn a fresh install into a failure. Only THIS
+# install's own process counts: another program on the port is not history.
 if [ "$_HISTORY" = "0" ] && [ -n "$_PIN_FILE" ]; then
   _EARLY_PORT="$(sed -n 's/^GHL_MCP_PORT=//p' "$_PIN_FILE" 2>/dev/null | tr -d '"' | head -1)"
   [ -n "$_EARLY_PORT" ] || _EARLY_PORT=8765
   if _EARLY_ADDRS="$(_bind_addrs_for_port "$_EARLY_PORT")" && [ -n "$_EARLY_ADDRS" ]; then
-    _HISTORY=1
+    _EARLY_PIDS="$(_listener_pids_for_port "$_EARLY_PORT")"
+    _EARLY_OURS=0
+    if [ -z "$_EARLY_PIDS" ]; then
+      _EARLY_OURS=1   # owner undeterminable (no lsof pid): strict as before
+    else
+      for _ep in $_EARLY_PIDS; do
+        _pid_is_ghl_mcp "$_ep"
+        if [ "$?" != "1" ]; then _EARLY_OURS=1; break; fi
+      done
+    fi
+    [ "$_EARLY_OURS" = "1" ] && _HISTORY=1
   fi
 fi
 
@@ -889,6 +940,28 @@ if [ "$_BIND_DETERMINED" != "0" ]; then
 elif [ -z "$_BIND_ADDRS" ]; then
   _info "nothing is LISTENING on :${EXPECT_PORT} (determined, not assumed) — there is no bind to expose. The community service is stopped."
 else
+  # Owner check first: only THIS install's own process counts as the community
+  # MCP. When lsof can name the pid and every listener is another program, the
+  # port is that program's business and this check neither fails nor passes a
+  # bind it does not own. No pid (ss / netstat / /proc fallback): strict as before.
+  _BIND_OTHER_ONLY=0
+  _BIND_OTHER=""
+  _BIND_OWNERS="$(_listener_pids_for_port "$EXPECT_PORT")"
+  if [ -n "$_BIND_OWNERS" ]; then
+    _BIND_OURS=0
+    for _lp in $_BIND_OWNERS; do
+      _pid_is_ghl_mcp "$_lp"; _lprc=$?
+      if [ "$_lprc" != "1" ]; then _BIND_OURS=1; break; fi
+      if [ -z "$_BIND_OTHER" ]; then
+        _lcmd="$(ps -o command= -p "$_lp" 2>/dev/null || true)"
+        _BIND_OTHER="${_lcmd%% *} (pid $_lp)"
+      fi
+    done
+    [ "$_BIND_OURS" = "1" ] || _BIND_OTHER_ONLY=1
+  fi
+  if [ "$_BIND_OTHER_ONLY" = "1" ]; then
+    _info "port :${EXPECT_PORT} is held by another program (${_BIND_OTHER}), not the GHL MCP; left running"
+  else
   while IFS= read -r _addr; do
     [ -n "$_addr" ] && _identity "listener:tcp:$_addr on the configured port ${EXPECT_PORT}"
   done <<EOF
@@ -918,6 +991,7 @@ EOF
     *)
       _fail "listener on :${EXPECT_PORT} is bound to an address this gate does not recognise as loopback (observed: $(printf '%s' "$_BIND_ADDRS" | tr '\n' ' ')). An unrecognised bind on a CRM-credentialed, unauthenticated port is treated as exposed, never as fine — inspect it by hand." ;;
   esac
+  fi
 fi
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -951,7 +1025,7 @@ if [ -n "$_RECEIPT_FILE" ]; then
         _pass "retirement receipt at $_RECEIPT_FILE records final_state=VERIFIED_OFF"
         if [ -n "$_R_ARCHIVE" ]; then
           if [ ! -d "$_R_ARCHIVE" ]; then
-            _misconfigured "the receipt names archive.path=$_R_ARCHIVE, which does not exist — the archive cannot be verified."
+            _misconfigured "the receipt names archive.path=$_R_ARCHIVE, which does not exist — the archive cannot be verified. Re-archive and rewrite the receipt with: bash $OC_ROOT/scripts/ghl-mcp-autostart.sh --retire"
           else
             case "$_R_ARCHIVE" in
               "$MCP_DIR"|"$OC_ROOT"/mcp-servers/*|"$(ghl_mcp_data_parent)"/mcp-servers/*|"${HOME:-}"/mcp-servers/*)

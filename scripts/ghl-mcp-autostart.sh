@@ -194,6 +194,32 @@ report() {
   printf 'STATUS: ghl-mcp-autostart=%s %s\n' "$STATUS" "$*"
 }
 
+# ── Arguments — parsed BEFORE the path library so an unknown flag always
+# refuses with a non-zero exit and starts nothing, even on a box with a
+# missing/broken library. (An unknown flag used to fall through to START.)
+GHL_MCP_MODE="start"
+GHL_MCP_DRY_RUN=0
+for _ghl_arg in "$@"; do
+  case "$_ghl_arg" in
+    --retire|retire)             GHL_MCP_MODE="retire" ;;
+    --status|--inventory|status) GHL_MCP_MODE="status" ;;
+    --dry-run|-n)                GHL_MCP_DRY_RUN=1 ;;
+    --start|start)               GHL_MCP_MODE="start" ;;
+    --help|-h)
+      printf 'ghl-mcp-autostart.sh — the community GHL MCP is RETIRED.\n\n'
+      printf '  --retire [--dry-run]  inventory, archive, disable resurrection, stop, verify, receipt\n'
+      printf '  --status              report VERIFIED_OFF or the live surfaces (no changes)\n'
+      printf '  (no arguments)        refuses to start: this script never starts the service again\n'
+      exit 0 ;;
+    *)
+      printf '  [ghl-mcp-autostart] ERROR: unknown argument: %s\n' "$_ghl_arg" >&2
+      printf 'usage: ghl-mcp-autostart.sh [--retire [--dry-run] | --status | --help]\n' >&2
+      report "UNKNOWN_ARGUMENT" "(refusing unknown argument '$_ghl_arg' — usage: --retire [--dry-run] | --status | --help; nothing was started)"
+      exit 2 ;;
+  esac
+done
+unset _ghl_arg
+
 # ── Platform + paths: ONE derivation, shared with the runtime gate ───────────
 # scripts/lib/ghl-mcp-paths.sh owns platform detection, the OpenClaw root, the
 # Tier 2 install dir, the log dir and PM2_HOME. It used to be duplicated here
@@ -257,24 +283,6 @@ SECRETS_ENV="$OC_ROOT/secrets/.env"
 # There is no pkill/pgrep on a broad pattern ("ghl", "node", the port) and the
 # container/box is never touched.
 # ═══════════════════════════════════════════════════════════════════════════
-GHL_MCP_MODE="start"
-GHL_MCP_DRY_RUN=0
-for _ghl_arg in "$@"; do
-  case "$_ghl_arg" in
-    --retire|retire)             GHL_MCP_MODE="retire" ;;
-    --status|--inventory|status) GHL_MCP_MODE="status" ;;
-    --dry-run|-n)                GHL_MCP_DRY_RUN=1 ;;
-    --start|start)               GHL_MCP_MODE="start" ;;
-    --help|-h)
-      printf 'ghl-mcp-autostart.sh — the community GHL MCP is RETIRED.\n\n'
-      printf '  --retire [--dry-run]  inventory, archive, disable resurrection, stop, verify, receipt\n'
-      printf '  --status              report VERIFIED_OFF or the live surfaces (no changes)\n'
-      printf '  (no arguments)        refuses to start: this script never starts the service again\n'
-      exit 0 ;;
-    *) log "ignoring unknown argument: $_ghl_arg" ;;
-  esac
-done
-unset _ghl_arg
 
 RETIRE_LABEL="com.clawd.ghl-mcp"
 RETIRE_PROBE_LABEL="com.clawd.ghl-mcp-probe"
@@ -397,16 +405,37 @@ _ghl_pm2_home_with_app() {
 }
 
 # PIDs whose COMMAND LINE carries one of THIS INSTALL's exact paths. Never a
-# broad name: "ghl", "node" and the port are deliberately absent.
+# broad name: "ghl", "node" and the port are deliberately absent. A legacy
+# install ran `node dist/main.js` (or `bash ./.ghl-mcp-launch.sh`) RELATIVE to
+# the install dir: those match by basename ONLY when the pid's cwd is inside
+# THIS install dir, so a checkout elsewhere stays another program.
 _ghl_matched_pids() {
   command -v pgrep >/dev/null 2>&1 || return 0
-  local pat p cmd out=""
-  for pat in "$MCP_DIR/dist/main.js" "$MCP_DIR/.ghl-mcp-launch.sh" "$RETIRE_SUPERVISE"; do
+  local pat p cmd out="" cwd mcp_c
+  mcp_c="$MCP_DIR"
+  command -v ghl_mcp_canon_dir >/dev/null 2>&1 && mcp_c="$(ghl_mcp_canon_dir "$MCP_DIR")"
+  for pat in "$MCP_DIR/dist/main.js" "$MCP_DIR/.ghl-mcp-launch.sh" "$RETIRE_SUPERVISE" \
+             "dist/main.js" ".ghl-mcp-launch.sh" ".ghl-mcp-supervise.sh"; do
     [ -n "$pat" ] || continue
     for p in $(pgrep -f -- "$pat" 2>/dev/null || true); do
       case " $out " in *" $p "*) continue ;; esac
       cmd="$(ps -o command= -p "$p" 2>/dev/null || true)"
-      case "$cmd" in *"$pat"*) out="$out $p" ;; esac
+      [ -n "$cmd" ] || continue
+      case "$cmd" in
+        *"$MCP_DIR/dist/main.js"*|*"$MCP_DIR/.ghl-mcp-launch.sh"*|*"$RETIRE_SUPERVISE"*) out="$out $p"; continue ;;
+      esac
+      case "$cmd" in
+        *dist/main.js*|*.ghl-mcp-launch.sh*|*.ghl-mcp-supervise.sh*)
+          cwd=""
+          if [ -e "/proc/$p/cwd" ]; then cwd="$(readlink "/proc/$p/cwd" 2>/dev/null || true)"; fi
+          if [ -z "$cwd" ] && command -v lsof >/dev/null 2>&1; then
+            cwd="$(lsof -a -p "$p" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+          fi
+          if [ -n "$cwd" ] && [ -n "$mcp_c" ]; then
+            command -v ghl_mcp_canon_dir >/dev/null 2>&1 && cwd="$(ghl_mcp_canon_dir "$cwd")"
+            case "${cwd%/}/" in "${mcp_c%/}/"*) out="$out $p" ;; esac
+          fi ;;
+      esac
     done
   done
   printf '%s' "$out"
@@ -418,7 +447,9 @@ _ghl_matched_pids() {
 # port (the operator Mac's Freefall app on 8765) is "other:", reported but never a failure.
 # shortcut: the ss/netstat fallbacks below have no pid, so they still read any listener as the MCP.
 _ghl_listener_state() {
-  local o p cmd pat other=""
+  local o p cmd pat other="" cwd mcp_c
+  mcp_c="$MCP_DIR"
+  command -v ghl_mcp_canon_dir >/dev/null 2>&1 && mcp_c="$(ghl_mcp_canon_dir "$MCP_DIR")"
   if command -v lsof >/dev/null 2>&1; then
     o="$(lsof -nP -iTCP:"$RETIRE_PORT" -sTCP:LISTEN -Fp 2>/dev/null | sed -n 's/^p//p')"
     [ -n "$o" ] || { printf 'none'; return 0; }
@@ -428,6 +459,20 @@ _ghl_listener_state() {
       for pat in "$MCP_DIR/dist/main.js" "$MCP_DIR/.ghl-mcp-launch.sh" "$RETIRE_SUPERVISE"; do
         case "$cmd" in *"$pat"*) printf 'listening'; return 0 ;; esac
       done
+      # legacy RELATIVE launch (node dist/main.js, bash ./.ghl-mcp-launch.sh):
+      # ours only when the pid's cwd is inside THIS install dir.
+      case "$cmd" in
+        *dist/main.js*|*.ghl-mcp-launch.sh*|*.ghl-mcp-supervise.sh*)
+          cwd=""
+          if [ -e "/proc/$p/cwd" ]; then cwd="$(readlink "/proc/$p/cwd" 2>/dev/null || true)"; fi
+          if [ -z "$cwd" ] && command -v lsof >/dev/null 2>&1; then
+            cwd="$(lsof -a -p "$p" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+          fi
+          if [ -n "$cwd" ] && [ -n "$mcp_c" ]; then
+            command -v ghl_mcp_canon_dir >/dev/null 2>&1 && cwd="$(ghl_mcp_canon_dir "$cwd")"
+            case "${cwd%/}/" in "${mcp_c%/}/"*) printf 'listening'; return 0 ;; esac
+          fi ;;
+      esac
       # the executable's full path names it (Freefall runs as .../freefall/.venv/bin/python);
       # never the arguments, which can carry a secret
       [ -n "$other" ] || other="other:$p:${cmd%% *}"
@@ -638,6 +683,41 @@ _ghl_ret_is_off() {
   [ -z "${RET_V_LIVE// /}" ] && [ -z "${RET_V_UNKNOWN// /}" ]
 }
 
+# A VERIFIED_OFF receipt is only proof of a finished retirement while its
+# archive is still on disk. A receipt whose archive.path vanished (or is absent)
+# reads as NOT retired, so --retire re-archives and rewrites the receipt instead
+# of short-circuiting "already retired". Prints a short reason (never a secret);
+# empty = archive present, or no usable VERIFIED_OFF receipt to judge.
+_ghl_ret_receipt_archive_problem() {
+  [ -f "$RETIRE_STATE_FILE" ] || return 0
+  local ap="" p
+  if command -v python3 >/dev/null 2>&1; then
+    ap="$(RCPT="$RETIRE_STATE_FILE" python3 - <<'PYEOF' 2>/dev/null
+import json, os
+try:
+    d = json.load(open(os.environ["RCPT"]))
+except Exception:
+    print("UNREADABLE"); raise SystemExit(0)
+if not isinstance(d, dict) or d.get("final_state") != "VERIFIED_OFF":
+    print("UNREADABLE"); raise SystemExit(0)
+a = d.get("archive") if isinstance(d.get("archive"), dict) else {}
+p = a.get("path") if isinstance(a.get("path"), str) else ""
+if not p or p == "none":
+    print("NOPATH")
+else:
+    print("PATH:" + p)
+PYEOF
+)"
+  else
+    p="$(sed -n 's/.*"archive"[^}]*"path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$RETIRE_STATE_FILE" 2>/dev/null | head -1)"
+    case "$p" in "") ap="UNREADABLE" ;; "none") ap="NOPATH" ;; *) ap="PATH:$p" ;; esac
+  fi
+  case "$ap" in
+    PATH:*) p="${ap#PATH:}"; [ -d "$p" ] || printf 'receipt archive.path=%s does not exist' "$p" ;;
+    NOPATH) printf 'receipt records no archive.path' ;;
+  esac
+}
+
 # What a box that is OFF still carries from an UNFINISHED transaction (FR5,
 # a client roll 2026-12-06). Her 2026-11-05 run stopped at verify-off
 # (cron was unreadable then); every surface verified off later, so --status
@@ -647,12 +727,16 @@ _ghl_ret_is_off() {
 # later roll exited 2 and the printed remedy (re-run --retire) was a no-op.
 # Prints the history kinds (space separated); empty = a clean box.
 _ghl_ret_history() {
-  local h="" a
+  local h="" a _ap
   [ -f "$RETIRE_FAIL_FILE" ] && h="$h migration-failed-receipt"
   [ -d "$MCP_DIR" ] && h="$h install-dir:$MCP_DIR"
-  for a in "$RETIRE_DIR"/archive-*; do
-    [ -d "$a" ] && { h="$h archive-without-receipt"; break; }
-  done
+  _ap="$(_ghl_ret_receipt_archive_problem)"
+  [ -n "$_ap" ] && h="$h $_ap"
+  if [ ! -f "$RETIRE_STATE_FILE" ]; then
+    for a in "$RETIRE_DIR"/archive-*; do
+      [ -d "$a" ] && { h="$h archive-without-receipt"; break; }
+    done
+  fi
   printf '%s' "${h# }"
 }
 RET_FINALISE=0
@@ -661,20 +745,28 @@ RET_ARCHIVE_DIR=""
 RET_MANIFEST_HASH=""
 
 # The actual secret VALUES this box holds — used to prove the archive does not
-# contain them. Never printed, never written to the manifest.
+# contain them. Label<TAB>value lines. Never printed, never written to the
+# manifest. The GHL LOCATION ID is NOT a credential and is deliberately absent:
+# old community-MCP configs legitimately carry GHL_LOCATION_ID, and treating it
+# as a secret refused every retirement on such a box.
 _ghl_ret_secret_values() {
-  local v val
+  local v val k
   for v in GOHIGHLEVEL_API_KEY GHL_API_KEY; do
     val="$(printenv "$v" 2>/dev/null || true)"
-    [ -n "$val" ] && printf '%s\n' "$val"
+    [ -n "$val" ] && printf '%s\t%s\n' "$v" "$val"
     if [ -f "$SECRETS_ENV" ]; then
       val="$(grep -E "^${v}=" "$SECRETS_ENV" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"' | tr -d "'")"
-      [ -n "$val" ] && printf '%s\n' "$val"
+      [ -n "$val" ] && printf '%s\t%s\n' "$v" "$val"
     fi
   done
   for v in "$MCP_DIR/.env" "$MCP_DIR/.ghl-mcp.env"; do
     [ -f "$v" ] || continue
-    grep -hE '^(GHL_API_KEY|GOHIGHLEVEL_API_KEY)=' "$v" 2>/dev/null | cut -d= -f2- | tr -d '"' | tr -d "'"
+    grep -hE '^(GHL_API_KEY|GOHIGHLEVEL_API_KEY)=' "$v" 2>/dev/null | while IFS= read -r line; do
+      k="${line%%=*}"
+      val="${line#*=}"
+      val="$(printf '%s' "$val" | tr -d '"' | tr -d "'")"
+      [ -n "$val" ] && printf '%s\t%s\n' "$k" "$val"
+    done
   done
   if [ -f "$OC_JSON" ] && command -v python3 >/dev/null 2>&1; then
     python3 - "$OC_JSON" <<'PYEOF' 2>/dev/null
@@ -683,44 +775,67 @@ try:
     d = json.load(open(sys.argv[1]))
 except Exception:
     sys.exit(0)
-for k in ("GHL_API_KEY", "GOHIGHLEVEL_API_KEY", "GOHIGHLEVEL_LOCATION_ID"):
+for k in ("GHL_API_KEY", "GOHIGHLEVEL_API_KEY"):
     v = ((d.get("env") or {}).get("vars") or {}).get(k)
     if v:
-        print(v)
+        print("%s\t%s" % (k, v))
 PYEOF
   fi
 }
 
+# Names the matched file and the secret LABEL (never the value), so a refused
+# archive can be fixed without guessing. Appends to RET_SCAN_NOTES for the
+# failure receipt.
+RET_SCAN_NOTES=""
+_ghl_ret_scan_note() {
+  RET_SCAN_NOTES="${RET_SCAN_NOTES}${RET_SCAN_NOTES:+; }$1"
+  log "secret-scan: $1"
+}
+
 _ghl_ret_archive_secret_scan() {
-  local d="$1" val rc=0
+  local d="$1" label val rc=0 f hits
+  RET_SCAN_NOTES=""
   # 1. No credential-shaped FILE may survive the excludes.
-  if find "$d" -type f -not -path '*node_modules*' \( -name '.env' -o -name '.ghl-mcp.env' -o -name '*.pem' \
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    _ghl_ret_scan_note "credential-shaped file ${f#"$d"/} ($(basename "$f"))"
+    rc=1
+  done <<EOF
+$(find "$d" -type f -not -path '*node_modules*' \( -name '.env' -o -name '.ghl-mcp.env' -o -name '*.pem' \
        -o -name '*.key' -o -name 'credentials.json' -o -name 'cookies*' -o -name 'token*' \) \
-       2>/dev/null | grep -q .; then
-    return 1
-  fi
+       2>/dev/null)
+EOF
   # 1b. No env-file shape may survive the tar excludes into the tree. Scoped to
   #     tree/: supervisor/ legitimately carries the delivered ghl-mcp-pin.env.
-  if find "$d/tree" -type f \( -name '.env' -o -name '.env.*' -o -name '*.env' \
-       -o -name '*.env.bak*' -o -name '.env.bak-*' \) 2>/dev/null | grep -q .; then
-    return 1
-  fi
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    _ghl_ret_scan_note "env-file shape ${f#"$d"/}"
+    rc=1
+  done <<EOF
+$(find "$d/tree" -type f \( -name '.env' -o -name '.env.*' -o -name '*.env' \
+       -o -name '*.env.bak*' -o -name '.env.bak-*' \) 2>/dev/null)
+EOF
   # 2. No live secret VALUE may appear anywhere in the archived bytes.
-  while IFS= read -r val; do
+  while IFS="$(printf '\t')" read -r label val; do
     [ -n "$val" ] || continue
-    if grep -rIlF --exclude-dir="*node_modules*" -- "$val" "$d" 2>/dev/null | grep -q .; then
+    hits="$(grep -rIlF --exclude-dir="*node_modules*" -- "$val" "$d" 2>/dev/null || true)"
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      _ghl_ret_scan_note "live value from $label found in ${f#"$d"/}"
       rc=1
-      break
-    fi
+    done <<<"$hits"
   done <<EOF
 $(_ghl_ret_secret_values)
 EOF
-  [ "$rc" = "0" ] || return 1
   # 3. No private-key block.
-  if grep -rIlE --exclude-dir="*node_modules*" -- '-----BEGIN [A-Z ]*PRIVATE KEY-----' "$d" 2>/dev/null | grep -q .; then
-    return 1
-  fi
-  return 0
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    _ghl_ret_scan_note "private-key block in ${f#"$d"/}"
+    rc=1
+  done <<EOF
+$(grep -rIlE --exclude-dir="*node_modules*" -- '-----BEGIN [A-Z ]*PRIVATE KEY-----' "$d" 2>/dev/null || true)
+EOF
+  [ "$rc" = "0" ]
 }
 
 _ghl_ret_archive() {
@@ -868,7 +983,7 @@ _ghl_ret_disable_stop() {
     for p in $(_ghl_matched_pids); do
       cmd="$(ps -o command= -p "$p" 2>/dev/null || true)"
       case "$cmd" in
-        *"$RETIRE_SUPERVISE"*)
+        *"$RETIRE_SUPERVISE"*|*.ghl-mcp-supervise.sh*)
           kill -TERM "$p" 2>/dev/null || true
           i=0
           while kill -0 "$p" 2>/dev/null && [ "$i" -lt 10 ]; do sleep 1; i=$((i+1)); done
@@ -1050,12 +1165,16 @@ _ghl_ret_main() {
   _ghl_ret_inventory
   _ghl_ret_verify
 
-  local _hist=""
+  local _hist="" _arc_problem=""
+  if _ghl_ret_is_off; then
+    _arc_problem="$(_ghl_ret_receipt_archive_problem)"
+    if [ -n "$_arc_problem" ]; then _hist="$(_ghl_ret_history)"; fi
+  fi
   if _ghl_ret_is_off && [ ! -f "$RETIRE_STATE_FILE" ]; then _hist="$(_ghl_ret_history)"; fi
 
   if [ "$GHL_MCP_MODE" = "status" ]; then
-    if _ghl_ret_is_off && [ -n "$_hist" ]; then
-      report "RETIRE_RECEIPT_PENDING" "(every community MCP surface is off, but no VERIFIED_OFF receipt exists and an unfinished retirement left: $_hist — run --retire to finish the transaction and write the receipt)"
+    if _ghl_ret_is_off && { [ -n "$_hist" ] || [ -n "$_arc_problem" ]; }; then
+      report "RETIRE_RECEIPT_PENDING" "(every community MCP surface is off, but the retirement is incomplete and unfinished: ${_hist:-$_arc_problem} — run --retire to finish the transaction and write the receipt)"
     elif _ghl_ret_is_off; then
       report "RETIRED_VERIFIED_OFF" "(no community MCP surface is live and none is undetermined — checked launchd, pm2, systemd, the supervise loop, both cron schedules, mcp.servers, the process and :$RETIRE_PORT)"
     else
@@ -1065,18 +1184,19 @@ _ghl_ret_main() {
   fi
 
   if _ghl_ret_is_off; then
-    if [ -f "$RETIRE_STATE_FILE" ]; then
+    if [ -f "$RETIRE_STATE_FILE" ] && [ -z "$_arc_problem" ]; then
       report "RETIRED_VERIFIED_OFF" "(already retired; receipt $RETIRE_STATE_FILE — nothing changed)"
       exit 0
-    elif [ -z "$_hist" ]; then
+    elif [ -z "$_hist" ] && [ -z "$_arc_problem" ]; then
       report "RETIRED_VERIFIED_OFF" "(no community MCP surface exists on this box — nothing to retire, nothing changed)"
       exit 0
     fi
-    # Off, but an earlier run never finished: FINALISE. The same ordered
-    # stages run (archive what is left, disable/stop are no-ops on an off box,
-    # verify, receipt), so a VERIFIED_OFF receipt is still earned by evidence.
+    # Off, but an earlier run never finished (or its receipt's archive is gone):
+    # FINALISE. The same ordered stages run (archive what is left, disable/stop
+    # are no-ops on an off box, verify, receipt), so a VERIFIED_OFF receipt is
+    # still earned by evidence.
     RET_FINALISE=1
-    log "every surface is already off, but an unfinished retirement left: $_hist — finishing the transaction"
+    log "every surface is already off, but an unfinished retirement left: ${_hist:-$_arc_problem} — finishing the transaction"
   fi
 
   if [ "$GHL_MCP_DRY_RUN" = "1" ]; then
@@ -1099,7 +1219,7 @@ _ghl_ret_main() {
   local _arc_rc=$?
   if [ "$_arc_rc" = "2" ]; then
     _ghl_ret_verify
-    _ghl_ret_fail "archive-secret-risk" "the secret scan found credential-shaped bytes or a live secret value under ${RET_ARCHIVE_DIR:-<archive>}; NOTHING was disabled and the source tree was NOT deleted. Inspect and remove the named bytes, then re-run."
+    _ghl_ret_fail "archive-secret-risk" "the secret scan found credential-shaped bytes or a live secret value under ${RET_ARCHIVE_DIR:-<archive>} (${RET_SCAN_NOTES:-no detail}); NOTHING was disabled and the source tree was NOT deleted. Inspect and remove the named bytes, then re-run."
   fi
   if [ "$_arc_rc" != "0" ]; then
     _ghl_ret_fail "archive" "could not build a verified secret-free archive under $RETIRE_DIR (tar/find/sha256 unavailable, or the archive dir is not writable). NOTHING was disabled and the source tree was NOT deleted."
