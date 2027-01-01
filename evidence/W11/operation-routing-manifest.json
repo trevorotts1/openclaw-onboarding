@@ -904,6 +904,10 @@
       "class": "non_caller",
       "reason": "historical port mention in SOP (path after the ten-department move)"
     },
+    "23-ai-workforce-blueprint/scripts/core-company-convert.py": {
+      "class": "non_caller",
+      "reason": "deny-list comparison"
+    },
     "23-ai-workforce-blueprint/scripts/build-workforce.py": {
       "class": "non_caller",
       "reason": "deny-list generator"
