@@ -357,6 +357,7 @@ def _bridge_to_sqlite(jk, canonical, base, config):
     style = str(canonical.get("style", "")).strip()
     contact_id = str(canonical.get("contact_id", "")).strip()
     location_id = str(canonical.get("location_id", "")).strip()
+    invitation_id = str(canonical.get("invitation_id", "")).strip()
     if not (mode and style and contact_id and location_id):
         return False, "missing canonical create fields (mode/style/contact_id/location_id)"
     if mode not in STATE_BRIDGE_MODE_STYLE or style not in STATE_BRIDGE_MODE_STYLE:
@@ -375,6 +376,8 @@ def _bridge_to_sqlite(jk, canonical, base, config):
             "--contact-id", contact_id, "--mode", mode, "--style", style,
             "--payload-file", payload_file, "--job-key", jk,
             "--ledger-dir", str(ledger.ledger_dir(base))]
+    if invitation_id:
+        argv.extend(["--invitation-id", invitation_id])
     if not os.path.isfile(STATE_BRIDGE_SCRIPT):
         return False, "state writer absent (%s)" % STATE_BRIDGE_SCRIPT
     try:
