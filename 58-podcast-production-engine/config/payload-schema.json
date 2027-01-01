@@ -15,6 +15,13 @@
       "description": "Production Mode. personal_podcast_style is the client's own weekly episode in their cloned voice (Solo preset default). interview_style_podcast is the SHUA lead-generation path (Interview preset default). Accepts human forms at the mapper (Personal, Personal Podcast, Interview, Interview Style Podcast) normalized to these enum values.",
       "x-normalization": "Accept Personal, Personal Podcast, Interview, Interview Style Podcast in any case; normalize to the enum value."
     },
+    "product": {
+      "type": "string",
+      "enum": ["basic", "duo", "roundtable"],
+      "default": "basic",
+      "description": "Optional. Which podcast product the survey asked for: basic (the host tells the story), duo (the guest joins the host in their own voice), or roundtable (several guests share the episode). Absent or empty becomes basic. The mapper normalizes the human survey labels Basic, Podcast Basic and The host tells my story to basic; Duo, Podcast Duo and Join the host in my own voice to duo; Roundtable and Podcast Roundtable to roundtable.",
+      "x-normalization": "Accept the listed human forms in any case; normalize to the enum value; a missing value becomes basic."
+    },
     "style": {
       "type": "string",
       "enum": ["counter_intuitive", "vulnerable", "provocative", "passionate"],
