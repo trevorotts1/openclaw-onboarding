@@ -171,6 +171,64 @@ class ProofTolerance(unittest.TestCase):
         ok, why = self.mod._prove_settings(before, after, set())
         self.assertFalse(ok)
 
+    # ── kept custom head: gateway-materialized per-agent models catalog ──
+    def test_custom_head_models_catalog_additive_is_allowed(self):
+        before = _entries_cfg({"dept-fixture-custom": {
+            "name": "Custom A", "workspace": "/w",
+            "models": {"vendor/m1": {"params": {"thinking": {"type": "enabled"}}}}}})
+        after = _entries_cfg({"dept-fixture-custom": {
+            "name": "Custom A", "workspace": "/w",
+            "models": {"vendor/m1": {"params": {"thinking": {"type": "enabled"}, "temperature": 0.2}},
+                       "vendor/m2": {"alias": "two"}}}})
+        ok, why = self.mod._prove_settings(before, after, set(),
+                                           custom_heads={"dept-fixture-custom"})
+        self.assertTrue(ok, why)
+
+    def test_custom_head_models_missing_block_added_is_allowed(self):
+        before = _entries_cfg({"dept-fixture-custom": {"name": "Custom A", "workspace": "/w"}})
+        after = _entries_cfg({"dept-fixture-custom": {
+            "name": "Custom A", "workspace": "/w",
+            "models": {"vendor/m1": {"params": {"thinking": {"type": "enabled"}}}}}})
+        ok, why = self.mod._prove_settings(before, after, set(),
+                                           custom_heads={"dept-fixture-custom"})
+        self.assertTrue(ok, why)
+
+    def test_custom_head_models_tolerance_is_custom_heads_only(self):
+        before = _entries_cfg({"dept-fixture-standard": {"name": "Standard", "workspace": "/w"}})
+        after = _entries_cfg({"dept-fixture-standard": {
+            "name": "Standard", "workspace": "/w",
+            "models": {"vendor/m1": {"params": {}}}}})
+        for heads in (None, set(), {"dept-fixture-custom"}):
+            with self.subTest(heads=heads):
+                ok, why = self.mod._prove_settings(before, after, set(), custom_heads=heads)
+                self.assertFalse(ok)
+                self.assertIn("dept-fixture-standard", why)
+
+    def test_custom_head_models_tolerance_rejects_edits(self):
+        base = {"name": "Custom A", "workspace": "/w",
+                "models": {"vendor/m1": {"params": {"thinking": {"type": "enabled"}}}}}
+        cases = (
+            ("changed catalog value",
+             lambda e: e["models"]["vendor/m1"]["params"]["thinking"].__setitem__("type", "disabled")),
+            ("removed catalog key", lambda e: e["models"].pop("vendor/m1")),
+            ("changed model", lambda e: e.__setitem__("model", {"primary": "p/b"})),
+            ("changed modelPolicy", lambda e: e.__setitem__("modelPolicy", {"allow": ["p/b"]})),
+            ("added subagents", lambda e: e.__setitem__("subagents", {"allowAgents": ["*"]})),
+            ("added tools", lambda e: e.__setitem__("tools", {"deny": ["exec"]})),
+            ("changed workspace", lambda e: e.__setitem__("workspace", "/elsewhere")),
+            ("models plus another field",
+             lambda e: (e["models"].__setitem__("vendor/m2", {"params": {}}),
+                        e.__setitem__("workspace", "/elsewhere"))),
+        )
+        for label, mutate in cases:
+            with self.subTest(label):
+                before = _entries_cfg({"dept-fixture-custom": json.loads(json.dumps(base))})
+                after = _entries_cfg({"dept-fixture-custom": json.loads(json.dumps(base))})
+                mutate(after["agents"]["entries"]["dept-fixture-custom"])
+                ok, why = self.mod._prove_settings(before, after, set(),
+                                                   custom_heads={"dept-fixture-custom"})
+                self.assertFalse(ok, label)
+
 
 class RebaseUnowned(unittest.TestCase):
     @classmethod
@@ -235,6 +293,35 @@ class RebaseUnowned(unittest.TestCase):
             rebased, rc, bc = self._box(td, frozen, live)
         self.assertEqual(rebased["agents"]["entries"]["dept-plain"]["name"], "Plain")
         self.assertEqual(rebased["agents"]["entries"]["dept-plain"]["memory"]["search"]["provider"], "ollama")
+
+    def test_rebase_takes_live_model_policy_allow_list_only(self):
+        frozen = {"agents": {"entries": {
+            "remote-a": {"name": "A", "modelPolicy": {"allow": ["m1", "m2"], "provider": "keep"}},
+            "dept-b": {"name": "B", "modelPolicy": {"allow": ["m1"]}}}}}
+        live = {"agents": {"entries": {
+            "remote-a": {"name": "A", "modelPolicy": {"allow": ["m1", "m2", "m3"], "provider": "live-only"}},
+            "dept-b": {"name": "B", "modelPolicy": {"allow": ["m1", "m2", "m3"]}}}}}
+        with tempfile.TemporaryDirectory() as td:
+            rebased, rc, bc = self._box(td, frozen, live)
+        ent = rebased["agents"]["entries"]
+        self.assertEqual(ent["remote-a"]["modelPolicy"]["allow"], ["m1", "m2", "m3"])
+        self.assertEqual(ent["dept-b"]["modelPolicy"]["allow"], ["m1", "m2", "m3"])
+        # only allow is rebased: another modelPolicy key stays frozen and fails
+        self.assertEqual(ent["remote-a"]["modelPolicy"]["provider"], "keep")
+        ok, why = self.mod._prove_settings(rebased, live, {"remote-a", "dept-b"})
+        self.assertTrue(ok, why)
+        ok, why = self.mod._prove_settings(rebased, live, set())
+        self.assertFalse(ok)
+        self.assertIn("remote-a", why)
+        self.assertIn("modelPolicy.provider", why)
+
+    def test_modelpolicy_change_without_rebase_still_fails(self):
+        before = _entries_cfg({"remote-a": {"name": "A", "modelPolicy": {"allow": ["m1"]}}})
+        after = _entries_cfg({"remote-a": {"name": "A", "modelPolicy": {"allow": ["m1", "m2"]}}})
+        ok, why = self.mod._prove_settings(before, after, set())
+        self.assertFalse(ok)
+        self.assertIn("remote-a", why)
+        self.assertIn("modelPolicy.allow", why)
 
 
 class FullRunFixture(unittest.TestCase):
@@ -353,6 +440,45 @@ class FullRunFixture(unittest.TestCase):
         rc3 = self.receipt(root2)
         self.assertIn("settings changed an agent outside the plan: dept-rescue-rangers (systemPrompt)",
                       rc3.get("settings_proof_failure", ""), proc3.stdout[-2000:])
+
+    def test_full_run_rebases_refreshed_modelpolicy_allow_from_live(self):
+        """Filed Dec 31: the roll refreshed every agent's modelPolicy.allow
+        between the frozen before-copy and this run; the settings proof flagged
+        an untouched agent (modelPolicy.allow outside the plan). The rebase
+        takes the live allow list, so the full run ends consolidated."""
+        root = self.fresh("modelpolicy")
+        self.seed_foldable(root)
+        cfg_path = Path(root) / "openclaw.json"
+        cfg = json.loads(cfg_path.read_text())
+        for ent in cfg["agents"]["entries"].values():
+            if isinstance(ent, dict):
+                ent["modelPolicy"] = {"allow": ["m1", "m2"]}
+        cfg_path.write_text(json.dumps(cfg, indent=2) + "\n")
+        proc = self.run_conv(root)
+        self.assertEqual(proc.returncode, 0, proc.stdout[-3000:] + proc.stderr[-1000:])
+        self.assertIn("STATUS=consolidated", proc.stdout)
+        # the roll refreshes the shared allow list on every existing agent
+        cfg = json.loads(cfg_path.read_text())
+        for ent in cfg["agents"]["entries"].values():
+            if isinstance(ent, dict) and isinstance(ent.get("modelPolicy"), dict):
+                ent["modelPolicy"]["allow"] = ["m1", "m2", "m3", "m4"]
+        cfg_path.write_text(json.dumps(cfg, indent=2) + "\n")
+        # force the full _do_convert path (receipt not finished, phase retiring)
+        st_path = Path(root) / "workspace" / ".workforce-build-state.json"
+        st = json.loads(st_path.read_text())
+        st["coreCompanyPhase"] = "retiring"
+        st_path.write_text(json.dumps(st, indent=2) + "\n")
+        rc = self.receipt(root)
+        rc["completed"] = False
+        rc.pop("finished_phase", None)
+        rc.pop("verified_finish_utc", None)
+        (Path(root) / "workspace" / ".core-company-convert.receipt.json").write_text(
+            json.dumps(rc, indent=2, sort_keys=True) + "\n")
+        proc2 = self.run_conv(root)
+        self.assertEqual(proc2.returncode, 0, proc2.stdout[-3000:] + proc2.stderr[-1000:])
+        rc2 = self.receipt(root)
+        self.assertNotIn("settings_proof_failure", rc2, rc2.get("settings_proof_failure"))
+        self.assertIn("STATUS=consolidated", proc2.stdout)
 
 
 if __name__ == "__main__":
