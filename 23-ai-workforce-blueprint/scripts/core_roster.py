@@ -1269,13 +1269,19 @@ def department_for_specialty(specialty, table=None):
 def specialty_folder_home(folder, table, physical_home):
     """The group a ``<group>/<folder>`` specialty folder belongs under, or None
     when it names no shipped specialty. consolidate_homes and sop_files_home
-    both ask here, so one step never undoes the other."""
-    aliases = {str(k): str(v) for k, v in (table.get("aliases") or {}).items()}
-    name = aliases.get(folder, folder)
+    both ask here, so one step never undoes the other. Client spellings
+    (``social_media``, ``dept-sales``, ``Presentations``) answer like the map
+    spelling, as department_groups.normalise_identity resolves them."""
+    key = _normalise_department(folder)
+    aliases = {_normalise_department(k): _normalise_department(v)
+               for k, v in (table.get("aliases") or {}).items()}
+    name = aliases.get(key, key)
+    departments = {_normalise_department(k) for k in (table.get("departments") or {})}
     found = department_for_specialty(name, table)
-    if not found or name in (table.get("departments") or {}):
+    if not found or not key or name in departments:
         return None
-    return physical_home.get(name, found[0])
+    homes = {_normalise_department(k): v for k, v in (physical_home or {}).items()}
+    return homes.get(name, found[0])
 
 
 def _state_path(explicit):
