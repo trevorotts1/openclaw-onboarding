@@ -577,6 +577,7 @@ Save file.
 
 ```markdown
 ## Telegram Routing — Owner-Only (Reply-To-Sender)
+CLIENT_ID: {{OWNER_CHAT_ID}}
 | Name | Telegram ID | Role |
 |------|-------------|------|
 | {{OWNER_NAME}} | {{OWNER_CHAT_ID}} | Owner (the client) |
@@ -585,6 +586,10 @@ Save file.
 - Routing protocol: ~/clawd/WORKFLOW_AUTO.md
 - Team config: ~/.openclaw/skills/15-blackceo-team-management/TEAM_CONFIG.md
 ```
+
+The `CLIENT_ID:` line is the identity marker the skill's QC gate looks for.
+`scripts/install-remote-rescue.sh` writes the same line into MEMORY.md when it
+resolves the owner chat id, and never writes a second one.
 
 **OPERATOR box ONLY (`IS_OPERATOR_BOX=1`):** add the multi-member
 "Team Telegram IDs (Dispatcher Protocol)" table instead.

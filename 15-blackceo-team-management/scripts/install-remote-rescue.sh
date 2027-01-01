@@ -219,6 +219,74 @@ PYEOF
 STATE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("state"))' "$REPORT_JSON")"
 
 # ---------------------------------------------------------------------------
+# CLIENT_ID identity marker: the skill 15 QC gate requires
+# CLIENT_ID (env, or a CLIENT_ID line in the owner's MEMORY.md) and INSTALL
+# Step 8 now prescribes that exact line. Write the same line here so a client
+# box that never re-ran the manual step converges on update. Idempotent: an
+# existing marker is left alone, a template placeholder is filled in place,
+# and an unresolved owner chat id writes nothing (never guessed).
+# Writes to the workspace the QC gate reads: OPENCLAW_WORKSPACE_PATH /
+# OPENCLAW_WORKSPACE_ROOT / config agents.defaults.workspace / <root>/workspace.
+# ---------------------------------------------------------------------------
+if [ "$CHECK_MODE" != "1" ]; then
+  _cid_ws="$(python3 - "$CFG_PATH" <<'PYEOF'
+import json, os, sys
+cfg_path = sys.argv[1]
+root = os.path.dirname(os.path.abspath(cfg_path))
+ws = (os.environ.get("OPENCLAW_WORKSPACE_PATH") or os.environ.get("OPENCLAW_WORKSPACE_ROOT")
+      or os.environ.get("OPENCLAW_WORKSPACE") or "")
+if not ws:
+    try:
+        cfg = json.load(open(cfg_path))
+        v = ((cfg.get("agents") or {}).get("defaults") or {}).get("workspace") or ""
+        if isinstance(v, str) and v.strip():
+            ws = os.path.expanduser(v.strip())
+    except Exception:
+        pass
+print(os.path.abspath(os.path.expanduser(ws or os.path.join(root, "workspace"))))
+PYEOF
+)" || _cid_ws=""
+  _cid_chat="$(resolve_owner_chat_id 2>/dev/null || true)"
+  if [ -z "$_cid_ws" ] || [ ! -d "$_cid_ws" ]; then
+    echo "  client identity : skipped (owner workspace directory not found)"
+  elif [ -z "$_cid_chat" ]; then
+    echo "  client identity : skipped (no owner chat id resolved; MEMORY.md unchanged)"
+  else
+    python3 - "$_cid_ws" "$_cid_chat" <<'PYEOF'
+import os, re, sys
+ws, cid = sys.argv[1], sys.argv[2]
+mem = os.path.join(ws, "MEMORY.md")
+existing = ""
+if os.path.exists(mem):
+    try:
+        existing = open(mem, encoding="utf-8", errors="replace").read()
+    except OSError as exc:
+        print("  client identity : skipped (cannot read %s: %s)" % (mem, exc)); raise SystemExit(0)
+    m = re.search(r'(?m)^([ \t]*CLIENT_ID:[ \t]*)\{\{OWNER_CHAT_ID\}\}[ \t]*$', existing)
+    if m:
+        try:
+            open(mem, "w", encoding="utf-8").write(existing[:m.start()] + m.group(1) + cid + existing[m.end():])
+        except OSError as exc:
+            print("  client identity : skipped (cannot write %s: %s)" % (mem, exc)); raise SystemExit(0)
+        print("  client identity : filled CLIENT_ID placeholder in %s" % mem); raise SystemExit(0)
+    if re.search(r"CLIENT_ID", existing):
+        print("  client identity : CLIENT_ID marker already present in %s" % mem); raise SystemExit(0)
+block = "## Telegram Routing — Owner-Only (Reply-To-Sender)\nCLIENT_ID: %s\n" % cid
+try:
+    with open(mem, "a", encoding="utf-8") as fh:
+        if existing:
+            if not existing.endswith("\n"):
+                fh.write("\n")
+            fh.write("\n")
+        fh.write(block)
+except OSError as exc:
+    print("  client identity : skipped (cannot write %s: %s)" % (mem, exc)); raise SystemExit(0)
+print("  client identity : wrote CLIENT_ID marker to %s" % mem)
+PYEOF
+  fi
+fi
+
+# ---------------------------------------------------------------------------
 # Routing acceptance: the REAL resolver, per operator identity, on the config
 # that is now live. Field presence is not evidence — this resolves the route.
 # ---------------------------------------------------------------------------
