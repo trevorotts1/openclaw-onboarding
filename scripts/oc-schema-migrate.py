@@ -126,10 +126,15 @@
 #         - the link resolves to an existing directory;
 #         - no saved record already belongs to that directory;
 #         - no other moved workspace resolves to the same directory.
+#       Only workspaces of agents listed in <root>/openclaw.json (entries /
+#       list `workspace` paths) are counted: doctor only rebinds those. Any
+#       other saved alias is printed as "RETIRED <alias> -> <target>" and is
+#       never pending or blocked (a box whose only findings are retired has
+#       repointed=0 and needs no rebind or gateway stop).
 #       With <doctor-output>, the doctor must have refused ONLY on the
 #       workspace-state check (every other failing check is "blocked by" it),
-#       or the answer is 3. Prints one MOVE or BLOCKED line per finding and a
-#       last line "WORKSPACE_MOVES repointed=N ready=N blocked=N".
+#       or the answer is 3. Prints one RETIRED, MOVE or BLOCKED line per finding
+#       and a last line "WORKSPACE_MOVES repointed=N ready=N blocked=N".
 #       exit 0 = nothing blocked, 1 = at least one move blocked (named),
 #       3 = undetermined (unreadable database, or a doctor refusal that is not
 #       only the workspace-state check).
@@ -720,8 +725,56 @@ def workspace_refusal_only(text):
     return seen_ws
 
 
+def _configured_workspaces(db_path):
+    """Real paths of the workspaces of agents listed in this box's openclaw.json.
+
+    Empty when the config cannot be found or declares no agent workspace: then
+    nothing can be called retired and every saved record is judged as before."""
+    cfg = os.environ.get('OC_OPENCLAW_CONFIG', '').strip() or os.environ.get('OPENCLAW_CONFIG_PATH', '').strip()
+    if not cfg:
+        cand = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(db_path))), 'openclaw.json')
+        if os.path.isfile(cand):
+            cfg = cand
+    if not cfg or not os.path.isfile(cfg):
+        return set()
+    try:
+        with open(cfg, encoding='utf-8') as fh:
+            data = json.load(fh)
+    except (IOError, ValueError):
+        return set()
+    agents = data.get('agents') if isinstance(data, dict) else None
+    if not isinstance(agents, dict):
+        return set()
+    items = []
+    entries = agents.get('entries')
+    if isinstance(entries, dict):
+        items += list(entries.values())
+    lst = agents.get('list')
+    if isinstance(lst, list):
+        items += lst
+    base = os.path.dirname(os.path.abspath(cfg))
+    out = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        ws = item.get('workspace')
+        if not isinstance(ws, str) or not ws.strip():
+            continue
+        w = os.path.expanduser(ws.strip())
+        if not os.path.isabs(w):
+            w = os.path.join(base, w)
+        try:
+            out.add(_ws_norm(os.path.realpath(w)))
+        except (OSError, ValueError):
+            continue
+    return out
+
+
 def workspace_moves(db_path):
-    """[(alias, target, None | blocked reason)] for every saved alias that no longer resolves to its records."""
+    """(moves, retired): moves is [(alias, target, None | blocked reason)] for every saved
+    alias that no longer resolves to its records; retired is [(alias, target)] for saved
+    aliases that are not the workspace of any agent listed in openclaw.json (OpenClaw's
+    doctor rebinds only configured agents' workspaces, so these are never pending)."""
     import sqlite3
     if not os.path.isfile(db_path):
         raise Undetermined('no state database at %s' % db_path)
@@ -740,12 +793,17 @@ def workspace_moves(db_path):
     except sqlite3.Error as e:
         raise Undetermined('cannot read workspace records from %s: %s' % (db_path, e))
     owned |= set(r[1] for r in rows)
+    configured = _configured_workspaces(db_path)
     found = []
+    retired = []
     for alias, stored in rows:
         if not alias or not stored or not os.path.exists(alias):
             continue                       # a path that is gone is not a repoint (doctor skips it too)
         target = _ws_norm(os.path.realpath(alias))
         if target == stored:
+            continue
+        if configured and target not in configured:
+            retired.append((alias, target))
             continue
         found.append((alias, stored, target))
     targets = {}
@@ -765,7 +823,7 @@ def workspace_moves(db_path):
         elif targets[target] > 1:
             why = 'more than one moved workspace resolves to %s' % target
         out.append((alias, target, why))
-    return out
+    return out, retired
 
 
 def _usage(stream=sys.stderr):
@@ -961,10 +1019,12 @@ def main(argv):
                 print('UNDETERMINED: doctor did not refuse on the workspace-state check alone; --force is not used for anything else')
                 return EXIT_UNDETERMINED
         try:
-            moves = workspace_moves(argv[2])
+            moves, retired = workspace_moves(argv[2])
         except Undetermined as e:
             print('UNDETERMINED: %s' % e)
             return EXIT_UNDETERMINED
+        for alias, target in retired:
+            print('RETIRED %s -> %s: not a workspace of any agent in openclaw.json' % (alias, target))
         blocked = 0
         for alias, target, why in moves:
             if why is None:

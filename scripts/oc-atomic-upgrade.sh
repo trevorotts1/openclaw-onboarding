@@ -1,5 +1,14 @@
 #!/usr/bin/env bash
-# oc-atomic-upgrade.sh — v1.11.1
+# oc-atomic-upgrade.sh — v1.11.2
+#
+# v1.11.2 (2026-12-31 rebind fixes):
+#   * --rebind-workspaces also runs the pre-stop doctor rehearsal (with --force on a launchd box) and refuses 78
+#     BEFORE the stop when it cannot finish inside the down-time rule; a slow-booting gateway gets the agent-scaled
+#     rollback health proof, not the flat 60 s.
+#   * the stopped-window workspace-moves read retries a SQLite open error after the gateway stop (up to 15 s).
+#   * OC_ATOMIC_FULL_DOCTOR_OUTPUT=1 prints every doctor line (masked) so the migration receipt keeps the full output.
+#   * oc-schema-migrate workspace-moves / migrate-departments: saved records that are not the workspace of an agent
+#     listed in openclaw.json are reported RETIRED, never blocked or pending.
 #
 # v1.10.0 (Big Fleet Roll 2026-12-16: three layouts refused or rolled back the pinned upgrader):
 #   * CONTAINER BOXES. `--container <name>` (or OC_ATOMIC_CONTAINER) targets exactly one container: it is the only
@@ -1788,8 +1797,10 @@ _restore_gateway() {
     return 1
   fi
   local hwait="$HEALTH_TIMEOUT"
-  # the NEW build may still be migrating agent databases: wait as long as a forward start would, not the flat rollback wait
-  [ "$NEW_GATEWAY_RAN" = "1" ] && hwait="$(_health_forward_seconds)"
+  # the NEW build may still be migrating agent databases: wait as long as a forward start would, not the flat rollback wait.
+  # --rebind-workspaces: the same installed gateway is restarted on a slow-booting box (2026-12-31: 23 agents, 60s proved
+  # nothing while /healthz answered 200 minutes later), so it gets the scaled wait too.
+  if [ "$NEW_GATEWAY_RAN" = "1" ] || [ "$MODE" = "rebind" ]; then hwait="$(_health_forward_seconds)"; fi
   while [ "$attempt" -lt 3 ]; do
     attempt=$((attempt+1))
     if _poll "$hwait" _restore_gateway_step; then
@@ -1815,7 +1826,7 @@ _restore_gateway() {
   _gateway_loaded && l=yes
   _healthz_ok && h=yes
   p="$(_gateway_pid)"
-  _err "gateway NOT proven back (job loaded: $l; pid: ${p:-none}; /healthz 200: $h; attempts: $attempt; per-attempt wait ${HEALTH_TIMEOUT}s)"
+  _err "gateway NOT proven back (job loaded: $l; pid: ${p:-none}; /healthz 200: $h; attempts: $attempt; per-attempt wait ${hwait}s)"
   return 1
 }
 
@@ -2604,6 +2615,10 @@ _rehearsal_step() {
 _doctor_rehearsal() {
   local rh out rc t0 el bound name ent snap
   [ "${OC_ATOMIC_DOCTOR_REHEARSAL:-1}" = "1" ] || return 0
+  # --rebind-workspaces runs doctor --fix --force in the real window (the read-only proof above passed);
+  # rehearse with the same flag so the clone exercises the same migration, not an instant workspace-state refusal.
+  REHEARSAL_FORCE=""
+  [ "$MODE" = "rebind" ] && REHEARSAL_FORCE="--force"
   # The same allowance the in-window doctor gets (the rule minus the quiesce proof): a doctor that needs more than this
   # would be killed at the rule inside the window anyway, so nothing that used to fit is refused here.
   bound=$(( DOWN_BUDGET - QUIESCE_PROOF_SECONDS )); [ "$bound" -lt 30 ] && bound=30
@@ -2654,7 +2669,7 @@ _doctor_rehearsal() {
     OPENCLAW_SKIP_BROWSER_CONTROL_SERVER=1 OPENCLAW_SKIP_STARTUP_MODEL_PREWARM=1 OPENCLAW_NO_AUTO_UPDATE=1 NODE_DISABLE_COMPILE_CACHE=1 \
     OPENCLAW_UPDATE_IN_PROGRESS=1 OPENCLAW_SERVICE_REPAIR_POLICY=external OPENCLAW_UPDATE_PARENT_ALLOWS_GATEWAY_SERVICE_REPAIR=0 \
     OPENCLAW_UPDATE_PARENT_ALLOWS_GATEWAY_ACTIVATION=0 OC_BOUNDED_SCRATCH="$rh" \
-    _rehearsal_step _run_bounded "$bound" "$out" openclaw doctor --fix --non-interactive; rc=$?
+    _rehearsal_step _run_bounded "$bound" "$out" openclaw doctor --fix --non-interactive ${REHEARSAL_FORCE:-}; rc=$?
   el=$(( $(_now) - t0 ))
   tail -n 12 "$out" | _mask_secrets | sed 's/^/    rehearsal| /'
   rm -rf "$rh"; REHEARSAL_DIR=""
@@ -2765,6 +2780,26 @@ _repair_fts5() {
   [ -z "$DOCTOR_WHY" ]
 }
 
+# workspace-moves is read-only, but right after the gateway stops SQLite can still be
+# releasing ownership for a few seconds (2026-12-31: UNDETERMINED "unable to open
+# database file"). Retry only that read error, up to 15s; any other answer stands.
+_workspace_moves_retry() {  # <outfile> [<doctor-output>]
+  local wsf="$1" i=0 wrc
+  while :; do
+    if [ -n "${2:-}" ]; then
+      python3 "$MIGRATOR" workspace-moves "$OC_ROOT_DIR/state/openclaw.sqlite" "$2" > "$wsf" 2>&1; wrc=$?
+    else
+      python3 "$MIGRATOR" workspace-moves "$OC_ROOT_DIR/state/openclaw.sqlite" > "$wsf" 2>&1; wrc=$?
+    fi
+    if [ "$wrc" -eq 3 ] && [ "$i" -lt 15 ] \
+       && grep -q '^UNDETERMINED: .*\(unable to open\|database is locked\|cannot read workspace records\)' "$wsf" 2>/dev/null; then
+      i=$((i+1)); sleep 1; continue
+    fi
+    break
+  done
+  return "$wrc"
+}
+
 # Run the NEW binary's `doctor --fix --non-interactive` so the agent/session database is
 # migrated before the gateway starts. rc 0 = doctor exited 0 with no refused step and the
 # model/provider names are unchanged; rc 1 = failed, the reason is in DOCTOR_WHY and the
@@ -2799,7 +2834,7 @@ _migrate_state_with_doctor() {
   # mode: a block or an undetermined proof changes nothing - doctor runs unforced and its own refusal is
   # judged below exactly as before (a real doctor failure still stops and rolls back).
   wsf="$(mktemp "${TMPDIR:-/tmp}/oc-wsmoves.XXXXXX" 2>/dev/null)" || wsf=/dev/null
-  python3 "$MIGRATOR" workspace-moves "$OC_ROOT_DIR/state/openclaw.sqlite" > "$wsf" 2>&1; wrc=$?
+  _workspace_moves_retry "$wsf"; wrc=$?
   if [ "$MODE" = "rebind" ] || { [ "$wrc" -eq 0 ] && grep -q '^WORKSPACE_MOVES repointed=[1-9]' "$wsf" 2>/dev/null; }; then
     sed 's/^/    ws| /' "$wsf"
     WORKSPACE_REPORT="$(sed -n 's/^WORKSPACE_MOVES //p' "$wsf" | tail -1)"
@@ -2844,7 +2879,11 @@ _migrate_state_with_doctor() {
     # shellcheck disable=SC2086  # force is empty or the single word --force (the department-move rebind below)
     OC_BOUNDED_LOOP_RE='ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|Cannot find (module|package) ' OC_BOUNDED_LOOP_N="$DOCTOR_LOOP_LINES" \
       _run_bounded "$_doctor_bound" "$out" openclaw doctor --fix --non-interactive $force; rc=$?
-    tail -n 40 "$out" | _mask_secrets | sed 's/^/    | /'
+    if [ "${OC_ATOMIC_FULL_DOCTOR_OUTPUT:-0}" = "1" ]; then
+      _mask_secrets < "$out" | sed 's/^/    | /'
+    else
+      tail -n 40 "$out" | _mask_secrets | sed 's/^/    | /'
+    fi
     # v1.6.0: killed at the bound AFTER doctor printed "Doctor complete." and with no failing check = doctor
     # had finished its work and was in its own cleanup (the 2026-12-06 9:41 AM roll: "Doctor complete." then
     # "Command interrupted by SIGTERM. Waiting for cleanup", killed at 900s, rolled back for nothing). That is
@@ -2961,7 +3000,11 @@ _migrate_state_with_doctor() {
   # v1.6.0 --rebind-workspaces: the rebind is the whole point of the run, so "doctor exited 0" is not the
   # proof; the state database is. Anything still repointed (or unreadable) fails the run, named.
   if [ "$MODE" = "rebind" ]; then
-    wsf="$(python3 "$MIGRATOR" workspace-moves "$OC_ROOT_DIR/state/openclaw.sqlite" 2>&1)"
+    local wsf2
+    wsf2="$(mktemp "${TMPDIR:-/tmp}/oc-wsmoves.XXXXXX" 2>/dev/null)" || wsf2=/dev/null
+    _workspace_moves_retry "$wsf2"
+    wsf="$(cat "$wsf2" 2>/dev/null)"
+    [ "$wsf2" = /dev/null ] || rm -f "$wsf2"
     if ! printf '%s\n' "$wsf" | grep -q '^WORKSPACE_MOVES repointed=0 '; then
       DOCTOR_WHY="doctor --fix${force:+ $force} exited 0 but the state database still shows repointed workspaces ($(printf '%s\n' "$wsf" | grep '^MOVE \|^BLOCKED \|^UNDETERMINED\|^WORKSPACE_MOVES ' | head -6 | tr '\n' ';' | sed 's/;$//'))"
       return 1
@@ -4419,7 +4462,8 @@ do_upgrade() {
     _say "DRY RUN — the rebind plan, in order, touching nothing (no install; the installed build $OLD_VERSION stays):"
     echo "    1. write the maintenance lock  ($LOCK_FILE); quit the OpenClaw Mac app if it runs (now: $(_app_running && echo yes || echo no)); bootout $SELFHEAL_LABEL, then bootout $GATEWAY_LABEL; stop any orphan gateway holding the state database"
     echo "    2. prove quiescence (no pid, config sha stable for ${QUIESCE_PROOF_SECONDS}s); back up the config"
-    echo "    3. re-run the read-only moved-workspace check with the gateway stopped; any finding that is not a plain folder move: roll back, paths named"
+    echo "    2b. (launchd, v1.11.2) with the gateway still serving: a doctor REHEARSAL (doctor --fix --force on a private clone, bounded to the ${DOWN_BUDGET}s rule); one that does not finish refuses (78) BEFORE the stop"
+    echo "    3. re-run the read-only moved-workspace check with the gateway stopped (a SQLite open error is retried up to 15s); any finding that is not a plain folder move: roll back, paths named"
     echo "    4. FTS5 repair as for an upgrade, then: openclaw doctor --fix --non-interactive --force (stdin /dev/null, bounded ${DOCTOR_TIMEOUT}s; killed after \"Doctor complete.\" is not a failure); model/provider names must be identical afterwards; the state database must then show repointed=0"
     echo "    5. openclaw config validate; start $GATEWAY_LABEL; stable pid for ${STABILITY_SECONDS}s, /healthz 200, the launched package still $OLD_VERSION"
     echo "    6. delete the config backup this run wrote; release the lock, re-arm $SELFHEAL_LABEL, reopen the Mac app"
@@ -4512,11 +4556,19 @@ do_upgrade() {
     return 78
   fi
   [ "$SUPERVISOR" = "launchd" ] && _fts_prescan
-  if [ "$SUPERVISOR" = "launchd" ] && [ "$MODE" != "rebind" ]; then
+  if [ "$SUPERVISOR" = "launchd" ]; then
     if ! _doctor_rehearsal; then
+      _err "$DOCTOR_WHY"
+      if [ "$MODE" = "rebind" ]; then
+        # Rebind installs nothing: refuse BEFORE the stop, nothing was touched, the gateway kept serving.
+        _lock_release
+        _refuse_banner "REFUSING: doctor --fix cannot finish inside the ${DOWN_BUDGET}s down-time rule on this box ($DOCTOR_WHY). The gateway was NOT stopped and nothing was changed." \
+          "Re-run only with an attended OC_ATOMIC_DOWN_BUDGET_SECONDS above $DOWN_BUDGET, or after the state is smaller."
+        echo "WORKSPACE_REBIND ${WORKSPACE_REPORT:-undetermined} result=refused reason=doctor-rehearsal"
+        return 78
+      fi
       # Refuse BEFORE the stop: put the previous build back with the gateway still running (the same prefix-only
       # install the forward step made), so the box loses no uptime. A reinstall that cannot be proven goes to the rollback.
-      _err "$DOCTOR_WHY"
       if [ "$OLD_VERSION" != "$TARGET_VERSION" ] && _npm_run_capture "$OLD_VERSION" && [ "$(_measured_version)" = "$OLD_VERSION" ] && _package_complete; then
         _lock_release
         _refuse_banner "REFUSING: the new build's doctor migration does not fit the ${DOWN_BUDGET}s down-time rule on this box ($DOCTOR_WHY). The previous build $OLD_VERSION is back on disk and the gateway kept serving." \
