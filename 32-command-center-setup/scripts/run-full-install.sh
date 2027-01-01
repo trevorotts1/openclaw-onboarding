@@ -2569,6 +2569,17 @@ cc_register_watchdog_cron() {
     fi
   fi
 
+  # A box with agents.ownership=explicit has no default agent, and `cron add` is
+  # refused without one. Pass the agent the owner's channel reaches.
+  if cc_cron_add_supports --agent; then
+    local cron_agent
+    cron_agent="$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import json,sys
+sys.path.insert(0,sys.argv[1])
+from core_roster import resolve_ceo_id
+print(resolve_ceo_id(json.load(open(sys.argv[2]))))' "$SKILL_DIR/../23-ai-workforce-blueprint/scripts" "$OC_ROOT/openclaw.json" 2>>"$LOG_FILE")" || cron_agent=""
+    [[ -n "$cron_agent" ]] && add_args+=( --agent "$cron_agent" )
+  fi
+
   local env_mode
   if cc_cron_add_supports --command-env; then
     env_mode="--command-env"
