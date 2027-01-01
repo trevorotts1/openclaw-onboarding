@@ -32,6 +32,24 @@ SHIMS = {
     "79-checkout": ("skills/79-checkout/order_bumps.py", "PriceRef"),
     "80-upsell": ("skills/80-upsell/native_upsell.py", "UpsellContractError"),
 }
+# On a box the skills are installed flat under one skills root: the shim at
+# <skills>/<old>/<file>.py has the real skill as a sibling of its parent, one
+# level above it. Maps old folder -> (real skill dir, impl subdir, impl module).
+INSTALLED = {
+    "06-ghl-delivery": ("06-ghl-install-pages", "tools", "_impl_order_components"),
+    "79-checkout": ("79-signature-order-form", "scripts", "_impl_order_bumps"),
+    "80-upsell": ("80-signature-upsell", "components", "_impl_native_upsell"),
+}
+IMPORT_PROBE = """\
+import importlib.util, sys
+shim_path, attr, impl_mod = sys.argv[1:4]
+spec = importlib.util.spec_from_file_location("installed_shim", shim_path)
+mod = importlib.util.module_from_spec(spec)
+sys.modules["installed_shim"] = mod
+spec.loader.exec_module(mod)
+assert hasattr(mod, attr), "missing " + attr
+print("IMPL=" + str(sys.modules[impl_mod].__file__))
+"""
 
 # --- CHK-22: card-data guard -------------------------------------------------
 
@@ -71,6 +89,29 @@ def test_old_path_is_thin_reexport(old):
     shim = _load("shim_" + old.replace("-", "_"), path)
     assert hasattr(shim, name)
     done = subprocess.run([sys.executable, "-I", str(path)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("old", sorted(SHIMS))
+def test_shim_imports_from_installed_layout(old, tmp_path):
+    rel, name = SHIMS[old]
+    skill_dir, sub, impl_mod = INSTALLED[old]
+    root = tmp_path / "skills"
+    skip = shutil.ignore_patterns("__pycache__", "tests", "fixtures", "*.pyc")
+    shutil.copytree(REPO / skill_dir / sub, root / skill_dir / sub, ignore=skip)
+    installed = root / old / Path(rel).name
+    installed.parent.mkdir(parents=True)
+    shutil.copy(REPO / rel, installed)
+
+    done = subprocess.run([sys.executable, "-I", "-c", IMPORT_PROBE,
+                           str(installed), name, impl_mod],
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    impl_line = next(l for l in done.stdout.splitlines() if l.startswith("IMPL="))
+    loaded = Path(impl_line[len("IMPL="):]).resolve()
+    assert root.resolve() in loaded.parents, f"loaded {loaded}, not the installed sibling"
+
+    done = subprocess.run([sys.executable, "-I", str(installed)], capture_output=True, text=True)
     assert done.returncode == 0, done.stdout + done.stderr
 
 
