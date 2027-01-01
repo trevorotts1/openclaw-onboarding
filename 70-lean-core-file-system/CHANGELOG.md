@@ -4,6 +4,11 @@ All notable changes to this skill are documented here.
 
 ---
 
+## [1.0.10] - 2027-01-01 - the one-line pointer keeps the moved block's heading
+
+- Playbook section 3, rule 1 of INSTRUCTIONS.md and item 1 of SKILL.md now require the one-line pointer to begin with the moved block's heading, word for word (the WHAT), with the template and a bad example saying so. When a block leaves a core file (for example the skill 36 install record in MEMORY.md), a grep or another skill's QC check that looks for the block by its heading in the core file still finds the pointer where the block used to be. No script, audit rule or check changed.
+- skill-version v1.0.9 -> v1.0.10.
+
 ## [1.0.6] - 2026-12-08 - the pointer audit works with mawk (Debian and Ubuntu containers)
 
 - `scripts/pointer-audit.sh` found headings with the awk pattern `/^#{1,6} /`. mawk, the default awk in the Debian-based client containers, does not support `{1,6}` and reads it as literal text, so no heading was ever found, the whole file became one block, and the pointer-audit fixture test ("bloat block is listed as a candidate") failed there. The QC (`qc-70-lean-core-file-system.sh`) therefore left skill 70 NOT verified on a client's Contabo box. The pattern is now written without an interval expression. Output on awk that supports intervals is unchanged.

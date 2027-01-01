@@ -15,7 +15,11 @@ is the short version for day-to-day use.
 ## The five rules
 
 1. **Pointer = one line, at most two sentences:** WHAT, WHERE (absolute path),
-   WHEN (trigger words). Example:
+   WHEN (trigger words). WHAT starts with the moved block's heading, word for
+   word, without the `#` marks (a block headed `## QuickBooks Online` starts
+   its pointer `QuickBooks Online: ...`); greps and another skill's QC check
+   that look for the block by its heading in the core file still find it.
+   Example:
    `QuickBooks Online: rules and playbook live at ~/Downloads/openclaw-master-files/playbooks/quickbooks-online.md. Read it whenever the user mentions QuickBooks, invoices, or bookkeeping.`
 2. **Only situational knowledge moves.** Safety rules, never-do rules, identity
    essentials and hard constraints stay inline, shortened.
