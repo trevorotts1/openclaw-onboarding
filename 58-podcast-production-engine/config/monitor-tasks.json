@@ -23,5 +23,15 @@
     "name": "board_sync",
     "command": "board_sync.py",
     "timeout_seconds": 120
+  },
+  {
+    "name": "delete_guest_samples_due",
+    "command": "delete_guest_samples.py --due",
+    "timeout_seconds": 120
+  },
+  {
+    "name": "guest_sample_store_sweep_temp",
+    "command": "guest_sample_store.py sweep-temp",
+    "timeout_seconds": 120
   }
 ]
