@@ -672,6 +672,39 @@ class TestGeneralFolderAndLister(unittest.TestCase):
         loose = self.root / "governing-personas.md"
         self.assertTrue(loose.is_file() and not loose.is_symlink())
         self.assertEqual(loose.read_text(), "governs\n")
+class TestMemorySubstrateNotFolded(unittest.TestCase):
+    """memory-core dreaming substrate (memory/.dreams, memory/dreaming) is agent
+    data: never a specialty to fold, list or count as a department."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmp.name) / "departments"
+        _write(self.root / "memory" / ".dreams" / "session-corpus" / "x.txt")
+        _write(self.root / "memory" / "dreaming" / "rem" / "y.md")
+        _write(self.root / "marketing" / "roles" / "cmo.md")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_top_level_memory_substrate_is_never_folded(self):
+        preserved = []
+        moves = migrate.plan_moves(self.root, preserved)
+        self.assertEqual([m["specialty"] for m in moves], ["marketing"])
+        self.assertIn({"name": "memory", "path": str(self.root / "memory"),
+                       "reason": "memory-substrate"}, preserved)
+        listed = [s for ss in migrate.list_departments(self.root).values() for s in ss]
+        self.assertNotIn("memory", listed)
+
+    def test_container_memory_substrate_is_not_listed_or_counted(self):
+        c = self.root / "marketing-growth"
+        (c / "marketing").mkdir(parents=True)
+        (c / ".department-container").write_text("")
+        _write(c / "memory" / ".dreams" / "session-corpus" / "x.txt")
+        self.assertEqual(migrate.list_departments(self.root)["marketing-growth"], ["marketing"])
+        rep = migrate.folder_report(self.root)
+        self.assertEqual((rep["real"], rep["expected"]), (1, 1), rep)
+
+
 class TestH9MergeDiffering(unittest.TestCase):
     """H9: --merge-differing zero-loss merge of differing old/new pairs."""
 

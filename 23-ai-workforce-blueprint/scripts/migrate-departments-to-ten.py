@@ -572,11 +572,13 @@ def list_departments(departments_root, as_json=False):
             for child in sorted(entry.iterdir(), key=lambda p: p.name):
                 if child.name.startswith(".") or child.name in ("r1-carry", "r1-carry-orphan", ".r1-carry", ".r1-carry-orphan"):
                     continue  # H5: dot folders are never specialties; carry store neither
-                if child.is_dir() and not department_layout.is_role_folder(child, child.name):
+                if child.is_dir() and not department_layout.is_role_folder(child, child.name) \
+                        and not department_layout.is_memory_substrate(child, child.name):
                     by_department.setdefault(entry.name, []).append(child.name)
             by_department.setdefault(entry.name, [])
             continue
-        if department_layout.department_of(entry.name) == "custom":
+        if department_layout.department_of(entry.name) == "custom" \
+                and not department_layout.is_memory_substrate(entry):
             by_department.setdefault("custom", []).append(entry.name)
     if as_json:
         print(json.dumps([{"department": d, "specialties": sorted(s)}
@@ -627,7 +629,8 @@ def folder_report(departments_root):
                     if entry.name != GENERAL_DEPARTMENT:
                         expected += 1
                 continue
-            if department_layout.department_of(entry.name) == "custom":
+            if department_layout.department_of(entry.name) == "custom" \
+                    and not department_layout.is_memory_substrate(entry):
                 real += 1
                 expected += 1
     if has_general_assignment(root):
@@ -755,6 +758,12 @@ def plan_moves(departments_root, preserved=None, refused=None):
             if preserved is not None:
                 preserved.append({"name": entry.name, "path": str(entry),
                                   "reason": "channel-bound agent workspace"})
+            continue
+        if entry.name not in ids and department_layout.is_memory_substrate(entry):
+            # memory-core dreaming substrate: agent data, never a specialty to fold
+            if preserved is not None:
+                preserved.append({"name": entry.name, "path": str(entry),
+                                  "reason": "memory-substrate"})
             continue
         if entry.name in ids:
             if not department_layout.is_department_container(entry):

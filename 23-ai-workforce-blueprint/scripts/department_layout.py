@@ -108,6 +108,23 @@ def is_role_folder(path, name=None):
     return (path / "IDENTITY.md").is_file() or (path / "how-to.md").is_file()
 
 
+def is_memory_substrate(path, name=None):
+    """True when ``path`` is the per-agent OpenClaw memory-core substrate.
+
+    After consolidation a department container IS the agent workspace, and
+    memory-core dreaming writes ``memory/.dreams`` and ``memory/dreaming``
+    inside it. That folder is machine-written agent data, never a department or
+    specialty (counted, it drifted the board join 12/13/12 on 2026-12-31).
+    """
+    path = Path(path)
+    if (name or path.name) != "memory":
+        return False
+    try:
+        return any((path / sub).is_dir() for sub in (".dreams", "dreaming"))
+    except OSError:
+        return False
+
+
 def department_ids():
     """The department ids in the naming map, sorted (ELEVEN: ``general`` is a table
     department but has no folder of its own); raises when no naming map can be read.
@@ -202,6 +219,8 @@ def iter_specialties(departments_dir):
                 if child.is_dir():  # follows a link to a real folder
                     if is_role_folder(child, child.name):
                         continue  # a role folder is never a specialty
+                    if is_memory_substrate(child, child.name):
+                        continue  # memory-core substrate, never a specialty
                     offer(entry.name, child.name, child)
             continue
         if entry.name in ids and entry.is_dir():
@@ -215,10 +234,14 @@ def iter_specialties(departments_dir):
             if entry.is_dir():
                 if is_role_folder(entry.resolve(), entry.name):
                     continue  # compat link to a role folder, not a specialty
+                if is_memory_substrate(entry.resolve(), entry.name):
+                    continue  # a compat link to a container's memory substrate
                 offer(department_of(entry.name), entry.name, entry)
             continue
         if not entry.is_dir():
             continue
+        if is_memory_substrate(entry):
+            continue  # top-level memory-core substrate, never a specialty
         offer(department_of(entry.name), entry.name, entry)
 
     return iter(sorted((department, specialty, real)

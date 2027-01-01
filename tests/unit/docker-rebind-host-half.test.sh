@@ -47,7 +47,14 @@ done
 
 SB="$(mktemp -d "${TMPDIR:-/tmp}/docker-rebind-host.XXXXXX")"
 RL=""
-cleanup() { [ -n "$RL" ] && kill "$RL" 2>/dev/null; rm -rf "$SB"; }
+cleanup() {
+  local pf
+  [ -n "$RL" ] && kill "$RL" 2>/dev/null
+  for pf in "$SB"/*/home/.openclaw-host-watchdog/relay-*.pid; do
+    [ -f "$pf" ] && kill "$(cat "$pf" 2>/dev/null)" 2>/dev/null
+  done
+  rm -rf "$SB"
+}
 trap cleanup EXIT
 
 # ---- a Docker host with two containers ------------------------------------
@@ -76,12 +83,12 @@ EOF
   printf '%s\n' "$c/wd-a" > "$c/home/.openclaw-host-watchdog/instances/$2.dir"
   # I: the installer's own prerequisites (a host with docker and cron) and a
   # gateway that answers the pre-arm probe
-  cat > "$c/bin/docker" <<'DEOF'
+  cat > "$c/bin/docker" <<DEOF
 #!/bin/bash
-case "$*" in
-  "ps --format {{.Names}}") printf '%s\n' "${FAKE_CTR:-jane-box-1}" ;;
+case "\$*" in
+  "ps --format {{.Names}}") printf '%s\n' "\${FAKE_CTR:-jane-box-1}" ;;
   "port "*) printf '0.0.0.0:18789\n' ;;
-  inspect*) printf 'node\n' ;;
+  inspect*) case "\$*" in *Mounts*) printf '[{"Source":"$c/oc","Destination":"/data/.openclaw"}]\n' ;; *) printf 'node\n' ;; esac ;;
   *) exit 0 ;;
 esac
 exit 0
@@ -260,6 +267,41 @@ if grep -cF "GATEWAY_WATCHDOG_STATE_DIR=$INST" "$CASE/home/crontab.txt" 2>/dev/n
 else
   fail "I: cron=$(tail -2 "$CASE/home/crontab.txt" 2>/dev/null) dirfile=$(cat "$CASE/home/.openclaw-host-watchdog/instances/jane-box-1.dir" 2>/dev/null)"
 fi
+
+# I2 (2026-12-31): the installer also arms the HOST RELAY for the departments
+# rebind: a */2 ensure cron line naming the host-side oc-root mount, and the
+# watcher started now answering a pause request (previously host-watchdog-no-answer).
+WATCHDIR="$CASE/home/.openclaw-host-watchdog"
+RELAY_PIDF="$WATCHDIR/relay-jane-box-1.pid"
+if grep -F "host-watchdog-relay.sh" "$CASE/home/crontab.txt" 2>/dev/null | grep -qF -- "ensure --root '$CASE/oc' --container 'jane-box-1'" \
+   && [ -s "$RELAY_PIDF" ]; then
+  pass "I2: the installer armed the host relay cron keepalive bound to the container's host oc-root"
+else
+  fail "I2: cron=$(grep -F host-watchdog-relay "$CASE/home/crontab.txt" 2>/dev/null) pidfile=$(cat "$RELAY_PIDF" 2>/dev/null) out=$(cat "$CASE/installer.out" 2>/dev/null | tail -4)"
+fi
+mkdir -p "$CASE/oc/fleet-refresh/host-watchdog"
+printf 'op=pause nonce=n20 epoch=%s ttl=60\n' "$(date +%s)" > "$CASE/oc/fleet-refresh/host-watchdog/request"
+if wait_for 'grep -q "^nonce=n20 state=paused" "$CASE/oc/fleet-refresh/host-watchdog/ack" 2>/dev/null && [ -f "$INST/paused" ]'; then
+  pass "I3: the armed relay answers the departments step's pause request (state=paused, this container's watchdog paused)"
+else
+  fail "I3: ack=$(cat "$CASE/oc/fleet-refresh/host-watchdog/ack" 2>/dev/null) log=$(tail -4 "$WATCHDIR/relay-jane-box-1.log" 2>/dev/null)"
+fi
+printf 'op=release nonce=n21 epoch=%s ttl=0\n' "$(date +%s)" > "$CASE/oc/fleet-refresh/host-watchdog/request"
+if wait_for 'grep -q "^nonce=n21 state=released" "$CASE/oc/fleet-refresh/host-watchdog/ack" 2>/dev/null && [ ! -e "$INST/paused" ]'; then
+  pass "I4: the armed relay releases its pause"
+else
+  fail "I4: ack=$(cat "$CASE/oc/fleet-refresh/host-watchdog/ack" 2>/dev/null)"
+fi
+P1="$(cat "$RELAY_PIDF" 2>/dev/null)"
+( env -i HOME="$CASE/home" PATH="$CASE/bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$CASE" \
+    /bin/sh "$WATCHDIR/host-watchdog-relay.sh" ensure --root "$CASE/oc" --container jane-box-1 --host-watchdog-dir "$WATCHDIR" >"$CASE/ensure2.out" 2>&1 ) || true
+P2="$(cat "$RELAY_PIDF" 2>/dev/null)"
+if [ -n "$P1" ] && [ "$P1" = "$P2" ] && grep -q 'already running' "$CASE/ensure2.out" 2>/dev/null; then
+  pass "I5: a second ensure finds the running relay and starts no duplicate (same pid)"
+else
+  fail "I5: p1=$P1 p2=$P2 out=$(cat "$CASE/ensure2.out" 2>/dev/null)"
+fi
+[ -n "$P2" ] && kill "$P2" 2>/dev/null
 
 echo "=== J: control - a SHARED state dir stands one box's watchdog down for another's pause ==="
 wd_box j

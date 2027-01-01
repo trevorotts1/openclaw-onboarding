@@ -9,6 +9,12 @@
 #   bash host-watchdog-relay.sh watch --root /path/to/container/home/.openclaw \
 #        --container <docker container name> [--host-watchdog-dir DIR]
 #
+# It is also armed permanently by install-host-watchdog-cron.sh (ensure mode,
+# cron keepalive), so a departments step that runs outside a Big Fleet Roll box
+# job (an updater job) is answered instead of refused host-watchdog-no-answer:
+#
+#   bash host-watchdog-relay.sh ensure --root ... --container ... [--host-watchdog-dir DIR]
+#
 # WHY IT EXISTS
 #   `scripts/oc-atomic-upgrade.sh --rebind-workspaces` INSIDE a container
 #   (v1.7.0) stops the gateway on purpose while `openclaw doctor --fix` rebinds
@@ -43,9 +49,11 @@
 # Exit codes: 0 = clean end; 1 = usage/argument error; 2 = host prerequisites
 # missing (no crontab, no watchdog dir).
 # ============================================================================
+# Cron and the installer start this with /bin/sh (dash on Debian); it needs bash.
+if [ -z "${BASH_VERSION:-}" ] || shopt -qo posix; then exec bash "$0" "$@"; fi
 set -uo pipefail
 
-usage() { sed -n '2,45p' "$0"; }
+usage() { sed -n '2,51p' "$0"; }
 
 MODE=""
 ROOT=""
@@ -61,7 +69,7 @@ HOST_WATCHDOG_DIR_DEFAULT="$HOME/.openclaw-host-watchdog"
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    watch) MODE="$1"; shift ;;
+    watch|ensure) MODE="$1"; shift ;;
     --root) ROOT="${2:-}"; shift 2 ;;
     --root=*) ROOT="${1#--root=}"; shift ;;
     --container) CONTAINER="${2:-}"; shift 2 ;;
@@ -76,11 +84,14 @@ done
 [ -n "$ROOT" ] || { echo "ERROR: --root is required (the container's <oc-root>, i.e. the path that holds fleet-refresh/ inside the container)" >&2; exit 1; }
 [ -n "$CONTAINER" ] || { echo "ERROR: --container is required (the running OpenClaw container this relay serves)" >&2; exit 1; }
 WD_DIR="${WD_DIR:-${OPENCLAW_HOST_WATCHDOG_DIR:-$HOST_WATCHDOG_DIR_DEFAULT}}"
+case "$DEADLINE" in ''|*[!0-9]*) DEADLINE=7200 ;; esac   # 0 = run until killed
 
 REQ_DIR="$ROOT/fleet-refresh/host-watchdog"
 REQ="$REQ_DIR/request"
 ACK="$REQ_DIR/ack"
-mkdir -p "$REQ_DIR" 2>/dev/null || { echo "ERROR: cannot create $REQ_DIR" >&2; exit 2; }
+if [ "$MODE" = "watch" ]; then
+  mkdir -p "$REQ_DIR" 2>/dev/null || { echo "ERROR: cannot create $REQ_DIR" >&2; exit 2; }
+fi
 
 ts() { date '+%Y-%m-%d %H:%M:%S'; }
 say() { echo "[$(ts)] relay: $*" >&2; }
@@ -218,8 +229,34 @@ cleanup() {
 }
 trap 'cleanup; say "exit"; exit 0' INT TERM EXIT
 
+# ---- ensure: start ONE detached watcher if none is alive (cron keepalive) ---
+ensure_running() {
+  local pidf log pid
+  mkdir -p "$WD_DIR" 2>/dev/null || { echo "ERROR: cannot create $WD_DIR" >&2; return 2; }
+  [ -d "$ROOT" ] || { echo "ERROR: --root is not a directory on this host: $ROOT" >&2; return 2; }
+  pidf="$WD_DIR/relay-$CONTAINER.pid"
+  log="$WD_DIR/relay-$CONTAINER.log"
+  if [ -f "$pidf" ]; then
+    pid="$(cat "$pidf" 2>/dev/null)"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      if [ ! -r "/proc/$pid/cmdline" ] || tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q 'host-watchdog-relay\.sh'; then
+        echo "relay already running for $CONTAINER (pid $pid)"
+        return 0
+      fi
+    fi
+  fi
+  HOST_RELAY_MAX_SECONDS=0 nohup bash "$0" watch --root "$ROOT" --container "$CONTAINER" \
+    --host-watchdog-dir "$WD_DIR" >> "$log" 2>&1 < /dev/null &
+  echo $! > "$pidf"
+  echo "relay started for $CONTAINER (pid $!, root $ROOT, log $log)"
+  return 0
+}
+
 # ---- Main -------------------------------------------------------------------
 case "$MODE" in
+  ensure)
+    ensure_running; rc=$?; trap - EXIT; exit "$rc"
+    ;;
   watch)
     say "watch root=$ROOT container=$CONTAINER watchdog_dirs=${WD_DIR} deadline=${DEADLINE}s"
     START="$(date +%s)"
@@ -233,7 +270,9 @@ case "$MODE" in
         release_pauses
       fi
       NOW="$(date +%s)"
-      [ $(( NOW - START )) -ge "$DEADLINE" ] && { say "deadline reached - exiting"; exit 0; }
+      if [ "$DEADLINE" -gt 0 ] && [ $(( NOW - START )) -ge "$DEADLINE" ]; then
+        say "deadline reached - exiting"; exit 0
+      fi
       sleep "$POLL"
     done
     ;;
