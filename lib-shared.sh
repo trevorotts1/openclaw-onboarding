@@ -57,10 +57,16 @@ resolve_platform_paths() {
 #   OpenClawMasterFiles (camel case)
 #   OpenClaw Documents / openclaw files / etc.
 #
-# Returns: absolute path of detected folder, or empty string.
+# Collects every match first. A folder holding bootstrap-references/ is the
+# live reference corpus and wins over a stale look-alike. Two or more folders
+# holding one is ambiguous: the paths are named on stderr, stdout stays empty
+# and the function returns 3 (callers fail loudly rather than pick one).
+# With no match, or with no qualifying folder, the first match wins.
+#
+# Returns: absolute path of selected folder, or empty string (rc 0);
+#          rc 3 on ambiguity.
 # ----------------------------------------------------------
 find_master_files() {
-  local FOUND=""
   local ROOTS=(
     "$HOME/Downloads"
     "/data/Downloads"
@@ -72,12 +78,25 @@ find_master_files() {
     "/opt"
     "/srv"
   )
-
+  local HITS=() PREF=()
+  local r f rp seen h hp
   for r in "${ROOTS[@]}"; do
     [ -d "$r" ] || continue
     # Two-arm pattern: "openclaw" as one token OR "open claw" as two tokens.
     # Case-insensitive. Excludes backup/zip/bak/tmp folders.
-    FOUND=$(find "$r" -maxdepth 2 -type d \
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      # The roots overlap ($HOME covers ~/Downloads); one folder is one hit.
+      rp="$(cd "$f" 2>/dev/null && pwd -P)" || continue
+      seen=0
+      for h in ${HITS[@]+"${HITS[@]}"}; do
+        hp="$(cd "$h" 2>/dev/null && pwd -P)"
+        [ "$hp" = "$rp" ] && { seen=1; break; }
+      done
+      [ "$seen" -eq 0 ] || continue
+      HITS+=("$f")
+      [ -d "$f/bootstrap-references" ] && PREF+=("$f")
+    done < <(find "$r" -maxdepth 2 -type d \
       \( \
         -iname "*openclaw*master*file*" -o \
         -iname "*open*claw*master*file*" -o \
@@ -90,18 +109,24 @@ find_master_files() {
       ! -iname "*.zip*" \
       ! -iname "*.bak*" \
       ! -iname "*tmp*" \
-      2>/dev/null | head -1)
-    [ -n "$FOUND" ] && break
+      2>/dev/null)
   done
 
-  echo "$FOUND"
+  if [ "${#PREF[@]}" -gt 1 ]; then
+    printf 'find_master_files: ambiguous - %d master-files folders hold bootstrap-references/:\n' "${#PREF[@]}" >&2
+    for f in "${PREF[@]}"; do printf '  %s\n' "$f" >&2; done
+    return 3
+  fi
+  if [ "${#PREF[@]}" -eq 1 ]; then printf '%s\n' "${PREF[0]}"; return 0; fi
+  if [ "${#HITS[@]}" -gt 0 ]; then printf '%s\n' "${HITS[0]}"; return 0; fi
+  return 0
 }
 
 # Get-or-create. Creates at canonical path if not found.
 get_or_create_master_files() {
   resolve_platform_paths || return 1
   local FOUND
-  FOUND=$(find_master_files)
+  FOUND=$(find_master_files) || return $?
   if [ -n "$FOUND" ]; then
     echo "$FOUND"
     return 0

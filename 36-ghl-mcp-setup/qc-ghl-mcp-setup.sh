@@ -180,15 +180,15 @@ echo ""
 # ----------------------------------------------------------
 echo "── Section A: Master files + platform ──"
 
-# Fuzzy locator (mirrors lib-shared.sh)
+# Master-files selector: the one shared helper (lib-shared.sh find_master_files),
+# never a private copy. It prefers the folder holding bootstrap-references/ and
+# returns 3 with both paths named on stderr when two folders hold one.
 MASTER_FILES_DIR=""
-for r in "$HOME/Downloads" "~/Downloads" "/root/Downloads" "/data" "$HOME"; do
-  [ -d "$r" ] || continue
-  f=$(find "$r" -maxdepth 2 -type d \
-    \( -iname "*openclaw*master*file*" -o -iname "*open*claw*master*file*" \) \
-    ! -iname "*backup*" ! -iname "*.zip*" 2>/dev/null | head -1)
-  [ -n "$f" ] && MASTER_FILES_DIR="$f" && break
-done
+if declare -F find_master_files >/dev/null 2>&1; then
+  MASTER_FILES_DIR="$(find_master_files)" || MASTER_FILES_DIR=""
+else
+  red "  ✗ FAIL — find_master_files unavailable: lib-shared.sh not found at $LIB"
+fi
 
 assert "Master files folder located"               "[ -n \"$MASTER_FILES_DIR\" ]"
 warn_only "Skill 29 (GHL Convert and Flow) reference dir present" \
