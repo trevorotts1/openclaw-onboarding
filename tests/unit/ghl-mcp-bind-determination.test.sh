@@ -101,6 +101,9 @@ LISTENER_SCRIPT="$BOX/listener.py"
 cat > "$LISTENER_SCRIPT" <<'PYEOF'
 import socket, sys, time
 host, portfile = sys.argv[1], sys.argv[2]
+# argv[3], when given, is an inert owner-identity tag: check 13 classifies a
+# listener by its owner's command line (THIS install's launch path), so the
+# fixture passes $BOX/mcp/dist/main.js to look like the GHL MCP's own process.
 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind((host, 0))
@@ -110,10 +113,10 @@ with open(portfile, "w") as fh:
 time.sleep(60)
 PYEOF
 
-start_listener() {  # start_listener <host>   -> sets PORT, LISTENER_PID
-  local _host="$1" _portfile="$BOX/port.txt"
+start_listener() {  # start_listener <host> [owner-tag]   -> sets PORT, LISTENER_PID
+  local _host="$1" _owner="${2-$BOX/mcp/dist/main.js}" _portfile="$BOX/port.txt"
   rm -f "$_portfile"
-  python3 "$LISTENER_SCRIPT" "$_host" "$_portfile" >/dev/null 2>&1 &
+  python3 "$LISTENER_SCRIPT" "$_host" "$_portfile" "$_owner" >/dev/null 2>&1 &
   LISTENER_PID=$!
   local _i=0
   while [ ! -s "$_portfile" ] && [ "$_i" -lt 100 ]; do sleep 0.1; _i=$((_i+1)); done
@@ -196,6 +199,32 @@ elif printf '%s' "$OUT" | grep -q "FAIL.*:${FREE_PORT}"; then
   fail "a proven-free port was reported FATAL — over-broad; every stopped server would go red"
 else
   fail "free-port case produced no recognisable check-13 line: $(printf '%s' "$OUT" | tail -3)"
+fi
+
+# ── CASE 5. Another program on the port is NOT the GHL MCP. ──────────────────
+# The owner check classifies a listener by its process command line; only
+# THIS install's own process is the GHL MCP. A client's own app on the port is
+# reported and left alone, never named listener:tcp / STILL_RUNNING.
+if command -v lsof >/dev/null 2>&1; then
+  start_listener 127.0.0.1 "some-other-client-app"
+  if [ -n "${PORT:-}" ]; then
+    run_gate "$PORT"
+    if printf '%s' "$OUT" | grep -q "held by another program"; then
+      pass "a listener owned by another program is reported, not called the GHL MCP"
+    else
+      fail "a foreign listener was not recognised as another program: $(printf '%s' "$OUT" | grep -i "${PORT}" | head -2)"
+    fi
+    if printf '%s' "$OUT" | grep -q "listener:tcp:"; then
+      fail "a foreign listener was still named listener:tcp on :${PORT}"
+    else
+      pass "a foreign listener produces no listener:tcp identity"
+    fi
+  else
+    fail "could not start the foreign listener — case 5 did not run"
+  fi
+  stop_listener
+else
+  printf '  SKIP  case 5: lsof not on PATH — owner cannot be named, strict fallback applies\n'
 fi
 
 printf '\n'

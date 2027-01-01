@@ -9842,6 +9842,39 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
   # the source checkout is deleted below, so --retire must survive without it.
   prune_retired_ghl_mcp_surfaces "$_OC_SCRIPTS_DEST" "$SKILLS_DIR/../platform"
 
+  # >>> LEGACY-SKILLS-SCRIPTS-RETIRE-BEGIN
+  # RETIRE A LEGACY <skills>/scripts FOLDER (N3). Older installers copied the
+  # repo's root scripts/ INTO the skills folder. This repo ships scripts/ at its
+  # root and delivers it to $OC_CONFIG/scripts above; a leftover
+  # $SKILLS_DIR/scripts carries stale tools (an old ghl-mcp-autostart.sh that
+  # still STARTS the retired community MCP, an old update-skills.sh). MOVE it to
+  # <root>/.retired/skills-scripts.<stamp> — never delete, never overwrite an
+  # existing retired copy (a "-<n>" suffix disambiguates). Runs here, before the
+  # content-current exit, so every roll retires it, not only a full copy pass.
+  # Non-fatal. Upgrade path: delete once no box carries <skills>/scripts.
+  retire_legacy_skills_scripts() {  # <skills-dir>
+    local skills_dir="${1:-}" root stamp dest n=1
+    [ -n "$skills_dir" ] && [ -d "$skills_dir/scripts" ] && [ ! -L "$skills_dir/scripts" ] || return 0
+    root="$(dirname "$skills_dir")"
+    stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+    dest="$root/.retired/skills-scripts.$stamp"
+    if [ -e "$dest" ]; then
+      while [ -e "$root/.retired/skills-scripts.$stamp-$n" ]; do n=$((n + 1)); done
+      dest="$root/.retired/skills-scripts.$stamp-$n"
+    fi
+    if mkdir -p "$root/.retired" 2>/dev/null && mv "$skills_dir/scripts" "$dest" 2>/dev/null && [ ! -e "$skills_dir/scripts" ]; then
+      echo "  ✓ retired legacy skills scripts folder: $skills_dir/scripts -> $dest"
+    else
+      echo "  ⚠ could not retire legacy skills scripts folder $skills_dir/scripts (non-fatal)" >&2
+    fi
+    return 0
+  }
+  # Only when the repo ships scripts/ elsewhere (the extracted repo root does).
+  if [ -d "$ONBOARDING_DIR/scripts" ]; then
+    retire_legacy_skills_scripts "$SKILLS_DIR"
+  fi
+  # <<< LEGACY-SKILLS-SCRIPTS-RETIRE-END
+
   # UPF002/U1: stage extensions/ BEFORE the "# Cleanup" rm -rf "$TEMP_EXTRACT"
   # (the clone is gone by the time the plugin installers run near the end).
   _OC_EXT_STAGE="$OC_CONFIG/.extensions-stage"
