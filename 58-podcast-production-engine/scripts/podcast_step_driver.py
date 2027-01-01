@@ -845,9 +845,10 @@ def _emit_step_command(step: int | str, job_id: str, row: dict, payload: dict,
             1 if product == "basic" else 0)
         if product in _PRODUCTS_WITH_GUESTS and size >= 2:
             # F26: a two or more voice episode renders each turn in its own
-            # voice; the multi voice script takes the job's dialogue file.
+            # voice. The multi voice wrapper takes the dialogue file, the
+            # host's saved voice id for speaker 0, then the job id.
             return (
-                "bash %s --job-id %s <dialogue.json> <out.mp3> \"%s\" \"%s\""
+                "bash %s <dialogue.json> <reference_id> %s <out.mp3> \"%s\" \"%s\""
                 % (_script("generate_podcast_audio_multi.sh"),
                    shlex.quote(job_id), client_name, title)
             )

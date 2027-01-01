@@ -54,10 +54,11 @@ JUDGE_TIMEOUT_SECONDS = 900
 MAX_RESEARCH_CHARS = 12000
 REPORT_NAME = "guest-words-report.json"
 # Survey answer fields on the intake payload. They are the guest's own words
-# only for the guest who submitted the survey (checked by contact_id).
-SURVEY_ANSWER_KEYS = (
-    "q1_answer", "q2_answer", "q3_answer", "q4_answer", "q5_answer",
-    "q6_answer", "q7_answer", "additional_info",
+# only for the guest who submitted the survey (checked by contact_id). The
+# set matches the canonical source keys podcast_state.py reads
+# (_SOURCE_ANSWER_KEYS); a value is read top-level or nested under "answers".
+SURVEY_ANSWER_KEYS = tuple("q%d_answer" % i for i in range(1, 11)) + (
+    "additional_info", "transcript", "interview_transcript", "raw_transcript",
 )
 
 
@@ -338,7 +339,15 @@ def _guest_answers_text(job: dict, speaker_row: dict | None,
         invitation_ids = [inv.get("invitation_id") for inv in invitations
                           if str(inv.get("contact_id") or "") == contact]
     else:
-        invitation_ids = [inv.get("invitation_id") for inv in invitations]
+        # A speaker row without a contact_id may use the job's invitation
+        # answers only when the job has one guest and every invitation
+        # belongs to that one guest contact. An unmatched guest never reads
+        # another guest's answers file; empty evidence fails closed below.
+        guest_contacts = {str(inv.get("contact_id") or "").strip()
+                          for inv in invitations}
+        guest_contacts.discard("")
+        invitation_ids = ([inv.get("invitation_id") for inv in invitations]
+                          if single_guest and len(guest_contacts) == 1 else [])
     for invitation_id in invitation_ids:
         if not invitation_id:
             continue
@@ -357,8 +366,12 @@ def _guest_answers_text(job: dict, speaker_row: dict | None,
     owns_survey = (contact and contact == job_contact) or (
         not contact and single_guest)
     if owns_survey and isinstance(payload, dict):
+        nested = payload.get("answers")
+        nested = nested if isinstance(nested, dict) else {}
         for key in SURVEY_ANSWER_KEYS:
             value = payload.get(key)
+            if not (isinstance(value, str) and value.strip()):
+                value = nested.get(key)
             if isinstance(value, str) and value.strip():
                 parts.append(value.strip())
     return "\n\n".join(parts).strip()
