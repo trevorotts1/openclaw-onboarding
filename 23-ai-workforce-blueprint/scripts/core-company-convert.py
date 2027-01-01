@@ -830,6 +830,28 @@ def _gateway_channels_only(before, after):
     return _additive_only(b, a)
 
 
+def _custom_head_models_only(b_entry, a_entry, agent_id, custom_heads):
+    """Kept custom head whose entry only GAINED per-agent ``models`` catalog keys
+    from the gateway/updater (filed Dec 31: a kept custom head failed the
+    settings proof at ``models.<id>`` while every agent carried that catalog
+    entry). Mirrors _gateway_channels_only: every value that existed before
+    survives (additive-only at any depth); a changed value, a removed key, or
+    any model/modelPolicy/tools/subagents/workspace change still fails. Only a
+    client custom head id is tolerated here; standard agents stay byte-strict."""
+    if not custom_heads or str(agent_id).lower() not in custom_heads:
+        return False
+    if not (isinstance(b_entry, dict) and isinstance(a_entry, dict)) or b_entry == a_entry:
+        return False
+    bm, am = b_entry.get("models"), a_entry.get("models")
+    if not isinstance(am, dict) or not isinstance(bm or {}, dict):
+        return False
+    if not _additive_only(bm or {}, am):
+        return False
+    b2 = {k: v for k, v in b_entry.items() if k != "models"}
+    a2 = {k: v for k, v in a_entry.items() if k != "models"}
+    return b2 == a2
+
+
 # U4 (Dec 22): fields the updater/gateway legitimately change on an agent
 # between the converter's before-copy and a later --apply: the updater's
 # embeddings guard sets memory.search.enabled=false (then the gateway
@@ -863,13 +885,34 @@ def _kept_package_name(aid, be, ae):
         return False
 
 
+def _rebase_model_policy(row, lent):
+    """Copy the live per-agent ``modelPolicy.allow`` list into the frozen copy
+    row, the same way the model block is rebased in _rebase_unowned: the roll
+    refreshes every agent's shared allow list between runs (filed Dec 31: the
+    settings proof flagged ``modelPolicy.allow`` on an untouched agent). Only
+    ``allow`` is updater-owned; any other modelPolicy key stays frozen so a
+    client/foreign policy edit still fails the proof."""
+    lpol = lent.get("modelPolicy") if isinstance(lent, dict) else None
+    rpol = row.get("modelPolicy") if isinstance(row.get("modelPolicy"), dict) else None
+    if isinstance(lpol, dict) and "allow" in lpol:
+        if rpol is None:
+            rpol = row["modelPolicy"] = {}
+        rpol["allow"] = json.loads(json.dumps(lpol["allow"]))
+        return
+    if rpol is not None and "allow" in rpol:
+        rpol.pop("allow", None)
+        if not rpol:
+            row.pop("modelPolicy", None)
+
+
 def _rebase_updater_fields(row, lent, aid):
     """U4: copy the updater-owned fields of one agent entry from live into the
     frozen copy (called only by _rebase_unowned, before the settings proof).
 
     Owned by the updater/gateway: memory.search.{enabled,extraPaths,multimodal,
-    fallback} (the embeddings guard + normaliser; a key absent live is dropped)
-    and the kept three's package label name. Every other field stays frozen so a
+    fallback} (the embeddings guard + normaliser; a key absent live is dropped),
+    modelPolicy.allow (the shared allow list refreshed between runs) and the
+    kept three's package label name. Every other field stays frozen so a
     client/foreign edit is still judged by the proof.
     """
     lmem = lent.get("memory") if isinstance(lent.get("memory"), dict) else {}
@@ -892,6 +935,7 @@ def _rebase_updater_fields(row, lent, aid):
             row.pop("memory", None)
     if _kept_package_name(aid, row, lent):
         row["name"] = lent.get("name")
+    _rebase_model_policy(row, lent)
 
 
 def _memory_only_ids(before, after):
@@ -1028,17 +1072,20 @@ def _touched_ids(receipt, changed=()):
     return {x for x in touched if x}
 
 
-def _prove_settings(before, after, allowed_ids, successors=None, receipt=None):
+def _prove_settings(before, after, allowed_ids, successors=None, receipt=None, custom_heads=None):
     """Item 9's after-write proof, for the whole settings file.
 
     Every top-level key survives; every section other than ``agents``,
-    ``bindings``, root ``tools`` (only through ``_ceo_tools_only``) and root
+    ``bindings``, root ``tools`` (only through ``_ceo_tools_only``), root
     ``channels`` (only through ``_gateway_channels_only`` -- the running
-    gateway owns that section and materializes its defaults mid-run) is
-    deep-equal; inside ``agents`` only the named ids differ; inside
-    ``bindings`` only ``agentId`` values differ. Returns (ok, why).
-    ``successors`` (Z11) allows a retired id in an allow list to read back
-    as its approved successor and nothing else.
+    gateway owns that section and materializes its defaults mid-run) and a
+    kept custom head's additive per-agent ``models`` catalog
+    (``_custom_head_models_only``) is deep-equal; inside ``agents`` only the
+    named ids differ; inside ``bindings`` only ``agentId`` values differ.
+    Returns (ok, why). ``successors`` (Z11) allows a retired id in an allow
+    list to read back as its approved successor and nothing else.
+    ``custom_heads`` is the plan's kept client custom-head id set; only those
+    ids get the additive ``models`` tolerance.
     """
     for key in before:
         if key not in after and key not in GATEWAY_STAMP_SECTIONS:
@@ -1072,8 +1119,12 @@ def _prove_settings(before, after, allowed_ids, successors=None, receipt=None):
                 return False, "settings agents.%s changed" % key
         b_entries = b_agents.get("entries") if isinstance(b_agents.get("entries"), dict) else {}
         a_entries = a_agents.get("entries") if isinstance(a_agents.get("entries"), dict) else {}
+        custom_head_ids = {str(x).lower() for x in (custom_heads or ())}
         for agent_id in set(b_entries) | set(a_entries):
             if b_entries.get(agent_id) == a_entries.get(agent_id):
+                continue
+            if _custom_head_models_only(b_entries.get(agent_id), a_entries.get(agent_id),
+                                        agent_id, custom_head_ids):
                 continue
             # A touched agent that already existed never has its model changed.
             if (isinstance(b_entries.get(agent_id), dict) and isinstance(a_entries.get(agent_id), dict)
@@ -1103,6 +1154,9 @@ def _prove_settings(before, after, allowed_ids, successors=None, receipt=None):
         a_by = {r.get("id"): r for r in a_list if isinstance(r, dict)}
         for agent_id in set(b_by) | set(a_by):
             if b_by.get(agent_id) == a_by.get(agent_id):
+                continue
+            if _custom_head_models_only(b_by.get(agent_id), a_by.get(agent_id),
+                                        agent_id, custom_head_ids):
                 continue
             if agent_id in allowed_ids:
                 continue
@@ -6951,6 +7005,8 @@ def _rebase_unowned(box, before_copy, receipt):
     # The converter never writes an existing agent's model: take the live model
     # (primary and fallbacks) for every agent in both copies, so a model-id
     # update made by someone else since the first run is not judged as ours.
+    # modelPolicy.allow drifts the same way (the roll refreshes every agent's
+    # allow list); _rebase_model_policy takes it from live and nothing else.
     live_agents = live.get("agents") if isinstance(live.get("agents"), dict) else {}
     live_entries = live_agents.get("entries") if isinstance(live_agents.get("entries"), dict) else {}
     for aid, row in (m_agents.get("entries") or {}).items() if isinstance(m_agents.get("entries"), dict) else ():
@@ -6960,9 +7016,10 @@ def _rebase_unowned(box, before_copy, receipt):
             else:
                 row.pop("model", None)
             # U4: the updater/gateway owns memory.search.{enabled,extraPaths,
-            # multimodal,fallback} and the kept three's package label; take them
-            # from live so a change the updater made since the first run is not
-            # judged "changed an agent outside the plan".
+            # multimodal,fallback}, modelPolicy.allow and the kept three's
+            # package label; take them from live so a change the updater made
+            # since the first run is not judged "changed an agent outside the
+            # plan".
             _rebase_updater_fields(row, live_entries[aid], aid)
     live_rows = {r.get("id"): r for r in live_agents.get("list") or [] if isinstance(r, dict)}
     for row in m_agents.get("list") or ():
@@ -6971,6 +7028,7 @@ def _rebase_unowned(box, before_copy, receipt):
                 row["model"] = live_rows[row["id"]]["model"]
             else:
                 row.pop("model", None)
+            _rebase_model_policy(row, live_rows[row["id"]])
     for key in OWNED_ROOT_KEYS:
         if key in frozen:
             merged[key] = frozen[key]
@@ -7157,7 +7215,8 @@ def do_add(box):
         allowed = _touched_ids(receipt, changed=set(receipt.get("repair_changed") or ())) | set(_mem_changed_add) | _memory_only_ids(load_config_strict(before_copy), load_config_strict(box.config))
         ok_settings, why = _prove_settings(load_config_strict(before_copy),
                                            load_config_strict(box.config), allowed, s11,
-                                           receipt=receipt)
+                                           receipt=receipt,
+                                           custom_heads=_custom_head_ids(plan))
         if not ok_settings:
             # Never an automatic rollback: the heads that went in stay, the
             # marker stays off, the next run finishes (Trevor, Dec 15 2026).
@@ -9618,6 +9677,7 @@ def _do_convert(box):
     flush_receipt(box, receipt)
     proof_before = load_config_strict(box.receipt.with_suffix(".config.before.json")) \
         if box.receipt.with_suffix(".config.before.json").is_file() else None
+    _settings_failed_here = False
     if proof_before is not None:
         # A2/G2: a pre-existing head that received folds now also differs (its own
         # entry change) -- the touched set names every id this run added,
@@ -9625,11 +9685,13 @@ def _do_convert(box):
         # the converter's own write is never "outside the plan".
         touched = _touched_ids(receipt, changed=set(_repair_changed)) | set(_mem_changed) \
             | _memory_only_ids(proof_before, load_config_strict(box.config))
-        ok_settings, why = _prove_settings(proof_before, load_config_strict(box.config), touched, s11, receipt=receipt)
+        ok_settings, why = _prove_settings(proof_before, load_config_strict(box.config), touched, s11,
+                                           receipt=receipt, custom_heads=_custom_head_ids(plan))
         if not ok_settings:
             # Decision: never write a saved copy back and never roll back. A
             # section the converter does not own changed; record it, finish,
             # tell the operator (the receipt carries it).
+            _settings_failed_here = True
             receipt["settings_proof_failure"] = why
             print("%s settings proof failure recorded, nothing written back: %s" % (P, why))
             _OPERATOR_NOTES.append("settings proof failure recorded: %s" % why)
@@ -9710,6 +9772,12 @@ def _do_convert(box):
         receipt["pending"] = {}  # BOX-HOTFIX 20261211e H3
         receipt["step_failures"] = {}
         receipt["finished_phase"] = "convert"
+        if noop and not _settings_failed_here:
+            # A stale settings_proof_failure from an earlier run retires on a
+            # no-write done run, as _finish_verified retires it on the
+            # consolidated path; a failure this run's proof recorded stays and
+            # still blocks prove condition 6.
+            _retire_settings_failure(receipt, "no converter write in a verified-done run")
         client_note(box, receipt)
         flush_receipt(box, receipt)
         print("%s converted: added %d head(s), folded %d, peak_live=%d"
