@@ -8207,7 +8207,8 @@ oc_dec8_personas_step() {
   if [ "$_rc" -eq 0 ]; then
     oc_dec8_step personas ok "persona contexts current$(printf '%s' "$_out" | grep -m1 'persona-contexts:' | sed 's/^/: /')"
   else
-    oc_dec8_step personas "not-ok" "ensure_persona_contexts rc=$_rc (see log)"
+    # N6: name what the tool refused or failed on (e.g. two different company configs), never swallow it.
+    oc_dec8_step personas "not-ok" "ensure_persona_contexts rc=$_rc: $(printf '%s' "$_out" | grep -m1 'persona-contexts:' | sed 's/^persona-contexts: //')"
   fi
   return 0
 }

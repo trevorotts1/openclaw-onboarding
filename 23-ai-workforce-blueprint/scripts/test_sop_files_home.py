@@ -581,5 +581,78 @@ class TestPlacement(unittest.TestCase):
         self.assertIn("OUTSIDE-DEPARTMENT-GROUPS", proc.stdout)
 
 
+class TestOwnerHomeMap(Base):
+    """N7: the owner home map (<tree>/.sop-files-home.json) gives a loose
+    client SOP file a home; anything it does not name is still never guessed."""
+
+    def write_map(self, mapping):
+        (self.root / sop.HOME_MAP_NAME).write_text(json.dumps(mapping), encoding="utf-8")
+
+    def test_n7_loose_client_library_moves_to_stewardship_home(self):
+        self.write("client-library.md", "### SOP 1\nclient library body\n")
+        self.write_map({"client-library.md": "stewardship"})
+        before = tree_files(self.root)
+
+        rc, out = self.check()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("WOULD MOVE client-library.md -> leadership-planning/client-library.md", out)
+        self.assertIn("SOP-FILES: total=1 in_home=0 to_move=1 unknown_home=0", out)
+
+        rc, out = self.apply()
+        self.assertEqual(rc, 0, out)
+        old = self.root / "client-library.md"
+        new = self.root / sop.STEWARDSHIP_HOME / "client-library.md"
+        self.assertTrue(old.is_symlink(), "the old path keeps a link")
+        self.assertTrue(new.is_file() and not new.is_symlink(), "the real file is in the home")
+        self.assertEqual(os.path.realpath(old), os.path.realpath(new))
+        self.assertEqual(sha(new), before["client-library.md"], "hash equal")
+        receipt = json.loads((self.root / sop.RECEIPT_NAME).read_text(encoding="utf-8"))
+        self.assertEqual(receipt["moved"][0]["path_after"], "leadership-planning/client-library.md")
+
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("to_move=0 unknown_home=0", out)
+
+    def test_n7_map_names_a_department_and_nothing_else_moves(self):
+        self.write("loose-a.md", "### SOP 1\na\n")
+        self.write("general/loose-b.md", "### SOP 1\nb\n")
+        self.write("unmapped.md", "### SOP 1\nno home\n")
+        self.write_map({"loose-a.md": "sales-partnerships",
+                        "general/loose-b.md": "customer-success"})
+        rc, out = self.check()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("WOULD MOVE loose-a.md -> sales-partnerships/loose-a.md", out)
+        self.assertIn("WOULD MOVE general/loose-b.md -> customer-success/general/loose-b.md", out)
+        self.assertIn("UNKNOWN-HOME unmapped.md", out)
+        self.assertIn("to_move=2 unknown_home=1", out)
+
+    def test_n7_bad_or_symlinked_map_never_guesses(self):
+        self.write("client-library.md", "### SOP 1\nbody\n")
+        self.write_map({"client-library.md": "not-a-department"})
+        rc, out = self.check()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("UNKNOWN-HOME client-library.md", out)
+        self.assertIn("HOME-MAP warning: ignored entry 'client-library.md'", out)
+
+        outside = pathlib.Path(self.tmp.name) / "elsewhere.json"
+        outside.write_text(json.dumps({"client-library.md": "stewardship"}), encoding="utf-8")
+        (self.root / sop.HOME_MAP_NAME).unlink()
+        os.symlink(str(outside), str(self.root / sop.HOME_MAP_NAME))
+        rc, out = self.check()
+        self.assertIn("UNKNOWN-HOME client-library.md", out, "a symlinked map is not followed")
+        self.assertEqual(rc, 1)
+
+    def test_n7_map_move_never_overwrites_a_different_file_at_home(self):
+        self.write("client-library.md", "### SOP 1\nLOOSE\n")
+        self.write("leadership-planning/client-library.md", "### SOP 1\nDIFFERENT\n")
+        self.write_map({"client-library.md": "stewardship"})
+        loose_before = sha(self.root / "client-library.md")
+        rc, out = self.apply()
+        self.assertEqual(rc, 2, "a genuine clash at home still refuses\n" + out)
+        self.assertFalse((self.root / "client-library.md").is_symlink())
+        self.assertEqual(sha(self.root / "client-library.md"), loose_before)
+        self.assertIn("DIFFERENT", (self.root / "leadership-planning/client-library.md").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

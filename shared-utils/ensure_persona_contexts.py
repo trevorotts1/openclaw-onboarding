@@ -20,6 +20,14 @@ is guessed (no discovery by newest folder); the file is rewritten atomically
 
 Exit: 0 present-valid or written, 3 missing/undetermined (the roll check fails
 loudly), 4 no Command Center .env.local on this box (not applicable).
+
+N6: the personas step also puts the canonical company-config.json where the
+persona picker (persona-selector-v2.py load_company_config(), reading
+detect_platform.get_openclaw_paths()["company_config"]) reads it. When that
+file is absent and exactly one distinct valid config exists in the known
+company-config locations on this box, a copy is placed there atomically and
+said so. Two or more different valid configs: refused, naming them (never
+guess). An existing canonical file is never overwritten.
 """
 import argparse, json, os, sqlite3, sys, tempfile
 from pathlib import Path
@@ -28,6 +36,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from service_env import read_env, encode_assignment  # noqa: E402
 
 KEY = "MC_PERSONA_COMPANY_CONTEXTS_JSON"
+CONFIG_NAME = "company-config.json"
+CONFIG_MAX_BYTES = 1 << 20
 
 
 def _cfg_ids(cfg):
@@ -78,6 +88,157 @@ def _company_ids(app, env):
     return sorted(set(ids))
 
 
+def _same_as_platform_root(oc_root):
+    """True when oc_root IS the platform root detect_platform resolves.
+
+    The picker's path is trusted only when it belongs to the root this run was
+    handed: a synthetic or sandbox oc_root must resolve nothing of a live box.
+    """
+    try:
+        oc = Path(oc_root).resolve()
+    except OSError:
+        return False
+    for cand in (Path("/data/.openclaw"), Path.home() / ".openclaw", Path.home() / "clawd"):
+        try:
+            if cand.exists() and cand.resolve() == oc:
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def _picker_company_config(oc_root):
+    """(canonical company-config.json path, picker paths) or None.
+
+    persona-selector-v2.py load_company_config() reads
+    detect_platform.get_openclaw_paths()["company_config"] -- the single path
+    authority. None when that fails or names a different box root.
+    """
+    if not _same_as_platform_root(oc_root):
+        return None
+    try:
+        from detect_platform import get_openclaw_paths
+        paths = get_openclaw_paths()
+        if Path(paths["root"]).resolve() != Path(oc_root).resolve():
+            return None
+        return Path(paths["company_config"]), paths
+    except (Exception, SystemExit):
+        return None
+
+
+def _config_candidates(oc_root, env, paths):
+    """Known ZHC company-config.json copy locations on this box.
+
+    Never the Command Center's own config/company-config.json: that file is a
+    different schema (its template companyName is "Your Company").
+    """
+    ws_list = [Path(oc_root) / "workspace"]
+    if env.get("OPENCLAW_WORKSPACE_PATH"):
+        p = Path(env["OPENCLAW_WORKSPACE_PATH"])
+        if p != ws_list[0]:
+            ws_list.append(p)
+    out = []
+    for ws in ws_list:
+        out.extend([ws / CONFIG_NAME, ws / "data" / CONFIG_NAME])
+    roots = []
+    for raw in ((paths.get("master_files") if paths else None),
+                os.environ.get("MASTER_FILES_DIR") or None):
+        if raw:
+            roots.append(Path(raw) / "zero-human-company")
+    parent = Path(oc_root).resolve().parent
+    roots.extend([
+        parent / "openclaw-master-files" / "zero-human-company",
+        parent / "Downloads" / "openclaw-master-files" / "zero-human-company",
+        Path(oc_root) / "openclaw-master-files" / "zero-human-company",
+        parent / "clawd" / "zero-human-company",
+    ] + [ws / "zero-human-company" for ws in ws_list])
+    for root in roots:
+        try:
+            if root.is_dir():
+                for child in sorted(root.iterdir()):
+                    if child.is_dir() and not child.is_symlink():
+                        out.append(child / CONFIG_NAME)
+        except OSError:
+            continue
+    if paths and paths.get("company_dir"):
+        out.append(Path(paths["company_dir"]) / CONFIG_NAME)
+    seen, cands = set(), []
+    for p in out:
+        key = os.path.normpath(str(p))
+        if key not in seen:
+            seen.add(key)
+            cands.append(p)
+    return cands
+
+
+def _read_valid_config(path):
+    """The parsed config object, or None when path is not a readable JSON object."""
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > CONFIG_MAX_BYTES:
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and data else None
+
+
+def place_company_config(oc_root, env):
+    """N6: make the persona picker's canonical company-config.json exist.
+
+    (ok, note). Read-only when the canonical file exists (never overwritten).
+    When absent: exactly ONE distinct valid config in the known locations of
+    this box -> copy it to the canonical path atomically and say so; two or
+    more different valid configs -> (False, refusal naming them), never guess;
+    none -> (True, ""). Only ever runs on the live platform root.
+    """
+    resolved = _picker_company_config(oc_root)
+    if not resolved:
+        return True, ""
+    canonical, paths = resolved
+    try:
+        if canonical.exists() or canonical.is_symlink():
+            return True, ""
+    except OSError:
+        return True, ""
+    found = {}
+    for cand in _config_candidates(oc_root, env, paths):
+        if os.path.normpath(str(cand)) == os.path.normpath(str(canonical)):
+            continue
+        data = _read_valid_config(cand)
+        if data is None:
+            continue
+        found.setdefault(json.dumps(data, sort_keys=True), cand)
+    if not found:
+        return True, ""
+    if len(found) > 1:
+        names = sorted(str(cand) for cand in found.values())
+        return False, ("company config absent at %s; refusing: %d different valid configs exist on this box: %s"
+                       % (canonical, len(names), ", ".join(names)))
+    src = next(iter(found.values()))
+    tmp = None
+    try:
+        canonical.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=str(canonical.parent), prefix=".company-config-")
+        with os.fdopen(fd, "wb") as h:
+            h.write(src.read_bytes())
+            h.flush()
+            os.fsync(h.fileno())
+        os.chmod(tmp, 0o644)
+        if canonical.exists() or canonical.is_symlink():
+            os.unlink(tmp)
+            return True, ""  # appeared while copying: never overwrite
+        os.replace(tmp, canonical)
+    except OSError as exc:
+        if tmp and os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        return False, ("company config absent at %s and placing the copy from %s failed: %s"
+                       % (canonical, src, exc))
+    return True, "placed canonical company-config copy at %s from %s" % (canonical, src)
+
+
 def run(app, oc_root, check_only=False):
     envf = app / ".env.local"
     if not envf.is_file():
@@ -92,9 +253,15 @@ def run(app, oc_root, check_only=False):
     ids = _company_ids(app, env)
     if not ids:
         return 3, "cannot tell which company_id is in use (no workspaces rows, no MC_COMPANY_ID)"
+    placed = ""
+    if not check_only:
+        ok, note = place_company_config(oc_root, env)
+        if not ok:
+            return 3, note
+        placed = note
     todo = [i for i in ids if not _valid(contexts.get(i) or {}, i)]
     if not todo:
-        return 0, "present-valid for %d company id(s)" % len(ids)
+        return 0, "present-valid for %d company id(s)%s" % (len(ids), ("; " + placed) if placed else "")
     if check_only:
         return 3, "MISSING/invalid for company id(s): %s" % ", ".join(todo)
 
@@ -148,6 +315,8 @@ def run(app, oc_root, check_only=False):
     if not all(_valid(after.get(i) or {}, i) for i in wrote):
         return 3, "wrote but verification FAILED"
     done = "written for %d company id(s); verified (restart Command Center to load it)" % len(wrote)
+    if placed:
+        done += "; " + placed
     return (3, done + "; " + refused) if bad else (0, done)
 
 
