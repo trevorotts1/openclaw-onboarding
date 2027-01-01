@@ -363,9 +363,14 @@ secrets and never restart the gateway by hand.
     python3 58-podcast-production-engine/scripts/set-podcast-models.py --content <writing> --judge <judge>
     python3 58-podcast-production-engine/scripts/set-podcast-models.py --check
 
-The first `--check` is the resume check: exit 0 means both tiers are SET and
-different, and the set is skipped. Exit 5 means not set; the script then sets
-both and requires the second `--check` to exit 0. Any other exit is FAIL.
+The first `--check` is the resume check. Its two SET lines, `content: SET
+(<provider>/<model>)` and `qc_judge: SET (<provider>/<model>)` (the `ollama`
+choice prefix may print as the registry lane name `ollama-cloud`), must both
+match the sheet's writing and judge choices; only then is the set skipped.
+Exit 5, or exit 0 with different SET ids, means the script runs the set with
+the sheet's writing and judge choices; any other exit is FAIL. After the set,
+the second `--check` must exit 0 and its SET ids must echo the sheet choices
+for both tiers.
 
 Also confirm Drama 3 access, plan and voice capacity for the client's own
 Fish Audio account, using the client's own private storage and credentials.

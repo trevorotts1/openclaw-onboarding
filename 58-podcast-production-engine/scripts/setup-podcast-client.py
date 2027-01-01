@@ -813,8 +813,34 @@ def _run_activation_health(ctx):
     return "OK", "activation health passed for all four layers"
 
 
+# --check prints one line per tier: "content: SET (<provider>/<model>)".
+_MODEL_SET_LINE = re.compile(r"^(content|qc_judge): SET \((.+)\)$")
+# The shipped registry names the Ollama lane "ollama-cloud" while the sheet
+# uses its choice prefix "ollama"; compare both sides on the choice form.
+_MODEL_LANE_ALIASES = {"ollama-cloud": "ollama", "google": "gemini"}
+
+
+def _model_choice_key(value):
+    text = str(value or "").strip()
+    head, sep, tail = text.partition("/")
+    if not sep:
+        return text.lower()
+    return "%s/%s" % (_MODEL_LANE_ALIASES.get(head.lower(), head.lower()), tail)
+
+
+def _model_set_ids(output):
+    ids = {}
+    for line in (output or "").splitlines():
+        match = _MODEL_SET_LINE.match(line.strip())
+        if match:
+            ids[match.group(1)] = match.group(2).strip()
+    return ids
+
+
 def _run_models(ctx):
     models = ctx["values"]["models"]
+    writing = models["writing"].strip()
+    judge = models["judge"].strip()
     folder = ctx["receipts"]
     missing = _missing_helper("set-podcast-models.py")
     if missing:
@@ -822,17 +848,22 @@ def _run_models(ctx):
     rc, out = _run(["python3", _helper("set-podcast-models.py"), "--check"], 300)
     _save_output(folder, "models", out)
     if rc == 0:
-        return "OK", "writing model and judge model already SET and different; set skipped"
-    if rc != 5:
+        ids = _model_set_ids(out)
+        if (
+            _model_choice_key(ids.get("content", "")) == _model_choice_key(writing)
+            and _model_choice_key(ids.get("qc_judge", "")) == _model_choice_key(judge)
+        ):
+            return "OK", "writing model and judge model already SET to the sheet choices; set skipped"
+    elif rc != 5:
         return "FAIL", "set-podcast-models.py --check exited %d" % rc
     rc, out = _run(
         [
             "python3",
             _helper("set-podcast-models.py"),
             "--content",
-            models["writing"].strip(),
+            writing,
             "--judge",
-            models["judge"].strip(),
+            judge,
         ],
         300,
     )
@@ -843,7 +874,13 @@ def _run_models(ctx):
     _save_output(folder, "models", check_out)
     if rc != 0:
         return "FAIL", "set-podcast-models.py exited 0 but --check did not report both tiers SET"
-    return "OK", "writing model and judge model SET, different, and --check passed"
+    ids = _model_set_ids(check_out)
+    if (
+        _model_choice_key(ids.get("content", "")) != _model_choice_key(writing)
+        or _model_choice_key(ids.get("qc_judge", "")) != _model_choice_key(judge)
+    ):
+        return "FAIL", "set-podcast-models.py --check did not echo the sheet model choices"
+    return "OK", "writing model and judge model SET to the sheet choices and --check echoed them"
 
 
 def _run_fb_inspect(ctx):
@@ -1069,10 +1106,15 @@ def build_steps(values):
             "kind": "auto",
             "title": "Set the client's writing model and judge model",
             "does": (
+                "Compare the SET model ids from set-podcast-models.py --check with the "
+                "sheet choices; skip only when both match. Otherwise run "
                 "set-podcast-models.py --content <writing> --judge <judge> as the normal "
-                "user when --check shows them not set, then --check."
+                "user with the sheet values, then --check."
             ),
-            "readback": "set-podcast-models.py --check exits 0 with both tiers SET and different.",
+            "readback": (
+                "set-podcast-models.py --check exits 0 with both tiers SET, different, "
+                "and both SET ids equal to the sheet model choices."
+            ),
             "undo": "Restore the prior client models file from the private pre-set record.",
             "run": _run_models,
         },
