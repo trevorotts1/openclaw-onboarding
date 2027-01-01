@@ -187,6 +187,14 @@ QUEUE_STATES = {"none", "held", "resumed", "aged_out"}
 # Services that can deplete mid-run and push a job to the credit-out queue.
 QUEUE_SERVICES = {"kie_ai", "ollama_cloud", "openrouter", "fish_audio"}
 
+# Reasons a job can be held before publishing. These are NOT credit-out holds:
+# they never enter the credit-out queue, carry no service and never auto resume.
+PUBLISH_HOLD_REASONS = (
+    "publish_destination_missing",
+    "publish_destination_ambiguous",
+    "publish_outcome_unknown",
+)
+
 # SQLite status -> intake-ledger state vocabulary (webhook-design Section 3.2).
 # The ledger uses short names for three stages (qc/art/audio); everything else
 # matches. queue_state=aged_out overrides to the ledger 'aged_out' state.
@@ -378,6 +386,7 @@ CREATE TABLE IF NOT EXISTS podcast_jobs (
                       'producing_audio','publishing','enrolling','complete',
                       'failed','queued_credit_out','blocked_standing')),
   resume_stage      TEXT,
+  hold_reason       TEXT,
   attempt_count     INTEGER NOT NULL DEFAULT 0,
   failed_step       TEXT,
   last_error        TEXT,
@@ -512,11 +521,13 @@ def ensure_dirs(db_path: str) -> None:
 def _migrate(conn: sqlite3.Connection) -> None:
     """Add columns that shipped after the database was first created.
 
-    Idempotent: a database already carrying invitation_id is left untouched.
+    Idempotent: columns already present are left untouched.
     """
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(podcast_jobs)").fetchall()}
     if "invitation_id" not in cols:
         conn.execute("ALTER TABLE podcast_jobs ADD COLUMN invitation_id TEXT")
+    if "hold_reason" not in cols:
+        conn.execute("ALTER TABLE podcast_jobs ADD COLUMN hold_reason TEXT")
 
 
 def connect(db_path: str) -> sqlite3.Connection:
@@ -835,6 +846,10 @@ def _is_publish_required_preset(preset: str | None) -> bool:
 
 OPERATOR_RELEASE_ENV = "PODCAST_OPERATOR_RELEASE"
 
+#: Operator reconciliation token for a publish_outcome_unknown hold: names the
+#: job a person has checked in the channel before its hold may be released.
+OPERATOR_RECONCILE_ENV = "PODCAST_OPERATOR_RECONCILE"
+
 #: Transitions that put client-facing content in front of an audience. These
 #: are the only ones the gates below stop; earlier production stages stay free
 #: to move so a blocked job can still be worked on.
@@ -857,14 +872,15 @@ def canonical_guest_id(contact_id) -> str:
     return re.sub(r"[^a-z0-9]+", "", str(contact_id or "").lower())
 
 
-def _release_granted(token: str) -> bool:
+def _release_granted(token: str, env_var: str = OPERATOR_RELEASE_ENV) -> bool:
     """True when the operator explicitly released THIS job / guest.
 
     The env var holds a comma- or whitespace-separated list of job ids or guest
     ids. Matching is canonical so the operator never has to reproduce
     punctuation exactly, and an empty or unset value never releases anything.
+    env_var selects the operator token variable (release gates by default).
     """
-    raw = os.environ.get(OPERATOR_RELEASE_ENV, "")
+    raw = os.environ.get(env_var, "")
     if not raw.strip() or not token:
         return False
     wanted = canonical_guest_id(token)
@@ -1572,6 +1588,11 @@ def cmd_advance(conn, args):
         raise UsageError("use `fail` to mark a job failed")
     if row["status"] == "queued_credit_out":
         raise UsageError("use `resume` to bring a held job back to its resume_stage")
+    if row["hold_reason"]:
+        raise UsageError(
+            f"job is held with publish reason {row['hold_reason']}; release it with "
+            f"`resume --job-id` after operator reconciliation"
+        )
 
     # Required-outputs gate (preset/mode-aware): a producing stage may not be left
     # until its deliverable artifact(s) are recorded, unless explicitly waived.
@@ -1908,9 +1929,94 @@ def _coerce(value: str, kind: str):
     return str(value)
 
 
+def _hold_for_publish_reason(conn, row, args, reason):
+    """Hold ONE job for a publish reason without touching the credit-out queue.
+
+    The job moves to the existing holding status blocked_standing with the exact
+    reason in hold_reason and the stage to return to in resume_stage. It is a
+    durable, non-runnable hold: the step driver never advances a blocked job,
+    advance refuses while the hold is set, no queue field is written, there is
+    no deadline and no service, and nothing auto resumes it. Repeating the same
+    reason is an idempotent no-op; a different reason or a different existing
+    hold is refused, never silently replaced.
+    """
+    if reason not in PUBLISH_HOLD_REASONS:
+        raise UsageError(
+            f"unknown hold reason '{reason}'; allowed: {', '.join(PUBLISH_HOLD_REASONS)}")
+    job_id = args.job_id
+    held_from = row["status"]
+    existing_reason = row["hold_reason"]
+    if held_from == "blocked_standing" and existing_reason:
+        if existing_reason == reason:
+            _emit(args, {"job_id": job_id, "held": True, "reason": reason,
+                         "resume_stage": row["resume_stage"],
+                         "disposition": "already_held"})
+            return
+        raise TransitionError(
+            f"job {job_id} is already held with publish reason {existing_reason}; "
+            f"refusing to replace it with {reason}")
+    if held_from == "queued_credit_out":
+        raise TransitionError(f"job {job_id} is already held on the credit-out queue")
+    if held_from == "blocked_standing":
+        raise TransitionError(f"job {job_id} is already blocked standing")
+    if held_from in TERMINAL_STATES or held_from not in FORWARD_ORDER:
+        raise TransitionError(
+            f"job {job_id} status '{held_from}' cannot take a publish hold")
+
+    now_text = iso(now_utc())
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        fresh = _load_job(conn, job_id)
+        already = (fresh["status"] == "blocked_standing"
+                   and fresh["hold_reason"] == reason)
+        if not already:
+            if fresh["status"] != held_from or fresh["hold_reason"] is not None:
+                raise TransitionError(
+                    f"job {job_id} changed while the publish hold was being recorded")
+            conn.execute(
+                "UPDATE podcast_jobs SET status = 'blocked_standing', hold_reason = ?, "
+                "resume_stage = ?, updated_at = ? WHERE job_id = ?",
+                (reason, held_from, now_text, job_id),
+            )
+            _append_event(conn, job_id, held_from, "blocked_standing",
+                          f"publish hold recorded: reason={reason}; resume_stage={held_from}")
+            # Same ledger lockstep as every other transition: a broken linkage
+            # rolls the hold back and never reports held.
+            ledger_sync = _sync_ledger(job_id, "blocked_standing", fresh["queue_state"])
+            if ledger_sync == "broken":
+                raise LedgerLinkageError(
+                    f"the publish hold for {job_id} was rolled back because its "
+                    f"intake-ledger record could not be resolved or written. Repair "
+                    f"the job index / ledger, then re-run."
+                )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    _emit(args, {"job_id": job_id, "held": True, "reason": reason,
+                 "resume_stage": fresh["resume_stage"] if already else held_from,
+                 "disposition": "already_held" if already else "held"})
+    if not already:
+        _board_mirror_publish_hold(row, reason)
+
+
 def cmd_hold(conn, args):
     row = _load_job(conn, args.job_id)
     _assert_active(conn, row["client_id"])
+    service = getattr(args, "service", None)
+    reason = getattr(args, "reason", None)
+    if bool(service) == bool(reason):
+        raise UsageError("hold needs exactly one of --service or --reason")
+    if reason is not None:
+        if getattr(args, "partial_state_file", None):
+            raise UsageError("--partial-state-file is only valid with --service")
+        _hold_for_publish_reason(conn, row, args, reason)
+        return
+    if row["hold_reason"]:
+        raise TransitionError(
+            f"job is held with publish reason {row['hold_reason']}; release requires "
+            f"explicit operator reconciliation with `resume --job-id` first"
+        )
     if args.service not in QUEUE_SERVICES:
         raise UsageError(f"unknown service '{args.service}'; allowed: {', '.join(sorted(QUEUE_SERVICES))}")
     check_transition(row, "queued_credit_out")
@@ -1953,9 +2059,63 @@ def cmd_hold(conn, args):
     _board_mirror_advance(row, "queued_credit_out")
 
 
+def _release_publish_hold(conn, row, args):
+    """Explicit operator release of a publish reason hold.
+
+    Restores the job to the stage it was held from. A publish_outcome_unknown
+    hold also requires the operator reconciliation token naming THIS job
+    (PODCAST_OPERATOR_RECONCILE), so an uncertain publish is never resumed
+    silently: a person checks the channel for the episode first.
+    """
+    job_id = row["job_id"]
+    reason = row["hold_reason"]
+    target = row["resume_stage"]
+    if not target:
+        raise TransitionError("held job has no resume_stage recorded")
+    if target in TERMINAL_STATES or target not in FORWARD_ORDER:
+        raise TransitionError(f"held job resume_stage '{target}' is not a forward stage")
+    if reason == "publish_outcome_unknown" and not _release_granted(
+            job_id, OPERATOR_RECONCILE_ENV):
+        raise WriterRefused(
+            "publish_outcome_unknown hold for %s requires explicit operator "
+            "reconciliation: check the channel for the episode first, then release "
+            "THIS job with %s=%s" % (job_id, OPERATOR_RECONCILE_ENV, job_id)
+        )
+    overridden = assert_release_gates(conn, job_id, row, target)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            "UPDATE podcast_jobs SET status = ?, hold_reason = NULL, updated_at = ? "
+            "WHERE job_id = ?",
+            (target, iso(now_utc()), job_id),
+        )
+        _append_event(conn, job_id, "blocked_standing", target,
+                      "publish hold released: reason=%s; resumed to %s" % (reason, target))
+        for finding in overridden:
+            _append_event(conn, job_id, "blocked_standing", target,
+                          "release gate OVERRIDDEN via %s: %s"
+                          % (OPERATOR_RELEASE_ENV, finding))
+        ledger_sync = _sync_ledger(job_id, target, row["queue_state"])
+        if ledger_sync == "broken":
+            raise LedgerLinkageError(
+                f"the release for {job_id} was rolled back because its intake-ledger "
+                f"record could not be resolved or written. Repair the job index / "
+                f"ledger, then re-run."
+            )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    _emit(args, {"job_id": job_id, "resumed_to": target, "released_reason": reason})
+    _board_mirror_advance(row, target)
+
+
 def cmd_resume(conn, args):
     row = _load_job(conn, args.job_id)
     _assert_active(conn, row["client_id"])
+    if row["status"] == "blocked_standing" and row["hold_reason"]:
+        _release_publish_hold(conn, row, args)
+        return
     if row["status"] != "queued_credit_out":
         raise UsageError(f"job is not held (status={row['status']})")
     target = row["resume_stage"]
@@ -2003,7 +2163,7 @@ def cmd_fail(conn, args):
     try:
         conn.execute(
             "UPDATE podcast_jobs SET status = 'failed', failed_step = ?, last_error = ?, "
-            "updated_at = ? WHERE job_id = ?",
+            "hold_reason = NULL, updated_at = ? WHERE job_id = ?",
             (redact(args.step), redact(args.error), iso(now_utc()), args.job_id),
         )
         _append_event(conn, args.job_id, frm, "failed", f"failed at step: {args.step}")
@@ -2391,6 +2551,16 @@ def _board_mirror_create(job_id: str, client_id: str, show_name: str) -> None:
     )
 
 
+def _board_mirror_publish_hold(row, reason: str) -> None:
+    """Mirror a publish reason hold as a blocked card awaiting an operator."""
+    _board_call(
+        ["close", "--job-id", row["job_id"], "--status", "blocked",
+         "--reason", "approval", "--blocked-on-human", "operator",
+         "--note", "Podcast episode run held before publishing (%s) - operator reconciliation needed" % reason],
+        f"close blocked publish hold {row['job_id']}",
+    )
+
+
 def _board_mirror_advance(row, to_status: str) -> None:
     job_id = row["job_id"]
     if to_status == "complete":
@@ -2612,9 +2782,11 @@ def build_parser() -> argparse.ArgumentParser:
                     help="UTF-8 JSON evidence file; canonical JSON and SHA-256 are stored")
     ar.set_defaults(func=cmd_artifact)
 
-    h = sub.add_parser("hold", help="hold a job on the credit-out queue")
+    h = sub.add_parser("hold", help="hold a job on the credit-out queue or for a publish reason")
     h.add_argument("--job-id", required=True)
-    h.add_argument("--service", required=True, choices=sorted(QUEUE_SERVICES))
+    hold_mode = h.add_mutually_exclusive_group(required=True)
+    hold_mode.add_argument("--service", choices=sorted(QUEUE_SERVICES))
+    hold_mode.add_argument("--reason", choices=list(PUBLISH_HOLD_REASONS))
     h.add_argument("--partial-state-file", dest="partial_state_file", default=None)
     h.set_defaults(func=cmd_hold)
 
