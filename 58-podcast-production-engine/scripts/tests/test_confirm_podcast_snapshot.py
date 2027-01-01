@@ -299,21 +299,25 @@ class CliTest(unittest.TestCase):
 
 class RealRegistryFileTest(unittest.TestCase):
     """The actual shipped registry (config/podcast-snapshot-registry.json) must itself
-    load clean and report the expected pre-GK-01 BLOCKED state."""
+    load clean and report the recorded v1/v2 state after the F19 record."""
 
-    def test_shipped_registry_loads_and_is_blocked_on_v2(self):
+    def test_shipped_registry_loads_and_reports_recorded_v2(self):
         repo_registry = _HERE.parent.parent.parent / "config" / "podcast-snapshot-registry.json"
         data = CPS.load_registry(str(repo_registry))
         self.assertEqual(data["current"], "v1")
         v1_state = CPS.registry_state(data)
         self.assertTrue(v1_state["ready"])
         self.assertEqual(v1_state["current_snapshot_id"], "IEmFFkIngiskcfJk9MH6")
-        # v2 itself (not yet current) must still report not-ready if it were selected
+        # F19 recorded the v2 snapshot id; v2 stays non-current at cut-pending-n8n-confirm
+        v2 = data["snapshots"]["v2"]
+        self.assertEqual(v2["snapshot_id"], "IEmFFkIngiskcfJk9MH6")
+        self.assertEqual(v2["status"], "cut-pending-n8n-confirm")
+        self.assertEqual(v2["blocked_on"], [])
         v2_only = dict(data)
         v2_only["current"] = "v2"
         v2_state = CPS.registry_state(v2_only)
-        self.assertFalse(v2_state["ready"])
-        self.assertIn("GK-01/U63", v2_state["reason"])
+        self.assertTrue(v2_state["ready"])
+        self.assertEqual(v2_state["current_snapshot_id"], "IEmFFkIngiskcfJk9MH6")
 
 
 if __name__ == "__main__":
