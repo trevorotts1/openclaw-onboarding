@@ -742,6 +742,10 @@ def _emit_step_command(step: int | str, job_id: str, row: dict, payload: dict,
 # and never calls Podbean. A Step 15 receipt that exists while no episode link
 # is recorded means the publish was already tried and the outcome is unknown
 # (timeout or error with no episode link), so it is never sent again.
+# Each hold is recorded through the sole state writer's supported command
+# `podcast_state.py hold --job-id <id> --reason <reason>` (F40 stage 1
+# interface) and its receipt is verified; a missing or failed receipt never
+# turns into a held success, and Step 15 is refused either way.
 _DESTINATION_HELD_EXIT = 4
 _DESTINATION_NOT_OK_REASONS = {
     "missing": "publish_destination_missing",
@@ -774,7 +778,14 @@ def _destination_status(job_id: str, stdout: str) -> str:
 
 
 def _step15_receipt_state(ps, db_path: str, job_id: str):
-    """State of the Step 15 publish receipt, or None when none was begun."""
+    """State of a completed Step 15 publish receipt, else None.
+
+    A receipt in state begun is a live claim, not an answer: the state
+    writer's receipt begin already returns in_progress and refuses a second
+    dispatch, so the driver keeps emitting the same idempotent checkpoint
+    until the claim is completed. A complete receipt while no episode link is
+    recorded means the publish was tried and its answer was a timeout or an
+    error with no episode link; that outcome is uncertain and never re-sent."""
     checkpoint = _checkpoint(job_id, 15)
     conn = ps.connect(db_path)
     try:
@@ -785,27 +796,68 @@ def _step15_receipt_state(ps, db_path: str, job_id: str):
         ).fetchone()
     finally:
         conn.close()
-    return row["state"] if row is not None else None
+    if row is not None and row["state"] == "complete":
+        return row["state"]
+    return None
 
 
-def _publish_hold_record(job_id: str, reason: str) -> dict:
-    """Hold record for one job with an F41 reason. Fail closed.
+_PUBLISH_HOLD_REASONS = (
+    "publish_destination_missing",
+    "publish_destination_ambiguous",
+    "publish_outcome_unknown",
+)
 
-    The existing hold command (podcast_state.py hold) accepts only --service
-    from kie_ai, ollama_cloud, openrouter or fish_audio and has no --reason; an
-    F41 reason is not a paid service, and a fake service name or a direct job
-    mutation is forbidden. The hold cannot be recorded here, so the caller
-    stops the publish and names the gap (questions/F41-1.md; podcast_state.py
-    is owned by F40)."""
+
+def _hold_outcome_text(hold: dict) -> str:
+    """Plain outcome text for the driver note; never claims a hold unrecorded."""
+    if hold.get("recorded"):
+        return "recorded (%s)" % hold.get("disposition")
+    return "not recorded: %s" % (hold.get("detail") or hold.get("gap") or "unknown")
+
+
+def _publish_hold_record(db_path: str, job_id: str, reason: str) -> dict:
+    """Record a durable per-job publish hold through the supported
+    podcast_state.py hold --reason interface and verify the receipt.
+
+    recorded is True only when the sole state writer exited 0 and reported
+    held true for this exact job and reason. Any refusal, write failure or
+    unreadable receipt leaves recorded False; the caller still refuses Step 15
+    and keeps the exact alert and reason (fail closed, no false held success)."""
+    if reason not in _PUBLISH_HOLD_REASONS:
+        return {"recorded": False, "job_id": job_id, "reason": reason,
+                "detail": "unsupported publish hold reason"}
+    cmd = [sys.executable, _state_writer(), "--db-path", db_path, "--json",
+           "hold", "--job-id", job_id, "--reason", reason]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60,
+                              check=False)
+    except Exception as exc:  # noqa: BLE001 - fail closed
+        return {"recorded": False, "job_id": job_id, "reason": reason,
+                "detail": "podcast_state.py hold could not run: %s" % exc}
+    receipt = None
+    if proc.stdout:
+        try:
+            receipt = json.loads(proc.stdout)
+        except ValueError:
+            receipt = None
+    if (proc.returncode == EXIT_OK and isinstance(receipt, dict)
+            and receipt.get("job_id") == job_id
+            and receipt.get("held") is True
+            and receipt.get("reason") == reason
+            and receipt.get("disposition") in ("held", "already_held")):
+        return {
+            "recorded": True,
+            "job_id": job_id,
+            "reason": reason,
+            "disposition": receipt.get("disposition"),
+            "resume_stage": receipt.get("resume_stage"),
+        }
     return {
         "recorded": False,
         "job_id": job_id,
         "reason": reason,
-        "gap": (
-            "existing hold command podcast_state.py hold accepts only --service "
-            "kie_ai|ollama_cloud|openrouter|fish_audio and no --reason; reason "
-            "%s cannot be recorded without a fake service name or a direct job "
-            "mutation; cross-owner gap logged in questions/F41-1.md" % reason),
+        "returncode": proc.returncode,
+        "detail": (proc.stderr or proc.stdout or "").strip()[:300],
     }
 
 
@@ -838,13 +890,15 @@ def _raise_operator_alert(job_id: str, client_id: str, failure_class: str,
 def _publish_guard(ps, db_path: str, job_id: str, row: dict):
     """Guard Step 15 right before it is emitted. Returns None to emit the
     publish command, or a blocked report dict when the publish must not run."""
-    # Uncertain publish: Step 15 was already tried and no episode link is
-    # recorded. A begun receipt is a timeout or error with no episode link; a
-    # completed receipt with no permalink is equally unresolved. Never send it
-    # again; hold with reason publish_outcome_unknown.
+    # Uncertain publish: a completed Step 15 receipt while no episode link is
+    # recorded means Step 15 was already tried and the answer was a timeout or
+    # an error with no episode link. Never send it again; hold the job with
+    # reason publish_outcome_unknown. A begun receipt is a live claim: the
+    # state writer's receipt begin already returns in_progress and refuses a
+    # second dispatch, so the same idempotent checkpoint keeps its single claim.
     receipt_state = _step15_receipt_state(ps, db_path, job_id)
     if receipt_state is not None:
-        hold = _publish_hold_record(job_id, "publish_outcome_unknown")
+        hold = _publish_hold_record(db_path, job_id, "publish_outcome_unknown")
         return {
             "hold_reason": "publish_outcome_unknown",
             "hold": hold,
@@ -854,7 +908,7 @@ def _publish_guard(ps, db_path: str, job_id: str, row: dict):
                 "and no episode link is recorded; the publish outcome is unknown, "
                 "so the driver does not send it again. A person looks for the "
                 "episode in the channel first. Hold reason publish_outcome_unknown "
-                "not recorded: %s" % (job_id, receipt_state, hold["gap"])),
+                "%s" % (job_id, receipt_state, _hold_outcome_text(hold))),
         }
     # Destination proof: run publish_destination.py --job-id right before the
     # Step 15 command is emitted.
@@ -867,7 +921,7 @@ def _publish_guard(ps, db_path: str, job_id: str, row: dict):
         return {
             "hold_reason": "",
             "hold": {"recorded": False, "job_id": job_id, "reason": "",
-                     "gap": "publish_destination.py could not run: %s" % exc},
+                     "detail": "publish_destination.py could not run: %s" % exc},
             "alert": None,
             "note": ("publish_destination.py could not run (%s); Step 15 is not "
                      "emitted for job %s" % (exc, job_id)),
@@ -877,7 +931,11 @@ def _publish_guard(ps, db_path: str, job_id: str, row: dict):
     if proc.returncode == _DESTINATION_HELD_EXIT:
         status = _destination_status(job_id, proc.stdout)
         reason = _DESTINATION_NOT_OK_REASONS.get(status, "")
-        hold = _publish_hold_record(job_id, reason)
+        if reason:
+            hold = _publish_hold_record(db_path, job_id, reason)
+        else:
+            hold = {"recorded": False, "job_id": job_id, "reason": "",
+                    "detail": "destination status not legible"}
         alert = _raise_operator_alert(
             job_id, str(row.get("client_id") or ""),
             reason or "publish_destination_not_ok",
@@ -891,16 +949,16 @@ def _publish_guard(ps, db_path: str, job_id: str, row: dict):
             "alert": alert,
             "note": (
                 "publish_destination.py exited 4 (destination %s); Step 15 is "
-                "not emitted for job %s. Hold reason %s not recorded: %s"
+                "not emitted for job %s. Hold reason %s %s"
                 % (status or "not legible", job_id, reason or "(status unknown)",
-                   hold["gap"])),
+                   _hold_outcome_text(hold))),
         }
     # Any other failure (unreadable job or database): fail closed too.
     detail = (proc.stderr or proc.stdout or "").strip()[:300]
     return {
         "hold_reason": "",
         "hold": {"recorded": False, "job_id": job_id, "reason": "",
-                 "gap": "publish_destination.py rc=%s" % proc.returncode},
+                 "detail": "publish_destination.py rc=%s" % proc.returncode},
         "alert": None,
         "note": ("publish_destination.py failed rc=%s; Step 15 is not emitted "
                  "for job %s: %s" % (proc.returncode, job_id, detail)),
