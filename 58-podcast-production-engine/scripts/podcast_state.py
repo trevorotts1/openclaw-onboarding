@@ -1470,7 +1470,7 @@ def cmd_create(conn, args):
         # run-begin is idempotent; mirroring on the duplicate path heals a card
         # missed while the board was down during the original create.
         row = _load_job(conn, job_id)
-        _board_mirror_create(job_id, row["client_id"], row["show_name"])
+        _board_mirror_create(row)
         return
 
     # Guest-identity duplicate guard (client safety). The fingerprint lookup
@@ -1565,14 +1565,15 @@ def cmd_create(conn, args):
         _touch(conn, job_id)
         _emit(args, {"job_id": job_id, "status": "duplicate", "fingerprint": fingerprint})
         row = _load_job(conn, job_id)
-        _board_mirror_create(job_id, row["client_id"], row["show_name"])
+        _board_mirror_create(row)
         return
     except Exception:
         conn.execute("ROLLBACK")
         raise
 
     _emit(args, {"job_id": job_id, "status": "received", "fingerprint": fingerprint})
-    _board_mirror_create(job_id, args.client_id, args.show_name)
+    row = _load_job(conn, job_id)
+    _board_mirror_create(row)
 
 
 def cmd_advance(conn, args):
@@ -1758,6 +1759,11 @@ def cmd_output(conn, args):
         conn.execute("ROLLBACK")
         raise
     _emit(args, {"job_id": args.job_id, "field": field, "set": True})
+    # The card lands with a placeholder at create; the first save of the real
+    # episode title replaces it. Later title edits leave the card alone.
+    if (field == "episode_title" and not (row["episode_title"] or "").strip()
+            and (value or "").strip()):
+        _board_mirror_title(args.job_id, value, row["client_id"], row["show_name"])
 
 
 _RECEIPT_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
@@ -2489,10 +2495,28 @@ def cmd_resolve_media_key(conn, args):
 CC_BOARD_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cc_board.py")
 
 # Episode title does not exist at create time (podcast_jobs.episode_title is
-# nullable and produced later via `output`); cc_board has no title-update
-# surface, so the card lands with a placeholder and the real title rides the
-# dashboard, not the board.
-CC_BOARD_PLACEHOLDER_TITLE = "Title pending"
+# nullable and produced later via `output`); the card lands with a placeholder
+# that names the show and the format, and patch-title replaces it when the real
+# title is first saved.
+CC_BOARD_PLACEHOLDER_TITLE = "{show_name}, {format}, title coming"
+
+# Format word shown in the placeholder. Interview and Personal come from the
+# mode; Duo and Roundtable come from the product column when a job row has one.
+CC_BOARD_FORMAT_BY_MODE = {
+    "interview_style_podcast": "Interview",
+    "personal_podcast_style": "Personal",
+}
+CC_BOARD_FORMAT_BY_PRODUCT = {"duo": "Duo", "roundtable": "Roundtable"}
+
+
+def _board_placeholder_title(row) -> str:
+    keys = row.keys() if hasattr(row, "keys") else ()
+    product = (row["product"] if "product" in keys else "") or ""
+    fmt = CC_BOARD_FORMAT_BY_PRODUCT.get(str(product).strip().lower())
+    if fmt is None:
+        fmt = CC_BOARD_FORMAT_BY_MODE.get(row["mode"], "Podcast")
+    show_name = (row["show_name"] or "").strip() or "Podcast"
+    return CC_BOARD_PLACEHOLDER_TITLE.format(show_name=show_name, format=fmt)
 
 # Board mirror for statuses that leave the nine-phase forward path. Every
 # failure reason is enumerated (the CC blocked-column gate rejects anything
@@ -2537,17 +2561,32 @@ def _board_patch_phase(job_id: str, phase: str, lane_status: str,
     _board_call(cmd, f"patch-phase {job_id} {phase}/{lane_status}")
 
 
-def _board_mirror_create(job_id: str, client_id: str, show_name: str) -> None:
+def _board_mirror_create(row) -> None:
+    job_id = row["job_id"]
     _board_call(
         [
             "run-begin",
             "--job-id", job_id,
-            "--client-label", client_id or "",
-            "--episode-title", CC_BOARD_PLACEHOLDER_TITLE,
-            "--show-name", show_name or "",
+            "--client-label", row["client_id"] or "",
+            "--episode-title", _board_placeholder_title(row),
+            "--show-name", row["show_name"] or "",
             "--department", "podcast",
         ],
         f"run-begin {job_id}",
+    )
+
+
+def _board_mirror_title(job_id: str, episode_title: str, client_id: str,
+                        show_name: str) -> None:
+    _board_call(
+        [
+            "patch-title",
+            "--job-id", job_id,
+            "--episode-title", episode_title,
+            "--client-label", client_id or "",
+            "--show-name", show_name or "",
+        ],
+        f"patch-title {job_id}",
     )
 
 

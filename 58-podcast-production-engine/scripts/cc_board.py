@@ -40,7 +40,7 @@ REQUEST CONTRACT
 
   UPDATE   PATCH {base}/api/tasks/{task_id}
     headers: same as CREATE
-    body:    {status, phase_id?, note?}
+    body:    {title?, status?, phase_id?, note?}
     return:  200 -> task object
     status vocabulary (CC TaskStatus): backlog | in_progress | review | blocked | done
 
@@ -71,6 +71,11 @@ CLI SUBCOMMANDS
               the card carries the show so the Podcast lane stays
               distinguishable). See the show-label convention note in
               command-center/WIRING.md.
+  patch-title --job-id --episode-title [--client-label <label>]
+              [--show-name <name>]
+              Replace the card title once the episode title is first saved.
+              Same title convention as run-begin; FAIL-SOFT (exit 0 on board
+              errors, 5 second limit, never a gate).
   patch-phase --job-id --phase <slug> --status <in_progress|review|done|blocked>
               [--permalink <url>]
               Update the card's phase annotation and CC-native status. The
@@ -358,6 +363,18 @@ def get_card_status(task_id: str, *, env: Optional[dict] = None) -> Optional[str
     return None
 
 
+def _card_title(episode_title: str, client_label: str, show_name: str) -> str:
+    """Card title convention (see WIRING.md): "Episode: <title> (<client>)",
+    or "Episode: <title> - <show> (<client>)" when show_name is given. Plain
+    hyphen, never an em dash. Shared by run-begin and patch-title."""
+    title = f"Episode: {episode_title}"
+    if show_name:
+        title += f" - {show_name}"
+    if client_label:
+        title += f" ({client_label})"
+    return title
+
+
 # ---------------------------------------------------------------------------
 # CREATE -- POST /api/tasks/ingest (idempotent via job-id map)
 # ---------------------------------------------------------------------------
@@ -393,13 +410,8 @@ def create_board_card(
     # Title convention (two-show fleet model; see WIRING.md): without a show
     # name the legacy title is preserved byte-for-byte; with a show name the
     # card reads "Episode: <title> - <show> (<client>)" so personal vs
-    # interview episodes stay distinguishable on the Podcast lane. Plain
-    # hyphen, never an em dash.
-    title = f"Episode: {episode_title}"
-    if show_name:
-        title += f" - {show_name}"
-    if client_label:
-        title += f" ({client_label})"
+    # interview episodes stay distinguishable on the Podcast lane.
+    title = _card_title(episode_title, client_label, show_name)
     payload: dict = {
         "title": title,
         "department_slug": department,
@@ -424,6 +436,45 @@ def create_board_card(
 
     _log(f"ingest POST non-OK (HTTP {status}): {body}; run continues unboarded.")
     return None
+
+
+# ---------------------------------------------------------------------------
+# TITLE UPDATE -- PATCH /api/tasks/{task_id} with {title}
+# ---------------------------------------------------------------------------
+def patch_title(
+    job_id: str,
+    episode_title: str,
+    *,
+    client_label: str = "",
+    show_name: str = "",
+    env: Optional[dict] = None,
+) -> bool:
+    """Replace the episode card title once the real episode title is known.
+    Same title convention and request pattern as run-begin. FAIL-SOFT:
+    returns False (never raises) on any board problem."""
+    cfg = board_config(env)
+    if cfg is None:
+        return False
+
+    task_id = _get_task_id(job_id)
+    if not task_id:
+        _log(f"patch-title skipped -- no task_id mapped for job_id={job_id}.")
+        return False
+
+    payload = {"title": _card_title(episode_title, client_label, show_name)}
+    url = f"{cfg['base_url']}/api/tasks/{task_id}"
+    try:
+        st, body = _request_with_retry("PATCH", url, payload, cfg)
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        _log(f"PATCH title {task_id} failed ({type(exc).__name__}: {exc}).")
+        return False
+
+    if st == 200:
+        _log(f"board card title patched: task_id={task_id}.")
+        return True
+
+    _log(f"PATCH title {task_id} non-OK (HTTP {st}): {body}.")
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -614,6 +665,23 @@ def cmd_run_begin(args: argparse.Namespace) -> None:
         _fail_soft_and_exit("board card not created (board unreachable or disabled); run continues.")
 
 
+def cmd_patch_title(args: argparse.Namespace) -> None:
+    """Replace the episode card title once the real title is saved."""
+    if not args.job_id:
+        _fail_usage("patch-title requires --job-id")
+    if not args.episode_title:
+        _fail_usage("patch-title requires --episode-title")
+
+    ok = patch_title(
+        job_id=args.job_id,
+        episode_title=args.episode_title,
+        client_label=args.client_label or "",
+        show_name=args.show_name or "",
+    )
+    if not ok:
+        _fail_soft_and_exit("patch-title failed (board unreachable or card not found); run continues.")
+
+
 def cmd_patch_phase(args: argparse.Namespace) -> None:
     """Patch the episode card's phase and status."""
     if not args.job_id:
@@ -712,6 +780,15 @@ def main() -> None:
                          help="Optional show name (two-show fleet model); when set the card title becomes 'Episode: <title> - <show> (<client>)'")
     p_begin.add_argument("--department", default="podcast", help="CC workspace slug (default: podcast)")
     p_begin.set_defaults(func=cmd_run_begin)
+
+    # patch-title
+    p_title = sub.add_parser("patch-title", help="Update the episode card title")
+    p_title.add_argument("--job-id", required=True, help="Podcast job identifier")
+    p_title.add_argument("--episode-title", required=True, help="Episode title")
+    p_title.add_argument("--client-label", default="", help="Client name label")
+    p_title.add_argument("--show-name", default="",
+                         help="Optional show name; same title convention as run-begin")
+    p_title.set_defaults(func=cmd_patch_title)
 
     # patch-phase
     p_phase = sub.add_parser("patch-phase", help="Update the card's phase and CC-native status")
