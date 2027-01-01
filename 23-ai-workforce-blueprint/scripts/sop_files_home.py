@@ -31,7 +31,10 @@ folder that is not a shipped specialty -- a client's own custom department.
 ``in_home`` counts a file inside either. Owner procedures
 (``owner-procedures.md``) and anything inside a custom department are never
 moved. A file whose home cannot be decided from the shipped map is reported
-``unknown_home`` and left exactly where it is -- never guessed.
+``unknown_home`` and left exactly where it is -- never guessed. The owner may
+answer for such a file in ``<tree>/.sop-files-home.json`` (file name to
+department; the cross-department ``stewardship`` lane means ``STEWARDSHIP_HOME``):
+only files it names are moved, and anything else stays ``unknown_home``.
 
 Exit codes: 0 nothing to do / every move proved, 1 stragglers or unknown homes
 remain, 2 refused (a precondition or a proof failed; every move of this run was
@@ -75,6 +78,11 @@ GENERAL = "general"
 # the same rule sop_catalogs.py applies (the shipped map lists no home for it).
 STEWARDSHIP = "stewardship"
 STEWARDSHIP_HOME = "leadership-planning"
+# N7: the owner's home map at the tree root -- file name to department (or the
+# cross-department stewardship lane). It answers only for files the shipped
+# map leaves unknown_home; a file it does not name is still never guessed.
+HOME_MAP_NAME = ".sop-files-home.json"
+HOME_MAP_MAX_BYTES = 1 << 20
 
 
 # --------------------------------------------------------------------------
@@ -108,7 +116,7 @@ def is_procedure(path):
 
 
 def is_tool_artifact(name):
-    return name == RECEIPT_NAME or name.startswith(MANIFEST_PREFIX) \
+    return name in (RECEIPT_NAME, HOME_MAP_NAME) or name.startswith(MANIFEST_PREFIX) \
         or name.startswith(STASH_PREFIX) or name.endswith(TEMP_LINK_SUFFIX)
 
 
@@ -241,6 +249,64 @@ def shipped_map():
     if _MAP is None:
         _MAP = ShippedMap()
     return _MAP
+
+
+def owner_home_map(tree):
+    """The owner's home map from ``<tree>/.sop-files-home.json``: {key: home}.
+
+    ``key`` is a file name (a tree-relative path wins when both are present)
+    and the value a department id -- or the cross-department ``stewardship``
+    lane, whose home is ``STEWARDSHIP_HOME``. Only entries that resolve to a
+    real department id are kept. A missing, symlinked, oversized or malformed
+    map is no map at all; a value naming no department is reported and ignored.
+    """
+    path = os.path.join(str(tree), HOME_MAP_NAME)
+    try:
+        if os.path.islink(path) or not os.path.isfile(path):
+            return {}
+        if os.path.getsize(path) > HOME_MAP_MAX_BYTES:
+            print("HOME-MAP warning: %s is larger than %d bytes; ignored"
+                  % (HOME_MAP_NAME, HOME_MAP_MAX_BYTES), file=sys.stderr)
+            return {}
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as exc:
+        print("HOME-MAP warning: %s unreadable (%s); ignored" % (HOME_MAP_NAME, exc),
+              file=sys.stderr)
+        return {}
+    if not isinstance(data, dict):
+        print("HOME-MAP warning: %s must be a JSON object of file name to department; ignored"
+              % HOME_MAP_NAME, file=sys.stderr)
+        return {}
+    smap = shipped_map()
+    out = {}
+    for key, value in data.items():
+        if not isinstance(key, str) or not isinstance(value, str) \
+                or not key.strip() or not value.strip():
+            print("HOME-MAP warning: ignored entry %r: %r (file name and department must be strings)"
+                  % (key, value), file=sys.stderr)
+            continue
+        if smap.canonical(value.strip()) == STEWARDSHIP:
+            out[key.strip()] = STEWARDSHIP_HOME
+            continue
+        dept = smap.department_id(value.strip())
+        if dept:
+            out[key.strip()] = dept
+            continue
+        print("HOME-MAP warning: ignored entry %r: %r is not a department"
+              % (key, value), file=sys.stderr)
+    return out
+
+
+def owner_home(home_map, rel):
+    """The owner's home for a file the shipped map cannot place, or None.
+
+    Matches the exact tree-relative path first, then the file name. The map is
+    the owner's own word: nothing is inferred beyond the entry it names.
+    """
+    if rel in home_map:
+        return home_map[rel]
+    return home_map.get(rel.rsplit("/", 1)[-1])
 
 
 # --------------------------------------------------------------------------
@@ -409,10 +475,16 @@ def plan(tree):
     never replaced by a link -- the link path is only for a genuine move.)
     """
     rows = []
+    home_map = owner_home_map(tree)
     for real, rel in walk_files(tree):
         if not is_procedure(Path(real)):
             continue
         state, home = classify(tree, real, rel)
+        if state == "unknown":
+            # N7: only a file the owner's home map names leaves unknown_home.
+            home = owner_home(home_map, rel)
+            if home:
+                state = "to_move"
         if state == "to_move":
             dst = os.path.join(str(tree), target_rel(rel, home))
             try:
