@@ -8,6 +8,7 @@
 #   bash <root>/skills/shared-utils/oc-python.sh path                 # the ONE interpreter
 #   bash <root>/skills/shared-utils/oc-python.sh pip-install <pkg...> # <python> -m pip install --user ...
 #   bash <root>/skills/shared-utils/oc-python.sh venv <dir>           # venv on the ONE interpreter
+#   bash <root>/skills/shared-utils/oc-python.sh skill-venv <dir>     # per-skill venv pinned to the ONE interpreter (rebuilt if python3 moves)
 #   bash <root>/skills/shared-utils/oc-python.sh tool-install <pkg>   # uv tool install --python <python>
 #   bash <root>/skills/shared-utils/oc-python.sh stamp                # record <root>/.oc-python
 #
@@ -35,8 +36,9 @@ case "$cmd" in
   path)         oc_python && echo ;;
   pip-install)  [ "$#" -gt 0 ] || { echo "usage: oc-python.sh pip-install <pkg...>" >&2; exit 2; }; oc_pip_install "$@" ;;
   venv)         [ "$#" -eq 1 ] || { echo "usage: oc-python.sh venv <dir>" >&2; exit 2; }; oc_venv "$1" ;;
+  skill-venv)   [ "$#" -eq 1 ] || { echo "usage: oc-python.sh skill-venv <dir>" >&2; exit 2; }; oc_skill_venv "$1" ;;
   tool-install) [ "$#" -gt 0 ] || { echo "usage: oc-python.sh tool-install <pkg...>" >&2; exit 2; }; oc_uv_tool_install "$@" ;;
   stamp)        oc_python_record_stamp ;;
-  -h|--help|help) sed -n '2,16p' "${BASH_SOURCE[0]}" ;;
-  *) echo "oc-python: unknown command '$cmd' (path | pip-install | venv | tool-install | stamp)" >&2; exit 2 ;;
+  -h|--help|help) sed -n '2,17p' "${BASH_SOURCE[0]}" ;;
+  *) echo "oc-python: unknown command '$cmd' (path | pip-install | venv | skill-venv | tool-install | stamp)" >&2; exit 2 ;;
 esac

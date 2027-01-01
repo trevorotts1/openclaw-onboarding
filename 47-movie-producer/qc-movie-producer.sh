@@ -99,6 +99,36 @@ resolve_repo_path() {
 CLONE_DIR="${OPENCLAW_OPENMONTAGE_DIR:-$HOME/.openclaw/openmontage-runtime/OpenMontage}"
 CLONE_PRESENT=0; [ -d "${CLONE_DIR}" ] && CLONE_PRESENT=1
 
+# ---- Interpreter for the Python dependency + config checks ----
+# Skill 47's Python packages are NOT in the system python: upstream `make setup`
+# installs them into the OpenMontage clone's own .venv, and the updater fills
+# the per-skill venv <root>/.venv-skill47 (pinned to the box python by
+# oc_skill_venv and rebuilt when python3 moves). When python3 moves (a new
+# Homebrew python, a reinstalled python), a bare `python3 -c "import yaml"`
+# then fails although the dependency is fine. Probe the same candidates
+# install.sh Step 6 probes, plus the per-skill venv; the first that can
+# `import yaml` is S47_PY.
+S47_ROOT="${OC_ROOT:-${OPENCLAW_ROOT:-${OC_CONFIG:-$HOME/.openclaw}}}"
+if [ ! -d "$S47_ROOT" ] && [ -d "/data/.openclaw" ]; then S47_ROOT="/data/.openclaw"; fi
+S47_PY=""
+for _s47_cand in \
+  "${CLONE_DIR}/.venv/bin/python" \
+  "${CLONE_DIR}/.venv/Scripts/python.exe" \
+  "$S47_ROOT/.venv-skill47/bin/python" \
+  "${VIRTUAL_ENV:+$VIRTUAL_ENV/bin/python}" \
+  "${CONDA_PREFIX:+$CONDA_PREFIX/bin/python}" \
+  "$(command -v python3 2>/dev/null || true)"
+do
+  [ -n "$_s47_cand" ] || continue
+  [ -x "$_s47_cand" ] || continue
+  if "$_s47_cand" -c 'import yaml' >/dev/null 2>&1; then
+    S47_PY="$_s47_cand"
+    break
+  fi
+done
+unset _s47_cand
+S47_CHECK_PY="${S47_PY:-python3}"
+
 # The Kie adapter SOURCE files always live in the skill payload (this folder),
 # regardless of install state. These are OUR files (not OpenMontage source).
 ADAPTER_IMG_SRC="${SELF_SKILL_DIR}/kie-adapters/tools/graphics/kie_image.py"
@@ -255,11 +285,13 @@ fi
 
 # ---- Python deps (HARD: needed in both states once make setup / pip ran; many boxes
 #      already have these system-wide. Soft on a bare CI runner via warn_only.) ----
-warn_only "PyYAML importable (installed by make setup)"   "python3 -c 'import yaml'"
-warn_only "pydantic importable (installed by make setup)" "python3 -c 'import pydantic'"
-warn_only "Pillow importable (installed by make setup)"   "python3 -c 'import PIL'"
-warn_only "requests importable (installed by make setup)" "python3 -c 'import requests'"
-warn_only "jsonschema importable (installed by make setup)" "python3 -c 'import jsonschema'"
+# Probed in the yaml-capable interpreter resolved above (clone .venv, per-skill
+# venv, then python3), so a moved python3 no longer reads as "package missing".
+warn_only "PyYAML importable (installed by make setup)"   "\"$S47_CHECK_PY\" -c 'import yaml'"
+warn_only "pydantic importable (installed by make setup)" "\"$S47_CHECK_PY\" -c 'import pydantic'"
+warn_only "Pillow importable (installed by make setup)"   "\"$S47_CHECK_PY\" -c 'import PIL'"
+warn_only "requests importable (installed by make setup)" "\"$S47_CHECK_PY\" -c 'import requests'"
+warn_only "jsonschema importable (installed by make setup)" "\"$S47_CHECK_PY\" -c 'import jsonschema'"
 
 # ---- HyperFrames (npm via npx) — warn_only (network-dependent on a fresh box) ----
 warn_only "npx hyperframes resolves (cache-warmed by make setup)" "npx --yes hyperframes --version >/dev/null 2>&1"
@@ -287,8 +319,20 @@ pre_or_hard "kie_video.py installed into clone tools/video/" \
 
 # ---- config.yaml budget cap in the clone (clone-dependent) ----
 pre_or_hard "config.yaml exists in clone" "[ -f \"${CLONE_DIR}/config.yaml\" ]"
-pre_or_hard "config.yaml has budget.mode: cap" \
-  "python3 -c \"import yaml; c=yaml.safe_load(open('${CLONE_DIR}/config.yaml')); exit(0 if c.get('budget',{}).get('mode')=='cap' else 1)\""
+# Test `import yaml` BEFORE reading the config: a missing PyYAML is a missing
+# dependency, never "mode wrong". S47_PY (resolved above) is an interpreter
+# that already imported yaml; when none could, say "yaml missing" and keep the
+# check strict (FAIL on a post-install box, PRE note in the repo/CI).
+if [ -n "$S47_PY" ]; then
+  pre_or_hard "config.yaml has budget.mode: cap" \
+    "\"${S47_PY}\" -c \"import yaml; c=yaml.safe_load(open('${CLONE_DIR}/config.yaml')); exit(0 if c.get('budget',{}).get('mode')=='cap' else 1)\""
+elif [ "$CLONE_PRESENT" = "1" ]; then
+  red "  FAIL -- config.yaml budget.mode check cannot run: yaml missing (PyYAML is not importable in any interpreter probed: ${CLONE_DIR}/.venv, ${S47_ROOT}/.venv-skill47, \$VIRTUAL_ENV, \$CONDA_PREFIX, python3). Fix: bash ~/.openclaw/skills/shared-utils/oc-python.sh skill-venv ${S47_ROOT}/.venv-skill47 && ${S47_ROOT}/.venv-skill47/bin/python -m pip install pyyaml"
+  FAIL=$((FAIL+1))
+else
+  blue "  PRE  -- config.yaml budget.mode check cannot run: yaml missing (pre-install: PyYAML is installed by make setup into the clone .venv)"
+  PREFLAG=$((PREFLAG+1))
+fi
 
 # ---- No operator key value in the clone .env (clone-dependent) ----
 pre_or_hard "No operator KIE_API_KEY value in clone .env (only var name / client placeholder)" \

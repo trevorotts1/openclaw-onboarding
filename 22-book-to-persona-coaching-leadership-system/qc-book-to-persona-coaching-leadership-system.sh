@@ -18,7 +18,34 @@ if [ -f "$SECRETS_ENV" ]; then set +u; set -a; . "$SECRETS_ENV" 2>/dev/null || t
 : "${GEMINI_API_KEY:=}"; : "${GOOGLE_API_KEY:=}"; : "${OPENAI_API_KEY:=}"
 : "${OLLAMA_CLOUD_API_KEY:=}"; : "${OPENROUTER_API_KEY:=}"
 
-py_pkg(){ python3 -c "import $1" 2>/dev/null; }
+# Skill 22's own interpreter environment. The updater and install.sh keep
+# <root>/.venv-skill22 built on the canonical python (oc_skill_venv) and
+# rebuild it when python3 moves. When it exists it IS the skill's interpreter;
+# otherwise the python3 on PATH is, exactly as before.
+S22_ROOT="${OC_ROOT:-${OPENCLAW_ROOT:-${OC_CONFIG:-$HOME/.openclaw}}}"
+if [ ! -d "$S22_ROOT" ] && [ -d "/data/.openclaw" ]; then S22_ROOT="/data/.openclaw"; fi
+S22_VENV="$S22_ROOT/.venv-skill22"
+S22_PY="python3"; S22_PY_SRC="python3 on PATH"
+if [ -x "$S22_VENV/bin/python" ] && "$S22_VENV/bin/python" -c 'import sys' >/dev/null 2>&1; then
+  S22_PY="$S22_VENV/bin/python"; S22_PY_SRC="Skill 22 venv ($S22_VENV)"
+fi
+
+# Explicit missing-dependency diagnostics: name the package, the interpreter
+# that was probed and the one command that repairs it.
+pkg_assert(){   # pkg_assert <display> <import name>
+  if "$S22_PY" -c "import $2" >/dev/null 2>&1; then
+    green "  ✓ PASS — $1 package importable ($S22_PY)"; PASS=$((PASS+1))
+  else
+    red "  ✗ FAIL — $1 package MISSING from interpreter $S22_PY ($S22_PY_SRC). Fix: bash ~/.openclaw/skills/shared-utils/oc-python.sh skill-venv $S22_VENV && $S22_VENV/bin/python -m pip install $1"; FAIL=$((FAIL+1))
+  fi
+}
+pkg_warn(){   # pkg_warn <display> <import name> <why optional>
+  if "$S22_PY" -c "import $2" >/dev/null 2>&1; then
+    green "  ✓ PASS — $1 package importable ($S22_PY)"; PASS=$((PASS+1))
+  else
+    yellow "  ⚠ WARN — $1 package MISSING from interpreter $S22_PY ($S22_PY_SRC) ($3)"; WARN=$((WARN+1))
+  fi
+}
 
 echo ""
 echo "═══ Skill 22 — Book-to-Persona Coaching Leadership — Install QC ═══"
@@ -38,17 +65,31 @@ assert "orchestrator enforces appendix floor"           "grep -q '_validate_appe
 
 echo ""
 echo "--- Runtime: Python + required packages (INSTALL.md hard prereqs) ---"
-assert "Python 3.8+ installed"                          "python3 -c 'import sys; sys.exit(0 if sys.version_info[:2] >= (3,8) else 1)'"
-assert "pdfplumber package importable"                  "py_pkg pdfplumber"
-assert "pypdf package importable"                       "py_pkg pypdf"
-warn_only "ebooklib package importable (optional accelerator; Calibre fallback covers EPUB)" "py_pkg ebooklib"
-assert "aiohttp package importable"                     "py_pkg aiohttp"
-assert "beautifulsoup4 package importable (bs4)"        "py_pkg bs4"
-warn_only "mobi package importable (optional accelerator; Calibre fallback covers MOBI)" "py_pkg mobi"
-assert "lxml package importable"                        "py_pkg lxml"
-assert "numpy package importable"                       "py_pkg numpy"
-warn_only "google-genai package importable (Gemini path)" "py_pkg google.genai"
-warn_only "openai package importable (OpenAI fallback per N18)" "py_pkg openai"
+echo "    interpreter: $S22_PY ($S22_PY_SRC)"
+# A stale pin means python3 moved since the venv was built. Say so: the updater
+# rebuilds the venv on the new interpreter, and a bare "package missing" would
+# hide that cause.
+if [ -f "$S22_VENV/.oc-base-python" ]; then
+  IFS= read -r _s22_pin < "$S22_VENV/.oc-base-python" || _s22_pin=""
+  _s22_now=""
+  if declare -F oc_python >/dev/null 2>&1; then _s22_now="$(oc_python 2>/dev/null || true)"; fi
+  [ -n "$_s22_now" ] || _s22_now="$(command -v python3 2>/dev/null || true)"
+  _s22_nowver="$("${_s22_now:-false}" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || true)"
+  if [ "$_s22_pin" != "$_s22_now $_s22_nowver" ]; then
+    yellow "  ⚠ WARN — Skill 22 venv pin is '${_s22_pin:-<none>}' but the box python3 is now ${_s22_now:-<none>} ${_s22_nowver:-?} — python3 moved since the venv was built; rebuild: bash ~/.openclaw/skills/shared-utils/oc-python.sh skill-venv $S22_VENV"; WARN=$((WARN+1))
+  fi
+fi
+assert "Python 3.8+ installed"                          "\"$S22_PY\" -c 'import sys; sys.exit(0 if sys.version_info[:2] >= (3,8) else 1)'"
+pkg_assert "pdfplumber"  "pdfplumber"
+pkg_assert "pypdf"       "pypdf"
+pkg_warn   "ebooklib"    "ebooklib"    "optional accelerator; Calibre fallback covers EPUB"
+pkg_assert "aiohttp"     "aiohttp"
+pkg_assert "beautifulsoup4" "bs4"
+pkg_warn   "mobi"        "mobi"        "optional accelerator; Calibre fallback covers MOBI"
+pkg_assert "lxml"        "lxml"
+pkg_assert "numpy"       "numpy"
+pkg_warn   "google-genai" "google.genai" "Gemini path"
+pkg_warn   "openai"      "openai"      "OpenAI fallback per N18"
 
 echo ""
 echo "--- Runtime: Calibre ebook-convert (N26) ---"

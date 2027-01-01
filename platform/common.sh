@@ -613,6 +613,11 @@ PY
 #     and a loud failure otherwise. A healthy existing venv is left untouched; a
 #     venv that has packages but no pip (a uv-managed venv) only gets pip seeded
 #     into it with its OWN interpreter, never rebuilt.
+#   oc_skill_venv <dir>  a PER-SKILL venv pinned to the canonical python (pin file
+#     <dir>/.oc-base-python = "<path> <major.minor>"): rebuilt on the canonical
+#     python when python3 moves (path or major.minor changed) or the venv is
+#     unusable; a venv from before the pin is adopted when it runs the same
+#     version. The old venv is put back if the rebuild fails.
 #   oc_uv_tool_install <args...>  `uv tool install --python <canonical> ...`.
 # OC_UV pins the uv binary (empty = search PATH and the usual install paths).
 # Test seams (never set on a box): _OC_PY_SYSTEM (default /usr/bin/python3),
@@ -855,6 +860,57 @@ sys.exit(0 if names else 1)' >/dev/null 2>&1; then
     echo "one-python: venv at $dir has no working pip after creation" >&2
     return 1
   fi
+}
+
+oc_skill_venv() {   # oc_skill_venv <dir>: per-skill venv PINNED to the canonical python; rebuilt when python3 moves
+  # oc_venv deliberately never re-points an existing venv. A per-skill venv
+  # must follow the box's python: when the canonical interpreter (path or
+  # major.minor) is not the one the venv was built for, packages installed for
+  # the old python are invisible to the new one, so the venv is rebuilt on the
+  # canonical python. The pin lives in <dir>/.oc-base-python ("<path> <X.Y>").
+  local dir="${1:-}" py ver want pin cur="" have="" old=""
+  [ -n "$dir" ] || { echo "one-python: oc_skill_venv needs a directory" >&2; return 1; }
+  py="$(oc_python)" || { echo "one-python: no canonical python3 for skill venv $dir" >&2; return 1; }
+  ver="$("$py" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || true)"
+  [ -n "$ver" ] || { echo "one-python: $py did not report its python version; cannot pin $dir" >&2; return 1; }
+  want="$py $ver"
+  pin="$dir/.oc-base-python"
+  [ -f "$pin" ] && IFS= read -r cur < "$pin" || true
+  if [ "$cur" = "$want" ]; then
+    # Same interpreter as when the venv was built: healthy is a no-op, hollow /
+    # pip-less is repaired in place by oc_venv; anything else falls through to a rebuild.
+    if oc_venv "$dir" && [ -x "$dir/bin/python" ] && "$dir/bin/python" -m pip --version >/dev/null 2>&1; then
+      return 0
+    fi
+  elif [ -e "$dir" ] && [ -x "$dir/bin/python" ] && [ -z "$cur" ] \
+       && "$dir/bin/python" -m pip --version >/dev/null 2>&1; then
+    # A venv from before this pin existed: adopt it when it runs the same version.
+    have="$("$dir/bin/python" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || true)"
+    if [ "$have" = "$ver" ]; then
+      printf '%s\n' "$want" > "$pin.tmp.$$" && mv -f "$pin.tmp.$$" "$pin" || return 1
+      return 0
+    fi
+  fi
+  if [ -e "$dir" ]; then
+    if [ "$cur" = "$want" ]; then
+      echo "one-python: skill venv $dir is unusable with $want — rebuilding it" >&2
+    else
+      echo "one-python: skill venv $dir was built for ${cur:-python ${have:-unknown}}; python3 is now $want — rebuilding it" >&2
+    fi
+    old="$dir.rebuild.$$"
+    mv "$dir" "$old" 2>/dev/null || { echo "one-python: cannot move $dir aside to rebuild it" >&2; return 1; }
+  fi
+  if oc_venv "$dir" && [ -x "$dir/bin/python" ] && "$dir/bin/python" -m pip --version >/dev/null 2>&1; then
+    [ -n "$old" ] && rm -rf "$old" 2>/dev/null
+    printf '%s\n' "$want" > "$pin.tmp.$$" && mv -f "$pin.tmp.$$" "$pin" || return 1
+    return 0
+  fi
+  if [ -n "$old" ] && [ -e "$old" ]; then      # rebuild failed: put the previous venv back
+    rm -rf "$dir" 2>/dev/null
+    mv "$old" "$dir" 2>/dev/null || true
+  fi
+  echo "one-python: could not build skill venv $dir on $py" >&2
+  return 1
 }
 
 oc_venv_repair_scripts() {   # regenerate activate/scripts of a relocated venv in place (no pip, no network)

@@ -131,6 +131,14 @@ fi
 WORKSPACE="$OC_ROOT/workspace"
 MASTER="$OC_ROOT/master-files"
 
+# Skill 22's own interpreter environment (see pipeline/run-orchestrator.sh):
+# the venv the updater keeps pinned to the box's canonical python and rebuilds
+# when python3 moves; plain python3 when the venv is absent.
+S22_PY="python3"
+if [ -x "$OC_ROOT/.venv-skill22/bin/python" ] && "$OC_ROOT/.venv-skill22/bin/python" -c 'import sys' >/dev/null 2>&1; then
+  S22_PY="$OC_ROOT/.venv-skill22/bin/python"
+fi
+
 # Skill 22 pipeline location mirrors how orchestrator.py resolves itself
 # VPS: /data/.openclaw/master-files/coaching-personas
 # Mac: ~/.openclaw/workspace/data/coaching-personas
@@ -582,8 +590,8 @@ if [ ! -f "$ORCHESTRATOR" ]; then
 fi
 
 blue "── Invoking Skill 22 3-phase pipeline ──"
-echo "  Running: python3 $ORCHESTRATOR --single-book --slug $SLUG"
-python3 "$ORCHESTRATOR" --single-book --slug "$SLUG" 2>&1 | tail -20
+echo "  Running: $S22_PY $ORCHESTRATOR --single-book --slug $SLUG"
+"$S22_PY" "$ORCHESTRATOR" --single-book --slug "$SLUG" 2>&1 | tail -20
 PIPELINE_RC=$?
 
 if [ "$PIPELINE_RC" -eq 8 ]; then
@@ -629,7 +637,7 @@ if [ "$SKIP_INDEX" = "false" ]; then
     [ -f "$c" ] && INDEXER="$c" && break
   done
   if [ -n "$INDEXER" ]; then
-    python3 "$INDEXER" 2>&1 | tail -5
+    "$S22_PY" "$INDEXER" 2>&1 | tail -5
     green "  Gemini index refreshed. New persona is now searchable."
   else
     yellow "  gemini-indexer.py not found; persona blueprint written but not yet indexed."

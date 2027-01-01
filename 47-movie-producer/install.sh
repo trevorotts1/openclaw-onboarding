@@ -314,6 +314,7 @@ OM_PYTHON=""
 for _om_py in \
   "$OPENMONTAGE_DIR/.venv/bin/python" \
   "$OPENMONTAGE_DIR/.venv/Scripts/python.exe" \
+  "${OC_CONFIG:-${OPENCLAW_ROOT:-$HOME/.openclaw}}/.venv-skill47/bin/python" \
   "${VIRTUAL_ENV:+$VIRTUAL_ENV/bin/python}" \
   "${CONDA_PREFIX:+$CONDA_PREFIX/bin/python}" \
   "$(command -v python3 || true)"
@@ -326,13 +327,13 @@ do
   fi
 done
 if [ -z "$OM_PYTHON" ]; then
-  red "No python interpreter: neither $OPENMONTAGE_DIR/.venv/bin/python nor python3 on PATH."
+  red "No python interpreter: neither $OPENMONTAGE_DIR/.venv/bin/python nor python3 on PATH could import yaml (yaml missing)."
   info "Re-run Step 3 (cd $OPENMONTAGE_DIR && make setup) to recreate the clone venv, then re-run install.sh."
-  info "No candidate could \`import yaml\` — checked the clone .venv, \$VIRTUAL_ENV, \$CONDA_PREFIX and python3."
+  info "No candidate could \`import yaml\` — checked the clone .venv, the per-skill venv (.venv-skill47), \$VIRTUAL_ENV, \$CONDA_PREFIX and python3."
   exit 1
 fi
 # <<< STEP6-PY-PROBE-END <<<
-info "Step 6 python: $OM_PYTHON (yaml-capable; clone .venv, then \$VIRTUAL_ENV, then \$CONDA_PREFIX, then python3)"
+info "Step 6 python: $OM_PYTHON (yaml-capable; clone .venv, per-skill venv, \$VIRTUAL_ENV, \$CONDA_PREFIX, then python3)"
 CONFIG_FILE="$CONFIG_FILE" "$OM_PYTHON" - <<'PYEOF' || { red "Failed to write budget cap into config.yaml."; exit 1; }
 import os, sys
 try:
