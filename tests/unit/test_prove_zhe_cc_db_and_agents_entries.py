@@ -17,6 +17,7 @@ were held to an agent + lane that no supported path can ever create.
 import importlib.util
 import json
 import os
+import shutil
 import sqlite3
 import sys
 
@@ -48,11 +49,16 @@ def _oc_root(tmp_path, agents, depts=("marketing", "sales")):
     return str(root)
 
 
-def _real_db(path, lanes=("marketing", "sales")):
+def _real_db(path, lanes=("marketing", "sales"), groups=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     c = sqlite3.connect(path)
-    c.execute("CREATE TABLE workspaces (slug TEXT, name TEXT)")
-    c.executemany("INSERT INTO workspaces VALUES (?, ?)", [(s, s.title()) for s in lanes])
+    if groups is not None:
+        c.execute("CREATE TABLE workspaces (slug TEXT, name TEXT, department_group TEXT)")
+        c.executemany("INSERT INTO workspaces VALUES (?, ?, ?)",
+                      [(s, s.title(), groups.get(s)) for s in lanes])
+    else:
+        c.execute("CREATE TABLE workspaces (slug TEXT, name TEXT)")
+        c.executemany("INSERT INTO workspaces VALUES (?, ?)", [(s, s.title()) for s in lanes])
     c.commit()
     c.close()
 
@@ -338,3 +344,162 @@ def test_zhc_candidate_without_the_artifact_falls_through(pz, tmp_path):
     with open(os.path.join(co, "departments.json"), "w") as f:
         f.write(artifact)
     assert pz._resolve_company_dirs(fs, ws, root) == (co, os.path.join(co, "departments"))
+
+
+# --- core-v1 floor depts: alias map and board department_group folds ---------
+# 2026-12-31: prove-zhe demanded standalone agents for department slugs the
+# converter had folded into core heads (old taxonomy, client customs, legacy).
+
+HEADS = ("creative-media", "customer-success", "finance-legal", "general",
+         "leadership-planning", "marketing-growth", "operations-delivery",
+         "personal-assistance", "quality-reliability", "sales-partnerships",
+         "technology-automation")
+
+
+def _core_box(pz, tmp_path, extra_chosen=(), board_groups=None, skip_heads=(),
+              roster_model="core-v1"):
+    """Interview-complete core-v1 box: all heads registered and their board lanes."""
+    shutil.rmtree(tmp_path / "home", ignore_errors=True)  # one fresh box per call
+    entries = {f"dept-{h}": {} for h in HEADS if h not in skip_heads}
+    chosen = ["marketing"] + list(extra_chosen)
+    root = _oc_root(tmp_path, {"entries": entries}, depts=tuple(chosen))
+    ws = os.path.join(root, "workspace")
+    with open(os.path.join(ws, "departments.json"), "w") as f:
+        json.dump([{"id": f"dept-{d}", "slug": d} for d in chosen], f)
+    state = {"interviewComplete": True}
+    if roster_model:
+        state["rosterModel"] = roster_model
+    with open(os.path.join(ws, ".workforce-build-state.json"), "w") as f:
+        json.dump(state, f)
+    lanes = list(HEADS) + (list(board_groups) if board_groups else [])
+    groups = None
+    if board_groups is not None:
+        groups = {h: h for h in HEADS}
+        groups.update(board_groups)
+    _real_db(str(tmp_path / "home" / "projects" / "command-center" / "mission-control.db"),
+             lanes=lanes, groups=groups)
+    return root
+
+
+def test_client_custom_alias_slugs_remap_to_core_heads(pz, tmp_path):
+    root = _core_box(pz, tmp_path, extra_chosen=(
+        "delivery", "leadership-strategy", "tax", "client-experience"))
+    _, a, c = _prove(pz, root)
+    assert a["pass"], a["detail"]
+    assert c["pass"], c["detail"]
+    assert not {"delivery", "leadership-strategy", "tax",
+                "client-experience"} & set(a["required_departments"])
+    assert {"operations-delivery", "leadership-planning", "finance-legal",
+            "customer-success"} <= set(a["required_departments"])
+    assert a["stray_template_folders"] == []
+
+    # The alias names the head: a missing head fails by the head's own name.
+    root = _core_box(pz, tmp_path, extra_chosen=("delivery",),
+                     skip_heads=("operations-delivery",))
+    _, a, _ = _prove(pz, root)
+    assert not a["pass"] and a["files_without_agent"] == ["operations-delivery"]
+
+    # No core-v1 marker: no alias remap (the old behavior is unchanged).
+    root = _core_box(pz, tmp_path, extra_chosen=("delivery",), roster_model=None)
+    _, a, _ = _prove(pz, root)
+    assert not a["pass"] and "delivery" in a["files_without_agent"]
+
+    # A role-library retired template name is never an alias: fish-audio stays
+    # its own requirement unless its own agent exists.
+    root = _core_box(pz, tmp_path, extra_chosen=("fish-audio",))
+    _, a, _ = _prove(pz, root)
+    assert not a["pass"] and a["files_without_agent"] == ["fish-audio"]
+
+
+OLD_TAXONOMY = {
+    "business-development": "sales-partnerships",
+    "design-creative": "creative-media",
+    "facilities-administration": "operations-delivery",
+    "it-security": "quality-reliability",
+    "quality-assurance": "quality-reliability",
+    "product-engineering": "technology-automation",
+    "data-analytics": "leadership-planning",
+    "strategy-planning": "leadership-planning",
+    "research-development": "leadership-planning",
+    "finance-accounting": "finance-legal",
+    "risk-management": "finance-legal",
+    "corporate-communications": "marketing-growth",
+    "customer-success-support": "customer-success",
+    "sales-revenue": "sales-partnerships",
+}
+
+
+def test_old_taxonomy_slugs_remap_via_board_department_group(pz, tmp_path):
+    root = _core_box(pz, tmp_path, extra_chosen=tuple(OLD_TAXONOMY),
+                     board_groups=dict(OLD_TAXONOMY))
+    _, a, c = _prove(pz, root)
+    assert a["pass"] and c["pass"], a
+    assert set(a["required_departments"]) == set(HEADS)
+    assert a["stray_template_folders"] == []
+
+    # Missing folded head still fails (the board row only names the head).
+    root = _core_box(pz, tmp_path, extra_chosen=tuple(OLD_TAXONOMY),
+                     board_groups=dict(OLD_TAXONOMY), skip_heads=("sales-partnerships",))
+    _, a, _ = _prove(pz, root)
+    assert not a["pass"] and a["files_without_agent"] == ["sales-partnerships"]
+
+    # An unknown department_group value never remaps: the slug stays required.
+    root = _core_box(pz, tmp_path, extra_chosen=("business-development",),
+                     board_groups={"business-development": "not-a-head"})
+    _, a, _ = _prove(pz, root)
+    assert not a["pass"] and a["files_without_agent"] == ["business-development"]
+
+    # A board table without department_group leaves the slug required (strict).
+    root = _core_box(pz, tmp_path, extra_chosen=("business-development",))
+    _, a, _ = _prove(pz, root)
+    assert not a["pass"] and a["files_without_agent"] == ["business-development"]
+
+
+def test_legacy_slugs_remap_via_board_rows_and_fail_without_them(pz, tmp_path):
+    legacy = {"client-experience": "customer-success",
+              "content": "marketing-growth",
+              "speaking-opportunities": "marketing-growth",
+              "tech-systems": "technology-automation"}
+    root = _core_box(pz, tmp_path, extra_chosen=tuple(legacy), board_groups=legacy)
+    _, a, c = _prove(pz, root)
+    assert a["pass"] and c["pass"], a
+    assert set(a["required_departments"]) == set(HEADS)
+
+    # No board evidence: slugs no shipped alias names still demand their own agent.
+    root = _core_box(pz, tmp_path,
+                     extra_chosen=("speaking-opportunities", "tech-systems"))
+    _, a, _ = _prove(pz, root)
+    assert not a["pass"]
+    assert a["files_without_agent"] == ["speaking-opportunities", "tech-systems"]
+
+
+def test_client_owned_department_folder_folded_to_board_head(pz, tmp_path):
+    root = _core_box(pz, tmp_path, extra_chosen=("tax-services",),
+                     board_groups={"tax-services": "finance-legal"})
+    _, a, c = _prove(pz, root)
+    assert a["pass"] and c["pass"], a
+    assert "tax-services" not in a["required_departments"]
+    assert "finance-legal" in a["required_departments"]
+    assert "tax-services" not in a["stray_template_folders"]
+
+    # Missing folded head fails; the fold never satisfies the head itself.
+    root = _core_box(pz, tmp_path, extra_chosen=("tax-services",),
+                     board_groups={"tax-services": "finance-legal"},
+                     skip_heads=("finance-legal",))
+    _, a, _ = _prove(pz, root)
+    assert not a["pass"] and a["files_without_agent"] == ["finance-legal"]
+
+    # No alias or board fold: a custom folder is still its own requirement.
+    root = _core_box(pz, tmp_path, extra_chosen=("tax-services",))
+    _, a, _ = _prove(pz, root)
+    assert not a["pass"] and a["files_without_agent"] == ["tax-services"]
+
+
+def test_tax_folder_alias_answered_by_finance_legal(pz, tmp_path):
+    root = _core_box(pz, tmp_path, extra_chosen=("tax",),
+                     board_groups={"tax": "finance-legal"})
+    _, a, c = _prove(pz, root)
+    assert a["pass"] and c["pass"], a
+    assert "tax" not in a["required_departments"]
+    assert "finance-legal" in a["required_departments"]
+    assert "tax" not in a["stray_template_folders"]
