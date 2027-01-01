@@ -517,13 +517,13 @@
           "operation_id": "workflows.enroll"
         }
       ],
-      "version_header": "v3 (workflow definition rows are v4 staging-only and excluded here)",
+      "version_header": "v3 (workflow definition rows are public Version v3, level D, blocker A-UNVERIFIED, default-deny)",
       "fallback": {
         "skills": [
           "44"
         ],
         "required": true,
-        "reason": "ghl_get_workflow and ghl_publish_workflow map to v4 staging rows; the production fallback is the Skill 44 private workflow read/publish, never the staging row."
+        "reason": "ghl_get_workflow and ghl_publish_workflow map to public v3 workflow definition rows (level D, blocker A-UNVERIFIED, default-deny); the production fallback is the Skill 44 private workflow read/publish."
       }
     }
   ],
@@ -597,14 +597,14 @@
       "replacements": [
         {
           "kind": "capability_gap",
-          "reason": "The public workflows.definition.* rows are v4 staging-only (level S, blocker B-V4-S) and are not production operations. Historical tool names wrapped an undocumented internal endpoint."
+          "reason": "The public workflows.definition.* rows were re-frozen by F20 to Version v3 (level D, blocker A-UNVERIFIED, production docs) and stay default-deny until a tenant capability record enables them. Historical tool names wrapped an undocumented internal endpoint."
         },
         {
           "kind": "operation",
           "operation_id": "workflows.list"
         }
       ],
-      "version_header": "v4 is staging-only; public list is v3",
+      "version_header": "v3 (list and the re-frozen definition rows; level D, blocker A-UNVERIFIED)",
       "fallback": {
         "skills": [
           "44"

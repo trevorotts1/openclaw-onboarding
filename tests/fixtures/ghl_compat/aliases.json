@@ -135,9 +135,9 @@
       {"tool": "update_coupon", "operation_id": "coupons.update", "note": ""},
       {"tool": "delete_coupon", "operation_id": "coupons.delete", "note": ""},
       {"tool": "ghl_list_workflows", "operation_id": "workflows.list", "note": ""},
-      {"tool": "ghl_get_workflow", "operation_id": "workflows.definition.read", "fallback_operation_id": "workflows.private.get", "note": "(S) staging level; private fallback"},
+      {"tool": "ghl_get_workflow", "operation_id": "workflows.definition.read", "fallback_operation_id": "workflows.private.get", "note": "public v3 workflow row (level D, blocker A-UNVERIFIED); private fallback"},
       {"tool": "ghl_trigger_workflow", "operation_id": "workflows.enroll", "note": "contact mutation, not authoring"},
-      {"tool": "ghl_publish_workflow", "operation_id": "workflows.status.publish", "fallback_operation_id": "workflows.private.publish", "note": "separate authorization; (S) staging level"}
+      {"tool": "ghl_publish_workflow", "operation_id": "workflows.status.publish", "fallback_operation_id": "workflows.private.publish", "note": "separate authorization; public v3 workflow row (level D, blocker A-UNVERIFIED)"}
     ],
     "unmapped": [
       {

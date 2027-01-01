@@ -13,10 +13,11 @@ Unit: GHL-160. Branch: `ghlupd/W18-v4`, cut from `origin/main`
 
 **Verdict summary.**
 
-1. All five public V4 workflow operations are frozen at documented level `S`
-   (staging), Version `v4`, blocker `B-V4-S`, with staging-marketplace doc
-   URLs. The capability gate is default-deny and a V4 write additionally needs
-   `canary_verified`. No code path labels them production. **SOURCE-VERIFIED**
+1. All five public V4 workflow operations were re-frozen by F20 (2027-01-01) at
+   documented level `D` (production), Version `v3`, blocker `A-UNVERIFIED`,
+   with production-marketplace doc URLs. The capability gate is default-deny
+   and a V4 write additionally needs `canary_verified`; no code path enables
+   them without a tenant capability record. **SOURCE-VERIFIED**
 2. Skill 44 is the only named consumer wired to the V4 adapter, and its route
    selection cannot choose the public V4 path on a fresh adapter even when a
    capability record admits every operation (finding **F1**). Skill 58 is an
@@ -37,13 +38,13 @@ Machine check: `python3 -I evidence/W18/check-v4-and-paths.py` → `RESULT: PASS
 Source: `44-convert-and-flow-operator/tools/engine/cli_anything/gohighlevel/public/operations.py:691-709`.
 **SOURCE-VERIFIED**
 
-| Operation id | Method / path | Level | Version | Blocker | Staging doc | Write | Approval |
+| Operation id | Method / path | Level | Version | Blocker | Doc URL | Write | Approval |
 |---|---|---|---|---|---|---|---|
-| `workflows.definition.read` | GET `/workflows/{workflowId}/definition` | `S` | `v4` | `B-V4-S` | `staging.marketplace.gohighlevel.com/docs/ghl/workflows/get-workflow-definition/index.html` | no | no |
-| `workflows.definition.create` | POST `/workflows/` | `S` | `v4` | `B-V4-S` | `.../create-workflow/index.html` | yes | yes |
-| `workflows.definition.update` | PUT `/workflows/{workflowId}/definition` | `S` | `v4` | `B-V4-S` | `.../update-workflow-definition/index.html` | yes | yes |
-| `workflows.status.publish` | PUT `/workflows/{workflowId}/status` | `S` | `v4` | `B-V4-S` | `.../update-workflow-status/index.html` | yes | yes |
-| `workflows.definition.delete` | DELETE `/workflows/{workflowId}` | `S` | `v4` | `B-V4-S` | `.../delete-workflow/index.html` | yes | yes |
+| `workflows.definition.read` | GET `/workflows/{workflowId}/definition` | `D` | `v3` | `A-UNVERIFIED` | `marketplace.gohighlevel.com/docs/ghl/workflows/get-workflow-definition/` | no | no |
+| `workflows.definition.create` | POST `/workflows/` | `D` | `v3` | `A-UNVERIFIED` | `.../create-workflow/` | yes | yes |
+| `workflows.definition.update` | PUT `/workflows/{workflowId}/definition` | `D` | `v3` | `A-UNVERIFIED` | `.../update-workflow-definition/` | yes | yes |
+| `workflows.status.publish` | PUT `/workflows/{workflowId}/status` | `D` | `v3` | `A-UNVERIFIED` | `.../update-workflow-status/` | yes | yes |
+| `workflows.definition.delete` | DELETE `/workflows/{workflowId}` | `D` | `v3` | `A-UNVERIFIED` | `.../delete-workflow/` | yes | yes |
 
 The staging base is declared once: `operations.py:50` (`STAGING_DOCS =
 "https://staging.marketplace.gohighlevel.com/docs"`). **SOURCE-VERIFIED**
@@ -62,8 +63,8 @@ Named gaps sit beside the rows, never invented: `validation.read` and
 
 Five independent guards, all in source. **SOURCE-VERIFIED**
 
-1. **Row metadata.** Level `S`, Version `v4`, blocker `B-V4-S`, staging doc
-   URL (§1).
+1. **Row metadata.** Level `D`, Version `v3`, blocker `A-UNVERIFIED`,
+   production doc URL (§1).
 2. **Default-deny capability gate.** `CapabilityGate.get`
    (`public/capability.py:199-211`) returns a disabled `Capability` carrying
    `DEFAULT_BLOCK` when no row exists. `Capability.__post_init__`
@@ -94,12 +95,12 @@ records tenant `XCgFTEA1oDvsPnTqqgoB`, `:7-49` holds four rows
 all `enabled: false`. **SOURCE-VERIFIED**
 
 **Ceiling of the enforcement.** There is no runtime branch that says "v4 is
-staging": the registry validation at `operations.py:824` explicitly permits
+staging": the registry validation at `operations.py:959` explicitly permits
 the literal `v4` on *any* documented row
 (`row.version not in SUPPORTED_VERSIONS and row.version != "v4"`), without
-requiring level `S` or blocker `B-V4-S`. Current rows are correct; a future
-`D`+`v4` row would pass validation. Recorded as finding **F4**.
-**SOURCE-VERIFIED**
+requiring a staging level or the `B-V4-S` blocker. No row carries `v4` after
+the F20 re-freeze; a future row carrying `v4` would pass validation. Recorded
+as finding **F4**. **SOURCE-VERIFIED**
 
 ## 3. Findings
 
@@ -108,7 +109,7 @@ requiring level `S` or blocker `B-V4-S`. Current rows are correct; a future
 | **F1** | MAJOR | V4 write enablement is probed without a tenant. `WorkflowV4Adapter._enabled` (`public/workflow_v4.py:288-289`) calls `self._public.capability(operation_id)` with no tenant; `PublicGhlAdapter.capability` (`public/adapter.py:756-760`) then answers from an explicit gate, or from the single record gate already loaded, otherwise default-deny. `workflow_route` (`utils/workflow_builder.py:96-131`, probe at `:121`) uses the same call, so on a fresh adapter every V4 surface routes to `skill44_private_fallback` even when a record admits all five operations. Proven below. | SOURCE-VERIFIED |
 | **F2** | MAJOR | V4 write reachability is order-dependent. After any tenant-scoped call loads exactly one record gate, `adapter.py:758-760` makes `_enabled` return the admitted value; before that it returns false. A route decision must not depend on whether an unrelated read happened first. | SOURCE-VERIFIED |
 | **F3** | MAJOR | The checked-in record is bound to tenant `XCgFTEA1oDvsPnTqqgoB`, not the live tenant `Mct54Bwi1KlNouGXQcDX`; `load_capability_record` fails closed on the mismatch (`capability.py:303-347`), so on `origin/main` every read and write is denied for BlackCEO LLC. RECORDED-LIVE-EVIDENCE says GHL-150 bound the record to `Mct54...` and enabled six operations with observed 200s (ledger `:745, :752-762, :796`); that state is not on the checked-out `origin/main`. | MIXED |
-| **F4** | MINOR | Registry validation does not tie `v4` to level `S` / `B-V4-S` (`operations.py:824`); staging-only is a data convention, not a validator rule. | SOURCE-VERIFIED |
+| **F4** | MINOR | Registry validation does not tie `v4` to a staging level / `B-V4-S` (`operations.py:959`); staging-only is a data convention, not a validator rule. | SOURCE-VERIFIED |
 | **F5** | MINOR | `Capability.evidence_ok` has an unreachable second `return (...)` that references an undefined name `tenant_read` (`capability.py:153-158`). Dead code; no behavioural escape, but it should be deleted. | SOURCE-VERIFIED |
 | **F6** | MAJOR (activation lane) | `workflows.list` is registered at Version `v3` (`operations.py:680-682`), but the recorded live 200 was observed with `2021-07-28` (ledger `:759`). Enabling that row on this record would claim capability for a request shape the adapter never sends. | MIXED |
 | **F7** | MINOR | Media Version drift: registry `media.upload` is `v3` with no alternate (`operations.py:591-593`), while Skill 06 sends `Version: 2021-07-28` (`06-ghl-install-pages/tools/ghl_media.py:140, 859`). | SOURCE-VERIFIED |
@@ -292,8 +293,8 @@ was `2021-07-28` (F6). **SOURCE-VERIFIED / RECORDED-LIVE-EVIDENCE**
 
 `evidence/W18/check-v4-and-paths.py` — stdlib only, read-only, no network.
 
-- Asserts the five V4 rows keep level `S`, Version `v4`, blocker `B-V4-S`,
-  staging doc URL, write/approval flags; `v4` stays out of
+- Asserts the five V4 rows keep level `D`, Version `v3`, blocker
+  `A-UNVERIFIED`, production doc URL, write/approval flags; `v4` stays out of
   `SUPPORTED_VERSIONS`; `validation.read`/`restore` stay named gaps.
 - Asserts default-deny, `enabled`+block impossible, `read_verified` required
   for reads, `canary_verified` required for writes, and that the checked-in

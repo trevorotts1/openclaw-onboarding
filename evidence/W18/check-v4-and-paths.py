@@ -29,6 +29,7 @@ from cli_anything.gohighlevel.public.capability import (  # noqa: E402
     load_capability_record,
 )
 from cli_anything.gohighlevel.public.operations import (  # noqa: E402
+    DOCS,
     OPERATIONS,
     STAGING_DOCS,
     SUPPORTED_VERSIONS,
@@ -89,8 +90,8 @@ def def_body(text: str, name: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 1. Every public V4 row is staging level, v4, B-V4-S, and v4 is not a supported
-#    production version.
+# 1. Every public workflow row is production-documented at v3, level D,
+#    A-UNVERIFIED, and v4 is not a supported production version.
 # ---------------------------------------------------------------------------
 V4_PUBLIC = (
     "workflows.definition.read",
@@ -120,13 +121,13 @@ for operation_id in V4_PUBLIC:
     check(row is not None, f"{operation_id}: registry row missing")
     if row is None:
         continue
-    check(row.version == "v4", f"{operation_id}: Version must stay v4")
-    check(row.documented_level == "S", f"{operation_id}: documented level must stay S (staging)")
-    check(row.blocker == "B-V4-S", f"{operation_id}: blocker must stay B-V4-S")
+    check(row.version == "v3", f"{operation_id}: Version must stay v3")
+    check(row.documented_level == "D", f"{operation_id}: documented level must stay D (production)")
+    check(row.blocker == "A-UNVERIFIED", f"{operation_id}: blocker must stay A-UNVERIFIED")
     check(row.route_class == "public_direct", f"{operation_id}: route class must stay public_direct")
     check(
-        bool(row.doc_url) and row.doc_url.startswith(STAGING_DOCS),
-        f"{operation_id}: doc_url must stay on the staging marketplace",
+        bool(row.doc_url) and row.doc_url.startswith(DOCS + "/ghl/workflows/"),
+        f"{operation_id}: doc_url must stay on the production marketplace under /ghl/workflows/",
     )
     check(row.write == (operation_id in V4_WRITES), f"{operation_id}: write flag drifted")
     if operation_id in V4_WRITES:
@@ -621,7 +622,7 @@ if FAILURES:
     raise SystemExit(1)
 
 print(f"RESULT: PASS - {CHECKS} checks")
-print("V4 rows: 5 public rows at level S, Version v4, blocker B-V4-S, staging doc URLs")
+print("Workflow rows: 5 public rows at level D, Version v3, blocker A-UNVERIFIED, production doc URLs")
 print("Gate: default-deny; a V4 write additionally requires canary_verified")
 print("Consumers: 44 wired (tenant-bound gate + tenant-bound route probe); 58 direct read wired;")
 print("           06 = adapter-only with declared named gaps; 35, signature = legacy rails")
