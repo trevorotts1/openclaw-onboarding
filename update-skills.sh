@@ -7152,6 +7152,10 @@ oc_remove_old_slide_maker() {
   return 0
 }
 _content_current_exit() {
+  # N4: a short content-current run must carry the previous run's step results
+  # forward (oc_run_record_write) instead of replacing a full record with a
+  # one-step (agent-limit) record. Set before anything below can exit.
+  _OC_RUN_RECORD_CARRY=1
   # k7 ORDER: pending retired-folder catch-up runs here, BEFORE
   # wire_ghl_mcp decides the exit code. The stamp-current fast path used
   # to exit (0, or 2 on a GHL fatal) without ever reaching
@@ -7498,6 +7502,10 @@ oc_install_signal_traps() {
 #=== BEGIN ONB-RUNRECORD ===
 _OC_RUN_RECORD_STARTED_AT=""
 _OC_RUN_RECORD_ARMED=""
+# N4: set to 1 by a short exit path (_content_current_exit, and any exit that
+# records none of the workflow steps) so the record carries the previous run's
+# step results forward instead of replacing a full record with a short one.
+_OC_RUN_RECORD_CARRY=""
 # CORE-10 / WS2: the conversion's last-line STATUS= word and its live/expected
 # counts, kept only for the end-of-run record. Empty = the conversion never
 # reported one, which the record states as "not-run", never as a pass.
@@ -7511,6 +7519,26 @@ _OC_CC_CLIENT_NOTE=""
 oc_run_record_path() {
   [ -n "${SKILLS_DIR:-}" ] || return 1
   printf '%s/.onboarding-last-run.json' "$SKILLS_DIR"
+}
+# N10: the readable path of this run's log. The regular file fd 1 is redirected
+# to (the roll's job log / a shell redirect) when there is one; else LOG_FILE,
+# created empty so the recorded path is always readable.
+oc_run_record_log_path() {
+  local _p=""
+  if [ -L "/proc/$$/fd/1" ]; then
+    _p="$(readlink "/proc/$$/fd/1" 2>/dev/null || true)"
+  elif command -v lsof >/dev/null 2>&1; then
+    _p="$(lsof -p $$ -a -d 1 -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+  fi
+  case "$_p" in
+    /*) if [ ! -f "$_p" ]; then _p=""; fi ;;
+    *) _p="" ;;
+  esac
+  if [ -z "$_p" ]; then
+    _p="${LOG_FILE:-}"
+    if [ -n "$_p" ]; then : >> "$_p" 2>/dev/null || true; fi
+  fi
+  printf '%s' "$_p"
 }
 # WS2: every "the roll continues" warning becomes one line in the run record,
 # so a refused departments tree or a refused conversion is never hidden behind
@@ -7546,22 +7574,25 @@ except Exception: pass' "$_path" 2>/dev/null)" || return 0
 }
 oc_run_record_write() {
   # $1 = running | finished ; $2 = exit code (finished only)
-  local _state="$1" _rc="${2:-}" _path _tmp
+  local _state="$1" _rc="${2:-}" _path _tmp _log
   _path="$(oc_run_record_path)" || return 0
   [ -d "$SKILLS_DIR" ] || return 0
   if [ "$_state" = "finished" ] && [ -z "$_OC_RUN_RECORD_ARMED" ]; then return 0; fi
   command -v python3 >/dev/null 2>&1 || return 0
   _tmp="${_path}.tmp.$$"
+  _log="$(oc_run_record_log_path)"
   OC_RR_STATE="$_state" OC_RR_RC="$_rc" OC_RR_STARTED="$_OC_RUN_RECORD_STARTED_AT" \
   OC_RR_PIN="${RELEASE_REF:-}" OC_RR_VERSION="${ONBOARDING_VERSION:-}" OC_RR_PID="$$" \
   OC_RR_WARN_FILE="${OC_CONFIG:-$HOME/.openclaw}/logs/.update-warnings-$$" \
   OC_RR_STEP_FILE="${OC_CONFIG:-$HOME/.openclaw}/logs/.dec8-steps-$$" \
   OC_RR_CC_STATUS="$_OC_CC_STATUS" OC_RR_CC_LIVE="$_OC_CC_LIVE" \
   OC_RR_CC_EXPECTED="$_OC_CC_EXPECTED" \
+  OC_RR_LOG="$_log" OC_RR_CARRY="${_OC_RUN_RECORD_CARRY:-0}" \
   python3 -I -c 'import json,os,sys,datetime
 e=os.environ
 now=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 rc=e.get("OC_RR_RC","")
+state=e["OC_RR_STATE"]
 def lines(path, n):
   out=[]
   try:
@@ -7580,17 +7611,54 @@ steps=lines(e.get("OC_RR_STEP_FILE",""),4)
 def num(v):
   try: return int(v)
   except (TypeError,ValueError): return None
-d={"state":e["OC_RR_STATE"],"pinned_sha":e.get("OC_RR_PIN",""),"version":e.get("OC_RR_VERSION",""),
+d={"state":state,"pinned_sha":e.get("OC_RR_PIN",""),"version":e.get("OC_RR_VERSION",""),
  "pid":int(e["OC_RR_PID"]),"started_at":e.get("OC_RR_STARTED",""),
- "finished_at":now if e["OC_RR_STATE"]=="finished" else None,
+ "finished_at":now if state=="finished" else None,
  "exit_code":int(rc) if rc!="" else None,
+ "log_path":e.get("OC_RR_LOG",""),
  "warnings":w,
  "stepOrder":[p[1] for p in steps],
  "stepRanks":[int(p[0]) if p[0].isdigit() else 0 for p in steps],
  "steps":{p[1]:p[2] for p in steps},
  "coreCompany":{"status":e.get("OC_RR_CC_STATUS") or "not-run",
   "live":num(e.get("OC_RR_CC_LIVE")),"expected":num(e.get("OC_RR_CC_EXPECTED"))}}
-json.dump(d,open(sys.argv[1],"w"),indent=2)' "$_tmp" 2>/dev/null \
+CORE={"departments","sop-files","shared-files","command-center","core-company","core-files","personas","personas-stamp","embeddings","count-check"}
+def carry_prev():
+  # N4: keep the previous finished run step results when this run is short
+  # (content-current exit, or it recorded no workflow step). Never replaces a
+  # full record with a one-step record; the origin is named and carried=true.
+  try: prev=json.load(open(sys.argv[2]))
+  except Exception: prev=None
+  if not isinstance(prev,dict): return
+  if state=="running" and prev.get("state")!="finished": return
+  psteps=prev.get("steps") if isinstance(prev.get("steps"),dict) else {}
+  pcc=prev.get("coreCompany") if isinstance(prev.get("coreCompany"),dict) else {}
+  if not psteps and pcc.get("status") in (None,"","not-run"): return
+  cur_rank={}
+  for p in steps: cur_rank[p[1]]=int(p[0]) if p[0].isdigit() else 0
+  merged={}; order=[]; ranks=[]
+  for nm,rk in zip(prev.get("stepOrder") or [], prev.get("stepRanks") or []):
+    if nm in psteps and nm not in merged:
+      merged[nm]=psteps[nm]; order.append(nm); ranks.append(rk)
+  for nm in psteps:
+    if nm not in merged:
+      merged[nm]=psteps[nm]; order.append(nm); ranks.append(cur_rank.get(nm,0))
+  for nm in d["steps"]:
+    if nm not in merged:
+      merged[nm]=d["steps"][nm]; order.append(nm); ranks.append(cur_rank.get(nm,0))
+  d["steps"]=merged; d["stepOrder"]=order; d["stepRanks"]=ranks
+  if state=="running" or d["coreCompany"].get("status") in ("","not-run"):
+    d["coreCompany"]=pcc
+  d["carried"]=True
+  if prev.get("carried") and isinstance(prev.get("carried_from"),dict):
+    d["carried_from"]=prev["carried_from"]
+  else:
+    d["carried_from"]={k:prev.get(k) for k in ("started_at","finished_at","exit_code","version","pinned_sha")}
+if state=="running":
+  carry_prev()
+elif e.get("OC_RR_CARRY")=="1" or not (set(d["steps"]) & CORE):
+  carry_prev()
+json.dump(d,open(sys.argv[1],"w"),indent=2)' "$_tmp" "$_path" 2>/dev/null \
     && { mv -f "$_tmp" "$_path" 2>/dev/null || rm -f "$_tmp" 2>/dev/null; } \
     || rm -f "$_tmp" 2>/dev/null || true
   if [ "$_state" = "finished" ]; then
@@ -9655,8 +9723,18 @@ main() {
       # auto-decline the force-reinstall and exit 0 (already up to date — a clean,
       # idempotent no-op) instead of hanging on stdin.
       if [ -t 0 ]; then
-        read -p "Already up to date. Force re-install? (y/N) " -n 1 -r
+        read -p "Already up to date. Force re-install? (y/N) " -n 1 -r || REPLY="N"
         echo
+        if [[ ! ${REPLY:-} =~ ^[Yy]$ ]]; then
+          # N5: declining a force re-install must still verify the installed files. A
+          # matching version string is not proof (a skill file can be missing while the
+          # stamp is current), so run the same content recheck a non-interactive roll
+          # runs: it hashes the real installed folders against source and exits 0 with no
+          # work when they match, or repairs the drifted skills.
+          echo "  (declined full re-install -- checking installed content against source)"
+          _SAME_VERSION_RECHECK=1
+          REPLY="Y"
+        fi
       else
         # CONTENT-AWARE EXIT (fleet fix). A matching stamp is NOT evidence that
         # the installed content matches canonical. ONE string governs every
