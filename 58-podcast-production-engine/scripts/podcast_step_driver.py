@@ -733,6 +733,181 @@ def _emit_step_command(step: int | str, job_id: str, row: dict, payload: dict,
 
 
 # ---------------------------------------------------------------------------
+# F41: Step 15 publish destination proof and uncertain-publish guard
+# ---------------------------------------------------------------------------
+# Every client's shows publish under one host Podbean account, so the channel
+# id is the only thing that picks the show. Right before Step 15 is emitted the
+# driver runs the sibling publish_destination.py --job-id and refuses to emit
+# the publish command when the destination is not proven. It never publishes
+# and never calls Podbean. A Step 15 receipt that exists while no episode link
+# is recorded means the publish was already tried and the outcome is unknown
+# (timeout or error with no episode link), so it is never sent again.
+_DESTINATION_HELD_EXIT = 4
+_DESTINATION_NOT_OK_REASONS = {
+    "missing": "publish_destination_missing",
+    "ambiguous": "publish_destination_ambiguous",
+}
+
+
+def _engine_state_dir() -> Path:
+    """The engine state dir the state writer and the daily check use."""
+    env = os.environ.get("PODCAST_ENGINE_STATE_DIR")
+    if env:
+        return Path(os.path.expanduser(env))
+    return Path.home() / ".openclaw" / "podcast-engine" / "state"
+
+
+def _destination_status(job_id: str, stdout: str) -> str:
+    """Destination status from destination.json in the job's folder, or from
+    the publish_destination.py stdout line when the file is not readable."""
+    try:
+        record = json.loads(
+            (_engine_state_dir() / "jobs" / job_id / "destination.json")
+            .read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        record = {}
+    status = record.get("status") if isinstance(record, dict) else None
+    if status in _DESTINATION_NOT_OK_REASONS:
+        return status
+    match = re.search(r"publish destination (missing|ambiguous)", stdout or "")
+    return match.group(1) if match else ""
+
+
+def _step15_receipt_state(ps, db_path: str, job_id: str):
+    """State of the Step 15 publish receipt, or None when none was begun."""
+    checkpoint = _checkpoint(job_id, 15)
+    conn = ps.connect(db_path)
+    try:
+        row = conn.execute(
+            "SELECT state FROM podcast_step_receipts "
+            "WHERE job_id = ? AND step = ? AND action = ?",
+            (job_id, "15", checkpoint["action"]),
+        ).fetchone()
+    finally:
+        conn.close()
+    return row["state"] if row is not None else None
+
+
+def _publish_hold_record(job_id: str, reason: str) -> dict:
+    """Hold record for one job with an F41 reason. Fail closed.
+
+    The existing hold command (podcast_state.py hold) accepts only --service
+    from kie_ai, ollama_cloud, openrouter or fish_audio and has no --reason; an
+    F41 reason is not a paid service, and a fake service name or a direct job
+    mutation is forbidden. The hold cannot be recorded here, so the caller
+    stops the publish and names the gap (questions/F41-1.md; podcast_state.py
+    is owned by F40)."""
+    return {
+        "recorded": False,
+        "job_id": job_id,
+        "reason": reason,
+        "gap": (
+            "existing hold command podcast_state.py hold accepts only --service "
+            "kie_ai|ollama_cloud|openrouter|fish_audio and no --reason; reason "
+            "%s cannot be recorded without a fake service name or a direct job "
+            "mutation; cross-owner gap logged in questions/F41-1.md" % reason),
+    }
+
+
+def _raise_operator_alert(job_id: str, client_id: str, failure_class: str,
+                          message: str) -> dict:
+    """Raise an operator alert through the alert path the daily check uses.
+
+    Mirrors podcast-smoke-test.py _dedup_argv: alert-dedup.py raise with the
+    same pinned --state-dir, decision severity (always send, per-episode dedup)
+    and one --episode for the affected job. Best effort: an alert that cannot
+    be raised never hides the fail-closed refusal."""
+    dedup = _script("alert-dedup.py")
+    if not os.path.exists(dedup):
+        return {"raised": False, "detail": "alert-dedup.py is absent"}
+    cmd = [sys.executable, dedup, "raise",
+           "--state-dir", str(_engine_state_dir()),
+           "--client", client_id, "--service", "podbean",
+           "--failure-class", failure_class,
+           "--message", message,
+           "--severity", "decision", "--episode", job_id]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30,
+                              check=False)
+    except Exception as exc:  # noqa: BLE001 - alert is best effort
+        return {"raised": False, "detail": str(exc)}
+    return {"raised": proc.returncode == 0, "returncode": proc.returncode,
+            "detail": (proc.stderr or proc.stdout or "").strip()[:200]}
+
+
+def _publish_guard(ps, db_path: str, job_id: str, row: dict):
+    """Guard Step 15 right before it is emitted. Returns None to emit the
+    publish command, or a blocked report dict when the publish must not run."""
+    # Uncertain publish: Step 15 was already tried and no episode link is
+    # recorded. A begun receipt is a timeout or error with no episode link; a
+    # completed receipt with no permalink is equally unresolved. Never send it
+    # again; hold with reason publish_outcome_unknown.
+    receipt_state = _step15_receipt_state(ps, db_path, job_id)
+    if receipt_state is not None:
+        hold = _publish_hold_record(job_id, "publish_outcome_unknown")
+        return {
+            "hold_reason": "publish_outcome_unknown",
+            "hold": hold,
+            "alert": None,
+            "note": (
+                "Step 15 was already tried for job %s (publish receipt state %s) "
+                "and no episode link is recorded; the publish outcome is unknown, "
+                "so the driver does not send it again. A person looks for the "
+                "episode in the channel first. Hold reason publish_outcome_unknown "
+                "not recorded: %s" % (job_id, receipt_state, hold["gap"])),
+        }
+    # Destination proof: run publish_destination.py --job-id right before the
+    # Step 15 command is emitted.
+    try:
+        proc = subprocess.run(
+            [sys.executable, _script("publish_destination.py"),
+             "--job-id", job_id, "--db-path", db_path],
+            capture_output=True, text=True, timeout=60, check=False)
+    except Exception as exc:  # noqa: BLE001 - fail closed, never publish
+        return {
+            "hold_reason": "",
+            "hold": {"recorded": False, "job_id": job_id, "reason": "",
+                     "gap": "publish_destination.py could not run: %s" % exc},
+            "alert": None,
+            "note": ("publish_destination.py could not run (%s); Step 15 is not "
+                     "emitted for job %s" % (exc, job_id)),
+        }
+    if proc.returncode == EXIT_OK:
+        return None
+    if proc.returncode == _DESTINATION_HELD_EXIT:
+        status = _destination_status(job_id, proc.stdout)
+        reason = _DESTINATION_NOT_OK_REASONS.get(status, "")
+        hold = _publish_hold_record(job_id, reason)
+        alert = _raise_operator_alert(
+            job_id, str(row.get("client_id") or ""),
+            reason or "publish_destination_not_ok",
+            "Podcast job %s is held before Step 15: publish destination is %s "
+            "for show %s; the channel for this episode is not confirmed. Fix the "
+            "channel setup, then run the step driver again."
+            % (job_id, status or "not legible", row.get("show_name") or "?"))
+        return {
+            "hold_reason": reason,
+            "hold": hold,
+            "alert": alert,
+            "note": (
+                "publish_destination.py exited 4 (destination %s); Step 15 is "
+                "not emitted for job %s. Hold reason %s not recorded: %s"
+                % (status or "not legible", job_id, reason or "(status unknown)",
+                   hold["gap"])),
+        }
+    # Any other failure (unreadable job or database): fail closed too.
+    detail = (proc.stderr or proc.stdout or "").strip()[:300]
+    return {
+        "hold_reason": "",
+        "hold": {"recorded": False, "job_id": job_id, "reason": "",
+                 "gap": "publish_destination.py rc=%s" % proc.returncode},
+        "alert": None,
+        "note": ("publish_destination.py failed rc=%s; Step 15 is not emitted "
+                 "for job %s: %s" % (proc.returncode, job_id, detail)),
+    }
+
+
+# ---------------------------------------------------------------------------
 # Off-pipeline statuses (held / blocked / failed): the driver must report the
 # REAL state, never claim the run is done. These statuses are outside the linear
 # FORWARD_ORDER step table, so step resolution returns nothing for them; the
@@ -1256,6 +1431,31 @@ def cmd_next(args) -> int:
             "job %s has status '%s', which is not a pipeline status the step "
             "driver can sequence" % (args.job_id, row.get("status"))
         )
+
+    if step == 15:
+        # F41: prove the publish destination, and never re-send an uncertain
+        # publish, right before the Step 15 command is emitted.
+        blocked = _publish_guard(ps, db_path, args.job_id, row)
+        if blocked is not None:
+            out = {
+                "job_id": args.job_id,
+                "status": row.get("status"),
+                "step": 15,
+                "name": STEP_NAMES.get(15, ""),
+                "done": False,
+                "command": None,
+                "held": True,
+                "hold_reason": blocked["hold_reason"],
+                "hold": blocked["hold"],
+                "alert": blocked["alert"],
+                "note": blocked["note"],
+            }
+            if args.json:
+                print(json.dumps(out, ensure_ascii=False))
+            else:
+                print("NO NEXT STEP (job %s held before Step 15)" % args.job_id)
+                print("  %s" % blocked["note"])
+            return EXIT_REFUSED
 
     command = _emit_step_command(step, args.job_id, row, payload, flags)
     step_status = STATUS_BY_STEP.get(step, row.get("status"))
