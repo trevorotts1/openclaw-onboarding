@@ -1,0 +1,54 @@
+{
+  "$schema_note": "Podcast Production Engine (Skill 58) VOICE RULES. Single source for the guest voice, permission, sample, private link, session, reminder, roundtable size, voice request and upload numbers in the timing table (SPEC section 3). podcast_state.py and every wave 4 and wave 5 script read these numbers from THIS file; no script types a second copy. Journey stage deadlines and the monitor cadence live in config/journey-deadlines.json. Units: _seconds is seconds, _hours is hours, _days is days, _bytes is bytes (8 MB means 8 * 1024 * 1024 bytes and 200 MB means 200 * 1024 * 1024 bytes). Zero em dashes; no triple-backtick fences.",
+  "version": "1.0.0",
+  "pinned_at": "2027-01-01",
+  "podcast_engine": {
+    "voice_rules": {
+      "permission_max_episodes": 7,
+      "sample_keep_after_first_publish_days": 14,
+      "sample_keep_never_published_days": 14,
+      "removal_request_delete_within_hours": 24,
+      "private_link_valid_days": 7,
+      "guest_session_hours": 2,
+      "roundtable_deadline_hours": 72,
+      "roundtable_min_guests": 2,
+      "roundtable_max_guests": 4,
+      "roundtable_max_guests_phase_two": 8,
+      "reminder_hours": [24, 48],
+      "reminder_min_gap_hours": 20,
+      "voice_sample_goal_seconds": {"min": 20, "max": 30},
+      "voice_sample_min_usable_seconds": 10,
+      "voice_sample_max_bytes": 8388608,
+      "spoken_answer_max_seconds": 120,
+      "voice_requests_at_once_by_plan": {
+        "pay_as_you_go": 5,
+        "starter": 10,
+        "growth": 15,
+        "scale": 50
+      },
+      "voice_price_usd_per_million_utf8_bytes": 50.0,
+      "local_upload_temp_max_bytes": 209715200
+    },
+    "voice_rules_meaning": {
+      "permission_max_episodes": "Guest voice permission: up to 7 different episodes of one show; at 7 the permission state becomes used_up and stops.",
+      "sample_keep_after_first_publish_days": "Guest recording kept until 14 days after the first episode that uses it is published. That date is never moved later.",
+      "sample_keep_never_published_days": "Guest recording never published is deleted 14 days after upload.",
+      "removal_request_delete_within_hours": "Removal request: deleted within 24 hours, or by the existing deadline if that is sooner.",
+      "private_link_valid_days": "Private guest link is good for 7 days. A new link keeps the guest's progress.",
+      "guest_session_hours": "Guest session lasts 2 hours.",
+      "roundtable_deadline_hours": "Roundtable deadline is 72 hours after the invites.",
+      "roundtable_min_guests": "Roundtable size at launch: minimum 2 guests.",
+      "roundtable_max_guests": "Roundtable size at launch: maximum 4 guests.",
+      "roundtable_max_guests_phase_two": "Roundtable size in Phase Two: 8 guests. max_guests stays 4 until Phase Two opens.",
+      "reminder_hours": "Reminders at 24 and 48 hours.",
+      "reminder_min_gap_hours": "Never less than 20 hours apart, and never after the guest has finished.",
+      "voice_sample_goal_seconds": "Voice sample goal of 20 to 30 seconds.",
+      "voice_sample_min_usable_seconds": "At least 10 seconds of usable speech.",
+      "voice_sample_max_bytes": "8 MB at most (8 * 1024 * 1024 bytes).",
+      "spoken_answer_max_seconds": "Spoken answer 2 minutes at most (120 seconds).",
+      "voice_requests_at_once_by_plan": "Voice requests at once, set by the Fish Audio plan: Pay as you go 5, Starter 10, Growth 15, Scale 50. Use the team's real limit.",
+      "voice_price_usd_per_million_utf8_bytes": "Voice price: Drama 3 at 50 dollars per million UTF-8 bytes, list price.",
+      "local_upload_temp_max_bytes": "Local temp space for uploads: 200 MB at most (200 * 1024 * 1024 bytes)."
+    }
+  }
+}
