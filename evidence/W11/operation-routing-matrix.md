@@ -66,7 +66,7 @@ required path, and why.
 | Forms | D01, C13 | `GET /forms/`, `GET /forms/submissions` — `v3` | **Yes — Skill 06** browser builder: no public create API (`forms.update` is undocumented, `B-NO-CONTRACT`) |
 | Surveys | D01, C13 | `GET /surveys/`, `GET /surveys/submissions` — `v3`; `surveys.get`/`surveys.write` are internal/browser (`B-INTERNAL`/`B-NO-CONTRACT`) | **Yes — Skill 06** browser builder |
 | Opportunities / pipelines | D01 | `GET /opportunities/search`, `GET/POST /opportunities/`, `PUT /opportunities/{id}`, `PUT /opportunities/{id}/status`, `GET /opportunities/pipelines` — `v3` | No |
-| Workflows | C18, D02 | `GET /workflows/`, `POST/DELETE /contacts/{contactId}/workflow/{workflowId}` — `v3` | **Yes — Skill 44** internal Build API for create/edit. `workflows.definition.*` are public Version `v3` rows (level `D`, blocker `A-UNVERIFIED`, re-frozen by F20) and stay default-deny until a tenant capability record enables them |
+| Workflows | C18, D02 | `GET /workflows/`, `POST/DELETE /contacts/{contactId}/workflow/{workflowId}` (Version `v3`) | **Yes: Skill 44** internal Build API for create/edit. `workflows.definition.*` are public Version `v3` rows (level `D`, blocker `A-UNVERIFIED`, re-frozen by F20) and stay default-deny until a tenant capability record enables them |
 | Signature funnel consumers | C17 | `caf` (Tier 0) + the public rows above; `CafExecutor` drives `caf workflows build/list/export` | **Yes — 44 + 06**; production `Catalog` binding absent |
 
 ## Explicit gaps and staging warnings
@@ -80,7 +80,7 @@ required path, and why.
   `ghl_update_workflow_actions`.
 - **Re-frozen to the public API, default-deny:** `workflows.definition.read`,
   `workflows.definition.create`, `workflows.definition.update`,
-  `workflows.status.publish`, `workflows.definition.delete` — Version `v3`,
+  `workflows.status.publish`, `workflows.definition.delete` at Version `v3`,
   level `D`, blocker `A-UNVERIFIED`, production marketplace docs under
   `/ghl/workflows/`. The capability gate still admits nothing from these rows.
   The alias fixture records the private Skill 44 fallback for the read/publish
