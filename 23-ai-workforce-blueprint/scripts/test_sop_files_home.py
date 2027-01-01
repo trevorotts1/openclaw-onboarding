@@ -396,9 +396,37 @@ class TestShippedSpellings(Base):
                       "the general tree is real, but the file inside it is a straggler")
 
     def test_f2_file_in_wrong_department_moves(self):
-        self.write("quality-reliability/bugs/sop-uptime-graphics.md", "### SOP 1\nbody\n")
+        # Loose in a department folder: the name decides. (Inside a specialty
+        # folder the folder decides, see TestAgreesWithDepartmentStep.)
+        self.write("quality-reliability/sop-uptime-graphics.md", "### SOP 1\nbody\n")
         rc, out = self.check()
-        self.assertIn("WOULD MOVE quality-reliability/bugs/sop-uptime-graphics.md", out)
+        self.assertIn("WOULD MOVE quality-reliability/sop-uptime-graphics.md", out)
+
+
+class TestAgreesWithDepartmentStep(Base):
+    def test_consolidated_layout_stays_put(self):
+        # File names that point at another department must not pull a file out
+        # of a specialty folder that is already where consolidate_homes keeps it.
+        kept = ["sales-partnerships/sales/sops/SOP-021-account-research.md",
+                "creative-media/audio/roles/crm-specialist-audio-version-how-to.md"]
+        for rel in kept:
+            self.write(rel, "### SOP 1\n%s\n" % rel)
+        self.write("leadership-planning/crm/sops/SOP-007.md", "### SOP 1\nmisplaced\n")
+        rc, out = self.check()
+        self.assertIn("to_move=1 unknown_home=0", out)
+        self.assertIn("WOULD MOVE leadership-planning/crm/sops/SOP-007.md -> technology-automation/", out)
+        self.assertEqual(self.apply()[0], 0)
+        spec_ = importlib.util.spec_from_file_location("cer_under_test", str(HERE / "core_ceo_repair.py"))
+        cer = importlib.util.module_from_spec(spec_)
+        spec_.loader.exec_module(cer)
+        with redirect_stdout(io.StringIO()):
+            cer.consolidate_homes(pathlib.Path(self.tmp.name), self.root)
+        for rel in kept:
+            self.assertFalse((self.root / rel).is_symlink(), rel)
+            self.assertTrue((self.root / rel).is_file(), rel)
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("to_move=0 unknown_home=0", out)
 
 
 class TestUndoKeepsClientWrites(Base):
