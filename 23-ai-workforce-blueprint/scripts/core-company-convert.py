@@ -1005,6 +1005,38 @@ def _kept_repair_only(b_entry, a_entry, agent_id):
     return b == a
 
 
+# The updater writes the CEO tool gate onto the router agent (apply-fleet-standards.sh,
+# apply-routing-fix.sh) after the frozen copy was taken. Same list as
+# hooks/lib-ceo-tool-gate.sh; the U4 settings-proof test holds them equal.
+_GATE_ROUTER_IDS = ("main", "ceo", "dept-ceo", "master-orchestrator",
+                    "dept-master-orchestrator", "dept-executive-office")
+_GATE_PROVIDERS = ("ghl-community-mcp", "ghl-mcp")
+_GATE_ALLOW = ("read", "read_skill", "web_fetch", "web_search", "message", "telegram",
+               "slack", "discord", "sessions_send", "sessions_list", "sessions_history",
+               "mc-route__route_task", "exec", "memory_search", "memory_get", "cron",
+               "gateway", "nodes", "write", "edit")
+
+
+def _updater_gate_only(b_entry, a_entry, agent_id):
+    """True when a router entry only GAINED what the updater's gate writes: a
+    missing ``subagents`` filled with allowAgents ["*"], a missing ``tools``
+    filled with exactly the CEO gate. A block that already existed stays frozen."""
+    if agent_id not in _GATE_ROUTER_IDS or not (isinstance(b_entry, dict) and isinstance(a_entry, dict)):
+        return False
+    rest = dict(a_entry)
+    if "subagents" not in b_entry and rest.get("subagents") == {"allowAgents": ["*"]}:
+        del rest["subagents"]
+    tools = rest.get("tools")
+    if ("tools" not in b_entry and isinstance(tools, dict)
+            and set(tools) == {"deny", "allow", "byProvider"}
+            and isinstance(tools["deny"], list) and isinstance(tools["allow"], list)
+            and sorted(map(str, tools["deny"])) == sorted(p + "__*" for p in _GATE_PROVIDERS)
+            and sorted(map(str, tools["allow"])) == sorted(_GATE_ALLOW)
+            and tools["byProvider"] == {p: {"deny": ["*"]} for p in _GATE_PROVIDERS}):
+        del rest["tools"]
+    return rest == b_entry
+
+
 def _touched_ids(receipt, changed=()):
     """G2/4: ids this run itself added/registered, folded, restored, or repaired --
     the converter's own write touches. Same set the converter's settings proof
@@ -1088,6 +1120,8 @@ def _prove_settings(before, after, allowed_ids, successors=None, receipt=None):
             # or any other field still fails.
             if agent_id in KEPT_THREE and _kept_repair_only(b_entries.get(agent_id), a_entries.get(agent_id), agent_id):
                 continue
+            if _updater_gate_only(b_entries.get(agent_id), a_entries.get(agent_id), agent_id):
+                continue
             # Z11 B2: a head outside the plan may differ only by a retired id
             # in subagents.allowAgents reading back as its approved successor.
             if successors and _retargeted_equal(
@@ -1107,6 +1141,8 @@ def _prove_settings(before, after, allowed_ids, successors=None, receipt=None):
             if agent_id in allowed_ids:
                 continue
             if agent_id in KEPT_THREE and _kept_repair_only(b_by.get(agent_id), a_by.get(agent_id), agent_id):
+                continue
+            if _updater_gate_only(b_by.get(agent_id), a_by.get(agent_id), agent_id):
                 continue
             if successors and _retargeted_equal(
                     b_by.get(agent_id), a_by.get(agent_id), successors):
