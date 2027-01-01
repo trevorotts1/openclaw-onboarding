@@ -361,6 +361,7 @@ CREATE TABLE IF NOT EXISTS podcast_jobs (
   location_id       TEXT NOT NULL,
   contact_id        TEXT NOT NULL,
   submission_fingerprint TEXT NOT NULL,
+  invitation_id     TEXT,
 
   mode              TEXT NOT NULL CHECK (mode IN ('personal_podcast_style','interview_style_podcast')),
   style             TEXT NOT NULL CHECK (style IN ('counter_intuitive','vulnerable','provocative','passionate')),
@@ -508,6 +509,16 @@ def ensure_dirs(db_path: str) -> None:
             pass
 
 
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add columns that shipped after the database was first created.
+
+    Idempotent: a database already carrying invitation_id is left untouched.
+    """
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(podcast_jobs)").fetchall()}
+    if "invitation_id" not in cols:
+        conn.execute("ALTER TABLE podcast_jobs ADD COLUMN invitation_id TEXT")
+
+
 def connect(db_path: str) -> sqlite3.Connection:
     ensure_dirs(db_path)
     fresh = not os.path.exists(db_path)
@@ -517,6 +528,7 @@ def connect(db_path: str) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys = ON;")
     conn.execute("PRAGMA busy_timeout = 30000;")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     if fresh and os.path.exists(db_path):
         try:
             os.chmod(db_path, 0o600)
@@ -862,6 +874,21 @@ def _release_granted(token: str) -> bool:
                for part in re.split(r"[,\s]+", raw) if part)
 
 
+def _invitation_key(value) -> str | None:
+    """Trimmed invitation id, or None when none was supplied."""
+    text = str(value or "").strip()
+    return text or None
+
+
+def _job_holding_invitation(conn, client_id: str, invitation_id: str) -> str | None:
+    """job_id of any job of this client that already holds this invitation."""
+    row = conn.execute(
+        "SELECT job_id FROM podcast_jobs WHERE client_id = ? AND invitation_id = ?",
+        (client_id, invitation_id),
+    ).fetchone()
+    return row["job_id"] if row else None
+
+
 def published_jobs_for_guest(conn, client_id: str, contact_id: str,
                              exclude_job_id: str | None = None) -> list:
     """Jobs for the SAME client and the SAME canonical guest that already
@@ -882,7 +909,7 @@ def published_jobs_for_guest(conn, client_id: str, contact_id: str,
         return []
     rows = conn.execute(
         "SELECT job_id, contact_id, episode_title, podbean_permalink, "
-        "publish_timestamp, status FROM podcast_jobs WHERE client_id = ? AND mode = "
+        "publish_timestamp, status, invitation_id FROM podcast_jobs WHERE client_id = ? AND mode = "
         "'interview_style_podcast' AND ("
         "publish_timestamp IS NOT NULL OR podbean_permalink IS NOT NULL "
         "OR status = 'complete')",
@@ -1037,7 +1064,13 @@ def assert_release_gates(conn, job_id: str, row, to_status: str) -> list:
     prior = (published_jobs_for_guest(conn, row["client_id"], row["contact_id"],
                                       exclude_job_id=job_id)
              if row["mode"] == "interview_style_podcast" else [])
-    if prior:
+    # A returning guest's NEW invitation is a new episode: a prior published
+    # episode for the guest does not block when this job carries a non-empty
+    # invitation_id that is different from every prior published job's.
+    this_invitation = _invitation_key(row["invitation_id"])
+    prior_invitations = {_invitation_key(r["invitation_id"]) for r in prior}
+    new_invitation = bool(this_invitation) and this_invitation not in prior_invitations
+    if prior and not new_invitation:
         first = prior[0]
         where = (first["podbean_permalink"] or first["publish_timestamp"]
                  or "already marked complete")
@@ -1380,6 +1413,7 @@ def cmd_create(conn, args):
         payload = json.load(fh)
 
     _assert_active(conn, args.client_id)
+    invitation_id = _invitation_key(args.invitation_id)
 
     # SK2-14: the webhook layer already computed the authoritative canonical
     # job_key over the SUPERSET of submission fields (webhook/job_key.HASH_FIELDS).
@@ -1433,7 +1467,12 @@ def cmd_create(conn, args):
     # contact, so this would refuse every Personal episode after the first.
     already = (published_jobs_for_guest(conn, args.client_id, args.contact_id)
                if args.mode == "interview_style_podcast" else [])
-    if already and not _release_granted(args.contact_id):
+    # A new invitation is a new episode: when the guest already has a published
+    # job, let this one through only when the invitation is non-empty and no
+    # job of this client already holds it. Every other case refuses as before.
+    new_invitation = (args.mode == "interview_style_podcast" and bool(invitation_id)
+                      and not _job_holding_invitation(conn, args.client_id, invitation_id))
+    if already and not new_invitation and not _release_granted(args.contact_id):
         first = already[0]
         where = (first["podbean_permalink"] or first["publish_timestamp"]
                  or "already marked complete")
@@ -1450,16 +1489,27 @@ def cmd_create(conn, args):
     ts = iso(now_utc())
     conn.execute("BEGIN IMMEDIATE")
     try:
+        # Re-check the invitation inside the write lock so two concurrent
+        # creates holding the same invitation cannot both pass the read above.
+        if (args.mode == "interview_style_podcast" and invitation_id
+                and not _release_granted(args.contact_id)):
+            holder = _job_holding_invitation(conn, args.client_id, invitation_id)
+            if holder:
+                raise WriterRefused(
+                    "create refused: invitation '%s' is already held by job %s "
+                    "for client '%s'; one invitation is one episode."
+                    % (invitation_id, holder, args.client_id)
+                )
         conn.execute(
             "INSERT INTO podcast_jobs ("
             "job_id, client_id, location_id, contact_id, submission_fingerprint, "
-            "mode, style, show_name, host_name, "
+            "invitation_id, mode, style, show_name, host_name, "
             "submitter_first_name, submitter_last_name, submitter_email, submitter_phone, "
             "status, created_at, updated_at) "
-            "VALUES (?,?,?,?,?, ?,?,?,?, ?,?,?,?, 'received', ?, ?)",
+            "VALUES (?,?,?,?,?,?, ?,?,?,?, ?,?,?,?, 'received', ?, ?)",
             (
                 job_id, args.client_id, args.location_id, args.contact_id, fingerprint,
-                args.mode, args.style, args.show_name, args.host_name,
+                invitation_id, args.mode, args.style, args.show_name, args.host_name,
                 args.first_name, args.last_name, args.email, args.phone,
                 ts, ts,
             ),
@@ -2510,6 +2560,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--job-key", dest="job_key", default=None,
                    help="intake ledger job_key to bridge (keeps ledger in lockstep)")
     c.add_argument("--ledger-dir", dest="ledger_dir", default=None)
+    c.add_argument("--invitation-id", dest="invitation_id", default=None,
+                   help="invitation that authorizes a new episode for a returning guest")
     c.set_defaults(func=cmd_create)
 
     a = sub.add_parser("advance", help="advance a job to the next legal status")
