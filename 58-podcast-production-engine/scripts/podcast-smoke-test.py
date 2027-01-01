@@ -1034,6 +1034,99 @@ def run_stale_job_sweep(state_dir, client, db_path, default_hours, by_status_hou
 # ---------------------------------------------------------------------------
 # Health transition analysis
 # ---------------------------------------------------------------------------
+def check_models_configured(state_dir, client, blind_spots=None):
+    """Alert the founder when the writing model or the judge model is not set,
+    and record a blind spot when the router check itself cannot run. Without
+    both models no episode can be written. Read-only; costs nothing. A check
+    that could not run is never reported as healthy."""
+    missing = []
+    errors = []
+    router = os.path.join(_script_dir(), "model_router.py")
+    for tier in ("content", "qc_judge"):
+        try:
+            proc = subprocess.run([sys.executable, router, "resolve", tier],
+                                  capture_output=True, text=True, timeout=30)
+        except Exception as exc:  # never crash the tick
+            errors.append("%s: router could not run (%s)" % (tier, exc))
+            continue
+        if proc.returncode == 5:
+            missing.append(tier)
+        elif proc.returncode != 0:
+            tail = (proc.stderr or "").strip().splitlines()
+            errors.append("%s: router rc=%d%s" % (
+                tier, proc.returncode,
+                (" (%s)" % tail[-1]) if tail else ""))
+    if missing:
+        route_alert(state_dir, client, "models", "not_configured", "status",
+                    "No model is set for: %s. No episode can be written until "
+                    "set-podcast-models.py is run for this client."
+                    % ", ".join(missing))
+    if errors:
+        reason = "; ".join(errors)
+        route_alert(state_dir, client, "models", "model_check_unavailable",
+                    "status",
+                    "The model check could not run for: %s. Whether both models "
+                    "are set is UNKNOWN, not healthy." % reason)
+        if blind_spots is not None:
+            blind_spots.append({
+                "check": "models_configured",
+                "reason": reason,
+                "source": router,
+            })
+    return missing
+
+
+def run_intake_reconcile(state_dir, client, blind_spots=None):
+    """Run the lost-survey check when its script is installed. Alert the founder
+    when a finished survey has no episode job, or when the check did not finish
+    (F06 contract: an unfinished check is unknown, never zero problems).
+    Read-only; never crashes the tick."""
+    script = os.path.join(_script_dir(), "intake_reconcile.py")
+    if not os.path.isfile(script):
+        return None
+
+    def _unknown(reason, failure_class):
+        route_alert(state_dir, client, "intake", failure_class, "status",
+                    "Lost-survey check did not finish: %s. Whether finished "
+                    "surveys started episodes is UNKNOWN, not zero problems."
+                    % reason)
+        if blind_spots is not None:
+            blind_spots.append({
+                "check": "intake_reconcile",
+                "reason": reason,
+                "source": script,
+            })
+        return {"checked": False, "status": "unknown", "reason": reason}
+
+    try:
+        proc = subprocess.run([sys.executable, script, "--json"],
+                              capture_output=True, text=True, timeout=120)
+        result = json.loads(proc.stdout or "{}")
+    except Exception as exc:  # never crash the tick
+        return _unknown("the check could not run (%s)" % exc,
+                        "check_unavailable")
+    if proc.returncode != 0 or not isinstance(result, dict):
+        tail = (proc.stderr or "").strip().splitlines()
+        detail = "rc=%d%s" % (proc.returncode,
+                              (" (%s)" % tail[-1]) if tail else "")
+        return _unknown("the check returned no result object (%s)" % detail,
+                        "check_unavailable")
+    if (not result.get("checked") or result.get("status") == "unknown"
+            or result.get("coverage") != "full"):
+        return _unknown(str(result.get("reason") or "no reason given"),
+                        "check_unknown")
+    missing = result.get("missing") or []
+    ambiguous = result.get("ambiguous") or []
+    if result.get("status") == "needs_attention" or missing or ambiguous:
+        window = result.get("window_days", 3)
+        route_alert(state_dir, client, "intake", "survey_without_job", "status",
+                    "%d finished survey(s) did not start an episode in the "
+                    "last %s day(s); %d more need a person to review. Open "
+                    "the podcast page for the list."
+                    % (len(missing), window, len(ambiguous)))
+    return result
+
+
 def analyze_transitions(prev_health, new_services):
     prev = (prev_health or {}).get("services", {})
     recovered = []   # was not-PASS, now PASS  -> drain candidates
@@ -1193,6 +1286,10 @@ def do_run(args):
         stale_result = {"checked": False, "reason": str(exc)}
         blind_spots.append({"check": "job_sweep", "reason": str(exc),
                             "source": db_path})
+
+    # Model check and lost-survey check, in the SAME run (no second cron).
+    check_models_configured(state_dir, client, blind_spots)
+    run_intake_reconcile(state_dir, client, blind_spots)
 
     summary = {
         "checked_at": health["checked_at"],
