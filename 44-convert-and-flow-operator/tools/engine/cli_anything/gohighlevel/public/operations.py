@@ -796,41 +796,44 @@ _WORKFLOWS_MCP: tuple[OperationRow, ...] = (
        "/contacts/{contactId}/workflow/{workflowId}", "v3", "D", PUB,
        PIT_OR_OAUTH, "query.locationId", True, True, "A-UNVERIFIED",
        DOCS + "/ghl/contacts/delete-contact-from-workflow/"),
-    # F11 reconciliation (2026-11-07), recorded WITHOUT re-freezing the rows.
-    # Re-read against the production contract (all five pages fetched
-    # 2026-11-07; each documents Version v3):
+    # F20 re-freeze (2027-01-01). The workflow-definition family moves from
+    # the staging transcription (Version v4, level S, blocker B-V4-S) to the
+    # public Workflows API at Version v3, which the production pages document
+    # (fetched 2026-11-07):
     #   get-workflow-definition    GET  /workflows/{workflowId}/definition  v3
     #   create-workflow            POST /workflows                          v3
     #   update-workflow-definition PUT  /workflows/{workflowId}/definition  v3
     #   update-workflow-status     PUT  /workflows/{workflowId}/status      v3
     #   delete-workflow            DELETE /workflows/{workflowId}           v3
-    # All five now publish on the PRODUCTION marketplace and each documents
-    # Version v3; the freeze below still records staging-only v4 (level S,
-    # B-V4-S). The literals are left exactly as frozen on purpose: re-freezing
-    # a contract row is a ledger decision, not a build-lane edit, and six
-    # pinned contract tests plus evidence/W18 assert the frozen values. What
-    # this comment fixes is the claim a caller reads: these operations are not
-    # "staging-only" any more, they are production-documented at v3 and remain
-    # default-deny through the capability gate. Named blocker B-V4-S covers the
-    # re-freeze; the capability gate still admits nothing from this comment.
+    # All five rows move together because workflow_v4._validate_operation_map
+    # requires every mapped row to carry the READ row Version, so a subset
+    # would fail at import (v4_row_version_mismatch). No live call at v3 is
+    # recorded yet, so the blocker is A-UNVERIFIED and the capability gate
+    # still refuses until a tenant capability record enables a row. Two rules
+    # from the operation pages: Update Workflow Definition replaces the whole
+    # workflow, so always read the current definition first; and a published
+    # workflow must be set back to Draft before it is edited.
     _R("workflows.definition.read", "GET",
-       "/workflows/{workflowId}/definition", "v4", "S", PUB, PIT_OR_OAUTH,
-       "query.locationId", False, False, "B-V4-S",
-       STAGING_DOCS + "/ghl/workflows/get-workflow-definition/index.html"),
-    _R("workflows.definition.create", "POST", "/workflows/", "v4", "S", PUB,
-       PIT_OR_OAUTH, "query.locationId", True, True, "B-V4-S",
-       STAGING_DOCS + "/ghl/workflows/create-workflow/index.html"),
+       "/workflows/{workflowId}/definition", "v3", "D", PUB, PIT_OR_OAUTH,
+       "query.locationId", False, False, "A-UNVERIFIED",
+       DOCS + "/ghl/workflows/get-workflow-definition/",
+       fetch_date="2026-11-07"),
+    _R("workflows.definition.create", "POST", "/workflows/", "v3", "D", PUB,
+       PIT_OR_OAUTH, "query.locationId", True, True, "A-UNVERIFIED",
+       DOCS + "/ghl/workflows/create-workflow/", fetch_date="2026-11-07"),
     _R("workflows.definition.update", "PUT",
-       "/workflows/{workflowId}/definition", "v4", "S", PUB, PIT_OR_OAUTH,
-       "query.locationId", True, True, "B-V4-S",
-       STAGING_DOCS + "/ghl/workflows/update-workflow-definition/index.html"),
+       "/workflows/{workflowId}/definition", "v3", "D", PUB, PIT_OR_OAUTH,
+       "query.locationId", True, True, "A-UNVERIFIED",
+       DOCS + "/ghl/workflows/update-workflow-definition/",
+       fetch_date="2026-11-07"),
     _R("workflows.status.publish", "PUT", "/workflows/{workflowId}/status",
-       "v4", "S", PUB, PIT_OR_OAUTH, "query.locationId", True, True, "B-V4-S",
-       STAGING_DOCS + "/ghl/workflows/update-workflow-status/index.html",
-       scopes=("workflows.publish",)),
+       "v3", "D", PUB, PIT_OR_OAUTH, "query.locationId", True, True,
+       "A-UNVERIFIED", DOCS + "/ghl/workflows/update-workflow-status/",
+       scopes=("workflows.publish",), fetch_date="2026-11-07"),
     _R("workflows.definition.delete", "DELETE", "/workflows/{workflowId}",
-       "v4", "S", PUB, PIT_OR_OAUTH, "query.locationId", True, True, "B-V4-S",
-       STAGING_DOCS + "/ghl/workflows/delete-workflow/index.html"),
+       "v3", "D", PUB, PIT_OR_OAUTH, "query.locationId", True, True,
+       "A-UNVERIFIED", DOCS + "/ghl/workflows/delete-workflow/",
+       fetch_date="2026-11-07"),
     _R("workflows.restore", UNKNOWN, UNKNOWN, None, "undocumented", GAP,
        NO_AUTH, "n/a", False, False, "B-RESTORE-NONE", None),
     _R("workflows.private.list", "GET", "/workflow/{loc}/list",
