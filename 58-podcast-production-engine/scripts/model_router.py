@@ -283,6 +283,15 @@ def _candidate_config_paths(explicit: Optional[str]) -> List[Path]:
     env = os.environ.get("PODCAST_MODELS_JSON", "").strip()
     if env:
         out.append(Path(env))
+    # The client's own models file, written by set-podcast-models.py. It lives
+    # beside the podcast job database so a skill update never erases it.
+    db_env = os.environ.get("PODCAST_DB_PATH", "").strip()
+    if db_env:
+        out.append(Path(db_env).expanduser().parent / "models.json")
+    home = os.environ.get("HOME", "").strip()
+    if home:
+        out.append(Path(home) / ".openclaw" / "podcast-engine" / "models.json")
+    out.append(Path("/data/.openclaw/podcast-engine/models.json"))
     out.append(MODELS_JSON_PATH)
     return out
 
