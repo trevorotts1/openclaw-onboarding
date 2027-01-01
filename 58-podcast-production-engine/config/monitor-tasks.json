@@ -1,0 +1,27 @@
+[
+  {
+    "name": "intake_reconcile",
+    "command": "intake_reconcile.py --json --days 3 --stale-after-minutes 20",
+    "timeout_seconds": 120
+  },
+  {
+    "name": "journey_sweep",
+    "command": "journey.py sweep",
+    "timeout_seconds": 120
+  },
+  {
+    "name": "job_events_sweep",
+    "command": "job_events.py sweep",
+    "timeout_seconds": 120
+  },
+  {
+    "name": "delivery_tracker_refresh",
+    "command": "delivery_tracker.py refresh",
+    "timeout_seconds": 120
+  },
+  {
+    "name": "board_sync",
+    "command": "board_sync.py",
+    "timeout_seconds": 120
+  }
+]
