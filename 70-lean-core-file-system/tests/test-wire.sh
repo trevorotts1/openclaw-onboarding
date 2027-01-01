@@ -105,7 +105,7 @@ body = m.group(1) if m else ""
 body = "\n".join(l for l in body.split("\n") if "core-update-applied" not in l).strip("\n")
 open(sys.argv[1], "w").write(t[:t.index("<!-- BEGIN skill:70-lean-core-file-system:agents -->")]
   + "<!-- BEGIN skill:70-lean-core-file-system:agents -->\n## Lean Core File System (70)\n"
-  + "Pointer summary.\n**Full text:** " + sys.argv[2] + " — read it BEFORE acting.\n"
+  + "Pointer summary.\n**Full text:** " + sys.argv[2] + " \u2014 read it BEFORE acting.\n"
   + "<!-- END skill:70-lean-core-file-system:agents -->\n\n<!-- skill:70-lean-core-file-system:core-update-applied -->\n")
 ref = '<!-- BEGIN REF skill:70-lean-core-file-system:agents -->\n## skill:70-lean-core-file-system:agents\n\n' + body + '\n<!-- END REF skill:70-lean-core-file-system:agents -->\n'
 import os
