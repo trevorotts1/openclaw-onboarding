@@ -4,6 +4,17 @@ All notable changes to this skill wrapper are documented here.
 
 ---
 
+## [7.1.14] - 2027-01-01
+
+### Fixed - IDENTITY CHECK COULD NOT BE MET BY ITS OWN INSTALL
+
+- Defect: the skill 15 QC gate requires `CLIENT_ID` (env, or a `CLIENT_ID` line in the owner's MEMORY.md), but INSTALL Step 8 prescribed a MEMORY.md block whose heading ("Telegram Routing — Owner-Only") does not match the gate's case-sensitive pattern, and no installer wrote a `CLIENT_ID:` line.
+- Fix, `INSTALL.md` Step 8: the prescribed MEMORY.md record now carries the exact marker line `CLIENT_ID: {{OWNER_CHAT_ID}}`; the installer writes `CLIENT_ID: <owner chat id>`.
+- Fix, `scripts/install-remote-rescue.sh`: on a client box the installer now writes the same `CLIENT_ID: <owner chat id>` line into the owner workspace MEMORY.md (resolved through the existing owner-chat resolver; never guessed). Idempotent: an existing marker is left byte-identical, an unfilled `{{OWNER_CHAT_ID}}` placeholder on the marker line is filled in place, and an unresolved owner chat id writes nothing.
+- QC gate unchanged (no check loosened).
+- Test: `tests/unit/skill15-client-id-marker.test.sh` (contract line, fresh write, second run byte-identical, existing record kept, placeholder filled once, unresolved id writes nothing, QC gate passes on the installer output and still fails a record without the marker).
+- skill-version v7.1.13 -> v7.1.14.
+
 ## [7.1.11] - 2026-11-02
 
 ### Changed - REMOTE RESCUE TEMPLATE: AN EXPLICIT COUNCIL ASK IS NOT BOARD WORK
