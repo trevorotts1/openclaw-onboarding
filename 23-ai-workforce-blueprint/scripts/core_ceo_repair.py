@@ -2266,10 +2266,9 @@ def consolidate_homes(root, depts_root, tbl=None):
             if not folder.is_dir() or folder.is_symlink() or folder.name.startswith("."):
                 continue
             name = aliases.get(folder.name, folder.name)
-            found = roster.department_for_specialty(name, tbl)
-            if not found or name in groups:
+            home = roster.specialty_folder_home(folder.name, tbl, PHYSICAL_HOME)
+            if not home:
                 continue
-            home = PHYSICAL_HOME.get(name, found[0])
             target = depts / home / name
             if folder == target:
                 continue

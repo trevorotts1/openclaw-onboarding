@@ -138,6 +138,9 @@ class ShippedMap(object):
         import department_layout
         self._groups = department_groups
         self.groups = department_groups
+        import core_roster
+        self.roster = core_roster
+        self.table = core_roster.department_table()
         # Physical container ids: the eleven table ids minus general, whose
         # specialties all live elsewhere (PHYSICAL_HOME in department_groups).
         # department_layout drops an id only when every specialty lives
@@ -175,6 +178,10 @@ class ShippedMap(object):
             if self.canonical(dept_id) == key:
                 return dept_id
         return None
+
+    def folder_home(self, name):
+        """Where the department step keeps a specialty folder, or None."""
+        return self.roster.specialty_folder_home(name, self.table, self.groups.PHYSICAL_HOME)
 
     def specialty_of(self, name):
         """The physical department a folder/file name (any client spelling) is a
@@ -341,9 +348,10 @@ def _name_home(smap, filename):
 def classify(tree, real, rel):
     """('in_home'|'custom'|'to_move'|'unknown', home department or None).
 
-    in_home means the file's home IS its container: inside a department
-    folder whose own specialty the file is. A file of another department's
-    specialty inside this folder is a straggler like any other. Under
+    in_home means the file's home IS its container. <group>/<specialty>/...
+    is judged by that specialty folder alone (consolidate_homes' rule).
+    Elsewhere inside a department folder, a file of another department's
+    specialty is a straggler like any other. Under
     general/ only general/<a General specialty>/... is home; anything else
     there falls through to the unknown rule, never suppressed (main F2).
     Home answers are physical container ids: a general specialty whose
@@ -359,6 +367,14 @@ def classify(tree, real, rel):
         return "custom", parts[0]
     if parts[-1] == OWNER_PROCEDURE:
         return "custom", None  # owner procedures are never moved
+    if len(parts) > 2:
+        # The specialty folder decides, as in consolidate_homes: pulling one
+        # file out by its name would only be moved back by that step.
+        home = smap.folder_home(parts[1])
+        if home == parts[0]:
+            return "in_home", home
+        if parts[0] in standard and home in smap.department_ids:
+            return "to_move", home
     if len(parts) > 1 and parts[0] in standard:
         for segment in reversed(parts[1:-1]):
             home = smap.specialty_of(segment)

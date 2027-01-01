@@ -1266,6 +1266,18 @@ def department_for_specialty(specialty, table=None):
     return None
 
 
+def specialty_folder_home(folder, table, physical_home):
+    """The group a ``<group>/<folder>`` specialty folder belongs under, or None
+    when it names no shipped specialty. consolidate_homes and sop_files_home
+    both ask here, so one step never undoes the other."""
+    aliases = {str(k): str(v) for k, v in (table.get("aliases") or {}).items()}
+    name = aliases.get(folder, folder)
+    found = department_for_specialty(name, table)
+    if not found or name in (table.get("departments") or {}):
+        return None
+    return physical_home.get(name, found[0])
+
+
 def _state_path(explicit):
     if explicit:
         return Path(explicit)
