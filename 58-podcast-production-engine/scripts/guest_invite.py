@@ -1,0 +1,536 @@
+#!/usr/bin/env python3
+"""Guest invitations through Convert and Flow (Skill 58, F54).
+
+One guest can be in more than one show at once, so every invitation keeps its
+own record, its own private link and its own reminders. The invitation record
+and the hash-only link token live in the job database through the sole state
+writer podcast_state.py (F22 invitation commands). Convert and Flow sends the
+text and the email. The engine never messages a guest.
+
+Commands:
+  create --job-id <id> --contact-id <id> --purpose <interview|progress>
+      Calls podcast_state.py invitation create, builds the guest link as the
+      Command Center public address plus /guest/<token>, and hands the link to
+      Convert and Flow by posting to the invite workflow's inbound webhook.
+  resend --invitation-id <id>
+      Sends the same invitation again. The raw token is never stored, so a
+      fresh token is minted for the same invitation with podcast_state.py
+      invitation replace; the invitation content and the guest's progress are
+      kept.
+  replace --invitation-id <id>
+      Makes a fresh link for an expired invitation and keeps the guest's
+      progress (podcast_state.py invitation replace).
+
+Before every send three checks run. If any check fails, nothing is sent and
+the printed reason says why:
+  1. the invitation is not finished;
+  2. the contact has not opted out in Convert and Flow (contact DND, text or
+     email);
+  3. the last send was at least reminder_min_gap_hours ago, read from
+     config/voice-rules.json.
+
+The link is handed over only inside the webhook body. It is never saved in a
+contact field, never printed and never logged. The webhook address is read
+from the Convert and Flow custom value podcast_guest_invite_hook_url. When
+that custom value is missing the account has no invite workflow inbound
+webhook to hand the link to and the run stops with a plain reason.
+
+The public address setting is CC_PUBLIC_URL with the legacy fallback
+MC_TENANT_PUBLIC_URL (the Command Center's own public origin order). It must
+be an HTTPS origin.
+
+Every command prints one JSON object. Exit codes: 0 sent, 1 error, 2 refused
+by a pre-send check, 3 refused because the process runs as root.
+"""
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+
+_SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+_SKILL_ROOT = os.path.dirname(_SCRIPTS_DIR)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+GHL_BASE = "https://services.leadconnectorhq.com"
+V_CONTACTS = "v3"        # contacts.get
+V_CUSTOM_VALUES = "v3"   # custom_values.list
+UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+HOOK_CUSTOM_VALUE = "podcast_guest_invite_hook_url"
+VOICE_RULES_PATH = os.path.join(_SKILL_ROOT, "config", "voice-rules.json")
+PUBLIC_URL_VARS = ("CC_PUBLIC_URL", "MC_TENANT_PUBLIC_URL")
+DND_BLOCKED = ("active", "permanent")
+CHANNELS = ("sms", "email")
+GUEST_PATH = "/guest/"
+
+class InviteError(Exception):
+    """An invitation run could not finish."""
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        return None
+
+def _utcnow():
+    return datetime.now(timezone.utc)
+
+def _iso(dt):
+    # Same text form as podcast_state.py iso(): UTC 'YYYY-MM-DD HH:MM:SS'.
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+def _clean(value):
+    if value is None:
+        return ""
+    return str(value).strip()
+
+def _short(text, limit=200):
+    return " ".join(str(text or "").split())[:limit]
+
+def _parse_iso(value):
+    text = _clean(value)
+    if not text:
+        return None
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+def _emit(obj):
+    sys.stdout.write(json.dumps(obj, sort_keys=True) + "\n")
+
+def _running_as_root():
+    getuid = getattr(os, "geteuid", None)
+    return bool(getuid and getuid() == 0)
+
+# ---------------------------------------------------------------------------
+# Settings (config/voice-rules.json and the Command Center public address)
+# ---------------------------------------------------------------------------
+
+def _reminder_min_gap_hours():
+    """Read reminder_min_gap_hours from config/voice-rules.json (single source)."""
+    try:
+        with open(VOICE_RULES_PATH, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        raise InviteError("config/voice-rules.json is missing or unreadable; cannot read reminder_min_gap_hours")
+    rules = (data.get("podcast_engine") or {}).get("voice_rules") or {}
+    gap = rules.get("reminder_min_gap_hours")
+    if isinstance(gap, bool) or not isinstance(gap, (int, float)):
+        raise InviteError("config/voice-rules.json has no reminder_min_gap_hours")
+    return float(gap)
+
+def _public_base_url():
+    """The Command Center public address, CC_PUBLIC_URL first then MC_TENANT_PUBLIC_URL."""
+    raw = ""
+    for name in PUBLIC_URL_VARS:
+        raw = _clean(os.environ.get(name))
+        if raw:
+            break
+    if not raw:
+        raise InviteError("the Command Center public address is not set (CC_PUBLIC_URL, or MC_TENANT_PUBLIC_URL)")
+    parsed = urllib.parse.urlsplit(raw)
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username
+            or parsed.password or parsed.query or parsed.fragment
+            or parsed.path not in ("", "/")):
+        raise InviteError("the Command Center public address must be an HTTPS origin with no path, query or sign-in part")
+    host = parsed.hostname
+    if host == "localhost" or host.endswith((".localhost", ".local")):
+        raise InviteError("the Command Center public address must not be a local hostname")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        raise InviteError("the Command Center public address must be a hostname, not an IP address")
+    return "https://" + parsed.netloc.lower()
+
+# ---------------------------------------------------------------------------
+# Sole state writer (podcast_state.py) calls
+# ---------------------------------------------------------------------------
+
+def _parse_state_output(text):
+    text = (text or "").strip()
+    if not text:
+        raise InviteError("podcast_state.py printed nothing")
+    try:
+        obj = json.loads(text)
+    except ValueError:
+        obj = None
+        for line in reversed(text.splitlines()):
+            line = line.strip()
+            if line.startswith("{"):
+                try:
+                    obj = json.loads(line)
+                except ValueError:
+                    obj = None
+                break
+    if not isinstance(obj, dict):
+        raise InviteError("podcast_state.py output was not a JSON object")
+    return obj
+
+def _podcast_state(args):
+    script = os.path.join(_SCRIPTS_DIR, "podcast_state.py")
+    if not os.path.isfile(script):
+        raise InviteError("podcast_state.py is missing beside guest_invite.py")
+    cmd = [sys.executable, script, "--json"] + [str(a) for a in args]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise InviteError("podcast_state.py could not run: %s" % type(exc).__name__)
+    if proc.returncode != 0:
+        detail = _short(proc.stderr) or "exit %s" % proc.returncode
+        raise InviteError("podcast_state.py %s failed: %s" % (args[0] if args else "", detail))
+    return _parse_state_output(proc.stdout)
+
+def _mark_sent(invitation_id):
+    ts = _iso(_utcnow())
+    _podcast_state(["invitation", "set", "--invitation-id", invitation_id,
+                    "--state", "sent", "--last-sent-at", ts])
+    return ts
+
+# ---------------------------------------------------------------------------
+# Job database (read-only)
+# ---------------------------------------------------------------------------
+
+def _open_db():
+    try:
+        from podcast_state import resolve_db_path
+    except Exception:
+        raise InviteError("podcast_state.py is missing from the build")
+    path = resolve_db_path()
+    if not os.path.isfile(path):
+        raise InviteError("job database not found")
+    conn = sqlite3.connect(path, timeout=30.0)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+def _job_row(conn, job_id):
+    try:
+        row = conn.execute(
+            "SELECT job_id, location_id, contact_id, show_name, host_name "
+            "FROM podcast_jobs WHERE job_id = ?", (job_id,)).fetchone()
+    except sqlite3.OperationalError:
+        raise InviteError("job database is missing podcast_jobs")
+    if row is None:
+        raise InviteError("job not found: %s" % job_id)
+    return dict(row)
+
+def _invitation_row(conn, invitation_id):
+    try:
+        row = conn.execute(
+            "SELECT * FROM podcast_invitations WHERE invitation_id = ?",
+            (invitation_id,)).fetchone()
+    except sqlite3.OperationalError:
+        raise InviteError("job database is missing podcast_invitations; run podcast_state.py invitation first")
+    if row is None:
+        raise InviteError("invitation not found: %s" % invitation_id)
+    return dict(row)
+
+# ---------------------------------------------------------------------------
+# Convert and Flow client (Location Private Integration Token, public rail)
+# ---------------------------------------------------------------------------
+
+class GhlClient:
+    def __init__(self, location_id, pit):
+        self.location_id = str(location_id)
+        self._pit = pit
+        self._opener = urllib.request.build_opener(_NoRedirect())
+
+    def get(self, path, version):
+        url = GHL_BASE + path
+        headers = {
+            "Authorization": "Bearer " + self._pit,
+            "Version": version,
+            "Accept": "application/json",
+            "User-Agent": UA,
+        }
+        req = urllib.request.Request(url, headers=headers, method="GET")
+        try:
+            with self._opener.open(req, timeout=30) as resp:
+                raw = resp.read().decode("utf-8", "replace")
+                return json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError as exc:
+            try:
+                exc.read()
+            except Exception:
+                pass
+            raise InviteError("Convert and Flow read failed (HTTP %s) at %s" % (exc.code, path))
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise InviteError("Convert and Flow request failed: %s" % type(exc).__name__)
+
+def _make_client(location_id):
+    location_id = _clean(location_id)
+    if not location_id:
+        raise InviteError("job has no location_id; the Convert and Flow account cannot be resolved")
+    try:
+        from caf.field_layer.resolver import resolve_credentials
+    except Exception:
+        raise InviteError("caf.field_layer.resolver is missing from the build")
+    resolution = resolve_credentials(payload_location_id=location_id, run_sweep=False)
+    if resolution.payload_location_mismatch:
+        raise InviteError("Convert and Flow location isolation refusal: job location differs from the resolved location")
+    if not resolution.pit_found or not resolution.prefix_ok:
+        raise InviteError("Convert and Flow Location token not resolved")
+    resolved_location = _clean(resolution.location_id)
+    if resolved_location != location_id:
+        raise InviteError("Convert and Flow location isolation refusal: job location differs from the resolved location")
+    return GhlClient(resolved_location, resolution.pit())
+
+def _custom_value(client, name):
+    payload = client.get("/locations/%s/customValues" % client.location_id, V_CUSTOM_VALUES)
+    entries = payload.get("customValues") if isinstance(payload, dict) else payload
+    if entries is None and isinstance(payload, dict):
+        entries = payload.get("customValue")
+    if isinstance(entries, dict):
+        entries = entries.get("customValues") or entries.get("customValue") or []
+    if not isinstance(entries, list):
+        entries = []
+    for entry in entries:
+        if isinstance(entry, dict) and _clean(entry.get("name")) == name:
+            return _clean(entry.get("value"))
+    return ""
+
+def _invite_hook_url(client):
+    value = _custom_value(client, HOOK_CUSTOM_VALUE)
+    if not value:
+        raise InviteError(
+            "the Convert and Flow custom value %s is missing or empty; the account has no "
+            "invite workflow inbound webhook to hand the link to" % HOOK_CUSTOM_VALUE)
+    return value
+
+def _dnd_entry(settings, channel):
+    for key, value in settings.items():
+        if isinstance(key, str) and key.lower() == channel:
+            return value
+    return None
+
+def _contact_opted_out(client, contact_id):
+    """Return a plain reason when the contact opted out, else empty string."""
+    payload = client.get("/contacts/%s" % contact_id, V_CONTACTS)
+    contact = payload.get("contact") if isinstance(payload, dict) else None
+    if not isinstance(contact, dict):
+        raise InviteError("Convert and Flow contact read returned no contact for %s" % contact_id)
+    if contact.get("dnd") is True:
+        return "the contact has opted out in Convert and Flow (Do Not Disturb is on)"
+    settings = contact.get("dndSettings")
+    if not isinstance(settings, dict):
+        settings = {}
+    for channel in CHANNELS:
+        entry = _dnd_entry(settings, channel)
+        if isinstance(entry, dict) and _clean(entry.get("status")).lower() in DND_BLOCKED:
+            return "the contact has opted out of %s in Convert and Flow" % channel
+    return ""
+
+# ---------------------------------------------------------------------------
+# Pre-send checks (three, before every send)
+# ---------------------------------------------------------------------------
+
+def _sent_too_soon(invitation):
+    last = _parse_iso(invitation.get("last_sent_at"))
+    if last is None:
+        return ""
+    gap_hours = _reminder_min_gap_hours()
+    elapsed = (_utcnow() - last).total_seconds() / 3600.0
+    if elapsed < gap_hours:
+        return ("the last send was %.1f hours ago; at least %g hours must pass between sends"
+                % (elapsed, gap_hours))
+    return ""
+
+def _pre_send_refusal(client, invitation):
+    """The three checks from the card. Returns a reason, or empty when all pass."""
+    if _clean(invitation.get("state")).lower() == "finished":
+        return "the invitation is finished"
+    gap = _sent_too_soon(invitation)
+    if gap:
+        return gap
+    opted = _contact_opted_out(client, _clean(invitation.get("contact_id")))
+    if opted:
+        return opted
+    return ""
+
+# ---------------------------------------------------------------------------
+# Webhook hand-off to Convert and Flow
+# ---------------------------------------------------------------------------
+
+def _build_body(invitation, job, link):
+    show_name = _clean(invitation.get("show_name")) or _clean(job.get("show_name"))
+    host_name = _clean(job.get("host_name"))
+    deadline = _clean(invitation.get("token_expires_at"))
+    missing = []
+    if not show_name:
+        missing.append("show name")
+    if not host_name:
+        missing.append("host name")
+    if not deadline:
+        missing.append("deadline")
+    if missing:
+        raise InviteError("cannot build the invitation body; missing: " + ", ".join(missing))
+    return {
+        "contact_id": _clean(invitation.get("contact_id")),
+        "invitation_id": _clean(invitation.get("invitation_id")),
+        "link": link,
+        "show_name": show_name,
+        "host_name": host_name,
+        "deadline": deadline,
+    }
+
+def _post_invitation(hook_url, body):
+    parsed = urllib.parse.urlsplit(hook_url)
+    if parsed.scheme not in ("https", "http") or not parsed.netloc:
+        raise InviteError("the Convert and Flow custom value %s is not a web address" % HOOK_CUSTOM_VALUE)
+    data = json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(hook_url, data=data, method="POST", headers={
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": UA,
+    })
+    opener = urllib.request.build_opener(_NoRedirect())
+    try:
+        with opener.open(req, timeout=30) as resp:
+            resp.read()
+            status = resp.status
+    except urllib.error.HTTPError as exc:
+        try:
+            exc.read()
+        except Exception:
+            pass
+        raise InviteError("Convert and Flow invite webhook refused the post (HTTP %s)" % exc.code)
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise InviteError("Convert and Flow invite webhook post failed: %s" % type(exc).__name__)
+    if status < 200 or status >= 300:
+        raise InviteError("Convert and Flow invite webhook returned HTTP %s" % status)
+
+def _deliver(action, client, invitation, job, token, base, hook_url):
+    """Run the three checks, build the link, post to the webhook, record the send."""
+    invitation_id = _clean(invitation.get("invitation_id"))
+    contact_id = _clean(invitation.get("contact_id"))
+    refusal = _pre_send_refusal(client, invitation)
+    if refusal:
+        _emit({"action": action, "status": "refused", "invitation_id": invitation_id,
+               "contact_id": contact_id, "reason": refusal + "; nothing was sent"})
+        return 2
+    link = base + GUEST_PATH + token
+    body = _build_body(invitation, job, link)
+    _post_invitation(hook_url, body)
+    sent_at = _mark_sent(invitation_id)
+    _emit({"action": action, "status": "sent", "invitation_id": invitation_id,
+           "contact_id": contact_id, "purpose": _clean(invitation.get("purpose")),
+           "deadline": body["deadline"], "sent_at": sent_at})
+    return 0
+
+# ---------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------
+
+def cmd_create(args):
+    base = _public_base_url()
+    conn = _open_db()
+    try:
+        job = _job_row(conn, args.job_id)
+    finally:
+        conn.close()
+    client = _make_client(job.get("location_id"))
+    hook_url = _invite_hook_url(client)
+    out = _podcast_state(["invitation", "create", "--job-id", args.job_id,
+                          "--contact-id", args.contact_id, "--purpose", args.purpose])
+    invitation_id = _clean(out.get("invitation_id"))
+    token = _clean(out.get("raw_token_shown_once"))
+    if not invitation_id or not token:
+        raise InviteError("podcast_state.py invitation create did not return an invitation id and a link token")
+    conn = _open_db()
+    try:
+        invitation = _invitation_row(conn, invitation_id)
+    finally:
+        conn.close()
+    return _deliver("create", client, invitation, job, token, base, hook_url)
+
+def _requeue_and_deliver(action, invitation_id):
+    base = _public_base_url()
+    conn = _open_db()
+    try:
+        invitation = _invitation_row(conn, invitation_id)
+        job = _job_row(conn, invitation.get("job_id"))
+    finally:
+        conn.close()
+    client = _make_client(job.get("location_id"))
+    hook_url = _invite_hook_url(client)
+    # The three checks run against the named invitation BEFORE a fresh token is
+    # minted, so a finished invitation or a recent send changes nothing.
+    refusal = _pre_send_refusal(client, invitation)
+    if refusal:
+        _emit({"action": action, "status": "refused", "invitation_id": invitation_id,
+               "contact_id": _clean(invitation.get("contact_id")),
+               "reason": refusal + "; nothing was sent"})
+        return 2
+    out = _podcast_state(["invitation", "replace", "--invitation-id", invitation_id])
+    new_id = _clean(out.get("invitation_id"))
+    token = _clean(out.get("raw_token_shown_once"))
+    if not new_id or not token:
+        raise InviteError("podcast_state.py invitation replace did not return a new invitation id and a link token")
+    conn = _open_db()
+    try:
+        fresh = _invitation_row(conn, new_id)
+    finally:
+        conn.close()
+    return _deliver(action, client, fresh, job, token, base, hook_url)
+
+def cmd_resend(args):
+    return _requeue_and_deliver("resend", args.invitation_id)
+
+def cmd_replace(args):
+    return _requeue_and_deliver("replace", args.invitation_id)
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+def _build_parser():
+    parser = argparse.ArgumentParser(
+        prog="guest_invite.py",
+        description="Guest invitations through Convert and Flow (Skill 58, F54)",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    p_create = sub.add_parser("create", help="create an invitation and hand its link to Convert and Flow")
+    p_create.add_argument("--job-id", required=True)
+    p_create.add_argument("--contact-id", required=True)
+    p_create.add_argument("--purpose", required=True, choices=["interview", "progress"])
+    p_create.set_defaults(func=cmd_create)
+    p_resend = sub.add_parser("resend", help="send the same invitation again")
+    p_resend.add_argument("--invitation-id", required=True)
+    p_resend.set_defaults(func=cmd_resend)
+    p_replace = sub.add_parser("replace", help="make a fresh link for an expired invitation")
+    p_replace.add_argument("--invitation-id", required=True)
+    p_replace.set_defaults(func=cmd_replace)
+    return parser
+
+def main(argv=None):
+    if _running_as_root():
+        _emit({"status": "error", "error": "refuses to run as root"})
+        return 3
+    args = _build_parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except InviteError as exc:
+        _emit({"action": getattr(args, "command", ""), "status": "error", "error": str(exc)})
+        return 1
+    except Exception as exc:  # noqa: BLE001
+        _emit({"action": getattr(args, "command", ""), "status": "error",
+               "error": "unexpected error: %s: %s" % (type(exc).__name__, str(exc)[:200])})
+        return 1
+
+if __name__ == "__main__":
+    raise SystemExit(main())
