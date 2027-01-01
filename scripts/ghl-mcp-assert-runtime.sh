@@ -525,12 +525,23 @@ _HISTORY=0
 # A listener ALONE can be a community service that was started by hand after
 # its files were removed. Probe the configured port (from the pin, if one is
 # delivered) before declaring NOT_APPLICABLE. A box with nothing on that port
-# still exits 2, so this cannot turn a fresh install into a failure.
+# still exits 2, so this cannot turn a fresh install into a failure. Only THIS
+# install's own process counts: another program on the port is not history.
 if [ "$_HISTORY" = "0" ] && [ -n "$_PIN_FILE" ]; then
   _EARLY_PORT="$(sed -n 's/^GHL_MCP_PORT=//p' "$_PIN_FILE" 2>/dev/null | tr -d '"' | head -1)"
   [ -n "$_EARLY_PORT" ] || _EARLY_PORT=8765
   if _EARLY_ADDRS="$(_bind_addrs_for_port "$_EARLY_PORT")" && [ -n "$_EARLY_ADDRS" ]; then
-    _HISTORY=1
+    _EARLY_PIDS="$(_listener_pids_for_port "$_EARLY_PORT")"
+    _EARLY_OURS=0
+    if [ -z "$_EARLY_PIDS" ]; then
+      _EARLY_OURS=1   # owner undeterminable (no lsof pid): strict as before
+    else
+      for _ep in $_EARLY_PIDS; do
+        _pid_is_ghl_mcp "$_ep"
+        if [ "$?" != "1" ]; then _EARLY_OURS=1; break; fi
+      done
+    fi
+    [ "$_EARLY_OURS" = "1" ] && _HISTORY=1
   fi
 fi
 

@@ -157,6 +157,30 @@ RES="$(run_gate "$BOX")"; RC="${RES%%|*}"; OUT="${RES#*|}"
   || fail "(9) unreadable owner rc=$RC: $(printf '%s' "$OUT" | grep -E 'VERDICT|FAIL' | head -2)"
 rm -rf "$BOX"
 
+# ── 6. fresh box + foreign listener on the port is NOT_APPLICABLE (rc=2) ─────
+# No community-MCP history: another program on the port must not manufacture
+# history (before: rc1 STILL_RUNNING; with only the check-13 fix: rc3).
+BOX="$(make_box)"
+rm -rf "$BOX/mcp" "$BOX/archive" "$BOX/state/ghl-mcp-retirement.json"
+printf '4045' > "$BOX/state/listener_pid"
+printf '/usr/local/bin/some-other-app --serve\n' > "$BOX/state/cmd.4045"
+RES="$(run_gate "$BOX")"; RC="${RES%%|*}"; OUT="${RES#*|}"
+[ "$RC" = "2" ] && printf '%s' "$OUT" | grep -q 'NOT_APPLICABLE' \
+  && pass "(10) fresh box + foreign listener is NOT_APPLICABLE (rc=2)" \
+  || fail "(10) fresh box + foreign listener rc=$RC: $(printf '%s' "$OUT" | grep -E 'VERDICT|FAIL' | head -2)"
+rm -rf "$BOX"
+
+# ── 7. fresh box + THIS install's own listener -> history, STILL_RUNNING ─────
+BOX="$(make_box)"
+rm -rf "$BOX/mcp" "$BOX/archive" "$BOX/state/ghl-mcp-retirement.json"
+printf '4046' > "$BOX/state/listener_pid"
+printf 'node %s/mcp/dist/main.js\n' "$BOX" > "$BOX/state/cmd.4046"
+RES="$(run_gate "$BOX")"; RC="${RES%%|*}"; OUT="${RES#*|}"
+[ "$RC" = "1" ] && printf '%s' "$OUT" | grep -q "listener:tcp:127.0.0.1:${SIM_PORT}" \
+  && pass "(11) fresh box + own listener is history and STILL_RUNNING" \
+  || fail "(11) fresh box + own listener rc=$RC: $(printf '%s' "$OUT" | grep -E 'VERDICT|FAIL' | head -2)"
+rm -rf "$BOX"
+
 echo ""
 echo "ghl-mcp-other-program-port: $PASS passed, $FAIL failed"
 [ "$FAIL" = "0" ] || exit 1
