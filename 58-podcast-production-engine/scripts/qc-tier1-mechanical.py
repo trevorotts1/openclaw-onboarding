@@ -45,7 +45,7 @@
 #
 # INPUT (auto-detected):
 #   * a JSON deliverable {"script": "...", "style": "...", "mode": "...",
-#       "tag_syntax": "square|paren", "target_words": [min, max],
+#       "tag_syntax": "drama3|square|paren", "target_words": [min, max],
 #       "reported_word_count": N, "visual_description": "..."}
 #   * a raw .txt script (the file content is the script; metadata via flags)
 #
@@ -162,11 +162,23 @@ def normalise_style(style):
     return _STYLE_ALIASES.get(style.strip().lower())
 
 
+_PAIRED_TAGS = ("whisper", "emphasis", "soft", "fast", "slow", "stress", "forceful")
+_PAIRED_RE = re.compile(r"</?(?:%s)>" % "|".join(_PAIRED_TAGS))
+_SPEAKER_RE = re.compile(r"<\|speaker:(\d{1,2})\|>")
+_ANGLE_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9_-]*>")
+_DRAMA3_TOKEN_RE = re.compile(
+    r"<\|speaker:\d{1,2}\|>|\n[ \t]*\n|</?(?:%s)>" % "|".join(_PAIRED_TAGS))
+
+
 def strip_tags(script, syntax):
     """Remove Fish Audio delivery tags so counts and scans see spoken text only."""
     if syntax == "paren":
         return re.sub(r"\([^)\n]*\)", " ", script)
-    return re.sub(r"\[[^\]\n]*\]", " ", script)
+    out = re.sub(r"\[[^\]\n]*\]", " ", script)
+    if syntax == "drama3":
+        out = _SPEAKER_RE.sub(" ", out)
+        out = _PAIRED_RE.sub(" ", out)
+    return out
 
 
 def spoken_word_count(script, syntax):
@@ -245,6 +257,44 @@ def check_06_speakable(ctx):
     return []
 
 
+def _check_07_drama3(ctx):
+    """Drama 3 extras: the seven paired word tags and the speaker tags."""
+    s = ctx["script"]
+    for m in _ANGLE_RE.finditer(s):
+        name = m.group(0).strip("</>").lower()
+        if name not in _PAIRED_TAGS:
+            return _fail("AF-EP-TAGSYNTAX", 7,
+                         "unknown word tag '%s' (allowed: %s)" % (m.group(0), ", ".join(_PAIRED_TAGS)))
+    open_name = None
+    for m in _DRAMA3_TOKEN_RE.finditer(s):
+        tok = m.group(0)
+        if tok.startswith("<|") or not tok.strip():
+            if open_name:
+                return _fail("AF-EP-TAGSYNTAX", 7,
+                             "word tag <%s> is not closed before the paragraph or speaker turn ends" % open_name)
+            continue
+        name = tok.strip("</>")
+        if tok.startswith("</"):
+            if open_name != name:
+                return _fail("AF-EP-TAGSYNTAX", 7, "closing word tag </%s> has no matching opening tag" % name)
+            open_name = None
+        else:
+            if open_name:
+                return _fail("AF-EP-TAGSYNTAX", 7, "word tag <%s> opened inside <%s>" % (name, open_name))
+            open_name = name
+    if open_name:
+        return _fail("AF-EP-TAGSYNTAX", 7, "word tag <%s> is never closed" % open_name)
+    speakers = [int(x) for x in _SPEAKER_RE.findall(s)]
+    if speakers:
+        cast = ctx["meta"].get("cast_size")
+        if not isinstance(cast, int) or cast < 2:
+            return _fail("AF-EP-TAGSYNTAX", 7, "speaker tags present but cast_size is missing or below 2")
+        if max(speakers) >= cast:
+            return _fail("AF-EP-TAGSYNTAX", 7,
+                         "speaker tag %d is outside the cast of %d" % (max(speakers), cast))
+    return []
+
+
 def check_07_tag_syntax(ctx):
     s = ctx["script"]
     syntax = ctx["syntax"]
@@ -277,6 +327,8 @@ def check_07_tag_syntax(ctx):
         if span.strip().lower() in lex:
             return _fail("AF-EP-TAGSYNTAX", 7,
                          "delivery tag '%s' uses the wrong delimiter for the target model" % span.strip())
+    if syntax == "drama3":
+        return _check_07_drama3(ctx)
     return []
 
 
@@ -387,9 +439,9 @@ def build_context(meta, cfg):
     script = meta.get("script")
     if not isinstance(script, str):
         raise ValueError("deliverable has no 'script' string")
-    syntax = (meta.get("tag_syntax") or "square").strip().lower()
-    if syntax not in ("square", "paren"):
-        syntax = "square"
+    syntax = (meta.get("tag_syntax") or "drama3").strip().lower()
+    if syntax not in ("square", "paren", "drama3"):
+        syntax = "drama3"
     tw = meta.get("target_words") or cfg["target_words_default"]
     if isinstance(tw, (list, tuple)) and len(tw) == 2:
         target_words = (tw[0], tw[1])
@@ -476,6 +528,8 @@ def _read_input(args):
         meta["mode"] = args.mode
     if args.tag_syntax:
         meta["tag_syntax"] = args.tag_syntax
+    if args.cast_size is not None:
+        meta["cast_size"] = args.cast_size
     if args.target_min is not None or args.target_max is not None:
         base = meta.get("target_words") or list(DEFAULTS["target_words_default"])
         lo = args.target_min if args.target_min is not None else base[0]
@@ -599,8 +653,11 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     ap.add_argument("--style", help="counter_intuitive|vulnerable|provocative|passionate")
     ap.add_argument("--mode", help="personal|interview (recorded; enforced by the judge tier)")
-    ap.add_argument("--tag-syntax", dest="tag_syntax", choices=["square", "paren"],
-                    help="square (S2.1 Pro, default) or paren (S1 legacy)")
+    ap.add_argument("--tag-syntax", dest="tag_syntax", choices=["drama3", "square", "paren"],
+                    help="drama3 (default: brackets, paired word tags, speaker tags), "
+                         "square (S2.1 Pro brackets only) or paren (S1 legacy)")
+    ap.add_argument("--cast-size", dest="cast_size", type=int,
+                    help="number of speakers in a multi-voice script (2 or more)")
     ap.add_argument("--target-min", dest="target_min", type=int, help="target spoken-word minimum")
     ap.add_argument("--target-max", dest="target_max", type=int, help="target spoken-word maximum")
     ap.add_argument("--reported-count", dest="reported_count", type=int,
