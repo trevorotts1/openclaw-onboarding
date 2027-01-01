@@ -421,11 +421,91 @@ def _core_head_map():
                     out.setdefault(norm(raw), dept_id)
                     if norm(raw) in aliases:
                         out.setdefault(norm(aliases[norm(raw)]), dept_id)
+        # The one alias map (department-aliases.json): a client-custom or
+        # old-taxonomy alias names a shipped department; follow its canonical
+        # target to that department's head. Only targets that reach a real head
+        # are added; anything else stays unmapped (fail closed). Role-library
+        # retired template department names are template artifacts, never
+        # folded aliases: a slug naming one stays its own requirement.
+        template_names = set()
+        try:
+            retired_path = os.path.join(HERE, "..", "templates", "role-library", "_retired.json")
+            with open(retired_path, encoding="utf-8") as f:
+                retired = json.load(f)
+            template_names = {norm(row["dept"]) for row in (retired.get("artifacts") or [])
+                              if isinstance(row, dict) and row.get("dept")}
+        except (OSError, ValueError, AttributeError):
+            pass
+        alias_map = {norm(k): str(v) for k, v in
+                     ((mod.department_aliases().get("aliases") or {}).items())
+                     if k and v and norm(k) not in template_names}
+        for key_norm in sorted(alias_map):
+            cur, seen = key_norm, set()
+            while cur in alias_map and cur not in seen:
+                seen.add(cur)
+                target = norm(alias_map[cur])
+                if target in out:
+                    out.setdefault(key_norm, out[target])
+                    break
+                cur = target
         _core_head_map_cache = out
         return out
     except Exception:
         _core_head_map_cache = {}
         return {}
+
+_SQL_CC_GROUPS = """
+import json, sqlite3, urllib.parse
+db = {db}
+rows = []
+try:
+    uri = "file:" + urllib.parse.quote(str(db)) + "?mode=ro"
+    c = sqlite3.connect(uri, uri=True, timeout=30.0)
+    cols = [r[1] for r in c.execute("PRAGMA table_info(workspaces)").fetchall()]
+    if "slug" in cols and "department_group" in cols:
+        for slug, grp in c.execute("SELECT slug, department_group FROM workspaces"):
+            if slug and grp:
+                rows.append([str(slug).strip().lower(), str(grp).strip().lower()])
+    c.close()
+except Exception:
+    rows = []
+print(json.dumps({{"rows": rows}}))
+"""
+
+def _board_head_map(fs, oc_root, norm):
+    """Board-folded old slug -> core head id, from the live CC board's
+    workspaces.department_group (read-only). Only a department_group naming a
+    shipped head id or its dept-<id> agent slug is accepted; anything else is
+    ignored so an unknown spelling never silently satisfies a head. A slug
+    whose rows disagree on the group is left unmapped (ambiguous, fail closed)."""
+    db = resolve_cc_db(fs, oc_root).get("db")
+    if not db:
+        return {}
+    try:
+        import importlib.util
+        path = os.path.join(HERE, "core_roster.py")
+        spec = importlib.util.spec_from_file_location("core_roster_zhe_groups", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        table = mod.department_table()
+    except Exception:
+        return {}
+    heads = {}
+    for dept_id in sorted(table.get("departments") or {}):
+        dept = table["departments"][dept_id] or {}
+        heads[norm(dept_id)] = dept_id
+        heads[norm(dept.get("agent") or ("dept-%s" % dept_id))] = dept_id
+    rows = (box_python(fs, _SQL_CC_GROUPS.format(db=repr(db))) or {}).get("rows") or []
+    by_slug = {}
+    for slug, group in rows:
+        by_slug.setdefault(norm(slug), set()).add(norm(group))
+    out = {}
+    for slug, groups in by_slug.items():
+        if len(groups) == 1:
+            head = heads.get(next(iter(groups)))
+            if head:
+                out[slug] = head
+    return out
 
 
 def _live_departments_dir(fs, ws, state):
@@ -823,13 +903,23 @@ def required_departments(fs, oc_root, ws, state, folders):
     # so the agent + board gates demand the head roster, not dead specialty
     # agents. A specialty with no head still fails by its own name below.
     core_v1 = isinstance(state, dict) and state.get("rosterModel") == "core-v1"
-    head_map = _core_head_map() if core_v1 else {}
+    head_map = dict(_core_head_map()) if core_v1 else {}
+
+    def _head_of(raw):
+        k = key(raw)
+        return head_map.get(k) or head_map.get(df._norm(raw)) or head_map.get(df._norm(k))
+
+    if core_v1 and any(not _head_of(raw) for raw in list(chosen) + floor):
+        # Old-taxonomy and client-custom slugs folded by the converter carry
+        # their core head in the Command Center board's department_group.
+        for k, head in _board_head_map(fs, oc_root, df._norm).items():
+            head_map.setdefault(k, head)
     required = {}
     for raw in list(chosen) + floor:
         k = key(raw)
         if not k:
             continue
-        head = head_map.get(k) or head_map.get(df._norm(raw)) or head_map.get(df._norm(k))
+        head = _head_of(raw)
         if head:
             # ponytail: collapse to {head} so only dept-<head> satisfies the
             # agent gate and only the head lane satisfies the board gate.
@@ -844,7 +934,7 @@ def required_departments(fs, oc_root, ws, state, folders):
         # the head, not any folded specialty spelling.
         for raw in list(chosen) + floor:
             k0 = key(raw)
-            h0 = head_map.get(k0) or head_map.get(df._norm(raw)) or head_map.get(df._norm(k0))
+            h0 = _head_of(raw)
             if h0 and h0 in required:
                 label_of.setdefault(k0, h0)
         for lbl in list(required):
