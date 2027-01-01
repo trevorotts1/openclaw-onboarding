@@ -314,7 +314,15 @@ def _get_gateway_env_file() -> dict:
     return _GATEWAY_ENV_CACHE
 
 
-def _get_api_key(env_key: str, openclaw_json: Optional[dict] = None) -> Optional[str]:
+# The Command Center's own service env names the Google key GOOGLE_AI_STUDIO_API_KEY.
+_API_KEY_ALIASES = {
+    "GOOGLE_API_KEY": ("GOOGLE_AI_STUDIO_API_KEY", "GEMINI_API_KEY"),
+    "GEMINI_API_KEY": ("GOOGLE_AI_STUDIO_API_KEY", "GOOGLE_API_KEY"),
+}
+
+
+def _get_api_key(env_key: str, openclaw_json: Optional[dict] = None,
+                 extra_env: Optional[dict] = None) -> Optional[str]:
     """Resolve an API key from multiple sources.  Returns None if absent/empty.
 
     Search order (first non-empty value wins):
@@ -324,22 +332,61 @@ def _get_api_key(env_key: str, openclaw_json: Optional[dict] = None) -> Optional
       3. Mac gateway env file (~/.openclaw/service-env/ai.openclaw.gateway.env) —
          the launchd static snapshot; never inherited by subprocess envs on Mac
          (per openclaw-mac-gateway-env-and-slack pattern).
+      4. extra_env — the box's own Command Center .env.local when the caller read it.
 
-    NO CO-MINGLING: sources 2 and 3 are box-local only; they are never read
+    The Google key is also accepted under its other names on this box:
+    GOOGLE_AI_STUDIO_API_KEY and GEMINI_API_KEY.
+
+    NO CO-MINGLING: sources 2, 3 and 4 are box-local only; they are never read
     from another box's files.
     """
-    val = os.environ.get(env_key, "").strip()
-    if val:
-        return val
+    names = (env_key,) + tuple(a for a in _API_KEY_ALIASES.get(env_key, ()) if a != env_key)
+    for name in names:
+        val = os.environ.get(name, "").strip()
+        if val:
+            return val
     env_vars = _openclaw_env_vars(openclaw_json)
-    raw = env_vars.get(env_key, "")
-    val = str(raw).strip() if raw is not None else ""
-    if val:
-        return val
+    for name in names:
+        raw = env_vars.get(name, "")
+        val = str(raw).strip() if raw is not None else ""
+        if val:
+            return val
     # Mac launchd gateway env file (third source)
     gw_env = _get_gateway_env_file()
-    val = gw_env.get(env_key, "").strip()
-    return val if val else None
+    for name in names:
+        val = gw_env.get(name, "").strip()
+        if val:
+            return val
+    if isinstance(extra_env, dict):
+        for name in names:
+            raw = extra_env.get(name, "")
+            val = str(raw).strip() if raw is not None else ""
+            if val:
+                return val
+    return None
+
+
+def _cc_env_local_vars(app_dir: Optional[Path]) -> dict:
+    """KEY=VALUE pairs from the Command Center's own <app_dir>/.env.local (box-local)."""
+    out: dict = {}
+    if not app_dir:
+        return out
+    try:
+        lines = (Path(app_dir) / ".env.local").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        if "=" in line:
+            k, _, v = line.partition("=")
+            k, v = k.strip(), v.strip().strip('"').strip("'")
+            if k:
+                out[k] = v
+    return out
 
 
 def _provider_is_ollama_cloud(provider: str, openclaw_json: dict) -> bool:
@@ -439,7 +486,8 @@ def _smoke_embed_openrouter(api_key: str) -> tuple[bool, str]:
         return False, f"openrouter/text-embedding-3-small smoke FAILED: {exc.__class__.__name__}: {exc}"
 
 
-def _attempt_smoke_embed(provider: str, openclaw_json: dict) -> tuple[bool, str]:
+def _attempt_smoke_embed(provider: str, openclaw_json: dict,
+                         extra_env: Optional[dict] = None) -> tuple[bool, str]:
     """Dispatch a smoke embed call to the given provider."""
     p = (provider or "").lower().strip()
 
@@ -448,19 +496,19 @@ def _attempt_smoke_embed(provider: str, openclaw_json: dict) -> tuple[bool, str]
         return False, "Ollama Cloud CANNOT embed — hard rule B.6 (no exceptions)"
 
     if p in ("google", "gemini"):
-        key = _get_api_key("GOOGLE_API_KEY", openclaw_json) or _get_api_key("GEMINI_API_KEY", openclaw_json)
+        key = _get_api_key("GOOGLE_API_KEY", openclaw_json, extra_env=extra_env)
         if not key:
-            return False, "GOOGLE_API_KEY / GEMINI_API_KEY not set"
+            return False, "GOOGLE_API_KEY / GEMINI_API_KEY / GOOGLE_AI_STUDIO_API_KEY not set"
         return _smoke_embed_google(key)
 
     if p == "openai":
-        key = _get_api_key("OPENAI_API_KEY", openclaw_json)
+        key = _get_api_key("OPENAI_API_KEY", openclaw_json, extra_env=extra_env)
         if not key:
             return False, "OPENAI_API_KEY not set"
         return _smoke_embed_openai(key)
 
     if p == "openrouter":
-        key = _get_api_key("OPENROUTER_API_KEY", openclaw_json)
+        key = _get_api_key("OPENROUTER_API_KEY", openclaw_json, extra_env=extra_env)
         if not key:
             return False, "OPENROUTER_API_KEY not set"
         return _smoke_embed_openrouter(key)
@@ -612,19 +660,45 @@ def _agent_memory_stores(openclaw_root: Path) -> list[tuple[str, Path]]:
     return out
 
 
-def _read_memory_stamp(openclaw_root: Path) -> Optional[dict]:
+def _configured_agent_ids(openclaw_json: Optional[dict]) -> set[str]:
+    """Agent ids listed in openclaw.json (agents.entries keys or legacy agents.list ids)."""
+    out: set[str] = set()
+    if not isinstance(openclaw_json, dict):
+        return out
+    agents = openclaw_json.get("agents")
+    if not isinstance(agents, dict):
+        return out
+    entries = agents.get("entries")
+    if isinstance(entries, dict):
+        out.update(str(k) for k in entries.keys() if k)
+    lst = agents.get("list")
+    if isinstance(lst, list):
+        for item in lst:
+            if isinstance(item, dict) and item.get("id"):
+                out.add(str(item["id"]))
+    return out
+
+
+def _read_memory_stamp(openclaw_root: Path, openclaw_json: Optional[dict] = None) -> Optional[dict]:
     """
     Read the embedded-provider meta stamp from the OpenClaw memory index.
 
     Order (DEC 8 WS14 item 3 — row 26): the CURRENT OpenClaw keeps one index per
-    agent under <root>/agents/<id>/[agent/]openclaw-agent.sqlite; the owner's
-    agent ("main") is the box's memory index. The legacy <root>/memory/*.sqlite
-    store (meta / embedding_meta / settings tables) is still read afterwards so
-    old installs keep working.
+    agent under <root>/agents/<id>/[agent/]openclaw-agent.sqlite. When the config
+    lists agents, only their stores are the box's stamp: a legacy agents/main
+    store that is not a configured agent is never preferred over them. With no
+    configured agents the owner's agent ("main") is read first, as before. The
+    legacy <root>/memory/*.sqlite store (meta / embedding_meta / settings
+    tables) is still read afterwards so old installs keep working.
     Returns {provider, model, dim[, source]} or None if no stamp exists.
     """
     stores = dict(_agent_memory_stores(openclaw_root))
-    for agent_id in [a for a in stores if a == "main"] + sorted(stores):
+    configured = _configured_agent_ids(openclaw_json)
+    if configured:
+        order = [a for a in sorted(stores) if a in configured]
+    else:
+        order = [a for a in stores if a == "main"] + sorted(stores)
+    for agent_id in order:
         stamp = _memory_stamp_from_agent_store(stores[agent_id])
         if stamp is not None:
             return stamp
@@ -1445,7 +1519,7 @@ def check_memory_search_index(
             _err(msg)
 
     # ── Leg (b) ────────────────────────────────────────────────────────────────
-    stamp = _read_memory_stamp(openclaw_root)
+    stamp = _read_memory_stamp(openclaw_root, openclaw_json)
     if stamp is None:
         res["leg_b_stamp_match"] = None
         if finished:
@@ -1769,9 +1843,10 @@ def check_cc_sop_index(
             f"migrations (or point the state file at the live checkout) and re-run."
         )
 
-    google_key    = _get_api_key("GOOGLE_API_KEY", openclaw_json) or _get_api_key("GEMINI_API_KEY", openclaw_json)
-    openai_key    = _get_api_key("OPENAI_API_KEY", openclaw_json)
-    openrouter_key = _get_api_key("OPENROUTER_API_KEY", openclaw_json)
+    cc_env        = _cc_env_local_vars(cc_dir)
+    google_key    = _get_api_key("GOOGLE_API_KEY", openclaw_json, extra_env=cc_env)
+    openai_key    = _get_api_key("OPENAI_API_KEY", openclaw_json, extra_env=cc_env)
+    openrouter_key = _get_api_key("OPENROUTER_API_KEY", openclaw_json, extra_env=cc_env)
 
     capable_provider: Optional[str] = None
     local = _read_cc_local_marker(cc_dir, openclaw_json, openclaw_root)
@@ -1791,7 +1866,9 @@ def check_cc_sop_index(
     elif not capable_provider:
         msg = (
             f"{LBL} leg-a FAIL: no embedding-capable key present. "
-            f"Need GOOGLE_API_KEY/GEMINI_API_KEY, OPENAI_API_KEY, or OPENROUTER_API_KEY. "
+            f"Need GOOGLE_API_KEY / GEMINI_API_KEY / GOOGLE_AI_STUDIO_API_KEY, "
+            f"OPENAI_API_KEY, or OPENROUTER_API_KEY (shell, openclaw.json, gateway env "
+            f"or the Command Center's .env.local). "
             f"CC SOP embeddings will not work."
         )
         res["errors"].append(msg)
@@ -1799,7 +1876,7 @@ def check_cc_sop_index(
     else:
         res["leg_a_provider_capable"] = True
         _ok(f"{LBL} leg-a: capable provider='{capable_provider}' (key present)")
-        smoke_ok, smoke_detail = _attempt_smoke_embed(capable_provider, openclaw_json)
+        smoke_ok, smoke_detail = _attempt_smoke_embed(capable_provider, openclaw_json, extra_env=cc_env)
         res["leg_a_smoke"] = smoke_ok
         if smoke_ok:
             _ok(f"{LBL} leg-a smoke: {smoke_detail}")
@@ -2124,29 +2201,149 @@ def _last_index_time(sqlite_file: Path) -> Optional[str]:
         return str(row[0])
 
 
-def _extra_path_covered(extra: str, sources: list[str], openclaw_root: Optional[Path]) -> bool:
+def _extra_path_covered(extra: str, sources: list[str], openclaw_root: Optional[Path],
+                        workspace: Optional[str] = None) -> bool:
     """Is this configured extraPath represented in the index's own source list?
 
-    OpenClaw stores file paths relative to the agent workspace
-    ("../Downloads/openclaw-master-files/mycrmsim/00-INDEX.md"), so the test is
-    on the extraPath's last two components appearing in any stored source path.
-    A path that is itself a file matches on its basename."""
-    needle = Path(os.path.expanduser(extra))
+    OpenClaw stores index sources relative to the agent workspace, so resolve
+    the extraPath against the agent workspace (and each source to its real
+    path) before comparing. A directory that is missing or holds no non-empty
+    files has nothing to index and is covered. A path that is itself a file
+    matches on its basename."""
+    raw = os.path.expanduser(str(extra or ""))
+    needle = Path(raw)
     parts = [p for p in needle.parts if p not in ("/", "")]
     if not parts:
         return True
+    ws = None
+    if workspace:
+        wraw = os.path.expanduser(str(workspace))
+        wpath = Path(wraw)
+        if not wpath.is_absolute() and openclaw_root is not None:
+            wpath = Path(openclaw_root) / wpath
+        try:
+            ws = os.path.realpath(str(wpath))
+        except OSError:
+            ws = None
+    # Resolve the extraPath: absolute as given; relative against the workspace or the root.
+    tries = []
+    if needle.is_absolute():
+        tries.append(needle)
+    else:
+        if ws:
+            tries.append(Path(ws) / needle)
+        if openclaw_root is not None:
+            tries.append(Path(openclaw_root) / needle)
+            tries.append(Path(openclaw_root) / "workspace" / needle)
+        tries.append(needle)
+    cand = next((t for t in tries if os.path.exists(str(t))), tries[0])
+    try:
+        cand_real = os.path.realpath(str(cand))
+    except OSError:
+        cand_real = str(cand)
+    # Normalized source spellings and workspace-resolved real paths.
+    srcs = []
+    for s in sources:
+        s2 = str(s).replace("\\", "/")
+        while s2.startswith("./"):
+            s2 = s2[2:]
+        srcs.append(s2)
+    resolved_src = []
+    for s in sources:
+        try:
+            sp = Path(os.path.expanduser(str(s)))
+            if not sp.is_absolute() and ws:
+                sp = Path(ws) / sp
+            if sp.exists():
+                resolved_src.append(os.path.realpath(str(sp)))
+        except (OSError, ValueError):
+            continue
+    try:
+        is_dir = cand.is_dir()
+        is_file = cand.is_file()
+    except OSError:
+        is_dir = is_file = False
+    if is_dir:
+        files = []
+        for dp, _dn, fns in os.walk(cand_real):
+            for fn in fns:
+                fp = os.path.join(dp, fn)
+                try:
+                    if os.path.getsize(fp) > 0:
+                        files.append(fp)
+                except OSError:
+                    pass
+        if not files:
+            return True  # missing/empty directory: nothing to index
+        # 1. a stored source that resolves to a file inside this directory
+        for rp in resolved_src:
+            if rp == cand_real or rp.startswith(cand_real + os.sep):
+                return True
+        # 2. directory inside the agent's own workspace: its relative form
+        if ws and cand_real == ws:
+            if any(not s.startswith("..") and not s.startswith("/") for s in srcs):
+                return True
+        for root in [r for r in (ws, cand_real) if r]:
+            try:
+                rel = os.path.relpath(cand_real, root).replace(os.sep, "/")
+            except ValueError:
+                continue
+            if rel and rel != "." and not rel.startswith(".."):
+                if any(s == rel or s.startswith(rel + "/") for s in srcs):
+                    return True
+        # 3. files inside the directory indexed under an <dirname>/<relfile> form
+        base = os.path.basename(cand_real.rstrip(os.sep))
+        for fp in files:
+            relf = os.path.relpath(fp, cand_real).replace(os.sep, "/")
+            tail = f"{base}/{relf}"
+            if any(s == tail or s.endswith("/" + tail) for s in srcs):
+                return True
+        # 4. legacy tail match on the last two absolute components
+        tail = "/".join(parts[-2:]) if len(parts) >= 2 else parts[-1]
+        return any(tail in s for s in srcs)
     tail = "/".join(parts[-2:]) if len(parts) >= 2 else parts[-1]
-    if needle.suffix:
+    if needle.suffix or is_file:
         base = needle.name
-        return any(s.endswith(base) or s.endswith(tail) for s in sources)
-    return any(tail in s.replace("\\", "/") for s in sources)
+        if is_file and any(rp == cand_real for rp in resolved_src):
+            return True
+        return any(s.endswith(base) or s.endswith(tail) for s in srcs)
+    # A no-suffix path that does not exist: nothing to index there.
+    return True
+
+
+def _agent_memory_search_provider(openclaw_json: dict, entry: dict) -> str:
+    """memory.search provider in effect for one agent (own setting, then global)."""
+    prov = None
+    mem = entry.get("memory") if isinstance(entry, dict) else None
+    search = mem.get("search") if isinstance(mem, dict) else None
+    if isinstance(search, dict) and search.get("provider") is not None:
+        prov = search.get("provider")
+    if prov is None and isinstance(entry, dict):
+        ms = entry.get("memorySearch")
+        if isinstance(ms, dict) and ms.get("provider") is not None:
+            prov = ms.get("provider")
+    if prov is None:
+        prov = _resolve_memory_search_provider(openclaw_json)
+    return str(prov).strip().lower() if prov is not None else ""
+
+
+def _agent_workspace(openclaw_json: dict, entry: dict) -> Optional[str]:
+    """The agent's configured workspace path (own, else agents.defaults.workspace)."""
+    ws = entry.get("workspace") if isinstance(entry, dict) else None
+    if not isinstance(ws, str) or not ws.strip():
+        defaults = (openclaw_json.get("agents") or {}).get("defaults")
+        ws = defaults.get("workspace") if isinstance(defaults, dict) else None
+    if not isinstance(ws, str) or not ws.strip():
+        return None
+    return ws.strip()
 
 
 def _report_heads(openclaw_root: Optional[Path], openclaw_json: dict) -> list[dict]:
     """DEC 8 WS14 item 4: per head on a core-v1 box — paths configured, paths
     indexed, last index time. extra_paths_unindexed lists any configured path
     that no source in that head's own store covers (the caller turns a non-empty
-    list into needs_reindex)."""
+    list into needs_reindex). Heads whose memory.search.provider is off (none)
+    have no embedding index and are skipped."""
     stores = {aid: p for aid, p in _agent_memory_stores(openclaw_root)} \
         if openclaw_root is not None else {}
     out = []
@@ -2156,6 +2353,8 @@ def _report_heads(openclaw_root: Optional[Path], openclaw_json: dict) -> list[di
     for agent_id, entry in sorted(entries.items()):
         if not isinstance(entry, dict):
             continue
+        if _agent_memory_search_provider(openclaw_json, entry) in FALLBACK_OFF_VALUES:
+            continue  # fts-only / no embedding index: nothing to index or check
         mem = entry.get("memory")
         search = mem.get("search") if isinstance(mem, dict) else None
         paths = search.get("extraPaths") if isinstance(search, dict) else None
@@ -2166,7 +2365,8 @@ def _report_heads(openclaw_root: Optional[Path], openclaw_json: dict) -> list[di
             continue
         store = stores.get(agent_id)
         sources = _memory_index_sources(store) if store else []
-        unindexed = [p for p in paths if not _extra_path_covered(p, sources, openclaw_root)]
+        ws = _agent_workspace(openclaw_json, entry)
+        unindexed = [p for p in paths if not _extra_path_covered(p, sources, openclaw_root, ws)]
         out.append({
             "agent": agent_id,
             "paths_configured": len(paths),
@@ -2334,7 +2534,9 @@ def run_embedding_health(
             mem_result["errors"].append(
                 "Index 1 head extraPaths not indexed: " +
                 ", ".join(f"{h['agent']}({len(h['extra_paths_unindexed'])})" for h in unindexed_heads) +
-                " — the bounded re-index in the updater fills these; this tool only reports."
+                " — these paths have no indexed source in the head's own store; build or refresh "
+                "the index with the gateway stopped (openclaw memory index --force --agent <id>); "
+                "this tool only reports."
             )
 
     # ── Update mode: Gemini errors are warnings, never failures ────────────────

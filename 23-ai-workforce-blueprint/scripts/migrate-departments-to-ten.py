@@ -1747,13 +1747,51 @@ def _state_dbs(departments_root):
     return out
 
 
+def _configured_workspaces(oc_root):
+    """Real paths of workspaces of agents listed in <oc_root>/openclaw.json, or an empty
+    set when no agent workspace is declared there (then no record is called retired)."""
+    cfg_path = Path(str(oc_root)) / "openclaw.json"
+    try:
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    agents = cfg.get("agents") if isinstance(cfg, dict) else None
+    if not isinstance(agents, dict):
+        return set()
+    items = []
+    entries = agents.get("entries")
+    if isinstance(entries, dict):
+        items += list(entries.values())
+    lst = agents.get("list")
+    if isinstance(lst, list):
+        items += lst
+    base = str(Path(str(oc_root)))
+    out = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        ws = item.get("workspace")
+        if not isinstance(ws, str) or not ws.strip():
+            continue
+        w = os.path.expanduser(ws.strip())
+        if not os.path.isabs(w):
+            w = os.path.join(base, w)
+        try:
+            out.add(_norm(os.path.realpath(w)))
+        except (OSError, ValueError):
+            continue
+    return out
+
+
 def repointed_workspaces(departments_root):
     """OpenClaw workspace records for this tree whose saved path no longer matches where the path resolves.
 
     Returns (repointed, undetermined): repointed is [{alias, recordedAt, resolvesTo, db}];
     undetermined is [reason] for a state database that exists, covers this tree, and
     could not be read. A database without the workspace tables (an OpenClaw build
-    before 2026.12) holds no such records.
+    before 2026.12) holds no such records. Records that are not the workspace of any
+    agent listed in openclaw.json are retired, not repointed: doctor only rebinds
+    configured agents' workspaces, so they are never pending.
     """
     import sqlite3
     try:
@@ -1765,6 +1803,7 @@ def repointed_workspaces(departments_root):
     prefixes = tuple(sorted({spelled + os.sep, resolved + os.sep}))
     repointed, undetermined = [], []
     for db, oc_root in _state_dbs(departments_root):
+        configured = _configured_workspaces(oc_root)
         try:
             con = sqlite3.connect("file:%s?mode=ro" % quote(os.path.abspath(db)), uri=True)
             try:
@@ -1786,6 +1825,8 @@ def repointed_workspaces(departments_root):
                 continue
             target = _norm(os.path.realpath(alias))
             if target != _norm(stored):
+                if configured and target not in configured:
+                    continue  # retired agent workspace: doctor never rebinds it
                 repointed.append({"alias": alias, "recordedAt": stored, "resolvesTo": target, "db": db})
     return repointed, undetermined
 
@@ -1816,8 +1857,12 @@ def rebind_workspaces(departments_root, rebind_cmd=None, timeout=DEFAULT_REBIND_
         block["after"] = block["before"]
         return block
     parts = shlex.split(rebind_cmd)
+    rebind_env = dict(os.environ)
+    # Keep the full doctor --fix output in the receipt (the script prints all lines then).
+    rebind_env["OC_ATOMIC_FULL_DOCTOR_OUTPUT"] = "1"
     try:
-        done = subprocess.run(parts, capture_output=True, text=True, timeout=timeout or None)
+        done = subprocess.run(parts, capture_output=True, text=True, timeout=timeout or None,
+                              env=rebind_env)
         block["returnCode"] = done.returncode
         text = (done.stdout or "") + (done.stderr or "")
     except subprocess.TimeoutExpired:
@@ -1826,10 +1871,8 @@ def rebind_workspaces(departments_root, rebind_cmd=None, timeout=DEFAULT_REBIND_
     except OSError as exc:
         block["returnCode"] = 127
         text = "rebind could not start: %s" % exc
-    lines = [l for l in text.splitlines() if l.strip()]
-    keep = [l.strip() for l in lines if any(k in l for k in ("BLOCKED ", "UNDETERMINED", "WORKSPACE_REBIND", "ROLLING BACK", "REFUSED", "ERROR",
-                                                             "host watchdog", "container :"))]
-    block["output"] = (keep or [l.strip() for l in lines])[-20:]
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    block["output"] = lines
     after, undetermined_after = repointed_workspaces(departments_root)
     block["after"] = [r["alias"] for r in after]
     if block["returnCode"] != 0 or after or undetermined_after:
