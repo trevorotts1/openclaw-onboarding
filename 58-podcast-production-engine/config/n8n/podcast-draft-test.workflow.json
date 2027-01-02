@@ -385,7 +385,7 @@
             },
             {
               "name": "media_key",
-              "value": "={{ $json.file_key }}"
+              "value": "={{ $('uploadAuthorize').item.json.file_key }}"
             }
           ]
         },
@@ -405,7 +405,14 @@
     {
       "parameters": {
         "url": "=https://api.podbean.com/v1/episodes/{{ $json.episode.id }}?access_token={{ $('Prepare Upload').item.json.access_token }}",
-        "options": {}
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
       },
       "id": "a15",
       "name": "Fetch Draft - Verify",
@@ -415,8 +422,10 @@
         2640,
         0
       ],
-      "notes": "",
-      "webhookId": null
+      "notes": "A failed fetch never stops the run: HTTP errors return as a full response and route to Respond - Draft Not Verified.",
+      "webhookId": null,
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
     },
     {
       "parameters": {
@@ -439,7 +448,7 @@
     {
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={{ JSON.stringify({ ok: true, draft: true, episode_id: $('Create Draft Episode').item.json.episode.id, draft_status: $('Fetch Draft - Verify').item.json.episode ? $('Fetch Draft - Verify').item.json.episode.status : 'unknown', deleted: true, note: 'draft created, verified, deleted - never on the live feed' }) }}",
+        "responseBody": "={{ JSON.stringify({ ok: true, draft: true, episode_id: $('Create Draft Episode').item.json.episode.id, draft_status: (() => { const item = $('Fetch Draft - Verify').item.json || {}; let body = item.body; if (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) { body = {}; } } if (!body || typeof body !== 'object') body = item; const ep = (body.episode && typeof body.episode === 'object') ? body.episode : body; return ep.status || 'unknown'; })(), deleted: true, note: 'draft created, verified, deleted - never on the live feed' }) }}",
         "options": {}
       },
       "id": "a17",
@@ -524,6 +533,55 @@
       "webhookId": null
     },
     {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ (() => {\n  const item = $json || {};\n  const code = Number(item.statusCode || 0);\n  let body = item.body;\n  if (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) { body = {}; } }\n  if (!body || typeof body !== 'object') body = item;\n  const ep = (body.episode && typeof body.episode === 'object') ? body.episode : body;\n  return code >= 200 && code < 300 && String(ep.status || '').toLowerCase() === 'draft';\n})() }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a14",
+      "name": "IF - Draft Status Is Draft",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2750,
+        -160
+      ],
+      "notes": "Delete only when the fetched episode status is proven to be draft."
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ (() => {\n  const item = $('Fetch Draft - Verify').item.json || {};\n  const code = Number(item.statusCode || 0);\n  let body = item.body;\n  if (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) { body = {}; } }\n  if (!body || typeof body !== 'object') body = item;\n  const ep = (body.episode && typeof body.episode === 'object') ? body.episode : body;\n  const status = String(ep.status || '').toLowerCase();\n  const httpOk = code >= 200 && code < 300;\n  const reason = httpOk ? (status ? 'not_a_draft' : 'draft_status_missing') : ('draft_check_failed_http_' + (code || 'none'));\n  const note = httpOk\n    ? 'fetched episode status was ' + (status || 'missing') + ', not draft - nothing was deleted'\n    : 'fetch of the created draft failed (HTTP ' + (code || 'no response') + ') - the draft was not verified and nothing was deleted';\n  return JSON.stringify({ ok: false, reason: reason, episode_id: $('Create Draft Episode').item.json.episode.id, draft_status: status || 'unknown', http_code: code || 0, deleted: false, note: note });\n})() }}",
+        "options": {
+          "responseCode": 500
+        }
+      },
+      "id": "a15b",
+      "name": "Respond - Draft Not Verified",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2750,
+        220
+      ],
+      "notes": ""
+    },
+    {
       "id": "sticky-note-283732a5",
       "name": "Sticky Note",
       "type": "n8n-nodes-base.stickyNote",
@@ -536,7 +594,7 @@
         "width": 700,
         "height": 420,
         "color": 4,
-        "content": "PODCAST PRODUCTION ENGINE -- Skill 58\nWhat: End-to-end draft-verification pipeline: authenticates with Podbean, downloads audio from a URL, uploads it to Podbean, creates a DRAFT episode, verifies the draft is published, then DELETES it. This is a SAFETY TEST -- it proves the full Podbean upload+create pipeline works before trusting it with a real publish.\nTrigger: POST /webhook/podcast-draft-test (header-authenticated)\nOutput: JSON confirming draft episode was created, verified (status=draft), and deleted (deleted=true), all without appearing on the live feed\nCredentials: Podcast Publish Gate (header auth), Podbean BlackCEO (client_credentials OAuth)\nFlow: Guard -> Standing Gate (roster lookup) -> Podbean OAuth Token -> Download Audio -> uploadAuthorize -> PUT Audio -> Create Draft Episode -> Fetch Draft Verify -> Podbean OAuth Delete Token -> DELETE Draft -> Respond"
+        "content": "PODCAST PRODUCTION ENGINE -- Skill 58\nWhat: End-to-end draft-verification pipeline: authenticates with Podbean, downloads audio from a URL, uploads it to Podbean, creates a DRAFT episode, verifies the fetched episode status is draft, then DELETES it. This is a SAFETY TEST -- it proves the full Podbean upload+create pipeline works before trusting it with a real publish.\nTrigger: POST /webhook/podcast-draft-test (header-authenticated)\nOutput: JSON confirming draft episode was created, verified (status=draft), and deleted (deleted=true), all without appearing on the live feed\nCredentials: Podcast Publish Gate (header auth), Podbean BlackCEO (client_credentials OAuth)\nFlow: Guard -> Standing Gate (roster lookup) -> Podbean OAuth Token -> Download Audio -> uploadAuthorize -> PUT Audio -> Create Draft Episode -> Fetch Draft Verify -> Podbean OAuth Delete Token -> DELETE Draft -> Respond"
       },
       "notes": "",
       "webhookId": null
@@ -693,7 +751,7 @@
       "main": [
         [
           {
-            "node": "Podbean OAuth - Delete Token",
+            "node": "IF - Draft Status Is Draft",
             "type": "main",
             "index": 0
           }
@@ -734,6 +792,24 @@
         [
           {
             "node": "Delete Draft - Cleanup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Draft Status Is Draft": {
+      "main": [
+        [
+          {
+            "node": "Podbean OAuth - Delete Token",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond - Draft Not Verified",
             "type": "main",
             "index": 0
           }

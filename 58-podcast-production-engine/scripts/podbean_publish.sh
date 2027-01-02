@@ -102,6 +102,10 @@ readonly EXIT_BLOCKED_STANDING=3
 # (terminal: bad credentials, rejected request, usage error) so the engine can
 # re-queue the job instead of treating a Podbean outage as a permanent failure.
 readonly EXIT_TRANSIENT=5
+# A publish that reached Podbean but was never confirmed (readback failed, or
+# the outcome is still unknown) is neither a success nor a transient error: it
+# must never be re-queued or retried blindly, so it gets its own exit code.
+readonly EXIT_UNKNOWN=6
 
 # ------------------------------------------------------------------ logging --
 # stderr is the operator channel. Secret values are never passed here.
@@ -195,9 +199,9 @@ Common options:
   --release-date <when>   contact.date_for_release (ISO 8601 or unix seconds);
                           a future value schedules the episode instead of publishing now
   --status <value>        force publish | draft | future (default derives from --release-date)
-  --type <value>          public | premium | private (default public); ignored
-                          in proxy mode (excluded from the v2 payload contract;
-                          episode_type is hardcoded to "full" server-side)
+  --type <value>          public | premium | private (default public); refused
+                          in proxy mode for private/premium (the v2 payload has
+                          no type field and the proxy publishes public only)
   --draft                 U044: create a Podbean DRAFT episode (status=draft)
                           instead of publishing, for full end-to-end verification
                           without going live. The draft is verified (fetched back)
@@ -245,17 +249,25 @@ filesize() {
 }
 
 # Convert an ISO 8601 string or a unix-seconds value to unix seconds.
+# An explicit UTC offset (or trailing Z) is honored exactly, so the release
+# moment does not shift with the box timezone or DST on BSD/macOS date. A naive
+# timestamp is read in the box's local timezone, as before.
 to_epoch() {
   local v="$1"
   if [[ "$v" =~ ^[0-9]+$ ]]; then printf '%s' "$v"; return 0; fi
-  if date -d "$v" +%s >/dev/null 2>&1; then date -d "$v" +%s; return 0; fi
-  local fmt
-  for fmt in "%Y-%m-%dT%H:%M:%S" "%Y-%m-%dT%H:%M" "%Y-%m-%d %H:%M:%S" "%Y-%m-%d"; do
-    if date -j -f "$fmt" "${v%%[+-][0-9][0-9]:[0-9][0-9]}" +%s >/dev/null 2>&1; then
-      date -j -f "$fmt" "${v%%[+-][0-9][0-9]:[0-9][0-9]}" +%s; return 0
-    fi
-  done
-  return 1
+  python3 -c '
+import datetime, sys
+s = sys.argv[1].strip()
+if s.endswith(("Z", "z")):
+    s = s[:-1] + "+00:00"
+try:
+    dt = datetime.datetime.fromisoformat(s)
+except ValueError:
+    sys.exit(1)
+if dt.tzinfo is None:
+    dt = dt.astimezone()
+print(int(dt.timestamp()))
+' "$v" 2>/dev/null
 }
 
 # URL-encode a single component (non-secret inputs only).
@@ -350,6 +362,33 @@ ledger_field() {
   local file="$1" key="$2"
   [ -f "$file" ] || { printf ''; return 0; }
   json_field "$key" < "$file"
+}
+
+# Look for the episode carrying this job's marker in an episodes list on stdin
+# (arg1 = marker). Prints one tab-separated line: id, status, permalink_url,
+# episode_number for the first match; prints nothing when none matches.
+existing_job_episode() {
+  python3 -c '
+import json, sys
+marker = sys.argv[1]
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+eps = d.get("episodes") if isinstance(d, dict) else None
+if not isinstance(eps, list):
+    sys.exit(0)
+for ep in eps:
+    if not isinstance(ep, dict):
+        continue
+    blob = str(ep.get("content") or "") + "\n" + str(ep.get("title") or "")
+    if marker not in blob:
+        continue
+    print("\t".join([str(ep.get("id") or ""), str(ep.get("status") or ""),
+                     str(ep.get("permalink_url") or ""), str(ep.get("episode_number") or "")]))
+    sys.exit(0)
+sys.exit(0)
+' "$1"
 }
 
 # U2.4 (2026-08-04, master plan unit 2.4): a job that was advanced with
@@ -509,8 +548,10 @@ http_request() {
       return 1
     fi
     # Transient error (429/5xx/network): retry with bounded backoff until the
-    # retry budget is exhausted.
-    if [ "$attempt" -ge "$RETRIES" ]; then return 1; fi
+    # retry budget is exhausted. Callers that must never be retried (episode
+    # create: a lost response is an unknown result that may have created the
+    # episode already) set HTTP_MAX_ATTEMPTS=1 for the single call.
+    if [ "$attempt" -ge "${HTTP_MAX_ATTEMPTS:-$RETRIES}" ]; then return 1; fi
     delay="$(backoff_delay "$attempt")"
     log "attempt ${attempt}/${RETRIES} for ${method} $(redact "${url%%\?*}") returned HTTP ${RESP_CODE:-000} (transient); retrying in ${delay}s"
     sleep "$delay"
@@ -683,12 +724,15 @@ proxy_media_probe() {
 # Build the webhook payload contract v2 JSON body (S58 spec Section 3). Never
 # sends a Podbean credential, a GHL token, an operator secret, or an episode
 # number ("Never sent" list, Section 3) - n8n computes the episode number
-# server-side from the roster-routed channel.
+# server-side from the roster-routed channel. When the request names a show
+# (--show-name) the body also carries show_slug for the channel guard's show
+# check; without a named show the field is omitted and older requests are
+# unchanged.
 build_proxy_payload() {
   python3 -c '
-import json, sys
+import json, re, sys
 (podcast_id, last_name, email, first_name, title, description, audio_url,
- image_url, publish_date, idem_key, speaker, source, episode_type) = sys.argv[1:14]
+ image_url, publish_date, idem_key, speaker, source, episode_type, show_name) = sys.argv[1:15]
 d = {
     "contract_version": "2",
     "podcast_id": podcast_id,
@@ -708,11 +752,16 @@ if first_name:
     d["client_first_name"] = first_name
 if speaker:
     d["speaker"] = speaker
+# Name the show so the publisher-side channel guard can verify the row binding;
+# omitted when the request names no show (older requests keep working).
+show_slug = re.sub(r"[^a-z0-9]+", "_", (show_name or "").strip().lower()).strip("_").upper()
+if show_slug:
+    d["show_slug"] = show_slug
 print(json.dumps(d))
 ' "$PODBEAN_PODCAST_ID" "$PODCAST_CLIENT_LAST_NAME" "$PODCAST_CLIENT_EMAIL" \
   "${PODCAST_CLIENT_FIRST_NAME:-}" "$FINAL_TITLE" "$DESCRIPTION" "$AUDIO_URL" \
   "$IMAGE_URL" "$PROXY_PUBLISH_DATE" "$JOB_ID" "${SPEAKER:-}" "skill58-step15" \
-  "${EPISODE_TYPE:-full}"
+  "${EPISODE_TYPE:-full}" "${CHANNEL_SHOW:-}"
 }
 
 # proxy_request URL BODY: POST BODY to URL with the shared header token. Sets
@@ -732,6 +781,18 @@ proxy_request() {
     RESP_CODE="${out##*$'\n'}"
     RESP_BODY="${out%$'\n'*}"
     if [ -z "$RESP_CODE" ] || [ "$RESP_CODE" = "000" ] || [ "$RESP_CODE" = "429" ] || [[ "$RESP_CODE" =~ ^5[0-9][0-9]$ ]]; then
+      # A publish that reached Podbean and then failed its read-back is an
+      # UNKNOWN outcome. Never retry it blindly: a second request could create
+      # a duplicate episode. Return the reply for the caller to report.
+      if [ "$RESP_CODE" = "500" ]; then
+        local unknown_reason
+        unknown_reason="$(printf '%s' "$RESP_BODY" | proxy_field reason)"
+        case "$unknown_reason" in
+          publish_readback_failed|publish_outcome_unknown)
+            log "publish-proxy returned HTTP 500 ${unknown_reason}: publish outcome is unknown; not retrying"
+            return 0 ;;
+        esac
+      fi
       if [ "$attempt" -ge 2 ]; then return 0; fi
       log "publish-proxy attempt ${attempt} returned HTTP ${RESP_CODE:-000}; retrying once (same idempotency_key)"
       sleep 1
@@ -803,6 +864,23 @@ emit_result() {
 
 # JSON string escaper for values we place into the emitted result.
 jstr() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "${1:-}"; }
+
+# Report an UNKNOWN publish outcome and stop. The episode may exist on the
+# channel, so nothing is retried here: status is "unknown", retry is false and
+# the distinct exit code tells callers not to re-queue it as transient.
+emit_unknown_outcome() {
+  local reason="$1" rolled="$2" episode_id="$3" episode_number="$4" detail="$5"
+  local rolled_json=false num_json=null
+  [ "$rolled" = "true" ] && rolled_json=true
+  [[ "$episode_number" =~ ^[0-9]+$ ]] && num_json="$episode_number"
+  if [ "$rolled_json" = "true" ]; then
+    log "publish-proxy: publish outcome is UNKNOWN (${reason}): rollback to draft was confirmed; episode ${episode_id:-unknown} is not live; not retrying"
+  else
+    log "publish-proxy: publish outcome is UNKNOWN (${reason}): rollback was NOT confirmed; episode ${episode_id:-unknown} may still be public; not retrying"
+  fi
+  emit_result "{\"status\":\"unknown\",\"idempotent_skip\":false,\"reason\":$(jstr "$reason"),\"outcome\":\"unknown\",\"episode_id\":$(jstr "$episode_id"),\"episode_number\":${num_json},\"rolled_back\":${rolled_json},\"detail\":$(jstr "$detail"),\"retry\":false}"
+  exit "$EXIT_UNKNOWN"
+}
 
 # ------------------------------------------------------- idempotency and test --
 # Ledger-driven skip: the single most important guard for Step 15. A crash and
@@ -1009,6 +1087,10 @@ if [ "$PROXY_MODE" = "1" ]; then
   # NO status field, so n8n would publish LIVE no matter what was asked here.
   # Refusing beats silently going live; use --dry-run or --test instead.
   if [ "$DRAFT_MODE" = "1" ] || [ "$STATUS_OVERRIDE" = "draft" ]; then die "--draft / --status draft are refused in publish-proxy mode: the n8n proxy has no draft field and would publish live; use --dry-run or --test"; fi
+  # Fail closed on a private or premium request: the publish-proxy contract v2
+  # payload has no type field and the workflow creates every episode as
+  # type=public, so a non-public request would silently publish publicly.
+  if [ "$EP_TYPE" != "public" ]; then die "--type ${EP_TYPE} is refused in publish-proxy mode: the n8n proxy publishes every episode as public; use broker or local mode for a private episode"; fi
   # -------------------------------------------------------- publish-proxy ----
   # Identity comes from the per-box env set by S58-U15 (never a CLI flag - the
   # operator provisions these once per box from the roster; the skill never
@@ -1200,8 +1282,17 @@ print(json.dumps(d))
     exit 0
   fi
 
+  PROXY_REASON="$(printf '%s' "$RESP_BODY" | proxy_field reason)"
+  PROXY_OUTCOME="$(printf '%s' "$RESP_BODY" | proxy_field outcome)"
+  if [ "$PROXY_REASON" = "publish_readback_failed" ] || [ "$PROXY_REASON" = "publish_outcome_unknown" ] || [ "$PROXY_OUTCOME" = "unknown" ]; then
+    emit_unknown_outcome "${PROXY_REASON:-publish_outcome_unknown}" \
+      "$(printf '%s' "$RESP_BODY" | proxy_field rolled_back)" \
+      "$(printf '%s' "$RESP_BODY" | proxy_field episode_id)" \
+      "$(printf '%s' "$RESP_BODY" | proxy_field episode_number)" \
+      "$(printf '%s' "$RESP_BODY" | proxy_field detail)"
+  fi
+
   if [ "$RESP_CODE" = "403" ]; then
-    PROXY_REASON="$(printf '%s' "$RESP_BODY" | proxy_field reason)"
     if [ "$PROXY_REASON" = "not_in_good_standing" ]; then
       log "publish-proxy refused: not in good standing"
       emit_result "{\"status\":\"blocked\",\"reason\":\"not_in_good_standing\"}"
@@ -1211,7 +1302,10 @@ print(json.dumps(d))
   fi
 
   if [ "$RESP_CODE" = "409" ]; then
-    die "publish-proxy: another request for this idempotency_key is already in_flight (HTTP 409); retry later with the same --job-id"
+    if [ "$PROXY_REASON" = "in_flight" ]; then
+      die "publish-proxy: another request for this idempotency_key is already in_flight (HTTP 409); retry later with the same --job-id"
+    fi
+    die "publish-proxy refused (HTTP 409: ${PROXY_REASON:-unknown_409}): $(redact "$RESP_BODY")"
   fi
 
   if [ "$RESP_CODE" = "422" ]; then
@@ -1326,13 +1420,21 @@ else
 fi
 
 # ------------------------------------------------------- episode numbering ----
+# ID53: a stable job marker goes into the episode description at create time,
+# so a retry after a lost create response can find the same job's episode in
+# the channel before creating another one. No marker without a job id.
+EPISODE_JOB_MARKER=""
+if [ -n "$JOB_ID" ] && [ "$DRAFT_MODE" != "1" ]; then EPISODE_JOB_MARKER="podcast-job:${JOB_ID}"; fi
 log "reading current episode count for numbering"
-if ! http_request GET "$PODBEAN_API/episodes?access_token=${ACCESS_TOKEN}&offset=0&limit=1"; then
+# Fetch a page of recent episodes once: it gives the total for numbering and
+# the rows the before-create job-marker lookup scans.
+if ! http_request GET "$PODBEAN_API/episodes?access_token=${ACCESS_TOKEN}&offset=0&limit=${PODBEAN_EPISODE_LOOKUP_LIMIT:-50}"; then
   if is_transient_code "$RESP_CODE"; then
     die_transient "could not list episodes for numbering (HTTP ${RESP_CODE:-000}) after ${RETRIES} attempts: $(redact "$RESP_BODY")"
   fi
   die "could not list episodes for numbering (HTTP ${RESP_CODE:-000}): $(redact "$RESP_BODY")"
 fi
+EPISODES_JSON="$RESP_BODY"
 # The n8n publish workflow reads .total from this endpoint -- Podbean's API
 # returns the total episode count under 'total' (count is the page size).
 EPISODE_COUNT="$(printf '%s' "$RESP_BODY" | json_field total)"
@@ -1373,6 +1475,33 @@ if [ -n "$ROSTER_EPISODE_COUNT" ]; then
   fi
 fi
 
+# ------------------------------------- ID53: look for the same job's episode --
+# Before creating anything, look in the channel for an episode carrying this
+# job's marker (an earlier run that reached Podbean but lost its response). A
+# live or scheduled match is reused instead of creating a duplicate; a match
+# that is not live is refused. Never runs for --draft verification.
+FOUND_EXISTING_EPISODE=0
+if [ "$DRAFT_MODE" != "1" ] && [ -n "$EPISODE_JOB_MARKER" ]; then
+  _existing="$(printf '%s' "$EPISODES_JSON" | existing_job_episode "$EPISODE_JOB_MARKER")"
+  if [ -n "$_existing" ]; then
+    IFS=$'\t' read -r _ex_id _ex_status _ex_permalink _ex_number <<< "$_existing"
+    case "$_ex_status" in
+      publish|future)
+        [ -n "$_ex_permalink" ] || die "the same job's episode already exists (episode ${_ex_id}) but carries no permalink; refusing to create another episode"
+        log "same job episode already exists in the channel (episode ${_ex_id}, status ${_ex_status}); reusing its permalink instead of creating a duplicate"
+        PERMALINK="$_ex_permalink"
+        EPISODE_ID="$_ex_id"
+        [[ "$_ex_number" =~ ^[0-9]+$ ]] && EPISODE_NUMBER="$_ex_number"
+        FOUND_EXISTING_EPISODE=1
+        ;;
+      *)
+        die "the same job's episode already exists (episode ${_ex_id}, status ${_ex_status:-unknown}) but is not live; refusing to create another episode. Resolve the existing episode first."
+        ;;
+    esac
+  fi
+fi
+EPISODES_JSON=""
+
 # ------------------------------------------------- authorize and upload media --
 # uploadAuthorize returns a presigned url plus the file_key that becomes the
 # media_key (audio) or logo_key (cover). The bytes are PUT to the presigned url.
@@ -1399,6 +1528,8 @@ if [ "$DRY_RUN" = "1" ]; then
   exit 0
 fi
 
+MEDIA_KEY=""; LOGO_KEY=""
+if [ "$FOUND_EXISTING_EPISODE" != "1" ]; then
 AUDIO_CT="$(content_type_for "$AUDIO")"
 log "authorizing and uploading audio (${AUDIO_CT})"
 MEDIA_KEY="$(upload_file "$AUDIO" "$AUDIO_CT")" || die "audio upload to Podbean failed"
@@ -1427,10 +1558,18 @@ LOGO_KEY="$(upload_file "$COVER" "$COVER_CT")" || die "cover upload to Podbean f
 assert_not_waived "$JOB_ID" "${STATE_WRITER:-$SCRIPT_DIR/podcast_state.py}" "broker/local publish"
 
 log "creating episode ${EPISODE_NUMBER} on the client's channel (Channel ID ${PODBEAN_PODCAST_ID})"
+# The job marker rides in an invisible HTML comment at the end of the show
+# notes so a later run can find this job's episode before creating another.
+CREATE_CONTENT="$DESCRIPTION"
+if [ -n "$EPISODE_JOB_MARKER" ]; then
+  CREATE_CONTENT="${DESCRIPTION}
+
+<!-- ${EPISODE_JOB_MARKER} -->"
+fi
 create_args=(
   --data-urlencode "podcast_id=${PODBEAN_PODCAST_ID}"
   --data-urlencode "title=${FINAL_TITLE}"
-  --data-urlencode "content=${DESCRIPTION}"
+  --data-urlencode "content=${CREATE_CONTENT}"
   --data-urlencode "status=${PUBLISH_STATUS}"
   --data-urlencode "type=${EP_TYPE}"
   --data-urlencode "media_key=${MEDIA_KEY}"
@@ -1439,15 +1578,19 @@ create_args=(
 [ -n "$LOGO_KEY" ]         && create_args+=( --data-urlencode "logo_key=${LOGO_KEY}" )
 [ -n "$PUBLISH_TIMESTAMP" ] && create_args+=( --data-urlencode "publish_timestamp=${PUBLISH_TIMESTAMP}" )
 
-if ! http_request POST "$PODBEAN_API/episodes?access_token=${ACCESS_TOKEN}" "${create_args[@]}"; then
+# Single attempt: an episode create is never retried blindly inside this call.
+# A lost response is an unknown result; the next run looks for the job marker
+# in the channel first (see the ID53 lookup above) instead of duplicating.
+if ! HTTP_MAX_ATTEMPTS=1 http_request POST "$PODBEAN_API/episodes?access_token=${ACCESS_TOKEN}" "${create_args[@]}"; then
   if is_transient_code "$RESP_CODE"; then
-    die_transient "episode create failed after ${RETRIES} attempts (HTTP ${RESP_CODE:-000}): $(redact "$RESP_BODY")"
+    die_transient "episode create failed or its response was lost (HTTP ${RESP_CODE:-000}); not retried to avoid a duplicate episode. Re-run to look for the existing episode first: $(redact "$RESP_BODY")"
   fi
   die "episode create failed (HTTP ${RESP_CODE:-000}): $(redact "$RESP_BODY")"
 fi
 
 PERMALINK="$(printf '%s' "$RESP_BODY" | json_field episode permalink_url)"
 EPISODE_ID="$(printf '%s' "$RESP_BODY" | json_field episode id)"
+fi
 
 # U044: draft mode - the episode was created with status=draft, so it is NOT on
 # the live feed. Verify it (fetch it back to prove the full upload+create path
@@ -1459,9 +1602,15 @@ if [ "$DRAFT_MODE" = "1" ]; then
   RESP_BODY=""
   log "draft mode: verifying draft episode ${EPISODE_ID} (fetch-back) before deletion"
   DRAFT_STATUS=""
+  DRAFT_VERIFIED=false
   if http_request GET "$PODBEAN_API/episodes/${EPISODE_ID}?access_token=${ACCESS_TOKEN}"; then
     DRAFT_STATUS="$(printf '%s' "$RESP_BODY" | json_field episode status)"
-    log "draft verified: episode ${EPISODE_ID} status=${DRAFT_STATUS:-unknown}"
+    if [ "$DRAFT_STATUS" = "draft" ]; then
+      DRAFT_VERIFIED=true
+      log "draft verified: episode ${EPISODE_ID} status=draft"
+    else
+      log "warning: draft fetch-back returned status=${DRAFT_STATUS:-unknown}, not draft"
+    fi
   else
     log "warning: draft fetch-back failed (HTTP ${RESP_CODE:-000}); proceeding to delete"
   fi
@@ -1474,8 +1623,21 @@ if [ "$DRAFT_MODE" = "1" ]; then
     log "warning: draft episode ${EPISODE_ID} could not be deleted (HTTP ${RESP_CODE:-000}); manual cleanup may be needed"
   fi
   RESP_BODY=""
-  emit_result "{\"status\":\"draft-verified\",\"idempotent_skip\":false,\"draft\":true,\"episode_id\":$(jstr "$EPISODE_ID"),\"episode_number\":${EPISODE_NUMBER},\"episode_title\":$(jstr "$FINAL_TITLE"),\"publish_status\":\"draft\",\"draft_status\":$(jstr "$DRAFT_STATUS"),\"deleted\":${DRAFT_DELETED}}"
-  exit 0
+  if [ "$DRAFT_VERIFIED" = "true" ] && [ "$DRAFT_DELETED" = "true" ]; then
+    emit_result "{\"status\":\"draft-verified\",\"idempotent_skip\":false,\"draft\":true,\"episode_id\":$(jstr "$EPISODE_ID"),\"episode_number\":${EPISODE_NUMBER},\"episode_title\":$(jstr "$FINAL_TITLE"),\"publish_status\":\"draft\",\"draft_status\":$(jstr "$DRAFT_STATUS"),\"deleted\":${DRAFT_DELETED}}"
+    exit 0
+  fi
+  # A draft run that could not prove the draft or could not delete it is not a
+  # verified run: report it truthfully and exit nonzero so no caller reads a
+  # false pass.
+  DRAFT_REASON=""
+  [ "$DRAFT_VERIFIED" = "true" ] || DRAFT_REASON="draft_not_verified"
+  if [ "$DRAFT_DELETED" != "true" ]; then
+    [ -n "$DRAFT_REASON" ] && DRAFT_REASON="${DRAFT_REASON}_and_delete_failed" || DRAFT_REASON="draft_delete_failed"
+  fi
+  log "ERROR: draft verification failed (${DRAFT_REASON}) for episode ${EPISODE_ID} (status=${DRAFT_STATUS:-unknown}, deleted=${DRAFT_DELETED})"
+  emit_result "{\"status\":\"draft-failed\",\"idempotent_skip\":false,\"draft\":true,\"reason\":$(jstr "$DRAFT_REASON"),\"episode_id\":$(jstr "$EPISODE_ID"),\"episode_number\":${EPISODE_NUMBER},\"episode_title\":$(jstr "$FINAL_TITLE"),\"publish_status\":\"draft\",\"draft_status\":$(jstr "$DRAFT_STATUS"),\"deleted\":${DRAFT_DELETED}}"
+  exit 1
 fi
 
 [ -n "$PERMALINK" ] || die "episode created but no permalink_url returned (HTTP ${RESP_CODE}): $(redact "$RESP_BODY")"
@@ -1520,6 +1682,8 @@ elif [ -n "$JOB_ID" ]; then
 fi
 
 # ------------------------------------------------------------------- result ----
-emit_result "{\"status\":\"published\",\"idempotent_skip\":false,\"permalink_url\":$(jstr "$PERMALINK"),\"episode_id\":$(jstr "$EPISODE_ID"),\"episode_number\":${EPISODE_NUMBER},\"episode_title\":$(jstr "$FINAL_TITLE"),\"publish_status\":$(jstr "$PUBLISH_STATUS"),\"publish_timestamp\":$( [ -n "$PUBLISH_TIMESTAMP" ] && printf '%s' "$PUBLISH_TIMESTAMP" || printf 'null' ),\"mp3_media_key\":$(jstr "${MEDIA_KEY:-}"),\"cover_image_key\":$(jstr "${LOGO_KEY:-}")}"
+IDEMPOTENT_SKIP_JSON=false
+[ "$FOUND_EXISTING_EPISODE" = "1" ] && IDEMPOTENT_SKIP_JSON=true
+emit_result "{\"status\":\"published\",\"idempotent_skip\":${IDEMPOTENT_SKIP_JSON},\"permalink_url\":$(jstr "$PERMALINK"),\"episode_id\":$(jstr "$EPISODE_ID"),\"episode_number\":${EPISODE_NUMBER},\"episode_title\":$(jstr "$FINAL_TITLE"),\"publish_status\":$(jstr "$PUBLISH_STATUS"),\"publish_timestamp\":$( [ -n "$PUBLISH_TIMESTAMP" ] && printf '%s' "$PUBLISH_TIMESTAMP" || printf 'null' ),\"mp3_media_key\":$(jstr "${MEDIA_KEY:-}"),\"cover_image_key\":$(jstr "${LOGO_KEY:-}")}"
 exit 0
 fi
