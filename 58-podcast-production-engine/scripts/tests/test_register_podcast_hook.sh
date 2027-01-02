@@ -586,6 +586,19 @@ if run_script 0 env PODCAST_INTAKE_HOOK_SECRET=synthetic-fixture-secret \
   printf '%s' "$TPL" | grep -q 'record-show-notes' || ok=1
   check "hook mapping: messageTemplate carries {{.}} and drives checkpointed handler/step worker" "$ok"
 
+  # A podcast event result has its own exact branch: handled, deferred or
+  # duplicate stops there with no episode step and no message; any other answer
+  # stops and raises the operator alert path like the survey error branch. The
+  # survey instructions stay present word for word.
+  ok=0
+  FLAT="$(printf '%s' "$TPL" | tr '\n' ' ' | tr -s ' ')"
+  printf '%s' "$FLAT" | grep -q 'podcast event' || ok=1
+  printf '%s' "$FLAT" | grep -q 'handled, deferred or duplicate' || ok=1
+  printf '%s' "$FLAT" | grep -q 'STOP here: start no episode steps and message nobody' || ok=1
+  printf '%s' "$FLAT" | grep -q 'On any other answer, STOP and raise the operator alert path; do not retry blind' || ok=1
+  printf '%s' "$TPL" | grep -q 'continue to step 4 using its job_id' || ok=1
+  check "hook mapping: messageTemplate gives podcast events an exact branch" "$ok"
+
   # hooks ingress on, and ONE secret across both surfaces.
   ok=0
   [ "$(jq -r '.hooks.enabled' "$CFG")" = "true" ] || ok=1
