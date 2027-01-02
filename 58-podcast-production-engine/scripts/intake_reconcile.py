@@ -5,9 +5,11 @@ Read-only Convert and Flow check. It lists submitted surveys for the client's
 location in the last --days days, keeps only surveys whose names start with
 "ZHC Podcast Intake" and are not marked as a backup, leaves out partial
 submissions, and matches each one to a job. When the check cannot finish it
-reports checked false and status unknown,
-carries last_success and last_confirmed_missing_count forward from the last
-result file, and writes no zero count.
+reports checked false and status unknown, carries last_success and
+last_confirmed_missing_count forward from the last result file, and writes no
+zero count. The tenant capability record is read from
+GHL_PUBLIC_CAPABILITIES_FILE when set, else the box record the client setup
+kit writes beside the job database.
 
 Run by the smoke test and the monitor with --json. It refuses to run as root.
 No token, location id or client name is printed.
@@ -36,6 +38,7 @@ SUBMISSION_LIST_KEYS = ("submissions", "surveySubmissions", "survey_submissions"
 SURVEY_LIST_KEYS = ("surveys",)
 RESULT_NAME = "intake-reconcile.json"
 CASES_NAME = "intake-open-cases.json"
+CAPABILITY_RECORD_NAME = "ghl-public-capabilities.json"
 DEFAULT_DAYS = 3
 DEFAULT_STALE_MINUTES = 1560
 MAX_RUNTIME_SECONDS = 90.0
@@ -243,6 +246,16 @@ def _db_path():
     return os.path.join(home, ".openclaw", "podcast-engine", "podcast-engine.db")
 
 
+def _capability_record_path():
+    """GHL_PUBLIC_CAPABILITIES_FILE when set, else the box record beside the
+    job database when it exists (None keeps Skill 44's engine default)."""
+    env = os.environ.get("GHL_PUBLIC_CAPABILITIES_FILE", "").strip()
+    if env:
+        return os.path.abspath(os.path.expanduser(env))
+    box = os.path.join(os.path.dirname(os.path.abspath(_db_path())), CAPABILITY_RECORD_NAME)
+    return box if os.path.isfile(box) else None
+
+
 def _jobindex_dir():
     env = os.environ.get("PODCAST_JOBINDEX_DIR", "").strip()
     if env:
@@ -428,7 +441,7 @@ def _make_ctx(location, deadline):
             return None, "location credential missing"
         return None, "credential resolution failed"
     try:
-        gate = load_capability_record(tenant=location)
+        gate = load_capability_record(tenant=location, path=_capability_record_path())
         recorder = RecordingTransport(RequestsTransport(opener=_browser_opener()))
         adapter = PublicGhlAdapter(
             auth=auth, transport=recorder, capability=gate, default_timeout_s=15.0,

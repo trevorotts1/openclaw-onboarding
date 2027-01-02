@@ -194,5 +194,108 @@ class ShareFieldsTests(_Case):
         )
 
 
+class SurveyReadsTests(_Case):
+    """The lost-survey reads are verified through Skill 44 before a record is written."""
+
+    LOCATION = "unit-test-location-0001"
+
+    def setUp(self):
+        super().setUp()
+        self.state = os.path.join(self.dir, "state")
+        os.makedirs(self.state)
+        self.record_path = os.path.join(self.state, "box-capabilities.json")
+        patcher = mock.patch.dict(os.environ, {
+            "GHL_PUBLIC_CAPABILITIES_FILE": self.record_path,
+            "PODCAST_DB_PATH": os.path.join(self.state, "podcast-engine.db"),
+        })
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _ctx(self):
+        return {
+            "values": {"client": {"location_id": self.LOCATION}},
+            "receipts": self.receipts,
+        }
+
+    def _verified_rows(self):
+        return {
+            operation_id: {
+                "contract_verified": True,
+                "adapter_built": True,
+                "offline_tests_passed": True,
+                "read_verified": True,
+                "canary_verified": False,
+                "enabled": True,
+                "activation": "VERIFIED",
+                "provisional": False,
+            }
+            for operation_id in SF.SURVEY_READ_OPS
+        }
+
+    def test_verified_reads_write_a_record_skill44_loads_for_this_location_only(self):
+        rows = self._verified_rows()
+        with mock.patch.object(SF, "_verify_survey_reads", return_value=(rows, "")):
+            status, _note = SF._run_survey_reads(self._ctx())
+        self.assertEqual(status, "OK")
+        self.assertTrue(os.path.isfile(self.record_path))
+        gate = SF._capability_gate(self.LOCATION, self.record_path)
+        self.assertIsNotNone(gate)
+        for operation_id in SF.SURVEY_READ_OPS:
+            self.assertTrue(gate.get(operation_id).enabled, operation_id)
+        other = SF._capability_gate("unit-test-other-tenant-02", self.record_path)
+        self.assertIsNotNone(other)
+        self.assertFalse(other.get("surveys.list").enabled)
+
+    def test_second_run_reads_back_the_record_without_rewriting(self):
+        rows = self._verified_rows()
+        with mock.patch.object(SF, "_verify_survey_reads", return_value=(rows, "")):
+            SF._run_survey_reads(self._ctx())
+            status, note = SF._run_survey_reads(self._ctx())
+        self.assertEqual(status, "OK")
+        self.assertIn("already carries", note)
+
+    def test_failed_verification_reports_the_check_not_working_and_writes_no_record(self):
+        with mock.patch.object(
+            SF, "_verify_survey_reads",
+            return_value=(None, "surveys.list answered HTTP 403"),
+        ):
+            status, note = SF._run_survey_reads(self._ctx())
+        self.assertEqual(status, "FAIL")
+        self.assertIn("lost survey check is not working", note)
+        self.assertFalse(os.path.exists(self.record_path))
+
+    def test_missing_skill44_engine_is_a_verification_failure(self):
+        with mock.patch.object(SF, "_public_engine_root", return_value=None):
+            rows, why = SF._verify_survey_reads(self.LOCATION)
+        self.assertIsNone(rows)
+        self.assertIn("Skill 44", why)
+
+    def test_record_path_defaults_beside_the_job_database(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("GHL_PUBLIC_CAPABILITIES_FILE", None)
+            os.environ["PODCAST_DB_PATH"] = os.path.join(
+                self.dir, "box", "podcast-engine.db"
+            )
+            self.assertEqual(
+                SF._capability_record_path(),
+                os.path.join(self.dir, "box", "ghl-public-capabilities.json"),
+            )
+        self.assertEqual(SF._capability_record_path(), os.path.abspath(self.record_path))
+
+    def test_step_runs_right_after_share_fields(self):
+        steps = SF.build_steps({
+            "client": {
+                "slug": "unit-test-client",
+                "email": "unit-test-client-email",
+                "time_zone": "America/New_York",
+                "location_id": self.LOCATION,
+            },
+            "shows": [{"slug": "UNIT_TEST", "expected_channel": "unit-test-channel-01"}],
+        })
+        ids = [step["id"] for step in steps]
+        start = ids.index("share_fields")
+        self.assertEqual(ids[start:start + 2], ["share_fields", "survey_reads"])
+
+
 if __name__ == "__main__":
     unittest.main()

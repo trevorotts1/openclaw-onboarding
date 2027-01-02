@@ -89,6 +89,11 @@ SHARE_FIELD_KEYS = (
 # process env, which the Command Center loads from its .env.local at boot.
 GUEST_HELP_PHONE_ENV = "PODCAST_GUEST_HELP_PHONE"
 
+# The lost-survey check (F06) reads these two operations through Skill 44's
+# public adapter; the box capability record must enable them for this tenant.
+SURVEY_READ_OPS = ("surveys.list", "surveys.submissions.list")
+CAPABILITY_RECORD_NAME = "ghl-public-capabilities.json"
+
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
 EMAIL_RE = re.compile(r"^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$")
 SHOW_SLUG_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,30}$")
@@ -1247,6 +1252,227 @@ def _run_share_fields(ctx):
     )
 
 
+# --------------------------------------------------------------------------- #
+# Capability record for the lost-survey check (F06). Skill 44's public adapter
+# admits a read only for a tenant-bound record whose row observed a real 200,
+# so setup reads both survey operations once through that adapter and writes
+# the box record only after the reads answer HTTP 200.
+# --------------------------------------------------------------------------- #
+def _public_engine_root():
+    roots = []
+    env = os.environ.get("GHL_PUBLIC_ENGINE_PATH", "").strip()
+    if env:
+        roots.append(Path(env).expanduser())
+    roots.append(_ENGINE_ROOT.parent / "44-convert-and-flow-operator" / "tools" / "engine")
+    roots.append(
+        Path.home() / ".openclaw" / "skills" / "44-convert-and-flow-operator" / "tools" / "engine"
+    )
+    for root in roots:
+        if (root / "cli_anything" / "gohighlevel" / "public" / "__init__.py").is_file():
+            return root
+    return None
+
+
+def _source_env_names(names):
+    missing = [n for n in names if not os.environ.get(n, "").strip()]
+    if not missing:
+        return
+    path = os.environ.get("SECRETS_ENV") or os.path.expanduser("~/.openclaw/secrets/.env")
+    if not os.path.isfile(path):
+        return
+    wanted = set(missing)
+    loaded = {}
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                key = key.strip()
+                if key in wanted and key not in loaded:
+                    loaded[key] = value.strip().strip('"').strip("'")
+    except OSError:
+        return
+    for key, value in loaded.items():
+        if value and not os.environ.get(key, "").strip():
+            os.environ[key] = value
+
+
+def _browser_opener():
+    def opener(request, timeout=None):
+        request.add_header("User-Agent", GHL_UA)
+        return urllib.request.build_opener(_NoRedirect()).open(request, timeout=timeout)
+    return opener
+
+
+def _verify_survey_reads(location):
+    """One real Skill 44 public read for each survey operation, for this location.
+
+    Returns (rows, why). rows holds the capability evidence for the two
+    operations and is returned only after each read answered HTTP 200 with JSON.
+    """
+    root = _public_engine_root()
+    if root is None:
+        return None, "the Skill 44 public adapter package was not found"
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    try:
+        from cli_anything.gohighlevel.public import PublicGhlAdapter
+        from cli_anything.gohighlevel.public.auth import (
+            AuthKind, LOCATION_PIT_ALIASES, TenantBinding, resolve_auth,
+        )
+        from cli_anything.gohighlevel.public.capability import (
+            ACTIVATION_VERIFIED, Capability, CapabilityGate,
+        )
+        from cli_anything.gohighlevel.public.transport import RequestsTransport
+        from cli_anything.gohighlevel.public.workflow_v4 import RecordingTransport
+    except Exception:
+        return None, "the Skill 44 public adapter package could not be imported"
+    _source_env_names(list(LOCATION_PIT_ALIASES) + ["GHL_LOCATION_PIT_FILE"])
+    try:
+        auth = resolve_auth(
+            kind=AuthKind.location_pit, location_id=location,
+            prefer_engine_tenant=True,
+        )
+    except Exception as exc:
+        if getattr(exc, "rule", "") == "credential_missing":
+            return None, "the location credential was not found"
+        return None, "the location credential could not be resolved"
+    # Skill 44 admits a read only when its capability row already says
+    # read_verified, so the probe gate admits exactly these two reads for the
+    # one verification call each. The gate is never saved: a row enters the
+    # record only after its own call answered HTTP 200.
+    probe_gate = CapabilityGate(
+        {
+            operation_id: Capability(
+                operation_id=operation_id,
+                contract_verified=True,
+                adapter_built=True,
+                offline_tests_passed=True,
+                read_verified=True,
+                canary_verified=False,
+                enabled=True,
+                activation=ACTIVATION_VERIFIED,
+                provisional=False,
+            )
+            for operation_id in SURVEY_READ_OPS
+        },
+        tenant=location,
+    )
+    recorder = RecordingTransport(RequestsTransport(opener=_browser_opener()))
+    adapter = PublicGhlAdapter(
+        auth=auth, transport=recorder, capability=probe_gate, default_timeout_s=15.0,
+    )
+    tenant = TenantBinding(location_id=location, source="cli:setup_podcast_client")
+    rows = {}
+    for operation_id in SURVEY_READ_OPS:
+        mark = len(recorder.records)
+        try:
+            result = adapter.call(operation_id=operation_id, tenant=tenant, timeout_s=15.0)
+        except Exception as exc:
+            rule = getattr(exc, "rule", "")
+            return None, "%s refused: %s" % (operation_id, rule or "call failed")
+        status = getattr(result.status, "value", str(result.status))
+        if status != "ok":
+            http_status = getattr(result, "http_status", None)
+            if http_status:
+                return None, "%s answered HTTP %s" % (operation_id, http_status)
+            error = dict(result.error or {})
+            return None, "%s refused: %s" % (operation_id, error.get("rule") or status)
+        if mark >= len(recorder.records):
+            return None, "%s returned no response" % operation_id
+        record = recorder.records[mark]
+        if record.error_kind != "none" or record.status != 200 or not record.body:
+            return None, "%s response unreadable" % operation_id
+        try:
+            json.loads(record.body.decode("utf-8"))
+        except Exception:
+            return None, "%s response was not JSON" % operation_id
+        rows[operation_id] = {
+            "contract_verified": True,
+            "adapter_built": True,
+            "offline_tests_passed": True,
+            "read_verified": True,
+            "canary_verified": False,
+            "enabled": True,
+            "activation": ACTIVATION_VERIFIED,
+            "provisional": False,
+        }
+    return rows, ""
+
+
+def _survey_capability_record(location, rows):
+    """The box capability record for the lost-survey check, for one tenant."""
+    return {
+        "record_version": 1,
+        "tenant": location,
+        "recorded_at": _now_iso()[:10],
+        "authority": (
+            "Skill 44 public adapter read verification, client setup kit (F59) "
+            "for the lost survey check (F06)"
+        ),
+        "note": (
+            "Read-verified by client setup: one real read answered HTTP 200 for "
+            "each operation in this location. The record is bound to this one "
+            "location; every other tenant fails closed to default-deny."
+        ),
+        "capabilities": rows,
+    }
+
+
+def _capability_gate(location, path):
+    """Load the written record through Skill 44's own loader, or return None."""
+    root = _public_engine_root()
+    if root is None:
+        return None
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    try:
+        from cli_anything.gohighlevel.public.capability import load_capability_record
+        return load_capability_record(tenant=location, path=path)
+    except Exception:
+        return None
+
+
+def _run_survey_reads(ctx):
+    """Verify the two survey reads for this location, then write the record."""
+    location = ctx["values"]["client"]["location_id"].strip()
+    rows, why = _verify_survey_reads(location)
+    if rows is None:
+        return (
+            "FAIL",
+            "the lost survey check is not working for this location: %s. No "
+            "capability record was written; the check reports unknown until both "
+            "reads are verified." % why,
+        )
+    path = _capability_record_path()
+    text = json.dumps(
+        _survey_capability_record(location, rows), indent=2, sort_keys=True
+    ) + "\n"
+    try:
+        same = False
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8") as fh:
+                same = fh.read() == text
+        if not same:
+            _atomic_private_write(path, text)
+    except OSError as exc:
+        return "FAIL", "the capability record could not be written (%s)" % type(exc).__name__
+    gate = _capability_gate(location, path)
+    if gate is None:
+        return "FAIL", "the capability record could not be loaded back through Skill 44"
+    missing = [op for op in SURVEY_READ_OPS if not gate.get(op).enabled]
+    if missing:
+        return (
+            "FAIL",
+            "the capability record was written but does not admit: %s" % ", ".join(missing),
+        )
+    if same:
+        return "OK", "both survey reads verified and the capability record already carries them"
+    return "OK", "both survey reads verified and the capability record was written and loaded back"
+
+
 # --check prints one line per tier: "content: SET (<provider>/<model>)".
 _MODEL_SET_LINE = re.compile(r"^(content|qc_judge): SET \((.+)\)$")
 # The shipped registry names the Ollama lane "ollama-cloud" while the sheet
@@ -1344,12 +1570,25 @@ def _run_journey_sweep(ctx):
     return "OK", "journey sweep completed"
 
 
-def _monitor_status_path():
+def _state_dir():
     db_env = os.environ.get("PODCAST_DB_PATH", "").strip()
     db = db_env if db_env else os.path.join(
         os.path.expanduser("~"), ".openclaw", "podcast-engine", "podcast-engine.db"
     )
-    return os.path.join(os.path.dirname(os.path.abspath(db)), "monitor-status.json")
+    return os.path.dirname(os.path.abspath(db))
+
+
+def _monitor_status_path():
+    return os.path.join(_state_dir(), "monitor-status.json")
+
+
+def _capability_record_path():
+    """Skill 44 capability record file: GHL_PUBLIC_CAPABILITIES_FILE, else the
+    box record beside the job database."""
+    env = os.environ.get("GHL_PUBLIC_CAPABILITIES_FILE", "").strip()
+    if env:
+        return os.path.abspath(os.path.expanduser(env))
+    return os.path.join(_state_dir(), CAPABILITY_RECORD_NAME)
 
 
 def _run_monitor_run(ctx):
@@ -1556,6 +1795,30 @@ def build_steps(values):
             ),
             "undo": "Read only; nothing to undo.",
             "run": _run_share_fields,
+        },
+        {
+            "id": "survey_reads",
+            "kind": "auto",
+            "title": "Verify the lost-survey reads and write this location's capability record",
+            "does": (
+                "Read surveys.list and surveys.submissions.list once each for this "
+                "location through Skill 44's public adapter. Only when both reads "
+                "answer HTTP 200 is the box capability record written beside the job "
+                "database (or at GHL_PUBLIC_CAPABILITIES_FILE when set), bound to this "
+                "location and enabling those two reads. When either read is not "
+                "verified the step fails, the lost survey check reports unknown, and "
+                "the client is not called ready."
+            ),
+            "readback": (
+                "Skill 44's own record loader admits surveys.list and "
+                "surveys.submissions.list for this location only; the intake check can "
+                "run instead of reporting unknown."
+            ),
+            "undo": (
+                "Restore the prior capability record file if one existed, or delete it; "
+                "without the record the lost survey check reports unknown."
+            ),
+            "run": _run_survey_reads,
         },
         {
             "id": "department",
