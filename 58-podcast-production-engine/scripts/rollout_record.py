@@ -11,6 +11,11 @@
 #                           env FLEET_STANDING_CLIENT_LABEL)
 #   business_name           the company name saved on the box
 #                           (onboarding-identity.json companyName)
+#   engine_version          the Podcast Production Engine version
+#                           (skill-version.txt beside this script)
+#   onboarding_version      the box skills release stamp (.onboarding-version)
+#   cc_version              the installed Command Center version (version file
+#                           in the Command Center checkout, else package.json)
 #   snapshot_version        the podcast snapshot registry current version
 #                           (config/podcast-snapshot-registry.json)
 #   snapshot_id             the current snapshot id (may be empty)
@@ -28,7 +33,12 @@
 #                           (PODBEAN_PODCAST_ID and PODBEAN_PODCAST_ID_<SHOW>),
 #                           each with show_name, channel_id, env_key, source and
 #                           missing (true when the show has no channel binding)
-#   last_successful_update  the box update stamp (.last-update-check, UTC)
+#   cc_update               last update run's Command Center outcome from
+#                           .onboarding-last-run.json: state (the command-center
+#                           step word), exit_code and finished_at; empty fields
+#                           when no run record exists
+#   last_successful_update  the skills content update stamp (.last-update-check,
+#                           UTC); the Command Center outcome is in cc_update
 #   recorded_at             time this record was written (UTC)
 #   errors                  list of read problems (empty on a clean run)
 #
@@ -257,6 +267,16 @@ def _survey_version():
     return str(version or "").strip()
 
 
+def _engine_version():
+    """Version of the installed Podcast Production Engine (skill-version.txt)."""
+    try:
+        with open(str(_ENGINE_ROOT / "skill-version.txt"), "r", encoding="utf-8") as fh:
+            text = fh.read().strip()
+    except OSError:
+        return ""
+    return text.splitlines()[0].strip() if text else ""
+
+
 def _display_status(raw):
     status = str(raw or "").strip().lower()
     if status == "published":
@@ -452,12 +472,29 @@ def _skills_dirs():
     return out
 
 
-def _last_successful_update():
-    """The update-skills.sh end-of-run stamp beside the installed skills."""
-    # shortcut: reads the .last-update-check stamp update-skills.sh writes after
-    # a passing update; extend when a dedicated rollout update stamp exists.
+CC_APP_DIR_ENV_KEYS = ("CC_APP_DIR", "BLACKCEO_COMMAND_CENTER_ROOT")
+CC_APP_DIR_PATHS = (
+    "~/projects/command-center",
+    "/data/projects/command-center",
+    "~/projects/blackceo-command-center",
+    "/data/projects/blackceo-command-center",
+    "~/projects/mission-control",
+    "~/blackceo-command-center",
+)
+
+
+def _read_json_dict(path):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _stamp_file_first_line(filename):
     for directory in _skills_dirs():
-        path = os.path.join(directory, ".last-update-check")
+        path = os.path.join(directory, filename)
         try:
             with open(path, "r", encoding="utf-8", errors="ignore") as fh:
                 text = fh.read().strip()
@@ -466,6 +503,107 @@ def _last_successful_update():
         if text:
             return text.splitlines()[0].strip()
     return ""
+
+
+def _onboarding_version():
+    """The box skills release stamp (.onboarding-version), when present."""
+    return _stamp_file_first_line(".onboarding-version")
+
+
+def _cc_app_dirs():
+    """Candidate Command Center checkout dirs: the updater marker dir first,
+    then the standard box install paths."""
+    seen, dirs = set(), []
+
+    def add(path):
+        path = os.path.expanduser(str(path or "").strip())
+        if path and path not in seen:
+            seen.add(path)
+            dirs.append(path)
+
+    for directory in _skills_dirs():
+        marker = os.path.join(directory, ".command-center-state")
+        try:
+            with open(marker, "r", encoding="utf-8", errors="ignore") as fh:
+                for line in fh:
+                    if line.startswith("dir="):
+                        add(line.split("=", 1)[1])
+                        break
+        except OSError:
+            pass
+    for key in CC_APP_DIR_ENV_KEYS:
+        add(os.environ.get(key, ""))
+    for path in CC_APP_DIR_PATHS:
+        add(path)
+    add(os.path.join(_config_root(), "command-center"))
+    add("/opt/mission-control")
+    add("/app")
+    return dirs
+
+
+def _is_cc_checkout(directory):
+    pkg = _read_json_dict(os.path.join(directory, "package.json"))
+    if pkg.get("name") == "mission-control":
+        return True
+    try:
+        with open(os.path.join(directory, ".git", "config"), "r",
+                  encoding="utf-8", errors="ignore") as fh:
+            return "command-center" in fh.read().lower()
+    except OSError:
+        return False
+
+
+def _cc_version_at(directory):
+    if not os.path.isdir(directory) or not _is_cc_checkout(directory):
+        return ""
+    try:
+        with open(os.path.join(directory, "version"), "r", encoding="utf-8") as fh:
+            text = fh.read().strip()
+    except OSError:
+        text = ""
+    if text:
+        return text.splitlines()[0].strip()
+    version = str(
+        _read_json_dict(os.path.join(directory, "package.json")).get("version") or ""
+    ).strip()
+    if version and not version.lower().startswith("v"):
+        version = "v" + version
+    return version
+
+
+def _cc_version():
+    """Installed Command Center version from the checkout on the box."""
+    for directory in _cc_app_dirs():
+        version = _cc_version_at(directory)
+        if version:
+            return version
+    return ""
+
+
+def _cc_update():
+    """Last update run's Command Center outcome from .onboarding-last-run.json."""
+    record = {}
+    for directory in _skills_dirs():
+        record = _read_json_dict(os.path.join(directory, ".onboarding-last-run.json"))
+        if record:
+            break
+    steps = record.get("steps") if isinstance(record.get("steps"), dict) else {}
+    state = steps.get("command-center") if isinstance(steps, dict) else ""
+    exit_code = record.get("exit_code")
+    if isinstance(exit_code, bool) or not isinstance(exit_code, int):
+        exit_code = None
+    return {
+        "state": str(state or "").strip(),
+        "exit_code": exit_code,
+        "finished_at": str(record.get("finished_at") or "").strip(),
+    }
+
+
+def _last_successful_update():
+    """The update-skills.sh end-of-run stamp beside the installed skills."""
+    # shortcut: reads the .last-update-check stamp update-skills.sh writes after
+    # a passing update; extend when a dedicated rollout update stamp exists.
+    return _stamp_file_first_line(".last-update-check")
 
 
 def build_record(args):
@@ -494,12 +632,16 @@ def build_record(args):
     record = {
         "client_label": client_label,
         "business_name": business_name,
+        "engine_version": _engine_version(),
+        "onboarding_version": _onboarding_version(),
+        "cc_version": _cc_version(),
         "snapshot_version": snapshot_version,
         "snapshot_id": snapshot_id,
         "survey_version": survey_version,
         "workflows": workflows,
         "show_channel": _show_channel(state_dir),
         "show_channels": _show_channels(state_dir),
+        "cc_update": _cc_update(),
         "last_successful_update": _last_successful_update(),
         "recorded_at": _now_iso(),
         "errors": errors,
