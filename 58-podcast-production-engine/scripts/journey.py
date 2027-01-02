@@ -1684,6 +1684,11 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
     # Handoff 8: link back.
     existing8 = prev_rows.get(8) if prev_rows else None
     existing8_ok = bool(existing8 and existing8.get("state") == "ok")
+    if existing8_ok:
+        prev8_ev = _ev_obj(existing8.get("evidence"))
+        if isinstance(prev8_ev, dict) and prev8_ev.get("proof") == "link_back_artifact":
+            # An ok copied from a link-back artifact alone is not verify-link proof.
+            existing8_ok = False
     mismatch_row = conn.execute(
         "SELECT * FROM podcast_cases WHERE kind = 'link_mismatch' "
         "AND state IN ('open','acknowledged') AND (journey_id = ? OR job_id = ?) "
@@ -1719,11 +1724,14 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
                   "repair failed step 16 Link back", None, "operator")
             b.rows[8]["_case_required"] = True
         elif art16:
+            # The link-back artifact proves step 16 ran, not that the contact
+            # link matches the job permalink: the recorded verify-link ok is
+            # the only proof that closes handoff 8.
             art = art16[-1]
-            ev = {"proof": "link_back_artifact", "sha256": art.get("sha256"),
+            ev = {"proof": "link_back_artifact_only", "sha256": art.get("sha256"),
                   "recorded_at": art.get("recorded_at")}
-            b.add(8, "ok", _ev(ev), art.get("recorded_at"), NEXT_BY_HANDOFF[8],
-                  None, "engine")
+            b.add(8, "unknown", _ev(ev), art.get("recorded_at"),
+                  "verify the episode link in Convert and Flow", None, "operator")
         else:
             b.add(8, "unknown", _ev({"proof": "published_no_link_readback"}), None,
                   "verify the episode link in Convert and Flow", None, "operator")
