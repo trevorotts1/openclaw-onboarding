@@ -82,6 +82,27 @@ with tempfile.TemporaryDirectory(prefix="podcast-interview-harness-") as tmp:
         encoding="utf-8")
     os.environ["PODCAST_ENGINE_STATE_DIR"] = str(state_dir)
     os.environ["SECRETS_ENV"] = str(secrets_env)
+    # Hermetic persona blend bundle for the Step 2 directive resolution.
+    os.environ["PERSONA_FOR_JOB_FIXTURE"] = json.dumps({
+        "persona_id": "fixture-voice", "persona_name": "Fixture Voice",
+        "mode": "blend", "content_task": True, "topic": "Provocative",
+        "resolved_audience": {"source": "confirmed", "candidates": [],
+                              "confidence": "high", "label": "founders",
+                              "ask": None, "confirm_required": False},
+        "confirm_required": False,
+        "voice": {"audience_persona": {"id": "fixture-voice", "why": "fixture"},
+                  "topic_persona": {"id": "fixture-voice", "why": "fixture"},
+                  "collapsed": True, "collapsed_persona_id": "fixture-voice",
+                  "topic_as_task_guidance": True},
+        "blend_directive": ("Write as Fixture Voice. STYLE-INSPIRED, NEVER "
+                            "IMPERSONATION (mandatory, non-removable): adopt the "
+                            "cadence of the named voice as inspiration only."),
+        "task_personas": [], "rationale": {"collapse": "fixture"},
+        "fallbacks": {"default_persona": "blackceo-house-voice"},
+        "catalog_version": "1.3",
+    })
+    # Fix 25: the _test flag is only honoured for the designated test contact.
+    os.environ["PODCAST_TEST_CONTACT_ID"] = "test-contact"
     payload.write_text(json.dumps({"preset": "interview", "_test": True,
                                    "show_name": fixture_show}), encoding="utf-8")
     created = data(state("create", "--client-id", "test-client", "--location-id", "test-location",
@@ -92,6 +113,8 @@ with tempfile.TemporaryDirectory(prefix="podcast-interview-harness-") as tmp:
     # Step 2 is a concrete receipt, then the real writer advances to research.
     assert data(driver("next", "--job-id", job))["step"] == 2
     assert claim(job, 2)["disposition"] == "acquired"
+    blend = data(driver("record-blend", "--job-id", job))
+    assert "STYLE-INSPIRED, NEVER IMPERSONATION" in blend["blend_directive"]
     e2 = TMP / "step2.json"; e2.write_text("{}")
     assert complete(job, 2, e2)["disposition"] == "completed"
     state("advance", "--job-id", job, "--to", "researching")
@@ -123,9 +146,32 @@ with tempfile.TemporaryDirectory(prefix="podcast-interview-harness-") as tmp:
 
     assert data(driver("next", "--job-id", job))["advance_to"] == "in_qc"
     state("advance", "--job-id", job, "--to", "in_qc")
-    assert claim(job, 9)["disposition"] == "acquired"; count(log, "judge")
+    cp9 = data(driver("next", "--job-id", job))["checkpoint"]
+    assert data(state("receipt", "begin", "--job-id", job, "--step", "9",
+                      "--action", cp9["action"],
+                      "--idempotency-key", cp9["idempotency_key"]))["disposition"] == "acquired"; count(log, "judge")
+    mech9 = TMP / "step-9-mechanical.json"
+    mech9.write_text(json.dumps({"pass": True, "failures": [],
+                                 "true_spoken_word_count": 1400,
+                                 "target_words": [980, 2100]}), encoding="utf-8")
+    rubric9 = {key: 9 for key in (
+        "authorial_voice_fidelity", "arc_execution", "persuasion_mechanics",
+        "opening_power", "closing_power", "captivation_throughout",
+        "fidelity_to_respondent", "research_integration_quality",
+        "delivery_craft", "audio_direction_quality")}
+    judge9 = TMP / "step-9-judge.json"
+    judge9.write_text(json.dumps({
+        "model": "fake-judge",
+        "text": json.dumps({"pass": True, "rubric": rubric9, "issues": []}),
+    }), encoding="utf-8")
+    verdict9 = data(driver("record-qc", "--job-id", job, "--mechanical", mech9,
+                           "--judge", judge9))
+    assert verdict9["pass"] is True
     qc = TMP / "qc.json"; qc.write_text("{}")
-    complete(job, 9, qc)
+    assert data(state("receipt", "complete", "--job-id", job, "--step", "9",
+                      "--action", cp9["action"],
+                      "--idempotency-key", cp9["idempotency_key"],
+                      "--result-file", str(qc)))["disposition"] == "completed"
     state("advance", "--job-id", job, "--to", "generating_art")
     assert claim(job, 10)["disposition"] == "acquired"; count(log, "cover")
     cover = TMP / "cover.json"; cover.write_text("{}")
@@ -172,6 +218,7 @@ with tempfile.TemporaryDirectory(prefix="podcast-interview-harness-") as tmp:
     fake.write_text("""import json, os, sys\nlog=os.environ['PODCAST_HARNESS_LOG']\na=json.loads(open(log).read()) if os.path.exists(log) else []\na.append(sys.argv[1]); open(log,'w').write(json.dumps(a))\nprint(json.dumps({'status':'ok','read_back_pass':True,'verified':True,'workflows':{'04':{'eligible':True},'06':{'verified':True}}}))\n""", encoding="utf-8")
     env = dict(os.environ, PODCAST_HARNESS_LOG=str(log),
                PODCAST_FIELD_LAYER_CMD="%s %s field" % (sys.executable, fake),
+               PODCAST_DELIVERY_CHECK_CMD="%s %s verify" % (sys.executable, fake),
                PODCAST_ENROLLMENT_CMD="%s %s enroll" % (sys.executable, fake))
     step16_order = data(driver("next", "--job-id", job))
     assert step16_order["step"] == 16 and " link-back --job-id " in step16_order["command"]

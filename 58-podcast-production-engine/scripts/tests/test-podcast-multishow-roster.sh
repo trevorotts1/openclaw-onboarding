@@ -28,16 +28,22 @@
 #     P6 --dry-run writes nothing and still emits the env lines.
 #     P7 with no --show, nothing is written (legacy single-channel flow intact).
 #     P8 the API key value never appears anywhere in script output.
-#   REVOKE:
-#     R1 ALL rows for the client email are flipped to good_standing=NO (loop,
-#        not just one row); other clients' rows are untouched.
+#   REVOKE (rows selected by the client's identity AND channel):
+#     R1 rows matching the client's email, last_name and provisioned show
+#        channels are flipped to good_standing=NO; other clients' rows are
+#        untouched.
 #     R2 rows already NO are counted as kept, not re-patched.
 #     R3 a failing roster read marks the revocation failed (fail-closed).
 #     R4 a failing patch marks the revocation failed (the show could publish).
-#     R5 no rows for the email is a clean no-op.
+#     R5 no row matches the identity and channel -> FAIL with a clear message,
+#        nothing changed.
 #     R6 --dry-run flips nothing.
-#     R7 revoke derives the email from the provision ledger's roster_email fact
-#        (closed loop: provision writes it, revoke reads it back).
+#     R7 revoke derives the email, last_name and channels from the provision
+#        ledger (closed loop: provision writes them, revoke reads them back).
+#     R8 a shared email never widens to another client's row.
+#     R9 more than one row for the same identity and channel -> FAIL with a
+#        clear message, nothing changed.
+#     R10 missing identity or channel facts -> FAIL with a clear message.
 #   MUTATION PROOF (verified during development):
 #     - forcing revoke to process only the FIRST row (head -n1, the original
 #       single-row defect) makes R1 FAIL (RED); reverting restores GREEN.
@@ -118,7 +124,7 @@ run_provision() {
     printf 'DRY_RUN="%s" SLUG="t6-test" LEDGER_DIR="%s"\n' "$dry" "$WORK"
     printf 'N8N_API_URL="http://127.0.0.1:%s/" N8N_API_KEY="%s" ROSTER_TABLE_ID="%s"\n' "$PORT" "$API_KEY" "$TABLE"
     [ "$last" != "-" ] && printf 'PODCAST_CLIENT_LAST_NAME="%s"\n' "$last"
-    printf 'STEPS="%s" FACTS="%s" T6_SHOW_TAG="t6-test"\n' "$WORK/steps.log" "$WORK/facts.log"
+    printf 'STEPS="%s" FACTS="%s"\n' "$WORK/steps.log" "$WORK/facts.log"
     printf 'log()  { printf "%%s\\n" "$*" >&2; }\n'
     printf 'die()  { local code="$1"; shift; echo "DIE $code: $*"; exit "$code"; }\n'
     printf 'ledger_step() { local n="$1" s="$2" d="${3:-}"; echo "[$s] $n${d:+ - $d}" >> "$STEPS"; }\n'
@@ -180,6 +186,13 @@ pass "P1: ledger steps recorded for both shows"
 grep -q '^roster_email=sample@example.com$' "$WORK/facts.log" || fail "P1: roster_email fact not persisted (revoke derives it from here)"
 grep -q '^roster_last_name=sample$' "$WORK/facts.log" || fail "P1: roster_last_name fact not persisted"
 pass "P1: roster_email/last_name facts persisted for revoke to derive"
+# Each row notes the explicit show marker for its own show (the publish
+# script's show_slug rule), never the client slug.
+[ "$(jq -r '[.[] | select(.podbean_channel_id=="channelA1")] | .[0].notes' "$STATE")" = "provisioned by provision-podcast-client.sh show_marker=PERSONAL" ] \
+  || fail "P1: PERSONAL row note is not the explicit show marker: $(jq -r '[.[] | select(.podbean_channel_id=="channelA1")] | .[0].notes' "$STATE")"
+[ "$(jq -r '[.[] | select(.podbean_channel_id=="channelB2")] | .[0].notes' "$STATE")" = "provisioned by provision-podcast-client.sh show_marker=INTERVIEW" ] \
+  || fail "P1: INTERVIEW row note is not the explicit show marker: $(jq -r '[.[] | select(.podbean_channel_id=="channelB2")] | .[0].notes' "$STATE")"
+pass "P1: each roster row notes its own explicit show marker (not the client slug)"
 
 # --- P2: idempotent re-run -> reuse, never duplicate ------------------------
 OUT2="$(run_provision 0 "Sample@Example.com" "-" "PERSONAL:channelA1" "INTERVIEW:channelB2")" || fail "P2: re-run exited nonzero"
@@ -199,6 +212,13 @@ pass "P5: PODCAST_CLIENT_LAST_NAME overrides the derived last name"
 ALL_OUT="$(run_provision 0 "sample@example.com" "-" "AUDIT:channelD4" 2>&1)" || true
 printf '%s' "$ALL_OUT" | grep -q "$API_KEY" && fail "P8: API key value leaked in output"
 pass "P8: the N8N API key value never appears in script output"
+
+# --- P9: marker follows the publish script's show_slug rule ------------------
+stop_mock; start_mock "$WORK/empty.json"
+run_provision 0 "sample@example.com" "-" "SOFT__GIRL_ERA_:channelE5" >/dev/null || fail "P9: provision exited nonzero"
+[ "$(jq -r '[.[] | select(.podbean_channel_id=="channelE5")] | .[0].notes' "$STATE")" = "provisioned by provision-podcast-client.sh show_marker=SOFT_GIRL_ERA" ] \
+  || fail "P9: marker not normalized by the show_slug rule: $(jq -r '[.[] | select(.podbean_channel_id=="channelE5")] | .[0].notes' "$STATE")"
+pass "P9: the marker is normalized by the same rule the publish script uses"
 
 # --- P6: dry-run writes nothing, still emits env lines -----------------------
 stop_mock; start_mock "$WORK/empty.json"
@@ -234,7 +254,11 @@ pass "P4: failing roster read dies fail-closed (exit 17), never guesses"
 # REVOKE
 # --------------------------------------------------------------------------- #
 
-# --- R1: ALL rows for the client flipped; other clients untouched ------------
+# --- R1: the client's own rows (identity + channel) flipped; others untouched -
+LEDGER_A="$WORK/ledger-a.json"
+cat > "$LEDGER_A" <<'LEG'
+{"slug":"t6","facts":{"roster_email":"client@example.com","roster_last_name":"Placeholder","show:PERSONAL":"channelA1","show:INTERVIEW":"channelB2"}}
+LEG
 cat > "$WORK/seed2.json" <<'SEED'
 [
  {"id": 101, "email": "client@example.com", "last_name": "Placeholder", "podbean_channel_id": "channelA1", "good_standing": "YES", "first_name": "", "notes": ""},
@@ -243,52 +267,97 @@ cat > "$WORK/seed2.json" <<'SEED'
 ]
 SEED
 stop_mock; start_mock "$WORK/seed2.json"
-run_revoke 0 "client@example.com" || fail "R1: revoke exited nonzero"
+run_revoke 0 "-" "$LEDGER_A" || fail "R1: revoke exited nonzero"
 [ "$(jq -r '[.[] | select(.email=="client@example.com" and .good_standing=="NO")] | length' "$STATE")" = "2" ] \
-  || fail "R1: not ALL client rows flipped to NO"
+  || fail "R1: the client's two rows were not both flipped to NO"
 [ "$(jq -r '[.[] | select(.email=="other@example.com")] | .[0].good_standing' "$STATE")" = "YES" ] \
   || fail "R1: another client's row was touched"
 grep -q 'VERIFY_FAIL=0' "$WORK/steps.log" || fail "R1: VERIFY_FAIL not 0"
 grep -q 'revoked, 0 already NO (all shows cut)' "$WORK/steps.log" || fail "R1: summary step missing"
-pass "R1: ALL roster rows for the email flipped to NO; other clients untouched"
+pass "R1: rows matched by identity and channel are flipped to NO; other clients untouched"
 
 # --- R2: rows already NO counted as kept --------------------------------------
 jq '(.[] | select(.id==101)).good_standing = "NO"' "$WORK/seed2.json" > "$WORK/seed3.json"
 stop_mock; start_mock "$WORK/seed3.json"
-run_revoke 0 "client@example.com" || fail "R2: revoke exited nonzero"
+run_revoke 0 "-" "$LEDGER_A" || fail "R2: revoke exited nonzero"
 grep -q '\[OK\] 10-roster-revoke:row101 - already good_standing=NO' "$WORK/steps.log" || fail "R2: pre-NO row not counted as kept"
 grep -q '1 revoked, 1 already NO' "$WORK/steps.log" || fail "R2: summary counts wrong"
 pass "R2: rows already NO are kept, not re-patched"
 
-# --- R5: no rows for the email -> clean no-op ---------------------------------
+# --- R5: no row matches the client's identity and channel -> FAIL, nothing changed
+cat > "$WORK/ledger-nomatch.json" <<'LEG'
+{"slug":"t6","facts":{"roster_email":"client@example.com","roster_last_name":"Placeholder","show:PERSONAL":"channelNOPE"}}
+LEG
 stop_mock; start_mock "$WORK/seed2.json"
-run_revoke 0 "nobody@example.com" || fail "R5: revoke exited nonzero"
-grep -q 'no roster rows for nobody@example.com (nothing to revoke)' "$WORK/steps.log" || fail "R5: no-op step missing"
-grep -q 'VERIFY_FAIL=0' "$WORK/steps.log" || fail "R5: VERIFY_FAIL not 0"
-pass "R5: unknown email is a clean no-op (fail-closed gates still refuse)"
+run_revoke 0 "-" "$WORK/ledger-nomatch.json" || fail "R5: revoke exited nonzero"
+grep -q '\[FAIL\] 10-roster-revoke' "$WORK/steps.log" || fail "R5: no FAIL step"
+grep -q 'no roster row matches' "$WORK/steps.log" || fail "R5: no clear no-match message"
+grep -q 'VERIFY_FAIL=1' "$WORK/steps.log" || fail "R5: VERIFY_FAIL not 1"
+[ "$(jq -r '[.[] | select(.good_standing=="NO")] | length' "$STATE")" = "0" ] || fail "R5: a row was patched on no match"
+pass "R5: no matching row stops with a clear message and changes nothing"
 
 # --- R6: dry-run flips nothing -------------------------------------------------
 stop_mock; start_mock "$WORK/seed2.json"
-run_revoke 1 "client@example.com" || fail "R6: dry-run exited nonzero"
+run_revoke 1 "-" "$LEDGER_A" || fail "R6: dry-run exited nonzero"
 [ "$(jq -r '[.[] | select(.good_standing=="NO")] | length' "$STATE")" = "0" ] || fail "R6: dry-run flipped rows"
 grep -q '\[DRY-RUN\] 10-roster-revoke' "$WORK/steps.log" || fail "R6: no DRY-RUN step"
 pass "R6: dry-run flips nothing"
 
-# --- R7: revoke derives the email from the provision ledger (no --client-email) -
-# Revoke reads .facts.roster_email, which provision-podcast-client.sh writes via
-# ledger_fact "roster_email" in STEP 5b. Fabricate that ledger here.
-PLEDGER_FILE="$WORK/provision-ledger.json"
-printf '{"slug":"t6","facts":{"roster_email":"client@example.com"}}' > "$PLEDGER_FILE"
+# --- R7: revoke derives identity and channels from the provision ledger --------
+# Revoke reads .facts.roster_email, .facts.roster_last_name and the show:<SHOW>
+# channel facts, which provision-podcast-client.sh writes in STEP 5b.
 stop_mock; start_mock "$WORK/seed2.json"
-run_revoke 0 "-" "$PLEDGER_FILE" || fail "R7: revoke exited nonzero"
+run_revoke 0 "-" "$LEDGER_A" || fail "R7: revoke exited nonzero"
 [ "$(jq -r '[.[] | select(.email=="client@example.com" and .good_standing=="NO")] | length' "$STATE")" = "2" ] \
-  || fail "R7: email not derived from provision ledger"
-pass "R7: revoke derives the roster email from the provision ledger (no --client-email)"
+  || fail "R7: ledger identity/channels not used"
+pass "R7: revoke derives identity and channels from the provision ledger (no --client-email)"
+
+# --- R8: a shared email never widens to another client's row -------------------
+cat > "$WORK/seed-shared.json" <<'SEED'
+[
+ {"id": 101, "email": "client@example.com", "last_name": "Placeholder", "podbean_channel_id": "channelA1", "good_standing": "YES", "first_name": "", "notes": ""},
+ {"id": 102, "email": "client@example.com", "last_name": "Placeholder", "podbean_channel_id": "channelB2", "good_standing": "YES", "first_name": "", "notes": ""},
+ {"id": 104, "email": "client@example.com", "last_name": "Secondclient", "podbean_channel_id": "channelC3", "good_standing": "YES", "first_name": "", "notes": ""}
+]
+SEED
+stop_mock; start_mock "$WORK/seed-shared.json"
+run_revoke 0 "-" "$LEDGER_A" || fail "R8: revoke exited nonzero"
+[ "$(jq -r '[.[] | select(.last_name=="Placeholder" and .good_standing=="NO")] | length' "$STATE")" = "2" ] \
+  || fail "R8: the revoked client's two rows were not flipped"
+[ "$(jq -r '[.[] | select(.last_name=="Secondclient")] | .[0].good_standing' "$STATE")" = "YES" ] \
+  || fail "R8: the other client sharing the email was touched"
+pass "R8: shared email changes only the revoked client's identity and channel rows"
+
+# --- R9: more than one row for the same identity and channel -> FAIL, nothing changed
+cat > "$WORK/seed-dup.json" <<'SEED'
+[
+ {"id": 101, "email": "client@example.com", "last_name": "Placeholder", "podbean_channel_id": "channelA1", "good_standing": "YES", "first_name": "", "notes": ""},
+ {"id": 105, "email": "client@example.com", "last_name": "Placeholder", "podbean_channel_id": "channelA1", "good_standing": "YES", "first_name": "", "notes": ""},
+ {"id": 102, "email": "client@example.com", "last_name": "Placeholder", "podbean_channel_id": "channelB2", "good_standing": "YES", "first_name": "", "notes": ""}
+]
+SEED
+stop_mock; start_mock "$WORK/seed-dup.json"
+run_revoke 0 "-" "$LEDGER_A" || fail "R9: revoke exited nonzero"
+grep -q '2 roster rows match' "$WORK/steps.log" || fail "R9: no clear more-than-one message"
+grep -q 'VERIFY_FAIL=1' "$WORK/steps.log" || fail "R9: VERIFY_FAIL not 1"
+[ "$(jq -r '[.[] | select(.good_standing=="NO")] | length' "$STATE")" = "0" ] || fail "R9: a row was patched despite an ambiguous match"
+pass "R9: more than one matching row stops with a clear message and changes nothing"
+
+# --- R10: missing identity or channel facts -> FAIL, nothing changed ----------
+cat > "$WORK/ledger-nochannel.json" <<'LEG'
+{"slug":"t6","facts":{"roster_email":"client@example.com"}}
+LEG
+stop_mock; start_mock "$WORK/seed2.json"
+run_revoke 0 "-" "$WORK/ledger-nochannel.json" || fail "R10: revoke exited nonzero"
+grep -q 'has no roster_last_name or show:<SHOW> channel facts' "$WORK/steps.log" || fail "R10: no clear missing-identity message"
+grep -q 'VERIFY_FAIL=1' "$WORK/steps.log" || fail "R10: VERIFY_FAIL not 1"
+[ "$(jq -r '[.[] | select(.good_standing=="NO")] | length' "$STATE")" = "0" ] || fail "R10: a row was patched without identity facts"
+pass "R10: missing identity or channel facts stops with a clear message"
 
 # --- R3: failing read -> FAIL + VERIFY_FAIL=1 ----------------------------------
 stop_mock; start_mock "$WORK/seed2.json"
 touch "$WORK/control/fail_read"
-run_revoke 0 "client@example.com" || fail "R3: revoke exited nonzero"
+run_revoke 0 "-" "$LEDGER_A" || fail "R3: revoke exited nonzero"
 grep -q '\[FAIL\] 10-roster-revoke' "$WORK/steps.log" || fail "R3: no FAIL step"
 grep -q 'VERIFY_FAIL=1' "$WORK/steps.log" || fail "R3: VERIFY_FAIL not 1"
 pass "R3: failing roster read marks the revocation FAILED (fail-closed)"
@@ -296,7 +365,7 @@ pass "R3: failing roster read marks the revocation FAILED (fail-closed)"
 # --- R4: failing patch -> FAIL + VERIFY_FAIL=1 ----------------------------------
 rm -f "$WORK/control/fail_read"; stop_mock; start_mock "$WORK/seed2.json"
 touch "$WORK/control/fail_patch"
-run_revoke 0 "client@example.com" || fail "R4: revoke exited nonzero"
+run_revoke 0 "-" "$LEDGER_A" || fail "R4: revoke exited nonzero"
 grep -q '\[FAIL\] 10-roster-revoke:row10' "$WORK/steps.log" || fail "R4: no per-row FAIL step"
 grep -q 'VERIFY_FAIL=1' "$WORK/steps.log" || fail "R4: VERIFY_FAIL not 1"
 pass "R4: failing patch marks the revocation FAILED (a show could still publish)"

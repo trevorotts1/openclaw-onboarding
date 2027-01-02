@@ -435,6 +435,61 @@ _SEMANTIC = [
 ]
 
 
+def _load_bands():
+    """config/bands.json (the shared product length bands), or {} when unreadable."""
+    path = _SKILL_DIR / "config" / "bands.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def length_band_words(product, cast_size=None):
+    """(min_words, max_words) from config/bands.json for a product and cast size.
+
+    Duo and Roundtable read length_bands_by_product at the shared pacing target.
+    Roundtable is keyed by guest count: cast_size is the host plus the guests.
+    Returns None when the product has no product band in the shared settings.
+    """
+    prod = str(product or "").strip().lower()
+    if prod not in ("duo", "roundtable"):
+        return None
+    bands = _load_bands()
+    wpm = (bands.get("bands") or {}).get("words_per_minute_target", {}).get("exact", 140)
+    if not isinstance(wpm, (int, float)) or wpm <= 0:
+        wpm = 140
+    by_product = bands.get("length_bands_by_product") or {}
+    if prod == "duo":
+        entry = by_product.get("duo") or {}
+        lo_minutes, hi_minutes = entry.get("min_minutes"), entry.get("max_minutes")
+    else:
+        rows = (by_product.get("roundtable") or {}).get("by_guests") or []
+        if not rows:
+            return None
+        chosen = None
+        guests = None
+        if cast_size is not None:
+            try:
+                guests = int(cast_size) - 1
+            except (TypeError, ValueError):
+                guests = None
+        if guests is not None:
+            for row in rows:
+                if row.get("guests_min") <= guests <= row.get("guests_max"):
+                    chosen = row
+                    break
+            if chosen is None:
+                first_min = rows[0].get("guests_min", 0)
+                chosen = rows[0] if guests < first_min else rows[-1]
+        else:
+            chosen = rows[0]
+        lo_minutes, hi_minutes = chosen.get("min_minutes"), chosen.get("max_minutes")
+    if not isinstance(lo_minutes, (int, float)) or not isinstance(hi_minutes, (int, float)):
+        return None
+    return (int(round(lo_minutes * wpm)), int(round(hi_minutes * wpm)))
+
+
 def build_context(meta, cfg):
     script = meta.get("script")
     if not isinstance(script, str):
@@ -442,7 +497,11 @@ def build_context(meta, cfg):
     syntax = (meta.get("tag_syntax") or "drama3").strip().lower()
     if syntax not in ("square", "paren", "drama3"):
         syntax = "drama3"
-    tw = meta.get("target_words") or cfg["target_words_default"]
+    tw = meta.get("target_words")
+    if not tw:
+        tw = length_band_words(meta.get("product"), meta.get("cast_size"))
+    if not tw:
+        tw = cfg["target_words_default"]
     if isinstance(tw, (list, tuple)) and len(tw) == 2:
         target_words = (tw[0], tw[1])
     else:
@@ -507,6 +566,22 @@ def _emit(source, ctx, failures, checks, as_json):
             print("  [%s] (check %s) %s" % (c, n, m))
 
 
+def _dialogue_meta(obj):
+    """Dialogue output (cast plus turns) as a deliverable, or None."""
+    turns = obj.get("turns")
+    if not isinstance(turns, list):
+        return None
+    texts = [str(turn.get("text") or "") for turn in turns if isinstance(turn, dict)]
+    if not any(text.strip() for text in texts):
+        return None
+    meta = {key: value for key, value in obj.items() if key not in ("cast", "turns")}
+    meta["script"] = "\n\n".join(texts)
+    cast = obj.get("cast")
+    if isinstance(cast, list) and "cast_size" not in meta:
+        meta["cast_size"] = len(cast)
+    return meta
+
+
 def _read_input(args):
     """Return the deliverable meta dict, or raise ValueError / FileNotFoundError."""
     if args.script_file:
@@ -516,7 +591,12 @@ def _read_input(args):
         raw = Path(args.path).read_text(encoding="utf-8")
         try:
             obj = json.loads(raw)
-            meta = obj if isinstance(obj, dict) and "script" in obj else {"script": raw}
+            if isinstance(obj, dict) and "script" in obj:
+                meta = obj
+            elif isinstance(obj, dict):
+                meta = _dialogue_meta(obj) or {"script": raw}
+            else:
+                meta = {"script": raw}
         except ValueError:
             meta = {"script": raw}
     else:
@@ -528,6 +608,8 @@ def _read_input(args):
         meta["mode"] = args.mode
     if args.tag_syntax:
         meta["tag_syntax"] = args.tag_syntax
+    if getattr(args, "product", None):
+        meta["product"] = args.product
     if args.cast_size is not None:
         meta["cast_size"] = args.cast_size
     if args.target_min is not None or args.target_max is not None:
@@ -641,6 +723,17 @@ def self_test():
     print("== self-test: paradox allowed OUTSIDE counter_intuitive ==")
     want_pass("paradox_in_provocative", _clean_meta(style="provocative", script=_CLEAN + " what a paradox"))
 
+    print("== self-test: product length bands from config/bands.json ==")
+    rt_band = length_band_words("roundtable", 5)
+    duo_band = length_band_words("duo", 2)
+    ok = ok and rt_band == (2100, 2800) and duo_band == (1400, 2100)
+    print("  [%s] roundtable 2 to 4 guests band %s, duo band %s"
+          % ("PASS" if rt_band == (2100, 2800) and duo_band == (1400, 2100) else "MISS",
+             rt_band, duo_band))
+    big_band = length_band_words("roundtable", 6)
+    ok = ok and big_band == (2800, 4200)
+    print("  [%s] roundtable 5 to 8 guests band %s"
+          % ("PASS" if big_band == (2800, 4200) else "MISS", big_band))
     print("== self-test: %s ==" % ("ALL ASSERTIONS PASSED" if ok else "FAILURES ABOVE"))
     return EXIT_PASS if ok else EXIT_AUTOFAIL
 
@@ -656,6 +749,9 @@ def main(argv=None):
     ap.add_argument("--tag-syntax", dest="tag_syntax", choices=["drama3", "square", "paren"],
                     help="drama3 (default: brackets, paired word tags, speaker tags), "
                          "square (S2.1 Pro brackets only) or paren (S1 legacy)")
+    ap.add_argument("--product", choices=["basic", "duo", "roundtable"],
+                    help="podcast product; duo and roundtable take their length band "
+                         "from config/bands.json unless --target-min/max is given")
     ap.add_argument("--cast-size", dest="cast_size", type=int,
                     help="number of speakers in a multi-voice script (2 or more)")
     ap.add_argument("--target-min", dest="target_min", type=int, help="target spoken-word minimum")

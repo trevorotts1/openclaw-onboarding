@@ -80,6 +80,10 @@ WF_TAGS: Dict[str, str] = {
 URL_FIELD_KEY = "podcast_survey_episode_url"
 DEFAULT_CAF_BIN = os.environ.get("CAF_BIN", "caf")
 
+#: Section of the per-client ghl-state.json this module owns: the permalink of
+#: the episode each guest was last enrolled for.
+ENROLLMENT_STATE_KEY = "enrollment"
+
 BASE_HOST = "https://services.leadconnectorhq.com"
 API_VERSION = "2021-07-28"
 
@@ -282,6 +286,29 @@ def discover_workflows(runner: CafRunner) -> Dict[str, List[Dict[str, Any]]]:
     return out
 
 
+def _verify_pinned_published(runner: CafRunner, name: str, workflow_id: str) -> None:
+    """A pinned workflow is used only after Convert and Flow reports it published."""
+    statuses = sorted({
+        cand["status"]
+        for cands in discover_workflows(runner).values()
+        for cand in cands
+        if cand["id"] == workflow_id
+    })
+    if not statuses:
+        raise DiscoveryError(
+            f"Pinned workflow '{name}' ({workflow_id}) is not in the Convert and Flow "
+            f"workflow list; cannot prove it is published. Fix the pin in "
+            f"ghl-state.json or re-discover before enrolling."
+        )
+    if any(status != "published" for status in statuses):
+        shown = ", ".join(status or "unknown" for status in statuses)
+        raise DiscoveryError(
+            f"Pinned workflow '{name}' ({workflow_id}) status is {shown}, not "
+            f"published; publish the client's customized copy first. Enrollment "
+            f"never targets a draft."
+        )
+
+
 def resolve_workflow(
     state: Dict[str, Any],
     name: str,
@@ -289,16 +316,20 @@ def resolve_workflow(
 ) -> Dict[str, Any]:
     """Resolve a workflow to {"id", "trigger"} from state, or live discovery.
 
-    State is authoritative when it pins an id. Otherwise live discovery must
-    yield exactly one published workflow of that name: a draft is never
-    enrolled into, and a name matching several copies is never guessed at.
-    Anything ambiguous or draft-only is a DiscoveryError: stop setup, surface
-    to the founder. Never guess an ID and never build a workflow at runtime.
+    State is authoritative when it pins an id, but a pin is still checked to be
+    published before use. Otherwise live discovery must yield exactly one
+    published workflow of that name: a draft is never enrolled into, and a name
+    matching several copies is never guessed at. Anything ambiguous, draft-only
+    or unverifiable is a DiscoveryError: stop setup, surface to the founder.
+    Never guess an ID and never build a workflow at runtime.
     """
     workflows = (state or {}).get("workflows") or {}
     entry = workflows.get(name)
     if entry and entry.get("id"):
-        return {"id": str(entry["id"]), "trigger": entry.get("trigger", "direct_add")}
+        pinned_id = str(entry["id"])
+        if runner is not None:
+            _verify_pinned_published(runner, name, pinned_id)
+        return {"id": pinned_id, "trigger": entry.get("trigger", "direct_add")}
     if runner is not None:
         cands = discover_workflows(runner).get(name, [])
         published = [c for c in cands if c["status"] == "published"]
@@ -344,6 +375,33 @@ def apply_tag_via_caf(runner: CafRunner, contact_id: str, tag: str) -> bool:
         runner, ["contacts", "add-tag", contact_id, tag], "contacts add-tag"
     )
     return result.ok
+
+
+def remove_tag_via_caf(runner: CafRunner, contact_id: str, tag: str) -> bool:
+    """Remove a stale trigger tag via caf contacts remove-tag. Returns True on success."""
+    result = caf_call(
+        runner, ["contacts", "remove-tag", contact_id, tag], "contacts remove-tag"
+    )
+    return result.ok
+
+
+def _enrolled_episode(state: Dict[str, Any], contact_id: str) -> str:
+    """Permalink of the episode this module last enrolled for this guest."""
+    book = (state or {}).get(ENROLLMENT_STATE_KEY)
+    entry = book.get(str(contact_id)) if isinstance(book, dict) else None
+    if isinstance(entry, dict):
+        return str(entry.get("permalink") or "").strip()
+    return ""
+
+
+def _record_enrolled_episode(state: Dict[str, Any], contact_id: str,
+                             permalink: str) -> None:
+    """Remember which episode this guest was enrolled for (per-client state)."""
+    if not isinstance(state, dict) or not permalink:
+        return
+    book = state.setdefault(ENROLLMENT_STATE_KEY, {})
+    if isinstance(book, dict):
+        book[str(contact_id)] = {"permalink": permalink}
 
 
 def enroll_via_rest(
@@ -440,6 +498,12 @@ def enroll_episode(
     wf04 = resolve_workflow(state, WF_04, runner=runner)
     wf06 = resolve_workflow(state, WF_06, runner=runner)
 
+    # Which episode this call is for. A tag left on the contact from an earlier
+    # episode is not enrollment for this one; only this permalink's own record
+    # makes the episode already enrolled.
+    permalink = str(preconditions.get("podbean_permalink") or "").strip()
+    same_episode = bool(permalink) and _enrolled_episode(state, contact_id) == permalink
+
     notes: List[str] = []
     workflows_result: Dict[str, Any] = {}
 
@@ -483,13 +547,26 @@ def enroll_episode(
 
     # --- Workflow 06: explicit enroll, or apply the discovered trigger tag -- #
     trigger06 = str(wf06.get("trigger", "direct_add"))
+    tag06 = WF_TAGS[WF_06]
     if trigger06.startswith("tag:"):
-        tag = trigger06.split(":", 1)[1].strip() or WF_TAGS[WF_06]
-        ack = apply_tag_via_caf(runner, contact_id, tag)
-        workflows_result[WF_06] = {
-            "id": wf06["id"], "action": "apply_tag", "tag": tag, "ack": ack,
-        }
-    elif has_tag(contact, WF_TAGS[WF_06]):
+        tag = trigger06.split(":", 1)[1].strip() or tag06
+        if has_tag(contact, tag) and same_episode:
+            workflows_result[WF_06] = {
+                "id": wf06["id"], "action": "none",
+                "reason": "already enrolled for this episode (tag present).", "ack": True,
+            }
+        else:
+            if has_tag(contact, tag):
+                # The tag is left over from an earlier episode; a tag-added
+                # trigger cannot fire while the tag is already on the contact,
+                # so remove it before applying it again for this episode.
+                remove_tag_via_caf(runner, contact_id, tag)
+                notes.append("06: removed the earlier episode's tag so the tag trigger can fire.")
+            ack = apply_tag_via_caf(runner, contact_id, tag)
+            workflows_result[WF_06] = {
+                "id": wf06["id"], "action": "apply_tag", "tag": tag, "ack": ack,
+            }
+    elif has_tag(contact, tag06) and same_episode:
         workflows_result[WF_06] = {
             "id": wf06["id"], "action": "none",
             "reason": "already enrolled (tag present).", "ack": True,
@@ -511,6 +588,14 @@ def enroll_episode(
     for name, ev in evidence.items():
         workflows_result[name]["verified"] = ev["verified"]
         workflows_result[name]["evidence"] = ev["method"]
+
+    # Remember which episode this guest was enrolled for: a repeat for the SAME
+    # episode is then skipped, while a new episode enrols again even though the
+    # earlier episode's tag is still on the contact.
+    if permalink and (verified or any(
+            info.get("action") in ("enroll", "apply_tag") and info.get("ack") is True
+            for info in workflows_result.values())):
+        _record_enrolled_episode(state, contact_id, permalink)
 
     result = {
         "mode": mode,
@@ -595,6 +680,32 @@ def _retry_unverified(
 # CLI
 # --------------------------------------------------------------------------- #
 
+def _save_enrollment_state(path: str, state: Dict[str, Any]) -> None:
+    """Merge this module's enrollment section into the per-client state file.
+
+    Read-modify-write on a fresh load so a sibling section (workflow pins, field
+    map, credential gate) is never clobbered. Atomic replace, file mode 0600.
+    """
+    data: Dict[str, Any] = {}
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            loaded = json.load(handle)
+        if isinstance(loaded, dict):
+            data = loaded
+    except (OSError, ValueError):
+        pass
+    data[ENROLLMENT_STATE_KEY] = (state or {}).get(ENROLLMENT_STATE_KEY, {})
+    tmp_path = path + ".tmp-%d" % os.getpid()
+    with open(tmp_path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+    try:
+        os.chmod(tmp_path, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp_path, path)
+
+
 def _cmd_enroll(args: argparse.Namespace) -> int:
     with open(args.job, "r", encoding="utf-8") as handle:
         job = json.load(handle)
@@ -602,6 +713,7 @@ def _cmd_enroll(args: argparse.Namespace) -> int:
     if args.state and os.path.isfile(args.state):
         with open(args.state, "r", encoding="utf-8") as handle:
             state = json.load(handle)
+    enrolled_before = json.dumps(state.get(ENROLLMENT_STATE_KEY), sort_keys=True)
     location_id = job.get("location_id") or state.get("location_id")
     runner = make_caf_runner(location_id=location_id)
     preconditions = {
@@ -609,34 +721,49 @@ def _cmd_enroll(args: argparse.Namespace) -> int:
         "field_writeback_verified": job.get("field_writeback_verified"),
     }
     try:
-        result = enroll_episode(
-            job.get("mode", ""),
-            job.get("contact_id", ""),
-            state,
-            runner=runner,
-            preconditions=preconditions,
-        )
-    except ModeGuardError as exc:
-        print(json.dumps({"error": "mode_refusal", "detail": str(exc)}))
-        return 2
-    except GateError as exc:
-        print(json.dumps({"error": "gate", "detail": str(exc)}))
-        return 4
-    except RateLimited as exc:
-        print(json.dumps({"error": "rate_limited", "retry_after": exc.retry_after}))
-        return 5
-    except EnrollUnverified as exc:
-        print(json.dumps({"error": "unverified", "detail": str(exc)}))
-        return 6
-    except DiscoveryError as exc:
-        print(json.dumps({"error": "discovery", "detail": str(exc)}))
-        return 7
+        try:
+            result = enroll_episode(
+                job.get("mode", ""),
+                job.get("contact_id", ""),
+                state,
+                runner=runner,
+                preconditions=preconditions,
+            )
+        except ModeGuardError as exc:
+            print(json.dumps({"error": "mode_refusal", "detail": str(exc)}))
+            return 2
+        except GateError as exc:
+            print(json.dumps({"error": "gate", "detail": str(exc)}))
+            return 4
+        except RateLimited as exc:
+            print(json.dumps({"error": "rate_limited", "retry_after": exc.retry_after}))
+            return 5
+        except EnrollUnverified as exc:
+            print(json.dumps({"error": "unverified", "detail": str(exc)}))
+            return 6
+        except DiscoveryError as exc:
+            print(json.dumps({"error": "discovery", "detail": str(exc)}))
+            return 7
+    finally:
+        if (args.state and isinstance(state, dict)
+                and json.dumps(state.get(ENROLLMENT_STATE_KEY), sort_keys=True)
+                != enrolled_before):
+            try:
+                _save_enrollment_state(args.state, state)
+            except OSError as exc:
+                sys.stderr.write("warning: enrollment state was not saved: %s\n" % exc)
     print(json.dumps(result, indent=2))
     return 0
 
 
 def _cmd_self_test(_args: argparse.Namespace) -> int:
     return 0 if _self_test() else 1
+
+
+def _published_pins() -> List[Dict[str, Any]]:
+    """The pinned workflows the offline fakes report as published."""
+    return [{"id": "W04", "name": WF_04, "status": "published"},
+            {"id": "W06", "name": WF_06, "status": "published"}]
 
 
 def _fake_runner(script: Dict[str, Any]) -> CafRunner:
@@ -648,12 +775,16 @@ def _fake_runner(script: Dict[str, Any]) -> CafRunner:
             contact = script.get("contact", {})
             return CafResult(True, 0, data={"contact": contact})
         if key == "workflows list":
-            return CafResult(True, 0, data={"workflows": script.get("workflows", [])})
+            return CafResult(True, 0, data={"workflows": script.get(
+                "workflows", _published_pins())})
         if key == "workflows enroll":
             script.setdefault("enroll_calls", []).append(args)
             return CafResult(True, 0, data={"succeeded": True})
         if key == "contacts add-tag":
             script.setdefault("tag_calls", []).append(args)
+            return CafResult(True, 0, data={"succeeded": True})
+        if key == "contacts remove-tag":
+            script.setdefault("remove_tag_calls", []).append(args)
             return CafResult(True, 0, data={"succeeded": True})
         return CafResult(False, 1, stderr="unknown command")
 
@@ -744,6 +875,8 @@ def _self_test() -> bool:
             if reads["n"] == 1:
                 return CafResult(True, 0, data={"contact": {"id": "C2", "tags": []}})
             return CafResult(True, 0, data={"contact": script2["contact"]})
+        if key == "workflows list":
+            return CafResult(True, 0, data={"workflows": _published_pins()})
         if key == "workflows enroll":
             script2.setdefault("enroll_calls", []).append(args)
             return CafResult(True, 0, data={"ok": True})
@@ -761,6 +894,8 @@ def _self_test() -> bool:
         key = " ".join(args[:2])
         if key == "contacts get":
             return CafResult(True, 0, data={"contact": {"id": "C3", "tags": []}})
+        if key == "workflows list":
+            return CafResult(True, 0, data={"workflows": _published_pins()})
         if key == "workflows enroll":
             return CafResult(False, 1, stderr="enroll rejected")
         return CafResult(True, 0, data={})

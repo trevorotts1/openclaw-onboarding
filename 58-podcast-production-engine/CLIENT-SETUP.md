@@ -11,7 +11,9 @@ later authorized setup with the checked master and the alarm present.
 
 The engine never messages a guest. Every guest message is sent by Convert and
 Flow. This kit never restarts the OpenClaw gateway by hand and never prints a
-secret.
+secret. The preview prints no client email, no location id and no channel; the
+provision command is shown with placeholders such as `<client-email>`,
+`<location-id>` and `<SHOW_SLUG>:<CHANNEL_ID>`.
 
 ## 1. Files
 
@@ -31,13 +33,16 @@ Existing helpers the path calls (no second implementation of any of them):
 | `scripts/register-podcast-hook.sh` | Intake route and gateway hook mapping, with `--verify`. |
 | `scripts/guard-activation-health.py` | All four activation layers, `--client-slug <slug> --json`. |
 | `scripts/set-podcast-models.py` | The client's writing model and judge model, with `--check`. |
-| `scripts/activate-podcast-fb-workflows.py` | Read-only Facebook workflow report for the explicit location (no `--execute`, no `--fb-*` values). |
+| `scripts/activate-podcast-fb-workflows.py` | Read-only Facebook workflow report for the explicit location with the sheet ad account, audience and pixel (no `--execute`, no token). |
 | `scripts/journey.py sweep` | Journey record and cases. |
 | `scripts/podcast_monitor.py run` | The monitor tasks and `monitor-status.json`. |
 | `scripts/rollout_record.py` | `rollout-record.json` beside the job database. |
-| `scripts/caf/field_layer/resolver.py` | Location token resolution for the invite hook custom values (same rail as `guest_invite.py`). |
+| `scripts/caf/field_layer/resolver.py` | Location token resolution for the invite hook custom values and the share field check (same rail as `guest_invite.py`). |
+| `scripts/caf/field_layer/transport.py` | Contact field list for the share kit field check (`CafRestDataPlane`, the same field layer as `share_kit.py`). |
+| `44-convert-and-flow-operator/tools/engine` public adapter (`PublicGhlAdapter`, `capability.py`) | The one real read each of `surveys.list` and `surveys.submissions.list`, and the record loader that admits them (same rail `intake_reconcile.py` reads through). |
 | `scripts/revoke-podcast-client.sh` | Undo of the client's created bindings. |
 | `config/podcast-snapshot-registry.json` | The recorded current master version and snapshot id. |
+| `shared-utils/cc_paths.py` | Finds the Command Center checkout whose `.env.local` gets `PODCAST_GUEST_HELP_PHONE`. |
 
 ## 2. Gates and rules that stay in force
 
@@ -48,7 +53,7 @@ A gate holds only the step it names. Never guess a value a gate owns.
 | G2 | The client chooses the two production models | The sheet names both; the kit refuses blank and refuses the same model twice. Never changes another account. |
 | G6 | Brand images, legal name, help phone, sign-off | The sheet names them; placeholder copy and gray boxes are refused at the survey fill read-back. |
 | G7 | Lawyer review of the voice permission and terms | F28 and voice paths stay off. The kit never turns them on. |
-| G8 | Permission to refresh the master only | The kit never pushes a snapshot; it reads the checked master from the registry. |
+| G8 | Permission to refresh the master only | The kit never edits the master or the snapshot registry; it reads the checked master from the registry. Its one snapshot action is the existing provisioner's STEP 0 request sent to the one client location named in the sheet (step 4), never to another account. |
 | G9 | Facebook page, ad account and connected lead form | The sheet names them. Ads stay off, traffic held, triggers selected by hand. |
 | G10 | Permission to switch links for the named installation | The survey link switch is the last step and refuses until every other step is OK. |
 | G13 | Private recording folder and access | The sheet holds references only (folder and account); never a value in the repo. |
@@ -83,7 +88,7 @@ field: `credential_references` holds names and references only.
 | --- | --- | --- |
 | `client.slug` | The client slug used by `podcast-intake-<slug>` | lowercase `[a-z0-9-]`, 2 to 41 chars, starts alphanumeric |
 | `client.email` | One client email for the roster | lowercased; must be an email address |
-| `client.last_name` | Client last name for the roster identity pair | nonblank; the pair is never email alone |
+| `client.last_name` | Client last name for the roster identity pair | nonblank; the pair is never email alone; passed to the provisioner as `PODCAST_CLIENT_LAST_NAME` so the roster row carries it |
 | `client.time_zone` | IANA time zone, for example `America/New_York` | must resolve |
 | `client.box_slug` | The box key for the fleet alarm | same slug rule |
 | `client.location_id` | The Convert and Flow location that receives this client | 10 to 64 chars `[A-Za-z0-9_-]`; never an ambient default |
@@ -113,6 +118,24 @@ with different slugs and different channels.
 | `shows[].slug` | Uppercase show slug used by `PODBEAN_PODCAST_ID_<SHOW_SLUG>` | `[A-Z][A-Z0-9_]{0,30}` |
 | `shows[].expected_channel` | The show's expected Podbean channel | 6 to 64 chars `[A-Za-z0-9_-]`; never shared |
 | `shows[].host_voice_reference` | The show's saved host voice reference | nonblank; never printed |
+
+### Intake surveys
+
+The client's own two intake surveys, one entry per show mode the client uses
+(`personal_podcast_style` and `interview_style_podcast`; only the modes named in
+`shows` are required). The lost-survey check (`intake_reconcile.py`, F06) reads
+these from `intake-surveys.json` beside the job database and pairs each
+submission only with a job of the same show.
+
+| Field | What to enter | Checked as |
+| --- | --- | --- |
+| `intake_surveys.personal_podcast_style.name` | Name of the personal show's intake survey | nonblank when the personal show is in `shows`; not shared with the other survey |
+| `intake_surveys.personal_podcast_style.survey_id` | Convert and Flow survey id of the personal show's intake survey | nonblank when the personal show is in `shows`; not shared |
+| `intake_surveys.interview_style_podcast.name` | Name of the interview show's intake survey | nonblank when the interview show is in `shows`; not shared |
+| `intake_surveys.interview_style_podcast.survey_id` | Convert and Flow survey id of the interview show's intake survey | nonblank when the interview show is in `shows`; not shared |
+
+The plain labels above name the values in a blank-field stop, for example
+"Enter the personal show intake survey name. Nothing changed."
 
 ### Products and invite hooks
 
@@ -150,8 +173,8 @@ address for Roundtable reminders.
 | `public_routes.dashboard_url` | Podcast dashboard address | https; all three different |
 | `public_routes.hooks_url` | Hooks address | https |
 | `public_routes.guest_base_url` | Command Center public address (the guest pages live at `/guest/connect` and `/guest/<token>`) | https |
-| `private_recording_folder.folder_reference` | Private recording folder reference (G13) | nonblank reference; never a shared default |
-| `private_recording_folder.account_reference` | The account reference that reaches it | nonblank reference |
+| `private_recording_folder.folder_reference` | Private recording folder reference (G13); written as box setting `PODCAST_GUEST_SAMPLE_FOLDER_ID` and read back | nonblank reference; never a shared default |
+| `private_recording_folder.account_reference` | The account reference that reaches it; written as box setting `PODCAST_GUEST_SAMPLE_ACCOUNT` and read back | nonblank reference |
 
 ### Models, brand, sender, Facebook
 
@@ -160,8 +183,8 @@ address for Roundtable reminders.
 | `models.writing` | The client's writing model, provider-qualified | `openrouter/...`, `ollama/...` or `gemini/...` |
 | `models.judge` | The client's judge model | must differ from the writing model |
 | `brand.legal_name` | Legal name for the surveys | nonblank |
-| `brand.help_phone` | Help phone for the surveys | at least 7 digits; digits, spaces, hyphens, leading plus |
-| `brand.images[]` | One image per survey step: `slot`, `file`, `alt_text` | `slot` in `welcome`, `style_choice`, `story_step`, `cover_picture`, `finish`, every slot present; JPG or PNG; alt text nonblank |
+| `brand.help_phone` | Help phone for the surveys and the guest receipt page | at least 7 digits; digits, spaces, hyphens, leading plus |
+| `brand.images[]` | One image per survey step: `slot`, `file`, `alt_text` | `slot` in `welcome`, `style_choice`, `story_step`, `cover_picture`, `finish`, `background`, every one of the six slots present; real JPG or PNG contents (not only the file name); 1800 by 720 pixels; under 500 KB; alt text nonblank |
 | `sender.sender_name` | Approved sender for workflows 04 and 06 | nonblank |
 | `sender.sign_off` | Approved sign-off for workflows 04 and 06 | nonblank |
 | `facebook.page` | Facebook page | nonblank |
@@ -169,9 +192,16 @@ address for Roundtable reminders.
 | `facebook.lead_form` | Connected lead form | nonblank |
 | `facebook.audience` | Required audience | nonblank |
 | `facebook.pixel` | Required pixel | nonblank |
+| `facebook.be_featured_link` | The survey link the Facebook reminder texts send (`be_featured_link` custom value) | https address; nonblank; not a placeholder |
 
 Brand images follow F13 sizes: 1800 by 720 pixels, 2.5 to 1, under 500 KB,
 faces and words in the middle 60 percent, one image per step, alt text on each.
+The six slots are `welcome`, `style_choice`, `story_step`, `cover_picture`,
+`finish` and `background` (the survey page background). The sheet validator
+opens each file listed in `brand.images[]` and checks its own header: real JPG
+or PNG contents matching the file name, 1800 by 720 pixels and under 500 KB.
+A wrong size, a wrong type, an unreadable file or a missing slot is refused
+before anything changes and the message names the slot.
 
 ### References, alarm and survey links
 
@@ -228,7 +258,9 @@ placeholder such as TBD, na or unknown is refused the same way: "Enter the
 
 Without `--apply` the script validates the sheet locally, prints every step in
 order with its read-back and undo, and changes nothing. It makes no network
-call in preview.
+call in preview. The preview prints no client email, location id or channel:
+the provision command is shown with placeholders, so the output can be pasted
+into a ticket or log without carrying those identifiers.
 
 `--apply` requires a separate target authority, `--authorize-target
 <slug>:<location_id>`. It must equal the sheet's `client.slug` and
@@ -251,16 +283,28 @@ slug, mode 700, files mode 600. Each step writes `<step-id>.json` and, for
 auto steps, `<step-id>.output.txt`. Nothing is printed that a helper did not
 already keep private.
 
+- Every receipt records one hash of the validated setup sheet, master version
+  included (`sheet_fingerprint`). A stored receipt is used again only when that
+  hash matches the sheet in hand; a receipt from a different sheet or master is
+  ignored and shown as NOT RUN in the preview, so it can never carry an old OK
+  over a changed sheet or master.
 - Auto steps compare actual state first and skip an already-done step:
   `--verify` for the department and the hook, the roster read-back for the
   provision, `--check` for the models.
 - A provision writes a `provision.started` receipt BEFORE the provisioner
-  runs. If a run stops after that point, a retry never runs the provisioner
-  again (so it never sends a second snapshot push); the step stays PENDING
-  until a person confirms whether the snapshot request was accepted.
+  runs, keyed to the sheet hash and to the push identity (slug, sheet location
+  and checked master). If a run stops after that point, a retry never runs the
+  provisioner again (so it never sends a second snapshot push); the step stays
+  PENDING. The safe way forward is `--apply --authorize-target
+  <slug>:<location_id> --confirm provision --note "<what you checked>"`: the
+  operator checks whether the snapshot request was accepted and what the roster
+  holds, then records that check in the private receipt. The provision step is
+  then OK for this sheet and master and the path continues without a second
+  push; never delete receipts by hand.
 - A manual step stays PENDING until the operator confirms it after its
   read-back with `--confirm <step-id>`. `--confirm` refuses while any earlier
-  step is not OK.
+  step is not OK. `--confirm provision` is the one non-manual step it accepts,
+  and only while a current `provision.started` receipt exists.
 - A helper exit 0 is not enough when its verify fails: the step is FAIL and the
   setup stays incomplete. Failed or pending required steps are incomplete even
   when a helper exited zero.
@@ -270,23 +314,29 @@ already keep private.
 | # | Step id | Kind | What it does |
 | --- | --- | --- | --- |
 | 1 | `releases` | manual | Update the box and Command Center to the checked releases by their normal updaters; record existing versions and private settings. |
-| 2 | `preflight_roster` | auto | Read the complete roster and check the proposed channel assignments before provisioning. |
-| 3 | `provision` | auto | Run the existing provisioner with explicit values, then read the roster back. |
-| 4 | `snapshot_readback` | manual | Confirm the actual snapshot import, settings, workflow states and duplicates. |
-| 5 | `invite_hooks` | auto | Set and read back the invite hook custom values for the products the client uses; unused products reported off. |
-| 6 | `department` | auto | Materialize the podcast department agent and verify it. |
-| 7 | `hook` | auto | Register the intake route and gateway hook mapping and verify it. |
-| 8 | `activation_health` | auto | Check all four activation layers. |
-| 9 | `trial_receipt` | manual | Prove route, custom value, authentication and one matching intake receipt in the authorized trial. |
-| 10 | `models` | auto | Set the client's writing model and judge model and confirm both SET and different. |
-| 11 | `survey_fill` | manual | Fill both surveys and workflows 04 and 06 for this client; verify messages, holds and receipts. |
-| 12 | `fb_inspect` | auto | Read-only Facebook workflow report (no write flags). |
-| 13 | `facebook_triggers` | manual | Select the connected page and form on 02, 02a and 03; check 01a. |
-| 14 | `journey_sweep` | auto | `journey.py sweep`. |
-| 15 | `monitor_run` | auto | `podcast_monitor.py run`, then check `monitor-status.json`. |
-| 16 | `rollout_record` | auto | `rollout_record.py`, output saved privately. |
-| 17 | `alarm_enrollment` | manual | Enroll in the fleet alarm (F47) and confirm one independent check-in. |
-| 18 | `survey_links` | manual | Switch the survey links last, after G10. |
+| 2 | `guest_help_phone` | auto | Write `brand.help_phone` to `PODCAST_GUEST_HELP_PHONE` in the Command Center `.env.local` and read it back. |
+| 3 | `preflight_roster` | auto | Read the complete roster and check the proposed channel assignments before provisioning. |
+| 4 | `provision` | auto | Run the existing provisioner with explicit values, then read the roster back. |
+| 5 | `snapshot_readback` | manual | Confirm the actual snapshot import, settings, workflow states, template contact fields and duplicates. |
+| 6 | `invite_hooks` | auto | Set and read back the invite hook custom values for the products the client uses and `be_featured_link` for the Facebook reminder texts; unused products reported off. |
+| 7 | `share_fields` | auto | Check the three share kit contact fields exist: `podcast_share_square`, `podcast_share_story`, `podcast_share_caption`; stop with a clear message if not. |
+| 8 | `survey_reads` | auto | Verify `surveys.list` and `surveys.submissions.list` for this location through Skill 44's public adapter, then write the box capability record; fail when a read is not verified. |
+| 9 | `intake_surveys` | auto | Write the sheet intake survey name and id per show mode to `intake-surveys.json` beside the job database for the lost-survey check and read it back. |
+| 10 | `department` | auto | Materialize the podcast department agent and verify it. |
+| 11 | `hook` | auto | Register the intake route and gateway hook mapping and verify it. |
+| 12 | `activation_health` | auto | Check all four activation layers. |
+| 13 | `trial_receipt` | manual | Prove route, custom value, authentication and one matching intake receipt in the authorized trial. |
+| 14 | `models` | auto | Set the client's writing model and judge model and confirm both SET and different. |
+| 15 | `survey_fill` | manual | Fill both surveys and workflows 04 and 06 for this client; verify messages, holds and receipts. |
+| 16 | `fb_inspect` | auto | Read-only Facebook workflow report with the sheet ad account, audience and pixel (no write flags, no token). |
+| 17 | `facebook_triggers` | manual | Select the connected page and form on 02, 02a and 03; check 01a. |
+| 18 | `survey_reminders` | manual | Add the partial-survey entry trigger on the reminder workflows 02 and 02a so a half-done survey starts the reminder; keep them Draft and off until activation. |
+| 19 | `journey_sweep` | auto | `journey.py sweep`. |
+| 20 | `monitor_run` | auto | `podcast_monitor.py run`, then check `monitor-status.json`. |
+| 21 | `rollout_record` | auto | `rollout_record.py`, output saved privately. |
+| 22 | `alarm_enrollment` | manual | Enroll in the fleet alarm (F47) and confirm one independent check-in. |
+| 23 | `guest_sample_settings` | auto | Write `PODCAST_GUEST_SAMPLE_FOLDER_ID` and `PODCAST_GUEST_SAMPLE_ACCOUNT` into the box `openclaw.json` `env.vars` from the sheet private recording folder references and read both back. |
+| 24 | `survey_links` | manual | Switch the survey links last, after G10. |
 
 ### 1. releases (manual)
 
@@ -301,10 +351,31 @@ the checked releases, and the recorded private settings match.
 
 Undo: restore the versions from the private pre-update record.
 
-### 2. preflight_roster (auto, read only)
+### 2. guest_help_phone (auto)
 
-Reads every row of `podcast_publish_roster` (all pages; a missing cursor or a
-non-200 is an error, never an empty list). Refuses before provisioning when:
+Writes the sheet `brand.help_phone` as `PODCAST_GUEST_HELP_PHONE` in the Command
+Center `.env.local` (the Command Center checkout comes from `CC_APP_DIR`, then
+`shared-utils/cc_paths.py`), keeping every other line, and reads it back. The
+guest receipt page reads that setting for its Get help contact.
+
+Read-back: the `.env.local` line `PODCAST_GUEST_HELP_PHONE` equals the sheet
+`brand.help_phone`. An equal existing value is read back and not rewritten. A
+missing Command Center checkout or `.env.local`, or a value that does not read
+back, fails the step and the setup stays incomplete.
+
+The running Command Center loads `.env.local` at its next normal start; never
+restart it by hand.
+
+Undo: restore the prior `PODCAST_GUEST_HELP_PHONE` line in the Command Center
+`.env.local`, or remove the line.
+
+### 3. preflight_roster (auto, read only)
+
+Reads every row of `podcast_publish_roster` (all pages). A non-200, a page
+without a data list, a row that is not an object, a malformed or repeated
+paging cursor, or an empty roster is an error, never an empty or cut-short
+list that could pass. Per the n8n rows contract a null or absent `nextCursor`
+marks the last page. Refuses before provisioning when:
 
 - the roster is partial: any row is missing its email, last name or channel;
 - an expected channel is claimed by more than one row;
@@ -312,15 +383,25 @@ non-200 is an error, never an empty list). Refuses before provisioning when:
 - this client already has a row that is not in good standing;
 - this client already has a row naming a channel that is not in the sheet.
 
-### 3. provision (auto)
+### 4. provision (auto)
 
 Exact command the script runs:
 
     bash 58-podcast-production-engine/scripts/provision-podcast-client.sh <slug> <client-email> <time-zone> --location-id <location-id> --show <SHOW_SLUG>:<CHANNEL_ID> [--show <SHOW_SLUG>:<CHANNEL_ID>]
 
+Run with `PODCAST_CLIENT_LAST_NAME=<client.last_name>` in its environment.
+Without it the provisioner derives the roster last name from the email prefix
+and the roster read-back fails against the sheet `client.last_name`. Every
+`PODCAST_FB_*` variable is removed from that environment first, so a Facebook
+switch left in the operator shell can never make the provisioner publish the
+Facebook workflows before the `facebook_triggers` step.
+
 The provisioner's STEP 0 requests the automated snapshot push into the
 explicit location, only when `--location-id` is given; the explicit value is
-never inferred from the environment. Before the run, compare the approved
+never inferred from the environment and this kit always passes it. That request
+goes to the one client Convert and Flow location in the sheet
+(`client.location_id`) and no other account; it is the only snapshot action the
+kit causes. Before the run, compare the approved
 master and destination; protect branding, sender, links, custom values, routes,
 credentials and channels; if the import would overwrite them, stop.
 
@@ -329,16 +410,31 @@ for this client identity, exactly one claim on every channel across all rows,
 and the client's row count equal to the number of shows. Exit 0 from the
 provisioner without a clean read-back is FAIL.
 
+If a run stopped after `provision.started` and the roster still does not match,
+the step stays PENDING. Check the snapshot request and the roster, then record
+the check with `--confirm provision --note "<what you verified>"`; the step is
+OK for this sheet and master and the path continues with no second push.
+
 Undo: `scripts/revoke-podcast-client.sh` for this client. A snapshot push has
 no automatic recall.
 
-### 4. snapshot_readback (manual)
+### 5. snapshot_readback (manual)
 
 A snapshot request is not completion. Confirm the actual import: the imported
 revision in the destination location matches the checked master (the sheet's
 `master.checked_version` and `master.checked_snapshot_id`), settings match the
-approved list, workflow states match (07 and 09 through 11 in Draft; 01, 01a,
-02, 02a, 03, 04 and 06 as in the checked master), and no duplicates exist.
+approved list, workflow states match (07-Guest Interview Invite,
+08-Roundtable Start and 09 through 11 in Draft; 01, 01a, 02, 02a, 03, 04 and 06
+as in the checked master), the template contact fields include
+`podcast_guest_choice`, `podcast_share_square`, `podcast_share_story` and
+`podcast_share_caption`, and no duplicates exist.
+
+`podcast_guest_choice` is the interview product choice with options `The host
+tells my story` (Basic) and `Join the host in my own voice` (Duo); workflow 01
+sends it as `podcast_product`. The question stays hidden while Duo is off and a
+missing answer means Basic. Duo and Roundtable ship off, so those workflows stay
+in Draft while the product is off. A missing contact field or workflow is
+reported by name.
 
 If the provisioner ledger shows the snapshot step PENDING, a manual import is
 needed: first verify that no request is pending, then import once, and never
@@ -348,24 +444,33 @@ ledger (`$PODCAST_LEDGER_DIR`, default `/tmp/podcast-provision`, file
 
 Read-only helpers for the evidence: `python3
 58-podcast-production-engine/scripts/rollout_record.py` lists the podcast
-workflows by status, and `python3
+workflows by status, `python3
 58-podcast-production-engine/scripts/verify-podcast-ghl-workflows.py` reads
-them without writing. Keep the evidence private.
+them without writing (add `--roundtable on` or `--duo on` when the client uses
+that product; both default off and expect Draft), and `python3
+58-podcast-production-engine/scripts/confirm-podcast-snapshot.py --inventory
+<private-inventory.json>` checks a saved inventory of workflows and contact
+fields and names any missing field or workflow. Keep the evidence private.
 
 Undo: restore the prior snapshot revision from the private record and verify
 before releasing.
 
-### 5. invite_hooks (auto)
+### 6. invite_hooks (auto)
 
 After the snapshot is installed and confirmed, the script reads the invite hook
 addresses from the sheet and, for each product the client uses, sets the Convert
 and Flow custom value in the sheet's own location and reads it back:
 
-| Product | Custom value | From this client's workflow |
+| Product | Custom value | From the sheet or this client's workflow |
 | --- | --- | --- |
 | `duo` | `podcast_guest_invite_hook_url` | 07-Guest Interview Invite (workflow 07) |
 | `roundtable` | `podcast_roundtable_invite_hook_url` | 09-Roundtable Invite (workflow 09) |
 | `roundtable` | `podcast_roundtable_reminder_hook_url` | 10-Roundtable Reminder (workflow 10) |
+| always | `be_featured_link` | the sheet `facebook.be_featured_link` |
+
+`be_featured_link` is the survey link the two Facebook reminder ladders
+(workflow 02 and 02a) put in their reminder emails (`{{custom_values.be_featured_link}}`).
+It is set and read back on every setup so those texts never hold a blank link.
 
 - A custom value that already equals the sheet address is read back and not
   written again.
@@ -375,6 +480,8 @@ and Flow custom value in the sheet's own location and reads it back:
   address.
 - A used product whose custom value reads back missing, different or still
   holding `SET-AT-PROVISIONING` fails the step, and the setup stays incomplete.
+  The same holds for `be_featured_link`: it reads back exactly the sheet
+  `facebook.be_featured_link` or the step is FAIL.
 - A product whose `used` is false is reported off and left alone; that is not a
   failure.
 - The step uses the same Location token resolution as `guest_invite.py`
@@ -383,7 +490,57 @@ and Flow custom value in the sheet's own location and reads it back:
 - Undo: set each changed custom value back to the prior value recorded privately
   before this step, or clear it in Convert and Flow.
 
-### 6. department (auto)
+### 7. share_fields (auto)
+
+Lists this location's contact fields through the same field layer `share_kit.py`
+uses and requires the three fields the share kit writes:
+`contact.podcast_share_square`, `contact.podcast_share_story` and
+`contact.podcast_share_caption`.
+
+Read-back: all three field keys resolve to a field id in this location. A
+missing field fails the step and names the missing keys; the setup stays
+incomplete and the client is not called ready, because `share_kit.py` stops
+with exit 4 without them.
+
+Undo: read only; nothing to undo.
+
+### 8. survey_reads (auto)
+
+The lost-survey check (`intake_reconcile.py`, F06) reads submitted surveys
+through Skill 44's public adapter. That adapter admits a read only for a
+capability record bound to the location (`GHL_PUBLIC_CAPABILITIES_FILE` or the
+engine state file), and the checked-in record enables no survey read for a
+client. This step reads `surveys.list` and `surveys.submissions.list` once each
+for the sheet location through Skill 44's public adapter and its Location token
+rail. Only when both reads answer HTTP 200 with JSON does it write the box
+capability record for this location at `GHL_PUBLIC_CAPABILITIES_FILE` when set,
+else `ghl-public-capabilities.json` beside the job database. The record enables
+exactly those two reads and is bound to this one location; every other tenant
+stays default-deny.
+
+Read-back: Skill 44's own record loader admits `surveys.list` and
+`surveys.submissions.list` for this location only. When either read is not
+verified the step is FAIL, no record is written, the lost survey check reports
+unknown, and the setup stays incomplete.
+
+Undo: restore the prior capability record file if one existed, or delete it;
+without the record the lost survey check reports unknown.
+
+### 9. intake_surveys (auto)
+
+Writes the sheet `intake_surveys` entries (one per show mode in `shows`: survey
+name, survey id and show slug) to `intake-surveys.json` beside the job database
+(mode 600, written through a temp file then renamed) and reads the file back.
+`intake_reconcile.py` reads this record so the lost-survey check
+looks only at this client's own intake surveys and pairs each submission with a
+job of the same show. Without the record the check reports unknown, never zero.
+
+Read-back: `intake-surveys.json` beside the job database holds one entry per
+sheet show mode with its name, survey id and show slug and reads back equal.
+
+Undo: delete `intake-surveys.json` or restore the prior one.
+
+### 10. department (auto)
 
     bash 58-podcast-production-engine/scripts/install-podcast-department.sh --verify --client-slug <slug>
     bash 58-podcast-production-engine/scripts/install-podcast-department.sh --client-slug <slug> --prime-session
@@ -393,7 +550,7 @@ The first `--verify` is the resume check: exit 0 means already materialized and
 the install is skipped. The install must exit 0 AND the second `--verify` must
 exit 0.
 
-### 7. hook (auto)
+### 11. hook (auto)
 
     bash 58-podcast-production-engine/scripts/register-podcast-hook.sh --verify --client-slug <slug>
     bash 58-podcast-production-engine/scripts/register-podcast-hook.sh --client-slug <slug>
@@ -403,14 +560,14 @@ Same resume rule: an already-registered route passes the first `--verify` and
 is skipped; otherwise the register must exit 0 AND the second `--verify` must
 exit 0.
 
-### 8. activation_health (auto)
+### 12. activation_health (auto)
 
     python3 58-podcast-production-engine/scripts/guard-activation-health.py --client-slug <slug> --json
 
 Exit 0 means all four layers are present. The JSON goes to the private
 receipts only.
 
-### 9. trial_receipt (manual)
+### 13. trial_receipt (manual)
 
 In the authorized trial (Trevor's own Mac first) confirm all four layers, that
 the running gateway loaded the route, that the `podcast_intake_webhook_url`
@@ -420,7 +577,7 @@ exists. The provisioner can prime a session, send a probe and run a smoke
 check; never run it in this build or on an unapproved target. Never print
 secrets and never restart the gateway by hand.
 
-### 10. models (auto)
+### 14. models (auto)
 
     python3 58-podcast-production-engine/scripts/set-podcast-models.py --check
     python3 58-podcast-production-engine/scripts/set-podcast-models.py --content <writing> --judge <judge>
@@ -438,54 +595,84 @@ for both tiers.
 Also confirm Drama 3 access, plan and voice capacity for the client's own
 Fish Audio account, using the client's own private storage and credentials.
 
-### 11. survey_fill (manual)
+### 15. survey_fill (manual)
 
 Fill both surveys with the brand images at F13 sizes, the legal name and the
 help phone. Fill workflows 04 and 06 with the approved sender and sign-off.
 Verify one ready message, delivery holds and receipts. Keep F28 and the voice
-paths off until lawyer review (G7) and separate activation. Leave 07 and 09
-through 11 in Draft.
+paths off until lawyer review (G7) and separate activation. Leave 07-Guest
+Interview Invite, 08-Roundtable Start and 09 through 11 in Draft.
 
 Read-back: each survey and workflow shows no gray placeholder and no raw token;
 sender and sign-off match the sheet; one ready message only; the
-`podcast_delivery_hold` check and the receipt steps are present; 07 and 09 to
-11 are still Draft; F28 and the voice paths are off.
+`podcast_delivery_hold` check and the receipt steps are present; 07-Guest
+Interview Invite, 08-Roundtable Start and 09 through 11 are still Draft; F28 and
+the voice paths are off.
 
-### 12. fb_inspect (auto, read only)
+### 16. fb_inspect (auto, read only)
 
-    python3 58-podcast-production-engine/scripts/activate-podcast-fb-workflows.py --location <location_id>
+    python3 58-podcast-production-engine/scripts/activate-podcast-fb-workflows.py --location <location_id> --fb-account <ad_account> --fb-audience <audience> --fb-pixel <pixel>
 
-No `--execute` and no `--fb-*` values are passed: this is the read-only report
-for the explicit location. It does not add lead triggers.
+The sheet `facebook.ad_account`, `facebook.audience` and `facebook.pixel` are
+passed so the report matches this client's own values. No `--execute` and no
+token are passed: this is the read-only report for the explicit location, and
+any `PODCAST_FB_*` variable is removed from its environment. It does not add
+lead triggers.
 
-### 13. facebook_triggers (manual)
+### 17. facebook_triggers (manual)
 
-In the authorized workflow builder select the connected page and form on 02,
-02a and 03. Remove trigger placeholders only after confirmation. Check the
-survey trigger on 01a. Confirm the required actions before any authorized
-activation of the new copies. Keep old copies in Draft, ads off and traffic
-held.
+In the authorized workflow builder select the connected page named in the sheet
+`facebook.page` and the live lead form named in `facebook.lead_form` on 02, 02a
+and 03. The same sheet lists the ad account, audience and pixel the Facebook
+workflows use (`facebook.ad_account`, `facebook.audience`, `facebook.pixel`).
+Remove trigger placeholders only after confirmation. Check the survey trigger
+on 01a. Confirm the required actions before any authorized activation of the
+new copies. Keep old copies in Draft, ads off and traffic held.
 
-### 14. journey_sweep (auto)
+### 18. survey_reminders (manual)
+
+The two lead-did-not-complete reminder workflows, 02-Fb Podcast Lead That DID
+NOT COMPLETE INTERVIEW (workflow 02) and 02a-2nd Fb Podcast Interview (Lead
+That DID NOT COMPLETE INTERVIEW) (workflow 02a), are the reminder for a guest
+who starts an intake survey and leaves it half done. In the authorized workflow
+builder add the partial-survey entry trigger on both: the builder's survey
+started or partial submission trigger (or the partial contact creation
+trigger), pointed at the intake surveys picked from the builder's own survey
+list. Record the exact trigger label.
+
+Both workflows stay Draft and inactive: the trigger starts nothing until the
+later authorized activation. Do not add a Facebook lead trigger here; that is
+the `facebook_triggers` step.
+
+Read-back: both workflows show the partial-survey entry trigger for the intake
+survey, both still Draft and inactive, and no message was sent or tested.
+`--confirm survey_reminders` refuses until every earlier step is OK.
+
+Undo: restore the earlier workflow version from version history on both
+workflows and leave them Draft.
+
+### 19. journey_sweep (auto)
 
     python3 58-podcast-production-engine/scripts/journey.py sweep
 
-### 15. monitor_run (auto)
+### 20. monitor_run (auto)
 
     python3 58-podcast-production-engine/scripts/podcast_monitor.py run
 
-Exit 0 AND `monitor-status.json` beside the job database with a fresh
-`last_run`. Check the task results and freshness; a failed read is never a
-healthy check.
+Exit 0 AND `monitor-status.json` beside the job database with a `last_run`
+fresh from this run, every task `ok` true (a skipped task with `ok` null does
+not count) and the daily sweep `ok` true. A file that merely exists, a stale
+`last_run` or any failed or skipped task is FAIL with the task names; a failed
+read is never a healthy check.
 
-### 16. rollout_record (auto)
+### 21. rollout_record (auto)
 
     python3 58-podcast-production-engine/scripts/rollout_record.py
 
 Writes `rollout-record.json` beside the job database and keeps a private copy
 in the receipts.
 
-### 17. alarm_enrollment (manual)
+### 22. alarm_enrollment (manual)
 
 Enroll this box in the fleet alarm (F47) and confirm one independent check-in
 returns this box's fresh monitor status. F47 is a separate follow-up build; if
@@ -493,7 +680,26 @@ its check-in script or alarm workflow is not on the target, this step stays
 PENDING and the setup stays incomplete. The alarm reads `monitor-status.json`,
 not exit status alone.
 
-### 18. survey_links (manual, last, after G10)
+### 23. guest_sample_settings (auto)
+
+Writes the sheet `private_recording_folder.folder_reference` as
+`PODCAST_GUEST_SAMPLE_FOLDER_ID` and `private_recording_folder.account_reference`
+as `PODCAST_GUEST_SAMPLE_ACCOUNT` in the box `openclaw.json` `env.vars` (the
+file comes from `PODCAST_OPENCLAW_CONFIG`, else `~/.openclaw/openclaw.json`,
+else `/data/.openclaw/openclaw.json`), the settings `guest_sample_store.py`
+reads for gate G13. Every other setting is kept; neither value is printed.
+
+Read-back: the box `openclaw.json` `env.vars` reads back
+`PODCAST_GUEST_SAMPLE_FOLDER_ID` equal to the sheet `folder_reference` and
+`PODCAST_GUEST_SAMPLE_ACCOUNT` equal to the sheet `account_reference`. An equal
+existing value is read back and not rewritten. A missing or unreadable
+`openclaw.json` or a value that does not read back fails the step and the setup
+stays incomplete.
+
+Undo: restore the prior two entries in the box `openclaw.json` `env.vars`, or
+remove them.
+
+### 24. survey_links (manual, last, after G10)
 
 See section 7. `--confirm survey_links` refuses until every other step is OK.
 
@@ -630,6 +836,22 @@ After `journey_sweep`, `monitor_run` and `rollout_record`:
   checked", "Last episode activity") and Needs attention is honest about
   Unknown versus zero.
 - One fresh check-in exists for this box in the fleet alarm (F47).
+- The Command Center `.env.local` holds `PODCAST_GUEST_HELP_PHONE` equal to the
+  sheet help phone, so the guest receipt page shows the show's help contact.
+- The box `openclaw.json` `env.vars` holds `PODCAST_GUEST_SAMPLE_FOLDER_ID` and
+  `PODCAST_GUEST_SAMPLE_ACCOUNT` equal to the sheet private recording folder
+  references, so the guest sample storage has its folder and account (G13).
+- All three share kit contact fields (`podcast_share_square`,
+  `podcast_share_story`, `podcast_share_caption`) exist in the client location.
+- The box capability record is loaded by Skill 44 and admits `surveys.list` and
+  `surveys.submissions.list` for this location only, so the lost-survey check
+  runs instead of reporting unknown.
+- `intake-surveys.json` beside the job database names each show's intake survey
+  (name, survey id, show slug) and reads back equal to the sheet, so the
+  lost-survey check watches this client's own surveys and pairs each submission
+  with its own show.
+- The reminder workflows 02 and 02a carry the partial-survey entry trigger for
+  the intake survey and stay Draft and inactive until activation.
 - `rollout-record.json` is written beside the job database and a private copy
   is saved.
 - No survey link has been switched yet. That is the last step. No switch runs
@@ -676,6 +898,7 @@ Per-step undo is in the steps table and each step above.
 | `trial_receipt` | Operator in the authorized trial. |
 | `survey_fill` | Person or authorized Skill 6 browser control for the client's surveys and workflows. |
 | `facebook_triggers` | Authorized workflow builder: connected page and form selected by hand. |
+| `survey_reminders` | Authorized workflow builder: partial-survey entry trigger added on 02 and 02a by hand; both stay Draft and inactive. |
 | `alarm_enrollment` | Operator, through F47 once F47 is present. |
 | `survey_links` | Operator after G10, last. |
 
@@ -683,10 +906,22 @@ Per-step undo is in the steps table and each step above.
 
 - No guest message. Convert and Flow sends every message.
 - No publish, no Podbean call, no episode upload.
-- No snapshot push, no account push, no link switch.
-- No custom value outside the three invite hook names, and only in the sheet's
-  own Convert and Flow location.
+- No snapshot push of its own. The one exception is the provisioner's STEP 0
+  automated snapshot request, delegated by step 4 to the one client location
+  named in the sheet (`client.location_id`) and to no other account. No other
+  account push, no link switch.
+- No custom value outside `podcast_guest_invite_hook_url`,
+  `podcast_roundtable_invite_hook_url`, `podcast_roundtable_reminder_hook_url`
+  and `be_featured_link`, and only in the sheet's own Convert and Flow location.
+- No contact field created, changed or deleted; the share field check only
+  reads the list.
+- No capability admission beyond the two survey reads of the lost-survey check,
+  and only in the record bound to the sheet location.
+- No Command Center change beyond the one `PODCAST_GUEST_HELP_PHONE` line in
+  its `.env.local`.
 - No second five-minute schedule and no gateway restart by hand.
 - No secret, token, key or client value in Git; no secret printed.
 - No root run.
+- No workflow activated; the reminder workflows 02 and 02a stay Draft and off
+  until the later authorized activation.
 - No ads on, no voice path on, no F28 on until G7 and separate activation.

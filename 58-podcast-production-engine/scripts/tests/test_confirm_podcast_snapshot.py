@@ -2,10 +2,10 @@
 # =============================================================================
 # SKILL 58 - PODCAST PRODUCTION ENGINE :: confirm-podcast-snapshot.py unit tests
 # -----------------------------------------------------------------------------
-# Stdlib unittest only. No network: the live-touching functions
-# (run_dry_run_provision, and any n8n fetch) are never exercised here -- only the
-# pure registry/comparison/log-classification logic and the CLI's non-network
-# paths (registry-only check, --record-snapshot, malformed-registry handling).
+# Stdlib unittest only. No network: the live-touching function
+# (run_scratch_provision) is mocked, never exercised -- only the pure
+# registry/comparison/log-classification logic and the CLI's non-network paths
+# (registry-only check, --record-snapshot, --dry-run-provision, malformed registry).
 # Run:  python3 -m unittest 58-podcast-production-engine/scripts/tests/test_confirm_podcast_snapshot.py
 # =============================================================================
 """Deterministic tests for the GK-05/U67 podcast snapshot confirmation gate."""
@@ -249,9 +249,53 @@ class RecordSnapshotTest(unittest.TestCase):
         self.assertEqual(leftovers, [])
 
 
+class DryRunProvisionTests(unittest.TestCase):
+    """A dry-run option never sends a live request; only --provision-scratch does."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="confirm-podcast-snapshot-dryrun-test-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.path = os.path.join(self.tmp, "registry.json")
+        with open(self.path, "w", encoding="utf-8") as fh:
+            json.dump(_base_registry(current="v1"), fh)
+
+    def test_dry_run_provision_never_calls_the_live_request(self):
+        from unittest import mock
+        with mock.patch.object(CPS, "run_scratch_provision", side_effect=AssertionError("live call")), \
+             mock.patch.object(CPS.subprocess, "run", side_effect=AssertionError("live call")):
+            rc = CPS.main(["--registry", self.path, "--confirm-n8n-value", "IEmFFkIngiskcfJk9MH6",
+                           "--dry-run-provision"])
+        self.assertEqual(rc, 0)
+
+    def test_dry_run_provision_without_confirm_value_fails(self):
+        rc = CPS.main(["--registry", self.path, "--dry-run-provision"])
+        self.assertEqual(rc, 1)
+
+    def test_provision_scratch_needs_explicit_location(self):
+        from unittest import mock
+        with mock.patch.object(CPS, "run_scratch_provision", side_effect=AssertionError("live call")):
+            rc = CPS.main(["--registry", self.path, "--confirm-n8n-value", "IEmFFkIngiskcfJk9MH6",
+                           "--provision-scratch", "   "])
+        self.assertEqual(rc, 1)
+
+    def test_provision_scratch_calls_live_request_with_given_location(self):
+        from unittest import mock
+        fake = {"verdict": "PASS", "code_class": "2xx", "detail": "accepted"}
+        with mock.patch.object(CPS, "run_scratch_provision", return_value=fake) as called:
+            rc = CPS.main(["--registry", self.path, "--confirm-n8n-value", "IEmFFkIngiskcfJk9MH6",
+                           "--provision-scratch", "loc_explicit_test"])
+        self.assertEqual(rc, 0)
+        called.assert_called_once_with(location_id="loc_explicit_test")
+
+    def test_dry_run_and_provision_scratch_are_mutually_exclusive(self):
+        with self.assertRaises(SystemExit) as ctx:
+            CPS.main(["--registry", self.path, "--confirm-n8n-value", "IEmFFkIngiskcfJk9MH6",
+                      "--dry-run-provision", "--provision-scratch", "loc_explicit_test"])
+        self.assertNotEqual(ctx.exception.code, 0)
+
+
 class CliTest(unittest.TestCase):
-    """Exercises main() end-to-end for every NETWORK-FREE code path. --dry-run-provision
-    is intentionally never exercised here (it fires a live network call by design)."""
+    """Exercises main() end-to-end for every NETWORK-FREE code path."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="confirm-podcast-snapshot-cli-test-")
@@ -295,6 +339,78 @@ class CliTest(unittest.TestCase):
         with open(self.path, encoding="utf-8") as fh:
             data = json.load(fh)
         self.assertEqual(data["snapshots"]["v2"]["snapshot_id"], "CliRecordedId")
+
+
+def _template_inventory(duo_used=False, roundtable_used=False, statuses=None, fields=None):
+    base = {"01-Podcast Intake Submitted (Interview)": "published",
+            "02-Podcast Intake Submitted (Personal)": "published",
+            "04-Podcast is Completed": "draft",
+            "06-Podcast_Episode_Is_Ready": "draft",
+            "07-Guest Interview Invite": "draft",
+            "08-Roundtable Start": "draft",
+            "09-Roundtable Invite": "draft",
+            "10-Roundtable Reminder": "draft",
+            "11-Roundtable All Done": "draft"}
+    base.update(statuses or {})
+    return {
+        "products": {"duo": {"used": duo_used}, "roundtable": {"used": roundtable_used}},
+        "workflows": [{"name": name, "status": status} for name, status in base.items()],
+        "contact_fields": list(fields) if fields is not None else [
+            {"fieldKey": "contact.podcast_guest_choice"},
+            {"fieldKey": "contact.podcast_share_square"},
+            {"fieldKey": "contact.podcast_share_story"},
+            {"fieldKey": "contact.podcast_share_caption"},
+        ],
+    }
+
+
+class TemplateInventoryCliTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="confirm-podcast-snapshot-inventory-test-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.path = os.path.join(self.tmp, "inventory.json")
+
+    def _run(self, inventory, extra=None):
+        import io
+        from contextlib import redirect_stdout
+        with open(self.path, "w", encoding="utf-8") as fh:
+            json.dump(inventory, fh)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = CPS.main(["--inventory", self.path] + list(extra or []))
+        return rc, buf.getvalue()
+
+    def test_account_with_duo_and_roundtable_off_passes(self):
+        rc, out = self._run(_template_inventory())
+        self.assertEqual(rc, 0, out)
+        self.assertIn("[PASS]", out)
+
+    def test_missing_guest_choice_field_is_named(self):
+        fields = [f for f in _template_inventory()["contact_fields"]
+                  if f["fieldKey"] != "contact.podcast_guest_choice"]
+        rc, out = self._run(_template_inventory(fields=fields))
+        self.assertEqual(rc, 1)
+        self.assertIn("missing contact field: podcast_guest_choice", out)
+
+    def test_missing_workflow_is_named(self):
+        inv = _template_inventory()
+        inv["workflows"] = [w for w in inv["workflows"] if w["name"] != "08-Roundtable Start"]
+        rc, out = self._run(inv)
+        self.assertEqual(rc, 1)
+        self.assertIn("08-Roundtable Start", out)
+        self.assertIn("missing workflow", out)
+
+    def test_roundtable_on_with_08_draft_is_reported(self):
+        rc, out = self._run(_template_inventory(roundtable_used=True))
+        self.assertEqual(rc, 1)
+        self.assertIn("08-Roundtable Start", out)
+        self.assertIn("expected 'published'", out)
+
+    def test_roundtable_on_with_08_published_passes(self):
+        inv = _template_inventory(roundtable_used=True,
+                                  statuses={"08-Roundtable Start": "published"})
+        rc, out = self._run(inv)
+        self.assertEqual(rc, 0, out)
 
 
 class RealRegistryFileTest(unittest.TestCase):

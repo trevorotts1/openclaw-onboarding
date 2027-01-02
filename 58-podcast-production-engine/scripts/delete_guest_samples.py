@@ -12,10 +12,14 @@
 #                              first_published_at and expires_at
 #   --due                      first pass, then delete every due sample, retry
 #                              failed deletes and early-delete unused samples
-#   --request --contact-id ID  a guest's removal request: revoke the permission
+#   --request --contact-id ID [--sample-id SID]
+#                              a guest's removal request: revoke the permission
 #                              at once, set the delete due time, hold and
 #                              release queued jobs, throw away a late voice
-#                              take, print a receipt with the due time
+#                              take, print a receipt with the due time. With
+#                              --sample-id only that one recording (and its
+#                              permission) is removed; without it every
+#                              recording for the contact is removed.
 #
 # Numbers come from config/voice-rules.json (F22); none is typed here. Every
 # state write goes through podcast_state.py (the sole state writer). The cloud
@@ -47,7 +51,7 @@ DEFAULT_DB_REL = os.path.join(".openclaw", "podcast-engine", "podcast-engine.db"
 
 # The places a guest recording can live. Each place has its own proof line in
 # podcast_voice_samples.delete_proof: {"ok": bool, "at": iso, "detail": text}.
-PLACES = ("source_clip", "transcript", "converted_clip", "temp_upload")
+PLACES = ("source_clip", "transcript", "converted_clip", "rendered_turns", "temp_upload")
 
 # Card step 4: a delete still not done this long before its deadline opens an
 # escalated case. Feature-card value; the timing table has no row for it.
@@ -344,24 +348,25 @@ def _approved_use(speaker, state):
     return True
 
 
-def _is_published_job(job):
-    if not job:
+def _is_published_job(job, now_dt=None):
+    """True only when the episode is really live: the recorded Podbean episode
+    link (podbean_permalink) AND a confirmed publish_timestamp at or before
+    now. A time without the episode link (a planned release whose publish
+    never happened) is not live, and a future scheduled time is not live yet."""
+    if not job or not (job.get("podbean_permalink") or "").strip():
         return False
-    if (job.get("publish_timestamp") or "").strip():
-        return True
-    if (job.get("podbean_permalink") or "").strip():
-        return True
-    return (job.get("status") or "") == "complete"
+    now_dt = now_dt or _now_dt()
+    ts = _parse_ts(job.get("publish_timestamp"))
+    return ts is not None and ts <= now_dt
 
 
-def _publish_time(job):
-    """The real publish time: the Podbean publish_timestamp, else the time the
-    job completed."""
-    for key in ("publish_timestamp", "completed_at"):
-        dt = _parse_ts(job.get(key))
-        if dt is not None:
-            return dt
-    return None
+def _publish_time(job, now_dt=None):
+    """The real publish time: the confirmed publish_timestamp, only when the
+    episode link is recorded too and the time is at or before now. Never
+    completed_at and never a future scheduled date."""
+    if not _is_published_job(job, now_dt):
+        return None
+    return _parse_ts(job.get("publish_timestamp"))
 
 
 def _deadline(sample, rules=None):
@@ -396,10 +401,34 @@ def _parse_proof(raw):
     return {}
 
 
+def _place_ok(proof, place):
+    return isinstance(proof.get(place), dict) and proof[place].get("ok") is True
+
+
+def _unfinished_places(sample):
+    """Places without an ok proof line yet. A sample is finished only when
+    every place has its own ok proof."""
+    proof = _parse_proof(sample.get("delete_proof"))
+    return [p for p in PLACES if not _place_ok(proof, p)]
+
+
+def _delete_finished(sample):
+    return not _unfinished_places(sample)
+
+
+def _delete_retry_needed(sample):
+    """A delete was attempted and some place still has no ok proof. The sample
+    is tried again on the next run even after the source clip is gone."""
+    proof = _parse_proof(sample.get("delete_proof"))
+    attempted = any(isinstance(proof.get(p), dict) for p in PLACES)
+    return attempted and not _delete_finished(sample)
+
+
 # ---------------------------------------------------------------------------
 # first pass: record first_published_at and expires_at from the real publish time
 # ---------------------------------------------------------------------------
-def _first_pass(state):
+def _first_pass(state, now_dt=None):
+    now_dt = now_dt or _now_dt()
     updated = []
     errors = []
     for sample in state["samples"]:
@@ -415,8 +444,8 @@ def _first_pass(state):
             if _left_out_of_roundtable(sp, state):
                 continue
             job = state["jobs"].get(sp.get("job_id"))
-            if _is_published_job(job):
-                dt = _publish_time(job)
+            if _is_published_job(job, now_dt):
+                dt = _publish_time(job, now_dt)
                 if dt is not None:
                     times.append(dt)
         if not times:
@@ -456,19 +485,25 @@ def _temp_root(db_path):
     return os.path.join(os.path.dirname(os.path.abspath(db_path)), TEMP_DIR_NAME)
 
 
-def _contact_invitation_ids(sample, state):
-    contact_id = sample.get("contact_id")
+def _sample_invitation_ids(sample, state):
+    """The sample's own invitations: every invitation of the job whose guest
+    speaker row carries this sample for the same contact."""
+    job_ids = {sp.get("job_id")
+               for sp in _guest_uses(sample.get("sample_id"), state["speakers"])
+               if sp.get("job_id")}
     return {i.get("invitation_id") for i in state["invitations"]
-            if i.get("invitation_id") and i.get("contact_id") == contact_id}
+            if i.get("invitation_id") and i.get("job_id") in job_ids
+            and i.get("contact_id") == sample.get("contact_id")}
 
 
 def _sample_temp_dirs(sample, state, db_path):
-    """Temp upload folders for this sample: guest-voice-tmp/<invitation_id>/
-    matched by invitation id or by the sha256 in its meta.json."""
+    """Temp upload folders for this sample's own invitations in guest-voice-tmp/:
+    matched by invitation id, or by the sha256 in its meta.json. A folder whose
+    meta sha256 names a different take than this sample is never touched."""
     root = _temp_root(db_path)
     if not os.path.isdir(root):
         return []
-    inv_ids = _contact_invitation_ids(sample, state)
+    inv_ids = _sample_invitation_ids(sample, state)
     sha = (sample.get("sha256") or "").strip().lower()
     found = []
     try:
@@ -481,13 +516,16 @@ def _sample_temp_dirs(sample, state, db_path):
             continue
         meta = _read_json(os.path.join(path, "meta.json"))
         meta_sha = ""
+        meta_inv = ""
         if isinstance(meta, dict):
             meta_sha = str(meta.get("sha256") or "").strip().lower()
-        if meta_sha:
+            meta_inv = str(meta.get("invitation_id") or "").strip()
+        if sha and meta_sha and meta_sha != sha:
             # The meta sha256 ties the folder to ONE take, never a newer upload.
-            if sha and meta_sha == sha:
-                found.append(path)
-        elif name in inv_ids:
+            continue
+        if sha and meta_sha == sha:
+            found.append(path)
+        elif name in inv_ids or (meta_inv and meta_inv in inv_ids):
             found.append(path)
     return found
 
@@ -510,7 +548,7 @@ def _converted_candidates(sample, state, db_path, state_dir, temp_dirs):
             if _contained(p, temp_root):
                 paths.append(p)
     db_dir = os.path.dirname(os.path.abspath(db_path))
-    inv_ids = _contact_invitation_ids(sample, state)
+    inv_ids = _sample_invitation_ids(sample, state)
     if _newer_stored_sample(sample, state["samples"]) is None:
         for inv in inv_ids:
             cand = os.path.join(db_dir, CONVERTED_DIR_NAME, inv)
@@ -531,6 +569,68 @@ def _converted_candidates(sample, state, db_path, state_dir, temp_dirs):
                     if _contained(p, state_dir):
                         paths.append(p)
     return paths
+
+
+def _rendered_turn_candidates(sample, state, state_dir):
+    """Rendered turns kept for jobs that used this sample: turn-*.wav files in
+    <state_dir>/jobs/<job_id>/turns/ (multi_voice_tts.py keeps them when a
+    guest sample problem stopped the render)."""
+    if not state_dir:
+        return []
+    paths = []
+    for sp in _guest_uses(sample["sample_id"], state["speakers"]):
+        job_id = sp.get("job_id") or ""
+        if not job_id:
+            continue
+        turns_dir = os.path.join(state_dir, "jobs", job_id, "turns")
+        if not os.path.isdir(turns_dir) or not _contained(turns_dir, state_dir):
+            continue
+        try:
+            names = sorted(os.listdir(turns_dir))
+        except OSError:
+            names = []
+        for name in names:
+            if not name.startswith("turn-") or not name.lower().endswith(".wav"):
+                continue
+            path = os.path.join(turns_dir, name)
+            if _contained(path, state_dir):
+                paths.append(path)
+    return paths
+
+
+def _temp_dirs_for_invitations(inv_ids, db_path):
+    """Temp upload folders in guest-voice-tmp/ for the given invitation ids:
+    matched by the invitation id in meta.json or by the folder name."""
+    root = _temp_root(db_path)
+    if not os.path.isdir(root) or not inv_ids:
+        return []
+    found = []
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return []
+    for name in names:
+        path = os.path.join(root, name)
+        if not os.path.isdir(path) or not _contained(path, root):
+            continue
+        meta = _read_json(os.path.join(path, "meta.json"))
+        meta_inv = ""
+        if isinstance(meta, dict):
+            meta_inv = str(meta.get("invitation_id") or "").strip()
+        if meta_inv:
+            if meta_inv in inv_ids:
+                found.append(path)
+        elif name in inv_ids:
+            found.append(path)
+    return found
+
+
+def _contact_temp_dirs(contact_id, state, db_path):
+    """Temp upload folders for a contact's invitations in guest-voice-tmp/,
+    including a clip that never reached a sample row."""
+    inv_ids = {i.get("invitation_id") for i in state["invitations"]
+               if i.get("invitation_id") and i.get("contact_id") == contact_id}
+    return _temp_dirs_for_invitations(inv_ids, db_path)
 
 
 def _remove_path_under(path, roots):
@@ -605,6 +705,32 @@ def _delete_converted_clips(sample, state, db_path, state_dir, temp_dirs, now_dt
     return {"ok": ok, "at": stamp, "detail": detail}
 
 
+def _delete_rendered_turns(sample, state, state_dir, now_dt):
+    stamp = _iso(now_dt)
+    targets = _rendered_turn_candidates(sample, state, state_dir)
+    if not targets:
+        return {"ok": True, "at": stamp, "detail": "none found"}
+    removed, failed = 0, 0
+    turns_dirs = set()
+    for path in targets:
+        if _remove_path_under(path, (state_dir,)):
+            removed += 1
+            turns_dirs.add(os.path.dirname(path))
+        else:
+            failed += 1
+    for turns_dir in turns_dirs:
+        try:
+            if os.path.isdir(turns_dir) and not os.listdir(turns_dir):
+                os.rmdir(turns_dir)
+        except OSError:
+            pass
+    ok = failed == 0
+    detail = "removed %d rendered turn(s)" % removed
+    if failed:
+        detail += ", %d failed" % failed
+    return {"ok": ok, "at": stamp, "detail": detail}
+
+
 def _delete_temp_uploads(sample, state, db_path, temp_dirs, now_dt):
     stamp = _iso(now_dt)
     if not temp_dirs:
@@ -630,17 +756,20 @@ def _delete_sample(sample, state, db_path, state_dir, now_dt, rules):
     sid = sample["sample_id"]
     proof = _parse_proof(sample.get("delete_proof"))
     temp_dirs = _sample_temp_dirs(sample, state, db_path)
-    if not (isinstance(proof.get("source_clip"), dict) and proof["source_clip"].get("ok") is True):
+    if not _place_ok(proof, "source_clip"):
         proof["source_clip"] = _delete_source_clip(sample, now_dt)
-    if not (isinstance(proof.get("transcript"), dict) and proof["transcript"].get("ok") is True):
+    if not _place_ok(proof, "transcript"):
         proof["transcript"] = _delete_transcript(sample, now_dt)
-    if not (isinstance(proof.get("converted_clip"), dict) and proof["converted_clip"].get("ok") is True):
+    if not _place_ok(proof, "converted_clip"):
         proof["converted_clip"] = _delete_converted_clips(
             sample, state, db_path, state_dir, temp_dirs, now_dt)
-    if not (isinstance(proof.get("temp_upload"), dict) and proof["temp_upload"].get("ok") is True):
+    if not _place_ok(proof, "rendered_turns"):
+        proof["rendered_turns"] = _delete_rendered_turns(
+            sample, state, state_dir, now_dt)
+    if not _place_ok(proof, "temp_upload"):
         proof["temp_upload"] = _delete_temp_uploads(sample, state, db_path, temp_dirs, now_dt)
 
-    all_ok = all(isinstance(proof.get(p), dict) and proof[p].get("ok") is True for p in PLACES)
+    all_ok = all(_place_ok(proof, p) for p in PLACES)
     stamp = _iso(now_dt)
     args = ["sample", "set", "--sample-id", sid]
     if all_ok:
@@ -709,6 +838,10 @@ def _due_reasons(sample, state, now_dt, rules):
         # A removal request revokes the permission at once; also throws away a
         # voice take that comes back after the request.
         reasons.append("permission_revoked")
+    if _delete_retry_needed(sample):
+        # A place failed or has no proof from an earlier attempt (the source
+        # clip may already be gone): try the sample again on this run.
+        reasons.append("delete_incomplete")
     uses = _guest_uses(sid, state["speakers"])
     early = []
     if _newer_stored_sample(sample, state["samples"]) is not None:
@@ -727,7 +860,7 @@ def _run_due(state, rules, db_path, state_dir, now_dt):
     deleted, failed, skipped_host = [], [], []
     for sample in state["samples"]:
         sid = sample["sample_id"]
-        if sample.get("state") == DELETED_STATE:
+        if sample.get("state") == DELETED_STATE and _delete_finished(sample):
             continue
         if _host_bound(sid, state["speakers"]):
             skipped_host.append(sid)
@@ -747,21 +880,20 @@ def _run_due(state, rules, db_path, state_dir, now_dt):
 
 
 def _escalate(db_path, now_dt, rules):
-    """When a delete is still not done 2 hours before its deadline (a failed
-    place is recorded in delete_proof), open a case marked as escalated."""
+    """When a delete is still not done 2 hours before its deadline (a place in
+    delete_proof has no ok line after a delete was attempted), open a case
+    marked as escalated."""
     state = _load_state(db_path)
     opened = []
     for sample in state["samples"]:
         sid = sample["sample_id"]
-        if sample.get("state") == DELETED_STATE:
+        if sample.get("state") == DELETED_STATE and _delete_finished(sample):
             continue
         if _host_bound(sid, state["speakers"]):
             continue
-        proof = _parse_proof(sample.get("delete_proof"))
-        failed_places = [p for p in PLACES
-                         if isinstance(proof.get(p), dict) and proof[p].get("ok") is False]
-        if not failed_places:
+        if not _delete_retry_needed(sample):
             continue
+        failed_places = _unfinished_places(sample)
         deadline = _deadline(sample, rules)
         if deadline is None:
             continue
@@ -812,10 +944,33 @@ def _request_deadline(sample, rules, now_dt):
     return min(candidates)
 
 
-def _run_request(contact_id, state, rules, db_path, state_dir, now_dt):
+def _run_request(contact_id, state, rules, db_path, state_dir, now_dt, sample_id=None):
+    scoped_sample_id = (sample_id or "").strip() or None
+    if scoped_sample_id:
+        target_samples = [s for s in state["samples"]
+                          if s.get("sample_id") == scoped_sample_id
+                          and s.get("contact_id") == contact_id]
+        if not target_samples:
+            return {
+                "ok": True, "mode": "request", "contact_id": contact_id,
+                "requested_at": _iso(now_dt),
+                "receipt": {
+                    "due_at": None,
+                    "message": "No guest recording is on file for this contact.",
+                    "samples": [], "permissions_revoked": [],
+                    "jobs_held": [], "reservations_released": [],
+                },
+            }
+        permission_ids = {s["permission_id"] for s in target_samples
+                          if s.get("permission_id")}
+    else:
+        permission_ids = {p["permission_id"] for p in state["permissions"].values()
+                          if p.get("contact_id") == contact_id}
     revoked = []
     for perm in state["permissions"].values():
         if perm.get("contact_id") != contact_id:
+            continue
+        if perm["permission_id"] not in permission_ids:
             continue
         pid = perm["permission_id"]
         if perm.get("state") == "revoked" or perm.get("revoked_at"):
@@ -832,10 +987,27 @@ def _run_request(contact_id, state, rules, db_path, state_dir, now_dt):
             perm["state"] = payload.get("state") or "revoked"
             perm["revoked_at"] = payload.get("revoked_at")
 
-    permission_ids = {p["permission_id"] for p in state["permissions"].values()
-                      if p.get("contact_id") == contact_id}
-    samples = [s for s in state["samples"]
-               if s.get("contact_id") == contact_id and s.get("state") != DELETED_STATE]
+    # A sample is finished only when every place has its ok proof, so a row
+    # already marked deleted but still missing a place stays on the request.
+    if scoped_sample_id:
+        samples = [s for s in target_samples if not _delete_finished(s)]
+    else:
+        samples = [s for s in state["samples"]
+                   if s.get("contact_id") == contact_id and not _delete_finished(s)]
+
+    # Temp upload folders this request covers, gathered before any sample
+    # deletion removes its own: a request with --sample-id covers only the
+    # folders of that sample's own invitation; a contact-wide request covers
+    # every folder of the contact, including a clip with no sample row (Drive
+    # failed or upload never finished). The receipt lists exactly what went.
+    if scoped_sample_id:
+        temp_paths = []
+    else:
+        temp_paths = list(_contact_temp_dirs(contact_id, state, db_path))
+    for sample in (target_samples if scoped_sample_id else samples):
+        for path in _sample_temp_dirs(sample, state, db_path):
+            if path not in temp_paths:
+                temp_paths.append(path)
 
     # Hold any queued job that was going to use the sample and release its
     # reservation.
@@ -879,9 +1051,28 @@ def _run_request(contact_id, state, rules, db_path, state_dir, now_dt):
             "deleted_at": outcome.get("deleted_at"),
         })
 
+    # Remove what the sample deletions left and list every folder this request
+    # removed, each with its own proof line.
+    temp_receipts = []
+    temp_root = _temp_root(db_path)
+    for path in temp_paths:
+        ok = True if not os.path.exists(path) else _remove_path_under(path, (temp_root,))
+        temp_receipts.append({
+            "invitation_id": os.path.basename(path),
+            "ok": ok,
+            "at": _iso(now_dt),
+            "detail": "removed temp upload folder" if ok
+                      else "temp upload folder could not be removed",
+        })
+
     due_at = _iso(min(due_times)) if due_times else None
-    message = ("Deletion is due by %s" % due_at) if due_at else \
-        "No guest recording is on file for this contact."
+    if due_at:
+        message = "Deletion is due by %s" % due_at
+    elif temp_receipts:
+        message = ("Removed %d temporary upload folder(s) for this contact."
+                   % len(temp_receipts))
+    else:
+        message = "No guest recording is on file for this contact."
     return {
         "ok": True,
         "mode": "request",
@@ -894,6 +1085,7 @@ def _run_request(contact_id, state, rules, db_path, state_dir, now_dt):
             "permissions_revoked": revoked,
             "jobs_held": held,
             "reservations_released": released,
+            "temp_uploads": temp_receipts,
         },
     }
 
@@ -910,6 +1102,8 @@ def _build_parser():
     parser.add_argument("--request", action="store_true",
                         help="handle a guest's removal request and print a receipt")
     parser.add_argument("--contact-id", dest="contact_id", default=None)
+    parser.add_argument("--sample-id", dest="sample_id", default=None,
+                        help="with --request: remove only this one recording")
     parser.add_argument("--db-path", default=None, help="override PODCAST_DB_PATH")
     parser.add_argument("--state-dir", default=None,
                         help="override PODCAST_ENGINE_STATE_DIR (job folders)")
@@ -926,6 +1120,8 @@ def main(argv=None):
         parser.error("choose one of --due or --request")
     if args.request and not args.contact_id:
         parser.error("--request needs --contact-id")
+    if args.sample_id and not args.request:
+        parser.error("--sample-id needs --request")
     if not args.due and not args.request and (args.contact_id or args.state_dir):
         parser.error("--contact-id needs --request; --state-dir needs --due or --request")
     try:
@@ -941,9 +1137,10 @@ def main(argv=None):
     except StateReadError as exc:
         sys.stderr.write("state error: %s\n" % exc)
         return EXIT_ERROR
-    first = _first_pass(state)
+    first = _first_pass(state, now_dt)
     if args.request:
-        out = _run_request(args.contact_id, state, rules, db_path, state_dir, now_dt)
+        out = _run_request(args.contact_id, state, rules, db_path, state_dir, now_dt,
+                           sample_id=args.sample_id)
     elif args.due:
         out = _run_due(state, rules, db_path, state_dir, now_dt)
         out["mode"] = "due"

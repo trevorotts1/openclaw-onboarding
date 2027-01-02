@@ -142,10 +142,73 @@ def _now_iso():
     return _dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+def _zone_from_config(cfg):
+    """Client time zone from a skill config dict (top level or podcast_engine)."""
+    if not isinstance(cfg, dict):
+        return ""
+    nodes = [cfg]
+    if isinstance(cfg.get("podcast_engine"), dict):
+        nodes.append(cfg["podcast_engine"])
+    for node in nodes:
+        holders = [node]
+        if isinstance(node.get("client"), dict):
+            holders.append(node["client"])
+        for holder in holders:
+            for key in ("time_zone", "timezone"):
+                value = holder.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+    return ""
+
+
+def _client_settings_zone():
+    """Client's IANA zone from client settings, else "" when none is recorded.
+
+    Sources: the skill config client.time_zone, then the provision ledger
+    facts.timezone for this box's PODCAST_CLIENT_SLUG.
+    """
+    zone = _zone_from_config(_load_mapping(_find_skill_config(None)))
+    if zone:
+        return zone
+    slug = (os.environ.get("PODCAST_CLIENT_SLUG") or "").strip()
+    ledger_dir = (os.environ.get("PODCAST_PROVISION_LEDGER_DIR")
+                  or os.environ.get("PODCAST_LEDGER_DIR")
+                  or "/tmp/podcast-provision")
+    if slug and "/" not in slug and "\\" not in slug and slug not in (".", ".."):
+        ledger = _read_json(os.path.join(ledger_dir, slug + ".json"), {})
+        facts = ledger.get("facts") if isinstance(ledger, dict) else None
+        if isinstance(facts, dict) and isinstance(facts.get("timezone"), str):
+            return facts["timezone"].strip()
+    return ""
+
+
+def _client_timezone():
+    """The client's own IANA time zone from client settings, or None (box local)."""
+    name = (os.environ.get("PODCAST_CLIENT_TZ") or "").strip() or _client_settings_zone()
+    if not name:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(name)
+    except Exception:
+        _eprint(
+            "cost-ledger: client time zone %r is not a known IANA zone; "
+            "using the box local day" % name
+        )
+        return None
+
+
+def _local_date(now=None):
+    """The calendar date of now in the client's own time zone when one is set."""
+    if now is None:
+        now = _dt.datetime.now(_dt.timezone.utc)
+    return now.astimezone(_client_timezone()).date().isoformat()
+
+
 def _today(date_override=None):
     if date_override:
         return date_override
-    return _dt.date.today().isoformat()
+    return _local_date()
 
 
 def _skill_root():

@@ -10,6 +10,10 @@
 #   job_key = "pd-" + <contact_id> + "-" + first16hex( sha256(canonical_submission) )
 #
 # - contact_id anchors the key to a person (extracted by the mapper).
+# - product and invitation_id are hashed too: the same answers sent for another
+#   product or a new guest invitation are a different job. The default product
+#   (basic) is left out of the hash so submissions that predate product keep
+#   their key; legacy_job_key() recomputes the pre-change key for older jobs.
 # - canonical_submission is built AFTER meaning-mapping, from CANONICAL FIELDS ONLY
 #   (HASH_FIELDS below), so the same submission arriving via Make.com and via a
 #   Convert and Flow (GoHighLevel) webhook (different field spellings, same
@@ -66,12 +70,19 @@ HASH_FIELDS = (
     "preferred_pronoun", "q1_answer", "q2_answer", "q3_answer", "q4_answer",
     "q5_answer", "q6_answer", "q7_answer", "transparency_answer", "additional_info",
     "target_runtime", "tts_model", "podcast_id", "location_id", "contact_id",
-    "publish_timestamp", "episode_type", "explicit",
+    "publish_timestamp", "episode_type", "explicit", "product", "invitation_id",
 )
 
-ENUM_HASH_FIELDS = ("mode", "style", "episode_type", "explicit")
+ENUM_HASH_FIELDS = ("mode", "style", "episode_type", "explicit", "product")
 ANSWER_HASH_FIELDS = ("q1_answer", "q2_answer", "q3_answer", "q4_answer", "q5_answer",
                       "q6_answer", "q7_answer", "transparency_answer", "additional_info")
+# The fields this key contract gained after the first release, and the original
+# field set a job stored before that change was keyed on.
+ADDED_HASH_FIELDS = ("product", "invitation_id")
+LEGACY_HASH_FIELDS = tuple(f for f in HASH_FIELDS if f not in ADDED_HASH_FIELDS)
+# The default product was never part of the original key. Leaving it out keeps
+# every submission without a non-default product on its pre-change key.
+DEFAULT_PRODUCT = "basic"
 
 
 def _normalize_value(field, value):
@@ -90,24 +101,29 @@ def _normalize_value(field, value):
     return text
 
 
-def build_canonical_submission(canonical):
-    """Return the canonical submission string that gets hashed. Only HASH_FIELDS
-    are considered; empty/null fields are dropped; lines are key=value sorted by
-    key and newline-joined."""
+def build_canonical_submission(canonical, fields=None):
+    """Return the canonical submission string that gets hashed. Only the given
+    fields (HASH_FIELDS by default) are considered; empty/null fields are
+    dropped; the default product is omitted; lines are key=value sorted by key
+    and newline-joined."""
     lines = []
-    for field in HASH_FIELDS:
+    for field in (HASH_FIELDS if fields is None else fields):
         norm = _normalize_value(field, canonical.get(field))
         if norm is None:
+            continue
+        if field == "product" and norm == DEFAULT_PRODUCT:
             continue
         lines.append("%s=%s" % (field, norm))
     lines.sort()
     return "\n".join(lines)
 
 
+def _hash16(payload):
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:HASH_HEX_LEN]
+
+
 def canonical_hash(canonical):
-    payload = build_canonical_submission(canonical)
-    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-    return digest[:HASH_HEX_LEN]
+    return _hash16(build_canonical_submission(canonical))
 
 
 def compute_job_key(canonical):
@@ -117,6 +133,19 @@ def compute_job_key(canonical):
     if not contact_id:
         return None, "contact_id absent: cannot anchor a job key"
     return "%s%s-%s" % (JOB_KEY_PREFIX, contact_id, canonical_hash(canonical)), None
+
+
+def legacy_job_key(canonical):
+    """Return (job_key, error) under the pre-change field set. A dedup lookup
+    can use it to find a job stored before product and invitation_id were
+    hashed, but only when that stored payload carries the same invitation_id
+    and product; otherwise a new invitation with identical answers would be
+    swallowed as a duplicate."""
+    contact_id = _normalize_value("contact_id", canonical.get("contact_id"))
+    if not contact_id:
+        return None, "contact_id absent: cannot anchor a job key"
+    payload = build_canonical_submission(canonical, LEGACY_HASH_FIELDS)
+    return "%s%s-%s" % (JOB_KEY_PREFIX, contact_id, _hash16(payload)), None
 
 
 def main(argv=None):
@@ -232,6 +261,33 @@ def self_test():
     # No contact_id -> error, no key
     k4, e4 = compute_job_key({"mode": "personal_podcast_style"})
     check("no contact_id -> error", k4 is None and e4 is not None)
+
+    # Product and invitation identity: the same answers sent for another
+    # product or a new invitation are a new job. The default product is left
+    # out of the hash so submissions with no invitation keep their current key,
+    # and legacy_job_key() still recomputes the pre-change key for older jobs.
+    with_basic = dict(base)
+    with_basic["product"] = "basic"
+    kp_basic, _ = compute_job_key(with_basic)
+    check("default product keeps the pre-change key", kp_basic == k1)
+    with_duo = dict(base)
+    with_duo["product"] = "duo"
+    kp_duo, _ = compute_job_key(with_duo)
+    check("another product diverges", kp_duo != k1)
+    inv_a = dict(base)
+    inv_a["invitation_id"] = "2027-01-01T10:00:00Z"
+    inv_b = dict(base)
+    inv_b["invitation_id"] = "2027-01-02T10:00:00Z"
+    ka, _ = compute_job_key(inv_a)
+    kb, _ = compute_job_key(inv_b)
+    check("new invitation with same answers diverges", ka != kb)
+    ka2, _ = compute_job_key(dict(inv_a))
+    check("same invitation redelivery collides", ka2 == ka)
+    legacy, legacy_err = legacy_job_key(inv_a)
+    check("legacy key matches the pre-change key", legacy_err is None and legacy == k1)
+    check("invitation key differs from legacy key", ka != legacy)
+    base_legacy, _ = legacy_job_key(base)
+    check("no invitation keeps current key", base_legacy == k1)
 
     print("== job_key self-test: %s ==" % ("ALL ASSERTIONS PASSED" if ok else "FAILED"))
     return 0 if ok else 1

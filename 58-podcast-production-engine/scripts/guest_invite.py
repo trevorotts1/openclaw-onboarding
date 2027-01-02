@@ -12,11 +12,16 @@ Commands:
       Calls podcast_state.py invitation create, builds the guest link as the
       Command Center public address plus /guest/<token>, and hands the link to
       Convert and Flow by posting to the invite workflow's inbound webhook.
-  resend --invitation-id <id>
+      For a new interview invitation the guest contact's
+      podcast_guest_voice_state is cleared first, so a ready value from an
+      earlier show or invitation never suppresses this invitation's reminders.
+  resend --invitation-id <id> [--guest-requested]
       Sends the same invitation again. The raw token is never stored, so a
       fresh token is minted for the same invitation with podcast_state.py
       invitation replace; the invitation content and the guest's progress are
-      kept.
+      kept. --guest-requested is the guest tapping Send it again: the 20 hour
+      reminder gap does not hold that one resend back, and at most one
+      guest-requested resend goes out every 5 minutes.
   replace --invitation-id <id>
       Makes a fresh link for an expired invitation and keeps the guest's
       progress (podcast_state.py invitation replace).
@@ -27,7 +32,8 @@ the printed reason says why:
   2. the contact has not opted out in Convert and Flow (contact DND, text or
      email);
   3. the last send was at least reminder_min_gap_hours ago, read from
-     config/voice-rules.json.
+     config/voice-rules.json. A guest-requested resend is exempt from this gap
+     and the 5 minute guest-requested limit holds in its place.
 
 The link is handed over only inside the webhook body. It is never saved in a
 contact field, never printed and never logged. The webhook address is read
@@ -51,6 +57,7 @@ import argparse
 import ipaddress
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -78,6 +85,10 @@ PUBLIC_URL_VARS = ("CC_PUBLIC_URL", "MC_TENANT_PUBLIC_URL")
 DND_BLOCKED = ("active", "permanent")
 CHANNELS = ("sms", "email")
 GUEST_PATH = "/guest/"
+# Flood guard when the guest taps Send it again. Not a timing-table number and
+# not in config/voice-rules.json, so it lives here as a named constant; the
+# 20 hour reminder gap stays the config number for every other send.
+GUEST_RESEND_MIN_GAP_MINUTES = 5
 
 class InviteError(Exception):
     """An invitation run could not finish."""
@@ -224,6 +235,34 @@ def _open_db():
     conn.row_factory = sqlite3.Row
     return conn
 
+def _question_set_version_for_new_invitation():
+    """The highest saved question set version beside the job database.
+
+    Same rule as questionSetVersionForNewInvitation in the Command Center: the
+    highest v<N>.json (N >= 1) in <dirname(db)>/question-library/versions.
+    None before the first save, so invitation create sends no version flag.
+    """
+    try:
+        from podcast_state import resolve_db_path
+    except Exception:
+        return None
+    db_path = resolve_db_path()
+    versions_dir = os.path.join(os.path.dirname(os.path.abspath(db_path)),
+                                "question-library", "versions")
+    try:
+        names = os.listdir(versions_dir)
+    except OSError:
+        return None
+    highest = None
+    for name in names:
+        match = re.fullmatch(r"v(\d+)\.json", name)
+        if match is None:
+            continue
+        number = int(match.group(1))
+        if number >= 1 and (highest is None or number > highest):
+            highest = number
+    return None if highest is None else str(highest)
+
 def _job_row(conn, job_id):
     try:
         row = conn.execute(
@@ -233,7 +272,27 @@ def _job_row(conn, job_id):
         raise InviteError("job database is missing podcast_jobs")
     if row is None:
         raise InviteError("job not found: %s" % job_id)
-    return dict(row)
+    job = dict(row)
+    _names_from_stored_payload(conn, job)
+    return job
+
+def _names_from_stored_payload(conn, job):
+    """Learn the show and host names the way podcast_state._job_show_name and
+    publish_destination do: the stored canonical intake payload first, then the
+    job row. A survey-bridged job keeps them in its stored payload and leaves
+    the row empty, so the invite body and the invitation row carry them."""
+    try:
+        row = conn.execute(
+            "SELECT payload_json FROM podcast_job_payloads WHERE job_id = ?",
+            (job.get("job_id"),)).fetchone()
+        payload = json.loads(row[0]) if row is not None and row[0] else None
+    except (sqlite3.Error, TypeError, ValueError):
+        payload = None
+    if isinstance(payload, dict):
+        for field in ("show_name", "host_name"):
+            value = _clean(payload.get(field))
+            if value:
+                job[field] = value
 
 def _invitation_row(conn, invitation_id):
     try:
@@ -244,6 +303,28 @@ def _invitation_row(conn, invitation_id):
         raise InviteError("job database is missing podcast_invitations; run podcast_state.py invitation first")
     if row is None:
         raise InviteError("invitation not found: %s" % invitation_id)
+    return dict(row)
+
+def _undelivered_replacement(conn, invitation):
+    """The fresh row a replace created when sending it failed, or None.
+
+    invitation replace marks the old row `replaced` and creates the fresh row in
+    state `created` at the same moment; _deliver moves it to `sent` only after
+    the webhook accepts the post. The newest `created` row for the same job,
+    guest and purpose is therefore the link that never arrived."""
+    if _clean(invitation.get("state")).lower() != "replaced":
+        return None
+    try:
+        row = conn.execute(
+            "SELECT * FROM podcast_invitations "
+            "WHERE job_id = ? AND contact_id = ? AND purpose = ? "
+            "ORDER BY created_at DESC, invitation_id DESC LIMIT 1",
+            (invitation.get("job_id"), invitation.get("contact_id"),
+             invitation.get("purpose"))).fetchone()
+    except sqlite3.Error:
+        return None
+    if row is None or _clean(row["state"]).lower() != "created":
+        return None
     return dict(row)
 
 # ---------------------------------------------------------------------------
@@ -336,22 +417,38 @@ def _dnd_entry(settings, channel):
             return value
     return None
 
+def _contact_resolution(result):
+    """(refusal, email, phone) from the contact read. A plain string (an older
+    caller or a test stub) is a refusal only."""
+    if isinstance(result, dict):
+        return (_clean(result.get("refusal")), _clean(result.get("email")),
+                _clean(result.get("phone")))
+    return (_clean(result), "", "")
+
+
 def _contact_opted_out(client, contact_id):
-    """Return a plain reason when the contact opted out, else empty string."""
+    """Read the guest contact once. Returns refusal (a plain reason when the
+    contact opted out, else empty) plus the contact's email and phone for the
+    invite payload; those two values are never printed or logged."""
     payload = client.get("/contacts/%s" % contact_id, V_CONTACTS)
     contact = payload.get("contact") if isinstance(payload, dict) else None
     if not isinstance(contact, dict):
         raise InviteError("Convert and Flow contact read returned no contact for %s" % contact_id)
     if contact.get("dnd") is True:
-        return "the contact has opted out in Convert and Flow (Do Not Disturb is on)"
-    settings = contact.get("dndSettings")
-    if not isinstance(settings, dict):
-        settings = {}
-    for channel in CHANNELS:
-        entry = _dnd_entry(settings, channel)
-        if isinstance(entry, dict) and _clean(entry.get("status")).lower() in DND_BLOCKED:
-            return "the contact has opted out of %s in Convert and Flow" % channel
-    return ""
+        refusal = "the contact has opted out in Convert and Flow (Do Not Disturb is on)"
+    else:
+        settings = contact.get("dndSettings")
+        if not isinstance(settings, dict):
+            settings = {}
+        refusal = ""
+        for channel in CHANNELS:
+            entry = _dnd_entry(settings, channel)
+            if isinstance(entry, dict) and _clean(entry.get("status")).lower() in DND_BLOCKED:
+                refusal = "the contact has opted out of %s in Convert and Flow" % channel
+                break
+    return {"refusal": refusal,
+            "email": _clean(contact.get("email")),
+            "phone": _clean(contact.get("phone") or contact.get("mobile"))}
 
 # ---------------------------------------------------------------------------
 # Pre-send checks (three, before every send)
@@ -368,23 +465,67 @@ def _sent_too_soon(invitation):
                 % (elapsed, gap_hours))
     return ""
 
-def _pre_send_refusal(client, invitation):
-    """The three checks from the card. Returns a reason, or empty when all pass."""
+def _guest_resend_too_soon(conn, invitation):
+    """The guest-requested limit: at most one guest-requested resend every
+    GUEST_RESEND_MIN_GAP_MINUTES. The previous guest-requested resend marked
+    the prior invitation row replaced, so its updated_at is when that resend
+    was sent."""
+    contact_id = _clean(invitation.get("contact_id"))
+    if conn is None or not contact_id:
+        return ""
+    try:
+        row = conn.execute(
+            "SELECT MAX(updated_at) AS at FROM podcast_invitations "
+            "WHERE contact_id = ? AND state = 'replaced'", (contact_id,)).fetchone()
+    except sqlite3.Error:
+        return ""
+    last = _parse_iso(row["at"] if row is not None else None)
+    if last is None:
+        return ""
+    elapsed = (_utcnow() - last).total_seconds() / 60.0
+    if elapsed < GUEST_RESEND_MIN_GAP_MINUTES:
+        return ("this guest's link was replaced %.1f minutes ago; at most one "
+                "guest-requested resend every %g minutes"
+                % (elapsed, GUEST_RESEND_MIN_GAP_MINUTES))
+    return ""
+
+def _pre_send_refusal(client, invitation, guest_requested=False, conn=None,
+                      check_time=True, contact=None):
+    """The three checks from the card. Returns a reason, or empty when all pass.
+
+    guest_requested is the guest tapping Send it again: the 20 hour reminder
+    gap does not hold that one resend back, and the 5 minute guest-requested
+    limit takes its place. check_time is False only for the send after a
+    replace: the time check ran on the invitation being replaced, and the
+    fresh row carries that last_sent_at, so checking it again would refuse
+    every resend the pre-replace check just allowed. When contact is a dict it
+    receives the contact's email and phone from the same contact read, for the
+    invite payload only."""
     if _clean(invitation.get("state")).lower() == "finished":
         return "the invitation is finished"
-    gap = _sent_too_soon(invitation)
-    if gap:
-        return gap
-    opted = _contact_opted_out(client, _clean(invitation.get("contact_id")))
-    if opted:
-        return opted
+    if check_time:
+        if guest_requested:
+            soon = _guest_resend_too_soon(conn, invitation)
+            if soon:
+                return soon
+        else:
+            gap = _sent_too_soon(invitation)
+            if gap:
+                return gap
+    refusal, email, phone = _contact_resolution(
+        _contact_opted_out(client, _clean(invitation.get("contact_id"))))
+    if isinstance(contact, dict):
+        contact["email"] = email
+        contact["phone"] = phone
+    if refusal:
+        return refusal
     return ""
 
 # ---------------------------------------------------------------------------
 # Webhook hand-off to Convert and Flow
 # ---------------------------------------------------------------------------
 
-def _build_body(invitation, job, link):
+def _build_body(invitation, job, link, contact=None):
     show_name = _clean(invitation.get("show_name")) or _clean(job.get("show_name"))
     host_name = _clean(job.get("host_name"))
     deadline = _clean(invitation.get("token_expires_at"))
@@ -397,7 +538,7 @@ def _build_body(invitation, job, link):
         missing.append("deadline")
     if missing:
         raise InviteError("cannot build the invitation body; missing: " + ", ".join(missing))
-    return {
+    body = {
         "contact_id": _clean(invitation.get("contact_id")),
         "invitation_id": _clean(invitation.get("invitation_id")),
         "link": link,
@@ -405,11 +546,20 @@ def _build_body(invitation, job, link):
         "host_name": host_name,
         "deadline": deadline,
     }
+    # The template invite workflows may need these to find the contact; they
+    # go only in this client's own invite webhook body, never into a log.
+    contact = contact if isinstance(contact, dict) else {}
+    if _clean(contact.get("email")):
+        body["email"] = _clean(contact.get("email"))
+    if _clean(contact.get("phone")):
+        body["phone"] = _clean(contact.get("phone"))
+    return body
 
 def _post_invitation(hook_url, body, custom_value):
     parsed = urllib.parse.urlsplit(hook_url)
-    if parsed.scheme not in ("https", "http") or not parsed.netloc:
-        raise InviteError("the Convert and Flow custom value %s is not a web address" % custom_value)
+    # The body carries a private link token: https only, never plain http.
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise InviteError("the Convert and Flow custom value %s is not an https web address" % custom_value)
     data = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(hook_url, data=data, method="POST", headers={
         "Content-Type": "application/json",
@@ -432,17 +582,19 @@ def _post_invitation(hook_url, body, custom_value):
     if status < 200 or status >= 300:
         raise InviteError("Convert and Flow invite webhook returned HTTP %s" % status)
 
-def _deliver(action, client, invitation, job, token, base, hook_url):
+def _deliver(action, client, invitation, job, token, base, hook_url, check_time=True):
     """Run the three checks, build the link, post to the webhook, record the send."""
     invitation_id = _clean(invitation.get("invitation_id"))
     contact_id = _clean(invitation.get("contact_id"))
-    refusal = _pre_send_refusal(client, invitation)
+    contact = {}
+    refusal = _pre_send_refusal(client, invitation, check_time=check_time,
+                                contact=contact)
     if refusal:
         _emit({"action": action, "status": "refused", "invitation_id": invitation_id,
                "contact_id": contact_id, "reason": refusal + "; nothing was sent"})
         return 2
     link = base + GUEST_PATH + token
-    body = _build_body(invitation, job, link)
+    body = _build_body(invitation, job, link, contact)
     _post_invitation(hook_url, body, _hook_custom_value(invitation.get("product")))
     sent_at = _mark_sent(invitation_id)
     _emit({"action": action, "status": "sent", "invitation_id": invitation_id,
@@ -454,6 +606,55 @@ def _deliver(action, client, invitation, job, token, base, hook_url):
 # Commands
 # ---------------------------------------------------------------------------
 
+def _invitation_create_args(args, show_name=""):
+    """The podcast_state.py invitation create argv, with the saved question set
+    version when the host question library exists beside the job database and
+    the show name the job carries (a survey-bridged job keeps it in its stored
+    payload, not the job row).
+
+    An invitation saves the version it was invited with (F56). Before the first
+    library save the command is exactly as it was.
+    """
+    argv = ["invitation", "create", "--job-id", args.job_id,
+            "--contact-id", args.contact_id, "--purpose", args.purpose]
+    if _clean(show_name):
+        argv.extend(["--show-name", _clean(show_name)])
+    question_set_version = _question_set_version_for_new_invitation()
+    if question_set_version:
+        argv.extend(["--question-set-version", question_set_version])
+    return argv
+
+def _reset_contact_voice_state(client, contact_id):
+    """Clear the guest contact's voice state before a new interview invitation
+    goes out. The reminder workflows read podcast_guest_voice_state; a ready
+    value left by an earlier show or invitation must never suppress this
+    invitation's reminders. The field helpers and Convert and Flow call come
+    from job_events.py, the sole writer of this field."""
+    import job_events as je
+    code, payload = je._ghl_call("GET", "/locations/%s/customFields" % client.location_id,
+                                 client._pit)
+    if code < 200 or code >= 300:
+        raise InviteError("Convert and Flow custom field read failed (HTTP %s)" % code)
+    field_id = je._custom_field_id(payload, je.GHL_CONTACT_FIELD)
+    if not field_id:
+        raise InviteError("contact field %s is missing from the Convert and Flow account"
+                          % je.GHL_CONTACT_FIELD)
+    code, _unused = je._ghl_call(
+        "PUT", "/contacts/%s" % contact_id, client._pit,
+        body={"customFields": [{"id": field_id, "value": ""}]})
+    if code < 200 or code >= 300:
+        raise InviteError("Convert and Flow contact field reset failed (HTTP %s)" % code)
+    code, payload = je._ghl_call("GET", "/contacts/%s" % contact_id, client._pit)
+    if code < 200 or code >= 300:
+        raise InviteError("Convert and Flow contact read-back failed (HTTP %s)" % code)
+    contact = je._contact_body(payload)
+    location = contact.get("locationId")
+    if location is not None and str(location) != str(client.location_id):
+        raise InviteError("contact belongs to another location; refusing")
+    if je._contact_field_value(contact, field_id, je.GHL_CONTACT_FIELD) == je.GHL_CONTACT_FIELD_VALUE:
+        raise InviteError("contact field %s read-back still says %s"
+                          % (je.GHL_CONTACT_FIELD, je.GHL_CONTACT_FIELD_VALUE))
+
 def cmd_create(args):
     base = _public_base_url()
     conn = _open_db()
@@ -464,8 +665,14 @@ def cmd_create(args):
     client = _make_client(job.get("location_id"))
     # invitation create takes the job's product, so the hook is chosen from it.
     hook_url = _invite_hook_url(client, job.get("product"))
-    out = _podcast_state(["invitation", "create", "--job-id", args.job_id,
-                          "--contact-id", args.contact_id, "--purpose", args.purpose])
+    # A new interview invitation starts the guest's ready state fresh; a
+    # progress link for the same guest never clears a finished interview.
+    # Reset BEFORE the invitation is created so a failed reset leaves no
+    # never-delivered invitation row behind for a retry to resend with the
+    # stale ready mark still on the contact.
+    if _clean(args.purpose) == "interview":
+        _reset_contact_voice_state(client, _clean(args.contact_id))
+    out = _podcast_state(_invitation_create_args(args, job.get("show_name")))
     invitation_id = _clean(out.get("invitation_id"))
     token = _clean(out.get("raw_token_shown_once"))
     if not invitation_id or not token:
@@ -477,19 +684,29 @@ def cmd_create(args):
         conn.close()
     return _deliver("create", client, invitation, job, token, base, hook_url)
 
-def _requeue_and_deliver(action, invitation_id):
+def _requeue_and_deliver(action, invitation_id, guest_requested=False):
     base = _public_base_url()
     conn = _open_db()
     try:
         invitation = _invitation_row(conn, invitation_id)
         job = _job_row(conn, invitation.get("job_id"))
+        client = _make_client(job.get("location_id"))
+        # A send that failed after a replace leaves the fresh row in state
+        # created: the old link is dead and the new one never arrived. Retrying
+        # the old row completes that one undelivered send; a row still created
+        # has never been delivered, so the time checks do not hold it back.
+        pending = _undelivered_replacement(conn, invitation)
+        if pending is not None:
+            invitation = pending
+        invitation_id = _clean(invitation.get("invitation_id"))
+        hook_url = _invite_hook_url(client, invitation.get("product"))
+        # The three checks run against the named invitation BEFORE a fresh token
+        # is minted, so a finished invitation or a recent send changes nothing.
+        refusal = _pre_send_refusal(
+            client, invitation, guest_requested=guest_requested, conn=conn,
+            check_time=_clean(invitation.get("state")).lower() != "created")
     finally:
         conn.close()
-    client = _make_client(job.get("location_id"))
-    hook_url = _invite_hook_url(client, invitation.get("product"))
-    # The three checks run against the named invitation BEFORE a fresh token is
-    # minted, so a finished invitation or a recent send changes nothing.
-    refusal = _pre_send_refusal(client, invitation)
     if refusal:
         _emit({"action": action, "status": "refused", "invitation_id": invitation_id,
                "contact_id": _clean(invitation.get("contact_id")),
@@ -505,10 +722,12 @@ def _requeue_and_deliver(action, invitation_id):
         fresh = _invitation_row(conn, new_id)
     finally:
         conn.close()
-    return _deliver(action, client, fresh, job, token, base, hook_url)
+    # The time check already ran on the old invitation before it was replaced.
+    return _deliver(action, client, fresh, job, token, base, hook_url, check_time=False)
 
 def cmd_resend(args):
-    return _requeue_and_deliver("resend", args.invitation_id)
+    return _requeue_and_deliver("resend", args.invitation_id,
+                                guest_requested=bool(getattr(args, "guest_requested", False)))
 
 def cmd_replace(args):
     return _requeue_and_deliver("replace", args.invitation_id)
@@ -530,6 +749,10 @@ def _build_parser():
     p_create.set_defaults(func=cmd_create)
     p_resend = sub.add_parser("resend", help="send the same invitation again")
     p_resend.add_argument("--invitation-id", required=True)
+    p_resend.add_argument("--guest-requested", dest="guest_requested",
+                          action="store_true",
+                          help="the guest tapped Send it again: skip the 20 hour "
+                               "reminder gap, at most one every 5 minutes")
     p_resend.set_defaults(func=cmd_resend)
     p_replace = sub.add_parser("replace", help="make a fresh link for an expired invitation")
     p_replace.add_argument("--invitation-id", required=True)

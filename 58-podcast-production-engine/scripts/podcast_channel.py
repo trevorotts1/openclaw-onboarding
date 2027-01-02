@@ -227,7 +227,8 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="explicit SHOW_SLUG override; takes precedence over "
                              "--show-name derivation")
     parser.add_argument("--payload-podcast-id", default="",
-                        help="an already-resolved channel id; wins as-is over env")
+                        help="an already-resolved channel id; accepted only when "
+                             "it equals the mode's configured channel, else refused")
     parser.add_argument("--check", action="store_true",
                         help="probe only: exit 0 when the mode's channel resolves, "
                              "nonzero naming the missing env var; prints nothing")

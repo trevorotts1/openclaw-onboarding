@@ -48,6 +48,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -104,6 +105,13 @@ MEDIA_ASSET_EXTENSIONS = {
 # Evidence kinds a sweep may close again when its proof is later confirmed ok.
 # Cases opened outside this set stay open until a person resolves them.
 AUTO_RECOVER_KINDS = ("late", "failed", "missing", "ambiguous", "no_job", "link_mismatch")
+# Mic-permission refusal keys recorded on handoff 6 by job_events.py
+# _mic_refused. Every sweep rewrites the handoff 6 row, so these keys are
+# carried into every handoff 6 evidence the sweep writes (each branch keeps
+# its own proof and fields), the way handoff 8 keeps its recorded evidence.
+MIC_CARRY_KEYS = (
+    "mic_permission_refused", "refusals", "count", "screen", "day", "contact_id",
+)
 
 OWNER_BY_HANDOFF = {
     1: "operator", 2: "operator", 3: "operator", 4: "engine", 5: "engine",
@@ -140,16 +148,18 @@ REF_KEYS = (
     "submission_ref", "submissionRef", "survey_submission_id",
     "surveySubmissionId",
 )
+# A lead's source id is the proof; a label like an ad name is fallback only.
+LEAD_SOURCE_ID_KEYS = ("sourceId", "source_id", "attributionSourceId")
 LEAD_SOURCE_KEYS = (
-    "source", "sourceId", "source_id", "leadSource", "lead_source",
-    "attributionSource", "lastAttributionSource", "attributionSourceId",
+    "sourceId", "source_id", "attributionSourceId", "source", "leadSource",
+    "lead_source", "attributionSource", "lastAttributionSource",
 )
 JOB_COLUMNS = (
     "job_id", "client_id", "location_id", "contact_id",
     "submission_fingerprint", "invitation_id", "show_name", "host_name",
     "submitter_first_name", "submitter_last_name", "episode_description",
     "episode_package_url", "speech_script_url", "book_teaser_url",
-    "mode", "style", "status", "resume_stage", "hold_reason",
+    "mode", "style", "status", "resume_stage", "hold_reason", "gate",
     "attempt_count", "failed_step", "last_error", "queue_state",
     "created_at", "updated_at", "completed_at", "publish_timestamp",
     "podbean_permalink", "episode_title", "episode_number",
@@ -517,8 +527,9 @@ def _read_job(conn, job_id):
 def _job_receipts(conn, job_id):
     complete = set()
     latest = {}
+    begun = {}
     if not _table_exists(conn, "podcast_step_receipts"):
-        return {"complete": complete, "latest": latest}
+        return {"complete": complete, "latest": latest, "begun": begun}
     rows = conn.execute(
         "SELECT step, action, state, begun_at, completed_at "
         "FROM podcast_step_receipts WHERE job_id = ?", (job_id,)
@@ -531,7 +542,12 @@ def _job_receipts(conn, job_id):
         stamp = row["completed_at"] or row["begun_at"]
         if stamp:
             latest[step] = _max_ts(latest.get(step), stamp)
-    return {"complete": complete, "latest": latest}
+        started = _parse_ts(row["begun_at"])
+        if started is not None:
+            prev_started = _parse_ts(begun.get(step))
+            if prev_started is None or started < prev_started:
+                begun[step] = row["begun_at"]
+    return {"complete": complete, "latest": latest, "begun": begun}
 
 
 def _job_artifacts(conn, job_id):
@@ -778,28 +794,66 @@ def _product_of(job):
     return _text(job.get("mode")) or "basic"
 
 
-def _finished_durations(jobs):
+def _writing_finish(arts, latest):
+    """Step-own finish time of the writing and artwork stage."""
+    done_at = None
+    for step in WRITING_STEPS + ("9", "10"):
+        if step in latest:
+            done_at = _max_ts(done_at, latest[step])
+    for step in ("9", "10"):
+        for item in arts.get(step) or []:
+            done_at = _max_ts(done_at, item.get("recorded_at"))
+    return done_at
+
+
+def _audio_finish(latest):
+    """Step-own finish time of the voice and audio stage."""
+    done_at = None
+    for step in ("11", "14"):
+        if step in latest:
+            done_at = _max_ts(done_at, latest[step])
+    return done_at
+
+
+def _finished_durations(conn, jobs):
+    """Per-stage durations from each step's own begun and completed times."""
     groups = {}
     for job in jobs:
         if (job.get("status") or "") != "complete":
             continue
-        created = _parse_ts(job.get("created_at"))
-        completed = _parse_ts(job.get("completed_at"))
-        if created is None or completed is None:
+        job_id = _text(job.get("job_id"))
+        if not job_id:
             continue
-        minutes = (completed - created).total_seconds() / 60.0
-        if minutes < 0:
-            continue
-        groups.setdefault(_product_of(job), []).append((completed, minutes))
+        receipts = _job_receipts(conn, job_id)
+        latest = receipts["latest"]
+        begun = receipts["begun"]
+        arts = _job_artifacts(conn, job_id)
+        product = _product_of(job)
+        starts = [_parse_ts(begun.get(step)) for step in WRITING_STEPS]
+        starts = [t for t in starts if t is not None]
+        finish = _parse_ts(_writing_finish(arts, latest))
+        if starts and finish is not None:
+            minutes = (finish - min(starts)).total_seconds() / 60.0
+            if minutes >= 0:
+                groups.setdefault(product, {}).setdefault("writing", []).append(
+                    (finish, minutes))
+        audio_start = _parse_ts(begun.get("11"))
+        audio_finish = _parse_ts(_audio_finish(latest))
+        if audio_start is not None and audio_finish is not None:
+            minutes = (audio_finish - audio_start).total_seconds() / 60.0
+            if minutes >= 0:
+                groups.setdefault(product, {}).setdefault("audio", []).append(
+                    (audio_finish, minutes))
     out = {}
-    for product, items in groups.items():
-        items.sort(key=lambda pair: pair[0])
-        out[product] = [minutes for _completed, minutes in items]
+    for product, stages in groups.items():
+        for stage, items in stages.items():
+            items.sort(key=lambda pair: pair[0])
+            out.setdefault(stage, {})[product] = [minutes for _done, minutes in items]
     return out
 
 
-def _stage_durations(jobs, cfg):
-    groups = _finished_durations(jobs)
+def _stage_durations(conn, jobs, cfg):
+    groups = _finished_durations(conn, jobs)
     rules = {
         "writing": _stage_rule(cfg, "writing"),
         "audio": _stage_rule(cfg, "audio"),
@@ -807,7 +861,7 @@ def _stage_durations(jobs, cfg):
     result = {}
     for stage, rule in rules.items():
         per_product = {}
-        for product, durations in groups.items():
+        for product, durations in (groups.get(stage) or {}).items():
             if len(durations) < rule["minimum_finished_jobs"]:
                 per_product[product] = rule["fallback_minutes"]
                 continue
@@ -1056,21 +1110,29 @@ def _ghl_get_contact(ctx, contact_id):
     return (body if isinstance(body, dict) else {}), ""
 
 
-def _lead_source_of(contact):
+def _lead_source_detail(contact):
     for key in LEAD_SOURCE_KEYS:
         if key not in contact:
             continue
         value = contact.get(key)
         if isinstance(value, dict):
-            for sub in ("id", "sourceId", "name", "value"):
+            for sub in ("id", "sourceId", "source_id", "attributionSourceId",
+                        "name", "value"):
                 text = _text(value.get(sub))
                 if text:
-                    return text[:120]
+                    is_id = sub in ("id", "sourceId", "source_id",
+                                    "attributionSourceId")
+                    return {"text": text[:120], "is_id": is_id, "key": key}
         elif isinstance(value, (str, int)) and not isinstance(value, bool):
             text = str(value).strip()
             if text:
-                return text[:120]
-    return ""
+                return {"text": text[:120],
+                        "is_id": key in LEAD_SOURCE_ID_KEYS, "key": key}
+    return {"text": "", "is_id": False, "key": ""}
+
+
+def _lead_source_of(contact):
+    return _lead_source_detail(contact)["text"]
 
 
 def _collect_contact_targets(jobs, ledger, cases):
@@ -1114,9 +1176,11 @@ def _leads_lookup(targets):
         if contact is None:
             results[cid] = {"status": "unknown", "reason": why}
             continue
-        source = _lead_source_of(contact)
+        detail = _lead_source_detail(contact)
+        source = detail["text"]
         results[cid] = {"status": "ok", "contact_found": True,
-                        "lead_source": source, "lead_source_present": bool(source)}
+                        "lead_source": source, "lead_source_present": bool(source),
+                        "lead_source_is_id": bool(detail["is_id"])}
     return results
 
 
@@ -1214,9 +1278,9 @@ def _next_action(job):
 
 
 def _judge_result(conn, job_id, steps, arts, rank_value):
-    if rank_value >= STAGE_RANK["generating_art"]:
-        return "recorded"
-    if "9" in steps or arts.get("9"):
+    # A reached artwork/audio rank does not prove the judge passed: the step 9
+    # artifact must carry an explicit passing verdict.
+    if rank_value >= STAGE_RANK["generating_art"] or "9" in steps or arts.get("9"):
         content = _judge_artifact_content(conn, job_id)
         if isinstance(content, dict):
             for key in ("pass", "passed", "ok"):
@@ -1229,7 +1293,8 @@ def _judge_result(conn, job_id, steps, arts, rank_value):
                     return "pass"
                 if word in ("fail", "failed", "blocked"):
                     return "fail"
-        return "recorded"
+        if "9" in steps or arts.get("9"):
+            return "recorded"
     return "pending"
 
 
@@ -1391,11 +1456,17 @@ def _derive_lead_rows(b, entity, ctx, h3_time):
               None, "lead record", None, "operator")
     elif lead and lead.get("status") == "ok":
         source = lead.get("lead_source") or ""
+        source_is_id = bool(lead.get("lead_source_is_id"))
         ev = {"proof": "convert_and_flow_contact", "contact_id": cid,
               "lead_source_present": bool(source),
+              "lead_source_is_id": source_is_id,
               "lead_source": source or None, "checked_at": now_s}
-        if source:
+        if source and source_is_id:
             b.add(1, "ok", _ev(ev), now_s, NEXT_BY_HANDOFF[1], None, "engine")
+        elif source:
+            ev["proof"] = "lead_source_label_only"
+            b.add(1, "unknown", _ev(ev), None, "lead source id on the contact",
+                  None, "operator")
         else:
             b.add(1, "unknown", _ev(ev), None, "lead source id on the contact",
                   None, "operator")
@@ -1410,17 +1481,28 @@ def _derive_lead_rows(b, entity, ctx, h3_time):
     rec = entity.get("ledger")
     case = entity.get("intake_case")
     invitation_present = bool(entity.get("invitation_id"))
-    if rec or case:
+    if rec:
+        # Only a saved final intake receipt proves the survey arrived; an open
+        # intake case alone is a stop, never arrival proof.
         ev = {"proof": "survey_submitted",
               "submission_ref": entity.get("submission_ref"),
               "invitation_id_present": invitation_present,
               "contact_read": contact_read}
         b.add(2, "ok", _ev(ev), h3_time, NEXT_BY_HANDOFF[2], None, "engine")
+    elif case:
+        b.add(2, "unknown", _ev({"proof": "intake_case_only",
+                                 "kind": _text(case.get("kind")) or None,
+                                 "submission_ref": entity.get("submission_ref"),
+                                 "invitation_id_present": invitation_present,
+                                 "contact_read": contact_read}),
+              h3_time, "saved intake receipt", None, "operator")
     elif invitation_present:
-        b.add(2, "waiting_on_person", _ev({"proof": "invitation_sent",
-                                           "invitation_id_present": True,
-                                           "contact_read": contact_read}),
-              None, "guest submits the survey", None, "guest")
+        # Holding an invitation id is not proof a message was sent; the send
+        # receipt or the survey submission is the missing proof.
+        b.add(2, "unknown", _ev({"proof": "invitation_id_present",
+                                 "invitation_id_present": True,
+                                 "contact_read": contact_read}),
+              None, "invitation delivery receipt or survey submission", None, "operator")
     else:
         b.add(2, "unknown", _ev({"proof": "no_survey_evidence",
                                  "contact_read": contact_read}),
@@ -1436,6 +1518,7 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
     job = entity.get("job")
     job_id = _text(job.get("job_id"))
     status = _text(job.get("status"))
+    gate = _text(job.get("gate")) or "none"
     rank = _rank(job)
     fs = _step_float(job.get("failed_step"))
     held = ((job.get("queue_state") == "held") or status in HELD_STATUSES
@@ -1489,7 +1572,7 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
         "last_finished_writing_step_name": STEP_NAMES.get(last_writing) if last_writing else None,
         "judge_result": judge, "cover_status": cover_status,
     }
-    writing_ok = writing_done and judge in ("recorded", "pass") and cover_done
+    writing_ok = writing_done and judge == "pass" and cover_done
     if status == "failed" and (fs is None or fs <= 10):
         ev = {"proof": "job_failed", "failed_step": job.get("failed_step"),
               "attempt_count": job.get("attempt_count"),
@@ -1498,14 +1581,7 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
               "repair failed step and resume writing or artwork",
               writing_deadline, "operator")
     elif writing_ok:
-        done_at = None
-        for step in WRITING_STEPS + ("9", "10"):
-            if step in latest:
-                done_at = _max_ts(done_at, latest[step])
-        for item in arts.get("9") or []:
-            done_at = _max_ts(done_at, item.get("recorded_at"))
-        for item in arts.get("10") or []:
-            done_at = _max_ts(done_at, item.get("recorded_at"))
+        done_at = _writing_finish(arts, latest)
         done_at = done_at or job.get("updated_at") or now_s
         b.add(5, "ok", _ev(writing_ev), done_at, NEXT_BY_HANDOFF[5],
               writing_deadline, "engine")
@@ -1515,6 +1591,12 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
               "cover_status": cover_status}
         b.add(5, "waiting_on_person", _ev(ev), job.get("updated_at"),
               "operator releases the hold", writing_deadline, "operator")
+    elif gate != "none":
+        ev = {"proof": "gate", "gate": gate, "status": status,
+              "judge_result": judge, "cover_status": cover_status}
+        b.add(5, "waiting_on_person", _ev(ev), job.get("updated_at"),
+              "gate %s is cleared" % gate, writing_deadline,
+              "guest" if gate == "waiting_voice" else "operator")
     else:
         if status == "received":
             expected = "step 1 Ingest"
@@ -1529,10 +1611,10 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
                     next_step = step
                     break
             expected = "step %s %s" % (next_step, STEP_NAMES.get(next_step, ""))
-        elif judge == "pending":
-            expected = "step 9 Quality control (episode gate)"
         elif judge == "fail":
             expected = "repair writing after quality control (step 9)"
+        elif judge != "pass":
+            expected = "step 9 Quality control (episode gate)"
         else:
             expected = "step 10 Cover art"
         ev = dict(writing_ev)
@@ -1550,6 +1632,15 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
     reached6 = h5_state == "ok" or rank >= STAGE_RANK["producing_audio"] or audio_fail
     if reached6:
         prev6 = prev_rows.get(6)
+        prev6_ev = _ev_obj(prev6.get("evidence")) if prev6 else {}
+        mic_carry = {k: prev6_ev[k] for k in MIC_CARRY_KEYS if k in prev6_ev}
+
+        def ev6(obj):
+            # Carry the recorded mic-refusal keys; the branch's own fields win.
+            merged = dict(mic_carry)
+            merged.update(obj)
+            return _ev(merged)
+
         base6 = None
         if 5 in b.rows and h5_state == "ok":
             base6 = _parse_ts(b.rows[5].get("happened_at"))
@@ -1569,25 +1660,28 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
         if guest:
             audio_ev["guests"] = guest
         if guest and guest["waiting"] > 0:
-            b.add(6, "waiting_on_person", _ev({"proof": "guest_pending", "guests": guest}),
+            b.add(6, "waiting_on_person", ev6({"proof": "guest_pending", "guests": guest}),
                   None, "guest finishes the voice sample", audio_deadline, "guest")
         elif audio_fail:
             ev = {"proof": "job_failed", "failed_step": job.get("failed_step"),
                   "attempt_count": job.get("attempt_count")}
-            b.add(6, "failed", _ev(ev), job.get("updated_at"),
+            b.add(6, "failed", ev6(ev), job.get("updated_at"),
                   "repair failed step 11 Audio and resume", audio_deadline, "operator")
+        elif gate != "none":
+            ev = {"proof": "gate", "gate": gate, "status": status,
+                  "audio_progress": progress}
+            b.add(6, "waiting_on_person", ev6(ev), job.get("updated_at"),
+                  "gate %s is cleared" % gate, audio_deadline,
+                  "guest" if gate == "waiting_voice" else "operator")
         elif audio_done:
-            done_at = None
-            for step in ("11", "14"):
-                if step in latest:
-                    done_at = _max_ts(done_at, latest[step])
+            done_at = _audio_finish(latest)
             done_at = done_at or job.get("updated_at") or now_s
-            b.add(6, "ok", _ev(audio_ev), done_at, NEXT_BY_HANDOFF[6],
+            b.add(6, "ok", ev6(audio_ev), done_at, NEXT_BY_HANDOFF[6],
                   audio_deadline, "engine")
         elif held:
             ev = {"proof": "held", "hold_reason": job.get("hold_reason"),
                   "queue_state": job.get("queue_state"), "audio_progress": progress}
-            b.add(6, "waiting_on_person", _ev(ev), job.get("updated_at"),
+            b.add(6, "waiting_on_person", ev6(ev), job.get("updated_at"),
                   "operator releases the hold", audio_deadline, "operator")
         else:
             if "11" in steps and "14" not in steps:
@@ -1596,7 +1690,7 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
                 expected = "step 11 Audio"
             ev = dict(audio_ev)
             ev["proof"] = "in_progress"
-            b.add(6, "unknown", _ev(ev), None, expected, audio_deadline, "engine")
+            b.add(6, "unknown", ev6(ev), None, expected, audio_deadline, "engine")
         if 6 in b.rows:
             paused6 = (b.rows[6]["state"] == "waiting_on_person") or scheduled_later
             b.mark_deadline(6, audio_deadline, paused=paused6, prev=prev6, production=True)
@@ -1644,7 +1738,8 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
                   "podbean_permalink_present": True, "publish_state": status,
                   "publish_timestamp": job.get("publish_timestamp"),
                   "episode_number": job.get("episode_number")}
-            happened = job.get("publish_timestamp") or job.get("updated_at")
+            happened = (job.get("publish_timestamp") or latest.get("15")
+                        or job.get("updated_at"))
             b.add(7, "ok", _ev(ev), happened or now_s, NEXT_BY_HANDOFF[7], None, "engine")
         elif pt is not None and pt <= now_dt and not publish_live:
             ev = {"proof": "publish_overdue", "publish_state": status,
@@ -1672,6 +1767,13 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
     # Handoff 8: link back.
     existing8 = prev_rows.get(8) if prev_rows else None
     existing8_ok = bool(existing8 and existing8.get("state") == "ok")
+    prev8_unproven = False
+    if existing8_ok:
+        prev8_ev = _ev_obj(existing8.get("evidence"))
+        if isinstance(prev8_ev, dict) and prev8_ev.get("proof") == "link_back_artifact":
+            # An ok copied from a link-back artifact alone is not verify-link proof.
+            existing8_ok = False
+            prev8_unproven = True
     mismatch_row = conn.execute(
         "SELECT * FROM podcast_cases WHERE kind = 'link_mismatch' "
         "AND state IN ('open','acknowledged') AND (journey_id = ? OR job_id = ?) "
@@ -1687,8 +1789,8 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
             mismatch = None
     art16 = [a for a in (arts.get("16") or []) if (a.get("kind") or "") == "link-back"]
     link_fail = status == "failed" and fs == 16
-    reached8 = (existing8_ok or mismatch is not None or bool(art16) or h7_state == "ok"
-                or rank >= STAGE_RANK["enrolling"] or link_fail)
+    reached8 = (existing8_ok or prev8_unproven or mismatch is not None or bool(art16)
+                or h7_state == "ok" or rank >= STAGE_RANK["enrolling"] or link_fail)
     if reached8:
         if mismatch is not None:
             ev = {"proof": "link_mismatch", "case_id": mismatch.get("case_id"),
@@ -1707,11 +1809,14 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
                   "repair failed step 16 Link back", None, "operator")
             b.rows[8]["_case_required"] = True
         elif art16:
+            # The link-back artifact proves step 16 ran, not that the contact
+            # link matches the job permalink: the recorded verify-link ok is
+            # the only proof that closes handoff 8.
             art = art16[-1]
-            ev = {"proof": "link_back_artifact", "sha256": art.get("sha256"),
+            ev = {"proof": "link_back_artifact_only", "sha256": art.get("sha256"),
                   "recorded_at": art.get("recorded_at")}
-            b.add(8, "ok", _ev(ev), art.get("recorded_at"), NEXT_BY_HANDOFF[8],
-                  None, "engine")
+            b.add(8, "unknown", _ev(ev), art.get("recorded_at"),
+                  "verify the episode link in Convert and Flow", None, "operator")
         else:
             b.add(8, "unknown", _ev({"proof": "published_no_link_readback"}), None,
                   "verify the episode link in Convert and Flow", None, "operator")
@@ -1727,12 +1832,18 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
     delivery_fail = status == "failed" and fs in (17, 18)
     reached9 = h8_state == "ok" or bool(job_deliveries) or delivery_fail
     if reached9:
-        h8_time = None
-        if 8 in b.rows and h8_state == "ok":
-            h8_time = _parse_ts(b.rows[8].get("happened_at"))
+        # The delivery clock starts when the live episode link exists (handoff
+        # 7), not when link-back drew its receipt, so a late write-back never
+        # resets it.
+        live_time = None
+        row7 = b.rows.get(7)
+        if row7 is not None and row7.get("state") == "ok":
+            live_time = _parse_ts(row7.get("happened_at"))
+        elif pt is not None and pt <= now_dt:
+            live_time = pt
         delivery_deadline = None
-        if h8_time is not None:
-            delivery_deadline = _fmt(h8_time + timedelta(minutes=live_minutes))
+        if live_time is not None:
+            delivery_deadline = _fmt(live_time + timedelta(minutes=live_minutes))
         channels = {}
         latest_at = None
         for channel in DELIVERY_CHANNELS:
@@ -1908,7 +2019,7 @@ def _sweep(conn, args, ctx):
         cases_list = intake_cases or []
         entities = _build_entities(conn, jobs, ledger, cases_list)
         prev_all = _read_all_journey(conn)
-        ctx["durations"] = _stage_durations(jobs, ctx["cfg"])
+        ctx["durations"] = _stage_durations(conn, jobs, ctx["cfg"])
         ctx["deliveries"] = deliveries
 
         rows_written = 0
@@ -1995,7 +2106,11 @@ def _sweep(conn, args, ctx):
                 c = dict(case)
                 if c["case_id"] in current_ids:
                     continue
-                ev = _ev_obj(c.get("evidence"))
+                saved = conn.execute(
+                    "SELECT evidence FROM podcast_journey WHERE journey_id = ? AND handoff = 3",
+                    (c.get("journey_id"),),
+                ).fetchone()
+                ev = _ev_obj(saved["evidence"]) if saved is not None else {}
                 observed = ev.get("observed_job_ids") if isinstance(ev, dict) else None
                 found_job = None
                 if isinstance(observed, list) and observed:
@@ -2502,6 +2617,15 @@ def cmd_delivery_record(conn, args):
             "at=excluded.at, checked_at=excluded.checked_at",
             (delivery_id, job_id, contact_id, channel, stored_ref, state, at, checked_at),
         )
+        if stored_ref:
+            # One true record per handoff: a proven row with a provider message
+            # id replaces the earlier no-proof unconfirmed row for the same job,
+            # contact and channel.
+            conn.execute(
+                "DELETE FROM podcast_deliveries WHERE delivery_id != ? AND job_id = ? "
+                "AND contact_id IS ? AND channel = ? AND COALESCE(message_ref, '') = ''",
+                (delivery_id, job_id, contact_id, channel),
+            )
         row = conn.execute(
             "SELECT * FROM podcast_deliveries WHERE delivery_id = ?", (delivery_id,)
         ).fetchone()
@@ -2653,13 +2777,31 @@ def _recover_refresh_link(conn, case, job, db_path, state_dir):
     if not os.path.isfile(driver):
         return _recover_result("refused", "refused: step driver missing; nothing redone",
                                step=step, name=name)
+    if kind in ("link_mismatch", "refresh_link"):
+        # The recorded link is wrong: reopen the completed step 16 claim and
+        # drop its stale link-back artifact so the driver link-back runs again
+        # instead of returning already_complete as a no-op.
+        with _immediate(conn):
+            if _table_exists(conn, "podcast_step_receipts"):
+                conn.execute(
+                    "UPDATE podcast_step_receipts SET state = 'begun', "
+                    "result_sha256 = NULL, provider_ref = NULL, completed_at = NULL "
+                    "WHERE job_id = ? AND step = ? AND action = ? AND state = 'complete'",
+                    (job_id, step, RECEIPT_ACTIONS[step]),
+                )
+            if _table_exists(conn, "podcast_step_artifacts"):
+                conn.execute(
+                    "DELETE FROM podcast_step_artifacts WHERE job_id = ? AND step = ? "
+                    "AND kind = 'link-back'",
+                    (job_id, step),
+                )
     if _receipt_state(conn, job_id, step) is None:
         status, detail = _begin_receipt(db_path, job_id, step)
         if status:
             return _recover_result(status, status + ": " + detail, step=step, name=name)
     # Existing safe executor: the step driver runs the one Step 16 field
-    # write-back with read-back, artifact and receipt completion. With a
-    # complete receipt it returns already_complete (completed-step no-op).
+    # write-back with read-back, artifact and receipt completion. A non-mismatch
+    # case with a complete receipt still returns already_complete (no-op).
     argv = [sys.executable, driver, "--db-path", db_path, "--json", "link-back",
             "--job-id", job_id, "--state-dir", state_dir]
     rc, out, err, why = _run_cmd(argv)
@@ -3093,6 +3235,32 @@ def _recover_dispatch(conn, action, case, db_path, state_dir):
     return _recover_resend_delivery(conn, case, job, db_path, state_dir)
 
 
+def _recover_job_lock(db_dir, job_id):
+    """Non-blocking exclusive lock for one job's recover action.
+
+    Held from the claim until the outcome is saved so two recover runs can
+    never work on the same job at once; the OS releases it if the worker dies.
+    Returns (fd, why): why is "" on success, busy or error otherwise.
+    """
+    if not job_id:
+        return None, ""
+    key = hashlib.sha256(job_id.encode("utf-8")).hexdigest()[:24]
+    path = os.path.join(db_dir, ".recover-%s.lock" % key)
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        return None, "error"
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        return None, "busy"
+    return fd, ""
+
+
 def cmd_recover(conn, args):
     now_dt = _now_dt()
     now_s = _fmt(now_dt)
@@ -3118,44 +3286,66 @@ def cmd_recover(conn, args):
     if not by:
         raise _UsageError("recover needs --by (who acted)")
 
+    db_path = _resolve_db_path(args.db_path)
+    state_dir = _resolve_state_dir(args.state_dir)
+    db_dir = os.path.dirname(os.path.abspath(db_path)) or "."
     stamp = now_s
-    with _immediate(conn):
-        case = _read_case(conn, case_id)
-        if case is None:
-            raise _Refused("no such case_id: " + case_id)
-        if case["state"] == "resolved":
-            raise _Refused("case is resolved; nothing to recover: " + case_id)
-        last_action = case.get("last_action")
-        started = _parse_ts(case.get("last_action_at"))
-        outcome_prev = case.get("outcome")
-        pending = (outcome_prev is None or outcome_prev == ""
-                   or (isinstance(outcome_prev, str) and outcome_prev == "pending"))
-        if last_action in RECOVER_ACTIONS and started is not None and pending:
-            elapsed = (now_dt - started).total_seconds() / 60.0
-            if elapsed < overlap_minutes:
+    lock_fd = None
+    try:
+        with _immediate(conn):
+            case = _read_case(conn, case_id)
+            if case is None:
+                raise _Refused("no such case_id: " + case_id)
+            if case["state"] == "resolved":
+                raise _Refused("case is resolved; nothing to recover: " + case_id)
+            last_action = case.get("last_action")
+            started = _parse_ts(case.get("last_action_at"))
+            outcome_prev = case.get("outcome")
+            pending = (outcome_prev is None or outcome_prev == ""
+                       or (isinstance(outcome_prev, str) and outcome_prev == "pending"))
+            if last_action in RECOVER_ACTIONS and started is not None and pending:
+                elapsed = (now_dt - started).total_seconds() / 60.0
+                if elapsed < overlap_minutes:
+                    raise _Refused(
+                        "another recover action on case %s started %d seconds ago and has no result yet"
+                        % (case_id, int(elapsed * 60)))
+            lock_job = _text(case.get("job_id"))
+            lock_fd, lock_why = _recover_job_lock(db_dir, lock_job)
+            if lock_why == "busy":
                 raise _Refused(
-                    "another recover action on case %s started %d seconds ago and has no result yet"
-                    % (case_id, int(elapsed * 60)))
-        conn.execute(
-            "UPDATE podcast_cases SET last_action = ?, last_action_by = ?, "
-            "last_action_at = ?, outcome = 'pending', last_checked_at = ? WHERE case_id = ?",
-            (action, by, stamp, now_s, case_id),
-        )
-        claimed = _read_case(conn, case_id)
-
-    result = _recover_dispatch(conn, action, claimed,
-                               _resolve_db_path(args.db_path),
-                               _resolve_state_dir(args.state_dir))
-
-    with _immediate(conn):
-        current = _read_case(conn, case_id)
-        if (current is not None and current.get("last_action") == action
-                and current.get("last_action_at") == stamp):
+                    "another recover action is already working on job %s; nothing redone"
+                    % lock_job)
+            if lock_why:
+                raise _Refused(
+                    "cannot take the recover lock for job %s; nothing redone" % lock_job)
             conn.execute(
-                "UPDATE podcast_cases SET outcome = ?, last_checked_at = ? WHERE case_id = ?",
-                (result["outcome"][:2000], now_s, case_id),
+                "UPDATE podcast_cases SET last_action = ?, last_action_by = ?, "
+                "last_action_at = ?, outcome = 'pending', last_checked_at = ? WHERE case_id = ?",
+                (action, by, stamp, now_s, case_id),
             )
-        final = _read_case(conn, case_id)
+            claimed = _read_case(conn, case_id)
+
+        result = _recover_dispatch(conn, action, claimed, db_path, state_dir)
+
+        with _immediate(conn):
+            current = _read_case(conn, case_id)
+            if (current is not None and current.get("last_action") == action
+                    and current.get("last_action_at") == stamp):
+                conn.execute(
+                    "UPDATE podcast_cases SET outcome = ?, last_checked_at = ? WHERE case_id = ?",
+                    (result["outcome"][:2000], now_s, case_id),
+                )
+            final = _read_case(conn, case_id)
+    finally:
+        if lock_fd is not None:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                os.close(lock_fd)
+            except OSError:
+                pass
     out = {
         "ok": bool(result["ok"]), "command": "recover", "case_id": case_id,
         "action": action, "by": by, "status": result.get("status"),

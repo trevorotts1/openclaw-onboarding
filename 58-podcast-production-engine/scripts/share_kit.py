@@ -42,6 +42,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -94,6 +95,7 @@ JOB_COLUMNS = (
     "episode_title",
     "podbean_permalink",
     "cover_image_url",
+    "publish_timestamp",
     "submitter_first_name",
     "submitter_last_name",
 )
@@ -144,12 +146,48 @@ def _load_job(db_path: str, job_id: str) -> dict:
     return {column: row[column] for column in JOB_COLUMNS}
 
 
+def _parse_publish_time(value):
+    """A publish_timestamp as an aware UTC datetime, or None."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        if text.isdigit():
+            return datetime.fromtimestamp(int(text), tz=timezone.utc)
+        iso = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
+        try:
+            dt = datetime.fromisoformat(iso)
+        except ValueError:
+            for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M",
+                        "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d",
+                        "%m/%d/%Y %H:%M", "%m/%d/%Y", "%d/%m/%Y"):
+                try:
+                    dt = datetime.strptime(text, fmt)
+                    break
+                except ValueError:
+                    dt = None
+            if dt is None:
+                return None
+        if dt.tzinfo is None:
+            dt = dt.astimezone()
+        return dt.astimezone(timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
 def _require_finished(row: dict) -> None:
     status = str(row.get("status") or "")
     if status != "complete":
         raise ShareKitError(
             "job %s has status %r; the share kit is made only from a finished "
             "episode (status complete)" % (row.get("job_id"), status)
+        )
+    scheduled_at = _parse_publish_time(row.get("publish_timestamp"))
+    if scheduled_at is not None and scheduled_at > datetime.now(timezone.utc):
+        raise ShareKitError(
+            "job %s has a scheduled release that goes live at %s; the share kit "
+            "is made only after the episode is live"
+            % (row.get("job_id"), scheduled_at.isoformat(timespec="seconds"))
         )
     missing = [
         name
@@ -162,6 +200,52 @@ def _require_finished(row: dict) -> None:
             "job %s is missing finished episode fields: %s"
             % (row.get("job_id"), ", ".join(missing))
         )
+
+
+def _truthy_included(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    return str(value).strip().lower() in ("1", "true", "yes", "y")
+
+
+def _included_guest_contacts(db_path: str, job_id: str) -> list:
+    """Included guest speaker contacts on the job, in speaker order."""
+    uri = Path(os.path.abspath(db_path)).as_uri() + "?mode=ro"
+    try:
+        conn = sqlite3.connect(uri, uri=True)
+    except sqlite3.Error:
+        return []
+    try:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT contact_id, included FROM podcast_speakers "
+            "WHERE job_id = ? AND role = 'guest' ORDER BY speaker_index, speaker_id",
+            (job_id,),
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    finally:
+        conn.close()
+    contacts = []
+    for row in rows:
+        contact_id = str(row["contact_id"] or "").strip()
+        if contact_id and _truthy_included(row["included"]) and contact_id not in contacts:
+            contacts.append(contact_id)
+    return contacts
+
+
+def _target_contacts(db_path: str, row: dict) -> list:
+    """The job contact plus every included guest contact, deduped in order."""
+    contacts = []
+    job_contact = str(row.get("contact_id") or "").strip()
+    if job_contact:
+        contacts.append(job_contact)
+    for contact_id in _included_guest_contacts(db_path, row.get("job_id") or ""):
+        if contact_id not in contacts:
+            contacts.append(contact_id)
+    return contacts
 
 
 def _bare_url(label: str, value) -> str:
@@ -217,6 +301,30 @@ def _write_share_fields(dataplane, contact_id: str, field_ids: dict,
         raise ShareKitError(
             "share fields did not read back byte-for-byte: " + ", ".join(mismatched)
         )
+
+
+def _write_contacts(dataplane, contacts: list, field_ids: dict,
+                    values: dict) -> None:
+    """Write the share fields for every target contact with byte-for-byte read-back."""
+    for contact_id in contacts:
+        _write_share_fields(dataplane, contact_id, field_ids, values)
+
+
+def _read_marker(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_marker(path: Path, data: dict) -> None:
+    try:
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError as exc:
+        raise ShareKitError("could not save the share kit progress: %s" % exc)
 
 
 # ---------------------------------------------------------------------------
@@ -370,8 +478,38 @@ def build_share_kit(args) -> dict:
 
     row = _load_job(db_path, args.job_id)
     _require_finished(row)
+    contacts = _target_contacts(db_path, row)
+    if not contacts:
+        raise ShareKitError("job %s has no contact record for the share kit"
+                            % row.get("job_id"))
+    mark_path = work_dir / "share-kit.json"
+    stored = _read_marker(mark_path)
+    done_contacts = set(stored.get("contacts_done") or [])
+    if (stored.get("status") == "ok" and stored.get("public_link")
+            and stored.get("square") and stored.get("story")
+            and all(contact_id in done_contacts for contact_id in contacts)):
+        summary = {
+            "status": "ok",
+            "job_id": row["job_id"],
+            "public_link": stored.get("public_link"),
+            "caption": stored.get("caption"),
+            "square": {"path": stored.get("square", {}).get("path"),
+                       "url": stored.get("square", {}).get("url")},
+            "story": {"path": stored.get("story", {}).get("path"),
+                      "url": stored.get("story", {}).get("url")},
+            "fields": list(SHARE_FIELD_KEYS),
+            "contacts": contacts,
+            "read_back_pass": True,
+            "disposition": "already_created",
+        }
+        return summary
+
     listen_url = _bare_url("podbean_permalink", row["podbean_permalink"])
     cover_url = _bare_url("cover_image_url", row["cover_image_url"])
+    reusable = bool(
+        stored.get("public_link") == listen_url and stored.get("caption")
+        and (stored.get("square") or {}).get("url")
+        and (stored.get("story") or {}).get("url"))
 
     resolution = resolve_credentials(payload_location_id=row["location_id"])
     if resolution.payload_location_mismatch:
@@ -388,49 +526,80 @@ def build_share_kit(args) -> dict:
     dataplane = CafRestDataPlane(row["location_id"], pit)
     field_ids = _resolve_share_field_ids(dataplane)
 
-    _require_ffmpeg()
     work_dir.mkdir(parents=True, exist_ok=True)
-    cover_file = _download_cover(cover_url, work_dir)
     square_path = work_dir / "share-square.jpg"
     story_path = work_dir / "share-story.jpg"
-    _make_square(cover_file, square_path)
-    _make_story(cover_file, story_path)
+    if reusable:
+        caption = stored["caption"]
+        values = {SHARE_CAPTION_KEY: _hygiene(SHARE_CAPTION_KEY, caption)}
+        values[SHARE_SQUARE_KEY] = _hygiene_url(SHARE_SQUARE_KEY, stored["square"]["url"])
+        values[SHARE_STORY_KEY] = _hygiene_url(SHARE_STORY_KEY, stored["story"]["url"])
+    else:
+        _require_ffmpeg()
+        cover_file = _download_cover(cover_url, work_dir)
+        _make_square(cover_file, square_path)
+        _make_story(cover_file, story_path)
+        caption = _build_caption(row["episode_title"], listen_url)
+        _assert_public_link_only(caption, listen_url)
+        values = {SHARE_CAPTION_KEY: _hygiene(SHARE_CAPTION_KEY, caption)}
+        cred = media_upload.Credential(
+            present=True,
+            value=pit,
+            alias=resolution.pit_alias or "",
+            store=resolution.pit_store or "",
+            prefix_ok=resolution.prefix_ok,
+            length=resolution.pit_length,
+        )
+        folders = media_upload.ensure_folders(
+            cred, row["location_id"], state=GhlState(state_dir).load()
+        )
+        parent_id = media_upload._pick_parent(folders, media_upload.IMAGES_FOLDER)
+        client_name = " ".join(
+            part for part in (row.get("submitter_first_name"), row.get("submitter_last_name"))
+            if part
+        )
+        stem = media_upload.sanitize_strict(client_name, row["episode_title"], "jpg")
+        if stem.lower().endswith(".jpg"):
+            stem = stem[:-4]
+        square_url = _upload_share_image(
+            square_path, stem + "_share_square.jpg", parent_id, cred, row["location_id"]
+        )
+        story_url = _upload_share_image(
+            story_path, stem + "_share_story.jpg", parent_id, cred, row["location_id"]
+        )
+        values[SHARE_SQUARE_KEY] = _hygiene_url(SHARE_SQUARE_KEY, square_url)
+        values[SHARE_STORY_KEY] = _hygiene_url(SHARE_STORY_KEY, story_url)
+        stored = {
+            "public_link": listen_url,
+            "caption": values[SHARE_CAPTION_KEY],
+            "square": {"path": str(square_path), "url": values[SHARE_SQUARE_KEY]},
+            "story": {"path": str(story_path), "url": values[SHARE_STORY_KEY]},
+            "contacts_done": sorted(done_contacts),
+        }
+        # The images are uploaded once; the marker makes a later run reuse them
+        # and only finish the contacts that have not been written yet.
+        _save_marker(mark_path, stored)
 
-    caption = _build_caption(row["episode_title"], listen_url)
-    _assert_public_link_only(caption, listen_url)
-    values = {SHARE_CAPTION_KEY: _hygiene(SHARE_CAPTION_KEY, caption)}
-
-    # shortcut: a re-run re-uploads both images and rewrites the fields; add a
-    # share-kit receipt in the job work dir when repeat runs over one job matter.
-    cred = media_upload.Credential(
-        present=True,
-        value=pit,
-        alias=resolution.pit_alias or "",
-        store=resolution.pit_store or "",
-        prefix_ok=resolution.prefix_ok,
-        length=resolution.pit_length,
-    )
-    folders = media_upload.ensure_folders(
-        cred, row["location_id"], state=GhlState(state_dir).load()
-    )
-    parent_id = media_upload._pick_parent(folders, media_upload.IMAGES_FOLDER)
-    client_name = " ".join(
-        part for part in (row.get("submitter_first_name"), row.get("submitter_last_name"))
-        if part
-    )
-    stem = media_upload.sanitize_strict(client_name, row["episode_title"], "jpg")
-    if stem.lower().endswith(".jpg"):
-        stem = stem[:-4]
-    square_url = _upload_share_image(
-        square_path, stem + "_share_square.jpg", parent_id, cred, row["location_id"]
-    )
-    story_url = _upload_share_image(
-        story_path, stem + "_share_story.jpg", parent_id, cred, row["location_id"]
-    )
-    values[SHARE_SQUARE_KEY] = _hygiene_url(SHARE_SQUARE_KEY, square_url)
-    values[SHARE_STORY_KEY] = _hygiene_url(SHARE_STORY_KEY, story_url)
-
-    _write_share_fields(dataplane, row["contact_id"], field_ids, values)
+    pending = [contact_id for contact_id in contacts if contact_id not in done_contacts]
+    for contact_id in pending:
+        _write_share_fields(dataplane, contact_id, field_ids, values)
+        done_contacts.add(contact_id)
+        _save_marker(mark_path, {
+            "status": "partial" if len(done_contacts) < len(contacts) else "ok",
+            "public_link": listen_url,
+            "caption": values[SHARE_CAPTION_KEY],
+            "square": {"path": str(square_path), "url": values[SHARE_SQUARE_KEY]},
+            "story": {"path": str(story_path), "url": values[SHARE_STORY_KEY]},
+            "contacts_done": sorted(done_contacts),
+        })
+    _save_marker(mark_path, {
+        "status": "ok",
+        "public_link": listen_url,
+        "caption": values[SHARE_CAPTION_KEY],
+        "square": {"path": str(square_path), "url": values[SHARE_SQUARE_KEY]},
+        "story": {"path": str(story_path), "url": values[SHARE_STORY_KEY]},
+        "contacts_done": sorted(done_contacts),
+    })
 
     return {
         "status": "ok",
@@ -440,7 +609,9 @@ def build_share_kit(args) -> dict:
         "square": {"path": str(square_path), "url": values[SHARE_SQUARE_KEY]},
         "story": {"path": str(story_path), "url": values[SHARE_STORY_KEY]},
         "fields": list(SHARE_FIELD_KEYS),
+        "contacts": contacts,
         "read_back_pass": True,
+        "disposition": "completed" if reusable else "created",
     }
 
 

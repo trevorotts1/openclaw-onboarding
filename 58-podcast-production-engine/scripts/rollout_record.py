@@ -11,17 +11,34 @@
 #                           env FLEET_STANDING_CLIENT_LABEL)
 #   business_name           the company name saved on the box
 #                           (onboarding-identity.json companyName)
+#   engine_version          the Podcast Production Engine version
+#                           (skill-version.txt beside this script)
+#   onboarding_version      the box skills release stamp (.onboarding-version)
+#   cc_version              the installed Command Center version (version file
+#                           in the Command Center checkout, else package.json)
 #   snapshot_version        the podcast snapshot registry current version
 #                           (config/podcast-snapshot-registry.json)
 #   snapshot_id             the current snapshot id (may be empty)
 #   survey_version          the intake questionnaires manifest version
 #                           (config/questionnaires/index.json)
-#   workflows               each Convert and Flow workflow whose name carries
-#                           "podcast", with status Published or Draft
+#   workflows               each podcast engine workflow (a name carrying
+#                           "podcast" plus the known podcast workflow names,
+#                           never the retired 2026 07 workflow), with status
+#                           Published or Draft
 #   show_channel            the show's channel: channel_id and show_name from
 #                           the newest job destination.json, else the channel
 #                           setting (PODBEAN_PODCAST_ID)
-#   last_successful_update  the box update stamp (.last-update-check, UTC)
+#   show_channels           per-show channels: one entry per show seen in any
+#                           job destination.json plus every box channel setting
+#                           (PODBEAN_PODCAST_ID and PODBEAN_PODCAST_ID_<SHOW>),
+#                           each with show_name, channel_id, env_key, source and
+#                           missing (true when the show has no channel binding)
+#   cc_update               last update run's Command Center outcome from
+#                           .onboarding-last-run.json: state (the command-center
+#                           step word), exit_code and finished_at; empty fields
+#                           when no run record exists
+#   last_successful_update  the skills content update stamp (.last-update-check,
+#                           UTC); the Command Center outcome is in cc_update
 #   recorded_at             time this record was written (UTC)
 #   errors                  list of read problems (empty on a clean run)
 #
@@ -155,9 +172,9 @@ def _openclaw_json_maps(path):
     return env_vars, root_env
 
 
-def _box_env(keys):
-    """Resolve the first key found, alias-major across the box env stores:
-    live process env, then env files, then openclaw.json. Names only, never printed."""
+def _env_stores():
+    """The box env stores in precedence order: live process env, then env files,
+    then openclaw.json."""
     stores = [dict(os.environ)]
     for path in ENV_FILE_PATHS:
         if os.path.isfile(path):
@@ -171,12 +188,33 @@ def _box_env(keys):
                 stores.append(env_vars)
             if root_env:
                 stores.append(root_env)
+    return stores
+
+
+def _box_env(keys):
+    """Resolve the first key found, alias-major across the box env stores:
+    live process env, then env files, then openclaw.json. Names only, never printed."""
+    stores = _env_stores()
     for key in keys:
         for store in stores:
             value = store.get(key)
             if isinstance(value, str) and value.strip():
                 return value.strip()
     return ""
+
+
+def _channel_settings():
+    """All show channel settings on the box: PODBEAN_PODCAST_ID and every
+    PODBEAN_PODCAST_ID_<SHOW_SLUG>, first store wins per key. Values are channel
+    ids (never secrets); key names are env labels."""
+    found = {}
+    for store in _env_stores():
+        for key, value in store.items():
+            if key != CHANNEL_SETTING_KEY and not key.startswith(CHANNEL_SETTING_KEY + "_"):
+                continue
+            if isinstance(value, str) and value.strip():
+                found.setdefault(key, value.strip())
+    return found
 
 
 def _load_sibling(filename, module_name):
@@ -229,6 +267,16 @@ def _survey_version():
     return str(version or "").strip()
 
 
+def _engine_version():
+    """Version of the installed Podcast Production Engine (skill-version.txt)."""
+    try:
+        with open(str(_ENGINE_ROOT / "skill-version.txt"), "r", encoding="utf-8") as fh:
+            text = fh.read().strip()
+    except OSError:
+        return ""
+    return text.splitlines()[0].strip() if text else ""
+
+
 def _display_status(raw):
     status = str(raw or "").strip().lower()
     if status == "published":
@@ -236,6 +284,32 @@ def _display_status(raw):
     if status == "draft":
         return "Draft"
     return str(raw or "").strip() or "Unknown"
+
+
+# Podcast workflows whose names do not carry the word "podcast", matched by
+# lowercase name prefix so trailing copy variants still match.
+PODCAST_WORKFLOW_PREFIXES = (
+    "01a - update facebook audience",
+    "07-guest interview invite",
+    "09-roundtable invite",
+    "10-roundtable reminder",
+    "11-roundtable all done",
+)
+# The 2026 legacy 07 workflow stays out of the rollout record.
+LEGACY_WORKFLOW_PREFIXES = (
+    "07-2nd podcast interview",
+)
+
+
+def _is_podcast_workflow(name):
+    """True for a podcast engine workflow: a name carrying "podcast" or one of
+    the known podcast workflow names, never the retired 2026 07 workflow."""
+    lower = str(name or "").strip().lower()
+    if not lower:
+        return False
+    if lower.startswith(LEGACY_WORKFLOW_PREFIXES):
+        return False
+    return "podcast" in lower or lower.startswith(PODCAST_WORKFLOW_PREFIXES)
 
 
 def _read_podcast_workflows(location):
@@ -254,9 +328,7 @@ def _read_podcast_workflows(location):
     workflows = []
     for row in rows:
         name = str(row.get("name") or "").strip()
-        # shortcut: podcast workflow filter is the word podcast in the name;
-        # extend the matcher when a podcast workflow drops the word.
-        if "podcast" not in name.lower():
+        if not _is_podcast_workflow(name):
             continue
         workflows.append({"name": name, "status": _display_status(row.get("status"))})
     workflows.sort(key=lambda item: (item["name"].lower(), item["status"]))
@@ -270,14 +342,15 @@ def _default_state_dir():
     return os.path.expanduser("~/.openclaw/podcast-engine/state")
 
 
-def _newest_destination(state_dir):
-    """The newest destination.json written by publish_destination.py (F41)."""
+def _all_destinations(state_dir):
+    """Every jobs/<id>/destination.json written by publish_destination.py,
+    newest first (checked_at then mtime)."""
     jobs_dir = os.path.join(state_dir, "jobs")
     try:
         names = os.listdir(jobs_dir)
     except OSError:
-        return None
-    best, best_key = None, None
+        return []
+    found = []
     for name in names:
         path = os.path.join(jobs_dir, name, "destination.json")
         if not os.path.isfile(path):
@@ -293,10 +366,15 @@ def _newest_destination(state_dir):
             mtime = os.path.getmtime(path)
         except OSError:
             mtime = 0.0
-        key = (str(data.get("checked_at") or ""), mtime)
-        if best_key is None or key > best_key:
-            best, best_key = data, key
-    return best
+        found.append(((str(data.get("checked_at") or ""), mtime), data))
+    found.sort(key=lambda item: item[0], reverse=True)
+    return [data for _key, data in found]
+
+
+def _newest_destination(state_dir):
+    """The newest destination.json written by publish_destination.py (F41)."""
+    destinations = _all_destinations(state_dir)
+    return destinations[0] if destinations else None
 
 
 def _show_channel(state_dir):
@@ -316,6 +394,68 @@ def _show_channel(state_dir):
     return {"channel_id": "", "show_name": "", "source": ""}
 
 
+def _show_channels(state_dir):
+    """Per-show channels from every destination.json plus every channel setting
+    on the box. A show with no channel in its destination and no matching
+    setting is marked missing."""
+    settings = _channel_settings()
+    try:
+        show_slug = _load_sibling("podcast_channel.py", "podcast_channel").show_slug
+    except Exception:  # noqa: BLE001 - slug matching is best effort
+        show_slug = None
+    entries = {}
+    for data in _all_destinations(state_dir):
+        name = str(data.get("show_name") or "").strip()
+        if not name:
+            continue
+        channel_id = str(data.get("channel_id") or "").strip()
+        entry = entries.get(name)
+        if entry is None:
+            entries[name] = {
+                "show_name": name,
+                "channel_id": channel_id,
+                "env_key": "",
+                "source": "destination.json" if channel_id else "",
+                "missing": not channel_id,
+            }
+        elif channel_id and not entry["channel_id"]:
+            entry["channel_id"] = channel_id
+            entry["source"] = "destination.json"
+            entry["missing"] = False
+    used = set()
+    if show_slug is not None:
+        for name, entry in entries.items():
+            key = CHANNEL_SETTING_KEY + "_" + show_slug(name)
+            if key not in settings:
+                continue
+            used.add(key)
+            entry["env_key"] = key
+            if not entry["channel_id"]:
+                entry["channel_id"] = settings[key]
+                entry["source"] = "channel_setting"
+                entry["missing"] = False
+    for entry in entries.values():
+        if entry["env_key"] or not entry["channel_id"]:
+            continue
+        for key in sorted(settings):
+            if key not in used and settings[key] == entry["channel_id"]:
+                entry["env_key"] = key
+                used.add(key)
+                break
+    for key in sorted(settings):
+        if key in used:
+            continue
+        entries["setting:" + key] = {
+            "show_name": "",
+            "channel_id": settings[key],
+            "env_key": key,
+            "source": "channel_setting",
+            "missing": False,
+        }
+    return sorted(entries.values(),
+                  key=lambda item: (item["show_name"].lower(), item["env_key"]))
+
+
 def _skills_dirs():
     dirs = []
     env = os.environ.get("OC_SKILLS_DIR")
@@ -332,12 +472,29 @@ def _skills_dirs():
     return out
 
 
-def _last_successful_update():
-    """The update-skills.sh end-of-run stamp beside the installed skills."""
-    # shortcut: reads the .last-update-check stamp update-skills.sh writes after
-    # a passing update; extend when a dedicated rollout update stamp exists.
+CC_APP_DIR_ENV_KEYS = ("CC_APP_DIR", "BLACKCEO_COMMAND_CENTER_ROOT")
+CC_APP_DIR_PATHS = (
+    "~/projects/command-center",
+    "/data/projects/command-center",
+    "~/projects/blackceo-command-center",
+    "/data/projects/blackceo-command-center",
+    "~/projects/mission-control",
+    "~/blackceo-command-center",
+)
+
+
+def _read_json_dict(path):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _stamp_file_first_line(filename):
     for directory in _skills_dirs():
-        path = os.path.join(directory, ".last-update-check")
+        path = os.path.join(directory, filename)
         try:
             with open(path, "r", encoding="utf-8", errors="ignore") as fh:
                 text = fh.read().strip()
@@ -346,6 +503,107 @@ def _last_successful_update():
         if text:
             return text.splitlines()[0].strip()
     return ""
+
+
+def _onboarding_version():
+    """The box skills release stamp (.onboarding-version), when present."""
+    return _stamp_file_first_line(".onboarding-version")
+
+
+def _cc_app_dirs():
+    """Candidate Command Center checkout dirs: the updater marker dir first,
+    then the standard box install paths."""
+    seen, dirs = set(), []
+
+    def add(path):
+        path = os.path.expanduser(str(path or "").strip())
+        if path and path not in seen:
+            seen.add(path)
+            dirs.append(path)
+
+    for directory in _skills_dirs():
+        marker = os.path.join(directory, ".command-center-state")
+        try:
+            with open(marker, "r", encoding="utf-8", errors="ignore") as fh:
+                for line in fh:
+                    if line.startswith("dir="):
+                        add(line.split("=", 1)[1])
+                        break
+        except OSError:
+            pass
+    for key in CC_APP_DIR_ENV_KEYS:
+        add(os.environ.get(key, ""))
+    for path in CC_APP_DIR_PATHS:
+        add(path)
+    add(os.path.join(_config_root(), "command-center"))
+    add("/opt/mission-control")
+    add("/app")
+    return dirs
+
+
+def _is_cc_checkout(directory):
+    pkg = _read_json_dict(os.path.join(directory, "package.json"))
+    if pkg.get("name") == "mission-control":
+        return True
+    try:
+        with open(os.path.join(directory, ".git", "config"), "r",
+                  encoding="utf-8", errors="ignore") as fh:
+            return "command-center" in fh.read().lower()
+    except OSError:
+        return False
+
+
+def _cc_version_at(directory):
+    if not os.path.isdir(directory) or not _is_cc_checkout(directory):
+        return ""
+    try:
+        with open(os.path.join(directory, "version"), "r", encoding="utf-8") as fh:
+            text = fh.read().strip()
+    except OSError:
+        text = ""
+    if text:
+        return text.splitlines()[0].strip()
+    version = str(
+        _read_json_dict(os.path.join(directory, "package.json")).get("version") or ""
+    ).strip()
+    if version and not version.lower().startswith("v"):
+        version = "v" + version
+    return version
+
+
+def _cc_version():
+    """Installed Command Center version from the checkout on the box."""
+    for directory in _cc_app_dirs():
+        version = _cc_version_at(directory)
+        if version:
+            return version
+    return ""
+
+
+def _cc_update():
+    """Last update run's Command Center outcome from .onboarding-last-run.json."""
+    record = {}
+    for directory in _skills_dirs():
+        record = _read_json_dict(os.path.join(directory, ".onboarding-last-run.json"))
+        if record:
+            break
+    steps = record.get("steps") if isinstance(record.get("steps"), dict) else {}
+    state = steps.get("command-center") if isinstance(steps, dict) else ""
+    exit_code = record.get("exit_code")
+    if isinstance(exit_code, bool) or not isinstance(exit_code, int):
+        exit_code = None
+    return {
+        "state": str(state or "").strip(),
+        "exit_code": exit_code,
+        "finished_at": str(record.get("finished_at") or "").strip(),
+    }
+
+
+def _last_successful_update():
+    """The update-skills.sh end-of-run stamp beside the installed skills."""
+    # shortcut: reads the .last-update-check stamp update-skills.sh writes after
+    # a passing update; extend when a dedicated rollout update stamp exists.
+    return _stamp_file_first_line(".last-update-check")
 
 
 def build_record(args):
@@ -374,11 +632,16 @@ def build_record(args):
     record = {
         "client_label": client_label,
         "business_name": business_name,
+        "engine_version": _engine_version(),
+        "onboarding_version": _onboarding_version(),
+        "cc_version": _cc_version(),
         "snapshot_version": snapshot_version,
         "snapshot_id": snapshot_id,
         "survey_version": survey_version,
         "workflows": workflows,
         "show_channel": _show_channel(state_dir),
+        "show_channels": _show_channels(state_dir),
+        "cc_update": _cc_update(),
         "last_successful_update": _last_successful_update(),
         "recorded_at": _now_iso(),
         "errors": errors,

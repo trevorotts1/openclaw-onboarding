@@ -12,7 +12,7 @@ Reconciliation basis (all READ, not guessed):
 
 ---
 
-## SECTION A - CUSTOM FIELDS (28, all on the `contact` model)
+## SECTION A - CUSTOM FIELDS (28 original + 4 added later, all on the `contact` model)
 
 Create each field with `name = <create-name>`; GHL derives `fieldKey = contact.<create-name>`. Idempotent build: GET the customFields list first, create only the missing ones, read back every key byte-for-byte (including every double underscore). dataType enum strings confirmed against the live customFields API before create (TEXT / LARGE_TEXT / RADIO / DATE).
 
@@ -65,6 +65,17 @@ All dataType `LARGE_TEXT` (live legacy; spec draft said TEXT for several - adopt
 
 **Field QC:** all 28 create-names present; derived `contact.<name>` keys byte-for-byte; the four double-underscore keys intact (`podcast_survey__additional_info`, `podcast_survey__quick_visual_description`, and all ten Group 2 keys); ZERO `anthology` substring anywhere (no-conflation hard gate); RADIO option labels correct on fields 1 and 2.
 
+### Group 4 - fields added to the master template after the 2026-07-10 build (4, recorded from the template read-back 2027-01-02)
+
+| # | Create name | Key status | dataType | Notes |
+|---|---|---|---|---|
+| 29 | `podcast_guest_choice` | VERBATIM | SINGLE_OPTIONS | Options `The host tells my story` (Basic) and `Join the host in my own voice` (Duo). Interview product choice; workflow 01 sends it as `podcast_product`. The question stays hidden while Duo is off, and a missing answer means Basic. |
+| 30 | `podcast_share_square` | VERBATIM | TEXT | Share kit square image link, written by `share_kit.py` to the job contact. |
+| 31 | `podcast_share_story` | VERBATIM | TEXT | Share kit story image link, written by `share_kit.py` to the job contact. |
+| 32 | `podcast_share_caption` | VERBATIM | TEXT | Share kit public listening caption, written by `share_kit.py` to the job contact. |
+
+**Added-field QC:** the four keys above exist on the template contact model; a missing one is named by key by `scripts/confirm-podcast-snapshot.py --inventory` and the workflow verifier's template inventory check. Duo and Roundtable ship off, so the presence of these fields and the Draft state of 08-Roundtable Start both pass while both products are off.
+
 ---
 
 ## SECTION B - CUSTOM VALUES (6, location level)
@@ -102,7 +113,7 @@ Pre-create via the API rail (they are the engine's enrollment-verification surfa
 
 ---
 
-## SECTION D - WORKFLOWS (4 required + 1 optional)
+## SECTION D - WORKFLOWS (4 required + 1 optional + 08-Roundtable Start)
 
 Names of 04 and 06 are EXACT and engine-asserted (`enroll.py` resolves by these names). WF-1/WF-2 post to ONE box endpoint carrying ALL fields; the BOX does the style routing, so neither intake workflow needs an internal IF/ELSE branch (unlike the retired legacy n8n workflows, which branched to per-style webhooks). Build via Skill 44 `caf workflows build` (Firebase refresh token; PLAN MODE gate first; parentKey-first). Order: 04, 06, 01, 02.
 
@@ -118,6 +129,7 @@ Names of 04 and 06 are EXACT and engine-asserted (`enroll.py` resolves by these 
   - `smiq`: `{{contact.podcast_interview_smiq}}`
   - `additional_info`: `{{contact.podcast_survey__additional_info}}`
   - `preferred_pronoun`: `{{contact.my_preferred_pronoun}}`
+  - `podcast_product`: `{{contact.podcast_guest_choice}}` (the interview product choice, `The host tells my story` or `Join the host in my own voice`; a missing answer means Basic)
   - `first_name`, `last_name`, `email`, `phone`: standard contact merge fields
   - `show_name`: `{{custom_values.podcast_show_name}}`; `host_name`: `{{custom_values.podcast_host_name}}`; `podcast_id`: `{{custom_values.podbean_podcast_id}}`
   - `contact_id`, `location_id`: GHL standard merge fields
@@ -140,6 +152,12 @@ Names of 04 and 06 are EXACT and engine-asserted (`enroll.py` resolves by these 
 
 ### WF-5 (OPTIONAL): `05-Podcast Board Mover`
 - Only if the optional ops pipeline (Section E) is built. Trigger = Custom Field Changed `podcast_survey_episode_url`; action = move the contact's opportunity to the terminal stage. Engine never drives the pipeline.
+
+### WF-6: `08-Roundtable Start` (Draft in the template while Roundtable is off)
+- **Trigger:** Form Submitted, `form.id` is-any-of the `Start a Roundtable` form (id `AWrfvvr6KuPR3ihZoXJe`).
+- **Action:** one Custom Webhook `POST roundtable start payload to intake hook` to `{{custom_values.podcast_intake_webhook_url}}` with the same `Authorization: Bearer {{custom_values.podcast_intake_hook_secret}}` header as WF-1.
+- **Payload `customData` (flat, exact keys in order):** `source`: `podcast-event` (static); `event`: `roundtable_start` (static); `contact_id`: `{{contact.id}}`; `location_id`: `{{location.id}}`; `topic`: `{{contact.podcast_roundtable_topic}}`; `main_question`: `{{contact.podcast_roundtable_main_question}}`; `show_name`: `{{custom_values.podcast_show_name}}`; `host_name`: `{{custom_values.podcast_host_name}}`; `guest_1_name`, `guest_1_email`, `guest_1_mobile` to `guest_4_name`, `guest_4_email`, `guest_4_mobile`: `{{contact.podcast_roundtable_guest_N_*}}`; `guest_text_ok`: `{{contact.podcast_roundtable_guest_text_ok}}`.
+- **State:** Draft while Roundtable is off (the shipped default). Roundtable on expects it published.
 
 ---
 
@@ -277,7 +295,7 @@ Engine-side companion (NOT part of this GHL build): E1 = extend the webhook mapp
 
 ## SECTION J - WORKFLOW BUILD STATE (LIVE, verified 2026-07-10)
 
-All four required workflows exist in the TEMPLATE sub-account `CjxATjhv9Gt21qSqURIt`, each with its trigger COMMITTED (non-null `triggersFilePath`). 01 and 02 are published. 04 and 06 ship DRAFT by design since 2026-09-19 (commit 27608e182, placeholder copy); each client's copies are customized and published at onboarding (SECTION J step 2.9 below). Verified by live re-GET on the internal rail. Re-run the gate any time: `scripts/verify-podcast-ghl-workflows.py` (exit 0 = all four PASS, 04/06 expected draft in the template; add `--notification-status published` once a client has published its own 04/06).
+The four original required workflows exist in the TEMPLATE sub-account `CjxATjhv9Gt21qSqURIt`, each with its trigger COMMITTED (non-null `triggersFilePath`). 01 and 02 are published. 04 and 06 ship DRAFT by design since 2026-09-19 (commit 27608e182, placeholder copy); each client's copies are customized and published at onboarding (SECTION J step 2.9 below). Verified by live re-GET on the internal rail. Re-run the gate any time: `scripts/verify-podcast-ghl-workflows.py` (exit 0 = every workflow PASS, 04/06 expected draft in the template; add `--notification-status published` once a client has published its own 04/06). The 2027-01-02 template addition `08-Roundtable Start` is the fifth row below: Draft while Roundtable is off.
 
 | WF | Live workflow id | Trigger type | Trigger condition | active | steps |
 |---|---|---|---|---|---|
@@ -285,6 +303,9 @@ All four required workflows exist in the TEMPLATE sub-account `CjxATjhv9Gt21qSqU
 | 02-Podcast Intake Submitted (Personal) | `55d7f054-757e-43c1-933a-0faf34c60f69` | `survey_submission` | survey = `vX5BuhxSeucMHrcKOwEn` (ZHC Podcast Intake - Personal Podcast) | true | 1 (webhook -> box) |
 | 04-Podcast is Completed | `912d7ac7-ff26-4a5e-810c-a0957d70dfb0` | `contact_changed` | `has-changed` on `contact.podcast_survey_episode_url` (field id `UQUZa9x80H4JWq52RbmI`) | false (draft) | 3 (tag, email, sms) |
 | 06-Podcast_Episode_Is_Ready | `91c0c5a4-3dcb-4a6e-b8e1-73d8b812148f` | `contact_tag` | tag added = `podcast episode is ready` | false (draft) | 2 (email, sms) |
+| 08-Roundtable Start | `d3e0112b-2180-4fd2-b0c4-b0a841d1f34b` | `form_submission` | `form.id` is-any-of `AWrfvvr6KuPR3ihZoXJe` (`Start a Roundtable`) | false (draft) | 1 (webhook -> box) |
+
+`08-Roundtable Start` is the 2027-01-02 template addition (Section D WF-6). It ships Draft while Roundtable is off; Roundtable on expects it published. The other Roundtable workflows 09 through 11 stay Draft in the template.
 
 **Recreation mechanism (PROVEN, supported rail).** Workflows/triggers are built via the GHL INTERNAL API at `backend.leadconnectorhq.com` (Firebase-JWT `token-id` header, agency/owner refresh token) — the SAME rail Skill-44 `caf` uses. There is NO public create-workflow API; the public `/workflows/` endpoint is read-only and the agency PIT 403s on sub reads. Endpoints used: list `GET /workflow/{loc}/list`, read steps `GET /workflow/{loc}/{wf}`, read triggers `GET /workflow/{loc}/trigger?workflowId={wf}`, create trigger `POST /workflow/{loc}/trigger`, link trigger `PUT /workflow/{loc}/trigger/{tr}` (sets `targetActionId`), commit+activate `PUT /workflow/{loc}/{wf}`.
 

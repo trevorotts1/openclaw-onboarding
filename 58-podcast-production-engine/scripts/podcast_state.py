@@ -523,10 +523,11 @@ CREATE TABLE IF NOT EXISTS podcast_step_receipts (
 );
 CREATE INDEX IF NOT EXISTS idx_psr_job ON podcast_step_receipts(job_id, begun_at);
 
--- Immutable local evidence for worker-owned content and boundary actions.
+-- Local evidence for worker-owned content and boundary actions.
 -- Later steps need frozen research, blueprints and scripts after a restart.
--- The state writer owns the row so an approved artifact cannot be silently
--- replaced during recovery.
+-- The state writer owns the row; a new version of the same step and kind
+-- supersedes the old one (revision + 1) and the old version is kept in
+-- podcast_step_artifact_history so history is never lost.
 CREATE TABLE IF NOT EXISTS podcast_step_artifacts (
   job_id          TEXT NOT NULL REFERENCES podcast_jobs(job_id) ON DELETE CASCADE,
   step            TEXT NOT NULL,
@@ -534,9 +535,24 @@ CREATE TABLE IF NOT EXISTS podcast_step_artifacts (
   sha256          TEXT NOT NULL,
   content_json    TEXT NOT NULL,
   recorded_at     TEXT NOT NULL DEFAULT (datetime('now')),
+  revision        INTEGER NOT NULL DEFAULT 1,
   PRIMARY KEY (job_id, step, kind)
 );
 CREATE INDEX IF NOT EXISTS idx_psa_job ON podcast_step_artifacts(job_id, recorded_at);
+
+-- Every superseded artifact version, kept so a replacement keeps its history.
+CREATE TABLE IF NOT EXISTS podcast_step_artifact_history (
+  job_id          TEXT NOT NULL REFERENCES podcast_jobs(job_id) ON DELETE CASCADE,
+  step            TEXT NOT NULL,
+  kind            TEXT NOT NULL,
+  revision        INTEGER NOT NULL,
+  sha256          TEXT NOT NULL,
+  content_json    TEXT NOT NULL,
+  recorded_at     TEXT NOT NULL,
+  superseded_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_psah_job
+  ON podcast_step_artifact_history(job_id, step, kind, revision);
 
 CREATE TABLE IF NOT EXISTS podcast_dashboard_tokens (
   token_id     TEXT PRIMARY KEY,
@@ -688,6 +704,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE podcast_jobs ADD COLUMN product TEXT NOT NULL DEFAULT 'basic'")
     if "gate" not in cols:
         conn.execute("ALTER TABLE podcast_jobs ADD COLUMN gate TEXT NOT NULL DEFAULT 'none'")
+    art_cols = {r["name"] for r in conn.execute(
+        "PRAGMA table_info(podcast_step_artifacts)").fetchall()}
+    if "revision" not in art_cols:
+        conn.execute("ALTER TABLE podcast_step_artifacts ADD COLUMN "
+                     "revision INTEGER NOT NULL DEFAULT 1")
 
 
 def connect(db_path: str) -> sqlite3.Connection:
@@ -931,18 +952,26 @@ def missing_required_outputs(row: sqlite3.Row, frm: str, to_status: str,
 OPERATOR_WAIVE_TO_COMPLETE_ENV = "PODCAST_OPERATOR_WAIVE_TO_COMPLETE"
 
 
+TEST_CONTACT_ENV = "PODCAST_TEST_CONTACT_ID"
+
+
 def _is_test_job(conn: sqlite3.Connection, job_id: str) -> bool:
-    """A job is a TEST job when its stored intake payload carries the `_test`
-    flag (the webhook layer's designated-test-contact gate sets this; a stray
-    `_test` on a real contact is ignored there and never lands in the payload).
-    The SQLite state machine has no `test` status, so the payload flag is the
-    durable marker that distinguishes a dry-run test episode from a real one."""
+    """A job is a TEST job only when its stored intake payload carries the
+    `_test` flag AND the job's contact is the designated test contact in
+    PODCAST_TEST_CONTACT_ID -- the same rule the webhook's test gate uses. A
+    stray `_test` on a real guest's payload is ignored, so it can never turn
+    that job into a test run that is refused completion. With no designated
+    test contact configured no job can prove a test run."""
+    test_contact = (os.environ.get(TEST_CONTACT_ENV) or "").strip()
+    if not test_contact:
+        return False
     try:
         r = conn.execute(
-            "SELECT payload_json FROM podcast_job_payloads WHERE job_id = ?",
+            "SELECT p.payload_json, j.contact_id FROM podcast_job_payloads p "
+            "JOIN podcast_jobs j ON j.job_id = p.job_id WHERE p.job_id = ?",
             (job_id,),
         ).fetchone()
-        if r and r[0]:
+        if r and r[0] and str(r[1] or "").strip() == test_contact:
             payload = json.loads(r[0])
             if isinstance(payload, dict):
                 return bool(payload.get("_test"))
@@ -1056,13 +1085,79 @@ def _invitation_key(value) -> str | None:
     return text or None
 
 
-def _job_holding_invitation(conn, client_id: str, invitation_id: str) -> str | None:
-    """job_id of any job of this client that already holds this invitation."""
-    row = conn.execute(
-        "SELECT job_id FROM podcast_jobs WHERE client_id = ? AND invitation_id = ?",
-        (client_id, invitation_id),
+def _job_by_fingerprint(conn, client_id: str, fingerprint: str):
+    """The job of this client that already holds this submission fingerprint."""
+    return conn.execute(
+        "SELECT job_id, invitation_id, status FROM podcast_jobs "
+        "WHERE client_id = ? AND submission_fingerprint = ?",
+        (client_id, fingerprint),
     ).fetchone()
-    return row["job_id"] if row else None
+
+
+RETRY_LEDGER_NOTE = "operator-sanctioned retry"
+
+
+def _ledger_retry_requested(args) -> bool:
+    """True when the intake ledger record for this --job-key carries the
+    operator-sanctioned retry mark webhook/ledger.register_retry writes.
+
+    The webhook handler resets the ledger record to received and appends that
+    note before it calls create again; a plain duplicate redelivery leaves the
+    record failed and carries no retry note."""
+    job_key = (getattr(args, "job_key", None) or "").strip()
+    if not job_key:
+        return False
+    path = os.path.join(resolve_ledger_dir(getattr(args, "ledger_dir", None)),
+                        job_key + ".json")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            record = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(record, dict):
+        return False
+    notes = record.get("notes")
+    if not isinstance(notes, list):
+        return False
+    for entry in reversed(notes):
+        if isinstance(entry, dict) and isinstance(entry.get("note"), str):
+            return entry["note"] == RETRY_LEDGER_NOTE
+    return False
+
+
+def _invitation_scoped_fingerprint(base: str, invitation_id: str) -> str:
+    """Idempotency fingerprint for the same answers under a different invitation.
+
+    A new invitation is a new episode: the same answers resubmitted under it
+    must not be swallowed as a duplicate of the earlier job, while a repeat of
+    this same submission (same invitation) hashes the same and returns the job
+    created for it.
+    """
+    blob = "%s\ninvitation_id=%s" % (base, invitation_id)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _job_holding_invitation(conn, client_id: str, invitation_id: str,
+                            contact_id: str) -> str | None:
+    """job_id of this guest's job that already holds this invitation.
+
+    Invitation values can collide between guests (an invite timestamp minted for
+    two Facebook leads in the same second), so the holder is scoped to the
+    guest's canonical identity: another guest's job never blocks this guest and
+    is never treated as holding this guest's invitation.
+    """
+    rows = conn.execute(
+        "SELECT job_id, contact_id FROM podcast_jobs "
+        "WHERE client_id = ? AND invitation_id = ?",
+        (client_id, invitation_id),
+    ).fetchall()
+    wanted = canonical_guest_id(contact_id)
+    if not wanted:
+        return None
+    for row in rows:
+        if canonical_guest_id(row["contact_id"]) == wanted:
+            return row["job_id"]
+    return None
 
 
 def published_jobs_for_guest(conn, client_id: str, contact_id: str,
@@ -1606,10 +1701,14 @@ def cmd_create(conn, args):
     fingerprint = job_key if job_key else compute_fingerprint(args.contact_id, args.style, payload)
 
     # Idempotency: same (client_id, submission_fingerprint) never runs twice.
-    existing = conn.execute(
-        "SELECT job_id FROM podcast_jobs WHERE client_id = ? AND submission_fingerprint = ?",
-        (args.client_id, fingerprint),
-    ).fetchone()
+    # A new invitation is a new episode: identical answers submitted under a
+    # DIFFERENT invitation are not a repeat of the earlier submission, so they
+    # take an invitation-scoped fingerprint instead of returning the old job.
+    existing = _job_by_fingerprint(conn, args.client_id, fingerprint)
+    if (existing and invitation_id
+            and _invitation_key(existing["invitation_id"]) != invitation_id):
+        fingerprint = _invitation_scoped_fingerprint(fingerprint, invitation_id)
+        existing = _job_by_fingerprint(conn, args.client_id, fingerprint)
     if existing:
         job_id = existing["job_id"]
         # U043: wrap the idempotent no-op in a transaction so the event + touch
@@ -1617,7 +1716,31 @@ def cmd_create(conn, args):
         # duplicate-handling record).
         conn.execute("BEGIN IMMEDIATE")
         try:
-            _append_event(conn, job_id, None, None, "duplicate submission (idempotent no-op)")
+            retry_reset = (existing["status"] == "failed"
+                           and _ledger_retry_requested(args))
+            if retry_reset:
+                # Operator-sanctioned retry of a failed job: the file ledger
+                # register_retry reset the record to received, so put the job
+                # back at the start and restore its payload; the step driver
+                # then resumes instead of leaving a terminal failed row.
+                ts = iso(now_utc())
+                conn.execute(
+                    "UPDATE podcast_jobs SET status = 'received', failed_step = NULL, "
+                    "last_error = NULL, attempt_count = 0, queue_state = 'none', "
+                    "queued_at = NULL, queued_service = NULL, queue_deadline = NULL, "
+                    "resume_stage = NULL, updated_at = ? WHERE job_id = ?",
+                    (ts, job_id),
+                )
+                conn.execute(
+                    "INSERT INTO podcast_job_payloads (job_id, payload_json, stored_at) "
+                    "VALUES (?,?,?) ON CONFLICT(job_id) DO UPDATE SET "
+                    "payload_json = excluded.payload_json, stored_at = excluded.stored_at",
+                    (job_id, json.dumps(payload, ensure_ascii=False), ts),
+                )
+                _append_event(conn, job_id, "failed", "received",
+                              "operator-sanctioned retry reset job to received")
+            else:
+                _append_event(conn, job_id, None, None, "duplicate submission (idempotent no-op)")
             _touch(conn, job_id)
             if args.job_key:
                 _link_ledger(job_id, args.job_key, resolve_ledger_dir(args.ledger_dir))
@@ -1626,7 +1749,9 @@ def cmd_create(conn, args):
         except Exception:
             conn.execute("ROLLBACK")
             raise
-        _emit(args, {"job_id": job_id, "status": "duplicate", "fingerprint": fingerprint})
+        _emit(args, {"job_id": job_id,
+                     "status": "received" if retry_reset else "duplicate",
+                     "fingerprint": fingerprint})
         # run-begin is idempotent; mirroring on the duplicate path heals a card
         # missed while the board was down during the original create.
         row = _load_job(conn, job_id)
@@ -1645,9 +1770,10 @@ def cmd_create(conn, args):
                if args.mode == "interview_style_podcast" else [])
     # A new invitation is a new episode: when the guest already has a published
     # job, let this one through only when the invitation is non-empty and no
-    # job of this client already holds it. Every other case refuses as before.
+    # job of this guest already holds it. Every other case refuses as before.
     new_invitation = (args.mode == "interview_style_podcast" and bool(invitation_id)
-                      and not _job_holding_invitation(conn, args.client_id, invitation_id))
+                      and not _job_holding_invitation(conn, args.client_id,
+                                                      invitation_id, args.contact_id))
     if already and not new_invitation and not _release_granted(args.contact_id):
         first = already[0]
         where = (first["podbean_permalink"] or first["publish_timestamp"]
@@ -1669,7 +1795,8 @@ def cmd_create(conn, args):
         # creates holding the same invitation cannot both pass the read above.
         if (args.mode == "interview_style_podcast" and invitation_id
                 and not _release_granted(args.contact_id)):
-            holder = _job_holding_invitation(conn, args.client_id, invitation_id)
+            holder = _job_holding_invitation(conn, args.client_id, invitation_id,
+                                             args.contact_id)
             if holder:
                 raise WriterRefused(
                     "create refused: invitation '%s' is already held by job %s "
@@ -1714,10 +1841,7 @@ def cmd_create(conn, args):
     except sqlite3.IntegrityError:
         conn.execute("ROLLBACK")
         # Lost a race to a concurrent create with the same fingerprint: reconcile.
-        existing = conn.execute(
-            "SELECT job_id FROM podcast_jobs WHERE client_id = ? AND submission_fingerprint = ?",
-            (args.client_id, fingerprint),
-        ).fetchone()
+        existing = _job_by_fingerprint(conn, args.client_id, fingerprint)
         if not existing:
             raise
         job_id = existing["job_id"]
@@ -1834,6 +1958,12 @@ def cmd_advance(conn, args):
         # QC revision increments the attempt counter (three-strike counter).
         if frm == "in_qc" and to_status == "writing":
             sets.append("attempt_count = attempt_count + 1")
+            # Going back to writing replaces the old script, quality and audio
+            # results and never reuses them. Frozen research, sizing and
+            # blueprint (steps 3-5) stay; the driver then re-emits draft,
+            # improvement, read-aloud and a fresh quality check.
+            sets.extend(["writing_model = NULL", "mp3_media_url = NULL",
+                         "mp3_media_key = NULL"])
 
         # Reaching complete stamps completed_at and purges the held payload.
         if to_status == "complete":
@@ -1842,6 +1972,14 @@ def cmd_advance(conn, args):
 
         vals.append(args.job_id)
         conn.execute(f"UPDATE podcast_jobs SET {', '.join(sets)} WHERE job_id = ?", vals)
+
+        if frm == "in_qc" and to_status == "writing":
+            for table in ("podcast_step_artifacts", "podcast_step_receipts"):
+                conn.execute(
+                    "DELETE FROM %s WHERE job_id = ? AND step IN ('6','7','8','9','11')"
+                    % table, (args.job_id,))
+            _append_event(conn, args.job_id, frm, to_status,
+                          "revision cleared the old script, quality and audio results")
 
         if float(args.cost_delta or 0.0) != 0.0:
             conn.execute(
@@ -2042,7 +2180,9 @@ def cmd_receipt(conn, args):
 
 
 def cmd_artifact(conn, args):
-    """Record one immutable, local worker artifact as canonical JSON."""
+    """Record one local worker artifact as canonical JSON. A new version of the
+    same step and kind replaces the old one and bumps its revision; the old
+    version is kept in podcast_step_artifact_history."""
     row = _load_job(conn, args.job_id)
     _assert_active(conn, row["client_id"])
     step = _receipt_token("step", args.step)
@@ -2057,32 +2197,56 @@ def cmd_artifact(conn, args):
     canonical = json.dumps(parsed, ensure_ascii=False, sort_keys=True,
                            separators=(",", ":"))
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    now_s = iso(now_utc())
     conn.execute("BEGIN IMMEDIATE")
     try:
         existing = conn.execute(
-            "SELECT sha256 FROM podcast_step_artifacts WHERE job_id = ? AND step = ? AND kind = ?",
+            "SELECT sha256, content_json, recorded_at, revision FROM podcast_step_artifacts "
+            "WHERE job_id = ? AND step = ? AND kind = ?",
             (args.job_id, step, kind),
         ).fetchone()
-        if existing is not None and existing["sha256"] != digest:
-            raise TransitionError(
-                "artifact replacement refused: existing step artifact has different content"
-            )
+        revision = 1
+        previous_sha = None
         if existing is None:
             conn.execute(
-                "INSERT INTO podcast_step_artifacts (job_id, step, kind, sha256, content_json) VALUES (?, ?, ?, ?, ?)",
-                (args.job_id, step, kind, digest, canonical),
+                "INSERT INTO podcast_step_artifacts (job_id, step, kind, sha256, "
+                "content_json, recorded_at, revision) VALUES (?, ?, ?, ?, ?, ?, 1)",
+                (args.job_id, step, kind, digest, canonical, now_s),
             )
             _append_event(conn, args.job_id, row["status"], row["status"],
                           f"artifact recorded: step={step} kind={kind}")
             disposition = "recorded"
-        else:
+        elif existing["sha256"] == digest:
+            revision = int(existing["revision"] or 1)
             disposition = "already_recorded"
+        else:
+            old_revision = int(existing["revision"] or 1)
+            revision = old_revision + 1
+            previous_sha = existing["sha256"]
+            conn.execute(
+                "INSERT INTO podcast_step_artifact_history (job_id, step, kind, "
+                "revision, sha256, content_json, recorded_at, superseded_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (args.job_id, step, kind, old_revision, existing["sha256"],
+                 existing["content_json"], existing["recorded_at"], now_s),
+            )
+            conn.execute(
+                "UPDATE podcast_step_artifacts SET sha256 = ?, content_json = ?, "
+                "recorded_at = ?, revision = ? WHERE job_id = ? AND step = ? AND kind = ?",
+                (digest, canonical, now_s, revision, args.job_id, step, kind),
+            )
+            _append_event(conn, args.job_id, row["status"], row["status"],
+                          f"artifact superseded: step={step} kind={kind} revision={revision}")
+            disposition = "superseded"
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
         raise
-    _emit(args, {"job_id": args.job_id, "step": step, "kind": kind,
-                 "sha256": digest, "disposition": disposition})
+    out = {"job_id": args.job_id, "step": step, "kind": kind,
+           "sha256": digest, "revision": revision, "disposition": disposition}
+    if previous_sha is not None:
+        out["previous_sha256"] = previous_sha
+    _emit(args, out)
 
 
 def _coerce(value: str, kind: str):
@@ -2398,26 +2562,41 @@ def cmd_sweep_aged_out(conn, args):
     _emit(args, {"aged_out_count": len(dropped), "aged_out_jobs": dropped})
 
 
+def _scrub_due(row, now):
+    """The default scrub policy: a terminal row PII_TOMBSTONE_DAYS after its
+    terminal event, not scrubbed yet. An in-flight row is never due."""
+    if row["status"] not in TERMINAL_STATES:
+        return False
+    terminal_ts = parse_iso(row["aged_out_at"]) or parse_iso(row["completed_at"]) or parse_iso(row["updated_at"])
+    if terminal_ts and (now - terminal_ts) < timedelta(days=PII_TOMBSTONE_DAYS):
+        return False
+    if row["pii_scrubbed_at"]:
+        return False
+    return True
+
+
 def cmd_scrub_pii(conn, args):
-    if not args.job_id and not args.client_id:
-        raise UsageError("scrub-pii requires --job-id or --client-id")
-    if args.job_id:
-        rows = conn.execute("SELECT * FROM podcast_jobs WHERE job_id = ?", (args.job_id,)).fetchall()
+    if args.due:
+        if args.job_id or args.client_id or args.force:
+            raise UsageError("scrub-pii --due runs alone (no --job-id, --client-id or --force)")
+        rows = conn.execute("SELECT * FROM podcast_jobs ORDER BY job_id").fetchall()
+    elif args.job_id or args.client_id:
+        if args.job_id:
+            rows = conn.execute("SELECT * FROM podcast_jobs WHERE job_id = ?", (args.job_id,)).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM podcast_jobs WHERE client_id = ?", (args.client_id,)).fetchall()
     else:
-        rows = conn.execute("SELECT * FROM podcast_jobs WHERE client_id = ?", (args.client_id,)).fetchall()
+        raise UsageError("scrub-pii requires --due, --job-id or --client-id")
 
     scrubbed = []
     now = now_utc()
     for r in rows:
         # Default policy: only terminal rows, PII_TOMBSTONE_DAYS after the terminal
         # event, unless --force. Never scrub an in-flight job by default.
-        if not args.force:
-            if r["status"] not in TERMINAL_STATES:
+        if args.force:
+            if r["pii_scrubbed_at"]:
                 continue
-            terminal_ts = parse_iso(r["aged_out_at"]) or parse_iso(r["completed_at"]) or parse_iso(r["updated_at"])
-            if terminal_ts and (now - terminal_ts) < timedelta(days=PII_TOMBSTONE_DAYS):
-                continue
-        if r["pii_scrubbed_at"]:
+        elif not _scrub_due(r, now):
             continue
         job_id = r["job_id"]
         conn.execute("BEGIN IMMEDIATE")
@@ -2623,15 +2802,28 @@ def _speaker_add(conn, args):
         idx = int(row["m"]) + 1 if int(row["m"]) >= 1 else 1
     ts = iso(now_utc())
     speaker_id = new_speaker_id()
+    contact_id = _blank_to_none(args.contact_id)
     conn.execute("BEGIN IMMEDIATE")
     try:
+        if args.role == "guest" and contact_id:
+            # One guest speaker row per job and contact: two guest events can
+            # arrive together, so a second add returns the row already there.
+            existing = conn.execute(
+                "SELECT * FROM podcast_speakers WHERE job_id = ? AND contact_id = ? "
+                "AND role = 'guest' ORDER BY speaker_index, speaker_id LIMIT 1",
+                (args.job_id, contact_id),
+            ).fetchone()
+            if existing is not None:
+                conn.execute("COMMIT")
+                _emit(args, dict(existing))
+                return
         conn.execute(
             "INSERT INTO podcast_speakers ("
             "speaker_id, job_id, contact_id, speaker_index, role, display_name, "
             "pronunciation_hint, sample_id, answers_state, sample_state, included, "
             "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
-                speaker_id, args.job_id, _blank_to_none(args.contact_id), idx, args.role,
+                speaker_id, args.job_id, contact_id, idx, args.role,
                 _blank_to_none(args.display_name), _blank_to_none(args.pronunciation_hint),
                 _blank_to_none(args.sample_id),
                 args.answers_state or "none", args.sample_state or "none",
@@ -2810,12 +3002,33 @@ def _invitation_get(conn, args):
     _emit(args, dict(_load_invitation(conn, args.invitation_id)))
 
 
+def _copy_guest_answers(old_id: str, new_id: str, db_path: str) -> None:
+    """Keep the guest's saved answers when a replace mints a new invitation id.
+
+    The Command Center writes answers to guest-answers/<invitation_id>.json
+    beside the job database. The same bytes are copied for the new invitation
+    so the guest resumes where they stopped. No answers file means nothing to
+    copy.
+    """
+    folder = os.path.join(os.path.dirname(os.path.abspath(db_path)), "guest-answers")
+    src = os.path.join(folder, "%s.json" % old_id)
+    if not os.path.isfile(src):
+        return
+    with open(src, "r", encoding="utf-8") as fh:
+        text = fh.read()
+    _atomic_write(os.path.join(folder, "%s.json" % new_id), text)
+
+
 def _invitation_replace(conn, args):
     # The old row keeps its token_hash and is marked `replaced`, so the old link
     # is refused as replaced. A new invitation row carries the fresh link token
-    # for the same job, contact, show, product, purpose and question set version.
+    # for the same job, contact, show, product, purpose and question set version,
+    # and always keeps the old row's reminder count and last reminder time so a
+    # replace never restarts the reminder schedule or the minimum send gap; the
+    # resend's send-gap check runs before this replace (guest_invite), never on
+    # the fresh row.
     # The guest's progress rows (job, speakers, samples, permissions) are never
-    # touched by a replace.
+    # touched by a replace; the saved answers file is copied to the new id.
     if not args.invitation_id:
         raise UsageError("invitation replace requires --invitation-id")
     old = _load_invitation(conn, args.invitation_id)
@@ -2839,8 +3052,10 @@ def _invitation_replace(conn, args):
             "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (invitation_id, old["job_id"], old["contact_id"], old["show_name"], old["product"],
              old["purpose"], token_hash, expires, "created", old["question_set_version"],
-             0, None, ts, ts),
+             old["reminder_count"], old["last_sent_at"], ts, ts),
         )
+        _copy_guest_answers(old["invitation_id"], invitation_id,
+                            resolve_db_path(getattr(args, "db_path", None)))
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
@@ -2932,10 +3147,72 @@ def _permission_grant(conn, args):
     _emit(args, out)
 
 
+def _show_name_key(value) -> str:
+    """Show identity for comparison: case and spacing alone never make a new show."""
+    return " ".join(str(value or "").split()).casefold()
+
+
+def _job_show_name(conn, job, guest_contact_id) -> str:
+    """A job's show name, learned the way the rest of the engine learns it.
+
+    The stored intake payload wins over the job row (podcast_step_driver,
+    publish_destination). When both are empty, the show on this guest's own
+    invitation is what guest_sample_store wrote the permission from."""
+    try:
+        row = conn.execute(
+            "SELECT payload_json FROM podcast_job_payloads WHERE job_id = ?",
+            (job["job_id"],)).fetchone()
+        payload = json.loads(row[0]) if row and row[0] else None
+    except (sqlite3.Error, TypeError, ValueError):
+        payload = None
+    candidates = [payload.get("show_name") if isinstance(payload, dict) else None,
+                  job["show_name"]]
+    guest = canonical_guest_id(guest_contact_id)
+    if guest:
+        for inv in conn.execute(
+                "SELECT contact_id, show_name FROM podcast_invitations "
+                "WHERE job_id = ? ORDER BY created_at DESC, invitation_id DESC",
+                (job["job_id"],)).fetchall():
+            if canonical_guest_id(inv["contact_id"]) == guest:
+                candidates.append(inv["show_name"])
+    for candidate in candidates:
+        text = str(candidate or "").strip()
+        if text:
+            return text
+    return ""
+
+
+def _permission_scope_mismatch(conn, perm, job) -> str:
+    """Reason a permission may not be used on the job, or "".
+
+    A voice permission may be used only by the same client, the same show and
+    the same guest: the job's contact, or a guest speaker row on that job (Duo
+    and Roundtable jobs carry each invited guest as a speaker row)."""
+    if str(perm["client_id"] or "").strip() != str(job["client_id"] or "").strip():
+        return "was granted for a different client than job %s" % job["job_id"]
+    job_show = _job_show_name(conn, job, perm["contact_id"])
+    if not job_show:
+        return ("cannot be matched to job %s: the job has no show name in its "
+                "stored payload, job row or guest invitation" % job["job_id"])
+    p_show = _show_name_key(perm["show_name"])
+    if not p_show or p_show != _show_name_key(job_show):
+        return "was granted for a different show than job %s" % job["job_id"]
+    p_guest = canonical_guest_id(perm["contact_id"])
+    guests = {canonical_guest_id(job["contact_id"])}
+    for row in conn.execute(
+            "SELECT contact_id FROM podcast_speakers WHERE job_id = ? AND role = 'guest'",
+            (job["job_id"],)).fetchall():
+        guests.add(canonical_guest_id(row["contact_id"]))
+    guests.discard("")
+    if not p_guest or p_guest not in guests:
+        return "was granted for a different guest than job %s" % job["job_id"]
+    return ""
+
+
 def _permission_reserve(conn, args):
     if not args.permission_id or not args.job_id:
         raise UsageError("permission reserve requires --permission-id and --job-id")
-    _load_job(conn, args.job_id)
+    job = _load_job(conn, args.job_id)
     ts = iso(now_utc())
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -2947,6 +3224,10 @@ def _permission_reserve(conn, args):
         if perm["state"] == "revoked":
             raise WriterRefused(
                 "permission %s is revoked; reserve refused" % args.permission_id)
+        mismatch = _permission_scope_mismatch(conn, perm, job)
+        if mismatch:
+            raise WriterRefused(
+                "permission %s %s; reserve refused" % (args.permission_id, mismatch))
         use_row = conn.execute(
             "SELECT * FROM podcast_permission_uses WHERE permission_id = ? AND job_id = ?",
             (args.permission_id, args.job_id),
@@ -3542,10 +3823,49 @@ def _board_call(cmd: list[str], ctx: str) -> None:
 
 def _board_patch_phase(job_id: str, phase: str, lane_status: str,
                        permalink: str | None = None) -> None:
-    cmd = ["patch-phase", "--job-id", job_id, "--phase", phase, "--status", lane_status]
-    if permalink:
+    status = lane_status
+    deliverable_url = None
+    if status == "review":
+        # The CC review gate needs a registered reachable deliverable, so send
+        # the job's real script or package link as deliverable_url; a job with
+        # no link yet keeps its card in progress (never a refused review move).
+        link = (permalink or "").strip()
+        if not link.lower().startswith(("http://", "https://")):
+            link = ""
+        if not link:
+            try:
+                db_path = resolve_db_path()
+                if os.path.exists(db_path):
+                    conn = sqlite3.connect(
+                        "file:%s?mode=ro" % urllib.request.pathname2url(db_path),
+                        uri=True, timeout=30.0,
+                    )
+                    try:
+                        row = conn.execute(
+                            "SELECT speech_script_url, episode_package_url FROM podcast_jobs WHERE job_id = ?",
+                            (job_id,),
+                        ).fetchone()
+                    finally:
+                        conn.close()
+                else:
+                    row = None
+            except (sqlite3.Error, OSError):
+                row = None
+            for value in (row if row is not None else ()):
+                link = (value or "").strip()
+                if link.lower().startswith(("http://", "https://")):
+                    break
+                link = ""
+        if link:
+            deliverable_url = link
+        else:
+            status = "in_progress"
+    cmd = ["patch-phase", "--job-id", job_id, "--phase", phase, "--status", status]
+    if deliverable_url:
+        cmd += ["--deliverable-url", deliverable_url]
+    elif permalink:
         cmd += ["--permalink", permalink]
-    _board_call(cmd, f"patch-phase {job_id} {phase}/{lane_status}")
+    _board_call(cmd, f"patch-phase {job_id} {phase}/{status}")
 
 
 def _board_mirror_create(row) -> None:
@@ -3832,6 +4152,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_sweep_aged_out)
 
     sc = sub.add_parser("scrub-pii", help="null PII columns on terminal rows (90-day tombstone)")
+    sc.add_argument("--due", action="store_true",
+                    help="scrub every job due by the 90-day tombstone rule (safe to repeat)")
     sc.add_argument("--job-id", default=None)
     sc.add_argument("--client-id", default=None)
     sc.add_argument("--force", action="store_true", help="scrub now, ignore the tombstone window")

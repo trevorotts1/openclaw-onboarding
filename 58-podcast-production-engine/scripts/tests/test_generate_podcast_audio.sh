@@ -31,8 +31,17 @@ out=""
 prev=""
 for a in "$@"; do
   if [[ "$prev" == "-o" ]]; then out="$a"; fi
+  if [[ "$prev" == "-d" && "$a" == @* && -n "${FAKE_CURL_CAPTURE:-}" ]]; then
+    n=$(( $(ls "$FAKE_CURL_CAPTURE" 2>/dev/null | wc -l | tr -d ' ') + 1 ))
+    cp "${a#@}" "$FAKE_CURL_CAPTURE/payload-$n.json"
+  fi
   prev="$a"
 done
+if [[ "${FAKE_CURL_402:-0}" == "1" ]]; then
+  [[ -n "$out" ]] && printf '{"message":"payment required"}' > "$out"
+  printf '402'
+  exit 0
+fi
 [[ -n "$out" ]] && printf 'FAKE_MP3_BYTES' > "$out"
 printf '200'
 EOF
@@ -105,9 +114,10 @@ run_script() {
   local outfile="$1"; shift
   env PATH="$MOCK_BIN:$PATH" \
       FISH_AUDIO_API_KEY="fake-key-for-tests" \
+      FISH_AUDIO_VOICE_ID="fake-reference-id" \
       HOME="$WORK/home" \
       "$@" \
-      bash "$SCRIPT_UNDER_TEST" "$SCRIPT_FILE" "fake-reference-id" "drama-3" "$outfile" \
+      bash "$SCRIPT_UNDER_TEST" "${RUN_SCRIPT_FILE:-$SCRIPT_FILE}" "fake-reference-id" "drama-3" "$outfile" \
       > "$WORK/out.log" 2>&1
 }
 
@@ -159,6 +169,137 @@ else
     sed 's/^/    /' "$WORK/out.log"
     fail=1
   fi
+fi
+
+# --- Test 4: the approved host voice setting is accepted under another name ---
+if run_script "$WORK/alias.mp3" FISH_AUDIO_VOICE_ID="" FISH_AUDIO_REFERENCE_ID="fake-reference-id"; then
+  if grep -q "SUCCESS, mastered audio verified" "$WORK/out.log"; then
+    echo "PASS: approved host voice alias accepted"
+  else
+    echo "FAIL: alias run exited 0 without the success line"
+    fail=1
+  fi
+else
+  echo "FAIL: approved host voice alias was refused"
+  sed 's/^/    /' "$WORK/out.log"
+  fail=1
+fi
+
+# --- Test 5: a host reference that differs from the approved voice is refused ---
+if run_script "$WORK/mismatch.mp3" FISH_AUDIO_VOICE_ID="other-voice"; then
+  echo "FAIL: script exited 0 for a host reference that differs from the approved voice"
+  fail=1
+else
+  if grep -q "SUCCESS, mastered audio verified" "$WORK/out.log"; then
+    echo "FAIL: success line reached for a mismatched host voice"
+    fail=1
+  elif grep -q "does not match the approved host voice" "$WORK/out.log"; then
+    echo "PASS: mismatched host voice refused before any request"
+  else
+    echo "FAIL: mismatched host voice exited non-zero without the refusal diagnostic"
+    sed 's/^/    /' "$WORK/out.log"
+    fail=1
+  fi
+fi
+
+# --- Test 6: HTTP 402 stops at once with its own exit code, no retry, and
+# FISH_TTS_ATTEMPTS_MAX=10 is clamped to the 2-try limit ---
+CREDIT_RC=0
+run_script "$WORK/credit.mp3" FAKE_CURL_402=1 FISH_TTS_ATTEMPTS_MAX=10 || CREDIT_RC=$?
+if [[ "$CREDIT_RC" -eq 6 ]]; then
+  if grep -q "FISH AUDIO CREDIT EXHAUSTED" "$WORK/out.log" \
+      && grep -q "attempt 1 of 2" "$WORK/out.log" \
+      && [[ "$(grep -c 'attempt 1 of 2' "$WORK/out.log")" -eq 1 ]] \
+      && [[ "$(grep -c 'attempt 2 of 2' "$WORK/out.log")" -eq 0 ]] \
+      && ! grep -q "of 10" "$WORK/out.log"; then
+    echo "PASS: 402 exits 6 at once without a retry and the retry env is clamped to 2"
+  else
+    echo "FAIL: 402 exit code was 6 but a retry, unclamped limit or wrong message was logged"
+    sed 's/^/    /' "$WORK/out.log"
+    fail=1
+  fi
+else
+  echo "FAIL: 402 credit-out exited ${CREDIT_RC}, expected 6"
+  sed 's/^/    /' "$WORK/out.log"
+  fail=1
+fi
+
+# --- Test 7: a long sentence over the byte cap splits outside emotion tags ---
+CAP="$WORK/captured"
+mkdir -p "$CAP"
+LONG_FILE="$WORK/long-sentence.txt"
+python3 - "$LONG_FILE" <<'PYEOF'
+import sys
+tag = "[warm and steady, like a friend telling a story]"
+body = " ".join("word%d" % i for i in range(40))
+text = ("%s Starting the long sentence %s <soft>quiet words inside the tag</soft>"
+        " and more words follow here without a full stop" % (tag, body))
+open(sys.argv[1], "w", encoding="utf-8").write(text + "\n")
+PYEOF
+SEG_RC=0
+RUN_SCRIPT_FILE="$LONG_FILE" run_script "$WORK/long.mp3" FAKE_CURL_CAPTURE="$CAP" FISH_MAX_SEGMENT_BYTES=100 || SEG_RC=$?
+if [[ "$SEG_RC" -ne 0 ]]; then
+  echo "FAIL: long sentence render exited $SEG_RC"
+  sed 's/^/    /' "$WORK/out.log"
+  fail=1
+elif python3 - "$CAP" <<'PYEOF'
+import json, os, sys
+d = sys.argv[1]
+files = sorted(os.listdir(d))
+assert len(files) > 1, files
+whole_tag_seen = False
+for name in files:
+    text = json.load(open(os.path.join(d, name), encoding="utf-8"))["text"]
+    assert len(text.encode("utf-8")) <= 100, (name, len(text.encode("utf-8")))
+    depth = 0
+    for ch in text:
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        assert depth >= 0, (name, text)
+    assert depth == 0, (name, text)
+    assert text.count("<soft>") == text.count("</soft>"), (name, text)
+    if "[warm and steady, like a friend telling a story]" in text:
+        whole_tag_seen = True
+assert whole_tag_seen, "the direction tag was broken across segments"
+PYEOF
+then
+  echo "PASS: long sentence splits under the byte cap without breaking emotion tags"
+else
+  echo "FAIL: long sentence split broke an emotion tag or the byte cap"
+  fail=1
+fi
+
+# --- Test 8: spend is recorded through the ledger at the real 50 dollars per
+# million bytes price ---
+LEDGER_STATE="$WORK/ledger-state"
+mkdir -p "$LEDGER_STATE"
+LEDGER_RC=0
+run_script "$WORK/ledger.mp3" PODCAST_CLIENT_ID="fixture-client" \
+  PODCAST_ENGINE_STATE_DIR="$LEDGER_STATE" || LEDGER_RC=$?
+if [[ "$LEDGER_RC" -ne 0 ]]; then
+  echo "FAIL: ledger metering run exited $LEDGER_RC"
+  sed 's/^/    /' "$WORK/out.log"
+  fail=1
+elif python3 - "$LEDGER_STATE" "$SCRIPT_FILE" <<'PYEOF'
+import glob, json, os, sys
+state, script_file = sys.argv[1], sys.argv[2]
+files = glob.glob(os.path.join(state, "ledger", "*.json"))
+assert files, "no daily ledger written"
+total = 0.0
+for path in files:
+    daily = json.load(open(path, encoding="utf-8"))
+    total += float(daily["clients"]["fixture-client"]["usd_total"])
+text = open(script_file, encoding="utf-8").read().strip()
+expected = len(text.encode("utf-8")) * 0.00005
+assert abs(total - expected) < 1e-9, (total, expected)
+PYEOF
+then
+  echo "PASS: Basic render spend is recorded at the real price"
+else
+  echo "FAIL: Basic render spend was not recorded at the real price"
+  fail=1
 fi
 
 if [[ "$fail" -ne 0 ]]; then

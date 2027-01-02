@@ -40,7 +40,7 @@ REQUEST CONTRACT
 
   UPDATE   PATCH {base}/api/tasks/{task_id}
     headers: same as CREATE
-    body:    {title?, status?, phase_id?, note?}
+    body:    {title?, status?, phase_id?, note?, deliverable_url?}
     return:  200 -> task object
     status vocabulary (CC TaskStatus): backlog | in_progress | review | blocked | done
 
@@ -77,7 +77,7 @@ CLI SUBCOMMANDS
               Same title convention as run-begin; FAIL-SOFT (exit 0 on board
               errors, 5 second limit, never a gate).
   patch-phase --job-id --phase <slug> --status <in_progress|review|done|blocked>
-              [--permalink <url>]
+              [--permalink <url>] [--deliverable-url <url>]
               Update the card's phase annotation and CC-native status. The
               accepted phase slugs ARE podcast_state.py FORWARD_ORDER
               (received ... complete, nine slugs, in lockstep by test), and
@@ -85,7 +85,9 @@ CLI SUBCOMMANDS
               table in command-center/WIRING.md.
               When --status done, use --permalink to register a deliverable
               (Podbean episode URL) before the done patch so the CC
-              completion-evidence gate (T0-01) passes.
+              completion-evidence gate (T0-01) passes. When --status review,
+              --deliverable-url carries the job's script or package link in
+              the PATCH so the review evidence gate (FIX 25) passes.
   close       --job-id --status done|blocked [--note <text>]
               [--reason <decision|approval|credential|payment>]
               [--blocked-on-human <owner|operator>] [--permalink <url>]
@@ -489,9 +491,12 @@ def patch_board_card(
     blocked_reason: Optional[str] = None,
     blocked_on_human: Optional[str] = None,
     ask: Optional[str] = None,
+    deliverable_url: Optional[str] = None,
     env: Optional[dict] = None,
 ) -> bool:
     """PATCH the episode card's phase annotation and/or CC-native status.
+    A review move carries deliverable_url so the CC route registers the
+    completion evidence before the review transition gate runs.
     FAIL-SOFT: returns False (never raises) on any board problem."""
     cfg = board_config(env)
     if cfg is None:
@@ -552,6 +557,8 @@ def patch_board_card(
         payload["status"] = status
     if note:
         payload["note"] = note
+    if status == "review" and deliverable_url:
+        payload["deliverable_url"] = deliverable_url
     if status == "blocked":
         payload["blocked_reason"] = blocked_reason or "approval"
         payload["blocked_on_human"] = blocked_on_human or "operator"
@@ -710,11 +717,15 @@ def cmd_patch_phase(args: argparse.Namespace) -> None:
         else:
             print("cc_board: warning: no permalink - done transition may be refused by the completion-evidence gate",
                   file=sys.stderr, flush=True)
+    elif args.status == "review" and not args.deliverable_url:
+        print("cc_board: warning: no deliverable-url - review transition may be refused by the completion-evidence gate",
+              file=sys.stderr, flush=True)
 
     ok = patch_board_card(
         job_id=args.job_id,
         phase=args.phase,
         status=args.status,
+        deliverable_url=args.deliverable_url,
     )
     if not ok:
         _fail_soft_and_exit("patch-phase failed (board unreachable or card not found); run continues.")
@@ -796,6 +807,7 @@ def main() -> None:
     p_phase.add_argument("--phase", required=True, help="Phase slug (received|researching|writing|in_qc|generating_art|producing_audio|publishing|enrolling|complete)")
     p_phase.add_argument("--status", required=True, help="CC status (in_progress|review|done|blocked)")
     p_phase.add_argument("--permalink", default=None, help="Podbean episode permalink URL (required for done transitions to pass the completion-evidence gate)")
+    p_phase.add_argument("--deliverable-url", default=None, help="Job script or package link sent with a review move so the review completion-evidence gate passes")
     p_phase.set_defaults(func=cmd_patch_phase)
 
     # close

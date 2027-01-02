@@ -33,12 +33,25 @@ Character figures assume the English average of roughly six characters per word 
 Words are the primary control metric; characters are the reference metric for cost and text to
 speech billing. Both counts exclude every Fish Audio tag.
 
+**Length by product (config/bands.json `length_bands_by_product`, the single source):**
+
+- Basic (Personal Podcast Style and Interview Style Podcast): 7 to 15 minutes, the band in the table
+  above.
+- Duo: 10 to 15 minutes.
+- Roundtable: 15 to 20 minutes with 2 to 4 guests; 20 to 30 minutes with 5 to 8 guests (Phase Two).
+
+The table below is the Basic band and the pacing target every product shares. For Duo and
+Roundtable, use the product band from `config/bands.json` and scale the Style Engine's proportional
+word budgets to the chosen total, as described below.
+
 **Sizing rules:**
 
-- Hard floor 980 spoken words (7 minutes). Hard ceiling 2,100 spoken words (15 minutes).
+- Basic hard floor 980 spoken words (7 minutes). Basic hard ceiling 2,100 spoken words (15 minutes).
+  Duo and Roundtable score against their `config/bands.json` product band (Duo 10 to 15 minutes;
+  Roundtable 15 to 20 minutes for 2 to 4 guests, 20 to 30 minutes for 5 to 8 guests).
 - The sweet spot is 10 minutes, about 1,400 spoken words. This is the default when no runtime is
-  specified. Aim for the sweet spot unless the material clearly justifies going longer or demands
-  going shorter. When no runtime is given, target the 1,300 to 1,500 spoken word band.
+  specified for Basic. Aim for the sweet spot unless the material clearly justifies going longer or
+  demands going shorter. When no runtime is given, target the 1,300 to 1,500 spoken word band.
 - Choose the runtime inside the range based on the richness of the respondent's material plus the
   frozen research package. A rich answer full of stories with strong verified case studies supports
   a 13 to 15 minute episode. A thin answer produces a tight 7 to 9 minute episode, never a padded
@@ -48,8 +61,8 @@ speech billing. Both counts exclude every Fish Audio tag.
   from the count because it is never spoken. Any leftover instruction demanding 20,000 or more
   characters is obsolete and is ignored in favor of this table.
 - The chosen total is what the Style Engine's proportional word budgets are applied against in Step
-  5. Record the chosen runtime and word target in the episode record; they are reported honestly in
-  the delivery report.
+  5. Record the chosen runtime and `target_word_count` in the episode record; they are reported
+  honestly in the delivery report.
 
 ---
 
@@ -171,8 +184,26 @@ In Personal mode the transparency answer is a first person vulnerable admission.
 is a humanizing reveal the host delivers about the guest with respect and empathy. Keep the raw
 honesty from the improved answer; do not sanitize it.
 
+Product exceptions for the transparency admission:
+
+- Podcast Roundtable: the admission is the host's own answer to `contact.podcast_interview_smiq`
+  from the host's own intake, spoken by the host in first person as the host's own admission. No
+  guest line carries an invented struggle; each guest's lines come only from that guest's own three
+  answers (see `modes/roundtable.md` section 4.1). The admission stays mandatory in the host's own
+  voice.
+- Podcast Duo: the guest is the survey respondent, so the admission comes from the guest's own
+  answers. The host may deliver it about the guest with the guest's own framing preserved, as in
+  Interview mode, and no guest line carries invented material (see `modes/duo.md`).
+
 ### 2.6 Placement of case studies, power statements, and humor
 
+- Verified finding rule: a finding may be called verified only when a web research tool produced it
+  and it sits in the frozen research package with its source named. On a box with no web research
+  tool, never invent evidence and never call a finding verified: build from the respondent's own
+  material (see `modules/research-assistant.md` section 2). Where the chosen Style Engine calls for
+  a hard verified finding (Counter Intuitive), use a finding the respondent supplied from their own
+  answers and record it in the blueprint as a respondent-supplied finding (the no-research-tool
+  exception).
 - Place the up to three verified case studies from the frozen package at the beats where they carry
   the most weight, entering as spoken story material for the ear, never as recited reports.
 - Place the three power statements at high leverage moments (reveals, the reversal or refrain, the
