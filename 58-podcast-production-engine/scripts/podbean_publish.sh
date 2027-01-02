@@ -1219,7 +1219,11 @@ print(json.dumps(d))
   fi
 
   if [ "$RESP_CODE" = "409" ]; then
-    die "publish-proxy: another request for this idempotency_key is already in_flight (HTTP 409); retry later with the same --job-id"
+    PROXY_REASON="$(printf '%s' "$RESP_BODY" | proxy_field reason)"
+    if [ "$PROXY_REASON" = "in_flight" ]; then
+      die "publish-proxy: another request for this idempotency_key is already in_flight (HTTP 409); retry later with the same --job-id"
+    fi
+    die "publish-proxy refused (HTTP 409: ${PROXY_REASON:-unknown_409}): $(redact "$RESP_BODY")"
   fi
 
   if [ "$RESP_CODE" = "422" ]; then

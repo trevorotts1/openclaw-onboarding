@@ -593,6 +593,24 @@ class PodbeanPublishProxyTest(unittest.TestCase):
         self.assertEqual(len(self.mock.hits("/webhook/podbean-publish")), 1,
                           "409 is a deterministic verdict; must not be retried")
 
+    def test_proxy_guard_409_reports_its_true_reason_not_in_flight(self):
+        # A 409 from the complete-roster channel guard carries its own verdict
+        # reason; the command line must report that reason, not claim in_flight.
+        self.mock.route("/webhook/podbean-publish", [
+            (409, {"ok": False, "reason": "roster_partial",
+                   "detail": "a roster row is missing its email, last name or channel"}),
+        ])
+        proc = self._run(
+            ["--audio-url", "https://media.example.test/a.mp3",
+             "--image-url", "https://media.example.test/i.jpg",
+             "--job-id", "pd-guard-409"],
+            env_extra=self._proxy_env(),
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("roster_partial", proc.stderr)
+        self.assertNotIn("in_flight", proc.stderr)
+        self.assertEqual(len(self.mock.hits("/webhook/podbean-publish")), 1)
+
     def test_proxy_invalid_payload_422_is_refused_not_retried(self):
         self.mock.route("/webhook/podbean-publish", [
             (422, {"ok": False, "reason": "invalid_payload", "missing": ["title"]}),
