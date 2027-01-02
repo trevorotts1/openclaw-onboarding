@@ -35,6 +35,13 @@ WHAT THIS SCRIPT DELIBERATELY DOES NOT DO (and why):
     shared-utils/fire-provision-snapshot.sh). It requires --confirm-n8n-value to
     have matched first and an explicit location id on the command line; this
     build does not invoke it.
+  - --inventory FILE confirms a locally saved template inventory (workflows rows,
+    contact_fields entries and optional product switches) against the expected
+    workflows (including 08-Roundtable Start) and contact fields
+    (podcast_guest_choice, podcast_share_square, podcast_share_story and
+    podcast_share_caption), with no live account and no registry change. Duo and
+    Roundtable ship off: 07 and 08 are expected Draft unless the inventory's
+    products mark them used; a missing field or workflow is named.
 
 Exit 0 = registry well-formed and (if requested) confirmed; exit 1 = malformed
 registry, a value mismatch, or a proven 409 / provisioning failure. A structurally
@@ -43,6 +50,7 @@ BLOCKED (pre-GK-01) state is exit 0 -- it is not a failure of this gate.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import subprocess
@@ -220,6 +228,21 @@ def record_snapshot(path: Optional[str], version: str, snapshot_id: str) -> dict
     return data
 
 
+def _load_verifier():
+    path = Path(__file__).resolve().parent / "verify-podcast-ghl-workflows.py"
+    spec = importlib.util.spec_from_file_location("verify_podcast_ghl_workflows", str(path))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def template_inventory_diffs(inventory, duo_on=None, roundtable_on=None):
+    """Confirm a locally saved template inventory against the expected workflows
+    and contact fields. Returns difference strings naming missing items."""
+    return _load_verifier().check_template_inventory(
+        inventory, duo_on=duo_on, roundtable_on=roundtable_on)
+
+
 def _build_arg_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--registry", default=None, help="path to the snapshot registry JSON (default: repo canonical path)")
@@ -237,7 +260,39 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--record-snapshot", nargs=2, metavar=("VERSION", "SNAPSHOT_ID"), default=None,
                      help="record a newly-cut snapshot id into the registry (repo-only write, no live call), "
                           "e.g. --record-snapshot v2 AbCdEfGhIjKlMnOp")
+    ap.add_argument("--inventory", default=None,
+                     help="check a locally saved template inventory JSON (workflows rows with name and status, "
+                          "contact_fields entries, optional products.duo/roundtable.used) without a live account; "
+                          "names any missing workflow or contact field")
+    ap.add_argument("--duo", choices=("off", "on"), default=None,
+                     help="override products.duo.used for --inventory (default: off)")
+    ap.add_argument("--roundtable", choices=("off", "on"), default=None,
+                     help="override products.roundtable.used for --inventory (default: off)")
     return ap
+
+
+def _cmd_inventory(args) -> int:
+    try:
+        with open(args.inventory, "r", encoding="utf-8") as fh:
+            inventory = json.load(fh)
+    except (OSError, ValueError) as exc:
+        print(f"FAIL: inventory file cannot be read: {type(exc).__name__}", file=sys.stderr)
+        return 1
+    try:
+        diffs = template_inventory_diffs(
+            inventory,
+            duo_on=None if args.duo is None else args.duo == "on",
+            roundtable_on=None if args.roundtable is None else args.roundtable == "on",
+        )
+    except Exception as exc:  # noqa: BLE001 - report the check could not run
+        print(f"FAIL: template inventory check could not run: {type(exc).__name__}", file=sys.stderr)
+        return 1
+    print(f"== template inventory confirmation -- {args.inventory} ==")
+    print(f"[{'PASS' if not diffs else 'FAIL'}] template workflows and contact fields")
+    for diff in diffs:
+        print(f"        differs: {diff}")
+    print("\nRESULT:", "ALL PASS" if not diffs else "FAILURES PRESENT")
+    return 0 if not diffs else 1
 
 
 def _cmd_record_snapshot(registry_path: Optional[str], version: str, snapshot_id: str) -> int:
@@ -302,6 +357,11 @@ def _cmd_confirm(args) -> int:
 
 def main(argv=None) -> int:
     args = _build_arg_parser().parse_args(argv)
+    if args.inventory is not None:
+        return _cmd_inventory(args)
+    if args.duo is not None or args.roundtable is not None:
+        print("FAIL: --duo and --roundtable only apply with --inventory", file=sys.stderr)
+        return 1
     if args.record_snapshot is not None:
         version, snapshot_id = args.record_snapshot
         return _cmd_record_snapshot(args.registry, version, snapshot_id)

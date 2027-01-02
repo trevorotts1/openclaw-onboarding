@@ -272,7 +272,7 @@ already keep private.
 | 1 | `releases` | manual | Update the box and Command Center to the checked releases by their normal updaters; record existing versions and private settings. |
 | 2 | `preflight_roster` | auto | Read the complete roster and check the proposed channel assignments before provisioning. |
 | 3 | `provision` | auto | Run the existing provisioner with explicit values, then read the roster back. |
-| 4 | `snapshot_readback` | manual | Confirm the actual snapshot import, settings, workflow states and duplicates. |
+| 4 | `snapshot_readback` | manual | Confirm the actual snapshot import, settings, workflow states, template contact fields and duplicates. |
 | 5 | `invite_hooks` | auto | Set and read back the invite hook custom values for the products the client uses; unused products reported off. |
 | 6 | `department` | auto | Materialize the podcast department agent and verify it. |
 | 7 | `hook` | auto | Register the intake route and gateway hook mapping and verify it. |
@@ -337,8 +337,18 @@ no automatic recall.
 A snapshot request is not completion. Confirm the actual import: the imported
 revision in the destination location matches the checked master (the sheet's
 `master.checked_version` and `master.checked_snapshot_id`), settings match the
-approved list, workflow states match (07 and 09 through 11 in Draft; 01, 01a,
-02, 02a, 03, 04 and 06 as in the checked master), and no duplicates exist.
+approved list, workflow states match (07-Guest Interview Invite,
+08-Roundtable Start and 09 through 11 in Draft; 01, 01a, 02, 02a, 03, 04 and 06
+as in the checked master), the template contact fields include
+`podcast_guest_choice`, `podcast_share_square`, `podcast_share_story` and
+`podcast_share_caption`, and no duplicates exist.
+
+`podcast_guest_choice` is the interview product choice with options `The host
+tells my story` (Basic) and `Join the host in my own voice` (Duo); workflow 01
+sends it as `podcast_product`. The question stays hidden while Duo is off and a
+missing answer means Basic. Duo and Roundtable ship off, so those workflows stay
+in Draft while the product is off. A missing contact field or workflow is
+reported by name.
 
 If the provisioner ledger shows the snapshot step PENDING, a manual import is
 needed: first verify that no request is pending, then import once, and never
@@ -348,9 +358,13 @@ ledger (`$PODCAST_LEDGER_DIR`, default `/tmp/podcast-provision`, file
 
 Read-only helpers for the evidence: `python3
 58-podcast-production-engine/scripts/rollout_record.py` lists the podcast
-workflows by status, and `python3
+workflows by status, `python3
 58-podcast-production-engine/scripts/verify-podcast-ghl-workflows.py` reads
-them without writing. Keep the evidence private.
+them without writing (add `--roundtable on` or `--duo on` when the client uses
+that product; both default off and expect Draft), and `python3
+58-podcast-production-engine/scripts/confirm-podcast-snapshot.py --inventory
+<private-inventory.json>` checks a saved inventory of workflows and contact
+fields and names any missing field or workflow. Keep the evidence private.
 
 Undo: restore the prior snapshot revision from the private record and verify
 before releasing.
@@ -443,13 +457,14 @@ Fish Audio account, using the client's own private storage and credentials.
 Fill both surveys with the brand images at F13 sizes, the legal name and the
 help phone. Fill workflows 04 and 06 with the approved sender and sign-off.
 Verify one ready message, delivery holds and receipts. Keep F28 and the voice
-paths off until lawyer review (G7) and separate activation. Leave 07 and 09
-through 11 in Draft.
+paths off until lawyer review (G7) and separate activation. Leave 07-Guest
+Interview Invite, 08-Roundtable Start and 09 through 11 in Draft.
 
 Read-back: each survey and workflow shows no gray placeholder and no raw token;
 sender and sign-off match the sheet; one ready message only; the
-`podcast_delivery_hold` check and the receipt steps are present; 07 and 09 to
-11 are still Draft; F28 and the voice paths are off.
+`podcast_delivery_hold` check and the receipt steps are present; 07-Guest
+Interview Invite, 08-Roundtable Start and 09 through 11 are still Draft; F28 and
+the voice paths are off.
 
 ### 12. fb_inspect (auto, read only)
 

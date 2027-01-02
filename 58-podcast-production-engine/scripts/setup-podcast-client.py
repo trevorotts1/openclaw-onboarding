@@ -76,6 +76,24 @@ HOOK_CUSTOM_VALUES = (
     ("roundtable", "podcast_roundtable_reminder_hook_url",
      "Roundtable reminder hook address (podcast_roundtable_reminder_hook_url)"),
 )
+# Master template workflows that ship Draft while their product is off (Duo and
+# Roundtable are off by default): 07 Duo invite, 08 Roundtable Start form, and
+# 09 through 11 Roundtable. The template contact fields include the interview
+# product choice workflow 01 sends as podcast_product, and the three share kit
+# fields.
+TEMPLATE_DRAFT_WORKFLOWS = (
+    "07-Guest Interview Invite",
+    "08-Roundtable Start",
+    "09-Roundtable Invite",
+    "10-Roundtable Reminder",
+    "11-Roundtable All Done",
+)
+TEMPLATE_CONTACT_FIELDS = (
+    "podcast_guest_choice",
+    "podcast_share_square",
+    "podcast_share_story",
+    "podcast_share_caption",
+)
 PLACEHOLDER_MARK = "SET-AT-PROVISIONING"
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
@@ -1262,16 +1280,26 @@ def build_steps(values):
             "does": (
                 "A snapshot request is not completion. Confirm the imported revision in the "
                 "destination location matches the checked master, compare settings, "
-                "workflow states and duplicates. If the provisioner recorded the snapshot "
-                "step PENDING, a manual import is needed: first verify that no request is "
-                "pending, then import once and never push twice."
+                "workflow states, template contact fields and duplicates. Workflow states: "
+                + ", ".join(TEMPLATE_DRAFT_WORKFLOWS) + " in Draft; 01, 01a, 02, 02a, 03, "
+                "04 and 06 as in the checked master. Contact fields include "
+                + ", ".join(TEMPLATE_CONTACT_FIELDS) + ": podcast_guest_choice is the "
+                "interview product choice workflow 01 sends as podcast_product; the question "
+                "stays hidden while Duo is off and a missing answer means Basic. If the "
+                "provisioner recorded the snapshot step PENDING, a manual import is needed: "
+                "first verify that no request is pending, then import once and never push "
+                "twice."
             ),
             "readback": (
-                "Private evidence recorded: snapshot revision, workflow states (07 and 09 "
-                "to 11 in Draft; 01, 01a, 02, 02a, 03, 04 and 06 as in the checked master), "
-                "duplicates list empty, settings compared with the approved list. Read-only "
-                "tools: python3 58-podcast-production-engine/scripts/rollout_record.py and "
-                "python3 58-podcast-production-engine/scripts/verify-podcast-ghl-workflows.py."
+                "Private evidence recorded: snapshot revision, workflow states ("
+                + ", ".join(TEMPLATE_DRAFT_WORKFLOWS) + " in Draft; 01, 01a, 02, 02a, 03, "
+                "04 and 06 as in the checked master), the contact fields "
+                + ", ".join(TEMPLATE_CONTACT_FIELDS) + " present, duplicates list empty, "
+                "settings compared with the approved list. Read-only tools: python3 "
+                "58-podcast-production-engine/scripts/rollout_record.py, "
+                "python3 58-podcast-production-engine/scripts/verify-podcast-ghl-workflows.py "
+                "and python3 58-podcast-production-engine/scripts/confirm-podcast-snapshot.py "
+                "--inventory <private-inventory.json>."
             ),
             "undo": "Restore the prior snapshot revision from the private record; verify before releasing.",
             "detail": _snapshot_detail,
@@ -1374,12 +1402,13 @@ def build_steps(values):
                 "help phone. Fill workflows 04 and 06 with the approved sender and sign-off. "
                 "Verify one ready message, delivery holds and receipts. Keep F28 and the "
                 "voice paths off until lawyer review (G7) and separate activation. Leave "
-                "07 and 09 through 11 in Draft."
+                + ", ".join(TEMPLATE_DRAFT_WORKFLOWS) + " in Draft."
             ),
             "readback": (
                 "Each survey and workflow reads back: no gray placeholder, no raw token; "
                 "sender and sign-off match the sheet; one ready message only; delivery "
-                "holds and receipt steps present; 07 and 09 to 11 still Draft; F28 and "
+                "holds and receipt steps present; "
+                + ", ".join(TEMPLATE_DRAFT_WORKFLOWS) + " still Draft; F28 and "
                 "voice paths off."
             ),
             "undo": "Restore the earlier survey and workflow versions from version history.",

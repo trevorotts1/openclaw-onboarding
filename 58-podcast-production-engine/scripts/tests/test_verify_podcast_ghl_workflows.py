@@ -50,7 +50,7 @@ def _survey_trigger(survey, active=True):
 class SpecCoverageTests(unittest.TestCase):
     def test_every_required_workflow_has_a_spec(self):
         keys = {s["key"] for s in VER.EXPECTED}
-        for key in ("01", "02", "04", "06", "07", "09", "10", "11"):
+        for key in ("01", "02", "04", "06", "07", "08", "09", "10", "11"):
             self.assertIn(key, keys)
 
     def test_07_and_roundtable_are_draft_with_one_inbound_trigger(self):
@@ -60,6 +60,17 @@ class SpecCoverageTests(unittest.TestCase):
             self.assertEqual(s["triggers"]["type"], "inbound_webhook")
             self.assertEqual(s["triggers"]["count"], 1)
         self.assertEqual(_spec("11")["triggers"]["type"], "contact_changed")
+
+    def test_08_is_draft_with_form_trigger_and_webhook_step(self):
+        s = _spec("08")
+        self.assertEqual(s["prefix"], "08-Roundtable Start")
+        self.assertEqual(s["status"], "draft")
+        self.assertEqual(s["triggers"]["count"], 1)
+        self.assertEqual(s["triggers"]["type"], "form_submission")
+        self.assertEqual(s["triggers"]["conditions"],
+                         [{"operator": "is-any-of", "field_any": ("form.id",),
+                           "value": VER.ROUNDTABLE_FORM}])
+        self.assertEqual(s["steps"], {"webhook": 1})
 
 
 class TriggerExactnessTests(unittest.TestCase):
@@ -134,6 +145,76 @@ class RequiredStepsTests(unittest.TestCase):
         trigs = [{"type": "inbound_webhook", "active": False, "conditions": []}]
         diffs = VER.check_workflow(_spec("09"), wf, trigs, "draft")
         self.assertTrue(any("webhook = 0, need at least 1" in d for d in diffs), diffs)
+
+
+def _form_trigger(form_id, active=False):
+    return [{"type": "form_submission", "active": active,
+             "conditions": [{"operator": "is-any-of", "field": "form.id", "value": [form_id],
+                             "title": "Form is", "type": "string"}]}]
+
+
+def _inventory(duo_used=False, roundtable_used=False, statuses=None, fields=None):
+    base = {"01": "published", "02": "published", "04": "draft", "06": "draft",
+            "07": "draft", "08": "draft", "09": "draft", "10": "draft", "11": "draft"}
+    base.update(statuses or {})
+    workflows = [{"name": spec["prefix"], "status": base[spec["key"]]} for spec in VER.EXPECTED]
+    return {
+        "products": {"duo": {"used": duo_used}, "roundtable": {"used": roundtable_used}},
+        "workflows": workflows,
+        "contact_fields": list(VER.TEMPLATE_CONTACT_FIELDS) if fields is None else fields,
+    }
+
+
+class RoundtableStartTests(unittest.TestCase):
+    def test_08_passes_in_draft_when_roundtable_is_off(self):
+        wf = _workflow("08-Roundtable Start", "draft", ["webhook"])
+        diffs = VER.check_workflow(_spec("08"), wf, _form_trigger(VER.ROUNDTABLE_FORM), "draft")
+        self.assertEqual(diffs, [])
+
+    def test_08_draft_is_reported_when_roundtable_is_on(self):
+        wf = _workflow("08-Roundtable Start", "draft", ["webhook"])
+        diffs = VER.check_workflow(_spec("08"), wf, _form_trigger(VER.ROUNDTABLE_FORM), "published")
+        self.assertTrue(any("status 'draft', expected 'published'" in d for d in diffs), diffs)
+
+    def test_08_wrong_form_is_reported(self):
+        wf = _workflow("08-Roundtable Start", "draft", ["webhook"])
+        diffs = VER.check_workflow(_spec("08"), wf, _form_trigger("someOtherForm"), "draft")
+        self.assertTrue(any("missing trigger condition" in d for d in diffs), diffs)
+
+    def test_expected_status_follows_product_switches_off_by_default(self):
+        self.assertEqual(VER.expected_workflow_status(_spec("08")), "draft")
+        self.assertEqual(VER.expected_workflow_status(_spec("08"), roundtable_on=True), "published")
+        self.assertEqual(VER.expected_workflow_status(_spec("07")), "draft")
+        self.assertEqual(VER.expected_workflow_status(_spec("07"), duo_on=True), "published")
+
+
+class TemplateInventoryTests(unittest.TestCase):
+    def test_account_with_duo_and_roundtable_off_passes(self):
+        self.assertEqual(VER.check_template_inventory(_inventory()), [])
+
+    def test_missing_guest_choice_field_is_named(self):
+        fields = [k for k in VER.TEMPLATE_CONTACT_FIELDS if k != "podcast_guest_choice"]
+        diffs = VER.check_template_inventory(_inventory(fields=fields))
+        self.assertTrue(any("missing contact field: podcast_guest_choice" in d for d in diffs), diffs)
+
+    def test_missing_share_field_is_named(self):
+        fields = [k for k in VER.TEMPLATE_CONTACT_FIELDS if k != "podcast_share_story"]
+        diffs = VER.check_template_inventory(_inventory(fields=fields))
+        self.assertTrue(any("missing contact field: podcast_share_story" in d for d in diffs), diffs)
+
+    def test_missing_workflow_is_named(self):
+        inv = _inventory()
+        inv["workflows"] = [w for w in inv["workflows"] if w["name"] != "08-Roundtable Start"]
+        diffs = VER.check_template_inventory(inv)
+        self.assertTrue(any("08-Roundtable Start" in d and "missing workflow" in d for d in diffs), diffs)
+
+    def test_roundtable_on_with_08_draft_is_reported(self):
+        diffs = VER.check_template_inventory(_inventory(roundtable_used=True))
+        self.assertTrue(any("08-Roundtable Start" in d and "expected 'published'" in d for d in diffs), diffs)
+
+    def test_roundtable_on_with_08_published_passes(self):
+        inv = _inventory(roundtable_used=True, statuses={"08": "published"})
+        self.assertEqual(VER.check_template_inventory(inv), [])
 
 
 class ResolveWorkflowTests(unittest.TestCase):
