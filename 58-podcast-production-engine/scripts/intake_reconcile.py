@@ -967,7 +967,7 @@ def _window_candidates(sub, by_contact, used):
     return found
 
 
-def _match_subs(subs, jobs, exclude=None):
+def _match_subs(subs, jobs, exclude=None, allow_window=True):
     excluded = set(exclude or ())
     contacts = set(item["contact_id"] for item in subs if item.get("contact_id"))
     usable = []
@@ -1010,6 +1010,8 @@ def _match_subs(subs, jobs, exclude=None):
     # uses up the job another submission could also claim; anything competitive
     # stays ambiguous for a person to review.
     pending = [i for i in order if i not in forced and i not in {m[0] for m in matched}]
+    if not allow_window:
+        pending = []
     while pending:
         candidates = {}
         for index in pending:
@@ -1045,7 +1047,7 @@ def _match_subs(subs, jobs, exclude=None):
             if ref_index.get(ref):
                 had_candidate = True
                 break
-        if not had_candidate and _window_candidates(sub, by_contact, set()):
+        if not had_candidate and allow_window and _window_candidates(sub, by_contact, set()):
             had_candidate = True
         if had_candidate:
             ambiguous.append(sub)
@@ -1320,12 +1322,20 @@ def _run(args, db_path, now, now_s, prior, cases_path, deadline):
         if isinstance(key, str) and key and key in current_keys:
             continue
         old_sub = _old_case_sub(case)
+        if old_sub is not None and not old_sub["mode"]:
+            # Cases saved before show binding carry no mode; derive it from the
+            # client's setup record, and without one close on an exact reference only.
+            entry = _setup_survey_for(surveys, old_sub["survey_id"], old_sub["survey_name"])
+            if entry is not None:
+                old_sub["mode"] = entry["mode"]
         resolved = False
         if old_sub is not None:
             observed = set(str(x) for x in (case.get("observed_job_ids") or []) if x is not None)
             excluded = set(used_jobs) | set(used_by_resolved_old)
             excluded |= set(job["_idx"] for job in jobs if job["_jid"] in observed)
-            old_matched, _m, _a, old_used = _match_subs([old_sub], jobs, exclude=excluded)
+            old_matched, _m, _a, old_used = _match_subs(
+                [old_sub], jobs, exclude=excluded, allow_window=bool(old_sub["mode"]),
+            )
             if old_matched:
                 resolved = True
                 used_by_resolved_old |= old_used

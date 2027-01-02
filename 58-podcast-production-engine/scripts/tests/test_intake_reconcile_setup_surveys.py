@@ -93,6 +93,34 @@ def _job(index, at, mode=PERSONAL, contact="contact-1"):
     }
 
 
+def _old_case_shape(case_id, survey_id, survey_name, refs=None):
+    """An open case exactly as the pre-fix _make_case wrote it: no mode key."""
+    return {
+        "case_id": case_id,
+        "kind": "missing",
+        "contact_id": "contact-1",
+        "survey_id": survey_id,
+        "survey_name": survey_name,
+        "submission_id": None,
+        "invitation_id": None,
+        "submitted_at": "2027-01-01T08:00:00Z",
+        "refs": list(refs or []),
+        "first_seen_at": "2027-01-01T08:05:00Z",
+        "last_seen_at": "2027-01-01T09:00:00Z",
+        "observed_job_ids": [],
+    }
+
+
+def _stored_job(job_id, at, mode, invitation_id=""):
+    return {
+        "job_id": job_id,
+        "contact_id": "contact-1",
+        "created_at": IR._fmt(at),
+        "invitation_id": invitation_id,
+        "mode": mode,
+    }
+
+
 class SetupSurveySelectionTests(unittest.TestCase):
     """Only the surveys named in the client setup are selected, bound to their show."""
 
@@ -227,6 +255,75 @@ class IntakeSurveyRecordTests(unittest.TestCase):
         self.assertEqual(result["status"], "unknown")
         self.assertEqual(result["coverage"], "partial")
         self.assertIn("intake surveys", result["reason"])
+
+
+class PrefixedOpenCaseTests(unittest.TestCase):
+    """Open cases saved before show binding close only on their own show or an exact reference."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="podcast-intake-old-cases-")
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = self.tmp.name
+        self.db_path = os.path.join(self.dir, "podcast-engine.db")
+        self.cases_path = os.path.join(self.dir, "intake-open-cases.json")
+        Path(os.path.join(self.dir, "intake-surveys.json")).write_text(
+            json.dumps({"record_version": 1, "surveys": SURVEYS}), encoding="utf-8"
+        )
+
+    def _kept_case_ids(self, jobs, cases):
+        Path(self.cases_path).write_text(json.dumps(cases), encoding="utf-8")
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("DROP TABLE IF EXISTS podcast_jobs")
+        conn.execute(
+            "CREATE TABLE podcast_jobs (job_id TEXT, contact_id TEXT, "
+            "created_at TEXT, location_id TEXT, invitation_id TEXT, mode TEXT, show_name TEXT)"
+        )
+        for job in jobs:
+            conn.execute(
+                "INSERT INTO podcast_jobs VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (job["job_id"], job["contact_id"], job["created_at"],
+                 "unit-test-location-0001", job["invitation_id"], job["mode"], ""),
+            )
+        conn.commit()
+        conn.close()
+        args = argparse.Namespace(days=3, stale_after_minutes=1560)
+        with mock.patch.dict(os.environ, {
+            "PODCAST_DB_PATH": self.db_path,
+            "PODCAST_CLIENT_LOCATION_ID": "unit-test-location-0001",
+            "PODCAST_JOBINDEX_DIR": os.path.join(self.dir, "job-index"),
+        }), mock.patch.object(IR, "_make_ctx", return_value=(object(), "")), \
+                mock.patch.object(IR, "_fetch_rows", return_value=([], "")):
+            _result, kept = IR._run(
+                args, self.db_path, NOW, NOW_S, {}, self.cases_path,
+                time.monotonic() + 90,
+            )
+        return [case.get("case_id") for case in kept]
+
+    def test_prefixed_case_by_survey_id_never_closes_on_other_show_job(self):
+        cases = [_old_case_shape("old-1", "sv-p", "Personal Intake")]
+        jobs = [_stored_job("job-1", T0 + dt.timedelta(minutes=30), INTERVIEW)]
+        self.assertEqual(self._kept_case_ids(jobs, cases), ["old-1"])
+
+    def test_prefixed_case_by_survey_name_never_closes_on_other_show_job(self):
+        cases = [_old_case_shape("old-2", None, "Personal Intake")]
+        jobs = [_stored_job("job-2", T0 + dt.timedelta(minutes=30), INTERVIEW)]
+        self.assertEqual(self._kept_case_ids(jobs, cases), ["old-2"])
+
+    def test_prefixed_case_with_unrecorded_survey_never_closes_on_time_alone(self):
+        cases = [_old_case_shape("old-3", "sv-gone", "Retired Intake")]
+        jobs = [_stored_job("job-3", T0 + dt.timedelta(minutes=30), PERSONAL)]
+        self.assertEqual(self._kept_case_ids(jobs, cases), ["old-3"])
+
+    def test_prefixed_case_with_unrecorded_survey_closes_on_exact_reference(self):
+        cases = [_old_case_shape("old-4", "sv-gone", "Retired Intake", refs=["inv-77"])]
+        jobs = [_stored_job("job-4", T0 + dt.timedelta(minutes=30), PERSONAL,
+                            invitation_id="inv-77")]
+        self.assertEqual(self._kept_case_ids(jobs, cases), [])
+
+    def test_prefixed_case_closes_on_its_own_show_job(self):
+        cases = [_old_case_shape("old-5", "sv-p", "Personal Intake")]
+        jobs = [_stored_job("job-5", T0 + dt.timedelta(minutes=30), PERSONAL)]
+        self.assertEqual(self._kept_case_ids(jobs, cases), [])
 
 
 if __name__ == "__main__":
