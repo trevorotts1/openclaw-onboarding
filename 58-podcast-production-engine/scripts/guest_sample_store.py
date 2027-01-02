@@ -43,7 +43,8 @@
 #
 # If the cloud folder cannot be reached or is full: the guest's answers stay,
 # the speaker stays at sample_state uploaded, a case is opened through
-# journey.py, and the guest page offers Retry upload. The 200 MB limit on the
+# journey.py, and the outcome carries upload_failed true so job_events.py saves
+# the upload_failed state the guest page shows with Retry upload. The 200 MB limit on the
 # temp folder (voice-rules.json local_upload_temp_max_bytes) stops an outage
 # from growing into an endless local archive. A returning guest's sample is
 # one file: a new episode links to the same sample row and no second copy is
@@ -1174,6 +1175,7 @@ def cmd_put(args, db_path, rules):
             "invitation_id": invitation_id,
             "state": SPEAKER_SAMPLE_UPLOADED,
             "speaker_state": SPEAKER_SAMPLE_UPLOADED,
+            "upload_failed": True,
             "reason": reason,
             "case_opened": case.get("case_opened"),
             "case_id": case.get("case_id"),

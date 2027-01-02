@@ -33,8 +33,10 @@
 #   voice_uploaded          guest_sample_store.py put --invitation-id <id>.
 #                           A sound check failure sets the speaker's sample_state
 #                           to failed and saves the guest message for the guest
-#                           page. When every included guest on the job is ready,
-#                           the gate waiting_voice is cleared.
+#                           page. A cloud outage leaves the speaker uploaded and
+#                           saves the upload_failed state for the guest page, so
+#                           it can offer Retry upload. When every included guest
+#                           on the job is ready, the gate waiting_voice is cleared.
 #   answers_saved           sets the speaker's answers_state to saved.
 #   interview_finished      sets the Convert and Flow contact field
 #                           podcast_guest_voice_state to ready first (so the
@@ -655,6 +657,14 @@ def _sound_check_failure(text):
     return None
 
 
+def _last_json_object(text):
+    """The last JSON object printed by a sibling script, or None."""
+    found = None
+    for obj in _json_dicts(text):
+        found = obj
+    return found
+
+
 def _save_voice_status(db_path, invitation_id, job_id, contact_id,
                        sample_state, reason, guest_message):
     """Save the latest voice outcome for the guest page beside the job
@@ -972,6 +982,28 @@ def _voice_uploaded(events_real, path, name, event, result, db_path,
         save_error = _save_voice_status(db_path, invitation_id, job_id,
                                         contact_id, "failed", reason,
                                         guest_message)
+        if save_error:
+            return _record_failure(events_real, path, name, event, result,
+                                   save_error, rc=rc)
+        return _mark_done(events_real, path, name, result, event)
+    payload = _last_json_object((out or "") + "\n" + (err or ""))
+    if rc != 0 and isinstance(payload, dict) and payload.get("upload_failed") is True:
+        # Cloud outage: the clip stays in its temp folder, the speaker stays
+        # uploaded, and the guest page gets a clear upload_failed state so it
+        # can offer Retry upload (a new voice_uploaded event on retry).
+        missing = []
+        if not job_id:
+            missing.append("job_id")
+        if not contact_id:
+            missing.append("contact_id")
+        if missing:
+            return _mark_invalid(events_real, path, name, result, missing)
+        reason = str(payload.get("reason") or "").strip() or None
+        result.update(sample_state="upload_failed", reason=reason,
+                      case_opened=payload.get("case_opened"),
+                      case_id=payload.get("case_id"))
+        save_error = _save_voice_status(db_path, invitation_id, job_id,
+                                        contact_id, "upload_failed", reason, None)
         if save_error:
             return _record_failure(events_real, path, name, event, result,
                                    save_error, rc=rc)
