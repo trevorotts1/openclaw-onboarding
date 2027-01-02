@@ -13,7 +13,7 @@
 #   1. an agents.list[] entry id=dept-podcast with a valid workspace and
 #      agentDir (registered by the SHARED materialize-dept-agents.sh from
 #      skill 32; this installer never hand-edits the agents.list schema)
-#   2. per-agent files IDENTITY/SOUL/MEMORY/HEARTBEAT in the podcast
+#   2. per-agent files IDENTITY/SOUL/MEMORY/HEARTBEAT.md in the podcast
 #      department workspace folder (via the SHARED scaffold-agent-files.sh)
 #   3. the agentDir tree the gateway expects: agentDir/ plus agentDir/agent/
 #      plus agentDir/sessions/
@@ -335,13 +335,13 @@ if [ "$MODE" = "verify" ]; then
   # Unit 3.5 -- the runtime dir must be a self-sufficient runtime, never an
   # empty directory. resolveSpecialistSessionKey probes this dir; the Command
   # Center holds the task as routed_but_not_dispatched when it is empty.
-  RUNTIME_FILES="AGENTS.md IDENTITY.md SOUL.md MEMORY.md HEARTBEAT"
+  RUNTIME_FILES="AGENTS.md IDENTITY.md SOUL.md MEMORY.md HEARTBEAT.md"
   RUNTIME_MISSING=""
   for f in $RUNTIME_FILES; do
     [ -f "$AGENT_DIR/$f" ] || RUNTIME_MISSING="$RUNTIME_MISSING $f"
   done
   if [ -z "$RUNTIME_MISSING" ]; then
-    log "  [PASS] runtime-dir per-agent files present (AGENTS.md IDENTITY.md SOUL.md MEMORY.md HEARTBEAT)"
+    log "  [PASS] runtime-dir per-agent files present (AGENTS.md IDENTITY.md SOUL.md MEMORY.md HEARTBEAT.md)"
   else
     log "  [MISS] runtime-dir per-agent files absent:$RUNTIME_MISSING (re-run this installer to materialize them)"
     MISS=$((MISS+1))
@@ -443,7 +443,7 @@ AGENT_DIR="$(read_agent_dir)"
 # only the first dispatch does. Step 5 below can force that.
 #
 # Unit 3.5 (master plan 2026-08-04): the RUNTIME DIR must also carry the
-# per-agent files (AGENTS.md, IDENTITY.md, SOUL.md, MEMORY.md, HEARTBEAT) so
+# per-agent files (AGENTS.md, IDENTITY.md, SOUL.md, MEMORY.md, HEARTBEAT.md) so
 # `~/.openclaw/agents/dept-podcast/` is a self-sufficient runtime the Command
 # Center dispatch resolver can rely on. resolveSpecialistSessionKey
 # (task-dispatcher.ts) probes this exact directory; a bare empty dir is the
@@ -461,7 +461,7 @@ log "  + $AGENT_DIR/sessions (session transcripts)"
 # it at $WORKSPACE_DIR/IDENTITY.md etc.), then a lightweight stub. The shared
 # AGENTS.md lives at the workspace root as a symlink to the shared copy; when
 # present we copy the resolved target (never a dangling symlink).
-RUNTIME_FILES="AGENTS.md IDENTITY.md SOUL.md MEMORY.md HEARTBEAT"
+RUNTIME_FILES="AGENTS.md IDENTITY.md SOUL.md MEMORY.md HEARTBEAT.md"
 for f in $RUNTIME_FILES; do
   if [ -f "$AGENT_DIR/$f" ]; then
     continue  # already materialized -- never overwrite operator-curated content
