@@ -51,4 +51,23 @@ function load(f) { const w = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8
   assert.deepStrictEqual(tg('IF  --  Readback Passed', 1), ['Podbean  --  Rollback Unpublish Created Episode']);
   assert.ok(tg('Podbean  --  Rollback Unpublish Created Episode').includes('Respond  --  Publish Readback Failed'));
 }
+// Idempotent replay is refused when the request channel differs from the
+// channel stored on the earlier result; a matching channel still replays.
+{
+  const [w, N] = load('podbean-publish.workflow.json');
+  const verdictJson = (row, proposed) => new Function('$', '$input', 'Date', N['Idempotency  --  Determine Verdict'].parameters.jsCode)(
+    () => ({ first: () => ({ json: { body: { idempotency_key: 'k1', podcast_id: proposed, source: 's' } } }) }),
+    { all: () => row ? [{ json: row }] : [] }, Date)[0].json;
+  const row = { idempotency_key: 'k1', status: 'completed', permalink_url: 'https://x.example/e/1', episode_number: 5, channel_id: 'chan-a' };
+  const same = verdictJson(row, 'chan-a');
+  assert.strictEqual(same.idempotency_verdict, 'replay');
+  assert.strictEqual(same.stored_permalink_url, 'https://x.example/e/1');
+  const different = verdictJson(row, 'chan-b');
+  assert.strictEqual(different.idempotency_verdict, 'channel_mismatch');
+  assert.strictEqual(different.idempotency_is_replay, false);
+  assert.strictEqual(different.idempotency_is_in_flight, true);
+  assert.strictEqual(different.idempotency_refusal_reason, 'channel_mismatch');
+  assert.strictEqual(different.stored_permalink_url, '');
+  assert.ok(N['Respond  --  Idempotency In Flight'].parameters.responseBody.includes('idempotency_refusal_reason'));
+}
 console.log('selftest_auditfix14: all checks passed');
