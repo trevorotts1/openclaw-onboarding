@@ -59,6 +59,8 @@
 #   1  a Fish Audio render segment failed after all retries, or mastering or
 #      verification failed
 #   2  bad arguments, missing key, missing dependency, or a forbidden free-tier model
+#   6  Fish Audio credit exhausted (HTTP 402): stopped at once, no retry
+#   7  the cost ledger precheck blocked the render before any request
 #
 # Requirements: curl, python3, ffmpeg, ffprobe (ffprobe ships with ffmpeg), bash >= 3.2
 #
@@ -84,6 +86,29 @@ PODCAST_LUFS_TARGET="${PODCAST_LUFS_TARGET:--15}"
 FISH_MAX_SEGMENT_BYTES="${FISH_MAX_SEGMENT_BYTES:-20000}"
 FISH_CHUNK_LENGTH="${FISH_CHUNK_LENGTH:-300}"
 PODCAST_MIN_DURATION="${PODCAST_MIN_DURATION:-30}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+COST_LEDGER="$SCRIPT_DIR/podcast-cost-ledger.py"
+LEDGER_CLIENT="${PODCAST_CLIENT_ID:-${CLIENT_NAME:-}}"
+SENT_BYTES=0
+
+# Meter Fish Audio spend through the engine's ONE cost ledger. A missing
+# ledger or client label skips metering with a warning, never a failed render.
+cost_ledger() {
+  local sub="$1" units="$2" rc=0
+  if [[ -z "$LEDGER_CLIENT" || ! -f "$COST_LEDGER" ]]; then
+    return 0
+  fi
+  if [[ -n "${PODCAST_JOB_ID:-}" ]]; then
+    python3 "$COST_LEDGER" "$sub" --client "$LEDGER_CLIENT" \
+      --episode-id "$PODCAST_JOB_ID" --kind tts --units "$units" \
+      --model "fish-audio/$MODEL" >/dev/null 2>&1 || rc=$?
+  else
+    python3 "$COST_LEDGER" "$sub" --client "$LEDGER_CLIENT" \
+      --kind tts --units "$units" --model "fish-audio/$MODEL" >/dev/null 2>&1 || rc=$?
+  fi
+  return "$rc"
+}
 
 # Loudness doctrine band (Skill 23): integrated loudness must land inside minus 16
 # to minus 14 LUFS. A small measurement tolerance is allowed on the verify step.
@@ -242,6 +267,19 @@ if [[ -z "${SCRIPT_TEXT// }" ]]; then
   exit 2
 fi
 
+# --- Cost precheck before any request ---
+if [[ -n "$LEDGER_CLIENT" && -f "$COST_LEDGER" ]]; then
+  SCRIPT_BYTES="$(printf '%s' "$SCRIPT_TEXT" | wc -c | tr -d '[:space:]')"
+  PRECHECK_UNITS=$(( SCRIPT_BYTES * MAX_RETRIES ))
+  PRECHECK_RC=0
+  cost_ledger precheck "$PRECHECK_UNITS" || PRECHECK_RC=$?
+  if [[ "$PRECHECK_RC" -ne 0 && "$PRECHECK_RC" -ne 2 ]]; then
+    err "REFUSED: podcast-cost-ledger.py precheck blocked this render (ledger exit ${PRECHECK_RC})."
+    err "  Nothing was sent to Fish Audio and nothing was billed."
+    exit 7
+  fi
+fi
+
 # --- Resolve the output filename (client name FIRST, then episode title) ---
 if [[ -z "$OUTPUT_MP3" ]]; then
   if [[ -n "$CLIENT_NAME" && -n "$EPISODE_TITLE" ]]; then
@@ -382,9 +420,10 @@ log "Segments:      $SEG_COUNT (natural-beat split at ${FISH_MAX_SEGMENT_BYTES} 
 # --- Render each segment with the Skill 35 retry-plus-verify pattern ---
 render_segment() {
   local seg_txt="$1" seg_mp3="$2" seg_label="$3"
-  local seg_text payload_file attempt http_code last_error curl_exit duration duration_int body
+  local seg_text payload_file attempt http_code last_error curl_exit duration duration_int body seg_bytes
 
   seg_text="$(cat "$seg_txt")"
+  seg_bytes="$(printf '%s' "$seg_text" | wc -c | tr -d '[:space:]')"
   payload_file="$WORKDIR/payload_${seg_label}.json"
 
   python3 - "$seg_text" "$REFERENCE_ID" "$FISH_MP3_BITRATE" "$FISH_CHUNK_LENGTH" > "$payload_file" <<'PYEOF'
@@ -410,6 +449,7 @@ PYEOF
     attempt=$((attempt + 1))
     log "  segment ${seg_label}: attempt ${attempt} of ${MAX_RETRIES}"
 
+    SENT_BYTES=$(( SENT_BYTES + seg_bytes ))
     curl_exit=0
     http_code=$(curl -sS -w "%{http_code}" -o "$seg_mp3" \
       --max-time 180 \
@@ -444,7 +484,9 @@ PYEOF
       err "  $last_error"
       case "$http_code" in
         401) err "  DIAGNOSIS: 401 Unauthorized. The client's FISH_AUDIO_API_KEY is invalid or expired." ;;
-        402) err "  DIAGNOSIS: 402 Payment required. The client's Fish Audio wallet is out of credit." ;;
+        402) err "  DIAGNOSIS: 402 Payment required. The client's Fish Audio wallet is out of credit."
+             # Credit is exhausted: stop at once, never retry.
+             return 6 ;;
         403) err "  DIAGNOSIS: 403 Forbidden. The account lacks TTS access or the key scope is wrong." ;;
         404) err "  DIAGNOSIS: 404. The reference_id may be invalid or deleted for this account." ;;
         422) err "  DIAGNOSIS: 422 Unprocessable. Request body malformed; check the script text." ;;
@@ -471,15 +513,24 @@ while [[ $idx -lt $SEG_COUNT ]]; do
   label="$(printf '%04d' "$idx")"
   seg_txt="$SEG_DIR/seg_${label}.txt"
   seg_mp3="$WORKDIR/seg_${label}.mp3"
-  if ! render_segment "$seg_txt" "$seg_mp3" "$label"; then
+  SEG_RC=0
+  render_segment "$seg_txt" "$seg_mp3" "$label" || SEG_RC=$?
+  if [[ "$SEG_RC" -eq 6 ]]; then
+    err "=== FISH AUDIO CREDIT EXHAUSTED at segment ${label}; stopped at once, no retry ==="
+    cost_ledger record "$SENT_BYTES" || true
+    exit 6
+  fi
+  if [[ "$SEG_RC" -ne 0 ]]; then
     err "=== RENDER FAILED at segment ${label}; no partial audio is delivered ==="
     err "  The agent must NOT fall back to client self-recording until all retries"
     err "  are exhausted AND the operator has been notified with these details."
+    cost_ledger record "$SENT_BYTES" || true
     exit 1
   fi
   printf "file '%s'\n" "$seg_mp3" >> "$CONCAT_LIST"
   idx=$((idx + 1))
 done
+cost_ledger record "$SENT_BYTES" || true
 
 # --- Seamless join into a single lossless intermediate ---
 JOINED_WAV="$WORKDIR/joined.wav"

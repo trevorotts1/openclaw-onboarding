@@ -46,6 +46,9 @@ Exit codes:
   3 a guest permission was refused
   4 a guest sample is missing, expired or unusable: case opened, finished turns kept
   5 cancelled: guest reservations released
+  6 Fish Audio credit exhausted (HTTP 402): stopped at once, no retry,
+    reservations released, spend recorded
+  7 the cost ledger precheck blocked the render before any request
 """
 
 from __future__ import annotations
@@ -76,6 +79,8 @@ EXIT_USAGE = 2
 EXIT_PERMISSION = 3
 EXIT_GUEST_SAMPLE = 4
 EXIT_CANCELLED = 5
+EXIT_CREDIT = 6
+EXIT_BUDGET = 7
 
 FISH_API_ENDPOINT = "https://api.fish.audio/v1/tts"
 DEFAULT_MODEL = "drama-3"
@@ -729,6 +734,20 @@ def read_permission(db_path, permission_id):
         conn.close()
 
 
+def read_job_client(db_path, job_id):
+    """The job row's client_id, for cost-ledger attribution (read only)."""
+    conn = _ro_connect(db_path)
+    try:
+        if not _table_exists(conn, "podcast_jobs"):
+            return ""
+        row = conn.execute(
+            "SELECT client_id FROM podcast_jobs WHERE job_id = ?", (job_id,)
+        ).fetchone()
+        return str(row["client_id"] or "").strip() if row is not None else ""
+    finally:
+        conn.close()
+
+
 def read_use_row(db_path, permission_id, job_id):
     conn = _ro_connect(db_path)
     try:
@@ -921,6 +940,27 @@ def check_lock_before_request(folder, speaker_index):
 def run_state(db_path, *args):
     cmd = [sys.executable, str(_sibling("podcast_state.py")), "--db-path", db_path] + list(args)
     return subprocess.run(cmd, text=True, capture_output=True, check=False)
+
+
+def cost_ledger(cli_args):
+    """Run the engine's ONE cost ledger. Returns (exit_code, detail); 127 when
+    the ledger script is missing."""
+    ledger = _sibling("podcast-cost-ledger.py")
+    if not ledger.is_file():
+        return 127, "podcast-cost-ledger.py is missing"
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(ledger)] + list(cli_args),
+            capture_output=True, text=True, check=False)
+    except OSError as exc:
+        return 126, str(exc)
+    detail = ((proc.stderr or "") + " " + (proc.stdout or "")).strip()
+    return proc.returncode, detail
+
+
+def tts_model_key(model):
+    """The TTS row key in config/cost-model.json (fish-audio/<model>)."""
+    return "fish-audio/" + str(model)
 
 
 def _last_line(result):
@@ -1197,8 +1237,46 @@ class MultiVoiceRun:
         self.generating_started = False
         self.results = {}
         self.first_pass_bytes = 0
+        self.bytes_sent = 0
+        self.client_id = ""
 
     # -- stop / progress helpers -------------------------------------------
+    def _ledger_tts_precheck(self):
+        """Ask the cost ledger before any Fish Audio request. Returns an exit
+        code when the spend is refused, else None."""
+        if not self.client_id:
+            warn("job row has no client_id; Fish Audio cost precheck skipped")
+            return None
+        units = self.first_pass_bytes * self.max_tries
+        rc, detail = cost_ledger([
+            "precheck", "--client", self.client_id, "--episode-id", self.job_id,
+            "--kind", "tts", "--units", str(units),
+            "--model", tts_model_key(self.model),
+        ])
+        if rc in (0, 2):
+            return None
+        if rc == 127:
+            warn("podcast-cost-ledger.py is missing; Fish Audio cost precheck skipped")
+            return None
+        err("Fish Audio cost precheck refused this render (ledger exit %s): %s"
+            % (rc, detail[-300:]))
+        err("Nothing was sent to Fish Audio and nothing was billed.")
+        return EXIT_BUDGET
+
+    def _ledger_tts_record(self):
+        """Record the Fish Audio bytes actually sent at the configured price."""
+        if not self.client_id or self.bytes_sent <= 0:
+            return
+        rc, detail = cost_ledger([
+            "record", "--client", self.client_id, "--episode-id", self.job_id,
+            "--kind", "tts", "--units", str(self.bytes_sent),
+            "--model", tts_model_key(self.model),
+            "--note", "multi_voice_tts %d turn(s)" % len(self.turns),
+        ])
+        if rc not in (0, 2):
+            warn("podcast-cost-ledger.py record returned exit %s: %s"
+                 % (rc, detail[-300:]))
+
     def _set_stop(self, kind):
         with self.lock:
             if self.stop_kind is None:
@@ -1434,7 +1512,12 @@ class MultiVoiceRun:
                 self._write_estimate()
             log("turn %d speaker %s attempt %d of %d"
                 % (number, turn["speaker"], attempt, self.max_tries))
+            if self.cancel.is_set() or self.stop.is_set():
+                self.results[number] = {"status": "cancelled" if self.cancel.is_set() else "stopped"}
+                return
             self._mark_generating()
+            with self.lock:
+                self.bytes_sent += turn_bytes
             try:
                 code, audio, detail = fish_post(self.api_key, self.model, payload_bytes, content_type)
             except UsageError as exc:
@@ -1463,6 +1546,14 @@ class MultiVoiceRun:
                 err("  " + last_error)
                 if code == 402:
                     err("  DIAGNOSIS: 402 Payment required. The client's Fish Audio wallet is out of credit.")
+                    # Ran out of credit: stop at once, never retry or keep
+                    # sending other turns. The run exits with its own code.
+                    self._set_stop("credit_out")
+                    self.results[number] = {
+                        "status": "failed",
+                        "reason": "Fish Audio credit exhausted (HTTP 402)",
+                    }
+                    return
                 elif code == 429:
                     err("  DIAGNOSIS: 429 Rate limited. Waiting 15 seconds before retry.")
                 elif code in (503, 504):
@@ -1595,6 +1686,13 @@ class MultiVoiceRun:
             err("could not write cast.json: %s" % exc)
             return EXIT_RENDER
         log("Cast lock:     wrote or verified cast.json")
+        try:
+            self.client_id = read_job_client(self.db_path, self.job_id)
+        except sqlite3.Error as exc:
+            warn("could not read the job client for cost metering: %s" % exc)
+        budget = self._ledger_tts_precheck()
+        if budget is not None:
+            return budget
 
         if not self._reserve_all():
             return EXIT_PERMISSION
@@ -1607,7 +1705,12 @@ class MultiVoiceRun:
         self._write_progress("queued", 0)
         self._render_queue()
         self._write_estimate()
+        self._ledger_tts_record()
 
+        if self.stop_kind == "credit_out":
+            self._release()
+            err("Fish Audio credit is exhausted (HTTP 402); stopped at once, no retry.")
+            return EXIT_CREDIT
         if self.cancel.is_set():
             self._release()
             return EXIT_CANCELLED

@@ -33,6 +33,11 @@ for a in "$@"; do
   if [[ "$prev" == "-o" ]]; then out="$a"; fi
   prev="$a"
 done
+if [[ "${FAKE_CURL_402:-0}" == "1" ]]; then
+  [[ -n "$out" ]] && printf '{"message":"payment required"}' > "$out"
+  printf '402'
+  exit 0
+fi
 [[ -n "$out" ]] && printf 'FAKE_MP3_BYTES' > "$out"
 printf '200'
 EOF
@@ -191,6 +196,25 @@ else
     sed 's/^/    /' "$WORK/out.log"
     fail=1
   fi
+fi
+
+# --- Test 6: HTTP 402 stops at once with its own exit code, no retry ---
+CREDIT_RC=0
+run_script "$WORK/credit.mp3" FAKE_CURL_402=1 || CREDIT_RC=$?
+if [[ "$CREDIT_RC" -eq 6 ]]; then
+  if grep -q "FISH AUDIO CREDIT EXHAUSTED" "$WORK/out.log" \
+      && [[ "$(grep -c 'attempt 1 of 2' "$WORK/out.log")" -eq 1 ]] \
+      && [[ "$(grep -c 'attempt 2 of 2' "$WORK/out.log")" -eq 0 ]]; then
+    echo "PASS: 402 exits 6 at once without a retry"
+  else
+    echo "FAIL: 402 exit code was 6 but a retry or wrong message was logged"
+    sed 's/^/    /' "$WORK/out.log"
+    fail=1
+  fi
+else
+  echo "FAIL: 402 credit-out exited ${CREDIT_RC}, expected 6"
+  sed 's/^/    /' "$WORK/out.log"
+  fail=1
 fi
 
 if [[ "$fail" -ne 0 ]]; then

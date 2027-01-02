@@ -14,6 +14,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -114,6 +115,94 @@ class PermissionRecheckTest(_EnvIsolated):
         finally:
             MV.run_state = real
         self.assertFalse(ok)
+
+
+class CreditAndCostTest(_EnvIsolated):
+    def _bare_run(self):
+        run = object.__new__(MV.MultiVoiceRun)
+        run.cancel = threading.Event()
+        run.stop = threading.Event()
+        run.lock = threading.Lock()
+        run.stop_kind = None
+        run.results = {}
+        run.max_tries = 2
+        run.bytes_sent = 0
+        run.retry_bytes = 0
+        run.turns = []
+        run.turns_done = 0
+        run.generating_started = False
+        run.job_dir = self.tmp.name
+        run.api_key = "test-key"
+        run.model = "drama-3"
+        run.turns_raw_dir = self.tmp.name
+        run.turns_wav_dir = self.tmp.name
+        return run
+
+    def test_402_stops_at_once_with_its_own_result(self):
+        run = self._bare_run()
+        run._build_request = lambda turn: (b"{}", "application/json")
+        calls = []
+        real_post = MV.fish_post
+
+        def fake_post(*_a, **_k):
+            calls.append(1)
+            return 402, b"", "payment required"
+
+        MV.fish_post = fake_post
+        try:
+            run._run_turn({"number": 1, "speaker": 0, "text": "hello"})
+        finally:
+            MV.fish_post = real_post
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(run.stop_kind, "credit_out")
+        self.assertEqual(run.results[1]["status"], "failed")
+        self.assertIn("402", run.results[1]["reason"])
+
+    def test_tts_precheck_and_record_use_real_price_model_key(self):
+        run = self._bare_run()
+        run.client_id = "client-1"
+        run.job_id = "job-1"
+        run.first_pass_bytes = 100
+        captured = []
+        real_ledger = MV.cost_ledger
+
+        def fake_ledger(args):
+            captured.append(list(args))
+            return 0, ""
+
+        MV.cost_ledger = fake_ledger
+        try:
+            self.assertIsNone(run._ledger_tts_precheck())
+            run.bytes_sent = 1234
+            run._ledger_tts_record()
+        finally:
+            MV.cost_ledger = real_ledger
+        pre = captured[0]
+        self.assertEqual(pre[0], "precheck")
+        self.assertIn("tts", pre)
+        self.assertEqual(pre[pre.index("--units") + 1], "200")
+        self.assertEqual(pre[pre.index("--model") + 1], "fish-audio/drama-3")
+        rec = captured[1]
+        self.assertEqual(rec[0], "record")
+        self.assertEqual(rec[rec.index("--units") + 1], "1234")
+        self.assertEqual(rec[rec.index("--model") + 1], "fish-audio/drama-3")
+
+    def test_tts_precheck_refusal_blocks_before_any_request(self):
+        run = self._bare_run()
+        run.client_id = "client-1"
+        run.job_id = "job-1"
+        run.first_pass_bytes = 100
+        real_ledger = MV.cost_ledger
+        MV.cost_ledger = lambda args: (10, "ceiling")
+        try:
+            self.assertEqual(run._ledger_tts_precheck(), MV.EXIT_BUDGET)
+        finally:
+            MV.cost_ledger = real_ledger
+
+    def test_drama3_price_is_the_configured_real_price(self):
+        per_byte, per_million, _source = MV.price_per_byte("drama-3")
+        self.assertAlmostEqual(per_byte, 0.00005)
+        self.assertAlmostEqual(per_million, 50.0)
 
 
 if __name__ == "__main__":
