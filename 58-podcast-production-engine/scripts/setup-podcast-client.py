@@ -871,6 +871,12 @@ def _run(cmd, timeout_seconds, env=None):
         return 126, "helper could not start: %s" % type(exc).__name__
 
 
+def _without_facebook_env():
+    """The current environment with every PODCAST_FB_* switch removed, so no
+    inherited Facebook publish switch can run before the trigger step."""
+    return {key: value for key, value in os.environ.items() if not key.startswith("PODCAST_FB_")}
+
+
 def _helper(name):
     return os.path.join(str(_SCRIPTS), name)
 
@@ -933,8 +939,10 @@ def _run_provision(ctx):
     cmd = ctx["provision_cmd"]
     # The provisioner defaults the roster last_name to the email pre-@ part
     # unless PODCAST_CLIENT_LAST_NAME is set; the read-back compares the sheet
-    # last name, so the sheet value must reach it.
-    env = os.environ.copy()
+    # last name, so the sheet value must reach it. PODCAST_FB_* switches are
+    # removed: the provisioner would otherwise publish the Facebook workflows
+    # from the environment before the trigger step.
+    env = _without_facebook_env()
     env["PODCAST_CLIENT_LAST_NAME"] = values["client"]["last_name"].strip()
     # Mark the start BEFORE the helper runs so a crash can never cause a second
     # snapshot push on retry. The push identity blocks a second push for the
@@ -1780,19 +1788,37 @@ def _run_models(ctx):
 
 
 def _run_fb_inspect(ctx):
-    location = ctx["values"]["client"]["location_id"]
+    values = ctx["values"]
+    location = values["client"]["location_id"]
+    facebook = values.get("facebook") or {}
     folder = ctx["receipts"]
     missing = _missing_helper("activate-podcast-fb-workflows.py")
     if missing:
         return "FAIL", missing
-    # No --execute and no --fb-* values: read-only report only.
-    rc, out = _run(
-        ["python3", _helper("activate-podcast-fb-workflows.py"), "--location", location], 600
-    )
+    # Report only: the sheet's ad account, audience and pixel ids are passed for
+    # the dry report, with no --execute and no token; any PODCAST_FB_* switch in
+    # the environment is removed before the helper runs.
+    cmd = [
+        "python3",
+        _helper("activate-podcast-fb-workflows.py"),
+        "--location",
+        location,
+        "--fb-account",
+        str(facebook.get("ad_account") or "").strip(),
+        "--fb-audience",
+        str(facebook.get("audience") or "").strip(),
+        "--fb-pixel",
+        str(facebook.get("pixel") or "").strip(),
+    ]
+    rc, out = _run(cmd, 600, env=_without_facebook_env())
     _save_output(folder, "fb_inspect", out)
     if rc != 0:
         return "FAIL", "activate-podcast-fb-workflows.py exited %d (read-only report)" % rc
-    return "OK", "read-only Facebook workflow report recorded privately; no write flag passed"
+    return (
+        "OK",
+        "read-only Facebook workflow report for the sheet ad account, audience and pixel "
+        "recorded privately; no write flag passed",
+    )
 
 
 def _run_journey_sweep(ctx):
@@ -2002,7 +2028,9 @@ def build_steps(values):
                 "Runs provision-podcast-client.sh with the explicit slug, email, time "
                 "zone, --location-id and one --show per show, and PODCAST_CLIENT_LAST_NAME "
                 "set to client.last_name so the roster rows carry the sheet last name, then "
-                "reads the roster back. A provision that was already started is never run twice."
+                "reads the roster back. Every PODCAST_FB_* environment switch is removed from "
+                "the provisioner environment, so it cannot publish Facebook workflows before "
+                "the trigger step. A provision that was already started is never run twice."
             ),
             "command": provision_cmd,
             "readback": (
@@ -2190,8 +2218,10 @@ def build_steps(values):
             "kind": "auto",
             "title": "Inspect the Facebook workflows read-only",
             "does": (
-                "python3 activate-podcast-fb-workflows.py --location <location_id> with no "
-                "write flags and no Facebook values: a read-only report only."
+                "python3 activate-podcast-fb-workflows.py --location <location_id> with the "
+                "sheet facebook.ad_account, audience and pixel as --fb-account, --fb-audience "
+                "and --fb-pixel, and no --execute and no token: a read-only report only. Any "
+                "PODCAST_FB_* environment switch is removed before it runs."
             ),
             "readback": "Exit 0 with the report saved in the private receipts.",
             "undo": "Read only; nothing to undo.",
@@ -2202,8 +2232,10 @@ def build_steps(values):
             "kind": "manual",
             "title": "Connect the Facebook lead triggers by hand",
             "does": (
-                "In the authorized workflow builder select the connected page and form on "
-                "02, 02a and 03. Remove trigger placeholders only after confirmation. "
+                "In the authorized workflow builder select the connected page named in the "
+                "sheet facebook.page and the live lead form named in facebook.lead_form on "
+                "02, 02a and 03; the same sheet lists the ad account, audience and pixel the "
+                "Facebook workflows use. Remove trigger placeholders only after confirmation. "
                 "Check the survey trigger on 01a. Confirm required actions before any "
                 "authorized activation of the new copies. Keep old copies in Draft, ads "
                 "off and traffic held. The helper never adds lead triggers."

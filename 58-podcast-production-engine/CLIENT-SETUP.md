@@ -31,7 +31,7 @@ Existing helpers the path calls (no second implementation of any of them):
 | `scripts/register-podcast-hook.sh` | Intake route and gateway hook mapping, with `--verify`. |
 | `scripts/guard-activation-health.py` | All four activation layers, `--client-slug <slug> --json`. |
 | `scripts/set-podcast-models.py` | The client's writing model and judge model, with `--check`. |
-| `scripts/activate-podcast-fb-workflows.py` | Read-only Facebook workflow report for the explicit location (no `--execute`, no `--fb-*` values). |
+| `scripts/activate-podcast-fb-workflows.py` | Read-only Facebook workflow report for the explicit location with the sheet ad account, audience and pixel (no `--execute`, no token). |
 | `scripts/journey.py sweep` | Journey record and cases. |
 | `scripts/podcast_monitor.py run` | The monitor tasks and `monitor-status.json`. |
 | `scripts/rollout_record.py` | `rollout-record.json` beside the job database. |
@@ -365,7 +365,10 @@ Exact command the script runs:
 
 Run with `PODCAST_CLIENT_LAST_NAME=<client.last_name>` in its environment.
 Without it the provisioner derives the roster last name from the email prefix
-and the roster read-back fails against the sheet `client.last_name`.
+and the roster read-back fails against the sheet `client.last_name`. Every
+`PODCAST_FB_*` variable is removed from that environment first, so a Facebook
+switch left in the operator shell can never make the provisioner publish the
+Facebook workflows before the `facebook_triggers` step.
 
 The provisioner's STEP 0 requests the automated snapshot push into the
 explicit location, only when `--location-id` is given; the explicit value is
@@ -550,18 +553,23 @@ sender and sign-off match the sheet; one ready message only; the
 
 ### 15. fb_inspect (auto, read only)
 
-    python3 58-podcast-production-engine/scripts/activate-podcast-fb-workflows.py --location <location_id>
+    python3 58-podcast-production-engine/scripts/activate-podcast-fb-workflows.py --location <location_id> --fb-account <ad_account> --fb-audience <audience> --fb-pixel <pixel>
 
-No `--execute` and no `--fb-*` values are passed: this is the read-only report
-for the explicit location. It does not add lead triggers.
+The sheet `facebook.ad_account`, `facebook.audience` and `facebook.pixel` are
+passed so the report matches this client's own values. No `--execute` and no
+token are passed: this is the read-only report for the explicit location, and
+any `PODCAST_FB_*` variable is removed from its environment. It does not add
+lead triggers.
 
 ### 16. facebook_triggers (manual)
 
-In the authorized workflow builder select the connected page and form on 02,
-02a and 03. Remove trigger placeholders only after confirmation. Check the
-survey trigger on 01a. Confirm the required actions before any authorized
-activation of the new copies. Keep old copies in Draft, ads off and traffic
-held.
+In the authorized workflow builder select the connected page named in the sheet
+`facebook.page` and the live lead form named in `facebook.lead_form` on 02, 02a
+and 03. The same sheet lists the ad account, audience and pixel the Facebook
+workflows use (`facebook.ad_account`, `facebook.audience`, `facebook.pixel`).
+Remove trigger placeholders only after confirmation. Check the survey trigger
+on 01a. Confirm the required actions before any authorized activation of the
+new copies. Keep old copies in Draft, ads off and traffic held.
 
 ### 17. survey_reminders (manual)
 

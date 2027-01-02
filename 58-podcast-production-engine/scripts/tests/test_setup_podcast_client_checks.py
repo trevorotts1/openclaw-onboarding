@@ -566,5 +566,69 @@ class BeFeaturedLinkTests(_Case):
         self.assertIn("be_featured_link", note)
 
 
+class FacebookStepTests(_Case):
+    """The sheet Facebook values reach the steps that need them and no env switch publishes."""
+
+    def test_provision_env_has_no_facebook_switch(self):
+        values = _values()
+        ctx = {
+            "values": values,
+            "receipts": self.receipts,
+            "provision_cmd": ["bash", "provision-podcast-client.sh"],
+        }
+        captured = {}
+
+        def fake_run(cmd, timeout_seconds, env=None):
+            captured["env"] = env
+            return 0, "ok"
+
+        with mock.patch.dict(os.environ, {
+            "PODCAST_FB_ADS_READY": "1",
+            "PODCAST_FB_LOCATION": "unit-test-other-location",
+            "PODCAST_FB_ACCOUNT": "act_other",
+            "PODCAST_FB_TOKEN_ENV": "OTHER_TOKEN_VAR",
+            "PODCAST_FB_WORKFLOW_IDS": "{}",
+            "KEEP_ME": "yes",
+        }), mock.patch.object(SF, "_roster_rows", side_effect=[
+            SF.RosterError("roster read failed"), _matched_rows(values),
+        ]), mock.patch.object(SF, "_run", side_effect=fake_run):
+            status, _note = SF._run_provision(ctx)
+        self.assertEqual(status, "OK")
+        self.assertFalse(
+            [key for key in captured["env"] if key.startswith("PODCAST_FB_")],
+            "a Facebook switch stayed in the provision environment",
+        )
+        self.assertEqual(captured["env"].get("KEEP_ME"), "yes")
+
+    def test_fb_inspect_passes_sheet_values_without_execute_or_token(self):
+        values = _values()
+        captured = {}
+
+        def fake_run(cmd, timeout_seconds, env=None):
+            captured["cmd"] = list(cmd)
+            captured["env"] = env
+            return 0, "report"
+
+        with mock.patch.dict(os.environ, {"PODCAST_FB_ADS_READY": "1"}), \
+                mock.patch.object(SF, "_run", side_effect=fake_run):
+            status, _note = SF._run_fb_inspect({"values": values, "receipts": self.receipts})
+        self.assertEqual(status, "OK")
+        cmd = captured["cmd"]
+        self.assertIn(values["facebook"]["ad_account"], cmd)
+        self.assertEqual(cmd[cmd.index("--fb-account") + 1], values["facebook"]["ad_account"])
+        self.assertEqual(cmd[cmd.index("--fb-audience") + 1], values["facebook"]["audience"])
+        self.assertEqual(cmd[cmd.index("--fb-pixel") + 1], values["facebook"]["pixel"])
+        self.assertNotIn("--execute", cmd)
+        self.assertNotIn("--fb-token", cmd)
+        self.assertNotIn("PODCAST_FB_ADS_READY", captured["env"])
+
+    def test_facebook_triggers_step_names_the_sheet_fields(self):
+        steps = SF.build_steps(_values())
+        step = next(s for s in steps if s["id"] == "facebook_triggers")
+        text = " ".join([step["title"], step["does"], step["readback"], step["undo"]])
+        self.assertIn("facebook.page", text)
+        self.assertIn("facebook.lead_form", text)
+
+
 if __name__ == "__main__":
     unittest.main()
