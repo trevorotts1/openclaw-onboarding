@@ -291,11 +291,11 @@ def _cmd_confirm(args) -> int:
             print("FAIL: --provision-scratch needs an explicit location id; nothing sent", file=sys.stderr)
             return 1
         result = run_scratch_provision(location_id=location)
-        print(f"[{result['verdict']}] scratch provisioning request at {location} — {result['detail']}")
+        print(f"[{result['verdict']}] scratch provisioning request at {location} - {result['detail']}")
         return 0 if result["verdict"] == "PASS" else 1
     if args.dry_run_provision:
         print(f"[DRY-RUN] would fire ONE scratch provisioning request at "
-              f"{data['template_location_id']} — no request sent "
+              f"{data['template_location_id']} - no request sent "
               f"(pass --provision-scratch LOCATION_ID to fire it)")
     return 0
 
