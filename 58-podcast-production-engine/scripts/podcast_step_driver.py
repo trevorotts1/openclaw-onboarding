@@ -1831,6 +1831,9 @@ def _run_qc_attempt_gate(db_path: str, job_id: str, verdict: dict,
     if not verdict.get("judge_pass") and not rubric_failures:
         rubric_failures.append({"dimension": "judge_pass", "score": 0})
     gate_result = {
+        # qc-attempt-gate ACCEPT needs pass true and the ten rubric scores too.
+        "pass": verdict.get("pass") is True,
+        "rubric": verdict.get("rubric"),
         "tier1_failures": list(verdict.get("tier1_failures") or []),
         "rubric_failures": rubric_failures,
         "fabrication_failed": bool(verdict.get("fabrication_failed")),

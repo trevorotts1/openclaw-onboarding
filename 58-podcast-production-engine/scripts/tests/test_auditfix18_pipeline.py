@@ -235,6 +235,25 @@ def test_record_qc_passing_verdict_allows_generating_art(tmp_path, capsys):
     assert capped["step"] is None and capped["advance_to"] == "generating_art"
 
 
+def test_qc_attempt_gate_result_carries_pass_and_ten_rubric_scores(tmp_path):
+    # qc-attempt-gate.py ACCEPT requires pass true and ten numeric scores.
+    mech = {"pass": True, "failures": [], "true_spoken_word_count": 1400,
+            "target_words": [980, 2100]}
+    verdict = d._build_qc_verdict(mech, {"text": json.dumps({
+        "pass": True, "rubric": _ten_scores(9), "issues": []})})
+    work = tmp_path / "work"
+    work.mkdir()
+    os.environ["PODCAST_ENGINE_STATE_DIR"] = str(tmp_path / "state")
+    try:
+        gate = d._run_qc_attempt_gate(str(tmp_path / "jobs.db"), "ep-seam-qc",
+                                      verdict, work)
+    finally:
+        os.environ.pop("PODCAST_ENGINE_STATE_DIR", None)
+    sent = json.loads((work / "step-9-qc-attempt.json").read_text(encoding="utf-8"))
+    assert sent["pass"] is True
+    assert len(sent["rubric"]) == 10
+    assert gate["action"] == "ACCEPT"
+
 def test_record_qc_failed_verdict_blocks_later_steps(tmp_path, capsys):
     import argparse
     env = dict(os.environ, PODCAST_ENGINE_STATE_DIR=str(tmp_path / "state"))
