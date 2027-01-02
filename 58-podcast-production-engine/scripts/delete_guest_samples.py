@@ -396,6 +396,29 @@ def _parse_proof(raw):
     return {}
 
 
+def _place_ok(proof, place):
+    return isinstance(proof.get(place), dict) and proof[place].get("ok") is True
+
+
+def _unfinished_places(sample):
+    """Places without an ok proof line yet. A sample is finished only when
+    every place has its own ok proof."""
+    proof = _parse_proof(sample.get("delete_proof"))
+    return [p for p in PLACES if not _place_ok(proof, p)]
+
+
+def _delete_finished(sample):
+    return not _unfinished_places(sample)
+
+
+def _delete_retry_needed(sample):
+    """A delete was attempted and some place still has no ok proof. The sample
+    is tried again on the next run even after the source clip is gone."""
+    proof = _parse_proof(sample.get("delete_proof"))
+    attempted = any(isinstance(proof.get(p), dict) for p in PLACES)
+    return attempted and not _delete_finished(sample)
+
+
 # ---------------------------------------------------------------------------
 # first pass: record first_published_at and expires_at from the real publish time
 # ---------------------------------------------------------------------------
@@ -630,17 +653,17 @@ def _delete_sample(sample, state, db_path, state_dir, now_dt, rules):
     sid = sample["sample_id"]
     proof = _parse_proof(sample.get("delete_proof"))
     temp_dirs = _sample_temp_dirs(sample, state, db_path)
-    if not (isinstance(proof.get("source_clip"), dict) and proof["source_clip"].get("ok") is True):
+    if not _place_ok(proof, "source_clip"):
         proof["source_clip"] = _delete_source_clip(sample, now_dt)
-    if not (isinstance(proof.get("transcript"), dict) and proof["transcript"].get("ok") is True):
+    if not _place_ok(proof, "transcript"):
         proof["transcript"] = _delete_transcript(sample, now_dt)
-    if not (isinstance(proof.get("converted_clip"), dict) and proof["converted_clip"].get("ok") is True):
+    if not _place_ok(proof, "converted_clip"):
         proof["converted_clip"] = _delete_converted_clips(
             sample, state, db_path, state_dir, temp_dirs, now_dt)
-    if not (isinstance(proof.get("temp_upload"), dict) and proof["temp_upload"].get("ok") is True):
+    if not _place_ok(proof, "temp_upload"):
         proof["temp_upload"] = _delete_temp_uploads(sample, state, db_path, temp_dirs, now_dt)
 
-    all_ok = all(isinstance(proof.get(p), dict) and proof[p].get("ok") is True for p in PLACES)
+    all_ok = all(_place_ok(proof, p) for p in PLACES)
     stamp = _iso(now_dt)
     args = ["sample", "set", "--sample-id", sid]
     if all_ok:
@@ -709,6 +732,10 @@ def _due_reasons(sample, state, now_dt, rules):
         # A removal request revokes the permission at once; also throws away a
         # voice take that comes back after the request.
         reasons.append("permission_revoked")
+    if _delete_retry_needed(sample):
+        # A place failed or has no proof from an earlier attempt (the source
+        # clip may already be gone): try the sample again on this run.
+        reasons.append("delete_incomplete")
     uses = _guest_uses(sid, state["speakers"])
     early = []
     if _newer_stored_sample(sample, state["samples"]) is not None:
@@ -727,7 +754,7 @@ def _run_due(state, rules, db_path, state_dir, now_dt):
     deleted, failed, skipped_host = [], [], []
     for sample in state["samples"]:
         sid = sample["sample_id"]
-        if sample.get("state") == DELETED_STATE:
+        if sample.get("state") == DELETED_STATE and _delete_finished(sample):
             continue
         if _host_bound(sid, state["speakers"]):
             skipped_host.append(sid)
@@ -747,21 +774,20 @@ def _run_due(state, rules, db_path, state_dir, now_dt):
 
 
 def _escalate(db_path, now_dt, rules):
-    """When a delete is still not done 2 hours before its deadline (a failed
-    place is recorded in delete_proof), open a case marked as escalated."""
+    """When a delete is still not done 2 hours before its deadline (a place in
+    delete_proof has no ok line after a delete was attempted), open a case
+    marked as escalated."""
     state = _load_state(db_path)
     opened = []
     for sample in state["samples"]:
         sid = sample["sample_id"]
-        if sample.get("state") == DELETED_STATE:
+        if sample.get("state") == DELETED_STATE and _delete_finished(sample):
             continue
         if _host_bound(sid, state["speakers"]):
             continue
-        proof = _parse_proof(sample.get("delete_proof"))
-        failed_places = [p for p in PLACES
-                         if isinstance(proof.get(p), dict) and proof[p].get("ok") is False]
-        if not failed_places:
+        if not _delete_retry_needed(sample):
             continue
+        failed_places = _unfinished_places(sample)
         deadline = _deadline(sample, rules)
         if deadline is None:
             continue
@@ -834,8 +860,10 @@ def _run_request(contact_id, state, rules, db_path, state_dir, now_dt):
 
     permission_ids = {p["permission_id"] for p in state["permissions"].values()
                       if p.get("contact_id") == contact_id}
+    # A sample is finished only when every place has its ok proof, so a row
+    # already marked deleted but still missing a place stays on the request.
     samples = [s for s in state["samples"]
-               if s.get("contact_id") == contact_id and s.get("state") != DELETED_STATE]
+               if s.get("contact_id") == contact_id and not _delete_finished(s)]
 
     # Hold any queued job that was going to use the sample and release its
     # reservation.

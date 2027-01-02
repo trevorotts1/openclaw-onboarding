@@ -11,6 +11,9 @@
 #                            door (F42, F30): group_start, group_extend,
 #                            group_close and guest_added
 #   check --job-id <id>      apply the start rules for one job
+#   check --waiting          apply the start rules for every waiting roundtable
+#                            (group open, cast not frozen); the five-minute
+#                            monitor runs this on every pass
 #   preview --job-id <id>    print who would be included and who would miss the
 #                            recording, so the host sees it before pressing
 #
@@ -829,19 +832,25 @@ def _handle_guest_added(db_path, job, group, payload):
         return {"action": "refused", "guest_added": False,
                 "reason": "the roundtable group is %s" % state}
     guests = _guest_speakers(db_path, job_id)
-    if not contact_id:
-        contact_id = _upsert_contact(job, display_name, email, phone)
+    max_guests = _positive_int(group.get("max_guests"))
     existing = None
     for speaker in guests:
-        if _clean(speaker.get("contact_id")) == contact_id:
+        if contact_id and _clean(speaker.get("contact_id")) == contact_id:
             existing = speaker
             break
-    max_guests = _positive_int(group.get("max_guests"))
     if existing is None and max_guests and len(guests) >= max_guests:
-        return {"action": "refused", "guest_added": False, "contact_id": contact_id,
-                "max_guests": max_guests,
+        # The full-table refusal happens before the Convert and Flow contact
+        # write, so a refused guest never leaves an orphan contact behind.
+        return {"action": "refused", "guest_added": False,
+                "contact_id": contact_id or None, "max_guests": max_guests,
                 "reason": "the roundtable already holds the most guests it can have (%d)"
                           % max_guests}
+    if not contact_id:
+        contact_id = _upsert_contact(job, display_name, email, phone)
+        for speaker in guests:
+            if _clean(speaker.get("contact_id")) == contact_id:
+                existing = speaker
+                break
     speaker_id = _clean(existing.get("speaker_id")) if existing else ""
     if not speaker_id:
         out = _write_state(db_path, [
@@ -919,15 +928,14 @@ def cmd_event(args):
     return EXIT_OK
 
 
-def cmd_check(args):
-    db_path = _resolve_db_path(args.db_path)
-    job = _read_job(db_path, args.job_id)
+def _check_one(db_path, job_id, now):
+    """Apply the start rules for one job. Returns (exit code, result object)."""
+    job = _read_job(db_path, job_id)
     if job is None:
-        raise GroupError("job not found: %s" % args.job_id)
-    group = _read_group(db_path, args.job_id)
+        raise GroupError("job not found: %s" % job_id)
+    group = _read_group(db_path, job_id)
     if group is None:
-        raise GroupError("no roundtable group for job %s" % args.job_id)
-    now = _now()
+        raise GroupError("no roundtable group for job %s" % job_id)
     state = _clean(group.get("state")) or STATE_OPEN
     out = {"ok": True, "job_id": _clean(job.get("job_id")),
            "group_id": _clean(group.get("group_id")), "now": _iso(now),
@@ -935,14 +943,12 @@ def cmd_check(args):
     if state == STATE_STARTED or _clean(group.get("cast_frozen_at")):
         out.update(status="started", started=False, action="already_started",
                    cast_frozen_at=_clean(group.get("cast_frozen_at")) or None)
-        _emit(out)
-        return EXIT_OK
+        return EXIT_OK, out
     if state == STATE_CLOSED:
         out.update(status="closed", started=False, action="already_closed")
-        _emit(out)
-        return EXIT_OK
-    guests = _guest_speakers(db_path, args.job_id)
-    invitations = _read_invitations(db_path, args.job_id)
+        return EXIT_OK, out
+    guests = _guest_speakers(db_path, job_id)
+    invitations = _read_invitations(db_path, job_id)
     ready, missed, finished = _plan_cast(guests, invitations)
     min_guests = _required_ready_guests(group)
     deadline = _parse_ts(group.get("deadline_at"))
@@ -964,18 +970,72 @@ def cmd_check(args):
         out.update(started)
         started_ok = bool(started.get("started")) or started.get("action") == "already_started"
         out["status"] = STATE_STARTED if started_ok else "waiting"
-        _emit(out)
-        return EXIT_OK if started_ok else EXIT_ERROR
+        return (EXIT_OK if started_ok else EXIT_ERROR), out
     if deadline_passed:
         case = _open_host_case(db_path, job, len(ready), len(guests), min_guests)
         out.update(status="host_choice_needed", started=False,
                    action="case_opened" if case.get("opened") else "case_failed",
                    case=case)
-        _emit(out)
-        return EXIT_OK if case.get("opened") else EXIT_ERROR
+        return (EXIT_OK if case.get("opened") else EXIT_ERROR), out
     out.update(status="waiting", started=False, action="waiting")
+    return EXIT_OK, out
+
+
+def _waiting_job_ids(db_path):
+    """Every job that holds a roundtable group, in job id order."""
+    try:
+        rows = _rows(db_path, "SELECT DISTINCT job_id FROM podcast_groups ORDER BY job_id")
+    except GroupError as exc:
+        # An older database without the groups table has no waiting Roundtable.
+        if "no such table" in str(exc):
+            return []
+        raise
+    return [_clean(r.get("job_id")) for r in rows if _clean(r.get("job_id"))]
+
+
+def _check_waiting(db_path, now):
+    """Check every waiting Roundtable (group open, cast not frozen). Safe to
+    repeat: a started group is skipped on the next pass, and journey.py case
+    open reuses the open host-choice case instead of opening another one."""
+    results, failed = [], []
+    for job_id in _waiting_job_ids(db_path):
+        group = _read_group(db_path, job_id)
+        if group is None:
+            continue
+        state = _clean(group.get("state")) or STATE_OPEN
+        if state != STATE_OPEN or _clean(group.get("cast_frozen_at")):
+            continue
+        try:
+            rc, result = _check_one(db_path, job_id, now)
+        except GroupError as exc:
+            failed.append({"job_id": job_id, "error": _short(str(exc))})
+            continue
+        results.append(result)
+        if rc != EXIT_OK:
+            failed.append({
+                "job_id": job_id,
+                "error": _short(result.get("reason") or result.get("action")
+                                or "check failed"),
+            })
+    out = {"ok": not failed, "command": "check_waiting", "now": _iso(now),
+           "waiting_count": len(results), "failed_count": len(failed),
+           "checked": results, "failed": failed}
     _emit(out)
-    return EXIT_OK
+    return EXIT_OK if not failed else EXIT_ERROR
+
+
+def cmd_check(args):
+    db_path = _resolve_db_path(args.db_path)
+    now = _now()
+    if args.waiting:
+        if args.job_id:
+            raise UsageError("choose one of --job-id or --waiting")
+        return _check_waiting(db_path, now)
+    if not args.job_id:
+        raise UsageError("check needs --job-id or --waiting")
+    rc, out = _check_one(db_path, args.job_id, now)
+    _emit(out)
+    return rc
 
 
 def cmd_preview(args):
@@ -1005,7 +1065,7 @@ def cmd_preview(args):
     else:
         included = [_cast_entry(i, sp, finished) for i, sp in enumerate(ready, start=1)]
         missed_out = [_missed_entry(sp) for sp in missed]
-    min_guests = _positive_int(group.get("min_guests"))
+    min_guests = _required_ready_guests(group)
     deadline = _parse_ts(group.get("deadline_at"))
     out = {
         "ok": True,
@@ -1022,7 +1082,7 @@ def cmd_preview(args):
         "guest_count": len(guests),
         "ready_count": len(ready),
         "can_start": (state == STATE_OPEN and not frozen
-                      and min_guests > 0 and len(ready) >= min_guests),
+                      and len(ready) >= min_guests),
         "included": included,
         "missed": missed_out,
         "now": _iso(now),
@@ -1045,7 +1105,9 @@ def _build_parser():
     ev.add_argument("--payload", required=True, help="group event JSON file")
     ev.set_defaults(func=cmd_event)
     ck = sub.add_parser("check", help="apply the Roundtable start rules for one job")
-    ck.add_argument("--job-id", required=True)
+    ck.add_argument("--job-id", default=None)
+    ck.add_argument("--waiting", action="store_true",
+                    help="check every waiting roundtable group (open, cast not frozen)")
     ck.set_defaults(func=cmd_check)
     pv = sub.add_parser("preview", help="show who would be included and who would miss the recording")
     pv.add_argument("--job-id", required=True)
