@@ -13,8 +13,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import importlib.util
+import io
 import json
 import os
 import tempfile
@@ -628,6 +630,54 @@ class FacebookStepTests(_Case):
         text = " ".join([step["title"], step["does"], step["readback"], step["undo"]])
         self.assertIn("facebook.page", text)
         self.assertIn("facebook.lead_form", text)
+
+
+class PreviewRedactionTests(_Case):
+    """The preview prints no client email, location id or channel."""
+
+    def _run_preview(self, values):
+        path = os.path.join(self.dir, "sheet.json")
+        Path(path).write_text(json.dumps(values), encoding="utf-8")
+        out = io.StringIO()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = SF.main(["--values", path, "--receipts-dir", self.receipts])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_preview_hides_email_location_and_channel(self):
+        values = self._valid_sheet()
+        code, out, _err = self._run_preview(values)
+        self.assertEqual(code, SF.EXIT_OK)
+        self.assertNotIn(values["client"]["email"], out)
+        self.assertNotIn(values["client"]["location_id"], out)
+        for show in values["shows"]:
+            self.assertNotIn(show["expected_channel"], out)
+        self.assertIn("<client-email>", out)
+        self.assertIn("<location-id>", out)
+        self.assertIn("<SHOW_SLUG>:<CHANNEL_ID>", out)
+
+    def test_snapshot_detail_redacts_ledger_identifiers(self):
+        values = _values()
+        ledger_dir = os.path.join(self.dir, "ledger")
+        os.makedirs(ledger_dir)
+        detail = (
+            "snapshot push not accepted; import into location %s by hand for %s on channel %s"
+            % (
+                values["client"]["location_id"],
+                values["client"]["email"],
+                values["shows"][0]["expected_channel"],
+            )
+        )
+        Path(os.path.join(ledger_dir, values["client"]["slug"] + ".json")).write_text(
+            json.dumps({"steps": [{"step": "snapshot", "status": "PENDING", "detail": detail}]}),
+            encoding="utf-8",
+        )
+        with mock.patch.dict(os.environ, {"PODCAST_LEDGER_DIR": ledger_dir}):
+            printed = SF._snapshot_detail({"values": values})
+        self.assertNotIn(values["client"]["location_id"], printed)
+        self.assertNotIn(values["client"]["email"], printed)
+        self.assertNotIn(values["shows"][0]["expected_channel"], printed)
+        self.assertIn("<location-id>", printed)
 
 
 if __name__ == "__main__":

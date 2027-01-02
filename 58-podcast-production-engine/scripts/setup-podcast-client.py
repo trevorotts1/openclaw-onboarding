@@ -1944,7 +1944,7 @@ def _provision_ledger_note(values):
 
 
 def _snapshot_detail(ctx):
-    return _provision_ledger_note(ctx["values"])
+    return _redact_for_print(_provision_ledger_note(ctx["values"]), ctx["values"])
 
 
 # --------------------------------------------------------------------------- #
@@ -2460,7 +2460,34 @@ def _confirm_allowed(step, folder, values, fingerprint):
     return _provision_started_current(started, values, fingerprint)
 
 
-def _print_step_plan(steps, folder, index, fingerprint):
+def _redact_for_print(text, values):
+    """Replace the sheet's client email, location id and show channels so a
+    printed preview or handoff detail never carries them."""
+    client = values.get("client") or {}
+    replacements = []
+    email = str(client.get("email") or "").strip()
+    if email:
+        replacements.append((email, "<client-email>"))
+        if email.lower() != email:
+            replacements.append((email.lower(), "<client-email>"))
+    location = str(client.get("location_id") or "").strip()
+    if location:
+        replacements.append((location, "<location-id>"))
+    for show in values.get("shows") or []:
+        channel = str(show.get("expected_channel") or "").strip()
+        slug = str(show.get("slug") or "").strip()
+        if slug and channel:
+            replacements.append(("%s:%s" % (slug, channel), "<SHOW_SLUG>:<CHANNEL_ID>"))
+        if channel:
+            replacements.append((channel, "<channel-id>"))
+    out = str(text or "")
+    for needle, marker in replacements:
+        if needle:
+            out = out.replace(needle, marker)
+    return out
+
+
+def _print_step_plan(steps, folder, index, fingerprint, values):
     step = steps[index]
     receipt = _read_receipt(folder, step["id"]) if os.path.isdir(folder) else None
     if receipt and fingerprint and not _receipt_current(receipt, fingerprint):
@@ -2471,7 +2498,7 @@ def _print_step_plan(steps, folder, index, fingerprint):
     print("    state: %s" % state)
     print("    does: %s" % step["does"])
     if step.get("command"):
-        print("    command: %s" % " ".join(step["command"]))
+        print("    command: %s" % _redact_for_print(" ".join(step["command"]), values))
     print("    read-back: %s" % step["readback"])
     print("    undo: %s" % step["undo"])
 
@@ -2505,7 +2532,7 @@ def main(argv=None):
         )
         print("Ordered setup path, %d steps:" % len(steps))
         for index in range(len(steps)):
-            _print_step_plan(steps, folder, index, fingerprint)
+            _print_step_plan(steps, folder, index, fingerprint, values)
         print("Run with --apply --authorize-target <slug>:<location_id> to act.")
         return EXIT_OK
 

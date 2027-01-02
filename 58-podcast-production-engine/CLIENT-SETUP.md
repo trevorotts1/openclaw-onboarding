@@ -11,7 +11,9 @@ later authorized setup with the checked master and the alarm present.
 
 The engine never messages a guest. Every guest message is sent by Convert and
 Flow. This kit never restarts the OpenClaw gateway by hand and never prints a
-secret.
+secret. The preview prints no client email, no location id and no channel; the
+provision command is shown with placeholders such as `<client-email>`,
+`<location-id>` and `<SHOW_SLUG>:<CHANNEL_ID>`.
 
 ## 1. Files
 
@@ -238,7 +240,9 @@ placeholder such as TBD, na or unknown is refused the same way: "Enter the
 
 Without `--apply` the script validates the sheet locally, prints every step in
 order with its read-back and undo, and changes nothing. It makes no network
-call in preview.
+call in preview. The preview prints no client email, location id or channel:
+the provision command is shown with placeholders, so the output can be pasted
+into a ticket or log without carrying those identifiers.
 
 `--apply` requires a separate target authority, `--authorize-target
 <slug>:<location_id>`. It must equal the sheet's `client.slug` and
