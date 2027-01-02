@@ -80,6 +80,12 @@ CLIENT_NAME="${5:-}"
 EPISODE_TITLE="${6:-}"
 
 MAX_RETRIES="${FISH_TTS_ATTEMPTS_MAX:-2}"
+# Card F03/F27: at most 2 tries per segment; the env value can never raise it.
+if ! [[ "$MAX_RETRIES" =~ ^[0-9]+$ ]] || [[ "$MAX_RETRIES" -lt 1 ]]; then
+  MAX_RETRIES=2
+elif [[ "$MAX_RETRIES" -gt 2 ]]; then
+  MAX_RETRIES=2
+fi
 FISH_API_ENDPOINT="https://api.fish.audio/v1/tts"
 FISH_MP3_BITRATE="${FISH_MP3_BITRATE:-192}"
 PODCAST_LUFS_TARGET="${PODCAST_LUFS_TARGET:--15}"
@@ -362,17 +368,59 @@ def split_sentences(paragraph):
         pieces.append(tail)
     return [p for p in pieces if p]
 
+def hard_split(unit, limit):
+    # Split an over-cap sentence at whitespace only when bracket depth is zero
+    # and no paired word tag is open, so an emotion direction [..] or a word
+    # tag pair is never broken. An indivisible run stays whole (fail closed).
+    if blen(unit) <= limit:
+        return [unit]
+    pieces = []
+    rest = unit
+    while blen(rest) > limit:
+        depth, pair_open, last_break, byte_count, i = 0, False, -1, 0, 0
+        n = len(rest)
+        while i < n:
+            m = PAIR_TOKEN.match(rest, i)
+            if m:
+                pair_open = not m.group(0).startswith("</")
+                part = m.group(0)
+                byte_count += blen(part)
+                i = m.end()
+                if byte_count > limit:
+                    break
+                continue
+            ch = rest[i]
+            byte_count += blen(ch)
+            if ch == "[":
+                depth += 1
+            elif ch == "]":
+                depth = max(0, depth - 1)
+            if ch.isspace() and depth == 0 and not pair_open:
+                last_break = i
+            i += 1
+            if byte_count > limit:
+                break
+        if last_break <= 0:
+            pieces.append(rest)
+            return pieces
+        pieces.append(rest[:last_break].strip())
+        rest = rest[last_break:].lstrip()
+    if rest:
+        pieces.append(rest)
+    return [p for p in pieces if p]
+
 # Natural beats first: paragraphs separated by one or more blank lines.
 paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
 
-# Break any oversized paragraph down to sentence granularity.
+# Break any oversized paragraph down to sentence granularity, then hard-split
+# any sentence still over the byte cap without breaking an emotion tag.
 units = []
 for para in paragraphs:
     if blen(para) <= max_bytes:
         units.append(para)
     else:
         for sent in split_sentences(para):
-            units.append(sent)
+            units.extend(hard_split(sent, max_bytes))
 
 # Greedily pack units into segments under the byte cap, joining paragraph-level
 # units with a blank line so Fish keeps the natural pause between beats.

@@ -31,6 +31,10 @@ out=""
 prev=""
 for a in "$@"; do
   if [[ "$prev" == "-o" ]]; then out="$a"; fi
+  if [[ "$prev" == "-d" && "$a" == @* && -n "${FAKE_CURL_CAPTURE:-}" ]]; then
+    n=$(( $(ls "$FAKE_CURL_CAPTURE" 2>/dev/null | wc -l | tr -d ' ') + 1 ))
+    cp "${a#@}" "$FAKE_CURL_CAPTURE/payload-$n.json"
+  fi
   prev="$a"
 done
 if [[ "${FAKE_CURL_402:-0}" == "1" ]]; then
@@ -113,7 +117,7 @@ run_script() {
       FISH_AUDIO_VOICE_ID="fake-reference-id" \
       HOME="$WORK/home" \
       "$@" \
-      bash "$SCRIPT_UNDER_TEST" "$SCRIPT_FILE" "fake-reference-id" "drama-3" "$outfile" \
+      bash "$SCRIPT_UNDER_TEST" "${RUN_SCRIPT_FILE:-$SCRIPT_FILE}" "fake-reference-id" "drama-3" "$outfile" \
       > "$WORK/out.log" 2>&1
 }
 
@@ -198,22 +202,72 @@ else
   fi
 fi
 
-# --- Test 6: HTTP 402 stops at once with its own exit code, no retry ---
+# --- Test 6: HTTP 402 stops at once with its own exit code, no retry, and
+# FISH_TTS_ATTEMPTS_MAX=10 is clamped to the 2-try limit ---
 CREDIT_RC=0
-run_script "$WORK/credit.mp3" FAKE_CURL_402=1 || CREDIT_RC=$?
+run_script "$WORK/credit.mp3" FAKE_CURL_402=1 FISH_TTS_ATTEMPTS_MAX=10 || CREDIT_RC=$?
 if [[ "$CREDIT_RC" -eq 6 ]]; then
   if grep -q "FISH AUDIO CREDIT EXHAUSTED" "$WORK/out.log" \
+      && grep -q "attempt 1 of 2" "$WORK/out.log" \
       && [[ "$(grep -c 'attempt 1 of 2' "$WORK/out.log")" -eq 1 ]] \
-      && [[ "$(grep -c 'attempt 2 of 2' "$WORK/out.log")" -eq 0 ]]; then
-    echo "PASS: 402 exits 6 at once without a retry"
+      && [[ "$(grep -c 'attempt 2 of 2' "$WORK/out.log")" -eq 0 ]] \
+      && ! grep -q "of 10" "$WORK/out.log"; then
+    echo "PASS: 402 exits 6 at once without a retry and the retry env is clamped to 2"
   else
-    echo "FAIL: 402 exit code was 6 but a retry or wrong message was logged"
+    echo "FAIL: 402 exit code was 6 but a retry, unclamped limit or wrong message was logged"
     sed 's/^/    /' "$WORK/out.log"
     fail=1
   fi
 else
   echo "FAIL: 402 credit-out exited ${CREDIT_RC}, expected 6"
   sed 's/^/    /' "$WORK/out.log"
+  fail=1
+fi
+
+# --- Test 7: a long sentence over the byte cap splits outside emotion tags ---
+CAP="$WORK/captured"
+mkdir -p "$CAP"
+LONG_FILE="$WORK/long-sentence.txt"
+python3 - "$LONG_FILE" <<'PYEOF'
+import sys
+tag = "[warm and steady, like a friend telling a story]"
+body = " ".join("word%d" % i for i in range(40))
+text = ("%s Starting the long sentence %s <soft>quiet words inside the tag</soft>"
+        " and more words follow here without a full stop" % (tag, body))
+open(sys.argv[1], "w", encoding="utf-8").write(text + "\n")
+PYEOF
+SEG_RC=0
+RUN_SCRIPT_FILE="$LONG_FILE" run_script "$WORK/long.mp3" FAKE_CURL_CAPTURE="$CAP" FISH_MAX_SEGMENT_BYTES=100 || SEG_RC=$?
+if [[ "$SEG_RC" -ne 0 ]]; then
+  echo "FAIL: long sentence render exited $SEG_RC"
+  sed 's/^/    /' "$WORK/out.log"
+  fail=1
+elif python3 - "$CAP" <<'PYEOF'
+import json, os, sys
+d = sys.argv[1]
+files = sorted(os.listdir(d))
+assert len(files) > 1, files
+whole_tag_seen = False
+for name in files:
+    text = json.load(open(os.path.join(d, name), encoding="utf-8"))["text"]
+    assert len(text.encode("utf-8")) <= 100, (name, len(text.encode("utf-8")))
+    depth = 0
+    for ch in text:
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        assert depth >= 0, (name, text)
+    assert depth == 0, (name, text)
+    assert text.count("<soft>") == text.count("</soft>"), (name, text)
+    if "[warm and steady, like a friend telling a story]" in text:
+        whole_tag_seen = True
+assert whole_tag_seen, "the direction tag was broken across segments"
+PYEOF
+then
+  echo "PASS: long sentence splits under the byte cap without breaking emotion tags"
+else
+  echo "FAIL: long sentence split broke an emotion tag or the byte cap"
   fail=1
 fi
 
