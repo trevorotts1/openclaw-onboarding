@@ -43,8 +43,9 @@ One run of the workflow, traced node by node:
       dropped, and its state row is left untouched that run.
     - Coverage state is one of: `roster_unreadable`, `roster_empty`, `roster_partial:<parts>`
       (invalid rows, conflicting duplicates, missing known boxes, short of `expected_boxes`,
-      more rows than `expected_boxes`) or `ok`. A non-ok state is reported to the operator once
-      per distinct state, and recovery is reported once.
+      more rows than `expected_boxes`, or more valid boxes than the serial capacity) or `ok`.
+      A non-ok state is reported to the operator once per distinct state, and recovery is
+      reported once.
     - For each valid box it builds the one fixed, bounded command below and the interval tick
       id `<box_key>:<interval_id>`, where `interval_id = floor(now_ms / (every_minutes * 60000))`.
 5. `IF - box check item` sends box items to `Check-in - invoke fixed command`
@@ -86,14 +87,24 @@ new value). Two guards keep the mirror honest:
 
 The schedule trigger itself is every 5 minutes; it mirrors `monitor.every_minutes`.
 
-The per-box wait bound is derived, not typed into the roster:
-`wait_seconds = min(floor(every_minutes * 60 / 4), max(5, floor((every_minutes * 60 - 30) / expected_boxes)))`.
-At 5 minutes and 25 boxes that is 10 seconds per box, so the serial worst case stays inside one
-interval. The command wraps ssh in `timeout -k 2 <wait_seconds + 3>s`, sets
-`ConnectTimeout=min(wait_seconds, 8)`, and passes `--budget-seconds <wait_seconds>` so the box
-script answers inside the same bound. A dead box costs at most its bound and the run moves on.
-If the roster grows so large that `wait_seconds` falls below 5, the serial model no longer fits
-the interval; move check-ins to parallel lanes before enrolling more boxes.
+The per-box wait bound is derived, not typed into the roster. Let `boxes` be the number of
+valid roster boxes after dedupe. The `timeout -k 2 <wait_seconds + 3>s` wrapper can take
+`wait_seconds + 5` seconds per box (TERM at `wait_seconds + 3`, KILL 2 seconds later), and 30
+seconds are reserved for the rest of the run, so the plan allows
+`boxes * (wait_seconds + 5) <= every_minutes * 60 - 30`:
+
+    wait_seconds = min(floor(every_minutes * 60 / 4),
+                       floor((every_minutes * 60 - 30) / boxes) - 5)
+
+At 5 minutes and 25 boxes that is `min(75, floor(270 / 25) - 5) = 5` seconds per box, and the
+serial worst case is `25 * (5 + 5) = 250` seconds, inside the 300-second interval. The command
+sets `ConnectTimeout=min(wait_seconds, 8)` and passes `--budget-seconds <wait_seconds>` so the
+box script answers inside the same bound. A dead box costs at most its bound and the run moves
+on. The serial model has a hard enrollment cap: `wait_seconds` must be at least 5 seconds, so
+one five-minute run can check at most `floor((5 * 60 - 30) / (5 + 5)) = 27` boxes. When the
+valid roster has more boxes than the cap, the plan checks no box and reports
+`roster_partial:over_capacity=<boxes>_of_<cap>`; move check-ins to parallel lanes before
+enrolling more boxes.
 
 ## Private Data Tables (outside the boxes)
 
