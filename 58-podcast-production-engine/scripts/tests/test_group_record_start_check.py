@@ -192,9 +192,10 @@ class GroupRecordStartCheckTest(unittest.TestCase):
             "timeout_seconds": 30,
         }]), encoding="utf-8")
 
+        # The skipped task keeps its status written but the run is not good.
         first = self._run(_MONITOR, "run", "--tasks", tasks_path,
                           "--db-path", self.db, "--state-dir", self.state_dir)
-        self.assertEqual(first.returncode, 0, first.stderr or first.stdout)
+        self.assertEqual(first.returncode, 1, first.stderr or first.stdout)
         status = json.loads(first.stdout)
         task = status["tasks"]["roundtable_start_check"]
         self.assertIs(task["ok"], True, task)
@@ -211,7 +212,7 @@ class GroupRecordStartCheckTest(unittest.TestCase):
         # A second pass is safe: the check runs again and changes nothing.
         again = self._run(_MONITOR, "run", "--tasks", tasks_path,
                           "--db-path", self.db, "--state-dir", self.state_dir)
-        self.assertEqual(again.returncode, 0, again.stderr or again.stdout)
+        self.assertEqual(again.returncode, 1, again.stderr or again.stdout)
         self.assertIs(json.loads(again.stdout)["tasks"]["roundtable_start_check"]["ok"], True)
         group = self._query("SELECT * FROM podcast_groups WHERE job_id = ?", (job_id,))[0]
         self.assertEqual(group["cast_frozen_at"], frozen)

@@ -145,6 +145,37 @@ class MonitorRunStatusTest(unittest.TestCase):
         self.assertIn("exit 2", task["reason"])
         self.assertEqual(status["last_good_run"], "2027-01-01T00:00:00Z")
 
+    def test_failed_task_exits_nonzero_after_saving_status(self):
+        bad = self._script("bad_task.py", "import sys\nsys.exit(2)\n")
+        proc, status = self._run(
+            [{"name": "bad_task", "command": self._quote(bad), "timeout_seconds": 30}]
+        )
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        written = json.loads(
+            (self.root / "monitor-status.json").read_text(encoding="utf-8")
+        )
+        self.assertIs(written["tasks"]["bad_task"]["ok"], False)
+        self.assertEqual(written["last_run"], status["last_run"])
+
+    def test_skipped_task_exits_nonzero_after_saving_status(self):
+        proc, _status = self._run(
+            [{"name": "absent_task", "command": "script_not_installed_here.py --noop",
+              "timeout_seconds": 30}]
+        )
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        written = json.loads(
+            (self.root / "monitor-status.json").read_text(encoding="utf-8")
+        )
+        self.assertIs(written["tasks"]["absent_task"]["ok"], None)
+
+    def test_every_required_task_passing_exits_zero(self):
+        ok = self._script("ok_task.py", "import sys\nsys.exit(0)\n")
+        proc, status = self._run(
+            [{"name": "ok_task", "command": self._quote(ok), "timeout_seconds": 30}]
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(status["last_good_run"], status["last_run"])
+
     def test_skipped_task_blocks_recovery_alert_check(self):
         mon = _load_monitor()
         ok = self._script("ok_task.py", "import sys\nsys.exit(0)\n")

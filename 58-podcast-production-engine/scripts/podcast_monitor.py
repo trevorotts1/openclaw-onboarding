@@ -29,6 +29,9 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 EXIT_OK = 0
+# The status is saved before this exit: any required task that did not pass, or
+# a daily sweep that did not pass, makes the run exit nonzero.
+EXIT_TASK_FAILED = 1
 EXIT_USAGE = 3
 
 STATUS_FILENAME = "monitor-status.json"
@@ -949,7 +952,7 @@ def cmd_run(args):
         sys.stderr.write("podcast_monitor: could not write %s (%s)\n" % (status_path, exc))
         return EXIT_USAGE
     sys.stdout.write(serialized)
-    return EXIT_OK
+    return EXIT_OK if all_ok else EXIT_TASK_FAILED
 
 
 # ---------------------------------------------------------------------------
