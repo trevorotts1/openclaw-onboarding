@@ -9,7 +9,8 @@ F44. Commands:
                              and open a case of kind link_mismatch (exits 4 when held).
   record --payload <file>    handle a delivery_sent event: find the newest outbound message to
                              that contact on that channel from the 10 minutes before the event
-                             and save its reference and state with journey.py delivery record.
+                             that carries this episode's link, and save its reference and state
+                             with journey.py delivery record.
   refresh                    re-read the state of every delivery that is sent or unconfirmed
                              and less than 48 hours old.
   summary --job-id <id>      print one JSON object: guests_total, guests_reached, failed.
@@ -363,7 +364,24 @@ def _message_time(message):
         return None
     return _parse_iso(raw)
 
-def _candidate_messages(messages, contact_id, channel, start, end):
+def _message_text(message):
+    """The text the guest received: the body fields the provider returns."""
+    parts = []
+    for key in ("body", "message", "text", "html"):
+        value = message.get(key)
+        if isinstance(value, str) and value:
+            parts.append(value)
+    return "\n".join(parts)
+
+def _message_carries_link(message, link):
+    """True only when the sent message itself carries this episode's link."""
+    link = _clean(link)
+    if not link:
+        return False
+    return link in _message_text(message)
+
+def _candidate_messages(messages, contact_id, channel, start, end, link):
+    """Outbound messages to this contact on this channel that carry this episode's link."""
     out = []
     for message, conv_contact in messages:
         if _clean(message.get("direction")).lower() != "outbound":
@@ -378,11 +396,14 @@ def _candidate_messages(messages, contact_id, channel, start, end):
         ts = _message_time(message)
         if ts is None or ts < start or ts > end:
             continue
+        if not _message_carries_link(message, link):
+            continue
         out.append((ts, mid, message))
     return out
 
-def _newest_outbound(client, contact_id, channel, start, end):
-    candidates = _candidate_messages(_contact_messages(client, contact_id), contact_id, channel, start, end)
+def _newest_outbound(client, contact_id, channel, start, end, link):
+    candidates = _candidate_messages(_contact_messages(client, contact_id), contact_id,
+                                     channel, start, end, link)
     if not candidates:
         return None
     candidates.sort(key=lambda item: (item[0], item[1]))
@@ -607,9 +628,10 @@ def cmd_record(args):
     finally:
         conn.close()
     job_id = _clean(job.get("job_id"))
+    job_link = _clean(job.get("podbean_permalink"))
     client = _make_client(job.get("location_id"))
     lookback = _message_lookback()
-    found = _newest_outbound(client, contact_id, channel, at - lookback, at)
+    found = _newest_outbound(client, contact_id, channel, at - lookback, at, job_link)
     checked_at = _utcnow()
     if found is None:
         message_ref = ""
@@ -663,7 +685,8 @@ def cmd_refresh(args):
             if job_id not in job_cache:
                 conn = _open_db()
                 try:
-                    job_cache[job_id] = _job_row(conn, job_id, "job_id, location_id")
+                    job_cache[job_id] = _job_row(
+                        conn, job_id, "job_id, location_id, podbean_permalink")
                 except TrackerError:
                     job_cache[job_id] = None
                 finally:
@@ -672,6 +695,7 @@ def cmd_refresh(args):
             if job is None:
                 raise TrackerError("job not found for delivery")
             location_id = _clean(job.get("location_id"))
+            episode_link = _clean(job.get("podbean_permalink"))
             if location_id not in client_cache:
                 client_cache[location_id] = _make_client(location_id)
             client = client_cache[location_id]
@@ -683,13 +707,14 @@ def cmd_refresh(args):
                     if _message_id(message) == old_ref and _message_contact(message, conv_contact) == contact_id:
                         found = message
                         break
-                if found is None:
+                if found is None or not _message_carries_link(found, episode_link):
                     new_state = "unconfirmed"
                     new_reason = ""
                 else:
                     new_state, new_reason = _map_provider_state(found)
             else:
-                candidates = _candidate_messages(messages, contact_id, channel, at - lookback, at)
+                candidates = _candidate_messages(messages, contact_id, channel,
+                                                 at - lookback, at, episode_link)
                 if candidates:
                     candidates.sort(key=lambda item: (item[0], item[1]))
                     newest = candidates[-1]
