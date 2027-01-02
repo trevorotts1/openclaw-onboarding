@@ -961,17 +961,21 @@ def _run_provision(ctx):
     fingerprint = ctx.get("fingerprint") or _sheet_fingerprint(values)
     # Compare actual state first: if the roster already matches the sheet, the
     # provision is done and is never repeated.
+    roster_note = "roster read-back could not be read"
     try:
         rows = _roster_rows()
-        if not _readback_problems(rows, values):
+        problems = _readback_problems(rows, values)
+        if not problems:
             return "OK", "roster already matches the sheet; provision skipped"
-    except RosterError:
-        pass
+        roster_note = "; ".join(problems)
+    except RosterError as exc:
+        roster_note = str(exc)
     if _current_ok_receipt(folder, "provision", fingerprint):
         return (
             "OK",
             "operator reconciled this provision with a private receipt for this sheet "
-            "and master; the provisioner is not run again",
+            "and master and the provisioner is not run again; roster read-back now: "
+            + roster_note,
         )
     started = _read_receipt(folder, "provision.started")
     if _provision_started_current(started, values, fingerprint):
