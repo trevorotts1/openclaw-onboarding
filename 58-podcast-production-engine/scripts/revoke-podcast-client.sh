@@ -69,11 +69,14 @@ FLAGS:
   --tunnel-id <id>   Override the tunnel id (else read from the provision ledger, then the
                      Command Center CNAME). Also settable via PODCAST_TUNNEL_ID.
   --client-email <email>  TWO-SHOW MODEL: the client's roster email. When given (or
-                     derivable), step 10 revokes ALL podcast_publish_roster rows for
-                     that email (one row per show: a client may have a PERSONAL and an
-                     INTERVIEW show under BlackCEO's single Podbean host account),
-                     so no show can publish after revocation. Rows are flipped to
-                     good_standing=NO (kept for audit), never deleted.
+                     derivable), step 10 revokes the podcast_publish_roster rows that
+                     match this client's identity (email and last_name) AND the show
+                     channels the provision ledger records for this slug (one row per
+                     show: a client may have a PERSONAL and an INTERVIEW show under
+                     BlackCEO's single Podbean host account), so no show can publish
+                     after revocation. Zero or more than one match for a channel stops
+                     with a clear message. Rows are flipped to good_standing=NO (kept
+                     for audit), never deleted.
   --dry-run          Log mutations instead of applying them (canary preview).
   -h, --help         Show this help.
 
@@ -415,20 +418,27 @@ fi
 VERIFY_FAIL="0"
 
 # --------------------------------------------------------------------------- #
-# STEP 10: revoke ALL podcast_publish_roster rows for the client (TWO-SHOW MODEL).
+# STEP 10: revoke the podcast_publish_roster rows of THIS client (TWO-SHOW MODEL).
 # The roster holds ONE ROW PER SHOW (same email + last_name, a different Podbean
 # channel per show), so revoking only one row would leave the client's other show
-# able to publish. Rows are flipped to good_standing=NO and KEPT for audit; they
-# are never deleted (revocation must stay auditable and re-runnable). Runs in
-# edge-only mode too: the roster lives in n8n, not on the client box, so a dark
-# box is no reason to leave any show publishable. A row that cannot be revoked is
-# a FAILED revocation.
+# able to publish. One email can serve more than one client, so the email alone
+# never selects rows: each row must match the client's own identity (email and
+# last_name) AND the show channel this client slug was provisioned with (the
+# provision ledger facts show:<SHOW>). Zero matches or more than one match for a
+# channel stops the whole revocation with a clear message before any PATCH.
+# Rows are flipped to good_standing=NO and KEPT for audit; they are never deleted
+# (revocation must stay auditable and re-runnable). Runs in edge-only mode too:
+# the roster lives in n8n, not on the client box, so a dark box is no reason to
+# leave any show publishable. A row that cannot be revoked is a FAILED revocation.
 # --------------------------------------------------------------------------- #
 # T6-MARKER-BEGIN revoke_roster_rows
 revoke_roster_rows() {
   local roster_email="${CLIENT_EMAIL:-}"
-  if [ -z "$roster_email" ] && [ -f "$PLEDGER" ]; then
-    roster_email="$(jq -r '.facts.roster_email // empty' "$PLEDGER" 2>/dev/null)"
+  local roster_last="" roster_channels="" channel_lines=""
+  if [ -f "$PLEDGER" ]; then
+    [ -n "$roster_email" ] || roster_email="$(jq -r '.facts.roster_email // empty' "$PLEDGER" 2>/dev/null)"
+    roster_last="$(jq -r '.facts.roster_last_name // empty' "$PLEDGER" 2>/dev/null)"
+    channel_lines="$(jq -r '.facts // {} | to_entries[] | select(.key | startswith("show:")) | (.value // "")' "$PLEDGER" 2>/dev/null)"
   fi
   if [ -z "$roster_email" ]; then
     ledger_step "10-roster-revoke" "PENDING" "no client email given (pass --client-email <email>) or derivable; revoke the client's roster rows (all shows) manually in n8n before considering this client offboarded"
@@ -438,18 +448,26 @@ revoke_roster_rows() {
   roster_email="$(printf '%s' "$roster_email" | tr '[:upper:]' '[:lower:]')"
   ledger_fact "roster_email" "$roster_email"
 
+  roster_channels="$(printf '%s\n' "$channel_lines" | grep -v '^NOT-SUPPLIED$' | grep -v '^[[:space:]]*$' | sort -u)"
+  if [ -z "$roster_last" ] || [ -z "$roster_channels" ]; then
+    ledger_step "10-roster-revoke" "FAIL" "cannot select the roster rows for $roster_email: provision ledger ${PLEDGER:-<none>} has no roster_last_name or show:<SHOW> channel facts for this client; refusing to guess"
+    VERIFY_FAIL="1"
+    return 0
+  fi
+
   if [ "$DRY_RUN" = "1" ]; then
-    ledger_step "10-roster-revoke" "DRY-RUN" "would flip good_standing=NO on ALL roster rows for $roster_email (one row per show)"
+    ledger_step "10-roster-revoke" "DRY-RUN" "would flip good_standing=NO on the one roster row matching $roster_email, last_name $roster_last and channel $(printf '%s' "$roster_channels" | tr '\n' ' ') (one row per show)"
     return 0
   fi
   if [ -z "${N8N_API_URL:-}" ] || [ -z "${N8N_API_KEY:-}" ]; then
-    ledger_step "10-roster-revoke" "PENDING" "N8N_API_URL / N8N_API_KEY not set (key never printed); flip good_standing=NO on ALL roster rows for $roster_email in n8n before considering this client offboarded"
+    ledger_step "10-roster-revoke" "PENDING" "N8N_API_URL / N8N_API_KEY not set (key never printed); flip good_standing=NO on the roster rows for $roster_email, last_name $roster_last and channel $(printf '%s' "$roster_channels" | tr '\n' ' ') in n8n before considering this client offboarded"
     return 0
   fi
 
   # Read every row for this email (paged; the roster is small but never guess).
   local filt cursor="" page http
   local rows_file="$LEDGER_DIR/.t10-rows.jsonl"
+  local sel_file="$LEDGER_DIR/.t10-selected.jsonl"
   : > "$rows_file"
   filt="$(n8n_filter_json email "$roster_email")"
   while :; do
@@ -469,21 +487,47 @@ revoke_roster_rows() {
   done
   rm -f "$LEDGER_DIR/.t10-read.json"
 
-  local row_count revoked=0 kept=0
-  row_count="$(wc -l < "$rows_file" | tr -d ' ')"
-  if [ "${row_count:-0}" -eq 0 ]; then
-    rm -f "$rows_file"
-    ledger_step "10-roster-revoke" "OK" "no roster rows for $roster_email (nothing to revoke)"
+  # Select exactly one row per show channel. rows_file is JSONL: one row object
+  # per line, so each jq select addresses a single object. Match the full
+  # identity (email, last_name compared case-insensitively as the publish gate
+  # does) and the channel. Zero matches or more than one match for any channel
+  # stops the whole revocation before any PATCH.
+  local ln_lc ch n bad=""
+  ln_lc="$(printf '%s' "$roster_last" | tr '[:upper:]' '[:lower:]')"
+  : > "$sel_file"
+  while IFS= read -r ch; do
+    [ -n "$ch" ] || continue
+    n="$(jq -r --arg e "$roster_email" --arg ln "$ln_lc" --arg ch "$ch" '
+        select(((.email // "") | ascii_downcase) == $e
+          and ((.last_name // "") | ascii_downcase) == $ln
+          and ((.podbean_channel_id // "") | tostring) == $ch)
+        | .id' "$rows_file" 2>/dev/null | wc -l | tr -d ' ')"
+    if [ "${n:-0}" -eq 0 ]; then
+      bad="${bad}no roster row matches email ${roster_email}, last_name ${roster_last} and channel ${ch}; "
+    elif [ "${n:-0}" -gt 1 ]; then
+      bad="${bad}${n} roster rows match email ${roster_email}, last_name ${roster_last} and channel ${ch}; "
+    else
+      jq -c --arg e "$roster_email" --arg ln "$ln_lc" --arg ch "$ch" '
+        select(((.email // "") | ascii_downcase) == $e
+          and ((.last_name // "") | ascii_downcase) == $ln
+          and ((.podbean_channel_id // "") | tostring) == $ch)' "$rows_file" 2>/dev/null >> "$sel_file"
+    fi
+  done <<EOF_CH
+$roster_channels
+EOF_CH
+  if [ -n "$bad" ]; then
+    rm -f "$rows_file" "$sel_file"
+    ledger_step "10-roster-revoke" "FAIL" "${bad}refusing to change any roster row for $roster_email"
+    VERIFY_FAIL="1"
     return 0
   fi
 
-  # rows_file is JSONL: one row object per line, so the jq filters address a
-  # single object each (never array syntax).
-  local row_id row_channel row_standing pres phttp
+  local row_count revoked=0 kept=0 row_id row_channel row_standing pres phttp
+  row_count="$(wc -l < "$sel_file" | tr -d ' ')"
   while IFS= read -r row_id; do
     [ -n "$row_id" ] || continue
-    row_channel="$(jq -r --arg id "$row_id" 'select(.id == ($id | tonumber)) | .podbean_channel_id // ""' "$rows_file" 2>/dev/null | head -n1)"
-    row_standing="$(jq -r --arg id "$row_id" 'select(.id == ($id | tonumber)) | .good_standing // ""' "$rows_file" 2>/dev/null | head -n1)"
+    row_channel="$(jq -r --arg id "$row_id" 'select((.id | tostring) == $id) | .podbean_channel_id // ""' "$sel_file" 2>/dev/null | head -n1)"
+    row_standing="$(jq -r --arg id "$row_id" 'select((.id | tostring) == $id) | .good_standing // ""' "$sel_file" 2>/dev/null | head -n1)"
     if [ "$row_standing" = "NO" ]; then
       kept=$((kept+1))
       ledger_step "10-roster-revoke:row${row_id}" "OK" "already good_standing=NO (channel $row_channel)"
@@ -501,10 +545,10 @@ revoke_roster_rows() {
       ledger_step "10-roster-revoke:row${row_id}" "FAIL" "could not flip good_standing=NO (HTTP ${phttp:-0}, channel $row_channel); this show can still publish"
       VERIFY_FAIL="1"
     fi
-  done < <(jq -r '.id' "$rows_file" 2>/dev/null)
+  done < <(jq -r '.id' "$sel_file" 2>/dev/null)
 
-  rm -f "$rows_file"
-  ledger_step "10-roster-revoke" "OK" "$row_count row(s) for $roster_email: $revoked revoked, $kept already NO (all shows cut)"
+  rm -f "$rows_file" "$sel_file"
+  ledger_step "10-roster-revoke" "OK" "$row_count row(s) for $roster_email (last_name $roster_last): $revoked revoked, $kept already NO (all shows cut)"
 }
 # T6-MARKER-END revoke_roster_rows
 revoke_roster_rows
