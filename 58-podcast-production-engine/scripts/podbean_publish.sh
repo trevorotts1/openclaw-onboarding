@@ -695,12 +695,15 @@ proxy_media_probe() {
 # Build the webhook payload contract v2 JSON body (S58 spec Section 3). Never
 # sends a Podbean credential, a GHL token, an operator secret, or an episode
 # number ("Never sent" list, Section 3) - n8n computes the episode number
-# server-side from the roster-routed channel.
+# server-side from the roster-routed channel. When the request names a show
+# (--show-name) the body also carries show_slug for the channel guard's show
+# check; without a named show the field is omitted and older requests are
+# unchanged.
 build_proxy_payload() {
   python3 -c '
-import json, sys
+import json, re, sys
 (podcast_id, last_name, email, first_name, title, description, audio_url,
- image_url, publish_date, idem_key, speaker, source, episode_type) = sys.argv[1:14]
+ image_url, publish_date, idem_key, speaker, source, episode_type, show_name) = sys.argv[1:15]
 d = {
     "contract_version": "2",
     "podcast_id": podcast_id,
@@ -720,11 +723,16 @@ if first_name:
     d["client_first_name"] = first_name
 if speaker:
     d["speaker"] = speaker
+# Name the show so the publisher-side channel guard can verify the row binding;
+# omitted when the request names no show (older requests keep working).
+show_slug = re.sub(r"[^a-z0-9]+", "_", (show_name or "").strip().lower()).strip("_").upper()
+if show_slug:
+    d["show_slug"] = show_slug
 print(json.dumps(d))
 ' "$PODBEAN_PODCAST_ID" "$PODCAST_CLIENT_LAST_NAME" "$PODCAST_CLIENT_EMAIL" \
   "${PODCAST_CLIENT_FIRST_NAME:-}" "$FINAL_TITLE" "$DESCRIPTION" "$AUDIO_URL" \
   "$IMAGE_URL" "$PROXY_PUBLISH_DATE" "$JOB_ID" "${SPEAKER:-}" "skill58-step15" \
-  "${EPISODE_TYPE:-full}"
+  "${EPISODE_TYPE:-full}" "${CHANNEL_SHOW:-}"
 }
 
 # proxy_request URL BODY: POST BODY to URL with the shared header token. Sets

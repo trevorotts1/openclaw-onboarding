@@ -129,4 +129,56 @@ function load(f) { const w = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8
   assert.strictEqual(N['Idempotency  --  Mark Failed (Readback)'].parameters.columns.value.status, 'unknown');
   assert.ok(N['Respond  --  Publish Readback Failed'].parameters.responseBody.includes("outcome: 'unknown'"));
 }
+// Channel guard: an incomplete roster row holds only the client and show it
+// affects, and a request that names a show is checked against the row's show.
+{
+  const guardCode = fs.readFileSync(path.join(dir, 'publish-channel-guard.js'), 'utf8');
+  const runGuard = (body, rows) => new Function('$', '$input', guardCode)(
+    () => ({ first: () => ({ json: { body } }) }),
+    { all: () => rows.map(r => ({ json: r })) })[0].json;
+  const good = { email: 'a@b.co', last_name: 'Doe', podbean_channel_id: 'C1', good_standing: 'YES', notes: 'provisioned by provision-podcast-client.sh --show EDGE_TALK' };
+  const req = { podcast_id: 'C1', client_email: 'a@b.co', client_last_name: 'Doe' };
+  // Unrelated client's incomplete row does not hold this show.
+  const otherPartial = { email: 'other@x.co', last_name: 'Other', podbean_channel_id: '', good_standing: 'YES', notes: '' };
+  let v = runGuard({ ...req, show_slug: 'EDGE_TALK' }, [good, otherPartial]);
+  assert.strictEqual(v.channel_guard_passed, true, v.channel_guard_reason_detail);
+  assert.strictEqual(v.effective_channel_id, 'C1');
+  assert.strictEqual(v.channel_guard_show_checked, true);
+  // Older request without a show keeps working and says the show was not checked.
+  v = runGuard(req, [good, otherPartial]);
+  assert.strictEqual(v.channel_guard_passed, true);
+  assert.strictEqual(v.channel_guard_show_checked, false);
+  assert.ok(v.channel_guard_reason_detail.includes('not checked'));
+  // Same client's incomplete row for another show does not hold this show.
+  const sameClientOtherShow = { email: 'a@b.co', last_name: 'Doe', podbean_channel_id: '', good_standing: 'YES', notes: 'provisioned by provision-podcast-client.sh --show PERSONAL' };
+  v = runGuard({ ...req, show_slug: 'EDGE_TALK' }, [good, sameClientOtherShow]);
+  assert.strictEqual(v.channel_guard_passed, true, v.channel_guard_reason_detail);
+  // Same client's incomplete row with no show marker still holds this publish.
+  const sameClientUnknownShow = { email: 'a@b.co', last_name: 'Doe', podbean_channel_id: '', good_standing: 'YES', notes: '' };
+  v = runGuard({ ...req, show_slug: 'EDGE_TALK' }, [good, sameClientUnknownShow]);
+  assert.strictEqual(v.channel_guard_verdict, 'roster_partial');
+  v = runGuard(req, [good, sameClientUnknownShow]);
+  assert.strictEqual(v.channel_guard_verdict, 'roster_partial');
+  // An incomplete row that claims the proposed channel holds this request.
+  const claimsChannel = { email: '', last_name: 'Other', podbean_channel_id: 'C1', good_standing: 'YES', notes: '' };
+  v = runGuard(req, [otherPartial, claimsChannel]);
+  assert.strictEqual(v.channel_guard_verdict, 'roster_partial');
+  // It still refuses missing, unbound, duplicate and mismatched channels.
+  assert.strictEqual(runGuard({ ...req, podcast_id: '' }, [good]).channel_guard_verdict, 'channel_missing');
+  assert.strictEqual(runGuard({ ...req, podcast_id: 'C9' }, [good]).channel_guard_verdict, 'channel_unbound');
+  const dup = { ...good, email: 'z@z.co', last_name: 'Zed', notes: 'provisioned by provision-podcast-client.sh --show OTHER' };
+  assert.strictEqual(runGuard(req, [good, dup]).channel_guard_verdict, 'channel_duplicate');
+  const other = { email: 'z@z.co', last_name: 'Zed', podbean_channel_id: 'C1', good_standing: 'YES', notes: '' };
+  assert.strictEqual(runGuard(req, [other]).channel_guard_verdict, 'channel_mismatch');
+  assert.strictEqual(runGuard({ ...req, client_email: '' }, [good]).channel_guard_verdict, 'identity_missing');
+  assert.strictEqual(runGuard(req, [{ ...good, good_standing: 'NO' }]).channel_guard_verdict, 'not_in_good_standing');
+  // The show named in the request must match the row's show marker.
+  v = runGuard({ ...req, show_slug: 'PERSONAL' }, [good]);
+  assert.strictEqual(v.channel_guard_verdict, 'show_mismatch');
+  v = runGuard({ ...req, show_slug: 'EDGE_TALK' }, [{ ...good, notes: '' }]);
+  assert.strictEqual(v.channel_guard_verdict, 'show_mismatch');
+  v = runGuard({ ...req, show_slug: 'EDGE_TALK' }, [{ ...good, notes: 'provisioned by provision-podcast-client.sh --show PERSONAL' }]);
+  assert.strictEqual(v.channel_guard_verdict, 'show_mismatch');
+  assert.strictEqual(runGuard(req, []).channel_guard_verdict, 'roster_unavailable');
+}
 console.log('selftest_auditfix14: all checks passed');

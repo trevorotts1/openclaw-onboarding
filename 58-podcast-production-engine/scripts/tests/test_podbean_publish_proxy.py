@@ -963,6 +963,27 @@ class PodbeanPublishProxyTest(unittest.TestCase):
         self.assertEqual(len(self.mock.hits("/webhook/podbean-publish")), 0,
                          "a draft request must never reach the publish call")
 
+    def test_proxy_payload_names_the_show_only_when_the_request_does(self):
+        self._write_channel_secrets()
+        self.mock.route("/webhook/podbean-publish", [
+            (200, self._happy_body()), (200, self._happy_body()),
+        ])
+        proc = self._run(
+            self._mode_args("interview_style_podcast", "Edge Talk", "pd-show-slug-interview"),
+            env_extra=self._proxy_env(),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        req = self.mock.hits("/webhook/podbean-publish")[0]["body"]
+        self.assertEqual(req["show_slug"], "EDGE_TALK")
+        proc = self._run(
+            self._mode_args("personal_podcast_style", "", "pd-show-slug-personal"),
+            env_extra=self._proxy_env(),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        req = self.mock.hits("/webhook/podbean-publish")[1]["body"]
+        self.assertNotIn("show_slug", req,
+                         "a request that names no show must keep the older payload shape")
+
     def test_proxy_private_type_is_refused_and_never_publishes_publicly(self):
         # The publish-proxy contract has no type field and the workflow creates
         # a public episode, so a private or premium request must be refused
