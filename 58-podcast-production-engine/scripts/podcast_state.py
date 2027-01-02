@@ -1937,6 +1937,12 @@ def cmd_advance(conn, args):
         # QC revision increments the attempt counter (three-strike counter).
         if frm == "in_qc" and to_status == "writing":
             sets.append("attempt_count = attempt_count + 1")
+            # Going back to writing replaces the old script, quality and audio
+            # results and never reuses them. Frozen research, sizing and
+            # blueprint (steps 3-5) stay; the driver then re-emits draft,
+            # improvement, read-aloud and a fresh quality check.
+            sets.extend(["writing_model = NULL", "mp3_media_url = NULL",
+                         "mp3_media_key = NULL"])
 
         # Reaching complete stamps completed_at and purges the held payload.
         if to_status == "complete":
@@ -1945,6 +1951,14 @@ def cmd_advance(conn, args):
 
         vals.append(args.job_id)
         conn.execute(f"UPDATE podcast_jobs SET {', '.join(sets)} WHERE job_id = ?", vals)
+
+        if frm == "in_qc" and to_status == "writing":
+            for table in ("podcast_step_artifacts", "podcast_step_receipts"):
+                conn.execute(
+                    "DELETE FROM %s WHERE job_id = ? AND step IN ('6','7','8','9','11')"
+                    % table, (args.job_id,))
+            _append_event(conn, args.job_id, frm, to_status,
+                          "revision cleared the old script, quality and audio results")
 
         if float(args.cost_delta or 0.0) != 0.0:
             conn.execute(
