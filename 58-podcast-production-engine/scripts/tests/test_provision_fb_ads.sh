@@ -46,6 +46,8 @@ run_block() {
   source "$WORK/block.sh"
 }
 has_status() { grep -q "^$1|fb-ads-connect|" "$STEPS_FILE"; }
+# Returns true when the first argument's first occurrence precedes the second's.
+before() { [ "$(grep -bo -- "$1" "$STEPS_FILE" | head -1 | cut -d: -f1)" -lt "$(grep -bo -- "$2" "$STEPS_FILE" | head -1 | cut -d: -f1)" ]; }
 
 DRY_RUN="0"
 PODCAST_FB_ADS_READY="1"
@@ -92,5 +94,13 @@ run_block
 has_status "DRY-RUN" || { echo "FAIL: dry-run not DRY-RUN"; cat "$STEPS_FILE"; exit 1; }
 [ ! -s "$CALLS_FILE" ] || { echo "FAIL: activator called in dry-run"; cat "$CALLS_FILE"; exit 1; }
 echo "PASS: dry-run never calls the activator"
+
+# --- 7. the OFF checklist adds builder triggers before publishing -----------
+PODCAST_FB_ADS_READY="0"
+DRY_RUN="0"
+run_block
+has_status "PENDING" || { echo "FAIL: OFF state not PENDING"; cat "$STEPS_FILE"; exit 1; }
+before 'BEFORE publishing' 'fills + PUBLISHES' || { echo "FAIL: checklist publishes before triggers"; cat "$STEPS_FILE"; exit 1; }
+echo "PASS: OFF checklist adds triggers before publishing"
 
 echo "ALL fb-ads-connect checks passed"

@@ -159,6 +159,14 @@ class SelfTestCLITests(unittest.TestCase):
         )
         self.assertIn("ALL ASSERTIONS PASSED", result.stdout)
 
+class ChecklistOrderTests(unittest.TestCase):
+    """The checklist adds the builder triggers before the publish step (F59)."""
+
+    def test_trigger_step_precedes_publish_step(self):
+        text = ACT.CHECKLIST
+        self.assertIn("Facebook Lead Form TRIGGER", text)
+        self.assertLess(text.index("BEFORE publishing"), text.index("--execute"))
+
 class RequiredIdsTests(unittest.TestCase):
     """--execute must refuse before any write unless every required id is supplied."""
 

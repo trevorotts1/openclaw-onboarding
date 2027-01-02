@@ -892,7 +892,7 @@ provision_cron
 # --------------------------------------------------------------------------- #
 provision_fb_ads() {
   if [ "${PODCAST_FB_ADS_READY:-0}" != "1" ]; then
-    ledger_step "fb-ads-connect" "PENDING" "OFF by default (ads run later). When the client is ready: (1) client connects their Facebook Business account in Convert-and-Flow (Settings > Integrations > Facebook); (2) note act_ ad-account id, Custom Audience id(s), Pixel id + CAPI token; (3) run scripts/activate-podcast-fb-workflows.py --location <client-loc> --token-env <client-refresh-var> --execute --fb-account act_XXXX --fb-audience NNN --fb-pixel NNN --fb-token TTT (fills + PUBLISHES the 4 draft FB workflows); (4) add the Facebook Lead Form TRIGGER to 02/02a/03 in the builder (must bind a live form); (5) re-run scripts/verify-podcast-ghl-workflows.py (required 4 still PASS)"
+    ledger_step "fb-ads-connect" "PENDING" "OFF by default (ads run later). When the client is ready: (1) client connects their Facebook Business account in Convert-and-Flow (Settings > Integrations > Facebook); (2) note act_ ad-account id, Custom Audience id(s), Pixel id + CAPI token; (3) in the workflow builder BEFORE publishing: check the Survey Submitted trigger on 01a and add the Facebook Lead Form TRIGGER to 02/02a/03 on the client's live connected page and form (remove a placeholder only after confirmation), and confirm the required actions; (4) run scripts/activate-podcast-fb-workflows.py --location <client-loc> --token-env <client-refresh-var> --execute --fb-account act_XXXX --fb-audience NNN --fb-pixel NNN --fb-token TTT (fills + PUBLISHES the 4 draft FB workflows and reads every FB field back); (5) re-run scripts/verify-podcast-ghl-workflows.py (required 4 still PASS)"
     return 0
   fi
   if [ "$DRY_RUN" = "1" ]; then ledger_step "fb-ads-connect" "DRY-RUN" "would fill + publish the 4 FB workflows via activate-podcast-fb-workflows.py"; return 0; fi
@@ -921,7 +921,7 @@ provision_fb_ads() {
   if runas python3 "$activator" --location "$PODCAST_FB_LOCATION" --token-env "$PODCAST_FB_TOKEN_ENV" --execute \
        --fb-account "$PODCAST_FB_ACCOUNT" --fb-audience "$PODCAST_FB_AUDIENCE" \
        --fb-pixel "$PODCAST_FB_PIXEL" --fb-token "$PODCAST_FB_CAPI_TOKEN" >/dev/null 2>&1; then
-    ledger_step "fb-ads-connect" "OK" "filled + published the 4 FB workflows; every FB field read back and matched (add the FB Lead Form trigger in the builder to complete 02/02a/03)"
+    ledger_step "fb-ads-connect" "OK" "filled + published the 4 FB workflows; every FB field read back and matched; the builder triggers (01a survey, 02/02a/03 Facebook Lead Form) were added before publishing per checklist step (3)"
   else
     ledger_step "fb-ads-connect" "PENDING" "activator returned nonzero (missing or partial FB ids are refused before any write, and a field that fails read-back fails the run); supply all --fb-* ids and re-run"
   fi

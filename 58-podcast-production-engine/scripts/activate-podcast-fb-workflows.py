@@ -14,8 +14,8 @@ Facebook fields with the client's real ids and PUBLISHES (activates) the four wo
 PREREQUISITE (done by the client in the GHL UI, NOT here): connect the Facebook Business
 account under Settings -> Integrations, then note the ad-account id (act_...), the Custom
 Audience id(s), and the Pixel id + Conversions API access token. The Facebook Lead Form
-TRIGGER (which page/form fires 02/02a/03) is added in the workflow builder because it must
-select a live connected form -- see the printed checklist.
+TRIGGER (which page/form fires 02/02a/03) is added in the workflow builder BEFORE
+publishing because it must select a live connected form -- see the printed checklist.
 
 ROUTE (GU-015 / GU-004 sections 2.5, 3.2, 5.7): the read route is chosen EXPLICITLY and
 recorded. When the public status/definition adapter's capability is enabled for this
@@ -339,12 +339,15 @@ PER-CLIENT FACEBOOK-ADS CONNECT CHECKLIST (do these in order):
      Settings -> Integrations -> Facebook -> Connect. They authorize their OWN account.
   2. In the connected account, note: ad-account id (act_...), the Custom Audience id(s)
      for retargeting/lookalike, and the Pixel id + Conversions API access token.
-  3. Re-run this script with --execute and the real ids:
+  3. In the workflow builder, BEFORE publishing: check the Survey Submitted trigger on
+     01a, and add the Facebook Lead Form TRIGGER to 02 / 02a / 03 (select the client's
+     live connected page and form). Remove a trigger placeholder only after confirming
+     the trigger is bound; it cannot be scripted because it must bind to a live form.
+     Confirm the required actions on each of the four workflows.
+  4. Re-run this script with --execute and the real ids:
        --fb-account act_XXXX --fb-audience 12345 --fb-pixel 67890 --fb-token TTT
-     (it fills the blank Facebook fields and PUBLISHES the four workflows).
-  4. In the workflow builder, add the Facebook Lead Form TRIGGER to 02 / 02a / 03
-     (select the client's live connected Lead Form). It cannot be scripted because it
-     must bind to a live form; the workflows are otherwise fully wired and published.
+     (it fills the blank Facebook fields, PUBLISHES the four workflows, and reads every
+     field back).
   5. Re-run scripts/verify-podcast-ghl-workflows.py and confirm the required 4 still PASS.
 """
 
