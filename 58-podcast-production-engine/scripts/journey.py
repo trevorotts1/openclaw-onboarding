@@ -1214,9 +1214,9 @@ def _next_action(job):
 
 
 def _judge_result(conn, job_id, steps, arts, rank_value):
-    if rank_value >= STAGE_RANK["generating_art"]:
-        return "recorded"
-    if "9" in steps or arts.get("9"):
+    # A reached artwork/audio rank does not prove the judge passed: the step 9
+    # artifact must carry an explicit passing verdict.
+    if rank_value >= STAGE_RANK["generating_art"] or "9" in steps or arts.get("9"):
         content = _judge_artifact_content(conn, job_id)
         if isinstance(content, dict):
             for key in ("pass", "passed", "ok"):
@@ -1229,7 +1229,8 @@ def _judge_result(conn, job_id, steps, arts, rank_value):
                     return "pass"
                 if word in ("fail", "failed", "blocked"):
                     return "fail"
-        return "recorded"
+        if "9" in steps or arts.get("9"):
+            return "recorded"
     return "pending"
 
 
@@ -1500,7 +1501,7 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
         "last_finished_writing_step_name": STEP_NAMES.get(last_writing) if last_writing else None,
         "judge_result": judge, "cover_status": cover_status,
     }
-    writing_ok = writing_done and judge in ("recorded", "pass") and cover_done
+    writing_ok = writing_done and judge == "pass" and cover_done
     if status == "failed" and (fs is None or fs <= 10):
         ev = {"proof": "job_failed", "failed_step": job.get("failed_step"),
               "attempt_count": job.get("attempt_count"),
@@ -1540,10 +1541,10 @@ def _derive_job_rows(conn, b, entity, ctx, prev_rows, live_minutes):
                     next_step = step
                     break
             expected = "step %s %s" % (next_step, STEP_NAMES.get(next_step, ""))
-        elif judge == "pending":
-            expected = "step 9 Quality control (episode gate)"
         elif judge == "fail":
             expected = "repair writing after quality control (step 9)"
+        elif judge != "pass":
+            expected = "step 9 Quality control (episode gate)"
         else:
             expected = "step 10 Cover art"
         ev = dict(writing_ev)
