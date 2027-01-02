@@ -729,3 +729,32 @@ def test_scheduled_publish_receipt_without_permalink_waits_instead_of_holding(tm
     assert rc == d.EXIT_OK
     assert out.get("scheduled") is True and out["step"] is None
     assert "held" not in out
+
+
+def test_failed_verdict_sends_revision_and_allows_step_nine_again(tmp_path, capsys):
+    import argparse
+    env = dict(os.environ, PODCAST_ENGINE_STATE_DIR=str(tmp_path / "state"))
+    db, job = _create(tmp_path)
+    for target in ("researching", "writing", "in_qc"):
+        _state(db, "advance", "--job-id", job, "--to", target, env=env)
+    mech = _mech_file(tmp_path, {"pass": True, "failures": []})
+    scores = _ten_scores(9)
+    scores["delivery_craft"] = 7
+    judge = _judge_file(tmp_path, {"pass": False, "rubric": scores, "issues": []})
+    first = json.loads(_driver(db, "record-qc", "--job-id", job, "--mechanical",
+                               mech, "--judge", judge, env=env).stdout)
+    assert first["pass"] is False and first["attempt"] == 1
+    os.environ["PODCAST_ENGINE_STATE_DIR"] = str(tmp_path / "state")
+    try:
+        rc = d.cmd_next(argparse.Namespace(job_id=job, db_path=str(db), json=True))
+        failed = json.loads(capsys.readouterr().out)
+        assert rc == d.EXIT_OK
+        assert failed["step"] is None and failed["advance_to"] == "writing"
+        assert failed["qc_verdict"] == "fail"
+        _state(db, "advance", "--job-id", job, "--to", "writing", env=env)
+        _state(db, "advance", "--job-id", job, "--to", "in_qc", env=env)
+        rc = d.cmd_next(argparse.Namespace(job_id=job, db_path=str(db), json=True))
+        fresh = json.loads(capsys.readouterr().out)
+    finally:
+        os.environ.pop("PODCAST_ENGINE_STATE_DIR", None)
+    assert rc == d.EXIT_OK and fresh["step"] == 9

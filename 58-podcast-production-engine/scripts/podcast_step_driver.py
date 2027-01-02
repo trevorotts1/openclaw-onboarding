@@ -1923,6 +1923,21 @@ def _qc_verdict_passed(verdict) -> bool:
     return True
 
 
+def _current_attempt_verdict(verdict, row: dict):
+    """The verdict only when it belongs to the job's current QC attempt."""
+    if not isinstance(verdict, dict):
+        return None
+    attempt = verdict.get("attempt")
+    if isinstance(attempt, int) and not isinstance(attempt, bool) and attempt > 0:
+        try:
+            expected = int(row.get("attempt_count") or 0) + 1
+        except (TypeError, ValueError):
+            expected = 1
+        if attempt != expected:
+            return None
+    return verdict
+
+
 def _qc_blocked_note(verdict) -> str:
     if verdict is None:
         return "Step 9 quality verdict has not been recorded yet"
@@ -1999,7 +2014,8 @@ def _verify_outputs(ps, db_path, job_id, row):
         # loud with the REAL state instead of a silent VERIFY PASS.
         raise BlockedTransitionError(off[0])
     if status == "in_qc" or status in _QC_POST_STATUSES:
-        verdict = _latest_qc_verdict(ps, db_path, job_id)
+        verdict = _current_attempt_verdict(
+            _latest_qc_verdict(ps, db_path, job_id), dict(row))
         if not _qc_verdict_passed(verdict):
             raise BlockedTransitionError(
                 "cannot advance %s -> %s: Step 9 quality verdict has not passed (%s)"
@@ -2352,6 +2368,8 @@ def cmd_record_qc(args) -> int:
             verdict["gate_mismatch"] = "attempt gate ACCEPTED a failing verdict"
     verdict["recorded_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     existing = _qc_verdict_kind_count(ps, db_path, args.job_id)
+    if not isinstance(verdict.get("attempt"), int) or verdict.get("attempt") < 1:
+        verdict["attempt"] = existing + 1
     kind = _QC_VERDICT_KINDS if existing == 0 else "%s-%d" % (_QC_VERDICT_KINDS, existing + 1)
     verdict_path = work_dir / "step-9-qc-verdict.json"
     verdict_path.write_text(json.dumps(verdict, ensure_ascii=False), encoding="utf-8")
@@ -2695,7 +2713,8 @@ def cmd_next(args) -> int:
 
     status = str(row.get("status") or "")
     if status == "in_qc":
-        verdict = _latest_qc_verdict(ps, db_path, args.job_id)
+        verdict = _current_attempt_verdict(
+            _latest_qc_verdict(ps, db_path, args.job_id), row)
         if verdict is not None:
             if _qc_verdict_passed(verdict):
                 note = (
@@ -2749,7 +2768,8 @@ def cmd_next(args) -> int:
                 print("  %s" % note)
             return EXIT_OK if advance_to else EXIT_REFUSED
     if status in _QC_POST_STATUSES:
-        verdict = _latest_qc_verdict(ps, db_path, args.job_id)
+        verdict = _current_attempt_verdict(
+            _latest_qc_verdict(ps, db_path, args.job_id), row)
         if not _qc_verdict_passed(verdict):
             note = (
                 "Step 9 quality verdict has not passed for job %s: %s. No Step 10 "
