@@ -87,6 +87,9 @@ MESSAGE_MAX_CHARS = 400
 # allowance numbers mirror podcast_monitor.py's own timeouts.
 ALERT_DEDUP_ALLOWANCE_SECONDS = 30
 DAILY_SWEEP_FALLBACK_SECONDS = 120
+# podcast_monitor.py also runs its in-code roundtable start check, outside
+# monitor-tasks.json, with the same 120-second timeout.
+ROUNDTABLE_CHECK_ALLOWANCE_SECONDS = 120
 DEFAULT_MAX_BUDGET_SECONDS = 3600
 
 # The only monitor task scripts this check-in will let podcast_monitor.py run.
@@ -317,7 +320,9 @@ def _load_monitor_tasks():
         return None, "monitor-tasks.json has no tasks"
     daily = (journey_timeout if journey_timeout is not None
              else float(DAILY_SWEEP_FALLBACK_SECONDS))
-    task_budget = int(math.ceil(total_timeout + daily + ALERT_DEDUP_ALLOWANCE_SECONDS)) + 1
+    task_budget = int(math.ceil(
+        total_timeout + daily + ROUNDTABLE_CHECK_ALLOWANCE_SECONDS
+        + ALERT_DEDUP_ALLOWANCE_SECONDS)) + 1
     return {"names": names, "blocked": blocked,
             "task_budget_seconds": task_budget}, None
 
@@ -542,7 +547,13 @@ def cmd_tick(args):
         tasks_out = {}
         missing_tasks = []
         failed_tasks = []
-        for name in tasks_cfg["names"]:
+        # The monitor also reports its in-code roundtable check; keep every
+        # task it reports so a failed one can never read as healthy.
+        reported_names = list(tasks_cfg["names"])
+        for extra in status_tasks:
+            if isinstance(extra, str) and extra not in reported_names:
+                reported_names.append(extra)
+        for name in reported_names:
             entry = status_tasks.get(name)
             if not isinstance(entry, dict):
                 missing_tasks.append(name)
@@ -573,8 +584,11 @@ def cmd_tick(args):
             if ok is not True:
                 failed_tasks.append(name)
 
+        daily = raw.get("daily") if status_ok else None
+        daily_ok = (not isinstance(daily, dict)) or daily.get("ok") is True
         healthy = bool(
-            status_ok and fresh and tasks_cfg["names"] and not missing_tasks and not failed_tasks
+            status_ok and fresh and daily_ok and tasks_cfg["names"]
+            and not missing_tasks and not failed_tasks
         )
 
         undelivered_raw = _read_json(undelivered_path, [])

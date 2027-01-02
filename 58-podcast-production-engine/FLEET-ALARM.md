@@ -168,14 +168,17 @@ What the script does for one tick:
 - Runs the monitor with a child budget of `max(2, budget - 1)` seconds so the answer leaves the
   box before the transport timeout. When `--budget-seconds` is omitted the budget is the whole
   monitor allowance: the sum of the configured task `timeout_seconds` plus the daily sweep
-  timeout plus the alert allowance (30 seconds) plus one second. For the shipped seven
-  120-second tasks that is `7 * 120 + 120 + 30 + 1 = 991` seconds, so the child timeout
-  (`990` seconds) covers the tasks, the daily sweep and alert processing without killing a task
+  timeout plus the in-code roundtable start check (120 seconds) plus the alert allowance
+  (30 seconds) plus one second. For the shipped seven 120-second tasks that is
+  `7 * 120 + 120 + 120 + 30 + 1 = 1111` seconds, so the child timeout (`1110` seconds) covers
+  the tasks, the roundtable check, the daily sweep and alert processing without killing a task
   mid-run.
 - Reads `monitor-status.json` and `alert-undelivered.json` beside the job database. It decides
   health from `monitor-status.json`, not from the monitor's exit code: `last_run` must parse and
   be at or after the start of the current interval (fresh), every task in `config/monitor-tasks.json`
-  must be present with `ok: true`, and no task may be failed (`ok: false`) or skipped (`ok: null`).
+  must be present with `ok: true`, every other task the monitor reports (its roundtable start
+  check) must also be `ok: true`, the daily sweep (when reported) must be `ok: true`, and no task
+  may be failed (`ok: false`) or skipped (`ok: null`).
   A timely answer that fails this is `status: unhealthy`, `ok: false`, never a healthy check.
 - Answers one JSON object with only: `schema`, `status`, `ok`, `tick`, `box_key`, `ran_monitor`,
   `run_note`, `monitor_exit`, `last_run`, `fresh`, `last_good_run`, `tasks` (per task `ok`,

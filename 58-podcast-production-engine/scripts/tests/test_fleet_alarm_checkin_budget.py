@@ -65,7 +65,11 @@ class FleetAlarmCheckinBudgetTest(unittest.TestCase):
         self.assertIsNone(err)
         total = sum(float(t["timeout_seconds"]) for t in self.tasks)
         self.assertGreaterEqual(cfg["task_budget_seconds"], total + 1)
-        self.assertEqual(cfg["task_budget_seconds"], 991)
+        self.assertEqual(cfg["task_budget_seconds"], 1111)
+        self.assertEqual(cfg["task_budget_seconds"],
+                         int(total + CH.DAILY_SWEEP_FALLBACK_SECONDS
+                             + CH.ROUNDTABLE_CHECK_ALLOWANCE_SECONDS
+                             + CH.ALERT_DEDUP_ALLOWANCE_SECONDS) + 1)
 
     def test_default_tick_budget_covers_task_timeouts(self):
         stamp = "2027-01-01T12:00:00Z"
@@ -97,7 +101,49 @@ class FleetAlarmCheckinBudgetTest(unittest.TestCase):
         task_total = sum(float(t["timeout_seconds"]) for t in self.tasks)
         self.assertEqual(len(timeouts), 1)
         self.assertGreaterEqual(timeouts[0], task_total)
-        self.assertEqual(timeouts[0], 990)
+        self.assertEqual(timeouts[0], 1110)
+
+    def _tick(self, status):
+        stamp = "2027-01-01T12:00:00Z"
+        self._write("fleet-alarm-enrollment.json", {"box_key": "box-1", "client_key": "client-1"})
+        self._write("monitor-checkin-state.json", {
+            "tick_ids": [], "last_interval": "1", "last_interval_tick": "old",
+            "updated_at": stamp,
+        })
+        self._write("monitor-status.json", status)
+        self._write("alert-undelivered.json", [])
+        buf = io.StringIO()
+        with mock.patch.object(CH.subprocess, "run",
+                               lambda cmd, **kw: mock.Mock(returncode=0)):
+            with mock.patch.dict(os.environ, {"PODCAST_DB_PATH": self.db_path}):
+                with contextlib.redirect_stdout(buf):
+                    code = CH.main(["tick", "--box-key", "box-1", "--tick", "tick-1"])
+        self.assertEqual(code, CH.EXIT_OK, buf.getvalue())
+        return json.loads(buf.getvalue().strip().splitlines()[-1])
+
+    def _good_status(self, stamp="2027-01-01T12:00:00Z"):
+        tasks = {t["name"]: {"ok": True, "last_success": stamp, "reason": "ok"}
+                 for t in self.tasks}
+        tasks["roundtable_start_check"] = {"ok": True, "last_success": stamp, "reason": "ok"}
+        return {"last_run": stamp, "last_good_run": stamp, "tasks": tasks,
+                "daily": {"ok": True, "reason": "ok"}}
+
+    def test_failed_roundtable_task_makes_answer_unhealthy(self):
+        status = self._good_status()
+        status["tasks"]["roundtable_start_check"] = {
+            "ok": False, "last_success": None, "reason": "check failed"}
+        answer = self._tick(status)
+        self.assertEqual(answer["status"], "unhealthy")
+        self.assertIs(answer["ok"], False)
+        self.assertIn("roundtable_start_check", answer["failed_tasks"])
+        self.assertIs(answer["tasks"]["roundtable_start_check"]["ok"], False)
+
+    def test_failed_daily_sweep_makes_answer_unhealthy(self):
+        status = self._good_status()
+        status["daily"] = {"ok": False, "reason": "sweep failed"}
+        answer = self._tick(status)
+        self.assertEqual(answer["status"], "unhealthy")
+        self.assertIs(answer["ok"], False)
 
 
 if __name__ == "__main__":
