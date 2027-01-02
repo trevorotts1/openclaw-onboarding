@@ -86,7 +86,7 @@ field: `credential_references` holds names and references only.
 | --- | --- | --- |
 | `client.slug` | The client slug used by `podcast-intake-<slug>` | lowercase `[a-z0-9-]`, 2 to 41 chars, starts alphanumeric |
 | `client.email` | One client email for the roster | lowercased; must be an email address |
-| `client.last_name` | Client last name for the roster identity pair | nonblank; the pair is never email alone |
+| `client.last_name` | Client last name for the roster identity pair | nonblank; the pair is never email alone; passed to the provisioner as `PODCAST_CLIENT_LAST_NAME` so the roster row carries it |
 | `client.time_zone` | IANA time zone, for example `America/New_York` | must resolve |
 | `client.box_slug` | The box key for the fleet alarm | same slug rule |
 | `client.location_id` | The Convert and Flow location that receives this client | 10 to 64 chars `[A-Za-z0-9_-]`; never an ambient default |
@@ -342,6 +342,10 @@ non-200 is an error, never an empty list). Refuses before provisioning when:
 Exact command the script runs:
 
     bash 58-podcast-production-engine/scripts/provision-podcast-client.sh <slug> <client-email> <time-zone> --location-id <location-id> --show <SHOW_SLUG>:<CHANNEL_ID> [--show <SHOW_SLUG>:<CHANNEL_ID>]
+
+Run with `PODCAST_CLIENT_LAST_NAME=<client.last_name>` in its environment.
+Without it the provisioner derives the roster last name from the email prefix
+and the roster read-back fails against the sheet `client.last_name`.
 
 The provisioner's STEP 0 requests the automated snapshot push into the
 explicit location, only when `--location-id` is given; the explicit value is

@@ -732,7 +732,7 @@ def _write_receipt(folder, step_id, record):
 # --------------------------------------------------------------------------- #
 # Running existing helpers (no shell; output kept private)
 # --------------------------------------------------------------------------- #
-def _run(cmd, timeout_seconds):
+def _run(cmd, timeout_seconds, env=None):
     try:
         proc = subprocess.run(
             cmd,
@@ -740,6 +740,7 @@ def _run(cmd, timeout_seconds):
             stderr=subprocess.STDOUT,
             text=True,
             timeout=timeout_seconds,
+            env=env,
         )
         return proc.returncode, proc.stdout or ""
     except FileNotFoundError:
@@ -799,10 +800,15 @@ def _run_provision(ctx):
     if missing:
         return "FAIL", missing
     cmd = ctx["provision_cmd"]
+    # The provisioner defaults the roster last_name to the email pre-@ part
+    # unless PODCAST_CLIENT_LAST_NAME is set; the read-back compares the sheet
+    # last name, so the sheet value must reach it.
+    env = os.environ.copy()
+    env["PODCAST_CLIENT_LAST_NAME"] = values["client"]["last_name"].strip()
     # Mark the start BEFORE the helper runs so a crash can never cause a second
     # snapshot push on retry.
     _write_receipt(folder, "provision.started", {"status": "STARTED", "command": cmd})
-    rc, out = _run(cmd, 3600)
+    rc, out = _run(cmd, 3600, env=env)
     _save_output(folder, "provision", out)
     if rc != 0:
         return "FAIL", "provision-podcast-client.sh exited %d; read the private receipt output" % rc
@@ -1719,8 +1725,9 @@ def build_steps(values):
             "title": "Run the existing provisioner with explicit values",
             "does": (
                 "Runs provision-podcast-client.sh with the explicit slug, email, time "
-                "zone, --location-id and one --show per show, then reads the roster back. "
-                "A provision that was already started is never run twice."
+                "zone, --location-id and one --show per show, and PODCAST_CLIENT_LAST_NAME "
+                "set to client.last_name so the roster rows carry the sheet last name, then "
+                "reads the roster back. A provision that was already started is never run twice."
             ),
             "command": provision_cmd,
             "readback": (
