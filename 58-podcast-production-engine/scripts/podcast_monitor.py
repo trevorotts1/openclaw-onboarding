@@ -2,11 +2,12 @@
 # =============================================================================
 # SKILL 58 - PODCAST PRODUCTION ENGINE :: FIVE-MINUTE MONITOR (F46)
 # -----------------------------------------------------------------------------
-# Runs the ordered tasks in config/monitor-tasks.json, once a day runs
-# journey.py sweep --with-leads and compares the day's totals, then groups
-# unhandled cases by client, show and cause and sends alerts through
-# alert-dedup.py. Writes monitor-status.json beside the job database, and
-# alert-undelivered.json beside the job database when a send fails.
+# Runs the ordered tasks in config/monitor-tasks.json, then the Roundtable
+# start check for every waiting roundtable (group_record.py check --waiting),
+# once a day runs journey.py sweep --with-leads and compares the day's totals,
+# then groups unhandled cases by client, show and cause and sends alerts
+# through alert-dedup.py. Writes monitor-status.json beside the job database,
+# and alert-undelivered.json beside the job database when a send fails.
 #
 # No scheduled job is created here. F47 turns the trigger on.
 # Stdlib only. Never messages a guest. Refuses to run as root.
@@ -28,6 +29,9 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 EXIT_OK = 0
+# The status is saved before this exit: any required task that did not pass, or
+# a daily sweep that did not pass, makes the run exit nonzero.
+EXIT_TASK_FAILED = 1
 EXIT_USAGE = 3
 
 STATUS_FILENAME = "monitor-status.json"
@@ -39,6 +43,13 @@ ALERT_DEDUP_TIMEOUT_SECONDS = 30
 # Fallback only when monitor-tasks.json has no journey task to borrow from.
 DEFAULT_SWEEP_TIMEOUT_SECONDS = 120
 REASON_MAX_CHARS = 200
+
+# The Roundtable start check runs for every waiting roundtable after the
+# configured tasks. It is wired here, not in monitor-tasks.json: the F47
+# check-in allows only its listed scripts to appear in that file.
+ROUNDTABLE_CHECK_NAME = "roundtable_start_check"
+ROUNDTABLE_CHECK_ARGV = ("group_record.py", "check", "--waiting")
+ROUNDTABLE_CHECK_TIMEOUT_SECONDS = 120
 
 DEFAULT_DB_REL = os.path.join(".openclaw", "podcast-engine", "podcast-engine.db")
 
@@ -107,6 +118,85 @@ def _parse_iso(value):
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+def _zone_from_config(cfg):
+    """Client time zone from a skill config dict (top level or podcast_engine)."""
+    if not isinstance(cfg, dict):
+        return ""
+    nodes = [cfg]
+    if isinstance(cfg.get("podcast_engine"), dict):
+        nodes.append(cfg["podcast_engine"])
+    for node in nodes:
+        holders = [node]
+        if isinstance(node.get("client"), dict):
+            holders.append(node["client"])
+        for holder in holders:
+            for key in ("time_zone", "timezone"):
+                value = holder.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+    return ""
+
+
+def _client_settings_zone():
+    """Client's IANA zone from client settings, else "" when none is recorded.
+
+    Sources: the skill config client.time_zone, then the provision ledger
+    facts.timezone for this box's PODCAST_CLIENT_SLUG.
+    """
+    path = (os.environ.get("PODCAST_ENGINE_CONFIG") or "").strip()
+    if not path:
+        for name in ("podcast-engine.yaml", "podcast-engine.yml",
+                     "podcast-engine.json", "config.yaml", "config.json"):
+            candidate = os.path.join(_skill_root(), "config", name)
+            if os.path.exists(candidate):
+                path = candidate
+                break
+    if path and os.path.exists(path):
+        if path.lower().endswith((".yaml", ".yml")):
+            try:
+                import yaml
+                with open(path, "r", encoding="utf-8") as fh:
+                    cfg = yaml.safe_load(fh)
+            except Exception:
+                cfg = None
+        else:
+            cfg = _read_json(path, None)
+        zone = _zone_from_config(cfg)
+        if zone:
+            return zone
+    slug = (os.environ.get("PODCAST_CLIENT_SLUG") or "").strip()
+    ledger_dir = (os.environ.get("PODCAST_PROVISION_LEDGER_DIR")
+                  or os.environ.get("PODCAST_LEDGER_DIR")
+                  or "/tmp/podcast-provision")
+    if slug and "/" not in slug and "\\" not in slug and slug not in (".", ".."):
+        ledger = _read_json(os.path.join(ledger_dir, slug + ".json"), {})
+        facts = ledger.get("facts") if isinstance(ledger, dict) else None
+        if isinstance(facts, dict) and isinstance(facts.get("timezone"), str):
+            return facts["timezone"].strip()
+    return ""
+
+
+def _client_timezone():
+    """The client's own IANA time zone from client settings, or None (box local)."""
+    name = (os.environ.get("PODCAST_CLIENT_TZ") or "").strip() or _client_settings_zone()
+    if not name:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(name)
+    except Exception:
+        sys.stderr.write(
+            "podcast_monitor: client time zone %r is not a known IANA zone; "
+            "using the box local day\n" % name
+        )
+        return None
+
+
+def _client_date(now_dt):
+    """The calendar date of now_dt in the client's own time zone when one is set."""
+    return now_dt.astimezone(_client_timezone()).date().isoformat()
 
 
 def _fmt_number(value):
@@ -295,7 +385,8 @@ def _run_one_task(task, script_dir, env, now_dt, lookback_since):
     else:
         script_path = os.path.join(script_dir, script_token)
     if not os.path.isfile(script_path):
-        # ok is null for a task that was never run because its script is absent.
+        # A task whose script is absent is off: ok is null (neither good nor
+        # failed), and it never counts toward a good run (_overall_good).
         return {"ok": None, "reason": "script missing, skipped"}
     args = _augment_lookback_days(argv[1:], lookback_since, now_dt)
     cmd = [sys.executable, script_path] + args
@@ -730,7 +821,8 @@ def _process_alerts(
                     )
 
     # Recovery: a group that had cases but none unhandled any more sends one
-    # recovery notice, only after a run in which no task failed.
+    # recovery notice, only after a run in which every required task and the
+    # daily sweep really passed.
     if checks_ok:
         for key in sorted(set(all_groups) - set(open_groups)):
             _recover_group(key, now_dt, script_dir, state_dir, undelivered_path)
@@ -759,7 +851,7 @@ def _prior_day_totals(previous_daily, today):
 
 
 def _daily_sweep(db_path, tasks, script_dir, env, previous_daily, now_dt):
-    today = now_dt.astimezone().date().isoformat()
+    today = _client_date(now_dt)
     if (
         isinstance(previous_daily, dict)
         and previous_daily.get("date") == today
@@ -830,6 +922,19 @@ def _daily_sweep(db_path, tasks, script_dir, env, previous_daily, now_dt):
 # ---------------------------------------------------------------------------
 # run command
 # ---------------------------------------------------------------------------
+def _overall_good(results, daily):
+    """Good only when every required task really passed and the daily sweep did.
+
+    A skipped task (ok null, its script absent), a task with no result, or a
+    daily sweep whose ok is not true never counts as good.
+    """
+    if not results:
+        return False
+    if not all(task.get("ok") is True for task in results.values()):
+        return False
+    return isinstance(daily, dict) and daily.get("ok") is True
+
+
 def cmd_run(args):
     tasks_path = args.tasks or os.path.join(
         _skill_root(), "config", "monitor-tasks.json"
@@ -883,7 +988,13 @@ def cmd_run(args):
         env["PODCAST_MONITOR_LOOKBACK_MINUTES"] = _fmt_number(overlap or 0)
 
     results = {}
-    for task in tasks:
+    run_tasks = list(tasks) + [{
+        "name": ROUNDTABLE_CHECK_NAME,
+        "command": " ".join(ROUNDTABLE_CHECK_ARGV),
+        "argv": list(ROUNDTABLE_CHECK_ARGV),
+        "timeout_seconds": ROUNDTABLE_CHECK_TIMEOUT_SECONDS,
+    }]
+    for task in run_tasks:
         outcome = _run_one_task(task, script_dir, env, run_start, lookback_since)
         prior = previous_tasks.get(task["name"])
         last_success = prior.get("last_success") if isinstance(prior, dict) else None
@@ -895,13 +1006,11 @@ def cmd_run(args):
             "reason": outcome["reason"],
         }
 
-    ran = [r for r in results.values() if r["ok"] is not None]
-    all_ok = bool(ran) and all(r["ok"] is True for r in ran)
-    checks_ok = not any(r["ok"] is False for r in results.values())
-
     daily = _daily_sweep(
         db_path, tasks, script_dir, env, previous.get("daily"), _now_utc()
     )
+    all_ok = _overall_good(results, daily)
+    checks_ok = all_ok
     _process_alerts(
         db_path, state_dir, script_dir, undelivered_path, deadlines, checks_ok
     )
@@ -922,7 +1031,7 @@ def cmd_run(args):
         sys.stderr.write("podcast_monitor: could not write %s (%s)\n" % (status_path, exc))
         return EXIT_USAGE
     sys.stdout.write(serialized)
-    return EXIT_OK
+    return EXIT_OK if all_ok else EXIT_TASK_FAILED
 
 
 # ---------------------------------------------------------------------------

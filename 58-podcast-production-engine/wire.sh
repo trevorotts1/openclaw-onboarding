@@ -23,12 +23,16 @@
 #   3. With both: install-podcast-department.sh --client-slug <slug>, then
 #      register-podcast-hook.sh --client-slug <slug>, then
 #      guard-activation-health.py --client-slug <slug> --json.
-#   4. With either missing: prints a LOUD WARN naming SOP-PODCAST-07
-#      (ACTIVATION RESCUE) and exits 0. A skills roll must not fail because a
-#      box has no podcast client on it; most boxes do not.
+#   4. No slug resolved: no podcast client on this box. Prints a LOUD WARN
+#      naming SOP-PODCAST-07 (ACTIVATION RESCUE) and exits 0. A skills roll
+#      must not fail because a box has no podcast client on it; most boxes do
+#      not.
+#   5. Slug resolved but secret, activation helper or health guard missing:
+#      nothing was activated, so it prints the same WARN and exits 1 (a box
+#      that HAS a podcast client must not be marked wired).
 #
-# EXIT: 0 wired, or nothing to wire (slug/secret absent, or engine not installed)
-#       1 a real activation failure on a box that HAS a podcast client
+# EXIT: 0 wired, or nothing to wire (no podcast client on this box)
+#       1 a real activation failure on a box that HAS a podcast client (missing secret, helper or health check)
 #       2 refused (running as root)
 #
 # NEVER: restarts the gateway (the restart doctrine is box-type-specific and
@@ -71,10 +75,11 @@ INSTALLER="$SCRIPTS_DIR/install-podcast-department.sh"
 REGISTRAR="$SCRIPTS_DIR/register-podcast-hook.sh"
 HEALTH="$SCRIPTS_DIR/guard-activation-health.py"
 
+ACTIVATION_MISSING=""
 for f in "$INSTALLER" "$REGISTRAR"; do
   if [ ! -f "$f" ]; then
-    warn "$(basename "$f") is not present in this build; the activation layer cannot run on this box yet (nothing wired, not a failure)"
-    exit 0
+    ACTIVATION_MISSING="$(basename "$f")"
+    break
   fi
 done
 
@@ -146,23 +151,44 @@ SECRET_STATE="NOT SET"; [ -n "${PODCAST_INTAKE_HOOK_SECRET:-}" ] && SECRET_STATE
 INBOUND_STATE="NOT SET"; [ -n "${PODCAST_INTAKE_INBOUND_SECRET:-}" ] && INBOUND_STATE="SET"
 
 # --------------------------------------------------------------------------- #
-# Nothing to wire: say exactly what is missing, name the rescue SOP, exit 0.
+# No podcast client on this box: nothing to wire. Say so, name the rescue SOP,
+# exit 0 (most boxes have no podcast client and a skills roll must not fail).
 # --------------------------------------------------------------------------- #
-if [ -z "$SLUG" ] || [ "$SECRET_STATE" != "SET" ]; then
+if [ -z "$SLUG" ]; then
   warn "=============================================================="
-  warn "PODCAST ENGINE NOT ACTIVATED ON THIS BOX (nothing was wired)."
-  [ -z "$SLUG" ] && warn "  client slug            : NOT RESOLVED (no PODCAST_CLIENT_SLUG, no registered podcast-intake-<slug> route, no PODCAST_INTAKE_ROUTE_ID)"
-  [ -n "$SLUG" ] && warn "  client slug            : $SLUG (from $SLUG_SOURCE)"
+  warn "PODCAST ENGINE NOT ACTIVATED ON THIS BOX (no podcast client found; nothing was wired)."
+  warn "  client slug            : NOT RESOLVED (no PODCAST_CLIENT_SLUG, no registered podcast-intake-<slug> route, no PODCAST_INTAKE_ROUTE_ID)"
   warn "  PODCAST_INTAKE_HOOK_SECRET : $SECRET_STATE"
-  warn "This is EXPECTED on a box with no podcast client. On a box that HAS one,"
-  warn "intake will land and never advance past 'received'. The procedure is"
+  warn "This is EXPECTED on a box with no podcast client."
+  warn "The procedure for a podcast box is"
   warn "universal-sops/podcast-craft/SOP-PODCAST-07-ACTIVATION-RESCUE.md."
-  warn "To activate now, as the node user:"
+  warn "To activate as the node user:"
   warn "  export PODCAST_CLIENT_SLUG=<slug>"
   warn "  export PODCAST_INTAKE_HOOK_SECRET=<the intake secret>   # openssl rand -hex 32 at onboarding"
   warn "  $SKILL_DIR/$PROG --idempotent"
   warn "=============================================================="
   exit 0
+fi
+
+# --------------------------------------------------------------------------- #
+# A podcast client IS on this box (slug resolved): activation was asked for,
+# so anything that would leave it dark exits 1. The updater then withholds the
+# wired sentinel and retries on the next roll instead of reporting it wired.
+# --------------------------------------------------------------------------- #
+if [ -n "$ACTIVATION_MISSING" ] || [ "$SECRET_STATE" != "SET" ]; then
+  warn "=============================================================="
+  warn "PODCAST ENGINE NOT ACTIVATED ON THIS BOX (nothing was wired)."
+  warn "  client slug            : $SLUG (from $SLUG_SOURCE)"
+  [ -n "$ACTIVATION_MISSING" ] && warn "  activation helper      : $ACTIVATION_MISSING is not present in this build; the activation layer cannot run on this box yet"
+  warn "  PODCAST_INTAKE_HOOK_SECRET : $SECRET_STATE"
+  warn "This box HAS a podcast client, so exit is 1 (the updater must not mark it wired)."
+  warn "The procedure is universal-sops/podcast-craft/SOP-PODCAST-07-ACTIVATION-RESCUE.md."
+  warn "To activate now, as the node user:"
+  warn "  export PODCAST_CLIENT_SLUG=<slug>"
+  warn "  export PODCAST_INTAKE_HOOK_SECRET=<the intake secret>   # openssl rand -hex 32 at onboarding"
+  warn "  $SKILL_DIR/$PROG --idempotent"
+  warn "=============================================================="
+  exit 1
 fi
 
 log "client slug: $SLUG (from $SLUG_SOURCE); PODCAST_INTAKE_HOOK_SECRET: SET (value never read or printed); PODCAST_INTAKE_INBOUND_SECRET: $INBOUND_STATE"
@@ -206,6 +232,7 @@ if [ -f "$HEALTH" ] && command -v python3 >/dev/null 2>&1; then
   fi
 else
   warn "3/3 guard-activation-health.py not runnable here (missing file or python3); activation was applied but NOT independently health-checked"
+  RC_TOTAL=1
 fi
 
 if [ "$RC_TOTAL" = "0" ]; then
