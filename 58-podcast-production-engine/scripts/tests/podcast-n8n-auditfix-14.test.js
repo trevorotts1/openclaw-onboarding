@@ -257,8 +257,9 @@ function load(f) { const w = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8
   assert.ok(N['Respond - Deleted'].parameters.responseBody.includes('deleted: true'));
   assert.strictEqual(N['Delete Episode'].parameters.url.includes("$('Podbean OAuth - Account Token')"), true);
 }
-// Draft test: create uses the uploadAuthorize file_key, and the draft is
-// deleted only after the fetched status is proven to be draft.
+// Draft test: create uses the uploadAuthorize file_key, the draft is deleted
+// only after the fetched status is proven to be draft, and a failed fetch
+// gives a clear answer instead of stopping without one.
 {
   const [w, N] = load('podcast-draft-test.workflow.json');
   const tg = (n, b = 0) => ((w.connections[n] || {}).main || [])[b] ? w.connections[n].main[b].map(x => x.node) : [];
@@ -268,9 +269,41 @@ function load(f) { const w = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8
   assert.deepStrictEqual(tg('Fetch Draft - Verify'), ['IF - Draft Status Is Draft']);
   assert.deepStrictEqual(tg('IF - Draft Status Is Draft', 0), ['Podbean OAuth - Delete Token']);
   assert.deepStrictEqual(tg('IF - Draft Status Is Draft', 1), ['Respond - Draft Not Verified']);
-  const cond = N['IF - Draft Status Is Draft'].parameters.conditions.conditions[0].leftValue;
-  assert.ok(cond.includes("=== 'draft'"));
-  assert.ok(N['Respond - Draft Not Verified'].parameters.responseBody.includes("ok: false"));
+  const fetch = N['Fetch Draft - Verify'];
+  assert.deepStrictEqual(fetch.parameters.options.response.response, { fullResponse: true, neverError: true });
+  assert.strictEqual(fetch.onError, 'continueRegularOutput');
+  assert.strictEqual(fetch.alwaysOutputData, true);
+  const evalExpr = (expr, $) => new Function('$', '$json', 'return ' + expr.replace(/^=\{\{/, '').replace(/\}\}$/, ''))($, undefined);
+  const condExpr = N['IF - Draft Status Is Draft'].parameters.conditions.conditions[0].leftValue;
+  assert.ok(condExpr.includes("=== 'draft'"));
+  const cond = (item) => new Function('$json', 'return ' + condExpr.replace(/^=\{\{/, '').replace(/\}\}$/, ''))(item);
+  assert.strictEqual(cond({ statusCode: 200, body: { episode: { status: 'draft' } } }), true);
+  assert.strictEqual(cond({ statusCode: 200, body: '{"episode":{"status":"draft"}}' }), true);
+  assert.strictEqual(cond({ statusCode: 200, body: { episode: { status: 'publish' } } }), false);
+  assert.strictEqual(cond({ statusCode: 500, body: { episode: { status: 'draft' } } }), false);
+  assert.strictEqual(cond({}), false);
+  const respondNodes = (fetchItem) => (name) => ({
+    item: { json: name.startsWith('Fetch Draft - Verify') ? fetchItem : { episode: { id: 'E9' } } }
+  });
+  const nvExpr = N['Respond - Draft Not Verified'].parameters.responseBody;
+  assert.ok(nvExpr.includes('ok: false'));
+  const notVerified = (fetchItem) => JSON.parse(evalExpr(nvExpr, respondNodes(fetchItem)));
+  const failedFetch = notVerified({ statusCode: 500, body: { error: 'boom' } });
+  assert.strictEqual(failedFetch.ok, false);
+  assert.strictEqual(failedFetch.reason, 'draft_check_failed_http_500');
+  assert.strictEqual(failedFetch.http_code, 500);
+  assert.strictEqual(failedFetch.deleted, false);
+  assert.ok(failedFetch.note.includes('fetch of the created draft failed'));
+  assert.strictEqual(notVerified({ statusCode: 404, body: {} }).reason, 'draft_check_failed_http_404');
+  assert.strictEqual(notVerified({}).reason, 'draft_check_failed_http_none');
+  const wrongStatus = notVerified({ statusCode: 200, body: { episode: { status: 'publish' } } });
+  assert.strictEqual(wrongStatus.reason, 'not_a_draft');
+  assert.strictEqual(wrongStatus.draft_status, 'publish');
+  assert.strictEqual(notVerified({ statusCode: 200, body: {} }).reason, 'draft_status_missing');
+  const dvExpr = N['Respond - Draft Verified'].parameters.responseBody;
+  const draftVerified = JSON.parse(evalExpr(dvExpr, respondNodes({ statusCode: 200, body: { episode: { status: 'draft' } } })));
+  assert.strictEqual(draftVerified.ok, true);
+  assert.strictEqual(draftVerified.draft_status, 'draft');
 }
 // Merge nodes refuse an absent file_key before the payload is assembled.
 {
