@@ -74,14 +74,18 @@ UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 DEFAULT_LOC = "CjxATjhv9Gt21qSqURIt"
 
-# exact live template name -> which FB fields this workflow uses.
-# _match_workflow() compares the WHOLE name, so these must be the names the
-# snapshot actually ships -- truncated names match nothing.
+# stable name prefix -> which FB fields this workflow uses. The prefix is the part
+# of the template name that survives the operator removing a "(MUST ADD TRIGGER
+# ...)" / "(must update to work)" placeholder. Snapshot template names:
+#  01a - Update Facebook audience when survey completed (must update to work)
+#  02-Fb Podcast Lead That DID NOT COMPLETE INTERVIEW (MUST ADD TRIGGER ...)
+#  02a-2nd Fb Podcast Interview (Lead That DID NOT COMPLETE INTERVIEW (...))
+#  03-Podcast LeadForm Fb Ad submitted (MUST ADD TRIGGER ...)
 FB_WORKFLOWS = [
-    ("01a", "01a - Update Facebook audience when survey completed (must update to work)", {"audience"}),
-    ("02",  "02-Fb Podcast Lead That DID NOT COMPLETE INTERVIEW (MUST ADD TRIGGER FOR FB LEAD FORM AD related to Podcast)", {"audience"}),
-    ("02a", "02a-2nd Fb Podcast Interview (Lead That DID NOT COMPLETE INTERVIEW (MUST ADD TRIGGER FOR FB LEAD FORM AD related to Podcast)", {"audience"}),
-    ("03",  "03-Podcast LeadForm Fb Ad submitted (MUST ADD TRIGGER FOR FB LEAD FORM AD)", {"capi"}),
+    ("01a", "01a - Update Facebook audience when survey completed", {"audience"}),
+    ("02",  "02-Fb Podcast Lead That DID NOT COMPLETE INTERVIEW", {"audience"}),
+    ("02a", "02a-2nd Fb Podcast Interview", {"audience"}),
+    ("03",  "03-Podcast LeadForm Fb Ad submitted", {"capi"}),
 ]
 
 # ---- route policy (frozen vocabulary; never promoted without evidence) -----------------
@@ -352,14 +356,46 @@ PER-CLIENT FACEBOOK-ADS CONNECT CHECKLIST (do these in order):
 """
 
 
-def _match_workflow(rows, expected_name):
-    """Match a workflow by full normalized name (case-insensitive, trimmed).
+class MatchError(ValueError):
+    """Raised when a workflow cannot be chosen unambiguously."""
 
-    Returns the first row whose name matches *exactly* after stripping
-    and lowercasing both sides.  Returns None when no row matches.
+
+def load_workflow_ids(raw):
+    """Optional stored id map key -> workflow id, given as a JSON file path or inline JSON."""
+    text = str(raw or "").strip()
+    if not text:
+        return {}
+    if os.path.isfile(text):
+        with open(text, encoding="utf-8") as fh:
+            data = json.load(fh)
+    else:
+        data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("workflow ids must be a JSON object of key -> id")
+    return {str(k): str(v).strip() for k, v in data.items() if str(v or "").strip()}
+
+
+def _match_workflow(rows, expected_prefix, stored_id=""):
+    """Find one workflow by stored id, else by stable name prefix (case-insensitive).
+
+    Returns None when nothing matches. Two or more matches raise MatchError: the
+    caller must never pick the first copy.
     """
-    target = expected_name.strip().lower()
-    return next((r for r in rows if r.get("name", "").strip().lower() == target), None)
+    if stored_id:
+        by_id = [r for r in rows if str(r.get("id") or "") == str(stored_id)]
+        if len(by_id) == 1:
+            return by_id[0]
+        if len(by_id) > 1:
+            raise MatchError("stored workflow id %r matches %d rows" % (stored_id, len(by_id)))
+    target = expected_prefix.strip().lower()
+    if not target:
+        return None
+    hits = [r for r in rows if str(r.get("name") or "").strip().lower().startswith(target)]
+    if len(hits) > 1:
+        detail = ", ".join("%s (%s)" % (r.get("id"), r.get("name")) for r in hits)
+        raise MatchError("prefix %r matches %d workflows: %s -- refusing to pick the first"
+                         % (expected_prefix, len(hits), detail))
+    return hits[0] if hits else None
 
 
 # Which --fb-* ids each workflow kind needs before --execute may write anything,
@@ -415,25 +451,29 @@ def self_test():
     rows = [{"id": str(i + 1), "name": name} for i, (_key, name, _uses) in enumerate(FB_WORKFLOWS)]
     rows.append({"id": "5", "name": "01a-fake-decoy-workflow-that-shares-prefix"})
 
-    print("== self-test: exact match passes ==")
+    print("== self-test: stable name prefix matches the shipped and renamed copy ==")
     m = _match_workflow(rows, FB_WORKFLOWS[0][1])
-    check("exact-match-found", m is not None and m["id"] == "1")
-    check("exact-match-no-false-hit-on-prefix-rival",
-          m is not None and m["name"] == FB_WORKFLOWS[0][1])
+    check("prefix-match-found", m is not None and m["id"] == "1")
+    check("prefix-match-no-decoy", m is not None and m["id"] != "5")
 
     m2 = _match_workflow(rows, FB_WORKFLOWS[1][1])
-    check("exact-match-long-name", m2 is not None and m2["id"] == "2")
+    check("prefix-match-long-name", m2 is not None and m2["id"] == "2")
 
-    print("== self-test: prefix-only match is rejected ==")
-    m_pfx = _match_workflow(rows, "01a")
-    check("prefix-only-rejected", m_pfx is None)
+    renamed = [{"id": "2", "name": "02-Fb Podcast Lead That DID NOT COMPLETE INTERVIEW"}]
+    check("placeholder-removed-still-matches",
+          _match_workflow(renamed, FB_WORKFLOWS[1][1]) is not None)
 
-    m_pfx2 = _match_workflow(rows, "01a -")
-    check("partial-name-rejected", m_pfx2 is None)
+    print("== self-test: two matching workflows stop instead of picking the first ==")
+    dup = rows + [{"id": "9", "name": FB_WORKFLOWS[2][1] + " (copy)"}]
+    try:
+        _match_workflow(dup, FB_WORKFLOWS[2][1])
+        check("duplicate-match-raises", False)
+    except MatchError as exc:
+        check("duplicate-match-raises", "refusing to pick the first" in str(exc))
 
-    print("== self-test: truncated (pre-fix) name is rejected ==")
-    m_old = _match_workflow(rows, "01a - Update Facebook audience")
-    check("truncated-name-rejected", m_old is None)
+    print("== self-test: stored id wins even when the copy was renamed ==")
+    m_id = _match_workflow(dup, FB_WORKFLOWS[2][1], stored_id="3")
+    check("stored-id-selects-one", m_id is not None and m_id["id"] == "3")
 
     print("== self-test: case/whitespace variants match ==")
     m_case = _match_workflow(rows, "  %s  " % FB_WORKFLOWS[3][1].lower())
@@ -504,6 +544,9 @@ def main() -> int:
                          "enabled for this tenant, else the bounded private Firebase fallback")
     ap.add_argument("--capabilities", default=os.environ.get(CAPABILITIES_ENV) or "",
                     help="capability record JSON (tenant + per-operation Capability fields)")
+    ap.add_argument("--workflow-ids", default=os.environ.get("PODCAST_FB_WORKFLOW_IDS") or "",
+                    help="optional stored workflow ids: JSON object {key: workflow_id} or a path to one; "
+                         "each id is checked before the stable name prefix")
     ap.add_argument("--self-test", dest="self_test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
@@ -552,11 +595,19 @@ def main() -> int:
         return 1
     print(f"== ROUTE USED: {used} ==")
     ok_all = True
+    try:
+        stored_ids = load_workflow_ids(args.workflow_ids)
+    except (OSError, ValueError) as exc:
+        print(f"FAIL: --workflow-ids unreadable ({type(exc).__name__}); nothing written", file=sys.stderr)
+        return 1
     matched = []
-    for key, sub, uses in FB_WORKFLOWS:
-        match = _match_workflow(rows, sub)
+    for key, prefix, uses in FB_WORKFLOWS:
+        try:
+            match = _match_workflow(rows, prefix, stored_ids.get(key, ""))
+        except MatchError as exc:
+            print(f"[FAIL] {key}: {exc}"); ok_all = False; continue
         if not match:
-            print(f"[MISS] {key}: no workflow matching {sub!r}"); ok_all = False; continue
+            print(f"[MISS] {key}: no workflow matching prefix {prefix!r}"); ok_all = False; continue
         matched.append((key, match, uses))
 
     # A partly configured --execute run never writes: all ids the matched workflows
