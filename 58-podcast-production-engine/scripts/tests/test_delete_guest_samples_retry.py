@@ -13,7 +13,6 @@ when every place has its ok proof."""
 from __future__ import annotations
 
 import importlib.util
-import io
 import json
 import os
 import sqlite3
@@ -21,7 +20,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
