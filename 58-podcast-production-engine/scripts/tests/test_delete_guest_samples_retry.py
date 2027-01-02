@@ -230,6 +230,56 @@ class DeleteGuestSamplesRetryTest(unittest.TestCase):
         self.assertIs(again["escalated"][0]["case_created"], False)
         self.assertEqual(len(self._case_rows(self._job_id, "voice_delete_overdue")), 1)
 
+    def test_due_deletes_rendered_turns_with_its_own_proof(self):
+        sample = self._seed_sample(datetime(2020, 1, 1, tzinfo=timezone.utc))
+        sid = sample["sample_id"]
+        state_dir = Path(self.env["PODCAST_ENGINE_STATE_DIR"])
+        turns_dir = state_dir / "jobs" / self._job_id / "turns"
+        turns_dir.mkdir(parents=True, exist_ok=True)
+        turn = turns_dir / "turn-0001.wav"
+        turn.write_bytes(b"RIFFfake-turns")
+        result = subprocess.run(
+            [sys.executable, str(_TARGET), "--due", "--db-path", str(self.db),
+             "--state-dir", str(state_dir)],
+            capture_output=True, text=True, env=self.env, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        after = self._read_sample(sid)
+        proof = json.loads(after["delete_proof"])
+        self.assertIs(proof["rendered_turns"]["ok"], True)
+        self.assertIn("removed 1 rendered turn", proof["rendered_turns"]["detail"])
+        self.assertFalse(turn.exists())
+
+    def test_request_removes_temp_upload_folder_without_sample_row(self):
+        payload = self.root / "payload-guest-two.json"
+        payload.write_text(json.dumps({"preset": "interview", "show_name": "Fixture Show"}),
+                           encoding="utf-8")
+        job = self._data(self._state(
+            "create", "--client-id", "fixture-client",
+            "--location-id", "fixture-location", "--contact-id", "guest-two",
+            "--mode", "interview_style_podcast", "--style", "provocative",
+            "--payload-file", str(payload), "--show-name", "Fixture Show",
+            "--product", "duo"))["job_id"]
+        inv = self._data(self._state(
+            "invitation", "create", "--job-id", job,
+            "--contact-id", "guest-two"))["invitation_id"]
+        tmp_dir = self.root / "guest-voice-tmp" / inv
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        (tmp_dir / "meta.json").write_text(
+            json.dumps({"invitation_id": inv, "sha256": "abc"}), encoding="utf-8")
+        (tmp_dir / "voice.webm").write_bytes(b"fake clip")
+        result = subprocess.run(
+            [sys.executable, str(_TARGET), "--request", "--contact-id", "guest-two",
+             "--db-path", str(self.db),
+             "--state-dir", self.env["PODCAST_ENGINE_STATE_DIR"]],
+            capture_output=True, text=True, env=self.env, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        out = json.loads(result.stdout)
+        receipt = out["receipt"]
+        self.assertFalse(tmp_dir.exists())
+        self.assertEqual(len(receipt["temp_uploads"]), 1)
+        self.assertIs(receipt["temp_uploads"][0]["ok"], True)
+        self.assertIn("Removed 1 temporary upload folder", receipt["message"])
+
 
 if __name__ == "__main__":
     unittest.main()
