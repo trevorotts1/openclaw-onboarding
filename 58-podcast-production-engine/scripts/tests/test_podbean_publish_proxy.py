@@ -880,6 +880,21 @@ class PodbeanPublishProxyTest(unittest.TestCase):
         self.assertEqual(len(self.mock.hits("/webhook/podbean-publish")), 0,
                          "a draft request must never reach the publish call")
 
+    def test_proxy_release_date_with_offset_keeps_its_exact_moment(self):
+        # 09:00 at +02:00 is 07:00 UTC; the offset must not be dropped and the
+        # timestamp reparsed in the box's local timezone.
+        self.mock.route("/webhook/podbean-publish", [(200, self._happy_body())])
+        proc = self._run(
+            ["--audio-url", "https://media.example.test/a.mp3",
+             "--image-url", "https://media.example.test/i.jpg",
+             "--job-id", "pd-offset-date",
+             "--release-date", "2027-01-10T09:00:00+02:00"],
+            env_extra=self._proxy_env(),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        req = self.mock.hits("/webhook/podbean-publish")[0]["body"]
+        self.assertEqual(req["publish_date"], "2027-01-10T07:00:00Z")
+
 
 # ---- png helpers (stdlib only, no PIL) ----
 def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:

@@ -245,17 +245,25 @@ filesize() {
 }
 
 # Convert an ISO 8601 string or a unix-seconds value to unix seconds.
+# An explicit UTC offset (or trailing Z) is honored exactly, so the release
+# moment does not shift with the box timezone or DST on BSD/macOS date. A naive
+# timestamp is read in the box's local timezone, as before.
 to_epoch() {
   local v="$1"
   if [[ "$v" =~ ^[0-9]+$ ]]; then printf '%s' "$v"; return 0; fi
-  if date -d "$v" +%s >/dev/null 2>&1; then date -d "$v" +%s; return 0; fi
-  local fmt
-  for fmt in "%Y-%m-%dT%H:%M:%S" "%Y-%m-%dT%H:%M" "%Y-%m-%d %H:%M:%S" "%Y-%m-%d"; do
-    if date -j -f "$fmt" "${v%%[+-][0-9][0-9]:[0-9][0-9]}" +%s >/dev/null 2>&1; then
-      date -j -f "$fmt" "${v%%[+-][0-9][0-9]:[0-9][0-9]}" +%s; return 0
-    fi
-  done
-  return 1
+  python3 -c '
+import datetime, sys
+s = sys.argv[1].strip()
+if s.endswith(("Z", "z")):
+    s = s[:-1] + "+00:00"
+try:
+    dt = datetime.datetime.fromisoformat(s)
+except ValueError:
+    sys.exit(1)
+if dt.tzinfo is None:
+    dt = dt.astimezone()
+print(int(dt.timestamp()))
+' "$v" 2>/dev/null
 }
 
 # URL-encode a single component (non-secret inputs only).
