@@ -41,7 +41,10 @@
 #                           field podcast_guest_voice_state to ready so the
 #                           reminder workflow stops.
 #   voice_delete_requested  delete_guest_samples.py --request --contact-id <id>.
-#   invite_resend_requested guest_invite.py resend --invitation-id <id>.
+#   invite_resend_requested guest_invite.py resend --invitation-id <id>
+#                           --guest-requested (the guest tapped Send it again:
+#                           the 20 hour reminder gap is skipped; at most one
+#                           guest-requested resend every 5 minutes).
 #   group_* and guest_added group_record.py event --payload <file>, when that
 #                           script exists; otherwise the event stays in place.
 # Every podcast database write goes through a podcast_state.py command (CLI,
@@ -343,7 +346,8 @@ GUEST_SCRIPT_HANDLERS = {
                              ["--request", "--contact-id", "{contact_id}"],
                              "delete_guest_samples.py --request"),
     INVITE_RESEND_REQUESTED: ("guest_invite.py",
-                              ["resend", "--invitation-id", "{invitation_id}"],
+                              ["resend", "--invitation-id", "{invitation_id}",
+                               "--guest-requested"],
                               "guest_invite.py resend"),
 }
 
