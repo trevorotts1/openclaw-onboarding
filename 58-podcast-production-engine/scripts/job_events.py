@@ -42,6 +42,10 @@
 #                           invitation state to finished. A failed contact
 #                           update records no finished state and retries.
 #   voice_delete_requested  delete_guest_samples.py --request --contact-id <id>.
+#                           A request that names a sample_id removes only that
+#                           recording; a request asking for everything (all or
+#                           scope all) or naming no sample removes all of the
+#                           contact's recordings.
 #   invite_resend_requested guest_invite.py resend --invitation-id <id>
 #                           --guest-requested (the guest tapped Send it again:
 #                           the 20 hour reminder gap is skipped; at most one
@@ -546,6 +550,23 @@ def _fill_args(tail, values):
             arg = arg.replace("{%s}" % key, value if value else "")
         out.append(arg)
     return out
+
+
+def _delete_scope_args(event):
+    """The recording a delete request was made for. A request that names a
+    sample_id removes only that recording; a request that asks for everything
+    (all, everything, or scope all) or names no sample keeps the contact-wide
+    request."""
+    sample_id = _event_value(event, "sample_id")
+    if not sample_id:
+        return []
+    data = _event_data(event)
+    if _truthy(data.get("all")) or _truthy(data.get("everything")):
+        return []
+    scope = data.get("scope")
+    if isinstance(scope, str) and scope.strip().lower() in ("all", "everything"):
+        return []
+    return ["--sample-id", sample_id]
 
 
 def _run_capture(script, args):
@@ -1200,6 +1221,8 @@ def _handle_guest_file(events_real, path, name, event, result, db_path):
         else:
             missing = [] if invitation_id else ["invitation_id"]
         args = _fill_args(handler[1], values)
+        if event_name == VOICE_DELETE_REQUESTED:
+            args += _delete_scope_args(event)
         return _handle_guest_script(events_real, path, name, event, result,
                                     handler, args, missing)
     # group_* and guest_added: group_record.py event --payload <file> when the
