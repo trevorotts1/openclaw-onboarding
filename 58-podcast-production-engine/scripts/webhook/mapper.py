@@ -324,8 +324,8 @@ def validate_and_normalize(raw, tables):
     field whose value is implausible for its meaning is DROPPED with a warning;
     if it was a required field, its absence is caught later by the
     required-field gate. invalid lists optional fields that were PRESENT but
-    unusable (product); map_payload routes those to needs_input instead of
-    silently dropping them."""
+    unusable (product, publish_timestamp); map_payload routes those to
+    needs_input instead of silently dropping them."""
     canonical = {}
     warnings = []
     invalid = []
@@ -334,7 +334,7 @@ def validate_and_normalize(raw, tables):
             continue
         if isinstance(value, str) and _PLACEHOLDER_RE.search(value):
             warnings.append("field %s carries an unfilled provisioning placeholder; dropped" % field)
-            if field == "product":
+            if field in ("product", "publish_timestamp"):
                 invalid.append(field)
             continue
         if field == "product":
@@ -358,7 +358,8 @@ def validate_and_normalize(raw, tables):
         elif field == "publish_timestamp":
             parsed = _parse_timestamp(value)
             if parsed is None:
-                warnings.append("field publish_timestamp value is not a parseable date; dropped")
+                warnings.append("field publish_timestamp value is not a parseable date; needs_input")
+                invalid.append("publish_timestamp")
                 continue
             canonical[field] = parsed
         elif field in BOOL_FIELDS:
@@ -1029,6 +1030,20 @@ def self_test():
           r_bp["status"] == "needs_input" and "product" in r_bp["missing"])
     check("unrecognized product is not defaulted to basic",
           "product" not in r_bp["canonical"])
+
+    # Release date: parseable dates are kept; a PRESENT but unreadable date
+    # goes to needs_input instead of being dropped so the episode publishes
+    # immediately. A missing date stays optional.
+    bad_date = {"data": dict(mk["data"], date_for_release="sometime next week")}
+    r_bd = map_payload(bad_date, tables, expected_location_id=loc)
+    check("unreadable release date -> needs_input naming publish_timestamp",
+          r_bd["status"] == "needs_input" and "publish_timestamp" in r_bd["missing"])
+    good_date = {"data": dict(mk["data"], date_for_release="2027-02-14")}
+    r_gd = map_payload(good_date, tables, expected_location_id=loc)
+    check("readable release date kept",
+          r_gd["status"] == "mapped"
+          and r_gd["canonical"].get("publish_timestamp") == "2027-02-14")
+    check("missing release date stays optional", "publish_timestamp" not in r2["canonical"])
 
     print("== mapper self-test: %s ==" % ("ALL ASSERTIONS PASSED" if ok else "FAILED"))
     return 0 if ok else 1
