@@ -6,12 +6,15 @@
 # database. No network, no Convert and Flow call, no home database.
 # Run:  python3 -m unittest 58-podcast-production-engine/scripts/tests/test_group_record_rules.py
 # =============================================================================
-"""Preview and Start now use the same ready-guest minimum."""
+"""Preview and Start now use the same ready-guest minimum, and guest_added
+refuses a full table before it creates a contact."""
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -137,6 +140,54 @@ class GroupRecordPreviewFloorTest(unittest.TestCase):
         started = self._group_start(job_id)
         self.assertEqual(started["action"], "started")
         self.assertIs(started["started"], True)
+
+    def test_guest_added_refuses_a_full_table_before_creating_a_contact(self):
+        now = datetime.now(timezone.utc)
+        job_id = self._make_group(_stamp(now + timedelta(hours=72)),
+                                  min_guests=1, max_guests=1)
+        self._add_guest(job_id, "guest-one", ready=False)
+        spec = importlib.util.spec_from_file_location("group_record", str(_GROUP_RECORD))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        job = mod._read_job(str(self.db), job_id)
+        group = mod._read_group(str(self.db), job_id)
+        payload = {"data": {"display_name": "Guest Two",
+                            "email": "guest-two@example.test"}}
+        calls = []
+        original_upsert = mod._upsert_contact
+        mod._upsert_contact = (
+            lambda job, name, email, phone:
+            calls.append((name, email, phone)) or "contact-two")
+        try:
+            refused = mod._handle_guest_added(str(self.db), job, group, payload)
+            self.assertEqual(refused["action"], "refused")
+            self.assertIs(refused["guest_added"], False)
+            self.assertEqual(refused["max_guests"], 1)
+            self.assertEqual(calls, [])
+            self.assertEqual(self._query(
+                "SELECT COUNT(*) AS n FROM podcast_speakers WHERE job_id = ?",
+                (job_id,))[0]["n"], 1)
+
+            # Below the maximum the guest is still added after the contact
+            # write, so the refusal above never blocks a normal add.
+            group["max_guests"] = 2
+            mod._invite_guest = lambda db_path, job_id, contact_id: {
+                "invitation_id": "inv-fixture", "state": "sent",
+                "sent_now": True, "refusal": ""}
+            added = mod._handle_guest_added(str(self.db), job, group, payload)
+            self.assertEqual(added["action"], "guest_added")
+            self.assertEqual(calls, [("Guest Two", "guest-two@example.test", "")])
+            self.assertEqual(added["contact_id"], "contact-two")
+        finally:
+            mod._upsert_contact = original_upsert
+
+    def _query(self, sql, params=()):
+        conn = sqlite3.connect(str(self.db))
+        conn.row_factory = sqlite3.Row
+        try:
+            return [dict(r) for r in conn.execute(sql, params).fetchall()]
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":

@@ -832,19 +832,25 @@ def _handle_guest_added(db_path, job, group, payload):
         return {"action": "refused", "guest_added": False,
                 "reason": "the roundtable group is %s" % state}
     guests = _guest_speakers(db_path, job_id)
-    if not contact_id:
-        contact_id = _upsert_contact(job, display_name, email, phone)
+    max_guests = _positive_int(group.get("max_guests"))
     existing = None
     for speaker in guests:
-        if _clean(speaker.get("contact_id")) == contact_id:
+        if contact_id and _clean(speaker.get("contact_id")) == contact_id:
             existing = speaker
             break
-    max_guests = _positive_int(group.get("max_guests"))
     if existing is None and max_guests and len(guests) >= max_guests:
-        return {"action": "refused", "guest_added": False, "contact_id": contact_id,
-                "max_guests": max_guests,
+        # The full-table refusal happens before the Convert and Flow contact
+        # write, so a refused guest never leaves an orphan contact behind.
+        return {"action": "refused", "guest_added": False,
+                "contact_id": contact_id or None, "max_guests": max_guests,
                 "reason": "the roundtable already holds the most guests it can have (%d)"
                           % max_guests}
+    if not contact_id:
+        contact_id = _upsert_contact(job, display_name, email, phone)
+        for speaker in guests:
+            if _clean(speaker.get("contact_id")) == contact_id:
+                existing = speaker
+                break
     speaker_id = _clean(existing.get("speaker_id")) if existing else ""
     if not speaker_id:
         out = _write_state(db_path, [
