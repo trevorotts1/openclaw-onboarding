@@ -375,22 +375,38 @@ def _dnd_entry(settings, channel):
             return value
     return None
 
+def _contact_resolution(result):
+    """(refusal, email, phone) from the contact read. A plain string (an older
+    caller or a test stub) is a refusal only."""
+    if isinstance(result, dict):
+        return (_clean(result.get("refusal")), _clean(result.get("email")),
+                _clean(result.get("phone")))
+    return (_clean(result), "", "")
+
+
 def _contact_opted_out(client, contact_id):
-    """Return a plain reason when the contact opted out, else empty string."""
+    """Read the guest contact once. Returns refusal (a plain reason when the
+    contact opted out, else empty) plus the contact's email and phone for the
+    invite payload; those two values are never printed or logged."""
     payload = client.get("/contacts/%s" % contact_id, V_CONTACTS)
     contact = payload.get("contact") if isinstance(payload, dict) else None
     if not isinstance(contact, dict):
         raise InviteError("Convert and Flow contact read returned no contact for %s" % contact_id)
     if contact.get("dnd") is True:
-        return "the contact has opted out in Convert and Flow (Do Not Disturb is on)"
-    settings = contact.get("dndSettings")
-    if not isinstance(settings, dict):
-        settings = {}
-    for channel in CHANNELS:
-        entry = _dnd_entry(settings, channel)
-        if isinstance(entry, dict) and _clean(entry.get("status")).lower() in DND_BLOCKED:
-            return "the contact has opted out of %s in Convert and Flow" % channel
-    return ""
+        refusal = "the contact has opted out in Convert and Flow (Do Not Disturb is on)"
+    else:
+        settings = contact.get("dndSettings")
+        if not isinstance(settings, dict):
+            settings = {}
+        refusal = ""
+        for channel in CHANNELS:
+            entry = _dnd_entry(settings, channel)
+            if isinstance(entry, dict) and _clean(entry.get("status")).lower() in DND_BLOCKED:
+                refusal = "the contact has opted out of %s in Convert and Flow" % channel
+                break
+    return {"refusal": refusal,
+            "email": _clean(contact.get("email")),
+            "phone": _clean(contact.get("phone") or contact.get("mobile"))}
 
 # ---------------------------------------------------------------------------
 # Pre-send checks (three, before every send)
@@ -431,12 +447,14 @@ def _guest_resend_too_soon(conn, invitation):
                 % (elapsed, GUEST_RESEND_MIN_GAP_MINUTES))
     return ""
 
-def _pre_send_refusal(client, invitation, guest_requested=False, conn=None):
+def _pre_send_refusal(client, invitation, guest_requested=False, conn=None,
+                      contact=None):
     """The three checks from the card. Returns a reason, or empty when all pass.
 
     guest_requested is the guest tapping Send it again: the 20 hour reminder
     gap does not hold that one resend back, and the 5 minute guest-requested
-    limit takes its place."""
+    limit takes its place. When contact is a dict it receives the contact's
+    email and phone from the same contact read, for the invite payload only."""
     if _clean(invitation.get("state")).lower() == "finished":
         return "the invitation is finished"
     if guest_requested:
@@ -447,16 +465,20 @@ def _pre_send_refusal(client, invitation, guest_requested=False, conn=None):
         gap = _sent_too_soon(invitation)
         if gap:
             return gap
-    opted = _contact_opted_out(client, _clean(invitation.get("contact_id")))
-    if opted:
-        return opted
+    refusal, email, phone = _contact_resolution(
+        _contact_opted_out(client, _clean(invitation.get("contact_id"))))
+    if isinstance(contact, dict):
+        contact["email"] = email
+        contact["phone"] = phone
+    if refusal:
+        return refusal
     return ""
 
 # ---------------------------------------------------------------------------
 # Webhook hand-off to Convert and Flow
 # ---------------------------------------------------------------------------
 
-def _build_body(invitation, job, link):
+def _build_body(invitation, job, link, contact=None):
     show_name = _clean(invitation.get("show_name")) or _clean(job.get("show_name"))
     host_name = _clean(job.get("host_name"))
     deadline = _clean(invitation.get("token_expires_at"))
@@ -469,7 +491,7 @@ def _build_body(invitation, job, link):
         missing.append("deadline")
     if missing:
         raise InviteError("cannot build the invitation body; missing: " + ", ".join(missing))
-    return {
+    body = {
         "contact_id": _clean(invitation.get("contact_id")),
         "invitation_id": _clean(invitation.get("invitation_id")),
         "link": link,
@@ -477,6 +499,14 @@ def _build_body(invitation, job, link):
         "host_name": host_name,
         "deadline": deadline,
     }
+    # The template invite workflows may need these to find the contact; they
+    # go only in this client's own invite webhook body, never into a log.
+    contact = contact if isinstance(contact, dict) else {}
+    if _clean(contact.get("email")):
+        body["email"] = _clean(contact.get("email"))
+    if _clean(contact.get("phone")):
+        body["phone"] = _clean(contact.get("phone"))
+    return body
 
 def _post_invitation(hook_url, body, custom_value):
     parsed = urllib.parse.urlsplit(hook_url)
@@ -509,13 +539,14 @@ def _deliver(action, client, invitation, job, token, base, hook_url):
     """Run the three checks, build the link, post to the webhook, record the send."""
     invitation_id = _clean(invitation.get("invitation_id"))
     contact_id = _clean(invitation.get("contact_id"))
-    refusal = _pre_send_refusal(client, invitation)
+    contact = {}
+    refusal = _pre_send_refusal(client, invitation, contact=contact)
     if refusal:
         _emit({"action": action, "status": "refused", "invitation_id": invitation_id,
                "contact_id": contact_id, "reason": refusal + "; nothing was sent"})
         return 2
     link = base + GUEST_PATH + token
-    body = _build_body(invitation, job, link)
+    body = _build_body(invitation, job, link, contact)
     _post_invitation(hook_url, body, _hook_custom_value(invitation.get("product")))
     sent_at = _mark_sent(invitation_id)
     _emit({"action": action, "status": "sent", "invitation_id": invitation_id,
