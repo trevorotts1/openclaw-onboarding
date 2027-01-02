@@ -983,6 +983,10 @@ def _content_payload(step, job_id: str, row: dict,
         cast_size = 1 if product == "basic" else 0
     context = {
         "job_id": job_id,
+        # The cost ledger's pre/post meters and the credit-out hold read the
+        # client from the context; without it every paid step is unmetered.
+        "client": row.get("client_id") or "",
+        "client_id": row.get("client_id") or "",
         "mode": row.get("mode") or "",
         "style": row.get("style") or "",
         "product": product,

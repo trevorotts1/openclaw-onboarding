@@ -324,3 +324,19 @@ def test_step_two_records_the_directive_and_step_six_prompt_uses_it(tmp_path):
     assert work["step"] == 6
     payload = _payload_from_command(work["command"])
     assert _BLEND_FIXTURE["blend_directive"] in payload["messages"][0]["content"]
+
+
+# --- (6) cost tracking gets the client id on every paid step ---------------
+
+def test_every_paid_content_step_context_carries_the_client_id():
+    row = {"mode": "interview_style_podcast", "style": "vulnerable",
+           "episode_title": "T", "client_id": "client-abc-123",
+           "product": "basic"}
+    directive = _BLEND_FIXTURE["blend_directive"]
+    for step in (3, 4, 5, 6, 7, 8, 9, "12.5"):
+        command = d._emit_content_command(step, "pj_1", row,
+                                          cast_size=1,
+                                          blend_directive=directive)
+        payload = _payload_from_command(command)
+        assert payload["context"]["client"] == "client-abc-123", step
+        assert payload["context"]["client_id"] == "client-abc-123", step
