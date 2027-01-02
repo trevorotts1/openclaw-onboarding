@@ -212,6 +212,9 @@ Common options:
   --episode-type <value>  full | trailer | bonus (default full); the Podbean
                           episode type. Pre-flight validated against the allowed
                           set (U037) before any API call.
+  --explicit <value>      clean | explicit (default clean); the Podbean
+                          content_explicit flag. Refused with a clear reason
+                          when the value is neither clean nor explicit.
   --mode <mode>           pick the show BY MODE instead of trusting a payload
                           podcast_id: personal_podcast_style selects
                           PODBEAN_PODCAST_ID (the personal show),
@@ -732,7 +735,8 @@ build_proxy_payload() {
   python3 -c '
 import json, re, sys
 (podcast_id, last_name, email, first_name, title, description, audio_url,
- image_url, publish_date, idem_key, speaker, source, episode_type, show_name) = sys.argv[1:15]
+ image_url, publish_date, idem_key, speaker, source, episode_type, show_name,
+ explicit) = sys.argv[1:16]
 d = {
     "contract_version": "2",
     "podcast_id": podcast_id,
@@ -745,7 +749,7 @@ d = {
     "publish_date": publish_date,
     "idempotency_key": idem_key,
     "episode_type": episode_type,
-    "explicit": "clean",
+    "explicit": explicit,
     "source": source,
 }
 if first_name:
@@ -761,7 +765,7 @@ print(json.dumps(d))
 ' "$PODBEAN_PODCAST_ID" "$PODCAST_CLIENT_LAST_NAME" "$PODCAST_CLIENT_EMAIL" \
   "${PODCAST_CLIENT_FIRST_NAME:-}" "$FINAL_TITLE" "$DESCRIPTION" "$AUDIO_URL" \
   "$IMAGE_URL" "$PROXY_PUBLISH_DATE" "$JOB_ID" "${SPEAKER:-}" "skill58-step15" \
-  "${EPISODE_TYPE:-full}" "${CHANNEL_SHOW:-}"
+  "${EPISODE_TYPE:-full}" "${CHANNEL_SHOW:-}" "${EXPLICIT:-clean}"
 }
 
 # proxy_request URL BODY: POST BODY to URL with the shared header token. Sets
@@ -810,6 +814,7 @@ RELEASE_DATE=""; STATUS_OVERRIDE=""; EP_TYPE="public"
 # the box env AFTER the secrets load (see below), never taken from the payload.
 CHANNEL_MODE=""; CHANNEL_SHOW=""
 EPISODE_TYPE="full"   # U037: Podbean episode type (full|trailer|bonus), pre-flight validated
+EXPLICIT="clean"      # Podbean content_explicit (clean|explicit); clean unless --explicit explicit
 LEDGER=""; JOB_ID=""; STATE_WRITER=""; OUT=""
 TEST_RUN=0; DRY_RUN=0; DRAFT_MODE=0
 AUDIO_URL=""; IMAGE_URL=""   # publish-proxy only (S58-U14)
@@ -836,6 +841,7 @@ while [ $# -gt 0 ]; do
     --show-name)     CHANNEL_SHOW="${2:-}"; shift 2 ;;
     --type)          EP_TYPE="${2:-}"; shift 2 ;;
     --episode-type)  EPISODE_TYPE="${2:-}"; shift 2 ;;
+    --explicit)      EXPLICIT="${2:-}"; shift 2 ;;
     --ledger)        LEDGER="${2:-}"; shift 2 ;;
     --job-id)        JOB_ID="${2:-}"; shift 2 ;;
     --state-writer)  STATE_WRITER="${2:-}"; shift 2 ;;
@@ -849,6 +855,11 @@ while [ $# -gt 0 ]; do
     *)               usage; die "unknown argument: $1" ;;
   esac
 done
+
+case "$EXPLICIT" in
+  clean|explicit) : ;;
+  *) die "--explicit '${EXPLICIT}' is not allowed; must be one of: clean explicit" ;;
+esac
 
 command -v curl    >/dev/null 2>&1 || die "curl is required"
 command -v python3 >/dev/null 2>&1 || die "python3 is required"
@@ -1574,6 +1585,7 @@ create_args=(
   --data-urlencode "type=${EP_TYPE}"
   --data-urlencode "media_key=${MEDIA_KEY}"
   --data-urlencode "episode_number=${EPISODE_NUMBER}"
+  --data-urlencode "content_explicit=${EXPLICIT}"
 )
 [ -n "$LOGO_KEY" ]         && create_args+=( --data-urlencode "logo_key=${LOGO_KEY}" )
 [ -n "$PUBLISH_TIMESTAMP" ] && create_args+=( --data-urlencode "publish_timestamp=${PUBLISH_TIMESTAMP}" )
