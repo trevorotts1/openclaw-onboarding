@@ -931,18 +931,26 @@ def missing_required_outputs(row: sqlite3.Row, frm: str, to_status: str,
 OPERATOR_WAIVE_TO_COMPLETE_ENV = "PODCAST_OPERATOR_WAIVE_TO_COMPLETE"
 
 
+TEST_CONTACT_ENV = "PODCAST_TEST_CONTACT_ID"
+
+
 def _is_test_job(conn: sqlite3.Connection, job_id: str) -> bool:
-    """A job is a TEST job when its stored intake payload carries the `_test`
-    flag (the webhook layer's designated-test-contact gate sets this; a stray
-    `_test` on a real contact is ignored there and never lands in the payload).
-    The SQLite state machine has no `test` status, so the payload flag is the
-    durable marker that distinguishes a dry-run test episode from a real one."""
+    """A job is a TEST job only when its stored intake payload carries the
+    `_test` flag AND the job's contact is the designated test contact in
+    PODCAST_TEST_CONTACT_ID -- the same rule the webhook's test gate uses. A
+    stray `_test` on a real guest's payload is ignored, so it can never turn
+    that job into a test run that is refused completion. With no designated
+    test contact configured no job can prove a test run."""
+    test_contact = (os.environ.get(TEST_CONTACT_ENV) or "").strip()
+    if not test_contact:
+        return False
     try:
         r = conn.execute(
-            "SELECT payload_json FROM podcast_job_payloads WHERE job_id = ?",
+            "SELECT p.payload_json, j.contact_id FROM podcast_job_payloads p "
+            "JOIN podcast_jobs j ON j.job_id = p.job_id WHERE p.job_id = ?",
             (job_id,),
         ).fetchone()
-        if r and r[0]:
+        if r and r[0] and str(r[1] or "").strip() == test_contact:
             payload = json.loads(r[0])
             if isinstance(payload, dict):
                 return bool(payload.get("_test"))

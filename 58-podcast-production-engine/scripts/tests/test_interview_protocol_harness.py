@@ -82,6 +82,7 @@ with tempfile.TemporaryDirectory(prefix="podcast-interview-harness-") as tmp:
         encoding="utf-8")
     os.environ["PODCAST_ENGINE_STATE_DIR"] = str(state_dir)
     os.environ["SECRETS_ENV"] = str(secrets_env)
+    os.environ["PODCAST_TEST_CONTACT_ID"] = "test-contact"
     payload.write_text(json.dumps({"preset": "interview", "_test": True,
                                    "show_name": fixture_show}), encoding="utf-8")
     created = data(state("create", "--client-id", "test-client", "--location-id", "test-location",
