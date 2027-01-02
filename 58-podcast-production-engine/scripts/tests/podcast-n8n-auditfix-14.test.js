@@ -181,4 +181,35 @@ function load(f) { const w = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8
   assert.strictEqual(v.channel_guard_verdict, 'show_mismatch');
   assert.strictEqual(runGuard(req, []).channel_guard_verdict, 'roster_unavailable');
 }
+// Draft cleanup: delete only an episode proven to be a draft, refuse an
+// unproven one, and report a failed delete as failed.
+{
+  const [w, N] = load('podcast-draft-cleanup.workflow.json');
+  const tg = (n, b = 0) => ((w.connections[n] || {}).main || [])[b] ? w.connections[n].main[b].map(x => x.node) : [];
+  assert.deepStrictEqual(tg('Guard - Episode ID'), ['IF - Guard Passed']);
+  assert.deepStrictEqual(tg('IF - Guard Passed', 0), ['Podbean OAuth - Account Token']);
+  assert.deepStrictEqual(tg('IF - Guard Passed', 1), ['Respond - Guard Refused']);
+  assert.deepStrictEqual(tg('Podbean OAuth - Account Token'), ['Fetch Episode - Prove Draft']);
+  assert.deepStrictEqual(tg('Fetch Episode - Prove Draft'), ['Guard - Prove Draft Status']);
+  assert.deepStrictEqual(tg('IF - Episode Is Draft', 0), ['Delete Episode']);
+  assert.deepStrictEqual(tg('IF - Episode Is Draft', 1), ['Respond - Not A Draft']);
+  assert.deepStrictEqual(tg('Delete Episode'), ['IF - Delete Succeeded']);
+  assert.deepStrictEqual(tg('IF - Delete Succeeded', 0), ['Respond - Deleted']);
+  assert.deepStrictEqual(tg('IF - Delete Succeeded', 1), ['Respond - Delete Failed']);
+  const draftCode = N['Guard - Prove Draft Status'].parameters.jsCode;
+  const prove = (item) => new Function('$', '$input', draftCode)(
+    () => ({ first: () => ({ json: {} }), item: { json: { episode_id: 'E1' } } }),
+    { first: () => ({ json: item }) })[0].json;
+  assert.strictEqual(prove({ statusCode: 200, body: { episode: { status: 'draft' } } }).ok, true);
+  const live = prove({ statusCode: 200, body: { episode: { status: 'publish' } } });
+  assert.strictEqual(live.ok, false);
+  assert.ok(live.reason.startsWith('not_a_draft'));
+  assert.strictEqual(prove({ statusCode: 404, body: {} }).ok, false);
+  assert.strictEqual(prove({ statusCode: 500, body: {} }).ok, false);
+  assert.strictEqual(prove({}).ok, false);
+  assert.ok(N['Respond - Delete Failed'].parameters.responseBody.includes("ok: false"));
+  assert.ok(N['Respond - Delete Failed'].parameters.responseBody.includes("reason: 'delete_failed'"));
+  assert.ok(N['Respond - Deleted'].parameters.responseBody.includes('deleted: true'));
+  assert.strictEqual(N['Delete Episode'].parameters.url.includes("$('Podbean OAuth - Account Token')"), true);
+}
 console.log('selftest_auditfix14: all checks passed');
