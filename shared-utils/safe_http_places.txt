@@ -47,6 +47,8 @@
 58-podcast-production-engine/scripts/share_kit.py	with urllib.request.urlopen(request, timeout=30) as response:	NOT KEYED: public cover URL download, User-Agent only
 58-podcast-production-engine/scripts/setup-podcast-client.py	self._opener = urllib.request.build_opener(_NoRedirect())	ALREADY SAFE: _NoRedirect opener (F59 Convert and Flow custom values set and read-back)
 58-podcast-production-engine/scripts/setup-podcast-client.py	with urllib.request.urlopen(request, timeout=30) as response:	KEYED, LEFT: n8n data-table podcast_publish_roster read, X-N8N-API-KEY header, owner Skill 58 setup kit (F59)
+58-podcast-production-engine/scripts/podcast_step_driver.py	opener = urllib.request.build_opener(_NoRedirect())	ALREADY SAFE: _NoRedirect opener (podbean standing-check POST, shared token header)
+58-podcast-production-engine/scripts/setup-podcast-client.py	return urllib.request.build_opener(_NoRedirect()).open(request, timeout=timeout)	ALREADY SAFE: _NoRedirect opener (Skill 44 public survey reads: list and submissions)
 59-anthology-engine/scripts/revoke-anthology-client.sh	with urlopen(req, timeout=4) as resp:	NOT KEYED: intake route probe POST, Content-Type only
 59-anthology-engine/scripts/u04_modules/prefill_verifier.py	with urllib.request.urlopen(	NOT KEYED: loopback 127.0.0.1 JSON check
 59-anthology-engine/scripts/u04_modules/prefill_verifier.py	with urllib.request.urlopen(req, timeout=timeout) as resp:	NOT KEYED: public form page GET, no credential
