@@ -82,6 +82,25 @@ with tempfile.TemporaryDirectory(prefix="podcast-interview-harness-") as tmp:
         encoding="utf-8")
     os.environ["PODCAST_ENGINE_STATE_DIR"] = str(state_dir)
     os.environ["SECRETS_ENV"] = str(secrets_env)
+    # Hermetic persona blend bundle for the Step 2 directive resolution.
+    os.environ["PERSONA_FOR_JOB_FIXTURE"] = json.dumps({
+        "persona_id": "fixture-voice", "persona_name": "Fixture Voice",
+        "mode": "blend", "content_task": True, "topic": "Provocative",
+        "resolved_audience": {"source": "confirmed", "candidates": [],
+                              "confidence": "high", "label": "founders",
+                              "ask": None, "confirm_required": False},
+        "confirm_required": False,
+        "voice": {"audience_persona": {"id": "fixture-voice", "why": "fixture"},
+                  "topic_persona": {"id": "fixture-voice", "why": "fixture"},
+                  "collapsed": True, "collapsed_persona_id": "fixture-voice",
+                  "topic_as_task_guidance": True},
+        "blend_directive": ("Write as Fixture Voice. STYLE-INSPIRED, NEVER "
+                            "IMPERSONATION (mandatory, non-removable): adopt the "
+                            "cadence of the named voice as inspiration only."),
+        "task_personas": [], "rationale": {"collapse": "fixture"},
+        "fallbacks": {"default_persona": "blackceo-house-voice"},
+        "catalog_version": "1.3",
+    })
     payload.write_text(json.dumps({"preset": "interview", "_test": True,
                                    "show_name": fixture_show}), encoding="utf-8")
     created = data(state("create", "--client-id", "test-client", "--location-id", "test-location",
@@ -92,6 +111,8 @@ with tempfile.TemporaryDirectory(prefix="podcast-interview-harness-") as tmp:
     # Step 2 is a concrete receipt, then the real writer advances to research.
     assert data(driver("next", "--job-id", job))["step"] == 2
     assert claim(job, 2)["disposition"] == "acquired"
+    blend = data(driver("record-blend", "--job-id", job))
+    assert "STYLE-INSPIRED, NEVER IMPERSONATION" in blend["blend_directive"]
     e2 = TMP / "step2.json"; e2.write_text("{}")
     assert complete(job, 2, e2)["disposition"] == "completed"
     state("advance", "--job-id", job, "--to", "researching")

@@ -681,6 +681,115 @@ def _mode_module_for(product: str, mode: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Step 2 blend directive: the chosen persona blend governs the writing steps.
+# The Step 2 command resolves and records the directive; steps 5 to 8 carry the
+# directive text in the writing prompt.
+# ---------------------------------------------------------------------------
+_BLEND_PROMPT_STEPS = (5, 6, 7, 8)
+_BLEND_ARTIFACT_STEP = "2"
+_BLEND_ARTIFACT_KIND = "blend-directive"
+_BLEND_GUARDRAIL_MARK = "STYLE-INSPIRED, NEVER IMPERSONATION"
+
+
+def _client_name(row: dict) -> str:
+    return " ".join(
+        x for x in (row.get("submitter_first_name"), row.get("submitter_last_name"))
+        if x
+    ) or "<client-name>"
+
+
+def _resolve_blend_directive(row: dict) -> dict:
+    """Resolve the governing blend directive for this job's selected style."""
+    style = str(row.get("style") or "").strip()
+    if style not in ("counter_intuitive", "vulnerable", "provocative", "passionate"):
+        raise StepDriverError(
+            "governing blend directive cannot be resolved: job style %r is not one "
+            "of the four style engines" % style)
+    if str(_SCRIPTS_DIR) not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS_DIR))
+    try:
+        import blend_voice_governance as bvg  # noqa: PLC0415
+    except Exception as exc:  # noqa: BLE001
+        raise StepDriverError(
+            "blend_voice_governance.py is missing from the build: %s" % exc) from exc
+    try:
+        bundle = bvg.governed_script_voice(style, _client_name(row))
+    except Exception as exc:  # noqa: BLE001
+        raise StepDriverError(
+            "governing blend directive could not be resolved for style %s: %s"
+            % (style, exc)) from exc
+    directive = bundle.get("blend_directive") if isinstance(bundle, dict) else None
+    guard = getattr(bvg, "GUARDRAIL_MARK", _BLEND_GUARDRAIL_MARK)
+    if (not isinstance(directive, str) or not directive.strip()
+            or guard not in directive):
+        raise StepDriverError(
+            "governing blend directive for style %s is missing or lacks the "
+            "mandatory guardrail" % style)
+    return {
+        "style_engine": style,
+        "persona_id": bundle.get("persona_id") if isinstance(bundle, dict) else None,
+        "persona_name": bundle.get("persona_name") if isinstance(bundle, dict) else None,
+        "blend_directive": directive.strip(),
+    }
+
+
+def _blend_directive_artifact(ps, db_path: str, job_id: str):
+    """The recorded Step 2 blend directive artifact, or None."""
+    try:
+        conn = ps.connect(db_path)
+        try:
+            row = conn.execute(
+                "SELECT content_json FROM podcast_step_artifacts "
+                "WHERE job_id = ? AND step = ? AND kind = ?",
+                (job_id, _BLEND_ARTIFACT_STEP, _BLEND_ARTIFACT_KIND),
+            ).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
+    if row is None or not row["content_json"]:
+        return None
+    try:
+        data = json.loads(row["content_json"])
+    except (TypeError, ValueError):
+        return None
+    if (not isinstance(data, dict)
+            or not isinstance(data.get("blend_directive"), str)
+            or _BLEND_GUARDRAIL_MARK not in data["blend_directive"]):
+        return None
+    return data
+
+
+def _record_blend_directive(db_path: str, job_id: str, resolved: dict) -> dict:
+    """Store the resolved blend directive as the immutable Step 2 artifact."""
+    work_dir = _engine_state_dir() / "jobs" / job_id
+    work_dir.mkdir(parents=True, exist_ok=True)
+    artifact_path = work_dir / "step-2-blend-directive.json"
+    artifact_path.write_text(json.dumps(resolved, ensure_ascii=False),
+                             encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, _state_writer(), "--db-path", db_path, "--json",
+         "artifact", "--job-id", job_id, "--step", _BLEND_ARTIFACT_STEP,
+         "--kind", _BLEND_ARTIFACT_KIND, "--file", str(artifact_path)],
+        text=True, capture_output=True, check=False,
+    )
+    if result.returncode != 0:
+        raise StepDriverError("Step 2 blend directive artifact was refused: %s"
+                              % (result.stderr.strip() or "unknown error"))
+    return json.loads(result.stdout or "{}")
+
+
+def _ensure_blend_directive(ps, db_path: str, job_id: str, row: dict) -> dict:
+    """The job's recorded blend directive, resolving and recording it if absent."""
+    recorded = _blend_directive_artifact(ps, db_path, job_id)
+    if recorded is not None:
+        return recorded
+    resolved = _resolve_blend_directive(row)
+    _record_blend_directive(db_path, job_id, resolved)
+    return resolved
+
+
+# ---------------------------------------------------------------------------
 # Step resolution: which step is the runbook on, and what is next?
 # ---------------------------------------------------------------------------
 def _produces_media(flags: dict) -> bool:
@@ -865,7 +974,8 @@ def _next_step(ps, db_path, job_id, row, current: int | str | None) -> int | str
 # Command emission
 # ---------------------------------------------------------------------------
 def _content_payload(step, job_id: str, row: dict,
-                     cast_size: int | None = None) -> dict:
+                     cast_size: int | None = None,
+                     blend_directive: str | None = None) -> dict:
     """Build the model_router payload (tier, prompt, context) for a content step."""
     tier = "qc_judge" if step == 9 else "content"
     product = _job_product(row)
@@ -907,6 +1017,15 @@ def _content_payload(step, job_id: str, row: dict,
     prompt = ("%s Follow the production mode rules in "
               "58-podcast-production-engine/%s."
               % (prompt, _mode_module_for(product, row.get("mode") or "")))
+    if step in _BLEND_PROMPT_STEPS:
+        directive = blend_directive
+        if not directive and isinstance(row.get("blend_directive"), str):
+            directive = row.get("blend_directive")
+        if directive:
+            prompt = ("%s\n\nGoverning blend directive chosen at Step 2 "
+                      "(mandatory, non-removable voice authority): %s"
+                      % (prompt, directive))
+            context["blend_directive"] = directive
     return {
         "tier": tier,
         "messages": [
@@ -920,10 +1039,11 @@ def _content_payload(step, job_id: str, row: dict,
 
 
 def _emit_content_command(step, job_id: str, row: dict,
-                          cast_size: int | None = None) -> str:
+                          cast_size: int | None = None,
+                          blend_directive: str | None = None) -> str:
     """Emit the model_router.py route for a content step. The department agent
     fills the runbook prompt and executes the route in its OWN turn."""
-    payload = _content_payload(step, job_id, row, cast_size)
+    payload = _content_payload(step, job_id, row, cast_size, blend_directive)
     route = "%s route" % _model_router()
     if step in _CONTENT_ARTIFACT_KIND:
         # A content result is not an operator note: save the exact public router
@@ -945,23 +1065,25 @@ def _emit_content_command(step, job_id: str, row: dict,
 
 
 def _emit_step_command(step: int | str, job_id: str, row: dict, payload: dict,
-                       flags: dict, cast_size: int | None = None) -> str:
+                       flags: dict, cast_size: int | None = None,
+                       db_path: str | None = None,
+                       blend_directive: str | None = None) -> str:
     """Emit the EXACT next command for a deterministic step."""
     title = row.get("episode_title") or "<episode-title>"
-    client_name = " ".join(
-        x for x in (row.get("submitter_first_name"), row.get("submitter_last_name"))
-        if x
-    ) or "<client-name>"
+    client_name = _client_name(row)
 
     if step == 2:
-        # Select engines: deterministic voice-governance proof for the engine.
+        # Select engines: resolve the governing blend directive for the chosen
+        # style through blend_voice_governance.py and record it as the Step 2
+        # artifact so steps 5 to 8 carry the directive in their writing prompt.
+        db_arg = (" --db-path %s" % shlex.quote(db_path)) if db_path else ""
         return (
-            "%s --prove --respondent \"%s\""
-            % (_script("blend_voice_governance.py"), client_name)
+            "%s%s record-blend --job-id %s"
+            % (Path(__file__).resolve(), db_arg, shlex.quote(job_id))
         )
 
     if step in (3, 4, 5, 6, 7, 8):
-        return _emit_content_command(step, job_id, row, cast_size)
+        return _emit_content_command(step, job_id, row, cast_size, blend_directive)
 
     if step == 9:
         # Step 9 QC: the deterministic Tier-1 mechanical checks run first at
@@ -981,7 +1103,8 @@ def _emit_step_command(step: int | str, job_id: str, row: dict, payload: dict,
                ("interview" if row.get("mode") == "interview_style_podcast" else "personal"),
                product, size, lo_words, hi_words)
         )
-        judge_payload = _content_payload(step, job_id, row, cast_size)  # tier qc_judge
+        judge_payload = _content_payload(step, job_id, row, cast_size,
+                                         blend_directive)  # tier qc_judge
         work_dir = "${PODCAST_JOB_WORK_DIR:-$HOME/.openclaw/podcast-engine/work/%s}" % job_id
         mechanical_file = "%s/step-9-mechanical.json" % work_dir
         judge_file = "%s/step-9-judge.json" % work_dir
@@ -1043,7 +1166,7 @@ def _emit_step_command(step: int | str, job_id: str, row: dict, payload: dict,
         )
 
     if step == "12.5":
-        route = _emit_content_command(step, job_id, row, cast_size)
+        route = _emit_content_command(step, job_id, row, cast_size, blend_directive)
         record = (
             "%s record-show-notes --job-id %s --file <show-notes.txt>"
             % (Path(__file__).resolve(), job_id)
@@ -2043,6 +2166,28 @@ def _job_record(ps, db_path: str, job_id: str, *, link_back_verified: bool = Fal
     }
 
 
+def cmd_record_blend(args) -> int:
+    """Resolve and record the Step 2 governing blend directive artifact."""
+    ps = _podcast_state()
+    db_path = args.db_path or ps.resolve_db_path()
+    row = _load_job_row(ps, db_path, args.job_id)
+    resolved = _ensure_blend_directive(ps, db_path, args.job_id, row)
+    out = {
+        "job_id": args.job_id,
+        "step": 2,
+        "kind": _BLEND_ARTIFACT_KIND,
+        "style_engine": resolved.get("style_engine"),
+        "persona_id": resolved.get("persona_id"),
+        "blend_directive": resolved.get("blend_directive"),
+        "recorded": True,
+    }
+    if args.json:
+        print(json.dumps(out, ensure_ascii=False))
+    else:
+        print("BLEND DIRECTIVE RECORDED: %s" % args.job_id)
+    return EXIT_OK
+
+
 def cmd_record_qc(args) -> int:
     """Combine the Tier 1 mechanical result and the judge reply into the Step 9
     quality verdict artifact, and record the attempt with qc-attempt-gate.py."""
@@ -2474,8 +2619,13 @@ def cmd_next(args) -> int:
                 % (checked.get("returncode"),
                    checked.get("detail") or "unknown error"))
 
+    blend_directive = None
+    if step in _BLEND_PROMPT_STEPS:
+        blend_directive = _ensure_blend_directive(
+            ps, db_path, args.job_id, row).get("blend_directive")
     command = _emit_step_command(step, args.job_id, row, payload, flags,
-                                 cast_size)
+                                 cast_size, db_path=args.db_path,
+                                 blend_directive=blend_directive)
     step_status = STATUS_BY_STEP.get(step, row.get("status"))
     name = STEP_NAMES.get(step, "")
     out = {
@@ -2678,8 +2828,8 @@ def cmd_self_test(args) -> int:
           "upload_media.py" in _emit_step_command(14, "j", row, {}, {}))
     check("step 15 calls podbean_publish.sh",
           "podbean_publish.sh" in _emit_step_command(15, "j", row, {}, {}))
-    check("step 2 calls blend_voice_governance.py",
-          "blend_voice_governance.py" in _emit_step_command(2, "j", row, {}, {}))
+    check("step 2 records the governing blend directive",
+          "record-blend" in _emit_step_command(2, "j", row, {}, {}))
     check("content step emits model_router route",
           "model_router.py route" in _emit_content_command(5, "j", row))
     check("content steps carry concrete contracts, not fill-in placeholders",
@@ -2755,6 +2905,10 @@ def build_parser() -> argparse.ArgumentParser:
     sn.add_argument("--job-id", required=True)
     sn.add_argument("--file", required=True, help="local 800-2500 character show-notes text file")
     sn.set_defaults(func=cmd_record_show_notes)
+
+    blend = sub.add_parser("record-blend", help="resolve and record the Step 2 governing blend directive artifact")
+    blend.add_argument("--job-id", required=True)
+    blend.set_defaults(func=cmd_record_blend)
 
     qc = sub.add_parser("record-qc", help="record the Step 9 quality verdict artifact from the mechanical and judge results")
     qc.add_argument("--job-id", required=True)

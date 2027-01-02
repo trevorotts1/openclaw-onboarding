@@ -263,3 +263,64 @@ def test_record_qc_failed_verdict_blocks_later_steps(tmp_path, capsys):
     assert rc == d.EXIT_TRANSITION
     assert blocked["step"] is None and blocked["command"] is None
     assert "has not passed" in blocked["note"]
+
+
+# --- (5) the chosen persona blend directive reaches the writing prompts ----
+
+_BLEND_FIXTURE = {
+    "persona_id": "fixture-voice", "persona_name": "Fixture Voice",
+    "mode": "blend", "content_task": True, "topic": "Vulnerable",
+    "resolved_audience": {"source": "confirmed", "candidates": [],
+                          "confidence": "high", "label": "founders",
+                          "ask": None, "confirm_required": False},
+    "confirm_required": False,
+    "voice": {"audience_persona": {"id": "fixture-voice", "why": "fixture"},
+              "topic_persona": {"id": "fixture-voice", "why": "fixture"},
+              "collapsed": True, "collapsed_persona_id": "fixture-voice",
+              "topic_as_task_guidance": True},
+    "blend_directive": ("Write as Fixture Voice. STYLE-INSPIRED, NEVER "
+                        "IMPERSONATION (mandatory, non-removable): adopt the "
+                        "cadence of the named voice as inspiration only."),
+    "task_personas": [], "rationale": {"collapse": "fixture"},
+    "fallbacks": {"default_persona": "blackceo-house-voice"},
+    "catalog_version": "1.3",
+}
+
+
+def _payload_from_command(command):
+    start = command.index("<<'JSON'\n") + len("<<'JSON'\n")
+    end = command.index("\nJSON", start)
+    return json.loads(command[start:end])
+
+
+def test_writing_prompt_carries_the_blend_directive():
+    row = {"mode": "personal_podcast_style", "style": "vulnerable",
+           "episode_title": "T"}
+    directive = _BLEND_FIXTURE["blend_directive"]
+    command = d._emit_content_command(6, "pj_1", row,
+                                      blend_directive=directive)
+    payload = _payload_from_command(command)
+    assert directive in payload["messages"][0]["content"]
+    assert payload["context"]["blend_directive"] == directive
+
+
+def test_step_two_records_the_directive_and_step_six_prompt_uses_it(tmp_path):
+    env = dict(os.environ, PODCAST_ENGINE_STATE_DIR=str(tmp_path / "state"),
+               PERSONA_FOR_JOB_FIXTURE=json.dumps(_BLEND_FIXTURE))
+    db, job = _create(tmp_path)
+    _state(db, "advance", "--job-id", job, "--to", "researching", env=env)
+    _state(db, "advance", "--job-id", job, "--to", "writing", env=env)
+    recorded = json.loads(_driver(db, "record-blend", "--job-id", job, env=env).stdout)
+    assert recorded["blend_directive"] == _BLEND_FIXTURE["blend_directive"]
+    assert recorded["persona_id"] == "fixture-voice"
+    for step, kind, payload in (
+            (4, "sizing", {"runtime_minutes": 10}),
+            (5, "blueprint", {"title": "A title"})):
+        evidence = tmp_path / ("step-%d.json" % step)
+        evidence.write_text(json.dumps(payload), encoding="utf-8")
+        _state(db, "artifact", "--job-id", job, "--step", str(step),
+               "--kind", kind, "--file", evidence, env=env)
+    work = json.loads(_driver(db, "next", "--job-id", job, env=env).stdout)
+    assert work["step"] == 6
+    payload = _payload_from_command(work["command"])
+    assert _BLEND_FIXTURE["blend_directive"] in payload["messages"][0]["content"]
