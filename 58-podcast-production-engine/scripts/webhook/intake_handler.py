@@ -433,9 +433,27 @@ def _events_dir():
     return os.path.join(os.path.dirname(db_path), EVENT_FOLDER_NAME)
 
 
+def _event_envelope(body):
+    """The event object inside body, unwrapping the known webhook containers
+    (customData, data and the others mapper.py flattens) when the exact event
+    source marker sits inside one. None when body is not an event."""
+    if not isinstance(body, dict):
+        return None
+    if body.get("source") == EVENT_SOURCE:
+        return body
+    for name in mapper.KNOWN_CONTAINERS:
+        inner = body.get(name)
+        if isinstance(inner, dict):
+            found = _event_envelope(inner)
+            if found is not None:
+                return found
+    return None
+
+
 def _is_event_body(body):
-    """True when body carries the exact event source marker."""
-    return isinstance(body, dict) and body.get("source") == EVENT_SOURCE
+    """True when body, or a known wrapped container in it, carries the exact
+    event source marker."""
+    return _event_envelope(body) is not None
 
 
 def _event_validation_error(body):
@@ -569,6 +587,7 @@ def _handle_event(body, config):
     accepted duplicate result, a rejected result for a bad event shape, or an
     error result when the event cannot be saved.
     """
+    body = _event_envelope(body) or body
     field = _event_validation_error(body)
     if field:
         return {"ack_http": 200, "status": "rejected", "reason": "invalid_event",
