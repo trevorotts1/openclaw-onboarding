@@ -85,6 +85,7 @@ import shlex
 import sqlite3
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -558,18 +559,45 @@ def _roundtable_min_guests() -> int:
     return value if isinstance(value, int) and value > 0 else 2
 
 
-def _required_guest_count(product: str) -> int:
+def _roundtable_required_guests(ps, db_path: str, job_id: str) -> int:
+    """Roundtable launch floor, raised by the group's own min_guests when higher."""
+    need = _roundtable_min_guests()
+    if ps is None or not db_path or not job_id:
+        return need
+    try:
+        conn = ps.connect(db_path)
+        try:
+            row = conn.execute(
+                "SELECT min_guests FROM podcast_groups WHERE job_id = ? "
+                "ORDER BY created_at DESC LIMIT 1", (job_id,)).fetchone()
+        except sqlite3.Error:
+            row = None
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - fall back to the shared launch floor
+        row = None
+    if row is not None and row["min_guests"] is not None:
+        try:
+            need = max(need, int(row["min_guests"]))
+        except (TypeError, ValueError):
+            pass
+    return need
+
+
+def _required_guest_count(product: str, ps=None, db_path: str = "",
+                          job_id: str = "") -> int:
     """Included guests a guest product needs: Duo one, Roundtable its launch floor."""
     if product == "duo":
         return 1
     if product == "roundtable":
-        return _roundtable_min_guests()
+        return _roundtable_required_guests(ps, db_path, job_id)
     return 0
 
 
-def _required_cast_size(product: str) -> int:
+def _required_cast_size(product: str, ps=None, db_path: str = "",
+                        job_id: str = "") -> int:
     """Host plus the required included guests."""
-    return 1 + _required_guest_count(product)
+    return 1 + _required_guest_count(product, ps, db_path, job_id)
 
 
 def _included_guest_rows(ps, db_path: str, job_id: str) -> list:
@@ -594,7 +622,7 @@ def _cast_gate_problem(ps, db_path: str, job_id: str, product: str) -> str:
     if product not in _PRODUCTS_WITH_GUESTS:
         return ""
     guests = _included_guest_rows(ps, db_path, job_id)
-    need = _required_guest_count(product)
+    need = _required_guest_count(product, ps, db_path, job_id)
     if len(guests) < need:
         return (
             "%s needs the host and at least %d included guest speaker%s before "
@@ -991,6 +1019,12 @@ def _current_step(ps, db_path, job_id, row, flags=None) -> int | str | None:
                 not row.get("mp3_media_url") or not row.get("cover_image_url")):
             return 14  # store media not yet done
         if flags.get("publish_podbean") is True and not row.get("podbean_permalink"):
+            payload = (_load_payload(ps, db_path, job_id)
+                       if ps is not None and db_path else None)
+            if (_scheduled_live_at(row, payload) is not None
+                    and ps is not None
+                    and _receipt_complete(ps, db_path, job_id, 15)):
+                return None  # scheduled publish accepted; not live until its time
             return 15  # publish not yet done
         if flags.get("publish_podbean") is True:
             payload = (_load_payload(ps, db_path, job_id)
@@ -1137,7 +1171,8 @@ def _emit_content_command(step, job_id: str, row: dict,
 def _emit_step_command(step: int | str, job_id: str, row: dict, payload: dict,
                        flags: dict, cast_size: int | None = None,
                        db_path: str | None = None,
-                       blend_directive: str | None = None) -> str:
+                       blend_directive: str | None = None,
+                       required_cast_size: int | None = None) -> str:
     """Emit the EXACT next command for a deterministic step."""
     title = row.get("episode_title") or "<episode-title>"
     client_name = _client_name(row)
@@ -1206,7 +1241,8 @@ def _emit_step_command(step: int | str, job_id: str, row: dict, payload: dict,
     if step == 11:
         product = _job_product(row)
         if product in _PRODUCTS_WITH_GUESTS:
-            need = _required_cast_size(product)
+            need = (required_cast_size if required_cast_size is not None
+                    else _required_cast_size(product))
             size = int(cast_size) if cast_size is not None else 0
             if size < need:
                 raise StepDriverError(
@@ -2306,8 +2342,7 @@ def cmd_record_qc(args) -> int:
         if not verdict["pass"] and gate.get("action") == "ACCEPT":
             verdict["pass"] = False
             verdict["gate_mismatch"] = "attempt gate ACCEPTED a failing verdict"
-    verdict["recorded_at"] = __import__("time").strftime("%Y-%m-%dT%H:%M:%SZ",
-                                                         __import__("time").gmtime())
+    verdict["recorded_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     existing = _qc_verdict_kind_count(ps, db_path, args.job_id)
     kind = _QC_VERDICT_KINDS if existing == 0 else "%s-%d" % (_QC_VERDICT_KINDS, existing + 1)
     verdict_path = work_dir / "step-9-qc-verdict.json"
@@ -2891,9 +2926,13 @@ def cmd_next(args) -> int:
         # (status complete, past any scheduled release). A share kit failure is
         # reported and never blocks delivery.
         share_kit_result = _run_share_kit(args.job_id, db_path)
+    required_cast = None
+    if product in _PRODUCTS_WITH_GUESTS:
+        required_cast = _required_cast_size(product, ps, db_path, args.job_id)
     command = _emit_step_command(step, args.job_id, row, payload, flags,
                                  cast_size, db_path=args.db_path,
-                                 blend_directive=blend_directive)
+                                 blend_directive=blend_directive,
+                                 required_cast_size=required_cast)
     step_status = STATUS_BY_STEP.get(step, row.get("status"))
     name = STEP_NAMES.get(step, "")
     out = {

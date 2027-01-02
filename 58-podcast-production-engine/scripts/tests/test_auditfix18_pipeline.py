@@ -674,3 +674,58 @@ def test_a_future_release_time_is_recorded_on_the_job_row(tmp_path):
     assert recorded["recorded"] is True
     row = json.loads(_state(db, "get", "--job-id", job).stdout)
     assert row["publish_timestamp"] == "2031-01-01T00:00:00+00:00"
+
+
+def test_roundtable_group_minimum_guests_raises_the_cast_gate(tmp_path):
+    db, job = _create(tmp_path, product="roundtable")
+    _speaker(db, job, 1, contact="guest-1")
+    _speaker(db, job, 2, contact="guest-2")
+    _state(db, "group", "create", "--job-id", job, "--min-guests", "3",
+           "--max-guests", "4")
+    work = json.loads(_driver(db, "next", "--job-id", job).stdout)
+    assert work["gate"] == "waiting_voice"
+    assert work["step"] is None
+    assert "at least 3 included guest" in work["note"]
+
+
+def test_scheduled_publish_receipt_without_permalink_waits_instead_of_holding(tmp_path, capsys):
+    import argparse
+    env = dict(os.environ, PODCAST_ENGINE_STATE_DIR=str(tmp_path / "state"))
+    db, job = _create(tmp_path, payload={
+        "preset": "interview", "publish_timestamp": "2031-01-01T00:00:00Z"})
+    verdict = tmp_path / "verdict.json"
+    verdict.write_text(json.dumps({
+        "step": 9, "pass": True, "mechanical_pass": True, "judge_pass": True,
+        "tier1_failures": [], "rubric_failures": [], "fabrication_failed": False,
+        "rubric": _ten_scores(9)}), encoding="utf-8")
+    _state(db, "artifact", "--job-id", job, "--step", "9", "--kind",
+           "qc-verdict", "--file", verdict, env=env)
+    outputs = {
+        "episode_title": "T", "cover_image_url": "https://x/c.jpg",
+        "episode_package_url": "https://x/p", "episode_description": "x" * 800,
+        "speech_script_url": "https://x/s", "book_teaser_url": "https://x/t",
+        "mp3_media_url": "https://x/a.mp3",
+    }
+    for field, value in outputs.items():
+        _state(db, "output", "--job-id", job, "--field", field, "--value", value,
+               env=env)
+    for target in ("researching", "writing", "in_qc", "generating_art",
+                   "producing_audio", "publishing"):
+        _state(db, "advance", "--job-id", job, "--to", target, env=env)
+    cp = d._checkpoint(job, 15)
+    _state(db, "receipt", "begin", "--job-id", job, "--step", "15",
+           "--action", cp["action"], "--idempotency-key", cp["idempotency_key"], env=env)
+    evidence = tmp_path / "publish.json"
+    evidence.write_text("{}", encoding="utf-8")
+    _state(db, "receipt", "complete", "--job-id", job, "--step", "15",
+           "--action", cp["action"], "--idempotency-key", cp["idempotency_key"],
+           "--result-file", evidence, env=env)
+    os.environ["PODCAST_ENGINE_STATE_DIR"] = str(tmp_path / "state")
+    try:
+        rc = d.cmd_next(argparse.Namespace(job_id=job, db_path=str(db), json=True))
+        out = json.loads(capsys.readouterr().out)
+    finally:
+        os.environ.pop("PODCAST_ENGINE_STATE_DIR", None)
+    assert rc == d.EXIT_OK
+    assert out.get("scheduled") is True and out["step"] is None
+    assert "held" not in out
