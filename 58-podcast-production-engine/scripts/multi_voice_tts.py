@@ -929,7 +929,12 @@ def _last_line(result):
     return lines[-1] if lines else "refused"
 
 
-def use_permissions(db_path, job_id, guests):
+def use_permissions(db_path, job_id, guests, precheck=None):
+    """Turn every guest's reserved row into used. The optional precheck runs
+    for every guest before any use call, so a refusal on a later guest can
+    never leave an earlier guest already counted."""
+    if precheck is not None and precheck() is not None:
+        return False
     ok = True
     for guest in guests:
         result = run_state(
@@ -1286,6 +1291,32 @@ class MultiVoiceRun:
             raise GuestSampleUnusable(reason)
         return sample
 
+    def _recheck_guests(self):
+        """Recheck every guest's permission and sample again. Returns
+        (exit_code, detail) for the first guest that is no longer ready, else
+        None. Called right before the finished audio is joined and again
+        before any permission use is recorded."""
+        for guest in self.guests:
+            try:
+                self._check_guest_ready(guest)
+            except PermissionRefused as exc:
+                err(str(exc))
+                return EXIT_PERMISSION, str(exc)
+            except GuestSampleUnusable as exc:
+                self._keep_finished_turns()
+                open_guest_case(self.db_path, self.state_dir, self.job_id, {
+                    "index": guest["index"], "name": guest["name"],
+                    "sample_id": guest["sample_id"],
+                    "contact_id": guest.get("contact_id"), "reason": str(exc),
+                })
+                err("guest %s (%s) sample is missing, expired or unusable: %s"
+                    % (guest["index"], guest["name"], exc))
+                return EXIT_GUEST_SAMPLE, str(exc)
+            except sqlite3.Error as exc:
+                err("could not read the job database: %s" % exc)
+                return EXIT_RENDER, str(exc)
+        return None
+
     def _fetch_clip(self, guest):
         script = _sibling("guest_sample_store.py")
         if not script.is_file():
@@ -1609,6 +1640,11 @@ class MultiVoiceRun:
             err("not every turn finished; no audio is delivered")
             return EXIT_RENDER
 
+        recheck = self._recheck_guests()
+        if recheck is not None:
+            err("guest recheck failed right before the audio join; no audio is delivered")
+            return recheck[0]
+
         try:
             ordered = [self.results[turn["number"]]["wav"] for turn in self.turns]
             joined = join_turns(ordered, self.work_dir)
@@ -1625,7 +1661,8 @@ class MultiVoiceRun:
             self._release()
             return EXIT_CANCELLED
 
-        if not use_permissions(self.db_path, self.job_id, self.guests):
+        if not use_permissions(self.db_path, self.job_id, self.guests,
+                               precheck=self._recheck_guests):
             err("master verified but permission use failed for at least one guest")
             return EXIT_RENDER
         self.reserved_guests = []

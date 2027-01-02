@@ -78,5 +78,43 @@ class HostVoiceReferenceTest(_EnvIsolated):
         self.assertEqual(MV.resolve_fish_key(), "test-key-value")
 
 
+class PermissionRecheckTest(_EnvIsolated):
+    def test_every_guest_is_checked_before_join(self):
+        run = object.__new__(MV.MultiVoiceRun)
+        run.guests = [
+            {"index": 1, "name": "Ann", "sample_id": "s1", "permission_id": "p1"},
+            {"index": 2, "name": "Ben", "sample_id": "s2", "permission_id": "p2"},
+        ]
+        checked = []
+
+        def fake_ready(guest):
+            checked.append(guest["index"])
+            if guest["index"] == 2:
+                raise MV.PermissionRefused(
+                    "guest 2 (Ben) permission is revoked, not active")
+            return {}
+
+        run._check_guest_ready = fake_ready
+        problem = run._recheck_guests()
+        self.assertEqual(checked, [1, 2])
+        self.assertIsNotNone(problem)
+        self.assertEqual(problem[0], MV.EXIT_PERMISSION)
+
+    def test_use_permissions_precheck_stops_before_any_use_call(self):
+        real = MV.run_state
+
+        def forbidden(*_a, **_k):
+            raise AssertionError("permission use was called before the precheck")
+
+        MV.run_state = forbidden
+        try:
+            ok = MV.use_permissions(
+                "db", "job", [{"permission_id": "p1", "index": 1, "name": "Ann"}],
+                precheck=lambda: (MV.EXIT_PERMISSION, "revoked"))
+        finally:
+            MV.run_state = real
+        self.assertFalse(ok)
+
+
 if __name__ == "__main__":
     unittest.main()
