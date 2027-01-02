@@ -111,6 +111,21 @@ class _Case(unittest.TestCase):
         os.makedirs(self.receipts)
 
 
+def _png(width, height):
+    return (
+        b"\x89PNG\r\n\x1a\n" + (13).to_bytes(4, "big") + b"IHDR"
+        + width.to_bytes(4, "big") + height.to_bytes(4, "big")
+        + b"\x08\x02\x00\x00\x00\x00\x00\x00\x00"
+    )
+
+
+def _jpeg(width, height):
+    return (
+        b"\xff\xd8\xff\xc0" + (17).to_bytes(2, "big") + b"\x08"
+        + height.to_bytes(2, "big") + width.to_bytes(2, "big") + b"\x03\x00\x00\x00"
+    )
+
+
 def _matched_rows(values):
     rows = []
     for show in values["shows"]:
@@ -338,6 +353,74 @@ class ReceiptAndResumeTests(_Case):
             status, _note = SF._run_provision(ctx)
         self.assertEqual(status, "PENDING")
         run.assert_not_called()
+
+
+class BrandImageTests(_Case):
+    """The sheet needs the background slot and real F13 image files."""
+
+    SLOTS = ("welcome", "style_choice", "story_step", "cover_picture", "finish", "background")
+
+    def _images(self, slots=SLOTS, dims=None, pad=None, swap=None, missing=None):
+        dims = dims or {}
+        swap = swap or {}
+        images = []
+        for slot in slots:
+            if slot == missing:
+                continue
+            width, height = dims.get(slot, (1800, 720))
+            name = "unit-test-%s.png" % slot
+            path = os.path.join(self.dir, name)
+            body = _jpeg(width, height) if swap.get(slot) == "jpeg" else _png(width, height)
+            if pad and slot == pad[0]:
+                body = body + b"\x00" * pad[1]
+            Path(path).write_bytes(body)
+            images.append({
+                "slot": slot,
+                "file": path,
+                "alt_text": "unit test alt %s" % slot,
+            })
+        return images
+
+    def _sheet(self, images):
+        sheet = _values()
+        sheet["sheet_version"] = "1.0"
+        sheet["brand"]["images"] = images
+        return sheet
+
+    def test_six_slots_with_real_f13_files_validate(self):
+        sheet = SF.validate_sheet(self._sheet(self._images()))
+        self.assertEqual(len(sheet["brand"]["images"]), len(self.SLOTS))
+
+    def test_missing_background_slot_is_refused_by_name(self):
+        with self.assertRaises(SF.Refused) as caught:
+            SF.validate_sheet(self._sheet(self._images(slots=self.SLOTS[:5])))
+        self.assertIn("background", str(caught.exception))
+
+    def test_wrong_dimensions_are_refused(self):
+        images = self._images(dims={"background": (1799, 720)})
+        with self.assertRaises(SF.Refused) as caught:
+            SF.validate_sheet(self._sheet(images))
+        self.assertIn("1800 by 720", str(caught.exception))
+        self.assertIn("background", str(caught.exception))
+
+    def test_oversized_file_is_refused(self):
+        images = self._images(pad=("finish", 500 * 1024))
+        with self.assertRaises(SF.Refused) as caught:
+            SF.validate_sheet(self._sheet(images))
+        self.assertIn("under 500 KB", str(caught.exception))
+
+    def test_contents_must_match_the_file_type(self):
+        images = self._images(swap={"welcome": "jpeg"})
+        with self.assertRaises(SF.Refused) as caught:
+            SF.validate_sheet(self._sheet(images))
+        self.assertIn("not a real PNG", str(caught.exception))
+
+    def test_unreadable_file_is_refused(self):
+        images = self._images()
+        images[0]["file"] = os.path.join(self.dir, "does-not-exist.png")
+        with self.assertRaises(SF.Refused) as caught:
+            SF.validate_sheet(self._sheet(images))
+        self.assertIn("cannot be read", str(caught.exception))
 
 
 if __name__ == "__main__":

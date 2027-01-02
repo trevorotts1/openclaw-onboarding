@@ -62,7 +62,10 @@ MODE_PERSONAL = "personal_podcast_style"
 MODE_INTERVIEW = "interview_style_podcast"
 SHOW_MODES = (MODE_PERSONAL, MODE_INTERVIEW)
 
-IMAGE_SLOTS = ("welcome", "style_choice", "story_step", "cover_picture", "finish")
+IMAGE_SLOTS = ("welcome", "style_choice", "story_step", "cover_picture", "finish", "background")
+IMAGE_WIDTH = 1800
+IMAGE_HEIGHT = 720
+IMAGE_MAX_BYTES = 500 * 1024
 PAIR_SOURCES = ("funnel", "site", "message", "workflow", "ad", "profile")
 MODEL_PROVIDERS = ("openrouter", "ollama", "gemini")
 
@@ -185,6 +188,68 @@ def _check_time_zone(value):
     raise Refused(
         "Fix the time zone: use a name such as America/New_York. Nothing changed."
     )
+
+
+def _image_size(data):
+    """(kind, width, height) read from the image's own header, or None."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) >= 24 and data[12:16] == b"IHDR":
+        return "png", int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    if data[:3] == b"\xff\xd8\xff":
+        index = 2
+        while index + 2 <= len(data):
+            if data[index] != 0xFF:
+                return None
+            marker = data[index + 1]
+            if marker in (0xD8, 0xD9, 0x01) or 0xD0 <= marker <= 0xD7:
+                index += 2
+                continue
+            if index + 4 > len(data):
+                return None
+            seg_len = int.from_bytes(data[index + 2:index + 4], "big")
+            if seg_len < 2:
+                return None
+            if marker in (
+                0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+                0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF,
+            ):
+                if index + 9 > len(data):
+                    return None
+                height = int.from_bytes(data[index + 5:index + 7], "big")
+                width = int.from_bytes(data[index + 7:index + 9], "big")
+                return "jpeg", width, height
+            index += 2 + seg_len
+        return None
+    return None
+
+
+def _check_brand_image(image, index, slot):
+    """F13 picture rules: real JPG or PNG contents, 1800 by 720 pixels, under
+    500 KB, the file readable from the sheet path."""
+    label = "brand image %d (%s)" % (index, slot)
+    path = _need_text(image, "file", label + " file")
+    lowered = path.lower()
+    if not lowered.endswith((".jpg", ".jpeg", ".png")):
+        raise Refused("Fix the %s file: use a JPG or PNG file. Nothing changed." % label)
+    try:
+        with open(os.path.expanduser(path), "rb") as fh:
+            data = fh.read()
+    except OSError:
+        raise Refused("Fix the %s file: the file cannot be read. Nothing changed." % label)
+    if len(data) >= IMAGE_MAX_BYTES:
+        raise Refused("Fix the %s file: it must be under 500 KB. Nothing changed." % label)
+    expected = "png" if lowered.endswith(".png") else "jpeg"
+    parsed = _image_size(data)
+    if parsed is None or parsed[0] != expected:
+        raise Refused(
+            "Fix the %s file: its contents are not a real %s file. Nothing changed."
+            % (label, "PNG" if expected == "png" else "JPG")
+        )
+    _kind, width, height = parsed
+    if (width, height) != (IMAGE_WIDTH, IMAGE_HEIGHT):
+        raise Refused(
+            "Fix the %s file: use %d by %d pixels (the file is %d by %d). Nothing changed."
+            % (label, IMAGE_WIDTH, IMAGE_HEIGHT, width, height)
+        )
 
 
 def _walk_keys_and_strings(node, path=""):
@@ -437,15 +502,10 @@ def validate_sheet(sheet):
         if slot not in IMAGE_SLOTS:
             raise Refused(
                 "Fix the brand image %d slot: use welcome, style_choice, "
-                "story_step, cover_picture or finish. Nothing changed." % index
-            )
-        image_file = _need_text(image, "file", "brand image %d file" % index)
-        if not image_file.lower().endswith((".jpg", ".jpeg", ".png")):
-            raise Refused(
-                "Fix the brand image %d file: use a JPG or PNG file. Nothing changed."
-                % index
+                "story_step, cover_picture, finish or background. Nothing changed." % index
             )
         _need_text(image, "alt_text", "brand image %d alt text" % index)
+        _check_brand_image(image, index, slot)
         slots_seen.add(slot)
     missing_slots = [slot for slot in IMAGE_SLOTS if slot not in slots_seen]
     if missing_slots:

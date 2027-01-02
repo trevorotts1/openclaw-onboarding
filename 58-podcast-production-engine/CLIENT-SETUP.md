@@ -164,7 +164,7 @@ address for Roundtable reminders.
 | `models.judge` | The client's judge model | must differ from the writing model |
 | `brand.legal_name` | Legal name for the surveys | nonblank |
 | `brand.help_phone` | Help phone for the surveys and the guest receipt page | at least 7 digits; digits, spaces, hyphens, leading plus |
-| `brand.images[]` | One image per survey step: `slot`, `file`, `alt_text` | `slot` in `welcome`, `style_choice`, `story_step`, `cover_picture`, `finish`, every slot present; JPG or PNG; alt text nonblank |
+| `brand.images[]` | One image per survey step: `slot`, `file`, `alt_text` | `slot` in `welcome`, `style_choice`, `story_step`, `cover_picture`, `finish`, `background`, every one of the six slots present; real JPG or PNG contents (not only the file name); 1800 by 720 pixels; under 500 KB; alt text nonblank |
 | `sender.sender_name` | Approved sender for workflows 04 and 06 | nonblank |
 | `sender.sign_off` | Approved sign-off for workflows 04 and 06 | nonblank |
 | `facebook.page` | Facebook page | nonblank |
@@ -175,6 +175,12 @@ address for Roundtable reminders.
 
 Brand images follow F13 sizes: 1800 by 720 pixels, 2.5 to 1, under 500 KB,
 faces and words in the middle 60 percent, one image per step, alt text on each.
+The six slots are `welcome`, `style_choice`, `story_step`, `cover_picture`,
+`finish` and `background` (the survey page background). The sheet validator
+opens each file listed in `brand.images[]` and checks its own header: real JPG
+or PNG contents matching the file name, 1800 by 720 pixels and under 500 KB.
+A wrong size, a wrong type, an unreadable file or a missing slot is refused
+before anything changes and the message names the slot.
 
 ### References, alarm and survey links
 
