@@ -225,7 +225,7 @@ after the start of the current interval (`fresh: true`). Only a fresh answer res
   task, a missing task, or config drift): this is a separate unhealthy state, never a healthy
   check. `consecutive_misses = 0` (silence resets on the fresh response), `alert_stage = none`,
   and the box enters the reads unhealthy state. One `PODCAST FLEET ALARM WARN ... reads are not
-  healthy` message is sent per distinct failing signature (`last_run`, failed or skipped task
+  healthy` message is sent per distinct failing signature (status, failed or skipped task
   reasons, missing tasks, config drift). The signature repeating is quiet. The box stays not
   healthy until a healthy answer, which sends the one RECOVERED message.
 - No timely fresh answer: `consecutive_misses` increases by 1. This covers a timeout, ssh or
@@ -254,12 +254,15 @@ counted that run.
 - Every message passes through `podcast_fleet_alarm_outbox` before it is sent. `out_id` is the
   stable identifier: `miss|<box_key>|<interval>|warned|escalated`,
   `reads|<box_key>|<sig>|<interval>`, `recover|<box_key>|<interval>`,
-  `blocked|<box_key>|<interval>|<hash>`, `coverage|<hash>|<interval>`,
+  `blocked|<box_key>|<hash>|<last_good_reads_at>`, `coverage|<hash>|<interval>`,
   `coverage|recovered|<interval>`, `relay|<box_key>|<alert id>`,
   `relay-backlog|<box_key>|<hash>`, `config|<hash>|<day>`,
-  `state|unreadable|<day>`. A transition that recurs after a recovery gets a new interval
-  suffix, so it warns again; the same transition re-evaluated in one interval keeps one id. A
-  config or state read failure is reported once per day while it lasts.
+  `state|unreadable|<day>`. The reads `<sig>` covers the status, failed or skipped tasks,
+  missing tasks and config drift, not `last_run`, so an unchanged failing state re-evaluated on
+  the next cycle is quiet; a transition that recurs after a recovery gets a new interval suffix
+  and warns again. The blocked warning is keyed by its reason and the box's last good read, so
+  it is sent once while the same block lasts and again only after a later recovery. A config or
+  state read failure is reported once per day while it lasts.
 - A message is retained as `pending` until a send is confirmed. A failed send stays pending,
   is re-emitted on every run and retried, and is never lost and never silently re-created: an
   `out_id` already in the outbox (pending or sent) is not duplicated.
