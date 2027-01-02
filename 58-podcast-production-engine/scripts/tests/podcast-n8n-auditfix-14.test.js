@@ -92,9 +92,25 @@ function load(f) { const w = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8
   assert.strictEqual(uNoId.idempotency_verdict, 'in_flight');
   assert.strictEqual(uNoId.idempotency_is_unknown, false);
   assert.strictEqual(uNoId.idempotency_refusal_reason, 'publish_outcome_unknown');
-  const legacy = verdictJson({ idempotency_key: 'k1', status: 'failed', reason: JSON.stringify({ readback_failed: true, episode: { id: 'E2' } }) }, 'chan-a');
-  assert.strictEqual(legacy.idempotency_verdict, 'unknown_lookup');
-  assert.strictEqual(legacy.unknown_episode_id, 'E2');
+  // Old readback-failed rows: the old Mark Failed (Readback) node stored
+  // JSON.stringify(Object.assign({}, published, {readback_failed, ...})).slice(0, 500).
+  // The publish response comes first, so a long show note cuts the marker off.
+  const oldWriterReason = (published, readback) => JSON.stringify(Object.assign({}, published, readback)).slice(0, 500);
+  const publishedLong = { episode: { id: 'E2', title: 'Episode title', content: 'Real show note text. '.repeat(40), status: 'publish', permalink_url: 'https://x.example/e/2' } };
+  const cutReason = oldWriterReason(publishedLong, { readback_failed: true, readback_errors: ['readback: logo is empty -- cover image is NOT attached to the episode'], readback_media_url: '', readback_logo_url: '', readback_permalink_url: '', readback_description_length: 880 });
+  assert.strictEqual(cutReason.length, 500);
+  assert.ok(!cutReason.includes('readback_failed'));
+  const legacyCut = verdictJson({ idempotency_key: 'k1', status: 'failed', reason: cutReason }, 'chan-a');
+  assert.strictEqual(legacyCut.idempotency_verdict, 'unknown_lookup');
+  assert.strictEqual(legacyCut.idempotency_is_unknown, true);
+  assert.strictEqual(legacyCut.idempotency_refusal_reason, 'publish_outcome_unknown');
+  assert.strictEqual(legacyCut.unknown_episode_id, 'E2');
+  const publishedShort = { episode: { id: 'E3', title: 'Short', content: 'Short note', status: 'publish' } };
+  const shortReason = oldWriterReason(publishedShort, { readback_failed: true, readback_errors: ['readback: logo is empty'] });
+  assert.ok(shortReason.includes('"readback_failed":true'));
+  const legacyShort = verdictJson({ idempotency_key: 'k1', status: 'failed', reason: shortReason }, 'chan-a');
+  assert.strictEqual(legacyShort.idempotency_verdict, 'unknown_lookup');
+  assert.strictEqual(legacyShort.unknown_episode_id, 'E3');
   assert.strictEqual(verdictJson({ idempotency_key: 'k1', status: 'failed', reason: '{"error":"create rejected"}' }, 'chan-a').idempotency_verdict, 'proceed');
   // Reconcile verdict after the recorded-episode lookup.
   const rvCode = N['Reconcile Unknown Episode  --  Verdict'].parameters.jsCode;
