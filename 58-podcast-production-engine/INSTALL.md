@@ -98,7 +98,6 @@ episode. `render --no-deliver` forces the intent-only path.
 - Never uses an operator, agency, or another client's credential. Every integration
   above is the named client's own.
 - Never calls an Anthropic model, provider, key, or host at runtime.
-  `scripts/guard-no-anthropic-runtime.py` fails the build on any Anthropic reference.
 - Never messages the client. The engine enrolls the workflow and stops; Convert and
   Flow owns every customer message.
 - Never restarts the gateway, and never writes engine state outside
