@@ -6,7 +6,8 @@ GHL internal rail (Firebase JWT -- the same backend.leadconnectorhq.com rail the
 Skill-44 caf builder uses) and ASSERTS each matches its release role:
   * expected status (the two intake workflows are published; 04 and 06 are draft
     in a template, or published only with --notification-status=published; 07 and
-    the Roundtable workflows 09 through 11 stay draft)
+    the Roundtable workflows 08 through 11 stay draft while their product is off,
+    the default; --duo on and --roundtable on expect 07 and 08 published)
   * the trigger file is committed (triggersFilePath present)
   * EXACTLY one trigger, of the expected type, active only when published, and
     carrying exactly the expected conditions (survey filter, field, tag)
@@ -24,6 +25,10 @@ Auth (never printed): reads a Firebase refresh token from the first present of
                           GOHIGHLEVEL_FIREBASE_REFRESH_TOKEN)
 Secrets are sourced from $SECRETS_ENV or ~/.openclaw/secrets/.env if the vars are
 not already exported.
+
+--inventory FILE checks a locally saved account inventory (workflows, contact
+fields and the product switches) without a live account and names every missing
+workflow or contact field.
 
 Exit 0 = every workflow PASS; exit 1 = any FAIL / auth error.
 """
@@ -70,6 +75,18 @@ DEFAULT_LOC = "CjxATjhv9Gt21qSqURIt"
 
 INTERVIEW_SURVEY = "ExAPmAV3Llo0tREenfJy"
 PERSONAL_SURVEY = "vX5BuhxSeucMHrcKOwEn"
+# The "Start a Roundtable" form in the template; it starts 08-Roundtable Start.
+ROUNDTABLE_FORM = "AWrfvvr6KuPR3ihZoXJe"
+
+# Contact fields the master template must carry; a missing one is named by key.
+# podcast_guest_choice is the interview product choice workflow 01 sends as
+# podcast_product; share_kit.py writes the three share fields.
+TEMPLATE_CONTACT_FIELDS = (
+    "podcast_guest_choice",
+    "podcast_share_square",
+    "podcast_share_story",
+    "podcast_share_caption",
+)
 
 # One spec per required podcast workflow. `prefix` is the stable name prefix the
 # workflow is found by (case-insensitive). `status`: "published", "draft", or
@@ -124,6 +141,15 @@ EXPECTED = [
         "status": "draft",
         "triggers": {"count": 1, "type": "inbound_webhook", "conditions": []},
         "steps": {"sms": 3, "email": 3, "wait": 2, "if_else": 2},
+    },
+    {
+        "key": "08",
+        "prefix": "08-Roundtable Start",
+        "status": "draft",
+        "triggers": {"count": 1, "type": "form_submission",
+                     "conditions": [{"operator": "is-any-of", "field_any": ("form.id",),
+                                     "value": ROUNDTABLE_FORM}]},
+        "steps": {"webhook": 1},
     },
     {
         "key": "09",
@@ -229,6 +255,70 @@ def resolve_workflow(rows, prefix):
     return hits[0], ""
 
 
+def _bare_field_key(entry):
+    if isinstance(entry, dict):
+        entry = entry.get("fieldKey") or entry.get("key") or entry.get("name") or ""
+    key = str(entry or "").strip()
+    return key[len("contact."):] if key.startswith("contact.") else key
+
+
+def missing_template_fields(entries):
+    """Keys in TEMPLATE_CONTACT_FIELDS absent from an account's contact fields."""
+    present = {_bare_field_key(entry) for entry in (entries or [])}
+    return [key for key in TEMPLATE_CONTACT_FIELDS if key not in present]
+
+
+def _product_used(products, name):
+    entry = products.get(name) if isinstance(products, dict) else None
+    if isinstance(entry, dict):
+        return entry.get("used") is True
+    return entry is True
+
+
+def expected_workflow_status(spec, notification_status="draft", duo_on=False,
+                              roundtable_on=False):
+    """Expected status for one spec with the product switches, both off by default."""
+    if spec.get("status") == "notification":
+        return notification_status
+    if spec.get("key") == "07" and duo_on:
+        return "published"
+    if spec.get("key") == "08" and roundtable_on:
+        return "published"
+    return spec["status"]
+
+
+def check_template_inventory(inventory, duo_on=None, roundtable_on=None):
+    """Differences for a locally saved template or account inventory.
+
+    `inventory` is a JSON object with `workflows` rows (name, status),
+    `contact_fields` entries, and optional `products` ({duo: {used}, roundtable:
+    {used}}). Returns difference strings naming every missing workflow or contact
+    field. Status is only compared when the workflow row carries one.
+    """
+    if not isinstance(inventory, dict):
+        return ["inventory must be a JSON object"]
+    rows = inventory.get("workflows")
+    rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    products = inventory.get("products") if isinstance(inventory.get("products"), dict) else {}
+    if duo_on is None:
+        duo_on = _product_used(products, "duo")
+    if roundtable_on is None:
+        roundtable_on = _product_used(products, "roundtable")
+    diffs = []
+    for spec in EXPECTED:
+        row, problem = resolve_workflow(rows, spec["prefix"])
+        if problem:
+            diffs.append("%s: %s" % (spec["prefix"], problem))
+            continue
+        want = expected_workflow_status(spec, "draft", bool(duo_on), bool(roundtable_on))
+        got = row.get("status")
+        if got is not None and got != want:
+            diffs.append("%s: status %r, expected %r" % (spec["prefix"], got, want))
+    for key in missing_template_fields(inventory.get("contact_fields")):
+        diffs.append("missing contact field: %s" % key)
+    return diffs
+
+
 def _condition_matches(expected, cond):
     if "operator" in expected and cond.get("operator") != expected["operator"]:
         return False
@@ -309,7 +399,33 @@ def main() -> int:
         "--notification-status", choices=("draft", "published"), default="draft",
         help="expected status for 04/06; draft is the safe source-template default",
     )
+    ap.add_argument("--duo", choices=("off", "on"), default=None,
+                    help="the client uses Podcast Duo; on expects 07 published (default off: draft)")
+    ap.add_argument("--roundtable", choices=("off", "on"), default=None,
+                    help="the client uses Podcast Roundtable; on expects 08 published (default off: draft)")
+    ap.add_argument("--inventory", default=None,
+                    help="check a locally saved account inventory JSON (workflows, contact_fields, products) "
+                         "instead of a live account")
     args = ap.parse_args()
+    duo_override = None if args.duo is None else args.duo == "on"
+    roundtable_override = None if args.roundtable is None else args.roundtable == "on"
+    if args.inventory:
+        try:
+            with open(args.inventory, "r", encoding="utf-8") as fh:
+                inventory = json.load(fh)
+        except (OSError, ValueError) as exc:
+            print(f"FAIL: inventory file cannot be read: {type(exc).__name__}", file=sys.stderr)
+            return 1
+        diffs = check_template_inventory(
+            inventory, duo_on=duo_override, roundtable_on=roundtable_override)
+        print(f"== podcast template inventory check -- {args.inventory} ==")
+        print(f"[{'PASS' if not diffs else 'FAIL'}] template workflows and contact fields")
+        for diff in diffs:
+            print(f"        differs: {diff}")
+        print("\nRESULT:", "ALL PASS" if not diffs else "FAILURES PRESENT")
+        return 0 if not diffs else 1
+    duo_on = bool(duo_override)
+    roundtable_on = bool(roundtable_override)
     loc = args.location or DEFAULT_LOC
     if not args.location and loc == DEFAULT_LOC:
         print("WARNING: defaulting to the golden template location - read-only", file=sys.stderr)
@@ -337,7 +453,8 @@ def main() -> int:
     print(f"== LIVE podcast-workflow QC -- location {loc} ({len(rows)} workflows) ==")
     all_ok = True
     for spec in EXPECTED:
-        expected_status = args.notification_status if spec["status"] == "notification" else spec["status"]
+        expected_status = expected_workflow_status(
+            spec, args.notification_status, duo_on, roundtable_on)
         match, problem = resolve_workflow(rows, spec["prefix"])
         if problem:
             print(f"[FAIL] {spec['key']} {spec['prefix']}")

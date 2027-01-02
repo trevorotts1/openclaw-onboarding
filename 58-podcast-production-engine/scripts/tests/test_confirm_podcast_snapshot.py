@@ -341,6 +341,78 @@ class CliTest(unittest.TestCase):
         self.assertEqual(data["snapshots"]["v2"]["snapshot_id"], "CliRecordedId")
 
 
+def _template_inventory(duo_used=False, roundtable_used=False, statuses=None, fields=None):
+    base = {"01-Podcast Intake Submitted (Interview)": "published",
+            "02-Podcast Intake Submitted (Personal)": "published",
+            "04-Podcast is Completed": "draft",
+            "06-Podcast_Episode_Is_Ready": "draft",
+            "07-Guest Interview Invite": "draft",
+            "08-Roundtable Start": "draft",
+            "09-Roundtable Invite": "draft",
+            "10-Roundtable Reminder": "draft",
+            "11-Roundtable All Done": "draft"}
+    base.update(statuses or {})
+    return {
+        "products": {"duo": {"used": duo_used}, "roundtable": {"used": roundtable_used}},
+        "workflows": [{"name": name, "status": status} for name, status in base.items()],
+        "contact_fields": list(fields) if fields is not None else [
+            {"fieldKey": "contact.podcast_guest_choice"},
+            {"fieldKey": "contact.podcast_share_square"},
+            {"fieldKey": "contact.podcast_share_story"},
+            {"fieldKey": "contact.podcast_share_caption"},
+        ],
+    }
+
+
+class TemplateInventoryCliTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="confirm-podcast-snapshot-inventory-test-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.path = os.path.join(self.tmp, "inventory.json")
+
+    def _run(self, inventory, extra=None):
+        import io
+        from contextlib import redirect_stdout
+        with open(self.path, "w", encoding="utf-8") as fh:
+            json.dump(inventory, fh)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = CPS.main(["--inventory", self.path] + list(extra or []))
+        return rc, buf.getvalue()
+
+    def test_account_with_duo_and_roundtable_off_passes(self):
+        rc, out = self._run(_template_inventory())
+        self.assertEqual(rc, 0, out)
+        self.assertIn("[PASS]", out)
+
+    def test_missing_guest_choice_field_is_named(self):
+        fields = [f for f in _template_inventory()["contact_fields"]
+                  if f["fieldKey"] != "contact.podcast_guest_choice"]
+        rc, out = self._run(_template_inventory(fields=fields))
+        self.assertEqual(rc, 1)
+        self.assertIn("missing contact field: podcast_guest_choice", out)
+
+    def test_missing_workflow_is_named(self):
+        inv = _template_inventory()
+        inv["workflows"] = [w for w in inv["workflows"] if w["name"] != "08-Roundtable Start"]
+        rc, out = self._run(inv)
+        self.assertEqual(rc, 1)
+        self.assertIn("08-Roundtable Start", out)
+        self.assertIn("missing workflow", out)
+
+    def test_roundtable_on_with_08_draft_is_reported(self):
+        rc, out = self._run(_template_inventory(roundtable_used=True))
+        self.assertEqual(rc, 1)
+        self.assertIn("08-Roundtable Start", out)
+        self.assertIn("expected 'published'", out)
+
+    def test_roundtable_on_with_08_published_passes(self):
+        inv = _template_inventory(roundtable_used=True,
+                                  statuses={"08-Roundtable Start": "published"})
+        rc, out = self._run(inv)
+        self.assertEqual(rc, 0, out)
+
+
 class RealRegistryFileTest(unittest.TestCase):
     """The actual shipped registry (config/podcast-snapshot-registry.json) must itself
     load clean and report the recorded v1/v2 state after the F19 record."""
