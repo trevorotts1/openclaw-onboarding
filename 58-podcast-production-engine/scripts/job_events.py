@@ -42,6 +42,10 @@
 #                           reminder workflow stops.
 #   voice_delete_requested  delete_guest_samples.py --request --contact-id <id>.
 #   invite_resend_requested guest_invite.py resend --invitation-id <id>.
+#   mic_refused             guest phone refused the microphone. Records journey
+#                           evidence with proof mic_permission_refused through
+#                           journey.py record. The same guest, screen and day
+#                           counts once; the episode state never changes.
 #   group_* and guest_added group_record.py event --payload <file>, when that
 #                           script exists; otherwise the event stays in place.
 # Every podcast database write goes through a podcast_state.py command (CLI,
@@ -236,6 +240,12 @@ def _validate_event(obj, name):
     at = obj.get("at")
     if not isinstance(at, str) or not at.strip():
         problems.append("at")
+    if event_name == MIC_REFUSED:
+        screen = obj.get("screen")
+        if screen is None and isinstance(obj.get("data"), dict):
+            screen = obj["data"].get("screen")
+        if screen not in MIC_SCREENS:
+            problems.append("screen")
     if not problems and name != event_id + ".json":
         problems.append("filename_event_id_mismatch")
     if problems:
@@ -243,6 +253,7 @@ def _validate_event(obj, name):
     return {
         "event": event_name,
         "event_id": event_id,
+        "at": at,
         "job_id": _opt_str(obj.get("job_id")),
         "contact_id": _opt_str(obj.get("contact_id")),
         "invitation_id": _opt_str(obj.get("invitation_id")),
@@ -327,9 +338,21 @@ VOICE_DELETE_REQUESTED = "voice_delete_requested"
 INVITE_RESEND_REQUESTED = "invite_resend_requested"
 GUEST_ADDED = "guest_added"
 GROUP_EVENT_PREFIX = "group_"
+MIC_REFUSED = "mic_refused"
 
 GATE_WAITING_VOICE = "waiting_voice"
 GUEST_VOICE_STATUS_DIR = "guest-voice-status"
+
+# mic_refused (audit fix): the guest phone refused the microphone on the
+# voice page or an answer screen. The refusal is journey evidence only: no
+# job, gate, speaker or invitation row changes. Handoff 6 is the guest voice
+# and audio handoff; the waiting_on_person guest row adds no production time.
+MIC_SCREENS = ("voice", "answer")
+MIC_PROOF = "mic_permission_refused"
+MIC_HANDOFF = 6
+MIC_ROW_STATE = "waiting_on_person"
+MIC_ROW_OWNER = "guest"
+DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
 
 # Guest handlers that run one sibling script, in the wave 2 handler style.
 # "{contact_id}" and "{invitation_id}" are replaced from the event.
@@ -408,8 +431,8 @@ def _job_row(db_path, job_id):
         return None
     rows = _db_query(
         db_path,
-        "SELECT job_id, client_id, location_id, contact_id, invitation_id, gate "
-        "FROM podcast_jobs WHERE job_id = ?", (job_id,))
+        "SELECT job_id, client_id, location_id, contact_id, invitation_id, gate, "
+        "submission_fingerprint FROM podcast_jobs WHERE job_id = ?", (job_id,))
     return dict(rows[0]) if rows else None
 
 
@@ -789,7 +812,8 @@ def _set_contact_voice_state(db_path, job_id, contact_id):
 
 
 def _is_guest_event(event_name):
-    return (event_name in (VOICE_UPLOADED, ANSWERS_SAVED, INTERVIEW_FINISHED)
+    return (event_name in (VOICE_UPLOADED, ANSWERS_SAVED, INTERVIEW_FINISHED,
+                           MIC_REFUSED)
             or event_name in GUEST_SCRIPT_HANDLERS
             or event_name == GUEST_ADDED
             or event_name.startswith(GROUP_EVENT_PREFIX))
@@ -978,6 +1002,119 @@ def _interview_finished(events_real, path, name, event, result, db_path,
     return _mark_done(events_real, path, name, result, event)
 
 
+def _journey_id_for_job(job):
+    """Same journey id rule as journey.py: the submission fingerprint when it
+    is a pd- key, otherwise the job id."""
+    fingerprint = _opt_str(job.get("submission_fingerprint")) or ""
+    key = (fingerprint if fingerprint.startswith("pd-")
+           else "job-" + (_opt_str(job.get("job_id")) or ""))
+    return "jrn-" + key
+
+
+def _evidence_object(text):
+    if not isinstance(text, str) or not text.strip():
+        return {}
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _mic_refusal_row(db_path, journey_id):
+    """The handoff 6 row of one journey, or None."""
+    rows = _db_query(
+        db_path,
+        "SELECT state, evidence, owner FROM podcast_journey "
+        "WHERE journey_id = ? AND handoff = ?",
+        (journey_id, MIC_HANDOFF))
+    return dict(rows[0]) if rows else None
+
+
+def _mic_refusals(evidence):
+    """The distinct (guest, screen, day) mic refusals saved so far, in order."""
+    entries = evidence.get("refusals") if isinstance(evidence, dict) else None
+    refusals = []
+    seen = set()
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        guest = entry.get("contact_id")
+        screen = entry.get("screen")
+        day = entry.get("day")
+        if (not isinstance(guest, str) or not guest.strip()
+                or screen not in MIC_SCREENS
+                or not isinstance(day, str) or not day.strip()):
+            continue
+        key = (guest.strip(), screen, day.strip())
+        if key in seen:
+            continue
+        seen.add(key)
+        refusals.append({"contact_id": guest.strip(), "screen": screen,
+                         "day": day.strip()})
+    return refusals
+
+
+def _event_day(event):
+    """The UTC day of the event: the date part of at, else today."""
+    at = event.get("at")
+    if isinstance(at, str) and DAY_RE.match(at[:10]):
+        return at[:10]
+    return _utc_now()[:10]
+
+
+def _mic_refused(events_real, path, name, event, result, db_path, job_id,
+                 contact_id, invitation_id):
+    """Record one guest mic refusal as journey evidence through journey.py
+    record. The same guest, screen and day counts once. The episode state never
+    changes: only the handoff 6 evidence is written, and an existing row keeps
+    its state, owner and timing."""
+    result["handler"] = "journey.py record"
+    screen = _event_value(event, "screen")
+    if screen not in MIC_SCREENS:
+        return _mark_invalid(events_real, path, name, result, ["screen"])
+    if not job_id:
+        return _mark_invalid(events_real, path, name, result, ["job_id"])
+    if not contact_id:
+        return _mark_invalid(events_real, path, name, result, ["contact_id"])
+    job = _job_row(db_path, job_id)
+    if job is None:
+        return _mark_invalid(events_real, path, name, result, ["job_id"])
+    day = _event_day(event)
+    existing = _mic_refusal_row(db_path, _journey_id_for_job(job))
+    existing_ev = _evidence_object(existing.get("evidence")) if existing else {}
+    refusals = _mic_refusals(existing_ev)
+    result["screen"] = screen
+    result["day"] = day
+    if any(entry["contact_id"] == contact_id and entry["screen"] == screen
+           and entry["day"] == day for entry in refusals):
+        result.update(counted=False, count=len(refusals))
+        return _mark_done(events_real, path, name, result, event)
+    refusals.append({"contact_id": contact_id, "screen": screen, "day": day})
+    evidence = dict(existing_ev)
+    evidence.update({
+        "proof": MIC_PROOF,
+        "mic_permission_refused": True,
+        "contact_id": contact_id,
+        "screen": screen,
+        "day": day,
+        "count": len(refusals),
+        "refusals": refusals,
+    })
+    state = (_opt_str(existing.get("state")) if existing else None) or MIC_ROW_STATE
+    owner = (_opt_str(existing.get("owner")) if existing else None) or MIC_ROW_OWNER
+    args = ["--db-path", db_path, "record", "--job-id", job_id,
+            "--handoff", str(MIC_HANDOFF), "--state", state, "--owner", owner,
+            "--evidence", json.dumps(evidence, sort_keys=True)]
+    rc, out, err = _run_capture("journey.py", args)
+    result["exit_code"] = rc
+    if rc != 0:
+        return _record_failure(events_real, path, name, event, result,
+                               err or out, rc=rc)
+    result.update(counted=True, count=len(refusals))
+    return _mark_done(events_real, path, name, result, event)
+
+
 def _handle_guest_file(events_real, path, name, event, result, db_path):
     """Handle one wave 4 guest event. Same lifecycle as the wave 2 handlers."""
     db_path = podcast_state.resolve_db_path(db_path)
@@ -992,6 +1129,9 @@ def _handle_guest_file(events_real, path, name, event, result, db_path):
     if event_name == INTERVIEW_FINISHED:
         return _interview_finished(events_real, path, name, event, result,
                                    db_path, job_id, contact_id, invitation_id)
+    if event_name == MIC_REFUSED:
+        return _mic_refused(events_real, path, name, event, result, db_path,
+                            job_id, contact_id, invitation_id)
     if event_name in GUEST_SCRIPT_HANDLERS:
         handler = GUEST_SCRIPT_HANDLERS[event_name]
         values = {"contact_id": contact_id, "invitation_id": invitation_id}

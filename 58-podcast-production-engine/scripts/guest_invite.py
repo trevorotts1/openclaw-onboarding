@@ -51,6 +51,7 @@ import argparse
 import ipaddress
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -223,6 +224,34 @@ def _open_db():
     conn = sqlite3.connect(path, timeout=30.0)
     conn.row_factory = sqlite3.Row
     return conn
+
+def _question_set_version_for_new_invitation():
+    """The highest saved question set version beside the job database.
+
+    Same rule as questionSetVersionForNewInvitation in the Command Center: the
+    highest v<N>.json (N >= 1) in <dirname(db)>/question-library/versions.
+    None before the first save, so invitation create sends no version flag.
+    """
+    try:
+        from podcast_state import resolve_db_path
+    except Exception:
+        return None
+    db_path = resolve_db_path()
+    versions_dir = os.path.join(os.path.dirname(os.path.abspath(db_path)),
+                                "question-library", "versions")
+    try:
+        names = os.listdir(versions_dir)
+    except OSError:
+        return None
+    highest = None
+    for name in names:
+        match = re.fullmatch(r"v(\d+)\.json", name)
+        if match is None:
+            continue
+        number = int(match.group(1))
+        if number >= 1 and (highest is None or number > highest):
+            highest = number
+    return None if highest is None else str(highest)
 
 def _job_row(conn, job_id):
     try:
@@ -454,6 +483,20 @@ def _deliver(action, client, invitation, job, token, base, hook_url):
 # Commands
 # ---------------------------------------------------------------------------
 
+def _invitation_create_args(args):
+    """The podcast_state.py invitation create argv, with the saved question set
+    version when the host question library exists beside the job database.
+
+    An invitation saves the version it was invited with (F56). Before the first
+    library save the command is exactly as it was.
+    """
+    argv = ["invitation", "create", "--job-id", args.job_id,
+            "--contact-id", args.contact_id, "--purpose", args.purpose]
+    question_set_version = _question_set_version_for_new_invitation()
+    if question_set_version:
+        argv.extend(["--question-set-version", question_set_version])
+    return argv
+
 def cmd_create(args):
     base = _public_base_url()
     conn = _open_db()
@@ -464,8 +507,7 @@ def cmd_create(args):
     client = _make_client(job.get("location_id"))
     # invitation create takes the job's product, so the hook is chosen from it.
     hook_url = _invite_hook_url(client, job.get("product"))
-    out = _podcast_state(["invitation", "create", "--job-id", args.job_id,
-                          "--contact-id", args.contact_id, "--purpose", args.purpose])
+    out = _podcast_state(_invitation_create_args(args))
     invitation_id = _clean(out.get("invitation_id"))
     token = _clean(out.get("raw_token_shown_once"))
     if not invitation_id or not token:
