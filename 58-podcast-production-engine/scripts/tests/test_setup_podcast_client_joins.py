@@ -126,5 +126,73 @@ class GuestHelpPhoneTests(_Case):
         self.assertEqual(steps[1]["kind"], "auto")
 
 
+class ShareFieldsTests(_Case):
+    """The three share kit contact fields must exist before the client is ready."""
+
+    def _ctx(self):
+        return {
+            "values": {"client": {"location_id": "unit-test-location-0001"}},
+            "receipts": self.receipts,
+        }
+
+    def _run(self, raw_fields):
+        with mock.patch.object(
+            SF, "_location_contact_fields", return_value=raw_fields
+        ):
+            return SF._run_share_fields(self._ctx())
+
+    def test_bare_field_key_also_counts(self):
+        status, _note = self._run([
+            {"id": "f1", "fieldKey": "podcast_share_square"},
+            {"id": "f2", "fieldKey": "contact.podcast_share_story"},
+            {"id": "f3", "fieldKey": "podcast_share_caption"},
+        ])
+        self.assertEqual(status, "OK")
+
+    def test_unreadable_field_list_fails(self):
+        status, note = self._run(None)
+        self.assertEqual(status, "FAIL")
+        self.assertIn("contact fields", note)
+
+    def test_all_three_fields_present_passes(self):
+        status, note = self._run([
+            {"id": "f1", "fieldKey": "contact.podcast_share_square"},
+            {"id": "f2", "fieldKey": "contact.podcast_share_story"},
+            {"id": "f3", "fieldKey": "contact.podcast_share_caption"},
+        ])
+        self.assertEqual(status, "OK")
+        self.assertIn("podcast_share_caption", note)
+
+    def test_missing_share_field_stops_with_its_name(self):
+        status, note = self._run([
+            {"id": "f1", "fieldKey": "contact.podcast_share_square"},
+            {"id": "f2", "fieldKey": "contact.podcast_share_story"},
+        ])
+        self.assertEqual(status, "FAIL")
+        self.assertIn("contact.podcast_share_caption", note)
+
+    def test_missing_all_share_fields_names_all_three(self):
+        status, note = self._run([{"id": "f9", "fieldKey": "contact.podcast_host_name"}])
+        self.assertEqual(status, "FAIL")
+        for key in ("podcast_share_square", "podcast_share_story", "podcast_share_caption"):
+            self.assertIn(key, note)
+
+    def test_step_runs_right_after_invite_hooks(self):
+        steps = SF.build_steps({
+            "client": {
+                "slug": "unit-test-client",
+                "email": "unit-test-client-email",
+                "time_zone": "America/New_York",
+                "location_id": "unit-test-location-0001",
+            },
+            "shows": [{"slug": "UNIT_TEST", "expected_channel": "unit-test-channel-01"}],
+        })
+        ids = [step["id"] for step in steps]
+        self.assertEqual(
+            ids[ids.index("invite_hooks"):ids.index("invite_hooks") + 2],
+            ["invite_hooks", "share_fields"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

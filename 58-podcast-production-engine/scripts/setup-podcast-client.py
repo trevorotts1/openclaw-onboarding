@@ -78,6 +78,13 @@ HOOK_CUSTOM_VALUES = (
 )
 PLACEHOLDER_MARK = "SET-AT-PROVISIONING"
 
+# The three contact fields share_kit.py (F37) writes; it exits 4 without them.
+SHARE_FIELD_KEYS = (
+    "contact.podcast_share_square",
+    "contact.podcast_share_story",
+    "contact.podcast_share_caption",
+)
+
 # The guest receipt page (F35) reads its help contact from the Command Center
 # process env, which the Command Center loads from its .env.local at boot.
 GUEST_HELP_PHONE_ENV = "PODCAST_GUEST_HELP_PHONE"
@@ -1069,7 +1076,7 @@ class _GhlCustomValues:
             )
 
 
-def _ghl_custom_values_client(location_id):
+def _location_credential(location_id):
     """Location token resolution and isolation checks, same as guest_invite.py."""
     location_id = str(location_id or "").strip()
     if str(_SCRIPTS) not in sys.path:
@@ -1078,8 +1085,8 @@ def _ghl_custom_values_client(location_id):
         from caf.field_layer.resolver import resolve_credentials
     except Exception:
         raise GhlError(
-            "caf.field_layer.resolver is missing from this build, so the Convert and "
-            "Flow custom values cannot be set"
+            "caf.field_layer.resolver is missing from this build, so Convert and Flow "
+            "cannot be read or set"
         )
     resolution = resolve_credentials(payload_location_id=location_id, run_sweep=False)
     if resolution.payload_location_mismatch:
@@ -1095,7 +1102,12 @@ def _ghl_custom_values_client(location_id):
             "Convert and Flow location isolation refusal: the sheet location differs "
             "from the resolved location"
         )
-    return _GhlCustomValues(resolved_location, resolution.pit())
+    return resolved_location, resolution.pit()
+
+
+def _ghl_custom_values_client(location_id):
+    resolved_location, pit = _location_credential(location_id)
+    return _GhlCustomValues(resolved_location, pit)
 
 
 def _custom_value_entries(client):
@@ -1179,6 +1191,60 @@ def _run_invite_hooks(ctx):
     if off_note:
         parts.append(off_note)
     return "OK", "; ".join(parts)
+
+
+def _location_contact_fields(location):
+    """The location's contact field list, same field layer as share_kit.py."""
+    resolved, pit = _location_credential(location)
+    from caf.field_layer.transport import CafRestDataPlane
+    return CafRestDataPlane(resolved, pit).list_custom_fields()
+
+
+def _missing_share_fields(raw_fields):
+    """The share kit field keys absent from the location's contact fields.
+
+    Same tolerant lookup as caf.field_layer.field_map: a contact. prefix is
+    optional on either side."""
+    present = set()
+    for entry in raw_fields if isinstance(raw_fields, list) else []:
+        if not isinstance(entry, dict) or not entry.get("id"):
+            continue
+        field_key = str(entry.get("fieldKey") or entry.get("key") or "").strip()
+        if not field_key:
+            continue
+        present.add(field_key)
+        if field_key.startswith("contact."):
+            present.add(field_key[len("contact."):])
+        else:
+            present.add("contact." + field_key)
+    return [
+        key for key in SHARE_FIELD_KEYS
+        if key not in present and key[len("contact."):] not in present
+    ]
+
+
+def _run_share_fields(ctx):
+    """Check the three share kit contact fields exist; stop with a clear message."""
+    location = ctx["values"]["client"]["location_id"].strip()
+    try:
+        raw_fields = _location_contact_fields(location)
+    except GhlError as exc:
+        return "FAIL", str(exc)
+    except Exception as exc:
+        return "FAIL", "the contact fields could not be read (%s)" % type(exc).__name__
+    if not isinstance(raw_fields, list):
+        return "FAIL", "the contact fields could not be read"
+    missing = _missing_share_fields(raw_fields)
+    if missing:
+        return "FAIL", (
+            "the share kit contact fields are missing in this location: %s. "
+            "share_kit.py stops with exit 4 without them; add the three fields to "
+            "the master before this client is called ready." % ", ".join(missing)
+        )
+    return "OK", (
+        "all three share kit contact fields exist: podcast_share_square, "
+        "podcast_share_story, podcast_share_caption"
+    )
 
 
 # --check prints one line per tier: "content: SET (<provider>/<model>)".
@@ -1472,6 +1538,24 @@ def build_steps(values):
                 "privately before this step, or clear it in Convert and Flow."
             ),
             "run": _run_invite_hooks,
+        },
+        {
+            "id": "share_fields",
+            "kind": "auto",
+            "title": "Check the three share kit contact fields exist",
+            "does": (
+                "After the snapshot is installed, list this location's contact fields "
+                "and require the three fields share_kit.py (F37) writes: "
+                "contact.podcast_share_square, contact.podcast_share_story and "
+                "contact.podcast_share_caption. Missing fields fail the step with "
+                "their exact names so no client is called ready without them."
+            ),
+            "readback": (
+                "All three share kit contact field keys resolve to a field id in this "
+                "location; share_kit.py exits 4 when any of them is missing."
+            ),
+            "undo": "Read only; nothing to undo.",
+            "run": _run_share_fields,
         },
         {
             "id": "department",
