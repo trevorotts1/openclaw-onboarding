@@ -2623,15 +2623,28 @@ def _speaker_add(conn, args):
         idx = int(row["m"]) + 1 if int(row["m"]) >= 1 else 1
     ts = iso(now_utc())
     speaker_id = new_speaker_id()
+    contact_id = _blank_to_none(args.contact_id)
     conn.execute("BEGIN IMMEDIATE")
     try:
+        if args.role == "guest" and contact_id:
+            # One guest speaker row per job and contact: two guest events can
+            # arrive together, so a second add returns the row already there.
+            existing = conn.execute(
+                "SELECT * FROM podcast_speakers WHERE job_id = ? AND contact_id = ? "
+                "AND role = 'guest' ORDER BY speaker_index, speaker_id LIMIT 1",
+                (args.job_id, contact_id),
+            ).fetchone()
+            if existing is not None:
+                conn.execute("COMMIT")
+                _emit(args, dict(existing))
+                return
         conn.execute(
             "INSERT INTO podcast_speakers ("
             "speaker_id, job_id, contact_id, speaker_index, role, display_name, "
             "pronunciation_hint, sample_id, answers_state, sample_state, included, "
             "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
-                speaker_id, args.job_id, _blank_to_none(args.contact_id), idx, args.role,
+                speaker_id, args.job_id, contact_id, idx, args.role,
                 _blank_to_none(args.display_name), _blank_to_none(args.pronunciation_hint),
                 _blank_to_none(args.sample_id),
                 args.answers_state or "none", args.sample_state or "none",

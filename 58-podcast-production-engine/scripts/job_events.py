@@ -439,6 +439,47 @@ def _guest_speaker(db_path, job_id, contact_id):
     return None
 
 
+def _ensure_guest_speaker(db_path, job_id, contact_id):
+    """Return (guest speaker row, error) for this job and contact.
+
+    A Duo guest has no speaker row until their first guest event. When the row
+    is missing and the contact belongs to the job (the job's own contact, or a
+    contact the job holds an invitation for), the row is created once through
+    podcast_state.py speaker add. A contact that does not belong to the job
+    never gets one.
+    """
+    speakers = _speakers_for_job(db_path, job_id)
+    if speakers is None:
+        return None, "podcast_state.py speaker list failed"
+    for row in speakers:
+        if (_opt_str(row.get("contact_id")) == contact_id
+                and row.get("role") == "guest"
+                and _opt_str(row.get("speaker_id"))):
+            return row, None
+    job = _job_row(db_path, job_id)
+    if job is None:
+        return None, "job not found; no guest speaker row was created"
+    if _opt_str(job.get("contact_id")) != contact_id:
+        invited = _db_query(
+            db_path,
+            "SELECT invitation_id FROM podcast_invitations "
+            "WHERE job_id = ? AND contact_id = ? LIMIT 1",
+            (job_id, contact_id))
+        if not invited:
+            return None, ("contact does not belong to this job; no guest "
+                          "speaker row was created")
+    rc, out, err = _state_cmd(db_path, [
+        "speaker", "add", "--job-id", job_id, "--contact-id", contact_id,
+        "--role", "guest"])
+    if rc != 0:
+        return None, ("podcast_state.py speaker add failed (exit %s): %s"
+                      % (rc, _short(err or out, 160)))
+    for obj in _json_dicts(out):
+        if _opt_str(obj.get("speaker_id")):
+            return obj, None
+    return None, "podcast_state.py speaker add returned no speaker_id"
+
+
 def _resolve_ids(db_path, event):
     """(job_id, contact_id, invitation_id) for an event, filled from the
     invitation row when the sender left one out. Never invents a value."""
@@ -912,13 +953,12 @@ def _answers_saved(events_real, path, name, event, result, db_path,
         missing.append("contact_id")
     if missing:
         return _mark_invalid(events_real, path, name, result, missing)
-    speaker = _guest_speaker(db_path, job_id, contact_id)
-    speaker_id = _opt_str(speaker.get("speaker_id")) if speaker else None
-    if not speaker_id:
+    speaker, error = _ensure_guest_speaker(db_path, job_id, contact_id)
+    if error:
         return _record_failure(
             events_real, path, name, event, result,
-            "no guest speaker row for this job and contact; answers_state not set",
-            rc=1)
+            "%s; answers_state not set" % error, rc=1)
+    speaker_id = _opt_str(speaker.get("speaker_id"))
     current = _opt_str(speaker.get("answers_state"))
     if current == "finished":
         # A late answers_saved never downgrades a finished interview.
@@ -947,13 +987,12 @@ def _interview_finished(events_real, path, name, event, result, db_path,
         missing.append("invitation_id")
     if missing:
         return _mark_invalid(events_real, path, name, result, missing)
-    speaker = _guest_speaker(db_path, job_id, contact_id)
-    speaker_id = _opt_str(speaker.get("speaker_id")) if speaker else None
-    if not speaker_id:
+    speaker, error = _ensure_guest_speaker(db_path, job_id, contact_id)
+    if error:
         return _record_failure(
             events_real, path, name, event, result,
-            "no guest speaker row for this job and contact; answers_state not set",
-            rc=1)
+            "%s; answers_state not set" % error, rc=1)
+    speaker_id = _opt_str(speaker.get("speaker_id"))
     if _opt_str(speaker.get("answers_state")) != "finished":
         rc, out, err = _set_speaker_state(
             db_path, speaker_id, "--answers-state", "finished")

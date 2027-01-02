@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+# =============================================================================
+# SKILL 58 - PODCAST PRODUCTION ENGINE :: guest event joins (audit fix 3)
+# -----------------------------------------------------------------------------
+# Stdlib unittest only. No network, no live DB: throwaway file DBs and the real
+# shipped schema. Covers the joins a spec audit found broken:
+#   1. A Duo guest has no speaker row until the first guest event.
+#      answers_saved and interview_finished create it once through
+#      podcast_state.py speaker add, and never for a contact that does not
+#      belong to the job.
+# Run:  python3 -m unittest 58-podcast-production-engine/scripts/tests/test_guest_event_joins.py
+# =============================================================================
+"""Deterministic tests for the guest event joins (audit fix 3)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+_HERE = Path(__file__).resolve()
+_SCRIPTS = _HERE.parent.parent
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+PS = _load("podcast_state", _SCRIPTS / "podcast_state.py")
+sys.modules.setdefault("podcast_state", PS)
+JE = _load("job_events", _SCRIPTS / "job_events.py")
+
+
+class _EventCase(unittest.TestCase):
+    """Throwaway file DB, its events folder and the real shipped schema."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="podcast-guest-event-joins-")
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = self.tmp.name
+        self.db = os.path.join(self.dir, "podcast-engine.db")
+        self.events = os.path.join(self.dir, "events")
+        self.conn = PS.connect(self.db)
+        self.addCleanup(self.conn.close)
+
+    def _job(self, job_id="pj_duo", contact_id="guest-contact-01", product="duo"):
+        self.conn.execute(
+            "INSERT INTO podcast_jobs (job_id, client_id, location_id, contact_id, "
+            "submission_fingerprint, mode, style, product, status) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (job_id, "client-1", "loc-1", contact_id, "fp-" + job_id,
+             "interview_style_podcast", "vulnerable", product, "received"),
+        )
+
+    def _invitation(self, invitation_id, job_id="pj_duo",
+                    contact_id="guest-contact-01", state="sent"):
+        self.conn.execute(
+            "INSERT INTO podcast_invitations (invitation_id, job_id, contact_id, "
+            "product, purpose, token_hash, token_expires_at, state) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (invitation_id, job_id, contact_id, "duo", "interview",
+             "hash-" + invitation_id, "2027-01-08 12:00:00", state),
+        )
+
+    def _event_file(self, event_id, event, **fields):
+        os.makedirs(self.events, exist_ok=True)
+        body = {"source": "podcast-event", "event_id": event_id,
+                "event": event, "at": "2027-01-01T12:00:00Z"}
+        body.update(fields)
+        path = os.path.join(self.events, event_id + ".json")
+        Path(path).write_text(json.dumps(body), encoding="utf-8")
+        return path
+
+    def _speakers(self, job_id="pj_duo"):
+        return self.conn.execute(
+            "SELECT * FROM podcast_speakers WHERE job_id = ? ORDER BY speaker_index",
+            (job_id,)).fetchall()
+
+
+class DuoGuestSpeakerTests(_EventCase):
+    def test_answers_saved_creates_the_missing_guest_row_once(self):
+        self._job()
+        result, code = JE.handle_file(
+            self.events,
+            self._event_file("ev-answers-1", "answers_saved",
+                             job_id="pj_duo", contact_id="guest-contact-01"),
+            self.db)
+        self.assertEqual(code, 0)
+        self.assertEqual(result["status"], "handled", result)
+        rows = self._speakers()
+        self.assertEqual(len(rows), 1, "the Duo guest speaker row must be created")
+        self.assertEqual(rows[0]["role"], "guest")
+        self.assertEqual(rows[0]["contact_id"], "guest-contact-01")
+        self.assertEqual(rows[0]["answers_state"], "saved")
+        self.assertEqual(rows[0]["speaker_index"], 1)
+
+        result, code = JE.handle_file(
+            self.events,
+            self._event_file("ev-answers-2", "answers_saved",
+                             job_id="pj_duo", contact_id="guest-contact-01"),
+            self.db)
+        self.assertEqual(result["status"], "handled", result)
+        self.assertEqual(len(self._speakers()), 1,
+                         "the guest speaker row must be created once")
+
+    def test_interview_finished_creates_the_missing_guest_row(self):
+        self._job()
+        self._invitation("inv_duo_1")
+        with mock.patch.object(JE, "_set_contact_voice_state", return_value=None):
+            result, code = JE.handle_file(
+                self.events,
+                self._event_file("ev-finished-1", "interview_finished",
+                                 job_id="pj_duo", contact_id="guest-contact-01",
+                                 invitation_id="inv_duo_1"),
+                self.db)
+        self.assertEqual(code, 0)
+        self.assertEqual(result["status"], "handled", result)
+        rows = self._speakers()
+        self.assertEqual(len(rows), 1, "the Duo guest speaker row must be created")
+        self.assertEqual(rows[0]["answers_state"], "finished")
+        inv = self.conn.execute(
+            "SELECT state FROM podcast_invitations WHERE invitation_id = 'inv_duo_1'"
+        ).fetchone()
+        self.assertEqual(inv["state"], "finished")
+
+    def test_a_contact_that_does_not_belong_to_the_job_gets_no_row(self):
+        self._job()
+        result, _code = JE.handle_file(
+            self.events,
+            self._event_file("ev-answers-foreign", "answers_saved",
+                             job_id="pj_duo", contact_id="some-other-contact"),
+            self.db)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("does not belong", result["error"])
+        self.assertEqual(self._speakers(), [],
+                         "no speaker row for a contact outside the job")
+
+    def test_an_invited_guest_contact_belongs_to_the_job(self):
+        self._job(contact_id="host-contact-01", product="roundtable")
+        self._invitation("inv_rt_guest", contact_id="guest-contact-02")
+        result, _code = JE.handle_file(
+            self.events,
+            self._event_file("ev-answers-rt", "answers_saved",
+                             job_id="pj_duo", contact_id="guest-contact-02",
+                             invitation_id="inv_rt_guest"),
+            self.db)
+        self.assertEqual(result["status"], "handled", result)
+        rows = self._speakers()
+        self.assertEqual([r["contact_id"] for r in rows], ["guest-contact-02"])
+        self.assertEqual(rows[0]["answers_state"], "saved")
+
+
+class SpeakerAddDedupeTests(unittest.TestCase):
+    def test_second_guest_add_returns_the_first_row(self):
+        tmp = tempfile.TemporaryDirectory(prefix="podcast-speaker-dedupe-")
+        self.addCleanup(tmp.cleanup)
+        db = os.path.join(tmp.name, "podcast-engine.db")
+        conn = PS.connect(db)
+        self.addCleanup(conn.close)
+        conn.execute(
+            "INSERT INTO podcast_jobs (job_id, client_id, location_id, contact_id, "
+            "submission_fingerprint, mode, style, product, status) "
+            "VALUES ('pj_1','client-1','loc-1','guest-contact-01','fp','interview_style_podcast','vulnerable','duo','received')"
+        )
+
+        class Args:
+            job_id = "pj_1"
+            contact_id = "guest-contact-01"
+            speaker_index = None
+            role = "guest"
+            display_name = None
+            pronunciation_hint = None
+            sample_id = None
+            answers_state = None
+            sample_state = None
+            included = None
+            json = True
+
+        with mock.patch.object(PS, "_emit"):
+            PS._speaker_add(conn, Args())
+            PS._speaker_add(conn, Args())
+        rows = conn.execute(
+            "SELECT * FROM podcast_speakers WHERE job_id = 'pj_1'").fetchall()
+        self.assertEqual(len(rows), 1,
+                         "one guest speaker row per job and contact")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
