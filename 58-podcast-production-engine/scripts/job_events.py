@@ -58,6 +58,10 @@
 #                           counts once; the episode state never changes.
 #   group_* and guest_added group_record.py event --payload <file>, when that
 #                           script exists; otherwise the event stays in place.
+#   roundtable_start        group_record.py form --payload <file>: the host's
+#                           Start a Roundtable form. While Roundtable is off the
+#                           result is waiting and the event stays in place for
+#                           the next sweep; nothing is sent.
 # Every podcast database write goes through a podcast_state.py command (CLI,
 # explicit --db-path). This file only reads the database, read-only, to resolve
 # ids and to check the gate. Each event is still handled once by the F42 claim.
@@ -348,6 +352,7 @@ VOICE_DELETE_REQUESTED = "voice_delete_requested"
 INVITE_RESEND_REQUESTED = "invite_resend_requested"
 GUEST_ADDED = "guest_added"
 GROUP_EVENT_PREFIX = "group_"
+ROUNDTABLE_START = "roundtable_start"
 MIC_REFUSED = "mic_refused"
 
 GATE_WAITING_VOICE = "waiting_voice"
@@ -893,6 +898,7 @@ def _is_guest_event(event_name):
                            MIC_REFUSED)
             or event_name in GUEST_SCRIPT_HANDLERS
             or event_name == GUEST_ADDED
+            or event_name == ROUNDTABLE_START
             or event_name.startswith(GROUP_EVENT_PREFIX))
 
 
@@ -1228,11 +1234,50 @@ def _mic_refused(events_real, path, name, event, result, db_path, job_id,
     return _mark_done(events_real, path, name, result, event)
 
 
+def _roundtable_start(events_real, path, name, event, result, db_path):
+    """Handle one roundtable_start event (the host's Start a Roundtable form)
+    with group_record.py form. A waiting result (Roundtable is off) leaves the
+    event in place for the next sweep, with no failed try counted."""
+    result["handler"] = "group_record.py form"
+    script = os.path.join(SCRIPTS_DIR, "group_record.py")
+    if not os.path.isfile(script):
+        result.update(ok=True, status="deferred", reason="script_missing")
+        return result, EXIT_OK
+    rc, out, err = _run_capture("group_record.py", [
+        "--db-path", db_path, "form", "--payload", path])
+    result["exit_code"] = rc
+    payload = _last_json_object((out or "") + "\n" + (err or ""))
+    if rc == 0 and isinstance(payload, dict) and payload.get("status") == "waiting":
+        result.update(ok=True, status="deferred", reason="roundtable_waiting",
+                      roundtable_status="waiting",
+                      waiting_reason=payload.get("reason"),
+                      job_id=payload.get("job_id"),
+                      group_id=payload.get("group_id"))
+        return result, EXIT_OK
+    if rc == 0:
+        if isinstance(payload, dict):
+            for key in ("action", "job_id", "group_id", "reasons"):
+                if key in payload:
+                    result[key] = payload[key]
+            invited = payload.get("invited")
+            if isinstance(invited, list):
+                result["invited_count"] = len(invited)
+                result["invited_sent"] = sum(
+                    1 for entry in invited
+                    if isinstance(entry, dict) and entry.get("sent_now"))
+            if payload.get("status"):
+                result["roundtable_status"] = payload["status"]
+        return _mark_done(events_real, path, name, result, event)
+    return _record_failure(events_real, path, name, event, result, err or out, rc=rc)
+
+
 def _handle_guest_file(events_real, path, name, event, result, db_path):
     """Handle one wave 4 guest event. Same lifecycle as the wave 2 handlers."""
     db_path = podcast_state.resolve_db_path(db_path)
     event_name = event["event"]
     job_id, contact_id, invitation_id = _resolve_ids(db_path, event)
+    if event_name == ROUNDTABLE_START:
+        return _roundtable_start(events_real, path, name, event, result, db_path)
     if event_name == VOICE_UPLOADED:
         return _voice_uploaded(events_real, path, name, event, result,
                                db_path, job_id, contact_id, invitation_id)
