@@ -3007,7 +3007,12 @@ def _copy_guest_answers(old_id: str, new_id: str, db_path: str) -> None:
 def _invitation_replace(conn, args):
     # The old row keeps its token_hash and is marked `replaced`, so the old link
     # is refused as replaced. A new invitation row carries the fresh link token
-    # for the same job, contact, show, product, purpose and question set version.
+    # for the same job, contact, show, product, purpose and question set version,
+    # and keeps the old row's reminder count and last reminder time so a replace
+    # never restarts the reminder schedule. The one exception: a send still
+    # inside the minimum reminder gap with no reminder counted yet is a guest's
+    # own "Send it again"; guest_invite re-checks the fresh row before sending
+    # that link right now, so its last-send time starts from this send.
     # The guest's progress rows (job, speakers, samples, permissions) are never
     # touched by a replace; the saved answers file is copied to the new id.
     if not args.invitation_id:
@@ -3019,6 +3024,13 @@ def _invitation_replace(conn, args):
     expires = iso(now + timedelta(days=link_days))
     raw, token_hash = _new_link_token()
     invitation_id = new_invitation_id()
+    reminder_count = old["reminder_count"]
+    last_sent_at = old["last_sent_at"]
+    if not reminder_count and last_sent_at:
+        sent = parse_iso(last_sent_at)
+        gap_hours = float(voice_rules().get("reminder_min_gap_hours") or 0)
+        if sent is not None and (now - sent) < timedelta(hours=gap_hours):
+            last_sent_at = None
     conn.execute("BEGIN IMMEDIATE")
     try:
         conn.execute(
@@ -3033,7 +3045,7 @@ def _invitation_replace(conn, args):
             "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (invitation_id, old["job_id"], old["contact_id"], old["show_name"], old["product"],
              old["purpose"], token_hash, expires, "created", old["question_set_version"],
-             0, None, ts, ts),
+             reminder_count, last_sent_at, ts, ts),
         )
         _copy_guest_answers(old["invitation_id"], invitation_id,
                             resolve_db_path(getattr(args, "db_path", None)))
