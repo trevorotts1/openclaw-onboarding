@@ -680,5 +680,76 @@ class PreviewRedactionTests(_Case):
         self.assertIn("<location-id>", printed)
 
 
+class _FakeResponse:
+    def __init__(self, payload):
+        self.status = 200
+        self._body = json.dumps(payload).encode("utf-8")
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class RosterAndListStrictnessTests(_Case):
+    """A roster or list that comes back cut short stops the step."""
+
+    def _roster(self, responses):
+        with mock.patch.dict(os.environ, {
+            "N8N_API_URL": "https://unit-test-n8n.example.invalid",
+            "N8N_API_KEY": "unit-test-key",
+        }), mock.patch.object(
+            SF.urllib.request, "urlopen", side_effect=[_FakeResponse(p) for p in responses]
+        ):
+            return SF._roster_rows()
+
+    def test_pages_follow_next_cursor_to_the_end(self):
+        rows = self._roster([
+            {"data": [{"id": 1}], "nextCursor": "c2"},
+            {"data": [{"id": 2}], "nextCursor": None},
+        ])
+        self.assertEqual([row["id"] for row in rows], [1, 2])
+
+    def test_non_object_row_stops_the_roster_step(self):
+        with self.assertRaises(SF.RosterError) as caught:
+            self._roster([{"data": [{"id": 1}, "cut-short"], "nextCursor": None}])
+        self.assertIn("malformed row", str(caught.exception))
+
+    def test_malformed_cursor_stops_the_roster_step(self):
+        with self.assertRaises(SF.RosterError) as caught:
+            self._roster([{"data": [{"id": 1}], "nextCursor": 7}])
+        self.assertIn("malformed next cursor", str(caught.exception))
+
+    def test_repeated_cursor_stops_the_roster_step(self):
+        with self.assertRaises(SF.RosterError) as caught:
+            self._roster([
+                {"data": [{"id": 1}], "nextCursor": "same"},
+                {"data": [{"id": 2}], "nextCursor": "same"},
+            ])
+        self.assertIn("repeated a cursor", str(caught.exception))
+
+    def test_malformed_custom_values_list_stops_the_step(self):
+        fake = mock.Mock()
+        fake.request.return_value = {"customValues": ["not-an-object"]}
+        fake.location_id = "unit-test-location-0001"
+        with self.assertRaises(SF.GhlError) as caught:
+            SF._custom_values_by_name(fake)
+        self.assertIn("malformed entry", str(caught.exception))
+
+    def test_malformed_contact_fields_list_stops_the_share_step(self):
+        ctx = {
+            "values": {"client": {"location_id": "unit-test-location-0001"}},
+            "receipts": self.receipts,
+        }
+        with mock.patch.object(SF, "_location_contact_fields", return_value=["not-an-object"]):
+            status, note = SF._run_share_fields(ctx)
+        self.assertEqual(status, "FAIL")
+        self.assertIn("malformed", note)
+
+
 if __name__ == "__main__":
     unittest.main()

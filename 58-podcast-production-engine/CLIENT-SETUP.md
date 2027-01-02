@@ -352,8 +352,11 @@ Undo: restore the prior `PODCAST_GUEST_HELP_PHONE` line in the Command Center
 
 ### 3. preflight_roster (auto, read only)
 
-Reads every row of `podcast_publish_roster` (all pages; a missing cursor or a
-non-200 is an error, never an empty list). Refuses before provisioning when:
+Reads every row of `podcast_publish_roster` (all pages). A non-200, a page
+without a data list, a row that is not an object, a malformed or repeated
+paging cursor, or an empty roster is an error, never an empty or cut-short
+list that could pass. Per the n8n rows contract a null or absent `nextCursor`
+marks the last page. Refuses before provisioning when:
 
 - the roster is partial: any row is missing its email, last name or channel;
 - an expected channel is claimed by more than one row;

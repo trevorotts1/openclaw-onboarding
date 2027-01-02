@@ -637,13 +637,15 @@ def _box_location():
 
 def _roster_rows():
     """Every row of podcast_publish_roster, paged to the end. Fail closed: a
-    missing next cursor or a non-200 is an error, never an empty list."""
+    non-200, a page without a data list, a row that is not an object or a
+    malformed cursor is an error, never an empty or cut-short list. Per the n8n
+    rows contract a null or absent nextCursor marks the last page."""
     base = os.environ.get("N8N_API_URL", "").strip().rstrip("/")
     key = os.environ.get("N8N_API_KEY", "").strip()
     table = os.environ.get("PODCAST_ROSTER_TABLE_ID", "").strip() or ROSTER_TABLE_ID_DEFAULT
     if not base or not key:
         raise RosterError("N8N_API_URL and N8N_API_KEY are required for the roster check")
-    rows, cursor, pages = [], "", 0
+    rows, cursor, pages, seen_cursors = [], "", 0, set()
     while True:
         pages += 1
         if pages > 200:
@@ -666,11 +668,24 @@ def _roster_rows():
                 % (type(exc).__name__, (" HTTP %s" % code) if code else "")
             )
         if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
-            raise RosterError("roster read returned no data list")
-        rows.extend(row for row in payload["data"] if isinstance(row, dict))
-        cursor = str(payload.get("nextCursor") or "")
+            raise RosterError("roster read returned no data list on page %d" % pages)
+        for row in payload["data"]:
+            if not isinstance(row, dict):
+                raise RosterError(
+                    "roster read returned a malformed row on page %d" % pages
+                )
+        rows.extend(payload["data"])
+        raw_cursor = payload.get("nextCursor")
+        if raw_cursor is None:
+            break
+        if not isinstance(raw_cursor, str):
+            raise RosterError("roster read returned a malformed next cursor on page %d" % pages)
+        cursor = raw_cursor.strip()
         if not cursor:
             break
+        if cursor in seen_cursors:
+            raise RosterError("roster paging repeated a cursor")
+        seen_cursors.add(cursor)
     if not rows:
         raise RosterError("the roster is empty")
     return rows
@@ -1361,8 +1376,10 @@ def _custom_value_entries(client):
     if isinstance(entries, dict):
         entries = entries.get("customValues") or entries.get("customValue") or []
     if not isinstance(entries, list):
-        return []
-    return [entry for entry in entries if isinstance(entry, dict)]
+        raise GhlError("Convert and Flow custom values list is unreadable")
+    if any(not isinstance(entry, dict) for entry in entries):
+        raise GhlError("Convert and Flow custom values list holds a malformed entry")
+    return entries
 
 
 def _custom_values_by_name(client):
@@ -1483,6 +1500,8 @@ def _run_share_fields(ctx):
         return "FAIL", "the contact fields could not be read (%s)" % type(exc).__name__
     if not isinstance(raw_fields, list):
         return "FAIL", "the contact fields could not be read"
+    if any(not isinstance(entry, dict) for entry in raw_fields):
+        return "FAIL", "the contact fields list is malformed"
     missing = _missing_share_fields(raw_fields)
     if missing:
         return "FAIL", (
