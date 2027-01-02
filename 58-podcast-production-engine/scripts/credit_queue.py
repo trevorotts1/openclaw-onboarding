@@ -46,10 +46,14 @@ import argparse
 import json
 import os
 import re
+import shlex
+import sqlite3
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Callable, Iterable, Optional, Protocol
 
 # ---------------------------------------------------------------------------
@@ -356,57 +360,101 @@ class PodcastStateBackend:
             check=False,
         )
         if proc.returncode != 0:
+            detail = redact((proc.stderr or proc.stdout or "").strip())
             raise RuntimeError(
                 "podcast_state.py "
-                + " ".join(args[:2])
-                + " failed rc="
+                + " ".join(args[:1])
+                + " refused rc="
                 + str(proc.returncode)
-                + ": "
-                + redact(proc.stderr.strip())
+                + (": " + detail if detail else "")
             )
         return proc.stdout
 
+    def _db_path(self) -> str:
+        """The job database the state writer uses (env, state_cmd flag, default)."""
+        for index, part in enumerate(self.state_cmd):
+            if part == "--db-path" and index + 1 < len(self.state_cmd):
+                return os.path.abspath(os.path.expanduser(self.state_cmd[index + 1]))
+        env = os.environ.get("PODCAST_DB_PATH", "").strip()
+        if env:
+            return os.path.abspath(os.path.expanduser(env))
+        return os.path.join(os.path.expanduser("~"), ".openclaw", "podcast-engine",
+                            "podcast-engine.db")
+
     def hold(self, job_id, client_id, service, resume_stage, queued_at, payload, partial_state):
-        args = [
-            "hold",
-            "--job-id",
-            job_id,
-            "--service",
-            service,
-            "--resume-stage",
-            normalize_stage(resume_stage),
-        ]
-        blob = None
-        if payload is not None or partial_state is not None:
+        # The writer's hold command accepts only --job-id, --service, --reason
+        # (mutually exclusive with --service) and --partial-state-file. It
+        # records resume_stage from the job row's current status itself.
+        args = ["hold", "--job-id", job_id, "--service", service]
+        with_payload = payload is not None or partial_state is not None
+        partial_file = None
+        if with_payload:
             blob = json.dumps(
                 {"payload_json": payload, "partial_state_json": partial_state}
             )
-            args += ["--payload-stdin"]
-        self._run(args, stdin=blob)
+            fd, partial_file = tempfile.mkstemp(prefix="credit-hold-", suffix=".json")
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(blob)
+            args += ["--partial-state-file", partial_file]
+        try:
+            self._run(args)
+        finally:
+            if partial_file:
+                try:
+                    os.unlink(partial_file)
+                except OSError:
+                    pass
 
     def resume(self, job_id):
         self._run(["resume", "--job-id", job_id])
 
     def age_out(self, job_id):
-        # sweep-aged-out drops, purges the payload, and alerts in one writer call.
-        self._run(["sweep-aged-out", "--job-id", job_id])
+        # The writer's sweep-aged-out takes no job id: it drops every hold past
+        # its 60-day deadline, purges the payload and reports what it dropped.
+        self._run(["sweep-aged-out"])
 
     def purge_payload(self, job_id):
-        self._run(["purge-payload", "--job-id", job_id])
+        # The writer purges held payloads itself (age-out, complete, failed);
+        # it exposes no standalone purge command.
+        raise RuntimeError(
+            "podcast_state.py has no standalone purge-payload command; the held "
+            "payload is purged at age-out, complete or failed"
+        )
 
     def list_held(self, client_id=None):
-        args = ["list", "--queue", "held", "--json"]
-        if client_id:
-            args += ["--client-id", client_id]
-        raw = self._run(args)
-        rows = json.loads(raw or "[]")
+        # The writer exposes no queue list command; read the job database
+        # read-only so the queue can count and sweep held jobs.
+        db_path = self._db_path()
+        if not os.path.isfile(db_path):
+            return []
+        try:
+            conn = sqlite3.connect(Path(db_path).as_uri() + "?mode=ro", uri=True)
+        except sqlite3.Error as exc:
+            raise RuntimeError("cannot open the job database read-only: %s" % exc)
+        try:
+            conn.row_factory = sqlite3.Row
+            query = (
+                "SELECT job_id, client_id, queued_service, queued_at, resume_stage "
+                "FROM podcast_jobs WHERE status = 'queued_credit_out' "
+                "AND queue_state = 'held'"
+            )
+            params = []
+            if client_id:
+                query += " AND client_id = ?"
+                params.append(client_id)
+            query += " ORDER BY queued_at"
+            rows = conn.execute(query, params).fetchall()
+        except sqlite3.Error as exc:
+            raise RuntimeError("cannot list held jobs: %s" % exc)
+        finally:
+            conn.close()
         return [
             HeldJob(
                 job_id=r["job_id"],
-                client_id=r["client_id"],
-                queued_service=r.get("queued_service", ""),
+                client_id=r["client_id"] or "",
+                queued_service=r["queued_service"] or "",
                 queued_at=r["queued_at"],
-                resume_stage=r.get("resume_stage") or "received",
+                resume_stage=r["resume_stage"] or "received",
                 queue_state="held",
             )
             for r in rows
@@ -643,7 +691,9 @@ def _build_backend(args) -> StateBackend:
     if args.backend == "memory":
         return MemoryBackend()
     if args.backend == "state":
-        state_cmd = args.state_cmd.split() if args.state_cmd else ["python3", "scripts/podcast_state.py"]
+        state_cmd = (shlex.split(args.state_cmd) if args.state_cmd else
+                     [sys.executable,
+                      str(Path(__file__).resolve().parent / "podcast_state.py")])
         return PodcastStateBackend(state_cmd)
     raise SystemExit("unknown backend: " + args.backend)
 
@@ -747,6 +797,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     except ValueError as exc:
         print(redact(str(exc)), file=sys.stderr)
         return 3
+    except RuntimeError as exc:
+        # A refused or failed writer write is reported, never swallowed.
+        print(redact(str(exc)), file=sys.stderr)
+        return 1
 
     print(json.dumps(result, indent=2) if args.json else redact(json.dumps(result)))
     return 0
