@@ -714,6 +714,34 @@ def _handle_event(body, config):
             "exit_code": proc.returncode}
 
 
+def _product_value(value):
+    return str(value or "").strip().lower() or job_key.DEFAULT_PRODUCT
+
+
+def _legacy_duplicate_record(legacy_key, canonical, base):
+    """The ledger record stored under the pre-change job key when its stored
+    payload is the same submission: same invitation_id and same product (a
+    stored absent product reads as basic, the mapper default). Otherwise None,
+    so a new invitation or product still makes its own job."""
+    record = ledger.read_record(legacy_key, base)
+    if record is None:
+        return None
+    try:
+        stored = json.loads(
+            Path(ledger.payload_path(legacy_key, base)).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(stored, dict):
+        return None
+    if _product_value(stored.get("product")) != _product_value(canonical.get("product")):
+        return None
+    stored_inv = str(stored.get("invitation_id") or "").strip()
+    incoming_inv = str(canonical.get("invitation_id") or "").strip()
+    if stored_inv != incoming_inv:
+        return None
+    return record
+
+
 def handle(body, config, tables=None, client=None):
     """Run the full deterministic fast-ACK pipeline. Returns the ACK verdict."""
     if _is_event_body(body):  # podcast-event gate: runs before any survey logic
@@ -772,6 +800,31 @@ def handle(body, config, tables=None, client=None):
         initial_state = "received"
 
     retry_flag = bool(canonical.get("retry"))
+    # A repeat of a submission stored under the pre-change job key (before
+    # product and invitation_id were hashed) is the same job only when the
+    # stored invitation and product match; register it as a duplicate against
+    # that older key instead of claiming a second job.
+    legacy_jk, _legacy_err = job_key.legacy_job_key(canonical)
+    if legacy_jk and legacy_jk != jk:
+        try:
+            legacy_record = _legacy_duplicate_record(legacy_jk, canonical, base)
+            if legacy_record is not None:
+                legacy_record = ledger.register_duplicate(legacy_jk, base=base)
+        except ledger.LedgerCorruption as exc:
+            return {"ack_http": 500, "status": "error", "job": legacy_jk,
+                    "operator_alert": emit_operator_alert(
+                        "ledger_corruption", base, job=legacy_jk, detail=str(exc))}
+        if legacy_record is not None:
+            verdict = {"ack_http": 200, "job": legacy_jk,
+                       "decision": "duplicate",
+                       "state": legacy_record.get("state"),
+                       "status": "duplicate",
+                       "delivery_count":
+                           legacy_record["attempts"]["delivery_count"]}
+            _short_circuit_flow(client, config,
+                                {"podcast_webhook_terminal": "duplicate",
+                                 "job_key": legacy_jk}, base, verdict)
+            return verdict
     try:
         claim = ledger.dedup_claim(jk, canonical, state=initial_state,
                                    retry_flag=retry_flag, base=base)
