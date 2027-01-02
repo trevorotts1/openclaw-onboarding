@@ -36,9 +36,9 @@
 #   payload bytes>". The handler hashes the raw bytes with HMAC-SHA256 and
 #   compares using hmac.compare_digest. Missing or invalid signatures are
 #   rejected (FAIL CLOSED): no flow is created, and the rejection is logged.
-#   When the secret is NOT configured, the handler logs a one-line warning and
-#   proceeds without verification (backward compatibility for existing unsigned
-#   senders).
+#   When the secret is NOT configured, an unsigned direct call is refused (FAIL
+#   CLOSED): no flow is created. Only the gateway-authenticated --trusted-gateway
+#   handoff, accepted for a registered route, runs without the HMAC header.
 #
 # Silence discipline: this layer emits ZERO client-facing messages. Operator
 # alerts (needs_input, tenant mismatch, 409 exhaustion, ledger corruption) are
@@ -61,11 +61,12 @@ Inbound webhook signature verification (HMAC-SHA256):
 - Expected header: X-Podcast-Intake-Signature, format ``sha256=<hex digest>``
 - The raw payload bytes are hashed BEFORE any parsing.
 - Secret configured -> FAIL CLOSED (missing/invalid signature rejected).
-- Secret NOT configured -> warning logged, proceed (backward compat).
+- Secret NOT configured -> FAIL CLOSED (unsigned direct call refused).
 - Uses hmac.compare_digest for timing-attack resistance.
 """
 
 import argparse
+import hashlib
 import hmac
 import json
 import os
@@ -121,6 +122,14 @@ EVENT_SOURCE = "podcast-event"
 EVENT_FOLDER_NAME = "events"
 EVENT_TERMINAL_DIRS = ("done", "failed", "unknown")
 EVENT_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+# The host's Start a Roundtable form event. A Convert and Flow workflow can
+# send only flat text fields with no list and no unique submission id, so the
+# door makes the shared event fields when they are not sent.
+ROUNDTABLE_START = "roundtable_start"
+ROUNDTABLE_GUEST_SLOTS = 4
+# Guest mic refusal (audit fix): one extra field, screen, is voice or answer.
+MIC_REFUSED = "mic_refused"
+MIC_SCREENS = ("voice", "answer")
 JOB_EVENTS_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                  "..", "job_events.py")
 EVENT_HANDLE_TIMEOUT_SECONDS = 900
@@ -288,9 +297,12 @@ def _launch_pipeline(client, config, jk, base, verdict):
             controller_id=config.get("controller_id"),
             status="queued", notify_policy="silent", state_json=state_json)
         if st != 200 or not (resp or {}).get("ok"):
+            # The job was never started: never report it as accepted.
             verdict["operator_alert"] = emit_operator_alert(
                 "flow_create_failed", base, job=jk,
                 detail=(resp or {}).get("error"))
+            verdict["status"] = "flow_create_failed"
+            verdict["advance"] = False
             return
         flow = client._extract_flow(resp)
         fid = flow.get("flowId")
@@ -427,9 +439,27 @@ def _events_dir():
     return os.path.join(os.path.dirname(db_path), EVENT_FOLDER_NAME)
 
 
+def _event_envelope(body):
+    """The event object inside body, unwrapping the known webhook containers
+    (customData, data and the others mapper.py flattens) when the exact event
+    source marker sits inside one. None when body is not an event."""
+    if not isinstance(body, dict):
+        return None
+    if body.get("source") == EVENT_SOURCE:
+        return body
+    for name in mapper.KNOWN_CONTAINERS:
+        inner = body.get(name)
+        if isinstance(inner, dict):
+            found = _event_envelope(inner)
+            if found is not None:
+                return found
+    return None
+
+
 def _is_event_body(body):
-    """True when body carries the exact event source marker."""
-    return isinstance(body, dict) and body.get("source") == EVENT_SOURCE
+    """True when body, or a known wrapped container in it, carries the exact
+    event source marker."""
+    return _event_envelope(body) is not None
 
 
 def _event_validation_error(body):
@@ -443,7 +473,77 @@ def _event_validation_error(body):
     at = body.get("at")
     if not isinstance(at, str) or not at.strip():
         return "at"
+    if event_name == MIC_REFUSED:
+        screen = body.get("screen")
+        if screen is None and isinstance(body.get("data"), dict):
+            screen = body["data"].get("screen")
+        if screen not in MIC_SCREENS:
+            return "screen"
     return None
+
+
+def _plain_text(value):
+    if value is None:
+        return ""
+    return " ".join(str(value).split())
+
+
+def _roundtable_fields(body):
+    """Host form values: a nested data object plus flat top-level fields."""
+    data = body.get("data") if isinstance(body.get("data"), dict) else {}
+    fields = dict(data)
+    for key, value in body.items():
+        if key != "data":
+            fields[key] = value
+    return fields
+
+
+def _roundtable_stable_id(body):
+    """Stable event id from the contact, topic, question and guest list, so a
+    repeat of the same host form is one Roundtable and a changed topic is new."""
+    fields = _roundtable_fields(body)
+    data = body.get("data") if isinstance(body.get("data"), dict) else {}
+    guests = []
+    raw = data.get("guests")
+    if isinstance(raw, list):
+        for entry in raw:
+            if isinstance(entry, dict):
+                guests.append([_plain_text(entry.get(key))
+                               for key in ("name", "email", "mobile")])
+    else:
+        for index in range(1, ROUNDTABLE_GUEST_SLOTS + 1):
+            guests.append([_plain_text(fields.get("guest_%d_%s" % (index, part)))
+                           for part in ("name", "email", "mobile")])
+    seed = [
+        _plain_text(body.get("contact_id") or data.get("host_contact_id")),
+        _plain_text(fields.get("topic")),
+        _plain_text(fields.get("main_question")),
+        guests,
+    ]
+    text = json.dumps(seed, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
+
+
+def _blank_event_field(value):
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _normalize_roundtable_event(body):
+    """A Convert and Flow workflow sends only flat text fields with no event
+    id or time. Give a roundtable_start event those two shared event fields,
+    deriving a stable id; any supplied value stays as sent, so every other
+    event and any bad supplied field still fail the normal validation."""
+    if not isinstance(body, dict) or body.get("event") != ROUNDTABLE_START:
+        return body
+    if not _blank_event_field(body.get("event_id")) \
+            and not _blank_event_field(body.get("at")):
+        return body
+    out = dict(body)
+    if _blank_event_field(body.get("event_id")):
+        out["event_id"] = _roundtable_stable_id(body)
+    if _blank_event_field(body.get("at")):
+        out["at"] = _iso_now()
+    return out
 
 
 def _event_terminal_dir(events_dir, filename):
@@ -557,6 +657,8 @@ def _handle_event(body, config):
     accepted duplicate result, a rejected result for a bad event shape, or an
     error result when the event cannot be saved.
     """
+    body = _event_envelope(body) or body
+    body = _normalize_roundtable_event(body)
     field = _event_validation_error(body)
     if field:
         return {"ack_http": 200, "status": "rejected", "reason": "invalid_event",
@@ -610,6 +712,34 @@ def _handle_event(body, config):
     return {"ack_http": 200, "ok": True, "status": "accepted", "event": event_name,
             "event_id": event_id, "duplicate": False, "queued": True,
             "exit_code": proc.returncode}
+
+
+def _product_value(value):
+    return str(value or "").strip().lower() or job_key.DEFAULT_PRODUCT
+
+
+def _legacy_duplicate_record(legacy_key, canonical, base):
+    """The ledger record stored under the pre-change job key when its stored
+    payload is the same submission: same invitation_id and same product (a
+    stored absent product reads as basic, the mapper default). Otherwise None,
+    so a new invitation or product still makes its own job."""
+    record = ledger.read_record(legacy_key, base)
+    if record is None:
+        return None
+    try:
+        stored = json.loads(
+            Path(ledger.payload_path(legacy_key, base)).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(stored, dict):
+        return None
+    if _product_value(stored.get("product")) != _product_value(canonical.get("product")):
+        return None
+    stored_inv = str(stored.get("invitation_id") or "").strip()
+    incoming_inv = str(canonical.get("invitation_id") or "").strip()
+    if stored_inv != incoming_inv:
+        return None
+    return record
 
 
 def handle(body, config, tables=None, client=None):
@@ -670,6 +800,31 @@ def handle(body, config, tables=None, client=None):
         initial_state = "received"
 
     retry_flag = bool(canonical.get("retry"))
+    # A repeat of a submission stored under the pre-change job key (before
+    # product and invitation_id were hashed) is the same job only when the
+    # stored invitation and product match; register it as a duplicate against
+    # that older key instead of claiming a second job.
+    legacy_jk, _legacy_err = job_key.legacy_job_key(canonical)
+    if legacy_jk and legacy_jk != jk:
+        try:
+            legacy_record = _legacy_duplicate_record(legacy_jk, canonical, base)
+            if legacy_record is not None:
+                legacy_record = ledger.register_duplicate(legacy_jk, base=base)
+        except ledger.LedgerCorruption as exc:
+            return {"ack_http": 500, "status": "error", "job": legacy_jk,
+                    "operator_alert": emit_operator_alert(
+                        "ledger_corruption", base, job=legacy_jk, detail=str(exc))}
+        if legacy_record is not None:
+            verdict = {"ack_http": 200, "job": legacy_jk,
+                       "decision": "duplicate",
+                       "state": legacy_record.get("state"),
+                       "status": "duplicate",
+                       "delivery_count":
+                           legacy_record["attempts"]["delivery_count"]}
+            _short_circuit_flow(client, config,
+                                {"podcast_webhook_terminal": "duplicate",
+                                 "job_key": legacy_jk}, base, verdict)
+            return verdict
     try:
         claim = ledger.dedup_claim(jk, canonical, state=initial_state,
                                    retry_flag=retry_flag, base=base)
@@ -806,13 +961,13 @@ def main(argv=None):
         if args.mode != "trigger-flow" or not os.environ.get(ENV_ROUTE, "").startswith("podcast-intake-"):
             print("REJECT: trusted gateway handoff is only valid for a registered trigger-flow route", file=sys.stderr)
             return EXIT_HANDLER_ERROR
-    elif secret is not None:
-        if not _verify_signature(raw_bytes, sig_header, secret):
-            print("REJECT: inbound signature missing or invalid", file=sys.stderr)
-            return EXIT_HANDLER_ERROR
-    else:
-        print("WARNING: no PODCAST_INTAKE_INBOUND_SECRET configured; proceeding without "
-              "inbound signature verification", file=sys.stderr)
+    elif secret is None:
+        print("REJECT: no PODCAST_INTAKE_INBOUND_SECRET configured; refusing an unsigned intake",
+              file=sys.stderr)
+        return EXIT_HANDLER_ERROR
+    elif not _verify_signature(raw_bytes, sig_header, secret):
+        print("REJECT: inbound signature missing or invalid", file=sys.stderr)
+        return EXIT_HANDLER_ERROR
 
     try:
         body = json.loads(raw_bytes)
@@ -959,6 +1114,16 @@ def self_test():
     # 10) PAYLOAD-SIZE LIMIT: a multi-megabyte payload is rejected BEFORE signature
     # verification or parsing (Section R-33). Override the env to a low limit and
     # verify that raw bytes exceeding it are rejected with EXIT_HANDLER_ERROR.
+    # A signing secret is set so the signed at-limit call reaches the size gate
+    # with a valid HMAC; an unsigned call without a secret is refused.
+    self_test_secret = "intake-handler-self-test-secret"
+    os.environ[ENV_INBOUND_SECRET] = self_test_secret
+
+    def _signature_args(payload_file):
+        raw = Path(payload_file).read_bytes()
+        digest = hmac.HMAC(self_test_secret.encode("utf-8"), raw, "sha256").hexdigest()
+        return ["--signature", SIGNATURE_PREFIX + digest]
+
     small_limit = 200
     os.environ[ENV_MAX_PAYLOAD_BYTES] = str(small_limit)
     tmp_payload_file = tmp + "/oversize_payload.json"
@@ -967,7 +1132,7 @@ def self_test():
                    "locationId": loc, "q1": "x" * (small_limit + 50)}}, fh)
     # Simulate the main() payload-size check path by calling main with test args.
     exit_code = main(["handle", "--payload", tmp_payload_file,
-                      "--base", tmp, "--mode", "no-flow"])
+                      "--base", tmp, "--mode", "no-flow"] + _signature_args(tmp_payload_file))
     check("oversize payload rejected before signature verification",
           exit_code == EXIT_HANDLER_ERROR)
     # A payload AT the limit should pass; use main() with env vars so the
@@ -980,8 +1145,13 @@ def self_test():
     actual_size = Path(tmp_payload_file).stat().st_size
     os.environ[ENV_MAX_PAYLOAD_BYTES] = str(actual_size)
     exit_code_at = main(["handle", "--payload", tmp_payload_file,
-                          "--base", tmp, "--mode", "no-flow"])
+                          "--base", tmp, "--mode", "no-flow"] + _signature_args(tmp_payload_file))
     check("payload at limit accepted", exit_code_at == EXIT_OK)
+    # With the secret gone an unsigned direct call is refused, never accepted.
+    del os.environ[ENV_INBOUND_SECRET]
+    exit_unsigned = main(["handle", "--payload", tmp_payload_file,
+                          "--base", tmp, "--mode", "no-flow"])
+    check("unsigned intake refused when no secret is set", exit_unsigned == EXIT_HANDLER_ERROR)
     # Restore the env so later tests are not affected.
     del os.environ[ENV_MAX_PAYLOAD_BYTES]
 

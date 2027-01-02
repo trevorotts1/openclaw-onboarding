@@ -14,8 +14,20 @@
 #   check --waiting          apply the start rules for every waiting roundtable
 #                            (group open, cast not frozen); the five-minute
 #                            monitor runs this on every pass
+#   form --payload <file>    handle the host's Start a Roundtable form event
+#                            (roundtable_start) from the event door
 #   preview --job-id <id>    print who would be included and who would miss the
 #                            recording, so the host sees it before pressing
+#   form --payload <file>    handle the host's Start a Roundtable form event
+#                            saved by the event door (roundtable_start): one
+#                            Roundtable job and group, each guest contact found
+#                            or created, one invitation per guest sent through
+#                            guest_invite.py. Too few or too many guests or a
+#                            missing topic goes to a person as a case. While
+#                            the Roundtable switch is off (the Roundtable invite
+#                            hook custom value is missing or holds the shipped
+#                            placeholder) nothing is sent: the job and group wait
+#                            open and the event stays pending for the next sweep.
 #
 # Start rules (card steps 2 to 5):
 #   - every guest has finished answers and a ready sample: start
@@ -58,6 +70,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -90,6 +103,14 @@ PRODUCT = "roundtable"
 PRODUCT_DISPLAY_NAME = "Podcast Roundtable"
 
 GROUP_EVENTS = ("group_start", "group_extend", "group_close", "guest_added")
+ROUNDTABLE_START_EVENT = "roundtable_start"
+ROUNDTABLE_MODE = "interview_style_podcast"
+ROUNDTABLE_DEFAULT_STYLE = "counter_intuitive"
+ROUNDTABLE_STYLES = ("counter_intuitive", "vulnerable", "provocative", "passionate")
+ROUNDTABLE_FORM_CASE_KIND = "roundtable_host_form"
+ROUNDTABLE_NO_TEXT_CASE_KIND = "roundtable_guest_no_text_consent"
+ROUNDTABLE_FORM_OWNER = "operator"
+ROUNDTABLE_LEDGER_DIRNAME = "roundtable-ledger"
 
 GATE_NONE = "none"
 GATE_WAITING_GROUP = "waiting_group"
@@ -243,6 +264,15 @@ def _roundtable_min_guests():
     value = block.get("roundtable_min_guests")
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
         raise ConfigError("config/voice-rules.json lacks roundtable_min_guests")
+    return int(value)
+
+
+def _roundtable_max_guests():
+    """The launch ceiling for a roundtable, from config/voice-rules.json."""
+    block = _load_voice_rules()
+    value = block.get("roundtable_max_guests")
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        raise ConfigError("config/voice-rules.json lacks roundtable_max_guests")
     return int(value)
 
 
@@ -893,6 +923,331 @@ def _load_payload(path):
 
 
 # ---------------------------------------------------------------------------
+# Start a Roundtable host form (roundtable_start event)
+# ---------------------------------------------------------------------------
+
+def _roundtable_switch(location_id):
+    """(on, detail). The existing Roundtable switch is the Roundtable invite
+    hook custom value: the template ships the placeholder SET-AT-PROVISIONING
+    and the setup kit writes a real address only for a client that uses the
+    Podcast Roundtable product. Missing or placeholder means the switch is off."""
+    try:
+        import guest_invite
+    except Exception as exc:  # noqa: BLE001 - report the class only
+        raise GroupError("guest_invite.py could not be loaded: %s" % type(exc).__name__)
+    try:
+        client = guest_invite._make_client(location_id)
+        value = guest_invite._custom_value(client, guest_invite.ROUNDTABLE_HOOK_CUSTOM_VALUE)
+    except Exception as exc:  # noqa: BLE001 - a read failure is an error, not off
+        raise GroupError("Roundtable switch check failed: %s" % _short(str(exc), 200))
+    if not value or guest_invite.PLACEHOLDER_VALUE in value.upper():
+        return False, ("Roundtable is off: %s is missing or holds the placeholder"
+                       % guest_invite.ROUNDTABLE_HOOK_CUSTOM_VALUE)
+    return True, ""
+
+
+def _form_client_and_location(payload, data):
+    """(client_id, location_id) for the host form. The registered intake route
+    names the client and the box tenant setting names the location; an event
+    location that differs from the box tenant is refused."""
+    route = _clean(os.environ.get("PODCAST_INTAKE_ROUTE_ID"))
+    client_id = (route[len("podcast-intake-"):].strip()
+                 if route.startswith("podcast-intake-") else "")
+    if not client_id:
+        client_id = _clean(data.get("client_id"))
+    env_loc = _clean(os.environ.get("PODCAST_CLIENT_LOCATION_ID"))
+    event_loc = _clean(data.get("location_id") or payload.get("location_id"))
+    if env_loc and event_loc and env_loc != event_loc:
+        raise GroupError("roundtable form location differs from this box's client location; refusing")
+    location_id = env_loc or event_loc
+    if not client_id or not location_id:
+        raise GroupError("roundtable form needs the intake route and the client location")
+    return client_id, location_id
+
+
+def _form_fields(payload):
+    """Host form values: the nested data object kept as before, plus the flat
+    top-level text fields a Convert and Flow workflow sends."""
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    fields = dict(data)
+    for key, value in payload.items():
+        if key != "data":
+            fields[key] = value
+    return fields
+
+
+def _form_yes(value):
+    """The okay-to-text checkbox: the option's own words (Yes), yes, true or a
+    JSON true count; empty or anything else is no."""
+    if isinstance(value, bool):
+        return value
+    return _clean(value).lower() in ("yes", "true")
+
+
+def _form_slot_text(value):
+    return " ".join(_clean(value).split())
+
+
+def _form_submission_id(fields):
+    """Stable id from the contact, topic, question and guest list when the
+    sender sends no event id, so the same form twice is one Roundtable and a
+    changed topic is a new one."""
+    raw = fields.get("guests")
+    guests = []
+    if isinstance(raw, list):
+        for entry in raw:
+            if isinstance(entry, dict):
+                guests.append([_form_slot_text(entry.get(key))
+                               for key in ("name", "email", "mobile")])
+    else:
+        for index in range(1, 5):
+            guests.append([_form_slot_text(fields.get("guest_%d_%s" % (index, part)))
+                           for part in ("name", "email", "mobile")])
+    seed = [
+        _form_slot_text(fields.get("contact_id") or fields.get("host_contact_id")),
+        _form_slot_text(fields.get("topic")),
+        _form_slot_text(fields.get("main_question")),
+        guests,
+    ]
+    text = json.dumps(seed, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
+
+
+def _form_guests(fields):
+    """The guest slots on the host form, in order. Nested guests[] entries
+    work as before; a flat form sends guest_1 to guest_4 name, email and
+    mobile as text. An all-empty slot is skipped; a partly filled slot stays
+    marked partial so it goes to a person. Each guest carries the okay-to-text
+    answer (per guest, else the form checkbox)."""
+    form_text_ok = _form_yes(fields.get("guest_text_ok")
+                             if "guest_text_ok" in fields else fields.get("text_ok"))
+    raw = fields.get("guests")
+    guests = []
+    if isinstance(raw, list):
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            name = _clean(entry.get("name") or entry.get("display_name"))
+            email = _clean(entry.get("email"))
+            phone = _normalize_phone(entry.get("mobile") or entry.get("phone"))
+            if not (name or email or phone):
+                continue
+            text_ok = _form_yes(entry.get("text_ok")) if "text_ok" in entry else form_text_ok
+            guests.append({"name": name, "email": email, "phone": phone,
+                           "text_ok": bool(text_ok)})
+        return guests
+    for index in range(1, 5):
+        name = _clean(fields.get("guest_%d_name" % index))
+        email = _clean(fields.get("guest_%d_email" % index))
+        mobile = _clean(fields.get("guest_%d_mobile" % index))
+        if not (name or email or mobile):
+            continue
+        guests.append({"name": name, "email": email,
+                       "phone": _normalize_phone(mobile),
+                       "text_ok": bool(form_text_ok),
+                       "partial": not (name and email and mobile),
+                       "slot": index})
+    return guests
+
+
+def _form_problems(topic, main_question, host_contact, show_name, host_name, guests):
+    """Reasons the form goes to a person instead of starting a Roundtable."""
+    problems = []
+    if not topic:
+        problems.append("missing_topic")
+    if not main_question:
+        problems.append("missing_main_question")
+    if not host_contact:
+        problems.append("missing_host_contact")
+    if not show_name:
+        problems.append("missing_show_name")
+    if not host_name:
+        problems.append("missing_host_name")
+    if len(guests) < _roundtable_min_guests():
+        problems.append("too_few_guests")
+    if len(guests) > _roundtable_max_guests():
+        problems.append("too_many_guests")
+    for index, guest in enumerate(guests, start=1):
+        slot = guest.get("slot") or index
+        if guest.get("partial"):
+            problems.append("guest_%d_incomplete" % slot)
+        if not guest["name"]:
+            problems.append("guest_%d_missing_name" % slot)
+        if not guest["email"] and not guest["phone"]:
+            problems.append("guest_%d_missing_email_and_mobile" % slot)
+        if guest["email"] and not EMAIL_RE.match(guest["email"]):
+            problems.append("guest_%d_email_invalid" % slot)
+        if guest["phone"] and not PHONE_RE.match(guest["phone"]):
+            problems.append("guest_%d_mobile_invalid" % slot)
+    return problems
+
+
+def _open_form_case(db_path, kind, evidence, contact_id=None):
+    """Open one case for a person through journey.py case open. Repeated opens
+    reuse the open case, so a repeated form never opens a second one."""
+    argv = ["--db-path", db_path, "case", "open", "--kind", kind,
+            "--owner", ROUNDTABLE_FORM_OWNER, "--evidence", _short(evidence, 300)]
+    if contact_id:
+        argv += ["--contact-id", contact_id]
+    rc, payload, detail = _run_script("journey.py", argv)
+    if rc != 0:
+        return {"opened": False, "kind": kind, "owner": ROUNDTABLE_FORM_OWNER,
+                "evidence": _short(evidence, 300),
+                "error": "journey.py case open failed: %s" % (detail or "exit %d" % rc)}
+    payload = payload if isinstance(payload, dict) else {}
+    return {"opened": True, "case_id": payload.get("case_id"),
+            "created": payload.get("created"), "kind": kind,
+            "owner": ROUNDTABLE_FORM_OWNER, "evidence": _short(evidence, 300)}
+
+
+def _contact_has_phone(job, contact_id):
+    """True when the guest contact already carries a phone number in Convert
+    and Flow. Used to keep a guest without okay-to-text from ever being texted."""
+    location_id = _clean(job.get("location_id"))
+    if not location_id:
+        raise GroupError("job has no location_id; the Convert and Flow account cannot be resolved")
+    pit, resolved_location = _location_token(location_id)
+    code, payload = _ghl_call("GET", "/contacts/%s" % contact_id, pit)
+    if code < 200 or code >= 300:
+        raise GroupError("Convert and Flow contact read failed (HTTP %s)" % code)
+    contact = payload.get("contact") if isinstance(payload, dict) else None
+    if not isinstance(contact, dict):
+        contact = payload if isinstance(payload, dict) else {}
+    location = _clean(contact.get("locationId"))
+    if location and location != resolved_location:
+        raise GroupError("the contact belongs to another location; refusing")
+    return bool(_clean(contact.get("phone") or contact.get("mobile")))
+
+
+def _invite_form_guests(db_path, job, group, guests, now):
+    """Find or create each guest contact, add the guest speaker row, and make
+    one invitation per guest through guest_invite.py. A guest without
+    okay-to-text gets no phone number on the contact; if the contact already
+    carries one, no invite is sent for that guest and a person gets a case."""
+    job_id = _clean(job.get("job_id"))
+    invited, sent_any = [], False
+    for guest in guests:
+        phone_for_contact = guest["phone"] if guest["text_ok"] else ""
+        contact_id = _upsert_contact(job, guest["name"], guest["email"],
+                                     phone_for_contact)
+        entry = {"display_name": guest["name"], "contact_id": contact_id,
+                 "text_ok": guest["text_ok"]}
+        if not guest["text_ok"] and _contact_has_phone(job, contact_id):
+            evidence = ("Guest %s has not agreed to be texted and the Convert and "
+                        "Flow contact already carries a phone number. No invite "
+                        "was sent. Send the private link by email only or confirm "
+                        "the guest's okay to text." % guest["name"])
+            case = _open_form_case(db_path, ROUNDTABLE_NO_TEXT_CASE_KIND, evidence,
+                                   contact_id)
+            entry.update(status="needs_person", invitation_id="", sent_now=False,
+                         case=case)
+            invited.append(entry)
+            continue
+        speaker = _write_state(db_path, [
+            "speaker", "add", "--job-id", job_id, "--contact-id", contact_id,
+            "--role", "guest", "--display-name", guest["name"],
+        ], "speaker add")
+        entry["speaker_id"] = _clean(speaker.get("speaker_id"))
+        invite = _invite_guest(db_path, job_id, contact_id)
+        if invite.get("refusal"):
+            entry.update(status="refused", invitation_id="", sent_now=False,
+                         refusal=invite.get("refusal"))
+        else:
+            entry.update(
+                status="sent" if invite.get("sent_now") else "already_invited",
+                invitation_id=invite.get("invitation_id"),
+                sent_now=bool(invite.get("sent_now")),
+                invitation_state=invite.get("state"))
+            sent_any = sent_any or bool(invite.get("sent_now"))
+        invited.append(entry)
+    if sent_any and (_clean(group.get("state")) or STATE_OPEN) == STATE_OPEN \
+            and not _clean(group.get("cast_frozen_at")):
+        # The Roundtable deadline is 72 hours after the invites.
+        deadline = now + timedelta(hours=_roundtable_deadline_hours())
+        _write_state(db_path, [
+            "group", "set", "--group-id", _clean(group.get("group_id")),
+            "--deadline-at", _iso(deadline)], "group set")
+    return invited, sent_any
+
+
+def cmd_form(args):
+    payload = _load_payload(args.payload)
+    fields = _form_fields(payload)
+    db_path = _resolve_db_path(args.db_path)
+    now = _now()
+    host_contact = _clean(payload.get("contact_id") or fields.get("host_contact_id"))
+    topic = _clean(fields.get("topic"))
+    main_question = _clean(fields.get("main_question"))
+    show_name = _clean(fields.get("show_name"))
+    host_name = _clean(fields.get("host_name"))
+    guests = _form_guests(fields)
+    problems = _form_problems(topic, main_question, host_contact, show_name,
+                              host_name, guests)
+    if problems:
+        evidence = ("Start a Roundtable form needs a person: %s. Topic: %s. Guests: %d."
+                    % (", ".join(problems), _short(topic or "(none)", 80), len(guests)))
+        case = _open_form_case(db_path, ROUNDTABLE_FORM_CASE_KIND, evidence,
+                               host_contact or None)
+        _emit({"ok": True, "event": ROUNDTABLE_START_EVENT,
+               "status": "needs_person",
+               "action": "case_opened" if case.get("opened") else "case_failed",
+               "reasons": problems, "case": case, "now": _iso(now)})
+        return EXIT_OK if case.get("opened") else EXIT_ERROR
+    client_id, location_id = _form_client_and_location(payload, fields)
+    submission = _clean(fields.get("form_submission_id") or payload.get("event_id"))
+    if not submission:
+        submission = _form_submission_id(fields)
+    job_key = "rt-" + submission
+    style = _clean(fields.get("style")).lower()
+    if style not in ROUNDTABLE_STYLES:
+        style = ROUNDTABLE_DEFAULT_STYLE
+    host_first = _clean(fields.get("host_first_name")) or host_name.split()[0]
+    ledger_dir = os.path.join(os.path.dirname(os.path.abspath(db_path)),
+                              ROUNDTABLE_LEDGER_DIRNAME)
+    out = _write_state(db_path, [
+        "create", "--client-id", client_id, "--location-id", location_id,
+        "--contact-id", host_contact, "--mode", ROUNDTABLE_MODE,
+        "--style", style, "--payload-file", args.payload,
+        "--show-name", show_name, "--host-name", host_name,
+        "--first-name", host_first, "--product", PRODUCT,
+        "--job-key", job_key, "--ledger-dir", ledger_dir,
+    ], "roundtable job create")
+    job_id = _clean(out.get("job_id"))
+    if not job_id:
+        raise GroupError("podcast_state.py create returned no job_id")
+    job = _read_job(db_path, job_id)
+    if job is None:
+        raise GroupError("job %s not found after create" % job_id)
+    group = _read_group(db_path, job_id)
+    if group is None:
+        group = _write_state(db_path, [
+            "group", "create", "--job-id", job_id, "--topic", topic,
+            "--main-question", main_question,
+            "--host-contact-id", host_contact,
+        ], "group create")
+    # Pause the pipeline at waiting_group until the Roundtable starts.
+    if (_clean(job.get("gate")) or GATE_NONE) == GATE_NONE \
+            and (_clean(group.get("state")) or STATE_OPEN) == STATE_OPEN \
+            and not _clean(group.get("cast_frozen_at")):
+        _write_state(db_path, [
+            "gate", "set", "--job-id", job_id, "--gate", GATE_WAITING_GROUP,
+        ], "gate set")
+    on, off_detail = _roundtable_switch(location_id)
+    if not on:
+        _emit({"ok": True, "event": ROUNDTABLE_START_EVENT, "status": "waiting",
+               "action": "roundtable_off", "job_id": job_id,
+               "group_id": _clean(group.get("group_id")), "reason": off_detail,
+               "now": _iso(now)})
+        return EXIT_OK
+    invited, sent_any = _invite_form_guests(db_path, job, group, guests, now)
+    _emit({"ok": True, "event": ROUNDTABLE_START_EVENT, "status": "started",
+           "action": "invites_sent" if sent_any else "already_invited",
+           "job_id": job_id, "group_id": _clean(group.get("group_id")),
+           "invited": invited, "now": _iso(now)})
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------------------
 # commands
 # ---------------------------------------------------------------------------
 
@@ -1112,6 +1467,9 @@ def _build_parser():
     pv = sub.add_parser("preview", help="show who would be included and who would miss the recording")
     pv.add_argument("--job-id", required=True)
     pv.set_defaults(func=cmd_preview)
+    fm = sub.add_parser("form", help="handle the Start a Roundtable host form event")
+    fm.add_argument("--payload", required=True, help="roundtable_start event JSON file")
+    fm.set_defaults(func=cmd_form)
     return parser
 
 
