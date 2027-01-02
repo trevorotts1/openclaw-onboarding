@@ -55,7 +55,7 @@ The repo export now carries the two functional node drifts that landed live on 2
 1. **DRIFT-1 — Standing Gate MULTIROW (two-show fleet model):** the `Standing Gate  --  Determine Verdict` node now selects the roster row whose `podbean_channel_id` equals the payload `podcast_id` (channel-preferred), falling back to the first last-name row only when the payload carries no `podcast_id`. A DR restore that previously took `matched[0]` could pick the wrong row for a client with two shows.
 2. **DRIFT-2 — Fleet Gate FIX-RESCUE-19 denylist:** the `Fleet Gate  --  Resolve Identity + Verdict` node now carries the shared identity placeholder denylist (`'', 'tbd', 'n/a', 'na', 'none', 'unknown', 'null', '-', '?', 'tba'`), whitespace collapse, and the `fleet_roster_rows` diagnostic. A placeholder identifier can no longer function as a real identity.
 
-These were applied to the repo export from a live API read of `TkL0rn2SH3q32SeB` (active at that time) on 2026-08-04; the export keeps its double-hyphen node-name format (see the cosmetic drift note above) — the functional graph now matches live. A DR restore from this file carries both drifts.
+These were applied to the repo export from a live API read of `TkL0rn2SH3q32SeB` (active at that time) on 2026-08-04; the export keeps its double-hyphen node-name format (see the cosmetic drift note above) - the functional graph now matches live. A DR restore from this file carries both drifts.
 
 ### 2.7 Stale pinData (contract-v2 re-pin — operator-live)
 
@@ -63,7 +63,7 @@ The repo export carries **no pinData** (stripped during sanitization), so there 
 
 ### 2.8 Re-deploy + live-proof (2026-08-05) — readback field-name fix + binary-mode gate fix
 
-**Deployed state (verified live 2026-08-05):** the ACTIVE publish workflow is `ZpaoEQrHYtDM49y0` ("Podcast: Publish Episode (Skill 58) — FAIL-CLOSED v70 FIXED readback", `active: true`, webhook `/webhook/podbean-publish` POST). The two prior publish workflows are **INACTIVE rollback artifacts**: `vuhpiTRVw66HsX3T` (the readback-bug deploy) and `TkL0rn2SH3q32SeB` (the original). Node and connection counts change with every re-export; read them from the active version rather than from this text. A DR restore must import THIS export and activate it — it is the only one with all three fixes.
+**Deployed state (verified live 2026-08-05):** the ACTIVE publish workflow is `ZpaoEQrHYtDM49y0` ("Podcast: Publish Episode (Skill 58) - FAIL-CLOSED v70 FIXED readback", `active: true`, webhook `/webhook/podbean-publish` POST). The two prior publish workflows are **INACTIVE rollback artifacts**: `vuhpiTRVw66HsX3T` (the readback-bug deploy) and `TkL0rn2SH3q32SeB` (the original). Node and connection counts change with every re-export; read them from the active version rather than from this text. A DR restore must import THIS export and activate it - it is the only one with all three fixes.
 
 **Fixes carried in this export (all live-proven):**
 1. **F-01 readback field names** — `Readback Verdict  --  Assert Media + Description` now asserts Podbean's real GET fields `media_url` (audio) and `logo` (cover), not the never-present `media_key`/`logo_key`. Live proof: a real publish returned HTTP 200 `{ok:true}` with `readback_failed: false` (the pre-fix workflow 500'd every valid publish).
