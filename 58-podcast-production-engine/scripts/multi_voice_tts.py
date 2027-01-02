@@ -17,7 +17,15 @@ voice ID. The output path is optional; with no path it follows the single-voice
 naming (client first, then title).
 
 Environment:
-  FISH_AUDIO_API_KEY        required; resolved from env or the client secret stores
+  FISH_AUDIO_API_KEY        required; also accepted as FISH_AUDIO_KEY or
+                            FISH_API_KEY, resolved from env or the client
+                            secret stores
+  FISH_AUDIO_VOICE_ID       the approved host voice setting; also accepted as
+                            FISH_AUDIO_REFERENCE_ID, FISHAUDIO_VOICE_ID,
+                            FISH_REFERENCE_ID, FISH_AUDIO_REFERENCE,
+                            FISH_AUDIO_REF, FISH_AUDIO_REF_ID or
+                            PODCAST_FISH_REFERENCE_ID. host_reference_id must
+                            equal it; a different or missing voice is refused.
   FISH_MAX_CONCURRENT       at most this many Fish Audio requests at once (default
                             comes from config/voice-rules.json plan value, 5)
   FISH_TTS_ATTEMPTS_MAX     tries per turn (default 2, at most 2)
@@ -38,6 +46,9 @@ Exit codes:
   3 a guest permission was refused
   4 a guest sample is missing, expired or unusable: case opened, finished turns kept
   5 cancelled: guest reservations released
+  6 Fish Audio credit exhausted (HTTP 402): stopped at once, no retry,
+    reservations released, spend recorded
+  7 the cost ledger precheck blocked the render before any request
 """
 
 from __future__ import annotations
@@ -68,6 +79,8 @@ EXIT_USAGE = 2
 EXIT_PERMISSION = 3
 EXIT_GUEST_SAMPLE = 4
 EXIT_CANCELLED = 5
+EXIT_CREDIT = 6
+EXIT_BUDGET = 7
 
 FISH_API_ENDPOINT = "https://api.fish.audio/v1/tts"
 DEFAULT_MODEL = "drama-3"
@@ -243,7 +256,27 @@ SECRET_ENV_FILES = (
     "~/.openclaw/secrets/.env",
     "/data/.openclaw/secrets/.env",
     "~/clawd/secrets/.env",
+    "~/.openclaw/.env",
 )
+OPENCLAW_CONFIG_FILES = (
+    "~/.openclaw/openclaw.json",
+    "/data/.openclaw/openclaw.json",
+)
+
+# Env setting names the credential gate already accepts (ghl_credential_gate.py)
+# for the Fish Audio key and for the show's approved host voice setting.
+FISH_KEY_KEYS = ("FISH_AUDIO_API_KEY", "FISH_AUDIO_KEY", "FISH_API_KEY")
+HOST_VOICE_KEYS = (
+    "FISH_AUDIO_REFERENCE_ID",
+    "FISH_AUDIO_VOICE_ID",
+    "FISHAUDIO_VOICE_ID",
+    "FISH_REFERENCE_ID",
+    "FISH_AUDIO_REFERENCE",
+    "FISH_AUDIO_REF",
+    "FISH_AUDIO_REF_ID",
+    "PODCAST_FISH_REFERENCE_ID",
+)
+
 
 def _env_value_from_files(key_names):
     names = set(key_names)
@@ -267,11 +300,74 @@ def _env_value_from_files(key_names):
     return ""
 
 
+def _env_value_from_openclaw_config(key_names):
+    for raw in OPENCLAW_CONFIG_FILES:
+        path = os.path.expanduser(raw)
+        if not os.path.isfile(path):
+            continue
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError):
+            continue
+        env = data.get("env") if isinstance(data, dict) else None
+        containers = []
+        if isinstance(env, dict):
+            containers.append(env.get("vars"))
+            containers.append(env)
+        for container in containers:
+            if not isinstance(container, dict):
+                continue
+            for name in key_names:
+                value = container.get(name)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+    return ""
+
+
+def _resolve_env_alias(key_names):
+    """Resolve one setting alias-major like the credential gate: each accepted
+    env name in turn, live process env then secret stores then openclaw.json.
+    Returns (value, source); never a value from another setting."""
+    for name in key_names:
+        value = (os.environ.get(name) or "").strip()
+        if value:
+            return value, "env:" + name
+        value = _env_value_from_files((name,))
+        if value:
+            return value.strip(), "secret-store:" + name
+        value = _env_value_from_openclaw_config((name,))
+        if value:
+            return value, "openclaw.json:" + name
+    return "", ""
+
+
 def resolve_fish_key():
-    key = (os.environ.get("FISH_AUDIO_API_KEY") or "").strip()
-    if key:
-        return key
-    return _env_value_from_files(("FISH_AUDIO_API_KEY",))
+    value, _source = _resolve_env_alias(FISH_KEY_KEYS)
+    return value
+
+
+def approved_host_voice():
+    return _resolve_env_alias(HOST_VOICE_KEYS)
+
+
+def check_host_reference(host_ref):
+    """The supplied host reference must equal the approved host voice setting.
+    The setting is accepted under every env name the credential gate uses. It
+    never falls back to another voice: a missing or different setting refuses."""
+    approved, source = approved_host_voice()
+    if not approved:
+        raise UsageError(
+            "REFUSED: no approved host voice setting was found (%s). Set the "
+            "show's saved Fish Audio voice in one of those settings. The host "
+            "voice is never switched to another voice. Nothing was sent to "
+            "Fish Audio and nothing was billed." % ", ".join(HOST_VOICE_KEYS))
+    if host_ref != approved:
+        raise UsageError(
+            "REFUSED: the supplied host reference does not match the approved "
+            "host voice setting (%s). The host voice is never switched to "
+            "another voice. Nothing was sent to Fish Audio and nothing was "
+            "billed." % source)
+    return source
 
 
 
@@ -638,6 +734,20 @@ def read_permission(db_path, permission_id):
         conn.close()
 
 
+def read_job_client(db_path, job_id):
+    """The job row's client_id, for cost-ledger attribution (read only)."""
+    conn = _ro_connect(db_path)
+    try:
+        if not _table_exists(conn, "podcast_jobs"):
+            return ""
+        row = conn.execute(
+            "SELECT client_id FROM podcast_jobs WHERE job_id = ?", (job_id,)
+        ).fetchone()
+        return str(row["client_id"] or "").strip() if row is not None else ""
+    finally:
+        conn.close()
+
+
 def read_use_row(db_path, permission_id, job_id):
     conn = _ro_connect(db_path)
     try:
@@ -832,13 +942,39 @@ def run_state(db_path, *args):
     return subprocess.run(cmd, text=True, capture_output=True, check=False)
 
 
+def cost_ledger(cli_args):
+    """Run the engine's ONE cost ledger. Returns (exit_code, detail); 127 when
+    the ledger script is missing."""
+    ledger = _sibling("podcast-cost-ledger.py")
+    if not ledger.is_file():
+        return 127, "podcast-cost-ledger.py is missing"
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(ledger)] + list(cli_args),
+            capture_output=True, text=True, check=False)
+    except OSError as exc:
+        return 126, str(exc)
+    detail = ((proc.stderr or "") + " " + (proc.stdout or "")).strip()
+    return proc.returncode, detail
+
+
+def tts_model_key(model):
+    """The TTS row key in config/cost-model.json (fish-audio/<model>)."""
+    return "fish-audio/" + str(model)
+
+
 def _last_line(result):
     detail = ((result.stderr or "") + "\n" + (result.stdout or "")).strip()
     lines = [line for line in detail.splitlines() if line.strip()]
     return lines[-1] if lines else "refused"
 
 
-def use_permissions(db_path, job_id, guests):
+def use_permissions(db_path, job_id, guests, precheck=None):
+    """Turn every guest's reserved row into used. The optional precheck runs
+    for every guest before any use call, so a refusal on a later guest can
+    never leave an earlier guest already counted."""
+    if precheck is not None and precheck() is not None:
+        return False
     ok = True
     for guest in guests:
         result = run_state(
@@ -1101,8 +1237,80 @@ class MultiVoiceRun:
         self.generating_started = False
         self.results = {}
         self.first_pass_bytes = 0
+        self.bytes_sent = 0
+        self.client_id = ""
 
     # -- stop / progress helpers -------------------------------------------
+    def _tts_cost_model_path(self):
+        """A cost-model override holding the real Fish Audio price per byte
+        from voice-rules/cost-model, so the ledger counts TTS spend at that
+        price whatever shape its own config reader expects."""
+        path = os.path.join(self.work_dir, "tts-cost-model.json")
+        row = tts_model_key(self.model)
+        per_byte = float(self.per_byte)
+        per_million = float(self.per_million)
+        payload = {
+            "usd_per_tts_char": {"default": per_byte, row: per_byte},
+            "tts_fish_audio": {row: {"per_utf8_byte": per_byte,
+                                     "per_1m_utf8_bytes": per_million}},
+            "podcast_engine": {"cost_model": {"tts_fish_audio": {
+                row: {"per_utf8_byte": per_byte,
+                      "per_1m_utf8_bytes": per_million}}}},
+        }
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, sort_keys=True)
+            return path
+        except OSError as exc:
+            warn("could not write TTS cost model override: %s" % exc)
+            return None
+
+    def _ledger_tts_precheck(self):
+        """Ask the cost ledger before any Fish Audio request. Returns an exit
+        code when the spend is refused, else None."""
+        if not self.client_id:
+            warn("job row has no client_id; Fish Audio cost precheck skipped")
+            return None
+        units = self.first_pass_bytes * self.max_tries
+        args = []
+        override = self._tts_cost_model_path()
+        if override:
+            args += ["--cost-model", override]
+        args += [
+            "precheck", "--client", self.client_id, "--episode-id", self.job_id,
+            "--kind", "tts", "--units", str(units),
+            "--model", tts_model_key(self.model),
+        ]
+        rc, detail = cost_ledger(args)
+        if rc in (0, 2):
+            return None
+        if rc == 127:
+            warn("podcast-cost-ledger.py is missing; Fish Audio cost precheck skipped")
+            return None
+        err("Fish Audio cost precheck refused this render (ledger exit %s): %s"
+            % (rc, detail[-300:]))
+        err("Nothing was sent to Fish Audio and nothing was billed.")
+        return EXIT_BUDGET
+
+    def _ledger_tts_record(self):
+        """Record the Fish Audio bytes actually sent at the configured price."""
+        if not self.client_id or self.bytes_sent <= 0:
+            return
+        args = []
+        override = self._tts_cost_model_path()
+        if override:
+            args += ["--cost-model", override]
+        args += [
+            "record", "--client", self.client_id, "--episode-id", self.job_id,
+            "--kind", "tts", "--units", str(self.bytes_sent),
+            "--model", tts_model_key(self.model),
+            "--note", "multi_voice_tts %d turn(s)" % len(self.turns),
+        ]
+        rc, detail = cost_ledger(args)
+        if rc not in (0, 2):
+            warn("podcast-cost-ledger.py record returned exit %s: %s"
+                 % (rc, detail[-300:]))
+
     def _set_stop(self, kind):
         with self.lock:
             if self.stop_kind is None:
@@ -1194,6 +1402,32 @@ class MultiVoiceRun:
         if reason:
             raise GuestSampleUnusable(reason)
         return sample
+
+    def _recheck_guests(self):
+        """Recheck every guest's permission and sample again. Returns
+        (exit_code, detail) for the first guest that is no longer ready, else
+        None. Called right before the finished audio is joined and again
+        before any permission use is recorded."""
+        for guest in self.guests:
+            try:
+                self._check_guest_ready(guest)
+            except PermissionRefused as exc:
+                err(str(exc))
+                return EXIT_PERMISSION, str(exc)
+            except GuestSampleUnusable as exc:
+                self._keep_finished_turns()
+                open_guest_case(self.db_path, self.state_dir, self.job_id, {
+                    "index": guest["index"], "name": guest["name"],
+                    "sample_id": guest["sample_id"],
+                    "contact_id": guest.get("contact_id"), "reason": str(exc),
+                })
+                err("guest %s (%s) sample is missing, expired or unusable: %s"
+                    % (guest["index"], guest["name"], exc))
+                return EXIT_GUEST_SAMPLE, str(exc)
+            except sqlite3.Error as exc:
+                err("could not read the job database: %s" % exc)
+                return EXIT_RENDER, str(exc)
+        return None
 
     def _fetch_clip(self, guest):
         script = _sibling("guest_sample_store.py")
@@ -1312,7 +1546,12 @@ class MultiVoiceRun:
                 self._write_estimate()
             log("turn %d speaker %s attempt %d of %d"
                 % (number, turn["speaker"], attempt, self.max_tries))
+            if self.cancel.is_set() or self.stop.is_set():
+                self.results[number] = {"status": "cancelled" if self.cancel.is_set() else "stopped"}
+                return
             self._mark_generating()
+            with self.lock:
+                self.bytes_sent += turn_bytes
             try:
                 code, audio, detail = fish_post(self.api_key, self.model, payload_bytes, content_type)
             except UsageError as exc:
@@ -1341,6 +1580,14 @@ class MultiVoiceRun:
                 err("  " + last_error)
                 if code == 402:
                     err("  DIAGNOSIS: 402 Payment required. The client's Fish Audio wallet is out of credit.")
+                    # Ran out of credit: stop at once, never retry or keep
+                    # sending other turns. The run exits with its own code.
+                    self._set_stop("credit_out")
+                    self.results[number] = {
+                        "status": "failed",
+                        "reason": "Fish Audio credit exhausted (HTTP 402)",
+                    }
+                    return
                 elif code == 429:
                     err("  DIAGNOSIS: 429 Rate limited. Waiting 15 seconds before retry.")
                 elif code in (503, 504):
@@ -1473,6 +1720,13 @@ class MultiVoiceRun:
             err("could not write cast.json: %s" % exc)
             return EXIT_RENDER
         log("Cast lock:     wrote or verified cast.json")
+        try:
+            self.client_id = read_job_client(self.db_path, self.job_id)
+        except sqlite3.Error as exc:
+            warn("could not read the job client for cost metering: %s" % exc)
+        budget = self._ledger_tts_precheck()
+        if budget is not None:
+            return budget
 
         if not self._reserve_all():
             return EXIT_PERMISSION
@@ -1485,7 +1739,12 @@ class MultiVoiceRun:
         self._write_progress("queued", 0)
         self._render_queue()
         self._write_estimate()
+        self._ledger_tts_record()
 
+        if self.stop_kind == "credit_out":
+            self._release()
+            err("Fish Audio credit is exhausted (HTTP 402); stopped at once, no retry.")
+            return EXIT_CREDIT
         if self.cancel.is_set():
             self._release()
             return EXIT_CANCELLED
@@ -1518,6 +1777,11 @@ class MultiVoiceRun:
             err("not every turn finished; no audio is delivered")
             return EXIT_RENDER
 
+        recheck = self._recheck_guests()
+        if recheck is not None:
+            err("guest recheck failed right before the audio join; no audio is delivered")
+            return recheck[0]
+
         try:
             ordered = [self.results[turn["number"]]["wav"] for turn in self.turns]
             joined = join_turns(ordered, self.work_dir)
@@ -1534,7 +1798,8 @@ class MultiVoiceRun:
             self._release()
             return EXIT_CANCELLED
 
-        if not use_permissions(self.db_path, self.job_id, self.guests):
+        if not use_permissions(self.db_path, self.job_id, self.guests,
+                               precheck=self._recheck_guests):
             err("master verified but permission use failed for at least one guest")
             return EXIT_RENDER
         self.reserved_guests = []
@@ -1582,6 +1847,7 @@ def execute(args):
             "host_reference_id is required (the show's saved Fish Audio voice ID). "
             "Nothing was sent to Fish Audio and nothing was billed."
         )
+    check_host_reference(host_ref)
     job_id = (args.job_id or "").strip()
     if not job_id:
         raise UsageError("job_id is required")

@@ -37,7 +37,15 @@
 #   episode_title  (optional) episode title, placed after the client name
 #
 # Environment:
-#   FISH_AUDIO_API_KEY        required; resolved from env or the client secret stores
+#   FISH_AUDIO_API_KEY        required; also accepted as FISH_AUDIO_KEY or
+#                             FISH_API_KEY, resolved from env or the client
+#                             secret stores
+#   FISH_AUDIO_VOICE_ID       the approved host voice setting; also accepted as
+#                             FISH_AUDIO_REFERENCE_ID, FISHAUDIO_VOICE_ID,
+#                             FISH_REFERENCE_ID, FISH_AUDIO_REFERENCE,
+#                             FISH_AUDIO_REF, FISH_AUDIO_REF_ID or
+#                             PODCAST_FISH_REFERENCE_ID. reference_id must equal
+#                             it; a different or missing voice is refused.
 #   FISH_MP3_BITRATE          optional; default 192
 #   PODCAST_LUFS_TARGET       optional; default -15 (must resolve inside -16..-14)
 #   FISH_MAX_SEGMENT_BYTES    optional; per-request UTF-8 byte cap that triggers a
@@ -51,6 +59,8 @@
 #   1  a Fish Audio render segment failed after all retries, or mastering or
 #      verification failed
 #   2  bad arguments, missing key, missing dependency, or a forbidden free-tier model
+#   6  Fish Audio credit exhausted (HTTP 402): stopped at once, no retry
+#   7  the cost ledger precheck blocked the render before any request
 #
 # Requirements: curl, python3, ffmpeg, ffprobe (ffprobe ships with ffmpeg), bash >= 3.2
 #
@@ -70,12 +80,50 @@ CLIENT_NAME="${5:-}"
 EPISODE_TITLE="${6:-}"
 
 MAX_RETRIES="${FISH_TTS_ATTEMPTS_MAX:-2}"
+# Card F03/F27: at most 2 tries per segment; the env value can never raise it.
+if ! [[ "$MAX_RETRIES" =~ ^[0-9]+$ ]] || [[ "$MAX_RETRIES" -lt 1 ]]; then
+  MAX_RETRIES=2
+elif [[ "$MAX_RETRIES" -gt 2 ]]; then
+  MAX_RETRIES=2
+fi
 FISH_API_ENDPOINT="https://api.fish.audio/v1/tts"
 FISH_MP3_BITRATE="${FISH_MP3_BITRATE:-192}"
 PODCAST_LUFS_TARGET="${PODCAST_LUFS_TARGET:--15}"
 FISH_MAX_SEGMENT_BYTES="${FISH_MAX_SEGMENT_BYTES:-20000}"
 FISH_CHUNK_LENGTH="${FISH_CHUNK_LENGTH:-300}"
 PODCAST_MIN_DURATION="${PODCAST_MIN_DURATION:-30}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+COST_LEDGER="$SCRIPT_DIR/podcast-cost-ledger.py"
+LEDGER_CLIENT="${PODCAST_CLIENT_ID:-${CLIENT_NAME:-}}"
+SENT_BYTES=0
+
+# Meter Fish Audio spend through the engine's ONE cost ledger. A missing
+# ledger or client label skips metering with a warning, never a failed render.
+cost_ledger() {
+  local sub="$1" units="$2" rc=0
+  if [[ -z "$LEDGER_CLIENT" || ! -f "$COST_LEDGER" ]]; then
+    return 0
+  fi
+  if [[ -n "${TTS_COST_MODEL:-}" && -f "$TTS_COST_MODEL" ]]; then
+    if [[ -n "${PODCAST_JOB_ID:-}" ]]; then
+      python3 "$COST_LEDGER" --cost-model "$TTS_COST_MODEL" "$sub" --client "$LEDGER_CLIENT" \
+        --episode-id "$PODCAST_JOB_ID" --kind tts --units "$units" \
+        --model "fish-audio/$MODEL" >/dev/null 2>&1 || rc=$?
+    else
+      python3 "$COST_LEDGER" --cost-model "$TTS_COST_MODEL" "$sub" --client "$LEDGER_CLIENT" \
+        --kind tts --units "$units" --model "fish-audio/$MODEL" >/dev/null 2>&1 || rc=$?
+    fi
+  elif [[ -n "${PODCAST_JOB_ID:-}" ]]; then
+    python3 "$COST_LEDGER" "$sub" --client "$LEDGER_CLIENT" \
+      --episode-id "$PODCAST_JOB_ID" --kind tts --units "$units" \
+      --model "fish-audio/$MODEL" >/dev/null 2>&1 || rc=$?
+  else
+    python3 "$COST_LEDGER" "$sub" --client "$LEDGER_CLIENT" \
+      --kind tts --units "$units" --model "fish-audio/$MODEL" >/dev/null 2>&1 || rc=$?
+  fi
+  return "$rc"
+}
 
 # Loudness doctrine band (Skill 23): integrated loudness must land inside minus 16
 # to minus 14 LUFS. A small measurement tolerance is allowed on the verify step.
@@ -132,31 +180,84 @@ case " $ALLOWED_MODELS " in
     ;;
 esac
 
-# --- Fish Audio key resolution (value never printed) ---
-if [[ -z "${FISH_AUDIO_API_KEY:-}" ]]; then
-  SECRETS_CANDIDATES=(
-    "$HOME/.openclaw/secrets/.env"
-    "/data/.openclaw/secrets/.env"
-    "$HOME/clawd/secrets/.env"
-  )
-  for f in "${SECRETS_CANDIDATES[@]}"; do
-    if [[ -f "$f" ]] && grep -q "FISH_AUDIO_API_KEY=" "$f" 2>/dev/null; then
-      set +u
-      # shellcheck disable=SC1090
-      . "$f"
-      set -u
-      break
-    fi
-  done
-fi
+# --- Fish Audio key and approved host voice resolution (values never printed) ---
+SECRETS_CANDIDATES=(
+  "$HOME/.openclaw/secrets/.env"
+  "/data/.openclaw/secrets/.env"
+  "$HOME/clawd/secrets/.env"
+  "$HOME/.openclaw/.env"
+)
 
-if [[ -z "${FISH_AUDIO_API_KEY:-}" ]]; then
+# Resolve the first non-empty setting among the named env names: live env
+# first, then the client secret stores, then openclaw.json env vars.
+env_alias_value() {
+  local name val f line
+  for name in "$@"; do
+    eval "val=\${$name:-}"
+    if [[ -n "$val" ]]; then printf '%s' "$val"; return 0; fi
+  done
+  for f in "${SECRETS_CANDIDATES[@]}"; do
+    [[ -f "$f" ]] || continue
+    for name in "$@"; do
+      line="$(grep -E "^[[:space:]]*(export[[:space:]]+)?${name}=" "$f" 2>/dev/null | tail -n 1 || true)"
+      if [[ -n "$line" ]]; then
+        val="${line#*=}"
+        val="$(printf '%s' "$val" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | tr -d "\"'")"
+        if [[ -n "$val" ]]; then printf '%s' "$val"; return 0; fi
+      fi
+    done
+  done
+  if command -v python3 >/dev/null 2>&1; then
+    val="$(python3 - "$@" <<'PYEOF' 2>/dev/null || true
+import json, os, sys
+names = sys.argv[1:]
+for path in (os.path.expanduser("~/.openclaw/openclaw.json"), "/data/.openclaw/openclaw.json"):
+    try:
+        data = json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError):
+        continue
+    env = data.get("env") if isinstance(data, dict) else None
+    for container in ((env.get("vars") if isinstance(env, dict) else None), env):
+        if not isinstance(container, dict):
+            continue
+        for name in names:
+            value = container.get(name)
+            if isinstance(value, str) and value.strip():
+                print(value.strip())
+                raise SystemExit(0)
+PYEOF
+)"
+    if [[ -n "$val" ]]; then printf '%s' "$val"; return 0; fi
+  fi
+  return 1
+}
+
+FISH_API_KEY_VALUE="$(env_alias_value FISH_AUDIO_API_KEY FISH_AUDIO_KEY FISH_API_KEY || true)"
+if [[ -z "$FISH_API_KEY_VALUE" ]]; then
   err "FISH_AUDIO_API_KEY: NOT SET."
   err "  Set it in a client secret store or export it before calling this script."
   err "  The client's OWN Fish Audio key is required; no shared or operator key."
   exit 2
 fi
+FISH_AUDIO_API_KEY="$FISH_API_KEY_VALUE"
 log "FISH_AUDIO_API_KEY: SET"
+
+# --- Approved host voice check: the supplied reference must equal the approved
+# host voice setting. Never fall back to another voice.
+HOST_VOICE_KEYS=(FISH_AUDIO_REFERENCE_ID FISH_AUDIO_VOICE_ID FISHAUDIO_VOICE_ID FISH_REFERENCE_ID FISH_AUDIO_REFERENCE FISH_AUDIO_REF FISH_AUDIO_REF_ID PODCAST_FISH_REFERENCE_ID)
+APPROVED_HOST_VOICE="$(env_alias_value "${HOST_VOICE_KEYS[@]}" || true)"
+if [[ -z "$APPROVED_HOST_VOICE" ]]; then
+  err "REFUSED: no approved host voice setting was found (${HOST_VOICE_KEYS[*]})."
+  err "  The host voice is never switched to another voice."
+  err "  Nothing was sent to Fish Audio and nothing was billed."
+  exit 2
+fi
+if [[ "$REFERENCE_ID" != "$APPROVED_HOST_VOICE" ]]; then
+  err "REFUSED: the supplied host reference does not match the approved host voice setting."
+  err "  The host voice is never switched to another voice."
+  err "  Nothing was sent to Fish Audio and nothing was billed."
+  exit 2
+fi
 
 # --- Dependencies ---
 command -v curl    >/dev/null 2>&1 || { err "curl not installed"; exit 2; }
@@ -209,6 +310,49 @@ log "API endpoint:  $FISH_API_ENDPOINT"
 # --- Working directory ---
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
+
+# Real TTS price from the skill config (voice-rules.json for drama-3, else
+# cost-model.json), so the ledger counts Fish Audio spend at that price.
+TTS_COST_MODEL="$WORKDIR/tts-cost-model.json"
+python3 - "$SCRIPT_DIR/.." "$MODEL" "$TTS_COST_MODEL" <<'PYEOF' 2>/dev/null || true
+import json, os, sys
+skill_root, model, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+per_byte = None
+if model == "drama-3":
+    try:
+        vr = json.load(open(os.path.join(skill_root, "config", "voice-rules.json"), encoding="utf-8"))
+        per_byte = float(vr["podcast_engine"]["voice_rules"]["voice_price_usd_per_million_utf8_bytes"]) / 1000000.0
+    except (OSError, ValueError, KeyError, TypeError):
+        per_byte = None
+if per_byte is None:
+    try:
+        cm = json.load(open(os.path.join(skill_root, "config", "cost-model.json"), encoding="utf-8"))
+        per_byte = float(cm["podcast_engine"]["cost_model"]["tts_fish_audio"]["fish-audio/" + model]["per_utf8_byte"])
+    except (OSError, ValueError, KeyError, TypeError):
+        per_byte = None
+if per_byte is not None:
+    key = "fish-audio/" + model
+    row = {"per_utf8_byte": per_byte, "per_1m_utf8_bytes": per_byte * 1000000.0}
+    payload = {
+        "usd_per_tts_char": {"default": per_byte, key: per_byte},
+        "tts_fish_audio": {key: row},
+        "podcast_engine": {"cost_model": {"tts_fish_audio": {key: row}}},
+    }
+    open(out_path, "w", encoding="utf-8").write(json.dumps(payload))
+PYEOF
+
+# --- Cost precheck before any request ---
+if [[ -n "$LEDGER_CLIENT" && -f "$COST_LEDGER" ]]; then
+  SCRIPT_BYTES="$(printf '%s' "$SCRIPT_TEXT" | wc -c | tr -d '[:space:]')"
+  PRECHECK_UNITS=$(( SCRIPT_BYTES * MAX_RETRIES ))
+  PRECHECK_RC=0
+  cost_ledger precheck "$PRECHECK_UNITS" || PRECHECK_RC=$?
+  if [[ "$PRECHECK_RC" -ne 0 && "$PRECHECK_RC" -ne 2 ]]; then
+    err "REFUSED: podcast-cost-ledger.py precheck blocked this render (ledger exit ${PRECHECK_RC})."
+    err "  Nothing was sent to Fish Audio and nothing was billed."
+    exit 7
+  fi
+fi
 
 # --- Segment the script at natural beat boundaries ---
 # Splitting rule: prefer paragraph breaks (a blank line, the Final Draft natural
@@ -263,17 +407,59 @@ def split_sentences(paragraph):
         pieces.append(tail)
     return [p for p in pieces if p]
 
+def hard_split(unit, limit):
+    # Split an over-cap sentence at whitespace only when bracket depth is zero
+    # and no paired word tag is open, so an emotion direction [..] or a word
+    # tag pair is never broken. An indivisible run stays whole (fail closed).
+    if blen(unit) <= limit:
+        return [unit]
+    pieces = []
+    rest = unit
+    while blen(rest) > limit:
+        depth, pair_open, last_break, byte_count, i = 0, False, -1, 0, 0
+        n = len(rest)
+        while i < n:
+            m = PAIR_TOKEN.match(rest, i)
+            if m:
+                pair_open = not m.group(0).startswith("</")
+                part = m.group(0)
+                byte_count += blen(part)
+                i = m.end()
+                if byte_count > limit:
+                    break
+                continue
+            ch = rest[i]
+            byte_count += blen(ch)
+            if ch == "[":
+                depth += 1
+            elif ch == "]":
+                depth = max(0, depth - 1)
+            if ch.isspace() and depth == 0 and not pair_open:
+                last_break = i
+            i += 1
+            if byte_count > limit:
+                break
+        if last_break <= 0:
+            pieces.append(rest)
+            return pieces
+        pieces.append(rest[:last_break].strip())
+        rest = rest[last_break:].lstrip()
+    if rest:
+        pieces.append(rest)
+    return [p for p in pieces if p]
+
 # Natural beats first: paragraphs separated by one or more blank lines.
 paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
 
-# Break any oversized paragraph down to sentence granularity.
+# Break any oversized paragraph down to sentence granularity, then hard-split
+# any sentence still over the byte cap without breaking an emotion tag.
 units = []
 for para in paragraphs:
     if blen(para) <= max_bytes:
         units.append(para)
     else:
         for sent in split_sentences(para):
-            units.append(sent)
+            units.extend(hard_split(sent, max_bytes))
 
 # Greedily pack units into segments under the byte cap, joining paragraph-level
 # units with a blank line so Fish keeps the natural pause between beats.
@@ -321,9 +507,10 @@ log "Segments:      $SEG_COUNT (natural-beat split at ${FISH_MAX_SEGMENT_BYTES} 
 # --- Render each segment with the Skill 35 retry-plus-verify pattern ---
 render_segment() {
   local seg_txt="$1" seg_mp3="$2" seg_label="$3"
-  local seg_text payload_file attempt http_code last_error curl_exit duration duration_int body
+  local seg_text payload_file attempt http_code last_error curl_exit duration duration_int body seg_bytes
 
   seg_text="$(cat "$seg_txt")"
+  seg_bytes="$(printf '%s' "$seg_text" | wc -c | tr -d '[:space:]')"
   payload_file="$WORKDIR/payload_${seg_label}.json"
 
   python3 - "$seg_text" "$REFERENCE_ID" "$FISH_MP3_BITRATE" "$FISH_CHUNK_LENGTH" > "$payload_file" <<'PYEOF'
@@ -349,6 +536,7 @@ PYEOF
     attempt=$((attempt + 1))
     log "  segment ${seg_label}: attempt ${attempt} of ${MAX_RETRIES}"
 
+    SENT_BYTES=$(( SENT_BYTES + seg_bytes ))
     curl_exit=0
     http_code=$(curl -sS -w "%{http_code}" -o "$seg_mp3" \
       --max-time 180 \
@@ -383,7 +571,9 @@ PYEOF
       err "  $last_error"
       case "$http_code" in
         401) err "  DIAGNOSIS: 401 Unauthorized. The client's FISH_AUDIO_API_KEY is invalid or expired." ;;
-        402) err "  DIAGNOSIS: 402 Payment required. The client's Fish Audio wallet is out of credit." ;;
+        402) err "  DIAGNOSIS: 402 Payment required. The client's Fish Audio wallet is out of credit."
+             # Credit is exhausted: stop at once, never retry.
+             return 6 ;;
         403) err "  DIAGNOSIS: 403 Forbidden. The account lacks TTS access or the key scope is wrong." ;;
         404) err "  DIAGNOSIS: 404. The reference_id may be invalid or deleted for this account." ;;
         422) err "  DIAGNOSIS: 422 Unprocessable. Request body malformed; check the script text." ;;
@@ -410,15 +600,24 @@ while [[ $idx -lt $SEG_COUNT ]]; do
   label="$(printf '%04d' "$idx")"
   seg_txt="$SEG_DIR/seg_${label}.txt"
   seg_mp3="$WORKDIR/seg_${label}.mp3"
-  if ! render_segment "$seg_txt" "$seg_mp3" "$label"; then
+  SEG_RC=0
+  render_segment "$seg_txt" "$seg_mp3" "$label" || SEG_RC=$?
+  if [[ "$SEG_RC" -eq 6 ]]; then
+    err "=== FISH AUDIO CREDIT EXHAUSTED at segment ${label}; stopped at once, no retry ==="
+    cost_ledger record "$SENT_BYTES" || true
+    exit 6
+  fi
+  if [[ "$SEG_RC" -ne 0 ]]; then
     err "=== RENDER FAILED at segment ${label}; no partial audio is delivered ==="
     err "  The agent must NOT fall back to client self-recording until all retries"
     err "  are exhausted AND the operator has been notified with these details."
+    cost_ledger record "$SENT_BYTES" || true
     exit 1
   fi
   printf "file '%s'\n" "$seg_mp3" >> "$CONCAT_LIST"
   idx=$((idx + 1))
 done
+cost_ledger record "$SENT_BYTES" || true
 
 # --- Seamless join into a single lossless intermediate ---
 JOINED_WAV="$WORKDIR/joined.wav"

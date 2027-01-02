@@ -51,7 +51,11 @@ Each guest's lines come only from that guest's own three answers, so the show ho
 
 Research goes to the host, with its source named in the host's line. Outside research never appears in a guest's turn.
 
-The guest has no separate script approval step, so the engine checks its own work. Before Step 11 (Audio), `scripts/guest_words_check.py` asks the judge model whether every guest turn is supported by that guest's own saved answers, and confirms that outside research appears only in host turns. An unsupported guest turn sends the job to internal review (gate `waiting_review`) and opens an operator case. No message goes to the guest about it.
+### 4.1 The host's transparency admission
+
+The transparency admission (`contact.podcast_interview_smiq`) is the host's own answer from the host's own intake, spoken by the host in first person as the host's own admission. In Podcast Roundtable it is the host's admission, never a guest's: no guest line carries an invented struggle or invents anything beyond that guest's own three answers. Place the host's admission inside the arc beat the chosen Style Engine names (see `modules/blueprint-sizing.md` section 2.5).
+
+The guest has no separate script approval step, so the engine checks its own work. Before Step 11 (Audio), `scripts/guest_words_check.py` asks the judge model whether every guest turn is supported by that guest's own saved answers, and confirms that outside research appears only in host turns. It also enforces the structural rules in section 5 as violations: every guest at least four turns, no turn over about 45 seconds, and the host share band for the group size. An unsupported guest turn or a structural violation sends the job to internal review (gate `waiting_review`) and opens an operator case. No message goes to the guest about it.
 
 ### 5. Fair turns and a fair share of the time
 

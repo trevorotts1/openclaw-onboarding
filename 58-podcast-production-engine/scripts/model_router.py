@@ -44,7 +44,8 @@ Exit codes (house convention; 1 = unexpected error):
   2  deny-pattern refusal (an id matching a client-listed deny pattern reached the router)
   3  chain exhausted, job held (durable HOLD + ONE deduped founder alert)
   4  budget ceiling block (podcast-cost-ledger.py refused the call before it billed)
-  5  no model resolved (no client choice, no client configured default):
+  5  no model resolved (no client choice, no client configured default), or
+     the qc_judge model resolves to the same model as the writing model:
      the router stops and asks the client; it never substitutes a named model
 """
 from __future__ import annotations
@@ -110,9 +111,8 @@ JUDGE_TIER = "qc_judge"
 ROUTABLE_TIERS = (CONTENT_TIER, JUDGE_TIER)
 
 # Default per-tier generation parameters. The judge runs deterministically
-# (temperature 0) and is ALWAYS a different resolution than the writer (the
-# config already orders the tiers so the first content and first judge models
-# differ; qc-attempt-gate.py enforces the independence law downstream).
+# (temperature 0) and is ALWAYS a different model than the writer: resolution
+# refuses a qc_judge first link that equals the content tier first link.
 _TIER_DEFAULT_PARAMS = {
     CONTENT_TIER: {"temperature": 0.3},
     JUDGE_TIER: {"temperature": 0.0},
@@ -218,6 +218,18 @@ class ClientChoiceRequired(ModelRouterError):
     This is a STOP, not a failure of the engine: the router asks the client
     which model to use (or to record as their configured default) instead of
     silently substituting a named model (selection policy, models.json)."""
+    exit_code = EX_ASK
+
+    def __init__(self, tier: str, message: str):
+        self.tier = tier
+        super().__init__(message)
+
+
+class JudgeIndependenceRefusal(ModelRouterError):
+    """The qc_judge tier resolves to the same model as the content tier.
+
+    The model that judges a script is never the model that wrote it. This is a
+    STOP that asks the client for a different judge model, never a silent pick."""
     exit_code = EX_ASK
 
     def __init__(self, tier: str, message: str):
@@ -437,6 +449,12 @@ def _configured_entries(block: dict, tier: str) -> List[dict]:
     return sorted(links, key=lambda link: int(link.get("priority", 1_000_000)))
 
 
+def _link_identity(link: dict) -> Tuple[str, str]:
+    """The provider+model identity used to compare two links."""
+    return (str(link.get("provider", "")).strip().lower(),
+            str(link.get("model", "")).strip().lower())
+
+
 def resolve_selection(block: dict, tier: str,
                       context: Optional[dict] = None) -> List[dict]:
     """Resolve a tier to its ordered link chain by the selection policy:
@@ -444,7 +462,9 @@ def resolve_selection(block: dict, tier: str,
     model_choice, then the per-tier env label, then PODCAST_MODEL_CHOICE),
     (2) the client's configured default set, (3) NOTHING: raise
     ClientChoiceRequired with the ask-the-client message. The router never
-    substitutes a named model silently."""
+    substitutes a named model silently. The qc_judge tier is refused when its
+    first link is the same model as the content tier first link: the model
+    that judges a script is never the model that wrote it."""
     if tier not in ROUTABLE_TIERS:
         raise UnknownTierError(
             "unknown tier %r (routable: %s)" % (tier, ", ".join(ROUTABLE_TIERS)))
@@ -458,8 +478,24 @@ def resolve_selection(block: dict, tier: str,
     if not choice:
         choice = os.environ.get("PODCAST_MODEL_CHOICE", "").strip() or None
     if choice:
-        return [_link_from_choice(block, choice, tier)]
-    links = _configured_entries(block, tier)
+        links = [_link_from_choice(block, choice, tier)]
+    else:
+        links = _configured_entries(block, tier)
+    if links and tier == JUDGE_TIER:
+        try:
+            content_first = resolve_selection(block, CONTENT_TIER, context)[0]
+        except ClientChoiceRequired:
+            content_first = None
+        if content_first is not None \
+                and _link_identity(links[0]) == _link_identity(content_first):
+            raise JudgeIndependenceRefusal(
+                tier,
+                "the qc_judge model %s/%s is the same model as the writing "
+                "model. The model that judges a script is never the model that "
+                "wrote it. Ask the client for a different judge model and set "
+                "it as PODCAST_QC_JUDGE_MODEL or client_defaults.qc_judge; "
+                "the router never picks a substitute."
+                % (links[0].get("provider"), links[0].get("model")))
     if links:
         return links
     message = str(selection_of(block).get("on_unresolved_message") or "").strip()
@@ -926,6 +962,9 @@ def _cli_validate(args) -> int:
             print("  %-9s : unresolved (no client choice or configured "
                   "default yet; routing stops and asks the client)" % tier)
             continue
+        except ModelRouterError as exc:
+            print("  %-9s : REFUSED (%s)" % (tier, exc))
+            return exc.exit_code
         chain = " -> ".join(
             "%s/%s" % (l.get("provider"), l.get("model")) for l in chain_links)
         print("  %-9s : %s" % (tier, chain))

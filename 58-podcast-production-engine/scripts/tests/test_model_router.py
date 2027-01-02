@@ -128,6 +128,22 @@ class ConfigAndDeny(unittest.TestCase):
     def test_judge_first_differs_from_content_first(self):
         self.assertNotEqual(JUDGE[0]["model"], CONTENT[0]["model"])
 
+    def test_same_judge_model_as_writer_is_refused(self):
+        block = _json.loads(_json.dumps(CLIENT_BLOCK))
+        block["models"]["client_defaults"]["qc_judge"] = [
+            dict(block["models"]["client_defaults"]["content"][0])]
+        with self.assertRaises(MR.JudgeIndependenceRefusal) as cm:
+            MR.resolve_tier(block, MR.JUDGE_TIER)
+        self.assertEqual(cm.exception.exit_code, 5)
+        self.assertIn("same model as the writing model", str(cm.exception))
+
+    def test_shared_choice_is_refused_for_judge(self):
+        choice = "openrouter/example/writer-1"
+        with self.assertRaises(MR.JudgeIndependenceRefusal) as cm:
+            MR.resolve_selection(CLIENT_BLOCK, MR.JUDGE_TIER,
+                                 {"model_choice": choice})
+        self.assertEqual(cm.exception.exit_code, 5)
+
 
 class Routing(unittest.TestCase):
     def test_primary_success_no_substitution(self):

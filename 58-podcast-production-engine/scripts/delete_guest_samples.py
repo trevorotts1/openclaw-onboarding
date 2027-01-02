@@ -47,7 +47,7 @@ DEFAULT_DB_REL = os.path.join(".openclaw", "podcast-engine", "podcast-engine.db"
 
 # The places a guest recording can live. Each place has its own proof line in
 # podcast_voice_samples.delete_proof: {"ok": bool, "at": iso, "detail": text}.
-PLACES = ("source_clip", "transcript", "converted_clip", "temp_upload")
+PLACES = ("source_clip", "transcript", "converted_clip", "rendered_turns", "temp_upload")
 
 # Card step 4: a delete still not done this long before its deadline opens an
 # escalated case. Feature-card value; the timing table has no row for it.
@@ -344,24 +344,30 @@ def _approved_use(speaker, state):
     return True
 
 
-def _is_published_job(job):
+def _is_published_job(job, now_dt=None):
+    """True only when the episode is really live: a Podbean publish_timestamp
+    at or before now, or a recorded Podbean permalink. A future scheduled
+    publish_timestamp is not live yet and never starts the keep clock."""
     if not job:
         return False
-    if (job.get("publish_timestamp") or "").strip():
-        return True
+    now_dt = now_dt or _now_dt()
+    raw_ts = (job.get("publish_timestamp") or "").strip()
+    if raw_ts:
+        ts = _parse_ts(raw_ts)
+        return ts is not None and ts <= now_dt
     if (job.get("podbean_permalink") or "").strip():
         return True
-    return (job.get("status") or "") == "complete"
+    return False
 
 
-def _publish_time(job):
-    """The real publish time: the Podbean publish_timestamp, else the time the
-    job completed."""
-    for key in ("publish_timestamp", "completed_at"):
-        dt = _parse_ts(job.get(key))
-        if dt is not None:
-            return dt
-    return None
+def _publish_time(job, now_dt=None):
+    """The real publish time: the Podbean publish_timestamp when it is at or
+    before now. Never completed_at and never a future scheduled date."""
+    now_dt = now_dt or _now_dt()
+    dt = _parse_ts(job.get("publish_timestamp"))
+    if dt is None or dt > now_dt:
+        return None
+    return dt
 
 
 def _deadline(sample, rules=None):
@@ -422,7 +428,8 @@ def _delete_retry_needed(sample):
 # ---------------------------------------------------------------------------
 # first pass: record first_published_at and expires_at from the real publish time
 # ---------------------------------------------------------------------------
-def _first_pass(state):
+def _first_pass(state, now_dt=None):
+    now_dt = now_dt or _now_dt()
     updated = []
     errors = []
     for sample in state["samples"]:
@@ -438,8 +445,8 @@ def _first_pass(state):
             if _left_out_of_roundtable(sp, state):
                 continue
             job = state["jobs"].get(sp.get("job_id"))
-            if _is_published_job(job):
-                dt = _publish_time(job)
+            if _is_published_job(job, now_dt):
+                dt = _publish_time(job, now_dt)
                 if dt is not None:
                     times.append(dt)
         if not times:
@@ -556,6 +563,64 @@ def _converted_candidates(sample, state, db_path, state_dir, temp_dirs):
     return paths
 
 
+def _rendered_turn_candidates(sample, state, state_dir):
+    """Rendered turns kept for jobs that used this sample: turn-*.wav files in
+    <state_dir>/jobs/<job_id>/turns/ (multi_voice_tts.py keeps them when a
+    guest sample problem stopped the render)."""
+    if not state_dir:
+        return []
+    paths = []
+    for sp in _guest_uses(sample["sample_id"], state["speakers"]):
+        job_id = sp.get("job_id") or ""
+        if not job_id:
+            continue
+        turns_dir = os.path.join(state_dir, "jobs", job_id, "turns")
+        if not os.path.isdir(turns_dir) or not _contained(turns_dir, state_dir):
+            continue
+        try:
+            names = sorted(os.listdir(turns_dir))
+        except OSError:
+            names = []
+        for name in names:
+            if not name.startswith("turn-") or not name.lower().endswith(".wav"):
+                continue
+            path = os.path.join(turns_dir, name)
+            if _contained(path, state_dir):
+                paths.append(path)
+    return paths
+
+
+def _contact_temp_dirs(contact_id, state, db_path):
+    """Temp upload folders for a contact's invitations in guest-voice-tmp/,
+    including a clip that never reached a sample row."""
+    root = _temp_root(db_path)
+    if not os.path.isdir(root):
+        return []
+    inv_ids = {i.get("invitation_id") for i in state["invitations"]
+               if i.get("invitation_id") and i.get("contact_id") == contact_id}
+    if not inv_ids:
+        return []
+    found = []
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return []
+    for name in names:
+        path = os.path.join(root, name)
+        if not os.path.isdir(path) or not _contained(path, root):
+            continue
+        meta = _read_json(os.path.join(path, "meta.json"))
+        meta_inv = ""
+        if isinstance(meta, dict):
+            meta_inv = str(meta.get("invitation_id") or "").strip()
+        if meta_inv:
+            if meta_inv in inv_ids:
+                found.append(path)
+        elif name in inv_ids:
+            found.append(path)
+    return found
+
+
 def _remove_path_under(path, roots):
     """Remove one file or folder only when it is inside a known root. Never a
     loose path, never a symlink escape."""
@@ -628,6 +693,32 @@ def _delete_converted_clips(sample, state, db_path, state_dir, temp_dirs, now_dt
     return {"ok": ok, "at": stamp, "detail": detail}
 
 
+def _delete_rendered_turns(sample, state, state_dir, now_dt):
+    stamp = _iso(now_dt)
+    targets = _rendered_turn_candidates(sample, state, state_dir)
+    if not targets:
+        return {"ok": True, "at": stamp, "detail": "none found"}
+    removed, failed = 0, 0
+    turns_dirs = set()
+    for path in targets:
+        if _remove_path_under(path, (state_dir,)):
+            removed += 1
+            turns_dirs.add(os.path.dirname(path))
+        else:
+            failed += 1
+    for turns_dir in turns_dirs:
+        try:
+            if os.path.isdir(turns_dir) and not os.listdir(turns_dir):
+                os.rmdir(turns_dir)
+        except OSError:
+            pass
+    ok = failed == 0
+    detail = "removed %d rendered turn(s)" % removed
+    if failed:
+        detail += ", %d failed" % failed
+    return {"ok": ok, "at": stamp, "detail": detail}
+
+
 def _delete_temp_uploads(sample, state, db_path, temp_dirs, now_dt):
     stamp = _iso(now_dt)
     if not temp_dirs:
@@ -660,6 +751,9 @@ def _delete_sample(sample, state, db_path, state_dir, now_dt, rules):
     if not _place_ok(proof, "converted_clip"):
         proof["converted_clip"] = _delete_converted_clips(
             sample, state, db_path, state_dir, temp_dirs, now_dt)
+    if not _place_ok(proof, "rendered_turns"):
+        proof["rendered_turns"] = _delete_rendered_turns(
+            sample, state, state_dir, now_dt)
     if not _place_ok(proof, "temp_upload"):
         proof["temp_upload"] = _delete_temp_uploads(sample, state, db_path, temp_dirs, now_dt)
 
@@ -907,9 +1001,29 @@ def _run_request(contact_id, state, rules, db_path, state_dir, now_dt):
             "deleted_at": outcome.get("deleted_at"),
         })
 
+    # Temp upload folders for this contact, including a clip that never got a
+    # sample row (Drive failed or upload never finished): remove each one now
+    # and list it in the receipt with its own proof line.
+    temp_receipts = []
+    temp_root = _temp_root(db_path)
+    for path in _contact_temp_dirs(contact_id, state, db_path):
+        ok = _remove_path_under(path, (temp_root,))
+        temp_receipts.append({
+            "invitation_id": os.path.basename(path),
+            "ok": ok,
+            "at": _iso(now_dt),
+            "detail": "removed temp upload folder" if ok
+                      else "temp upload folder could not be removed",
+        })
+
     due_at = _iso(min(due_times)) if due_times else None
-    message = ("Deletion is due by %s" % due_at) if due_at else \
-        "No guest recording is on file for this contact."
+    if due_at:
+        message = "Deletion is due by %s" % due_at
+    elif temp_receipts:
+        message = ("Removed %d temporary upload folder(s) for this contact."
+                   % len(temp_receipts))
+    else:
+        message = "No guest recording is on file for this contact."
     return {
         "ok": True,
         "mode": "request",
@@ -922,6 +1036,7 @@ def _run_request(contact_id, state, rules, db_path, state_dir, now_dt):
             "permissions_revoked": revoked,
             "jobs_held": held,
             "reservations_released": released,
+            "temp_uploads": temp_receipts,
         },
     }
 
@@ -969,7 +1084,7 @@ def main(argv=None):
     except StateReadError as exc:
         sys.stderr.write("state error: %s\n" % exc)
         return EXIT_ERROR
-    first = _first_pass(state)
+    first = _first_pass(state, now_dt)
     if args.request:
         out = _run_request(args.contact_id, state, rules, db_path, state_dir, now_dt)
     elif args.due:
