@@ -23,6 +23,11 @@
 #   show_channel            the show's channel: channel_id and show_name from
 #                           the newest job destination.json, else the channel
 #                           setting (PODBEAN_PODCAST_ID)
+#   show_channels           per-show channels: one entry per show seen in any
+#                           job destination.json plus every box channel setting
+#                           (PODBEAN_PODCAST_ID and PODBEAN_PODCAST_ID_<SHOW>),
+#                           each with show_name, channel_id, env_key, source and
+#                           missing (true when the show has no channel binding)
 #   last_successful_update  the box update stamp (.last-update-check, UTC)
 #   recorded_at             time this record was written (UTC)
 #   errors                  list of read problems (empty on a clean run)
@@ -157,9 +162,9 @@ def _openclaw_json_maps(path):
     return env_vars, root_env
 
 
-def _box_env(keys):
-    """Resolve the first key found, alias-major across the box env stores:
-    live process env, then env files, then openclaw.json. Names only, never printed."""
+def _env_stores():
+    """The box env stores in precedence order: live process env, then env files,
+    then openclaw.json."""
     stores = [dict(os.environ)]
     for path in ENV_FILE_PATHS:
         if os.path.isfile(path):
@@ -173,12 +178,33 @@ def _box_env(keys):
                 stores.append(env_vars)
             if root_env:
                 stores.append(root_env)
+    return stores
+
+
+def _box_env(keys):
+    """Resolve the first key found, alias-major across the box env stores:
+    live process env, then env files, then openclaw.json. Names only, never printed."""
+    stores = _env_stores()
     for key in keys:
         for store in stores:
             value = store.get(key)
             if isinstance(value, str) and value.strip():
                 return value.strip()
     return ""
+
+
+def _channel_settings():
+    """All show channel settings on the box: PODBEAN_PODCAST_ID and every
+    PODBEAN_PODCAST_ID_<SHOW_SLUG>, first store wins per key. Values are channel
+    ids (never secrets); key names are env labels."""
+    found = {}
+    for store in _env_stores():
+        for key, value in store.items():
+            if key != CHANNEL_SETTING_KEY and not key.startswith(CHANNEL_SETTING_KEY + "_"):
+                continue
+            if isinstance(value, str) and value.strip():
+                found.setdefault(key, value.strip())
+    return found
 
 
 def _load_sibling(filename, module_name):
@@ -296,14 +322,15 @@ def _default_state_dir():
     return os.path.expanduser("~/.openclaw/podcast-engine/state")
 
 
-def _newest_destination(state_dir):
-    """The newest destination.json written by publish_destination.py (F41)."""
+def _all_destinations(state_dir):
+    """Every jobs/<id>/destination.json written by publish_destination.py,
+    newest first (checked_at then mtime)."""
     jobs_dir = os.path.join(state_dir, "jobs")
     try:
         names = os.listdir(jobs_dir)
     except OSError:
-        return None
-    best, best_key = None, None
+        return []
+    found = []
     for name in names:
         path = os.path.join(jobs_dir, name, "destination.json")
         if not os.path.isfile(path):
@@ -319,10 +346,15 @@ def _newest_destination(state_dir):
             mtime = os.path.getmtime(path)
         except OSError:
             mtime = 0.0
-        key = (str(data.get("checked_at") or ""), mtime)
-        if best_key is None or key > best_key:
-            best, best_key = data, key
-    return best
+        found.append(((str(data.get("checked_at") or ""), mtime), data))
+    found.sort(key=lambda item: item[0], reverse=True)
+    return [data for _key, data in found]
+
+
+def _newest_destination(state_dir):
+    """The newest destination.json written by publish_destination.py (F41)."""
+    destinations = _all_destinations(state_dir)
+    return destinations[0] if destinations else None
 
 
 def _show_channel(state_dir):
@@ -340,6 +372,68 @@ def _show_channel(state_dir):
     if channel_id:
         return {"channel_id": channel_id, "show_name": "", "source": "channel_setting"}
     return {"channel_id": "", "show_name": "", "source": ""}
+
+
+def _show_channels(state_dir):
+    """Per-show channels from every destination.json plus every channel setting
+    on the box. A show with no channel in its destination and no matching
+    setting is marked missing."""
+    settings = _channel_settings()
+    try:
+        show_slug = _load_sibling("podcast_channel.py", "podcast_channel").show_slug
+    except Exception:  # noqa: BLE001 - slug matching is best effort
+        show_slug = None
+    entries = {}
+    for data in _all_destinations(state_dir):
+        name = str(data.get("show_name") or "").strip()
+        if not name:
+            continue
+        channel_id = str(data.get("channel_id") or "").strip()
+        entry = entries.get(name)
+        if entry is None:
+            entries[name] = {
+                "show_name": name,
+                "channel_id": channel_id,
+                "env_key": "",
+                "source": "destination.json" if channel_id else "",
+                "missing": not channel_id,
+            }
+        elif channel_id and not entry["channel_id"]:
+            entry["channel_id"] = channel_id
+            entry["source"] = "destination.json"
+            entry["missing"] = False
+    used = set()
+    if show_slug is not None:
+        for name, entry in entries.items():
+            key = CHANNEL_SETTING_KEY + "_" + show_slug(name)
+            if key not in settings:
+                continue
+            used.add(key)
+            entry["env_key"] = key
+            if not entry["channel_id"]:
+                entry["channel_id"] = settings[key]
+                entry["source"] = "channel_setting"
+                entry["missing"] = False
+    for entry in entries.values():
+        if entry["env_key"] or not entry["channel_id"]:
+            continue
+        for key in sorted(settings):
+            if key not in used and settings[key] == entry["channel_id"]:
+                entry["env_key"] = key
+                used.add(key)
+                break
+    for key in sorted(settings):
+        if key in used:
+            continue
+        entries["setting:" + key] = {
+            "show_name": "",
+            "channel_id": settings[key],
+            "env_key": key,
+            "source": "channel_setting",
+            "missing": False,
+        }
+    return sorted(entries.values(),
+                  key=lambda item: (item["show_name"].lower(), item["env_key"]))
 
 
 def _skills_dirs():
@@ -405,6 +499,7 @@ def build_record(args):
         "survey_version": survey_version,
         "workflows": workflows,
         "show_channel": _show_channel(state_dir),
+        "show_channels": _show_channels(state_dir),
         "last_successful_update": _last_successful_update(),
         "recorded_at": _now_iso(),
         "errors": errors,
