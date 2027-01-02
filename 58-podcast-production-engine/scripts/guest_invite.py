@@ -477,8 +477,9 @@ def _build_body(invitation, job, link):
 
 def _post_invitation(hook_url, body, custom_value):
     parsed = urllib.parse.urlsplit(hook_url)
-    if parsed.scheme not in ("https", "http") or not parsed.netloc:
-        raise InviteError("the Convert and Flow custom value %s is not a web address" % custom_value)
+    # The body carries a private link token: https only, never plain http.
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise InviteError("the Convert and Flow custom value %s is not an https web address" % custom_value)
     data = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(hook_url, data=data, method="POST", headers={
         "Content-Type": "application/json",
