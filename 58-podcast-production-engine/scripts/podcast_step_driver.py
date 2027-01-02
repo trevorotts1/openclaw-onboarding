@@ -396,6 +396,72 @@ def _truthy(value) -> bool:
     return str(value).strip().lower() in ("1", "true", "yes", "y")
 
 
+def _load_bands_config() -> dict:
+    """config/bands.json (the shared length bands and pacing), or {} when unreadable."""
+    try:
+        data = json.loads((_SKILL_ROOT / "config" / "bands.json")
+                          .read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _band_pacing() -> int:
+    """The shared words-per-minute pacing target (140 when unreadable)."""
+    bands = _load_bands_config().get("bands") or {}
+    wpm = (bands.get("words_per_minute_target") or {}).get("exact", 140)
+    return int(wpm) if isinstance(wpm, (int, float)) and wpm > 0 else 140
+
+
+def _length_band_words(product: str, cast_size=None) -> tuple:
+    """(min_words, max_words) for a product and cast size from config/bands.json.
+
+    Roundtable is keyed by guest count (cast size is the host plus the guests).
+    Basic reads the shared episode word band. Falls back to the shipped values
+    only when config/bands.json cannot be read.
+    """
+    prod = product if product in _PRODUCTS else "basic"
+    bands = _load_bands_config()
+    wpm = _band_pacing()
+    if prod == "basic":
+        words = (bands.get("bands") or {}).get("episode_spoken_words") or {}
+        lo, hi = words.get("min"), words.get("max")
+        if isinstance(lo, (int, float)) and isinstance(hi, (int, float)):
+            return (int(round(lo)), int(round(hi)))
+        return (int(round(7 * wpm)), int(round(15 * wpm)))
+    by_product = bands.get("length_bands_by_product") or {}
+    if prod == "duo":
+        entry = by_product.get("duo") or {}
+        lo_minutes, hi_minutes = entry.get("min_minutes", 10), entry.get("max_minutes", 15)
+    else:
+        rows = (by_product.get("roundtable") or {}).get("by_guests") or []
+        chosen = None
+        guests = None
+        if cast_size is not None:
+            try:
+                guests = int(cast_size) - 1
+            except (TypeError, ValueError):
+                guests = None
+        if rows and guests is not None:
+            for row in rows:
+                if row.get("guests_min") <= guests <= row.get("guests_max"):
+                    chosen = row
+                    break
+            if chosen is None:
+                chosen = rows[0] if guests < rows[0].get("guests_min", 0) else rows[-1]
+        elif rows:
+            chosen = rows[0]
+        if chosen:
+            lo_minutes, hi_minutes = chosen.get("min_minutes", 15), chosen.get("max_minutes", 20)
+        else:
+            lo_minutes, hi_minutes = 15, 20
+    return (int(round(lo_minutes * wpm)), int(round(hi_minutes * wpm)))
+
+
+def _fmt_minutes(minutes: float) -> str:
+    return str(int(minutes)) if float(minutes).is_integer() else ("%.1f" % minutes)
+
+
 def _speaker_rows(ps, db_path: str, job_id: str) -> list:
     """podcast_speakers rows for the job, or [] when the table is absent."""
     if ps is None or not db_path:
@@ -823,6 +889,18 @@ def _emit_content_command(step, job_id: str, row: dict,
         prompt = CONTENT_INSTRUCTIONS.get(step)
         if prompt is None:
             raise StepDriverError("no executable content contract for step %s" % step)
+        if step == 4:
+            wpm = _band_pacing()
+            lo_words, hi_words = _length_band_words(
+                product, int(cast_size) if cast_size is not None else 1)
+            prompt = (
+                "Choose a runtime between %s and %s minutes at %d spoken words per "
+                "minute for this %s episode; default to about %s minutes unless "
+                "material is thin. Return JSON with runtime_minutes, "
+                "target_word_count, and rationale. Never pad material."
+                % (_fmt_minutes(lo_words / float(wpm)),
+                   _fmt_minutes(hi_words / float(wpm)), wpm, product,
+                   _fmt_minutes((lo_words + hi_words) / (2.0 * wpm))))
     # F26: duo and roundtable name their own mode module in place of the
     # interview or personal mode file.
     prompt = ("%s Follow the production mode rules in "
@@ -881,12 +959,19 @@ def _emit_step_command(step: int | str, job_id: str, row: dict, payload: dict,
         # Step 9 QC: the deterministic Tier-1 mechanical checks run first at
         # zero model cost; the semantic checks (fabrication, mode perspective,
         # pronoun correctness) and the rubric run on the DISTINCT judge tier via
-        # the model_router qc_judge route (SKILL.md Step 9).
+        # the model_router qc_judge route (SKILL.md Step 9). The length band
+        # comes from the shared product and cast settings in config/bands.json.
+        product = _job_product(row)
+        size = int(cast_size) if cast_size is not None else (
+            1 if product == "basic" else 0)
+        lo_words, hi_words = _length_band_words(product, size)
         mechanical = (
-            "%s <deliverable.json> --style %s --mode %s --json"
+            "%s <deliverable.json> --style %s --mode %s --product %s "
+            "--cast-size %d --target-min %d --target-max %d --json"
             % (_script("qc-tier1-mechanical.py"),
                row.get("style") or "",
-               ("interview" if row.get("mode") == "interview_style_podcast" else "personal"))
+               ("interview" if row.get("mode") == "interview_style_podcast" else "personal"),
+               product, size, lo_words, hi_words)
         )
         judge = _emit_content_command(step, job_id, row, cast_size)  # tier qc_judge
         return "%s\n\n# Step 9 semantic QC (judge tier):\n%s" % (mechanical, judge)
@@ -1485,8 +1570,18 @@ def cmd_record_content(args) -> int:
     elif step == 4:
         sizing = _json_text(text_value, "sizing result")
         runtime = sizing.get("runtime_minutes")
-        if not isinstance(runtime, (int, float)) or not 7 <= float(runtime) <= 15:
-            raise UsageError("sizing result runtime_minutes must be between 7 and 15")
+        row = _load_job_row(ps, db_path, args.job_id)
+        product = _job_product(row)
+        lo_words, hi_words = _length_band_words(
+            product, _cast_size(ps, db_path, args.job_id, row))
+        wpm = _band_pacing()
+        if (not isinstance(runtime, (int, float)) or isinstance(runtime, bool)
+                or not lo_words <= float(runtime) * wpm <= hi_words):
+            raise UsageError(
+                "sizing result runtime_minutes must be between %s and %s minutes "
+                "for %s (the band in config/bands.json)"
+                % (_fmt_minutes(lo_words / float(wpm)),
+                   _fmt_minutes(hi_words / float(wpm)), product))
         derived["runtime_minutes"] = runtime
     elif step == 5:
         blueprint = _json_text(text_value, "blueprint")
