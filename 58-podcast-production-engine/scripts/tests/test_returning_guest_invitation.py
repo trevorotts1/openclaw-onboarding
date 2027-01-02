@@ -138,5 +138,63 @@ class NewInvitationNewEpisodeTests(_DbCase):
                          {"inv-one", "inv-two"})
 
 
+class InvitationHolderScopeTests(_DbCase):
+    """One guest's invitation is never blocked by, or attached to, another guest."""
+
+    def test_two_guests_sharing_an_invitation_value_both_get_jobs(self):
+        # Two Facebook leads invited in the same second carry the same value.
+        first_payload = self._payload_file({"q1_answer": "lead one story"}, "one.json")
+        second_payload = self._payload_file({"q1_answer": "lead two story"}, "two.json")
+        first = self._create(first_payload, "--invitation-id", "inv-same-second",
+                             contact_id="LeadGuest01")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        second = self._create(second_payload, "--invitation-id", "inv-same-second",
+                              contact_id="LeadGuest02")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        rows = self.conn.execute(
+            "SELECT contact_id, invitation_id FROM podcast_jobs ORDER BY contact_id"
+        ).fetchall()
+        self.assertEqual([(row["contact_id"], row["invitation_id"]) for row in rows],
+                         [("LeadGuest01", "inv-same-second"),
+                          ("LeadGuest02", "inv-same-second")])
+
+    def test_another_guests_holder_does_not_block_a_returning_guest(self):
+        payload_one = self._payload_file({"q1_answer": "first episode story"}, "ep1.json")
+        payload_two = self._payload_file({"q1_answer": "second episode story"}, "ep2.json")
+        first = self._create(payload_one, "--invitation-id", "inv-old",
+                             contact_id="ReturningGuestB")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.conn.execute(
+            "UPDATE podcast_jobs SET status = 'complete', "
+            "podbean_permalink = 'https://episode.example.invalid/old', "
+            "publish_timestamp = '2027-01-01T12:00:00Z'")
+        self.conn.commit()
+        other = self._create(payload_two, "--invitation-id", "inv-same-second",
+                             contact_id="OtherGuestA")
+        self.assertEqual(other.returncode, 0, other.stderr)
+        second = self._create(payload_two, "--invitation-id", "inv-same-second",
+                              contact_id="ReturningGuestB")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        mine = self.conn.execute(
+            "SELECT count(*) FROM podcast_jobs WHERE contact_id = 'ReturningGuestB'"
+        ).fetchone()[0]
+        self.assertEqual(mine, 2,
+                         "another guest holding that invitation value must not block this one")
+
+    def test_the_same_guest_reusing_an_invitation_is_still_refused(self):
+        payload_one = self._payload_file({"q1_answer": "one story"}, "one.json")
+        payload_two = self._payload_file({"q1_answer": "other story"}, "two.json")
+        first = self._create(payload_one, "--invitation-id", "inv-one-use",
+                             contact_id="SameGuest99")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        again = self._create(payload_two, "--invitation-id", "inv-one-use",
+                             contact_id="SameGuest99")
+        self.assertEqual(again.returncode, 4, again.stdout + again.stderr)
+        count = self.conn.execute(
+            "SELECT count(*) FROM podcast_jobs WHERE contact_id = 'SameGuest99'"
+        ).fetchone()[0]
+        self.assertEqual(count, 1, "one invitation is one episode for the same guest")
+
+
 if __name__ == "__main__":
     unittest.main()

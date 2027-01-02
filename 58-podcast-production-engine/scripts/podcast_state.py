@@ -1077,13 +1077,27 @@ def _invitation_scoped_fingerprint(base: str, invitation_id: str) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
-def _job_holding_invitation(conn, client_id: str, invitation_id: str) -> str | None:
-    """job_id of any job of this client that already holds this invitation."""
-    row = conn.execute(
-        "SELECT job_id FROM podcast_jobs WHERE client_id = ? AND invitation_id = ?",
+def _job_holding_invitation(conn, client_id: str, invitation_id: str,
+                            contact_id: str) -> str | None:
+    """job_id of this guest's job that already holds this invitation.
+
+    Invitation values can collide between guests (an invite timestamp minted for
+    two Facebook leads in the same second), so the holder is scoped to the
+    guest's canonical identity: another guest's job never blocks this guest and
+    is never treated as holding this guest's invitation.
+    """
+    rows = conn.execute(
+        "SELECT job_id, contact_id FROM podcast_jobs "
+        "WHERE client_id = ? AND invitation_id = ?",
         (client_id, invitation_id),
-    ).fetchone()
-    return row["job_id"] if row else None
+    ).fetchall()
+    wanted = canonical_guest_id(contact_id)
+    if not wanted:
+        return None
+    for row in rows:
+        if canonical_guest_id(row["contact_id"]) == wanted:
+            return row["job_id"]
+    return None
 
 
 def published_jobs_for_guest(conn, client_id: str, contact_id: str,
@@ -1670,9 +1684,10 @@ def cmd_create(conn, args):
                if args.mode == "interview_style_podcast" else [])
     # A new invitation is a new episode: when the guest already has a published
     # job, let this one through only when the invitation is non-empty and no
-    # job of this client already holds it. Every other case refuses as before.
+    # job of this guest already holds it. Every other case refuses as before.
     new_invitation = (args.mode == "interview_style_podcast" and bool(invitation_id)
-                      and not _job_holding_invitation(conn, args.client_id, invitation_id))
+                      and not _job_holding_invitation(conn, args.client_id,
+                                                      invitation_id, args.contact_id))
     if already and not new_invitation and not _release_granted(args.contact_id):
         first = already[0]
         where = (first["podbean_permalink"] or first["publish_timestamp"]
@@ -1694,7 +1709,8 @@ def cmd_create(conn, args):
         # creates holding the same invitation cannot both pass the read above.
         if (args.mode == "interview_style_podcast" and invitation_id
                 and not _release_granted(args.contact_id)):
-            holder = _job_holding_invitation(conn, args.client_id, invitation_id)
+            holder = _job_holding_invitation(conn, args.client_id, invitation_id,
+                                             args.contact_id)
             if holder:
                 raise WriterRefused(
                     "create refused: invitation '%s' is already held by job %s "
