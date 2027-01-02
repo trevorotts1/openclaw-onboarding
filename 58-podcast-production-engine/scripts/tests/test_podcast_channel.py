@@ -248,6 +248,14 @@ class TestCli(unittest.TestCase):
         res = _run_cli(["--mode", "season_strategy", "--check"], {})
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
 
+    def test_help_does_not_claim_payload_channel_wins_as_is(self):
+        # The resolver refuses a payload channel that differs from the mode's
+        # configured channel; the help text must say so.
+        res = _run_cli(["--help"])
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertNotIn("wins as-is", res.stdout)
+        self.assertIn("accepted only when", res.stdout)
+
 
 class TestFleetGuards(unittest.TestCase):
     def test_no_em_dash_in_source(self):

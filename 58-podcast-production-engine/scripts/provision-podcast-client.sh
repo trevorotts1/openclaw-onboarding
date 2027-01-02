@@ -772,6 +772,13 @@ provision_roster_rows() {
     local slug="${SHOW_SLUGS[$i]}" channel="${SHOW_CHANNELS[$i]}"
     ledger_fact "show:${slug}" "$channel"
 
+    # Explicit show marker for this show's row, made by the same rule the
+    # publish script uses for show_slug (podcast_channel.show_slug: lowercase,
+    # every run of non-alphanumerics to one underscore, trim, uppercase) so
+    # the channel guard compares like with like.
+    local show_marker
+    show_marker="$(printf '%s' "$slug" | tr '[:upper:]' '[:lower:]' | sed -e 's/[^a-z0-9][^a-z0-9]*/_/g' -e 's/^_*//' -e 's/_*$//' | tr '[:lower:]' '[:upper:]')"
+
     if [ "$DRY_RUN" = "1" ]; then
       ledger_step "roster:${slug}" "DRY-RUN" "would create roster row (email=$roster_email last_name=$roster_last channel=$channel good_standing=YES)"
       printf 'PODBEAN_PODCAST_ID_%s=%s\n' "$slug" "$channel"
@@ -796,8 +803,8 @@ provision_roster_rows() {
     else
       # Create one row for this show. Fail closed: any non-200 or missing
       # insertedRows marker means the row is NOT confirmed.
-      body="$(jq -cn --arg e "$roster_email" --arg ln "$roster_last" --arg c "$channel" --arg tag "$T6_SHOW_TAG" \
-        '{data:[{email:$e, last_name:$ln, podbean_channel_id:$c, good_standing:"YES", notes:("provisioned by provision-podcast-client.sh --show " + $tag)}]}')"
+      body="$(jq -cn --arg e "$roster_email" --arg ln "$roster_last" --arg c "$channel" --arg marker "$show_marker" \
+        '{data:[{email:$e, last_name:$ln, podbean_channel_id:$c, good_standing:"YES", notes:("provisioned by provision-podcast-client.sh show_marker=" + $marker)}]}')"
       local cres chttp
       cres="$(curl -sS --max-time 30 -w '\n%{http_code}' \
         -X POST -H "X-N8N-API-KEY: ${N8N_API_KEY}" -H "Content-Type: application/json" \
@@ -821,7 +828,6 @@ provision_roster_rows() {
 }
 # T6-MARKER-END provision_roster_rows
 
-T6_SHOW_TAG="$SLUG"
 provision_roster_rows
 
 # --------------------------------------------------------------------------- #

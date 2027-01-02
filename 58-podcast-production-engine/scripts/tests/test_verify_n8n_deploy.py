@@ -322,5 +322,63 @@ class FindLiveWorkflowActivePreferenceTests(unittest.TestCase):
         self.assertIsNotNone(got)
         self.assertEqual(got["name"], "only-twin-inactive")
 
+class GraphContentComparisonTests(unittest.TestCase):
+    """Same node and connection counts but changed settings or edges must DRIFT."""
+
+    def _run(self, exported, live):
+        tmp = tempfile.mkdtemp(prefix="vnd_graph_")
+        Path(tmp, "graph.workflow.json").write_text(json.dumps(exported), encoding="utf-8")
+        env = {"N8N_API_URL": "http://fake", "N8N_API_KEY": "fakekey"}
+        with patch.dict(os.environ, env, clear=False):
+            with patch.object(VND, "_call_n8n_api",
+                              return_value=(0, {"data": [live], "nextCursor": None})):
+                return VND.main(["--config-dir", tmp])
+
+    @staticmethod
+    def _nodes(value=1, positions=None):
+        pos = positions or [[0, 0], [100, 0], [200, 0]]
+        return [
+            {"id": "wh1", "name": "Webhook A", "type": "n8n-nodes-base.webhook",
+             "typeVersion": 1, "parameters": {"path": "podbean-publish", "httpMethod": "POST"},
+             "position": pos[0]},
+            {"id": "s1", "name": "Set B", "type": "n8n-nodes-base.set",
+             "typeVersion": 1, "parameters": {"value": value}, "position": pos[1]},
+            {"id": "s2", "name": "Set C", "type": "n8n-nodes-base.set",
+             "typeVersion": 1, "parameters": {"value": 3}, "position": pos[2]},
+        ]
+
+    @staticmethod
+    def _conns(target="Set B"):
+        return {"Webhook A": {"main": [[{"node": target, "type": "main", "index": 0}]]}}
+
+    @staticmethod
+    def _graph(nodes, connections):
+        return {"name": "graph", "active": True, "nodes": nodes, "connections": connections,
+                "meta": {"version": "1.0.0"}}
+
+    def test_matching_node_settings_and_edges_match(self):
+        # Layout positions are not settings and must not cause drift.
+        exported = self._graph(self._nodes(1), self._conns("Set B"))
+        live = self._graph(self._nodes(1, positions=[[9, 9], [8, 8], [7, 7]]), self._conns("Set B"))
+        self.assertEqual(self._run(exported, live), 0)
+
+    def test_changed_node_parameter_with_same_counts_drifts(self):
+        exported = self._graph(self._nodes(1), self._conns("Set B"))
+        live = self._graph(self._nodes(2), self._conns("Set B"))
+        self.assertEqual(self._run(exported, live), 1)
+
+    def test_changed_connection_edge_with_same_counts_drifts(self):
+        exported = self._graph(self._nodes(), self._conns("Set B"))
+        live = self._graph(self._nodes(), self._conns("Set C"))
+        self.assertEqual(self._run(exported, live), 1)
+
+    def test_changed_node_execution_option_drifts(self):
+        exported_nodes = self._nodes()
+        live_nodes = self._nodes()
+        live_nodes[1]["onError"] = "continueRegularOutput"
+        self.assertEqual(self._run(self._graph(exported_nodes, self._conns()),
+                                   self._graph(live_nodes, self._conns())), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
