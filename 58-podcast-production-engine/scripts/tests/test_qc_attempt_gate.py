@@ -80,6 +80,13 @@ class QcAttemptGatePassScoresTest(unittest.TestCase):
         self.assertEqual(payload["action"], "RETRY")
         self.assertTrue(payload.get("targeted_failures"))
 
+    def test_missing_scores_are_not_counted_as_failed_dimensions(self):
+        result = {"pass": False, "tier1_failures": [], "draft_score": 0.5,
+                  "rubric_failures": [{"dimension": d, "score": 6} for d in range(1, 5)]}
+        payload = self._record("ep-four", result)
+        self.assertEqual(payload["action"], "RETRY")
+        self.assertEqual(payload.get("authorized_scope"), "targeted")
+
 
 if __name__ == "__main__":
     unittest.main()

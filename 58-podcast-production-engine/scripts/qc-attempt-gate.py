@@ -269,9 +269,12 @@ def _update_best_draft(ledger, result):
 
 def _authorized_scope_for_next(prev_result, next_attempt_n, cfg):
     """What the NEXT attempt is allowed to do. Full rewrite is legal only on
-    attempt 2 when more than 4 rubric dimensions failed; else targeted."""
+    attempt 2 when more than 4 rubric dimensions failed; else targeted. A
+    missing-score marker (dimension None) is not a failed dimension."""
     if next_attempt_n == 2:
-        failed_dims = len(prev_result.get("rubric_failures") or [])
+        failed_dims = len([rf for rf in (prev_result.get("rubric_failures") or [])
+                           if not isinstance(rf, dict)
+                           or rf.get("dimension") is not None])
         if failed_dims >= cfg["full_rewrite_min_failed_dimensions"]:
             return "full_rewrite"
     return "targeted"
