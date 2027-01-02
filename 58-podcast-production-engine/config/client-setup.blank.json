@@ -1,0 +1,86 @@
+{
+  "sheet_version": "1.0",
+  "client": {
+    "slug": "",
+    "email": "",
+    "last_name": "",
+    "time_zone": "",
+    "box_slug": "",
+    "location_id": ""
+  },
+  "master": {
+    "checked_version": "",
+    "checked_snapshot_id": ""
+  },
+  "shows": [
+    {
+      "mode": "",
+      "slug": "",
+      "expected_channel": "",
+      "host_voice_reference": ""
+    }
+  ],
+  "products": {
+    "duo": {
+      "used": false,
+      "podcast_guest_invite_hook_url": ""
+    },
+    "roundtable": {
+      "used": false,
+      "podcast_roundtable_invite_hook_url": "",
+      "podcast_roundtable_reminder_hook_url": ""
+    }
+  },
+  "public_routes": {
+    "dashboard_url": "",
+    "hooks_url": "",
+    "guest_base_url": ""
+  },
+  "private_recording_folder": {
+    "folder_reference": "",
+    "account_reference": ""
+  },
+  "models": {
+    "writing": "",
+    "judge": ""
+  },
+  "brand": {
+    "legal_name": "",
+    "help_phone": "",
+    "images": [
+      {
+        "slot": "",
+        "file": "",
+        "alt_text": ""
+      }
+    ]
+  },
+  "sender": {
+    "sender_name": "",
+    "sign_off": ""
+  },
+  "facebook": {
+    "page": "",
+    "ad_account": "",
+    "lead_form": "",
+    "audience": "",
+    "pixel": ""
+  },
+  "credential_references": [
+    {
+      "name": "",
+      "reference": ""
+    }
+  ],
+  "alarm": {
+    "enrollment": ""
+  },
+  "survey_links": {
+    "no_old_links_inventory": {
+      "verified": false,
+      "verified_by": "",
+      "verified_at": ""
+    },
+    "pairs": []
+  }
+}
