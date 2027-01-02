@@ -17,7 +17,15 @@ voice ID. The output path is optional; with no path it follows the single-voice
 naming (client first, then title).
 
 Environment:
-  FISH_AUDIO_API_KEY        required; resolved from env or the client secret stores
+  FISH_AUDIO_API_KEY        required; also accepted as FISH_AUDIO_KEY or
+                            FISH_API_KEY, resolved from env or the client
+                            secret stores
+  FISH_AUDIO_VOICE_ID       the approved host voice setting; also accepted as
+                            FISH_AUDIO_REFERENCE_ID, FISHAUDIO_VOICE_ID,
+                            FISH_REFERENCE_ID, FISH_AUDIO_REFERENCE,
+                            FISH_AUDIO_REF, FISH_AUDIO_REF_ID or
+                            PODCAST_FISH_REFERENCE_ID. host_reference_id must
+                            equal it; a different or missing voice is refused.
   FISH_MAX_CONCURRENT       at most this many Fish Audio requests at once (default
                             comes from config/voice-rules.json plan value, 5)
   FISH_TTS_ATTEMPTS_MAX     tries per turn (default 2, at most 2)
@@ -243,7 +251,27 @@ SECRET_ENV_FILES = (
     "~/.openclaw/secrets/.env",
     "/data/.openclaw/secrets/.env",
     "~/clawd/secrets/.env",
+    "~/.openclaw/.env",
 )
+OPENCLAW_CONFIG_FILES = (
+    "~/.openclaw/openclaw.json",
+    "/data/.openclaw/openclaw.json",
+)
+
+# Env setting names the credential gate already accepts (ghl_credential_gate.py)
+# for the Fish Audio key and for the show's approved host voice setting.
+FISH_KEY_KEYS = ("FISH_AUDIO_API_KEY", "FISH_AUDIO_KEY", "FISH_API_KEY")
+HOST_VOICE_KEYS = (
+    "FISH_AUDIO_REFERENCE_ID",
+    "FISH_AUDIO_VOICE_ID",
+    "FISHAUDIO_VOICE_ID",
+    "FISH_REFERENCE_ID",
+    "FISH_AUDIO_REFERENCE",
+    "FISH_AUDIO_REF",
+    "FISH_AUDIO_REF_ID",
+    "PODCAST_FISH_REFERENCE_ID",
+)
+
 
 def _env_value_from_files(key_names):
     names = set(key_names)
@@ -267,11 +295,74 @@ def _env_value_from_files(key_names):
     return ""
 
 
+def _env_value_from_openclaw_config(key_names):
+    for raw in OPENCLAW_CONFIG_FILES:
+        path = os.path.expanduser(raw)
+        if not os.path.isfile(path):
+            continue
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError):
+            continue
+        env = data.get("env") if isinstance(data, dict) else None
+        containers = []
+        if isinstance(env, dict):
+            containers.append(env.get("vars"))
+            containers.append(env)
+        for container in containers:
+            if not isinstance(container, dict):
+                continue
+            for name in key_names:
+                value = container.get(name)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+    return ""
+
+
+def _resolve_env_alias(key_names):
+    """Resolve one setting alias-major like the credential gate: each accepted
+    env name in turn, live process env then secret stores then openclaw.json.
+    Returns (value, source); never a value from another setting."""
+    for name in key_names:
+        value = (os.environ.get(name) or "").strip()
+        if value:
+            return value, "env:" + name
+        value = _env_value_from_files((name,))
+        if value:
+            return value.strip(), "secret-store:" + name
+        value = _env_value_from_openclaw_config((name,))
+        if value:
+            return value, "openclaw.json:" + name
+    return "", ""
+
+
 def resolve_fish_key():
-    key = (os.environ.get("FISH_AUDIO_API_KEY") or "").strip()
-    if key:
-        return key
-    return _env_value_from_files(("FISH_AUDIO_API_KEY",))
+    value, _source = _resolve_env_alias(FISH_KEY_KEYS)
+    return value
+
+
+def approved_host_voice():
+    return _resolve_env_alias(HOST_VOICE_KEYS)
+
+
+def check_host_reference(host_ref):
+    """The supplied host reference must equal the approved host voice setting.
+    The setting is accepted under every env name the credential gate uses. It
+    never falls back to another voice: a missing or different setting refuses."""
+    approved, source = approved_host_voice()
+    if not approved:
+        raise UsageError(
+            "REFUSED: no approved host voice setting was found (%s). Set the "
+            "show's saved Fish Audio voice in one of those settings. The host "
+            "voice is never switched to another voice. Nothing was sent to "
+            "Fish Audio and nothing was billed." % ", ".join(HOST_VOICE_KEYS))
+    if host_ref != approved:
+        raise UsageError(
+            "REFUSED: the supplied host reference does not match the approved "
+            "host voice setting (%s). The host voice is never switched to "
+            "another voice. Nothing was sent to Fish Audio and nothing was "
+            "billed." % source)
+    return source
 
 
 
@@ -1582,6 +1673,7 @@ def execute(args):
             "host_reference_id is required (the show's saved Fish Audio voice ID). "
             "Nothing was sent to Fish Audio and nothing was billed."
         )
+    check_host_reference(host_ref)
     job_id = (args.job_id or "").strip()
     if not job_id:
         raise UsageError("job_id is required")

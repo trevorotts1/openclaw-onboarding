@@ -37,7 +37,15 @@
 #   episode_title  (optional) episode title, placed after the client name
 #
 # Environment:
-#   FISH_AUDIO_API_KEY        required; resolved from env or the client secret stores
+#   FISH_AUDIO_API_KEY        required; also accepted as FISH_AUDIO_KEY or
+#                             FISH_API_KEY, resolved from env or the client
+#                             secret stores
+#   FISH_AUDIO_VOICE_ID       the approved host voice setting; also accepted as
+#                             FISH_AUDIO_REFERENCE_ID, FISHAUDIO_VOICE_ID,
+#                             FISH_REFERENCE_ID, FISH_AUDIO_REFERENCE,
+#                             FISH_AUDIO_REF, FISH_AUDIO_REF_ID or
+#                             PODCAST_FISH_REFERENCE_ID. reference_id must equal
+#                             it; a different or missing voice is refused.
 #   FISH_MP3_BITRATE          optional; default 192
 #   PODCAST_LUFS_TARGET       optional; default -15 (must resolve inside -16..-14)
 #   FISH_MAX_SEGMENT_BYTES    optional; per-request UTF-8 byte cap that triggers a
@@ -132,31 +140,84 @@ case " $ALLOWED_MODELS " in
     ;;
 esac
 
-# --- Fish Audio key resolution (value never printed) ---
-if [[ -z "${FISH_AUDIO_API_KEY:-}" ]]; then
-  SECRETS_CANDIDATES=(
-    "$HOME/.openclaw/secrets/.env"
-    "/data/.openclaw/secrets/.env"
-    "$HOME/clawd/secrets/.env"
-  )
-  for f in "${SECRETS_CANDIDATES[@]}"; do
-    if [[ -f "$f" ]] && grep -q "FISH_AUDIO_API_KEY=" "$f" 2>/dev/null; then
-      set +u
-      # shellcheck disable=SC1090
-      . "$f"
-      set -u
-      break
-    fi
-  done
-fi
+# --- Fish Audio key and approved host voice resolution (values never printed) ---
+SECRETS_CANDIDATES=(
+  "$HOME/.openclaw/secrets/.env"
+  "/data/.openclaw/secrets/.env"
+  "$HOME/clawd/secrets/.env"
+  "$HOME/.openclaw/.env"
+)
 
-if [[ -z "${FISH_AUDIO_API_KEY:-}" ]]; then
+# Resolve the first non-empty setting among the named env names: live env
+# first, then the client secret stores, then openclaw.json env vars.
+env_alias_value() {
+  local name val f line
+  for name in "$@"; do
+    eval "val=\${$name:-}"
+    if [[ -n "$val" ]]; then printf '%s' "$val"; return 0; fi
+  done
+  for f in "${SECRETS_CANDIDATES[@]}"; do
+    [[ -f "$f" ]] || continue
+    for name in "$@"; do
+      line="$(grep -E "^[[:space:]]*(export[[:space:]]+)?${name}=" "$f" 2>/dev/null | tail -n 1 || true)"
+      if [[ -n "$line" ]]; then
+        val="${line#*=}"
+        val="$(printf '%s' "$val" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | tr -d "\"'")"
+        if [[ -n "$val" ]]; then printf '%s' "$val"; return 0; fi
+      fi
+    done
+  done
+  if command -v python3 >/dev/null 2>&1; then
+    val="$(python3 - "$@" <<'PYEOF' 2>/dev/null || true
+import json, os, sys
+names = sys.argv[1:]
+for path in (os.path.expanduser("~/.openclaw/openclaw.json"), "/data/.openclaw/openclaw.json"):
+    try:
+        data = json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError):
+        continue
+    env = data.get("env") if isinstance(data, dict) else None
+    for container in ((env.get("vars") if isinstance(env, dict) else None), env):
+        if not isinstance(container, dict):
+            continue
+        for name in names:
+            value = container.get(name)
+            if isinstance(value, str) and value.strip():
+                print(value.strip())
+                raise SystemExit(0)
+PYEOF
+)"
+    if [[ -n "$val" ]]; then printf '%s' "$val"; return 0; fi
+  fi
+  return 1
+}
+
+FISH_API_KEY_VALUE="$(env_alias_value FISH_AUDIO_API_KEY FISH_AUDIO_KEY FISH_API_KEY || true)"
+if [[ -z "$FISH_API_KEY_VALUE" ]]; then
   err "FISH_AUDIO_API_KEY: NOT SET."
   err "  Set it in a client secret store or export it before calling this script."
   err "  The client's OWN Fish Audio key is required; no shared or operator key."
   exit 2
 fi
+FISH_AUDIO_API_KEY="$FISH_API_KEY_VALUE"
 log "FISH_AUDIO_API_KEY: SET"
+
+# --- Approved host voice check: the supplied reference must equal the approved
+# host voice setting. Never fall back to another voice.
+HOST_VOICE_KEYS=(FISH_AUDIO_REFERENCE_ID FISH_AUDIO_VOICE_ID FISHAUDIO_VOICE_ID FISH_REFERENCE_ID FISH_AUDIO_REFERENCE FISH_AUDIO_REF FISH_AUDIO_REF_ID PODCAST_FISH_REFERENCE_ID)
+APPROVED_HOST_VOICE="$(env_alias_value "${HOST_VOICE_KEYS[@]}" || true)"
+if [[ -z "$APPROVED_HOST_VOICE" ]]; then
+  err "REFUSED: no approved host voice setting was found (${HOST_VOICE_KEYS[*]})."
+  err "  The host voice is never switched to another voice."
+  err "  Nothing was sent to Fish Audio and nothing was billed."
+  exit 2
+fi
+if [[ "$REFERENCE_ID" != "$APPROVED_HOST_VOICE" ]]; then
+  err "REFUSED: the supplied host reference does not match the approved host voice setting."
+  err "  The host voice is never switched to another voice."
+  err "  Nothing was sent to Fish Audio and nothing was billed."
+  exit 2
+fi
 
 # --- Dependencies ---
 command -v curl    >/dev/null 2>&1 || { err "curl not installed"; exit 2; }

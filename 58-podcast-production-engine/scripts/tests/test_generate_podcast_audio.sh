@@ -105,6 +105,7 @@ run_script() {
   local outfile="$1"; shift
   env PATH="$MOCK_BIN:$PATH" \
       FISH_AUDIO_API_KEY="fake-key-for-tests" \
+      FISH_AUDIO_VOICE_ID="fake-reference-id" \
       HOME="$WORK/home" \
       "$@" \
       bash "$SCRIPT_UNDER_TEST" "$SCRIPT_FILE" "fake-reference-id" "drama-3" "$outfile" \
@@ -156,6 +157,37 @@ else
     echo "PASS: unparseable summary (NA) exits non-zero (success line never reached)"
   else
     echo "FAIL: exited non-zero but without the UNMEASURED diagnostic"
+    sed 's/^/    /' "$WORK/out.log"
+    fail=1
+  fi
+fi
+
+# --- Test 4: the approved host voice setting is accepted under another name ---
+if run_script "$WORK/alias.mp3" FISH_AUDIO_VOICE_ID="" FISH_AUDIO_REFERENCE_ID="fake-reference-id"; then
+  if grep -q "SUCCESS, mastered audio verified" "$WORK/out.log"; then
+    echo "PASS: approved host voice alias accepted"
+  else
+    echo "FAIL: alias run exited 0 without the success line"
+    fail=1
+  fi
+else
+  echo "FAIL: approved host voice alias was refused"
+  sed 's/^/    /' "$WORK/out.log"
+  fail=1
+fi
+
+# --- Test 5: a host reference that differs from the approved voice is refused ---
+if run_script "$WORK/mismatch.mp3" FISH_AUDIO_VOICE_ID="other-voice"; then
+  echo "FAIL: script exited 0 for a host reference that differs from the approved voice"
+  fail=1
+else
+  if grep -q "SUCCESS, mastered audio verified" "$WORK/out.log"; then
+    echo "FAIL: success line reached for a mismatched host voice"
+    fail=1
+  elif grep -q "does not match the approved host voice" "$WORK/out.log"; then
+    echo "PASS: mismatched host voice refused before any request"
+  else
+    echo "FAIL: mismatched host voice exited non-zero without the refusal diagnostic"
     sed 's/^/    /' "$WORK/out.log"
     fail=1
   fi
