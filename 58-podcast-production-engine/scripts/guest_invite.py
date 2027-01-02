@@ -12,6 +12,9 @@ Commands:
       Calls podcast_state.py invitation create, builds the guest link as the
       Command Center public address plus /guest/<token>, and hands the link to
       Convert and Flow by posting to the invite workflow's inbound webhook.
+      For a new interview invitation the guest contact's
+      podcast_guest_voice_state is cleared first, so a ready value from an
+      earlier show or invitation never suppresses this invitation's reminders.
   resend --invitation-id <id> [--guest-requested]
       Sends the same invitation again. The raw token is never stored, so a
       fresh token is minted for the same invitation with podcast_state.py
@@ -538,6 +541,37 @@ def _invitation_create_args(args):
         argv.extend(["--question-set-version", question_set_version])
     return argv
 
+def _reset_contact_voice_state(client, contact_id):
+    """Clear the guest contact's voice state before a new interview invitation
+    goes out. The reminder workflows read podcast_guest_voice_state; a ready
+    value left by an earlier show or invitation must never suppress this
+    invitation's reminders. The field helpers and Convert and Flow call come
+    from job_events.py, the sole writer of this field."""
+    import job_events as je
+    code, payload = je._ghl_call("GET", "/locations/%s/customFields" % client.location_id,
+                                 client._pit)
+    if code < 200 or code >= 300:
+        raise InviteError("Convert and Flow custom field read failed (HTTP %s)" % code)
+    field_id = je._custom_field_id(payload, je.GHL_CONTACT_FIELD)
+    if not field_id:
+        raise InviteError("contact field %s is missing from the Convert and Flow account"
+                          % je.GHL_CONTACT_FIELD)
+    code, _unused = je._ghl_call(
+        "PUT", "/contacts/%s" % contact_id, client._pit,
+        body={"customFields": [{"id": field_id, "value": ""}]})
+    if code < 200 or code >= 300:
+        raise InviteError("Convert and Flow contact field reset failed (HTTP %s)" % code)
+    code, payload = je._ghl_call("GET", "/contacts/%s" % contact_id, client._pit)
+    if code < 200 or code >= 300:
+        raise InviteError("Convert and Flow contact read-back failed (HTTP %s)" % code)
+    contact = je._contact_body(payload)
+    location = contact.get("locationId")
+    if location is not None and str(location) != str(client.location_id):
+        raise InviteError("contact belongs to another location; refusing")
+    if je._contact_field_value(contact, field_id, je.GHL_CONTACT_FIELD) == je.GHL_CONTACT_FIELD_VALUE:
+        raise InviteError("contact field %s read-back still says %s"
+                          % (je.GHL_CONTACT_FIELD, je.GHL_CONTACT_FIELD_VALUE))
+
 def cmd_create(args):
     base = _public_base_url()
     conn = _open_db()
@@ -558,6 +592,10 @@ def cmd_create(args):
         invitation = _invitation_row(conn, invitation_id)
     finally:
         conn.close()
+    # A new interview invitation starts the guest's ready state fresh; a
+    # progress link for the same guest never clears a finished interview.
+    if _clean(invitation.get("purpose")) == "interview":
+        _reset_contact_voice_state(client, _clean(invitation.get("contact_id")))
     return _deliver("create", client, invitation, job, token, base, hook_url)
 
 def _requeue_and_deliver(action, invitation_id, guest_requested=False):
