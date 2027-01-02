@@ -118,7 +118,7 @@ run_provision() {
     printf 'DRY_RUN="%s" SLUG="t6-test" LEDGER_DIR="%s"\n' "$dry" "$WORK"
     printf 'N8N_API_URL="http://127.0.0.1:%s/" N8N_API_KEY="%s" ROSTER_TABLE_ID="%s"\n' "$PORT" "$API_KEY" "$TABLE"
     [ "$last" != "-" ] && printf 'PODCAST_CLIENT_LAST_NAME="%s"\n' "$last"
-    printf 'STEPS="%s" FACTS="%s" T6_SHOW_TAG="t6-test"\n' "$WORK/steps.log" "$WORK/facts.log"
+    printf 'STEPS="%s" FACTS="%s"\n' "$WORK/steps.log" "$WORK/facts.log"
     printf 'log()  { printf "%%s\\n" "$*" >&2; }\n'
     printf 'die()  { local code="$1"; shift; echo "DIE $code: $*"; exit "$code"; }\n'
     printf 'ledger_step() { local n="$1" s="$2" d="${3:-}"; echo "[$s] $n${d:+ - $d}" >> "$STEPS"; }\n'
