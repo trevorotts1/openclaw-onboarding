@@ -3542,10 +3542,49 @@ def _board_call(cmd: list[str], ctx: str) -> None:
 
 def _board_patch_phase(job_id: str, phase: str, lane_status: str,
                        permalink: str | None = None) -> None:
-    cmd = ["patch-phase", "--job-id", job_id, "--phase", phase, "--status", lane_status]
-    if permalink:
+    status = lane_status
+    deliverable_url = None
+    if status == "review":
+        # The CC review gate needs a registered reachable deliverable, so send
+        # the job's real script or package link as deliverable_url; a job with
+        # no link yet keeps its card in progress (never a refused review move).
+        link = (permalink or "").strip()
+        if not link.lower().startswith(("http://", "https://")):
+            link = ""
+        if not link:
+            try:
+                db_path = resolve_db_path()
+                if os.path.exists(db_path):
+                    conn = sqlite3.connect(
+                        "file:%s?mode=ro" % urllib.request.pathname2url(db_path),
+                        uri=True, timeout=30.0,
+                    )
+                    try:
+                        row = conn.execute(
+                            "SELECT speech_script_url, episode_package_url FROM podcast_jobs WHERE job_id = ?",
+                            (job_id,),
+                        ).fetchone()
+                    finally:
+                        conn.close()
+                else:
+                    row = None
+            except (sqlite3.Error, OSError):
+                row = None
+            for value in (row if row is not None else ()):
+                link = (value or "").strip()
+                if link.lower().startswith(("http://", "https://")):
+                    break
+                link = ""
+        if link:
+            deliverable_url = link
+        else:
+            status = "in_progress"
+    cmd = ["patch-phase", "--job-id", job_id, "--phase", phase, "--status", status]
+    if deliverable_url:
+        cmd += ["--deliverable-url", deliverable_url]
+    elif permalink:
         cmd += ["--permalink", permalink]
-    _board_call(cmd, f"patch-phase {job_id} {phase}/{lane_status}")
+    _board_call(cmd, f"patch-phase {job_id} {phase}/{status}")
 
 
 def _board_mirror_create(row) -> None:

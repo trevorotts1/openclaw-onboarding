@@ -47,17 +47,30 @@ import podcast_state  # noqa: E402
 STATUS_FILENAME = "board-sync.json"
 
 
-def _expected_lane(status: str):
+def _job_deliverable_url(row) -> str:
+    """The job's real script or package link for the review move (http(s) only,
+    the form the CC PATCH deliverable_url accepts). Empty when none is saved."""
+    keys = row.keys() if hasattr(row, "keys") else ()
+    for column in ("speech_script_url", "episode_package_url"):
+        value = (row[column] or "").strip() if column in keys else ""
+        if value.lower().startswith(("http://", "https://")):
+            return value
+    return ""
+
+
+def _expected_lane(status: str, has_link: bool = True):
     """The CC status a card should show for this job status. Mirrors the
     phase-to-lane table in command-center/WIRING.md and the writer's
-    _board_mirror_advance / _board_patch_phase (in_qc is review, holds are
-    blocked, every other forward stage is in_progress)."""
+    _board_mirror_advance / _board_patch_phase (in_qc is review once the job
+    has a script or package link, else it stays in_progress because the CC
+    review gate refuses a review move with no registered deliverable; holds
+    are blocked, every other forward stage is in_progress)."""
     if status == "complete":
         return "done"
     if status == "failed" or status in podcast_state.HOLDING_STATES:
         return "blocked"
     if status == "in_qc":
-        return "review"
+        return "review" if has_link else "in_progress"
     if status in podcast_state.FORWARD_ORDER:
         return "in_progress"
     return None
@@ -157,7 +170,9 @@ def _correct_card(row, current: str, expected: str) -> bool:
     if expected == "review" and current not in ("backlog", "in_progress", "review", "testing"):
         if not cc_board.patch_board_card(job_id, phase=status, status="in_progress"):
             return False
-    return cc_board.patch_board_card(job_id, phase=status, status=expected)
+    deliverable_url = _job_deliverable_url(row) if expected == "review" else None
+    return cc_board.patch_board_card(job_id, phase=status, status=expected,
+                                     deliverable_url=deliverable_url)
 
 
 def sync(db_path: str) -> dict:
@@ -170,7 +185,7 @@ def sync(db_path: str) -> dict:
     rows = _read_jobs(db_path)
     card_map = cc_board._load_map()
     for row in rows:
-        expected = _expected_lane(row["status"])
+        expected = _expected_lane(row["status"], bool(_job_deliverable_url(row)))
         if expected is None:
             result["behind"] = True
             continue
