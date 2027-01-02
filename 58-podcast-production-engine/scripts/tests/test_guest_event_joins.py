@@ -10,6 +10,8 @@
 #      belong to the job.
 #   2. A non-empty pronunciation hint sent with answers_saved is saved on that
 #      guest's speaker record; a blank hint is not.
+#   3. A replaced invitation keeps the guest's saved answers under the new
+#      invitation id, and the old link is marked replaced.
 # Run:  python3 -m unittest 58-podcast-production-engine/scripts/tests/test_guest_event_joins.py
 # =============================================================================
 """Deterministic tests for the guest event joins (audit fix 3)."""
@@ -204,6 +206,87 @@ class PronunciationHintTests(_EventCase):
         self.assertEqual(rows[0]["speaker_id"], "spk_rt_guest")
         self.assertEqual(rows[0]["pronunciation_hint"], "Bee-ah-trice")
         self.assertEqual(rows[0]["answers_state"], "saved")
+
+
+class InvitationReplaceAnswersTests(_EventCase):
+    """A replaced or resent link gets a new invitation id; the saved answers
+    follow the guest to the new id and the old link is refused."""
+
+    def _answers_bytes(self, invitation_id):
+        body = {
+            "invitation_id": invitation_id,
+            "job_id": "pj_duo",
+            "contact_id": "guest-contact-01",
+            "product": "duo",
+            "total_questions": 3,
+            "pronunciation_hint": None,
+            "answers": [{"question_id": "q1", "question": "Q one",
+                         "answer": "My first saved answer", "saved_at": "2027-01-01T12:00:00Z"}],
+            "updated_at": "2027-01-01T12:00:00Z",
+        }
+        return json.dumps(body, indent=2)
+
+    def _cli(self, *args):
+        import subprocess
+        return subprocess.run(
+            [sys.executable, str(_SCRIPTS / "podcast_state.py"),
+             "--db-path", self.db, "--json", *args],
+            capture_output=True, text=True, timeout=60)
+
+    def _create_invitation(self):
+        self._job()
+        res = self._cli("invitation", "create", "--job-id", "pj_duo",
+                        "--contact-id", "guest-contact-01", "--purpose", "interview")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return json.loads(res.stdout)
+
+    def test_replace_copies_saved_answers_to_the_new_invitation(self):
+        created = self._create_invitation()
+        old_id = created["invitation_id"]
+        folder = os.path.join(self.dir, "guest-answers")
+        os.makedirs(folder, exist_ok=True)
+        old_file = os.path.join(folder, "%s.json" % old_id)
+        text = self._answers_bytes(old_id)
+        Path(old_file).write_text(text, encoding="utf-8")
+
+        res = self._cli("invitation", "replace", "--invitation-id", old_id)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        out = json.loads(res.stdout)
+        new_id = out["invitation_id"]
+        self.assertNotEqual(new_id, old_id)
+        self.assertEqual(out["replaced_invitation_id"], old_id)
+        self.assertTrue(out.get("raw_token_shown_once"),
+                        "the fresh link token is shown once to the caller")
+
+        old_row = self.conn.execute(
+            "SELECT state FROM podcast_invitations WHERE invitation_id = ?",
+            (old_id,)).fetchone()
+        self.assertEqual(old_row["state"], "replaced",
+                         "the old link must stop working")
+        new_row = self.conn.execute(
+            "SELECT * FROM podcast_invitations WHERE invitation_id = ?",
+            (new_id,)).fetchone()
+        self.assertEqual(new_row["state"], "created")
+        self.assertEqual(new_row["job_id"], "pj_duo")
+        self.assertEqual(new_row["contact_id"], "guest-contact-01")
+
+        new_file = os.path.join(folder, "%s.json" % new_id)
+        self.assertTrue(os.path.isfile(new_file),
+                        "the new invitation id must carry the saved answers")
+        with open(new_file, "rb") as fh:
+            self.assertEqual(fh.read(), text.encode("utf-8"),
+                             "the saved answers are copied byte for byte")
+        self.assertTrue(os.path.isfile(old_file),
+                        "the replaced invitation's answers file is left in place")
+
+    def test_replace_without_an_answers_file_writes_nothing(self):
+        created = self._create_invitation()
+        res = self._cli("invitation", "replace", "--invitation-id",
+                        created["invitation_id"])
+        self.assertEqual(res.returncode, 0, res.stderr)
+        new_id = json.loads(res.stdout)["invitation_id"]
+        folder = os.path.join(self.dir, "guest-answers")
+        self.assertFalse(os.path.exists(os.path.join(folder, "%s.json" % new_id)))
 
 
 class SpeakerAddDedupeTests(unittest.TestCase):

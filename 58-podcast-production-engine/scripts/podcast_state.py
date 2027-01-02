@@ -2823,12 +2823,29 @@ def _invitation_get(conn, args):
     _emit(args, dict(_load_invitation(conn, args.invitation_id)))
 
 
+def _copy_guest_answers(old_id: str, new_id: str, db_path: str) -> None:
+    """Keep the guest's saved answers when a replace mints a new invitation id.
+
+    The Command Center writes answers to guest-answers/<invitation_id>.json
+    beside the job database. The same bytes are copied for the new invitation
+    so the guest resumes where they stopped. No answers file means nothing to
+    copy.
+    """
+    folder = os.path.join(os.path.dirname(os.path.abspath(db_path)), "guest-answers")
+    src = os.path.join(folder, "%s.json" % old_id)
+    if not os.path.isfile(src):
+        return
+    with open(src, "r", encoding="utf-8") as fh:
+        text = fh.read()
+    _atomic_write(os.path.join(folder, "%s.json" % new_id), text)
+
+
 def _invitation_replace(conn, args):
     # The old row keeps its token_hash and is marked `replaced`, so the old link
     # is refused as replaced. A new invitation row carries the fresh link token
     # for the same job, contact, show, product, purpose and question set version.
     # The guest's progress rows (job, speakers, samples, permissions) are never
-    # touched by a replace.
+    # touched by a replace; the saved answers file is copied to the new id.
     if not args.invitation_id:
         raise UsageError("invitation replace requires --invitation-id")
     old = _load_invitation(conn, args.invitation_id)
@@ -2854,6 +2871,8 @@ def _invitation_replace(conn, args):
              old["purpose"], token_hash, expires, "created", old["question_set_version"],
              0, None, ts, ts),
         )
+        _copy_guest_answers(old["invitation_id"], invitation_id,
+                            resolve_db_path(getattr(args, "db_path", None)))
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
