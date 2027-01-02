@@ -33,5 +33,15 @@
     "name": "guest_sample_store_sweep_temp",
     "command": "guest_sample_store.py sweep-temp",
     "timeout_seconds": 120
+  },
+  {
+    "name": "podcast_state_scrub_pii_due",
+    "command": "podcast_state.py scrub-pii --due",
+    "timeout_seconds": 120
+  },
+  {
+    "name": "webhook_ledger_sweep",
+    "command": "webhook/ledger.py sweep",
+    "timeout_seconds": 120
   }
 ]

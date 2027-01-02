@@ -2562,26 +2562,41 @@ def cmd_sweep_aged_out(conn, args):
     _emit(args, {"aged_out_count": len(dropped), "aged_out_jobs": dropped})
 
 
+def _scrub_due(row, now):
+    """The default scrub policy: a terminal row PII_TOMBSTONE_DAYS after its
+    terminal event, not scrubbed yet. An in-flight row is never due."""
+    if row["status"] not in TERMINAL_STATES:
+        return False
+    terminal_ts = parse_iso(row["aged_out_at"]) or parse_iso(row["completed_at"]) or parse_iso(row["updated_at"])
+    if terminal_ts and (now - terminal_ts) < timedelta(days=PII_TOMBSTONE_DAYS):
+        return False
+    if row["pii_scrubbed_at"]:
+        return False
+    return True
+
+
 def cmd_scrub_pii(conn, args):
-    if not args.job_id and not args.client_id:
-        raise UsageError("scrub-pii requires --job-id or --client-id")
-    if args.job_id:
-        rows = conn.execute("SELECT * FROM podcast_jobs WHERE job_id = ?", (args.job_id,)).fetchall()
+    if args.due:
+        if args.job_id or args.client_id or args.force:
+            raise UsageError("scrub-pii --due runs alone (no --job-id, --client-id or --force)")
+        rows = conn.execute("SELECT * FROM podcast_jobs ORDER BY job_id").fetchall()
+    elif args.job_id or args.client_id:
+        if args.job_id:
+            rows = conn.execute("SELECT * FROM podcast_jobs WHERE job_id = ?", (args.job_id,)).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM podcast_jobs WHERE client_id = ?", (args.client_id,)).fetchall()
     else:
-        rows = conn.execute("SELECT * FROM podcast_jobs WHERE client_id = ?", (args.client_id,)).fetchall()
+        raise UsageError("scrub-pii requires --due, --job-id or --client-id")
 
     scrubbed = []
     now = now_utc()
     for r in rows:
         # Default policy: only terminal rows, PII_TOMBSTONE_DAYS after the terminal
         # event, unless --force. Never scrub an in-flight job by default.
-        if not args.force:
-            if r["status"] not in TERMINAL_STATES:
+        if args.force:
+            if r["pii_scrubbed_at"]:
                 continue
-            terminal_ts = parse_iso(r["aged_out_at"]) or parse_iso(r["completed_at"]) or parse_iso(r["updated_at"])
-            if terminal_ts and (now - terminal_ts) < timedelta(days=PII_TOMBSTONE_DAYS):
-                continue
-        if r["pii_scrubbed_at"]:
+        elif not _scrub_due(r, now):
             continue
         job_id = r["job_id"]
         conn.execute("BEGIN IMMEDIATE")
@@ -4137,6 +4152,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_sweep_aged_out)
 
     sc = sub.add_parser("scrub-pii", help="null PII columns on terminal rows (90-day tombstone)")
+    sc.add_argument("--due", action="store_true",
+                    help="scrub every job due by the 90-day tombstone rule (safe to repeat)")
     sc.add_argument("--job-id", default=None)
     sc.add_argument("--client-id", default=None)
     sc.add_argument("--force", action="store_true", help="scrub now, ignore the tombstone window")

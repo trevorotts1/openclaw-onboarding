@@ -104,6 +104,8 @@ ALLOWED_TASK_SCRIPTS = frozenset(
         "board_sync.py",
         "delete_guest_samples.py",
         "guest_sample_store.py",
+        "podcast_state.py",
+        "ledger.py",
     )
 )
 

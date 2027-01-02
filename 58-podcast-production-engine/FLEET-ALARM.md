@@ -169,8 +169,8 @@ What the script does for one tick:
   box before the transport timeout. When `--budget-seconds` is omitted the budget is the whole
   monitor allowance: the sum of the configured task `timeout_seconds` plus the daily sweep
   timeout plus the in-code roundtable start check (120 seconds) plus the alert allowance
-  (30 seconds) plus one second. For the shipped seven 120-second tasks that is
-  `7 * 120 + 120 + 120 + 30 + 1 = 1111` seconds, so the child timeout (`1110` seconds) covers
+  (30 seconds) plus one second. For the shipped nine 120-second tasks that is
+  `9 * 120 + 120 + 120 + 30 + 1 = 1351` seconds, so the child timeout (`1350` seconds) covers
   the tasks, the roundtable check, the daily sweep and alert processing without killing a task
   mid-run.
 - Reads `monitor-status.json` and `alert-undelivered.json` beside the job database. It decides
@@ -205,7 +205,8 @@ the proof below.
 - The monitor path is deterministic: `podcast_monitor.py` runs the tasks in
   `config/monitor-tasks.json`. The check-in refuses to run when any configured task script is
   outside the deterministic allowlist: `intake_reconcile.py`, `journey.py`, `job_events.py`,
-  `delivery_tracker.py`, `board_sync.py`, `delete_guest_samples.py`, `guest_sample_store.py`.
+  `delivery_tracker.py`, `board_sync.py`, `delete_guest_samples.py`, `guest_sample_store.py`,
+  `podcast_state.py`, `ledger.py`.
   Any other script answers `status: blocked_model_path` with the task and script named, runs
   nothing, and the alarm sends a `PODCAST FLEET ALARM BLOCKED` message; activation stops.
 - `alert-dedup.py` inside the monitor may call the gateway CLI `openclaw message send` for the

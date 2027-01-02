@@ -485,19 +485,25 @@ def _temp_root(db_path):
     return os.path.join(os.path.dirname(os.path.abspath(db_path)), TEMP_DIR_NAME)
 
 
-def _contact_invitation_ids(sample, state):
-    contact_id = sample.get("contact_id")
+def _sample_invitation_ids(sample, state):
+    """The sample's own invitations: every invitation of the job whose guest
+    speaker row carries this sample for the same contact."""
+    job_ids = {sp.get("job_id")
+               for sp in _guest_uses(sample.get("sample_id"), state["speakers"])
+               if sp.get("job_id")}
     return {i.get("invitation_id") for i in state["invitations"]
-            if i.get("invitation_id") and i.get("contact_id") == contact_id}
+            if i.get("invitation_id") and i.get("job_id") in job_ids
+            and i.get("contact_id") == sample.get("contact_id")}
 
 
 def _sample_temp_dirs(sample, state, db_path):
-    """Temp upload folders for this sample: guest-voice-tmp/<invitation_id>/
-    matched by invitation id or by the sha256 in its meta.json."""
+    """Temp upload folders for this sample's own invitations in guest-voice-tmp/:
+    matched by invitation id, or by the sha256 in its meta.json. A folder whose
+    meta sha256 names a different take than this sample is never touched."""
     root = _temp_root(db_path)
     if not os.path.isdir(root):
         return []
-    inv_ids = _contact_invitation_ids(sample, state)
+    inv_ids = _sample_invitation_ids(sample, state)
     sha = (sample.get("sha256") or "").strip().lower()
     found = []
     try:
@@ -510,13 +516,16 @@ def _sample_temp_dirs(sample, state, db_path):
             continue
         meta = _read_json(os.path.join(path, "meta.json"))
         meta_sha = ""
+        meta_inv = ""
         if isinstance(meta, dict):
             meta_sha = str(meta.get("sha256") or "").strip().lower()
-        if meta_sha:
+            meta_inv = str(meta.get("invitation_id") or "").strip()
+        if sha and meta_sha and meta_sha != sha:
             # The meta sha256 ties the folder to ONE take, never a newer upload.
-            if sha and meta_sha == sha:
-                found.append(path)
-        elif name in inv_ids:
+            continue
+        if sha and meta_sha == sha:
+            found.append(path)
+        elif name in inv_ids or (meta_inv and meta_inv in inv_ids):
             found.append(path)
     return found
 
@@ -539,7 +548,7 @@ def _converted_candidates(sample, state, db_path, state_dir, temp_dirs):
             if _contained(p, temp_root):
                 paths.append(p)
     db_dir = os.path.dirname(os.path.abspath(db_path))
-    inv_ids = _contact_invitation_ids(sample, state)
+    inv_ids = _sample_invitation_ids(sample, state)
     if _newer_stored_sample(sample, state["samples"]) is None:
         for inv in inv_ids:
             cand = os.path.join(db_dir, CONVERTED_DIR_NAME, inv)
@@ -589,15 +598,11 @@ def _rendered_turn_candidates(sample, state, state_dir):
     return paths
 
 
-def _contact_temp_dirs(contact_id, state, db_path):
-    """Temp upload folders for a contact's invitations in guest-voice-tmp/,
-    including a clip that never reached a sample row."""
+def _temp_dirs_for_invitations(inv_ids, db_path):
+    """Temp upload folders in guest-voice-tmp/ for the given invitation ids:
+    matched by the invitation id in meta.json or by the folder name."""
     root = _temp_root(db_path)
-    if not os.path.isdir(root):
-        return []
-    inv_ids = {i.get("invitation_id") for i in state["invitations"]
-               if i.get("invitation_id") and i.get("contact_id") == contact_id}
-    if not inv_ids:
+    if not os.path.isdir(root) or not inv_ids:
         return []
     found = []
     try:
@@ -618,6 +623,14 @@ def _contact_temp_dirs(contact_id, state, db_path):
         elif name in inv_ids:
             found.append(path)
     return found
+
+
+def _contact_temp_dirs(contact_id, state, db_path):
+    """Temp upload folders for a contact's invitations in guest-voice-tmp/,
+    including a clip that never reached a sample row."""
+    inv_ids = {i.get("invitation_id") for i in state["invitations"]
+               if i.get("invitation_id") and i.get("contact_id") == contact_id}
+    return _temp_dirs_for_invitations(inv_ids, db_path)
 
 
 def _remove_path_under(path, roots):
@@ -982,6 +995,20 @@ def _run_request(contact_id, state, rules, db_path, state_dir, now_dt, sample_id
         samples = [s for s in state["samples"]
                    if s.get("contact_id") == contact_id and not _delete_finished(s)]
 
+    # Temp upload folders this request covers, gathered before any sample
+    # deletion removes its own: a request with --sample-id covers only the
+    # folders of that sample's own invitation; a contact-wide request covers
+    # every folder of the contact, including a clip with no sample row (Drive
+    # failed or upload never finished). The receipt lists exactly what went.
+    if scoped_sample_id:
+        temp_paths = []
+    else:
+        temp_paths = list(_contact_temp_dirs(contact_id, state, db_path))
+    for sample in (target_samples if scoped_sample_id else samples):
+        for path in _sample_temp_dirs(sample, state, db_path):
+            if path not in temp_paths:
+                temp_paths.append(path)
+
     # Hold any queued job that was going to use the sample and release its
     # reservation.
     held, released = [], []
@@ -1024,13 +1051,12 @@ def _run_request(contact_id, state, rules, db_path, state_dir, now_dt, sample_id
             "deleted_at": outcome.get("deleted_at"),
         })
 
-    # Temp upload folders for this contact, including a clip that never got a
-    # sample row (Drive failed or upload never finished): remove each one now
-    # and list it in the receipt with its own proof line.
+    # Remove what the sample deletions left and list every folder this request
+    # removed, each with its own proof line.
     temp_receipts = []
     temp_root = _temp_root(db_path)
-    for path in _contact_temp_dirs(contact_id, state, db_path):
-        ok = _remove_path_under(path, (temp_root,))
+    for path in temp_paths:
+        ok = True if not os.path.exists(path) else _remove_path_under(path, (temp_root,))
         temp_receipts.append({
             "invitation_id": os.path.basename(path),
             "ok": ok,
