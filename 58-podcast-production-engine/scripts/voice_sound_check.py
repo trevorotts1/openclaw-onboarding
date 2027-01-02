@@ -13,8 +13,10 @@
 #     installs (the onboarding installer writes ~/.openclaw/bin/oc-faster-whisper,
 #     local faster-whisper model medium, plain text on stdout; the same command
 #     the box openclaw.json tools.media.audio holds as its first model entry);
-#   - fails when the text does not hold the guest's first name, "18 or older",
-#     the word "permission", and the show's name inside the permission;
+#   - fails when the text does not hold every part of the statement the guest
+#     reads: the guest's first name, "I'm 18 or older", "I give [show name]
+#     permission to use my recording to generate my voice for up to seven
+#     episodes of this show";
 #   - the plain text transcript cannot tell a second voice apart, so the
 #     second_voice check is reported in checks_skipped;
 #   - prints one JSON object: ok, seconds, transcript, checks_skipped, and on a
@@ -303,7 +305,18 @@ def _phrase_pattern(phrase):
 
 _PERMISSION_RE = re.compile(r"(?<!\w)permission(?!\w)")
 # Whisper sometimes writes the number as a word; both forms say 18 or older.
-_AGE_RE = re.compile(r"(?<!\w)(?:18|eighteen) or older(?!\w)")
+_AGE_RE = re.compile(r"(?<!\w)(?:i'?m|i am)\s+(?:18|eighteen)\s+or older(?!\w)")
+# Every part of the statement the guest reads (SPEC section 3 and SOP 08):
+# "I'm [first name]. I'm 18 or older. I give [show name] permission to use my
+# recording to generate my voice for up to seven episodes of this show."
+_GIVE_RE = re.compile(r"(?<!\w)i give(?!\w)")
+_USE_RECORDING_RE = re.compile(r"(?<!\w)use my recording(?!\w)")
+_GENERATE_VOICE_RE = re.compile(r"(?<!\w)generate my voice(?!\w)")
+# Whisper may write seven as a word or a digit.
+_EPISODE_SCOPE_RE = re.compile(r"(?<!\w)up to (?:seven|7) episodes?(?!\w)")
+_OF_THIS_SHOW_RE = re.compile(r"(?<!\w)of this show(?!\w)")
+
+_FULL_STATEMENT_HELP = "Please read the full statement shown on the page, word for word."
 
 
 def text_problem(transcript, first_name, show_name):
@@ -316,17 +329,33 @@ def text_problem(transcript, first_name, show_name):
         return ("the guest's first name is missing from the recording",
                 "We did not hear your first name. Please read the statement again and say your first name.")
     if not _AGE_RE.search(text):
-        return ("the recording does not say 18 or older",
+        return ("the recording does not say I'm 18 or older",
                 "We did not hear that you are 18 or older. Please read the statement again.")
     if not _PERMISSION_RE.search(text):
         return ("the recording does not say the word permission",
                 "We did not hear the word permission. Please read the statement again.")
     show_pattern = _phrase_pattern(show_name)
-    for sentence in re.split(r"[.!?]+", text):
-        if _PERMISSION_RE.search(sentence) and re.search(show_pattern, sentence):
-            return None
-    return ("the spoken permission does not name the show, %s" % show_name,
-            "We did not hear the show name in your permission. Please read the statement again and say the show name.")
+    sentences = [s for s in re.split(r"[.!?]+", text) if _PERMISSION_RE.search(s)]
+    sentence = next((s for s in sentences if re.search(show_pattern, s)), None)
+    if sentence is None:
+        return ("the spoken permission does not name the show, %s" % show_name,
+                "We did not hear the show name in your permission. Please read the statement again and say the show name.")
+    if not _GIVE_RE.search(sentence):
+        return ("the permission sentence does not say I give",
+                "We did not hear I give in your permission. " + _FULL_STATEMENT_HELP)
+    if not _USE_RECORDING_RE.search(sentence):
+        return ("the permission sentence does not say use my recording",
+                "We did not hear that your recording may be used. " + _FULL_STATEMENT_HELP)
+    if not _GENERATE_VOICE_RE.search(sentence):
+        return ("the permission sentence does not say generate my voice",
+                "We did not hear that your voice will be generated. " + _FULL_STATEMENT_HELP)
+    if not _EPISODE_SCOPE_RE.search(sentence):
+        return ("the permission sentence does not say up to seven episodes",
+                "We did not hear up to seven episodes. " + _FULL_STATEMENT_HELP)
+    if not _OF_THIS_SHOW_RE.search(sentence):
+        return ("the permission sentence does not say of this show",
+                "We did not hear of this show. " + _FULL_STATEMENT_HELP)
+    return None
 
 
 # ---------------------------------------------------------------------------
