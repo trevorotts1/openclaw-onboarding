@@ -158,3 +158,70 @@ class SelfTestCLITests(unittest.TestCase):
             capture_output=True, text=True, timeout=30,
         )
         self.assertIn("ALL ASSERTIONS PASSED", result.stdout)
+
+class RequiredIdsTests(unittest.TestCase):
+    """--execute must refuse before any write unless every required id is supplied."""
+
+    def test_audience_needs_account_and_audience(self):
+        self.assertEqual(
+            ACT.missing_fb_ids({"audience"}, {"fb_account": "", "fb_audience": "", "fb_pixel": "", "fb_token": ""}),
+            ["--fb-account", "--fb-audience"],
+        )
+
+    def test_capi_needs_pixel_and_token(self):
+        self.assertEqual(
+            ACT.missing_fb_ids({"capi"}, {"fb_account": "", "fb_audience": "", "fb_pixel": "", "fb_token": ""}),
+            ["--fb-pixel", "--fb-token"],
+        )
+
+    def test_none_missing_when_all_supplied(self):
+        vals = {"fb_account": "a", "fb_audience": "b", "fb_pixel": "c", "fb_token": "d"}
+        self.assertEqual(ACT.missing_fb_ids({"audience", "capi"}, vals), [])
+
+    def test_execute_without_ids_exits_one_and_names_needed_flags(self):
+        result = subprocess.run(
+            [sys.executable, str(_SCRIPT), "--location", "loc_offline_test", "--execute"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("--execute needs every Facebook id", result.stderr)
+
+    def test_execute_partially_configured_exits_one(self):
+        result = subprocess.run(
+            [sys.executable, str(_SCRIPT), "--location", "loc_offline_test", "--execute",
+             "--fb-account", "act_offline_test"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+class ReadBackTests(unittest.TestCase):
+    """Success needs each written Facebook field to read back equal to the input."""
+
+    def _templates(self, account="act_1", audience="aud_1", pixel="pix_1", token="tok_1"):
+        return [
+            {"type": "facebook_add_to_custom_audience",
+             "attributes": {"facebook_account_id": account, "facebook_custom_audience_id": audience}},
+            {"type": "facebook_conversion_api",
+             "attributes": {"pixel_id": pixel, "access_token": token}},
+        ]
+
+    def test_all_fields_match(self):
+        vals = {"fb_account": "act_1", "fb_audience": "aud_1", "fb_pixel": "pix_1", "fb_token": "tok_1"}
+        ok, checked, problems = ACT.verify_fb_fields(self._templates(), vals)
+        self.assertTrue(ok)
+        self.assertEqual(checked, 4)
+        self.assertEqual(problems, [])
+
+    def test_mismatched_token_fails_and_never_prints_value(self):
+        vals = {"fb_account": "act_1", "fb_audience": "aud_1", "fb_pixel": "pix_1", "fb_token": "tok_1"}
+        ok, _checked, problems = ACT.verify_fb_fields(self._templates(token="tok_old"), vals)
+        self.assertFalse(ok)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("access_token", problems[0])
+        self.assertNotIn("tok_old", problems[0])
+
+    def test_missing_audience_field_fails(self):
+        vals = {"fb_account": "act_1", "fb_audience": "aud_1", "fb_pixel": "pix_1", "fb_token": "tok_1"}
+        ok, _checked, problems = ACT.verify_fb_fields(self._templates(audience=""), vals)
+        self.assertFalse(ok)
+        self.assertEqual(len(problems), 1)

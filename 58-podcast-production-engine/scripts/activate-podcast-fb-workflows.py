@@ -359,6 +359,44 @@ def _match_workflow(rows, expected_name):
     return next((r for r in rows if r.get("name", "").strip().lower() == target), None)
 
 
+# Which --fb-* ids each workflow kind needs before --execute may write anything,
+# and which step attributes must read back equal to what was written.
+FB_STEP_FIELDS = {
+    "facebook_add_to_custom_audience": (("facebook_account_id", "fb_account"),
+                                        ("facebook_custom_audience_id", "fb_audience")),
+    "facebook_remove_from_custom_audience": (("facebook_account_id", "fb_account"),
+                                             ("facebook_custom_audience_id", "fb_audience")),
+    "facebook_conversion_api": (("pixel_id", "fb_pixel"), ("access_token", "fb_token")),
+}
+
+
+def missing_fb_ids(uses, values):
+    """Flag names of the --fb-* values this workflow needs and the caller did not supply."""
+    need = []
+    if "audience" in uses:
+        need += [("fb_account", "--fb-account"), ("fb_audience", "--fb-audience")]
+    if "capi" in uses:
+        need += [("fb_pixel", "--fb-pixel"), ("fb_token", "--fb-token")]
+    return [flag for name, flag in need if not str(values.get(name) or "").strip()]
+
+
+def verify_fb_fields(templates, values):
+    """Read-back check: every FB step attribute equals the value written.
+
+    Returns (ok, checked_count, problems). A mismatch names the field only, never a value.
+    """
+    problems, checked = [], 0
+    for s in templates or []:
+        a = s.get("attributes", {}) or {}
+        typ = s.get("type") or a.get("type")
+        for attr, arg in FB_STEP_FIELDS.get(typ, ()):
+            if str(a.get(attr) or "") != str(values.get(arg) or ""):
+                problems.append("%s: %s did not read back as written" % (typ, attr))
+            else:
+                checked += 1
+    return not problems, checked, problems
+
+
 # --------------------------------------------------------------------------- #
 # Self-test
 # --------------------------------------------------------------------------- #
@@ -474,7 +512,9 @@ def main() -> int:
     loc = args.location
     route = select_route(loc, args.capabilities, args.route)
     route["capability_path"] = args.capabilities
-    have_fb = any([args.fb_account, args.fb_audience, args.fb_pixel, args.fb_token])
+    fb_values = {"fb_account": args.fb_account, "fb_audience": args.fb_audience,
+                 "fb_pixel": args.fb_pixel, "fb_token": args.fb_token}
+    have_fb = any(fb_values.values())
     will_write = bool(args.execute and have_fb)
     print(f"== FB-ads activation -- location {loc} ==")
     print(f"== ROUTE: read_primary={route['read_route']} write={route['write_route']} "
@@ -483,8 +523,12 @@ def main() -> int:
     print("   write reason: the public V4 definition write is disabled (B-V4-S, staging-only) and "
           "public publish parity is unverified; the private Firebase publish rail is the bounded fallback")
     print(CHECKLIST)
-    if not have_fb:
-        print("No --fb-* values supplied: reporting current state only (nothing written).")
+    if not args.execute:
+        print("Report-only (no --execute): nothing is written.")
+    elif not have_fb:
+        print("FAIL: --execute needs every Facebook id (--fb-account, --fb-audience, "
+              "--fb-pixel, --fb-token); nothing written.", file=sys.stderr)
+        return 1
 
     # The private token is needed for a private read, or for the write leg (always private).
     tok = ""
@@ -505,14 +549,31 @@ def main() -> int:
         return 1
     print(f"== ROUTE USED: {used} ==")
     ok_all = True
+    matched = []
     for key, sub, uses in FB_WORKFLOWS:
         match = _match_workflow(rows, sub)
         if not match:
             print(f"[MISS] {key}: no workflow matching {sub!r}"); ok_all = False; continue
+        matched.append((key, match, uses))
+
+    # A partly configured --execute run never writes: all ids the matched workflows
+    # need must be supplied first, or nothing is changed and the run fails.
+    if will_write:
+        blocked = False
+        for key, match, uses in matched:
+            missing = missing_fb_ids(uses, fb_values)
+            if missing:
+                print(f"[FAIL] {key} {match.get('id')}: --execute needs {' and '.join(missing)}; "
+                      "nothing written", file=sys.stderr)
+                blocked = True
+        if blocked:
+            return 1
+
+    for key, match, uses in matched:
         wid = match["id"]
         status_now = _status_of(match)
         if not will_write:
-            print(f"[DRY ] {key} {wid} status={status_now} route={used} would_publish={have_fb}")
+            print(f"[DRY ] {key} {wid} status={status_now} route={used} report_only=True")
             continue
         # Mutation stays on the private rail: read the full workflowData, fill, publish.
         _, wf = _req(tok, "GET", f"/workflow/{loc}/{wid}")
@@ -533,11 +594,19 @@ def main() -> int:
                 "meta": wf.get("meta") or {}, "workflowData": {"templates": templates},
                 "triggersChanged": False, "oldTriggers": [], "newTriggers": []}
         pc, pr = _req(tok, "PUT", f"/workflow/{loc}/{wid}", body)
-        _, v = _req(tok, "GET", f"/workflow/{loc}/{wid}")
-        ok = pc == 200 and v.get("status") == "published"
+        vc, v = _req(tok, "GET", f"/workflow/{loc}/{wid}")
+        read_templates = (v.get("workflowData") or {}).get("templates", []) if isinstance(v, dict) else []
+        rb_ok, checked, problems = verify_fb_fields(read_templates, fb_values)
+        rb_ok = rb_ok and checked > 0
+        if checked == 0:
+            problems.append("no filled Facebook step found on read-back")
+        ok = pc == 200 and vc == 200 and v.get("status") == "published" and rb_ok
         ok_all = ok_all and ok
-        print(f"[{'PUB ' if ok else 'FAIL'}] {key} {wid} http={pc} status_now={v.get('status')} "
-              f"fb_steps_filled={filled} write_route=private-firebase")
+        print(f"[{'PUB ' if ok else 'FAIL'}] {key} {wid} http={pc} readback_http={vc} "
+              f"status_now={v.get('status')} fb_steps_filled={filled} readback_fields={checked} "
+              f"readback={'ok' if rb_ok else 'FAILED'} write_route=private-firebase")
+        for p in problems:
+            print("        readback:", p)
         if pc != 200:
             print("        err:", json.dumps(pr)[:200])
         time.sleep(0.5)
