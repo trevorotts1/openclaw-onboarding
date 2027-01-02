@@ -123,9 +123,32 @@ with tempfile.TemporaryDirectory(prefix="podcast-interview-harness-") as tmp:
 
     assert data(driver("next", "--job-id", job))["advance_to"] == "in_qc"
     state("advance", "--job-id", job, "--to", "in_qc")
-    assert claim(job, 9)["disposition"] == "acquired"; count(log, "judge")
+    cp9 = data(driver("next", "--job-id", job))["checkpoint"]
+    assert data(state("receipt", "begin", "--job-id", job, "--step", "9",
+                      "--action", cp9["action"],
+                      "--idempotency-key", cp9["idempotency_key"]))["disposition"] == "acquired"; count(log, "judge")
+    mech9 = TMP / "step-9-mechanical.json"
+    mech9.write_text(json.dumps({"pass": True, "failures": [],
+                                 "true_spoken_word_count": 1400,
+                                 "target_words": [980, 2100]}), encoding="utf-8")
+    rubric9 = {key: 9 for key in (
+        "authorial_voice_fidelity", "arc_execution", "persuasion_mechanics",
+        "opening_power", "closing_power", "captivation_throughout",
+        "fidelity_to_respondent", "research_integration_quality",
+        "delivery_craft", "audio_direction_quality")}
+    judge9 = TMP / "step-9-judge.json"
+    judge9.write_text(json.dumps({
+        "model": "fake-judge",
+        "text": json.dumps({"pass": True, "rubric": rubric9, "issues": []}),
+    }), encoding="utf-8")
+    verdict9 = data(driver("record-qc", "--job-id", job, "--mechanical", mech9,
+                           "--judge", judge9))
+    assert verdict9["pass"] is True
     qc = TMP / "qc.json"; qc.write_text("{}")
-    complete(job, 9, qc)
+    assert data(state("receipt", "complete", "--job-id", job, "--step", "9",
+                      "--action", cp9["action"],
+                      "--idempotency-key", cp9["idempotency_key"],
+                      "--result-file", str(qc)))["disposition"] == "completed"
     state("advance", "--job-id", job, "--to", "generating_art")
     assert claim(job, 10)["disposition"] == "acquired"; count(log, "cover")
     cover = TMP / "cover.json"; cover.write_text("{}")

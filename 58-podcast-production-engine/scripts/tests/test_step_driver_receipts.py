@@ -57,6 +57,23 @@ def main():
         ).stdout)
         job = created["job_id"]
 
+        # A passing Step 9 quality verdict is required before any later step is
+        # emitted; record one local verdict artifact for this walk.
+        qc_file = temp / "qc-verdict.json"
+        qc_file.write_text(json.dumps({
+            "step": 9, "pass": True, "mechanical_pass": True,
+            "judge_pass": True, "tier1_failures": [], "rubric_failures": [],
+            "fabrication_failed": False,
+            "rubric": {key: 9 for key in (
+                "authorial_voice_fidelity", "arc_execution",
+                "persuasion_mechanics", "opening_power", "closing_power",
+                "captivation_throughout", "fidelity_to_respondent",
+                "research_integration_quality", "delivery_craft",
+                "audio_direction_quality")},
+        }), encoding="utf-8")
+        state(db, "artifact", "--job-id", job, "--step", "9", "--kind", "qc-verdict",
+              "--file", str(qc_file))
+
         # Walk to publishing with local stand-in artifacts. No provider is called.
         for target in ("researching", "writing", "in_qc", "generating_art"):
             state(db, "advance", "--job-id", job, "--to", target)

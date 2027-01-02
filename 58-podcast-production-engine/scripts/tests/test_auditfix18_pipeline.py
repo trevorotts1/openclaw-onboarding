@@ -159,3 +159,107 @@ def test_unreachable_standing_check_is_fail_open_and_noted(tmp_path, monkeypatch
     rc, out = _next(argparse.Namespace(job_id=job, db_path=str(db), json=True), capsys)
     assert rc == d.EXIT_OK and out["step"] == 2
     assert "unreachable (fail-open)" in out["standing_check"]
+
+
+# --- (4) a step moves on only when its quality verdict passed --------------
+
+def _ten_scores(value):
+    return {key: value for key in d._QC_RUBRIC_DIMENSIONS}
+
+
+def _judge_file(tmp_path, payload, name="judge.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps({"model": "fake-judge",
+                                "text": json.dumps(payload)}), encoding="utf-8")
+    return path
+
+
+def _mech_file(tmp_path, payload, name="mech.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def test_verdict_requires_judge_pass_true_and_all_ten_dimensions():
+    mech = {"pass": True, "failures": [], "true_spoken_word_count": 1400,
+            "target_words": [980, 2100]}
+    good = d._build_qc_verdict(mech, {"text": json.dumps({
+        "pass": True, "rubric": _ten_scores(9), "issues": []})})
+    assert d._qc_verdict_passed(good) is True
+    # judge says pass but one dimension is missing: not a pass.
+    short = dict(_ten_scores(9))
+    short.pop("delivery_craft")
+    missing = d._build_qc_verdict(mech, {"text": json.dumps({
+        "pass": True, "rubric": short, "issues": []})})
+    assert d._qc_verdict_passed(missing) is False
+    assert any(f["dimension"] == "delivery_craft"
+               for f in missing["rubric_failures"])
+    # judge says pass false even with all dimensions high: not a pass.
+    denied = d._build_qc_verdict(mech, {"text": json.dumps({
+        "pass": False, "rubric": _ten_scores(9), "issues": ["fabricated quote"]})})
+    assert d._qc_verdict_passed(denied) is False
+    # a mechanical failure is never a pass.
+    failed_mech = {"pass": False,
+                   "failures": [{"code": "AF-EP-EMDASH", "check": 1, "message": "x"}]}
+    mechanical_fail = d._build_qc_verdict(failed_mech, {"text": json.dumps({
+        "pass": True, "rubric": _ten_scores(9), "issues": []})})
+    assert d._qc_verdict_passed(mechanical_fail) is False
+    assert mechanical_fail["tier1_failures"] == [1]
+
+
+def test_record_qc_passing_verdict_allows_generating_art(tmp_path, capsys):
+    import argparse
+    env = dict(os.environ, PODCAST_ENGINE_STATE_DIR=str(tmp_path / "state"))
+    db, job = _create(tmp_path)
+    _state(db, "advance", "--job-id", job, "--to", "researching", env=env)
+    _state(db, "advance", "--job-id", job, "--to", "writing", env=env)
+    _state(db, "advance", "--job-id", job, "--to", "in_qc", env=env)
+    mech = _mech_file(tmp_path, {"pass": True, "failures": [],
+                                 "true_spoken_word_count": 1400,
+                                 "target_words": [980, 2100]})
+    judge = _judge_file(tmp_path, {"pass": True, "rubric": _ten_scores(9),
+                                   "issues": []})
+    out = json.loads(_driver(db, "record-qc", "--job-id", job, "--mechanical",
+                             mech, "--judge", judge, env=env).stdout)
+    assert out["pass"] is True and out["gate_action"] == "ACCEPT"
+    verified = _driver(db, "verify", "--job-id", job, env=env)
+    assert verified.returncode == 0
+    os.environ["PODCAST_ENGINE_STATE_DIR"] = str(tmp_path / "state")
+    try:
+        rc = d.cmd_next(argparse.Namespace(job_id=job, db_path=str(db), json=True))
+        capped = json.loads(capsys.readouterr().out)
+    finally:
+        os.environ.pop("PODCAST_ENGINE_STATE_DIR", None)
+    assert rc == d.EXIT_OK
+    assert capped["step"] is None and capped["advance_to"] == "generating_art"
+
+
+def test_record_qc_failed_verdict_blocks_later_steps(tmp_path, capsys):
+    import argparse
+    env = dict(os.environ, PODCAST_ENGINE_STATE_DIR=str(tmp_path / "state"))
+    db, job = _create(tmp_path)
+    for target in ("researching", "writing", "in_qc"):
+        _state(db, "advance", "--job-id", job, "--to", target, env=env)
+    mech = _mech_file(tmp_path, {"pass": True, "failures": []})
+    scores = _ten_scores(9)
+    scores["opening_power"] = 6
+    judge = _judge_file(tmp_path, {"pass": False, "rubric": scores,
+                                   "issues": ["weak opening"]})
+    out = json.loads(_driver(db, "record-qc", "--job-id", job, "--mechanical",
+                             mech, "--judge", judge, env=env).stdout)
+    assert out["pass"] is False
+    assert "opening_power" in out["blocked_reason"]
+    os.environ["PODCAST_ENGINE_STATE_DIR"] = str(tmp_path / "state")
+    try:
+        # verify refuses the transition out of in_qc.
+        verified = _driver(db, "verify", "--job-id", job, env=env, ok=False)
+        assert verified.returncode == d.EXIT_TRANSITION
+        # even an agent that advances anyway is not given the next step.
+        _state(db, "advance", "--job-id", job, "--to", "generating_art", env=env)
+        rc = d.cmd_next(argparse.Namespace(job_id=job, db_path=str(db), json=True))
+        blocked = json.loads(capsys.readouterr().out)
+    finally:
+        os.environ.pop("PODCAST_ENGINE_STATE_DIR", None)
+    assert rc == d.EXIT_TRANSITION
+    assert blocked["step"] is None and blocked["command"] is None
+    assert "has not passed" in blocked["note"]

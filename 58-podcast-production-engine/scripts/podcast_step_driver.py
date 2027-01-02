@@ -864,10 +864,9 @@ def _next_step(ps, db_path, job_id, row, current: int | str | None) -> int | str
 # ---------------------------------------------------------------------------
 # Command emission
 # ---------------------------------------------------------------------------
-def _emit_content_command(step, job_id: str, row: dict,
-                          cast_size: int | None = None) -> str:
-    """Emit the model_router.py route for a content step. The department agent
-    fills the runbook prompt and executes the route in its OWN turn."""
+def _content_payload(step, job_id: str, row: dict,
+                     cast_size: int | None = None) -> dict:
+    """Build the model_router payload (tier, prompt, context) for a content step."""
     tier = "qc_judge" if step == 9 else "content"
     product = _job_product(row)
     if cast_size is None:
@@ -908,7 +907,7 @@ def _emit_content_command(step, job_id: str, row: dict,
     prompt = ("%s Follow the production mode rules in "
               "58-podcast-production-engine/%s."
               % (prompt, _mode_module_for(product, row.get("mode") or "")))
-    payload = {
+    return {
         "tier": tier,
         "messages": [
             {
@@ -918,6 +917,13 @@ def _emit_content_command(step, job_id: str, row: dict,
         ],
         "context": context,
     }
+
+
+def _emit_content_command(step, job_id: str, row: dict,
+                          cast_size: int | None = None) -> str:
+    """Emit the model_router.py route for a content step. The department agent
+    fills the runbook prompt and executes the route in its OWN turn."""
+    payload = _content_payload(step, job_id, row, cast_size)
     route = "%s route" % _model_router()
     if step in _CONTENT_ARTIFACT_KIND:
         # A content result is not an operator note: save the exact public router
@@ -975,8 +981,20 @@ def _emit_step_command(step: int | str, job_id: str, row: dict, payload: dict,
                ("interview" if row.get("mode") == "interview_style_podcast" else "personal"),
                product, size, lo_words, hi_words)
         )
-        judge = _emit_content_command(step, job_id, row, cast_size)  # tier qc_judge
-        return "%s\n\n# Step 9 semantic QC (judge tier):\n%s" % (mechanical, judge)
+        judge_payload = _content_payload(step, job_id, row, cast_size)  # tier qc_judge
+        work_dir = "${PODCAST_JOB_WORK_DIR:-$HOME/.openclaw/podcast-engine/work/%s}" % job_id
+        mechanical_file = "%s/step-9-mechanical.json" % work_dir
+        judge_file = "%s/step-9-judge.json" % work_dir
+        return (
+            "set -e\nmkdir -p \"%s\"\n"
+            "%s > \"%s\" || true\n"
+            "%s route > \"%s\" <<'JSON'\n%s\nJSON\n"
+            "%s record-qc --job-id %s --mechanical \"%s\" --judge \"%s\""
+            % (work_dir, mechanical, mechanical_file, _model_router(), judge_file,
+               json.dumps(judge_payload, ensure_ascii=False),
+               Path(__file__).resolve(), shlex.quote(job_id), mechanical_file,
+               judge_file)
+        )
 
     if step == 10:
         # The survey's cover-art answer is already in the stored payload, so hand
@@ -1442,6 +1460,238 @@ def _block_job_standing(db_path: str, job_id: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Step 9 quality verdict: the mechanical result plus the judge reply become ONE
+# recorded verdict artifact. A step after QC moves on only when that verdict
+# passed: mechanical clean, judge pass true, and every one of the ten rubric
+# dimensions at 8 or higher with no averaging.
+# ---------------------------------------------------------------------------
+_QC_RUBRIC_DIMENSIONS = (
+    "authorial_voice_fidelity", "arc_execution", "persuasion_mechanics",
+    "opening_power", "closing_power", "captivation_throughout",
+    "fidelity_to_respondent", "research_integration_quality",
+    "delivery_craft", "audio_direction_quality",
+)
+_QC_PASS_MIN_SCORE = 8
+_QC_POST_STATUSES = ("generating_art", "producing_audio", "publishing",
+                     "enrolling", "complete")
+_QC_VERDICT_KINDS = "qc-verdict"
+
+
+def _norm_rubric_dimension(name) -> str:
+    key = re.sub(r"[^a-z0-9]+", "_", str(name or "").strip().lower()).strip("_")
+    key = re.sub(r"^[0-9]+_", "", key)
+    if key == "fidelity_to_the_respondent":
+        key = "fidelity_to_respondent"
+    return key
+
+
+def _rubric_scores(rubric) -> dict:
+    """Normalise the judge rubric (mapping or list) to the ten canonical keys."""
+    if isinstance(rubric, dict) and isinstance(rubric.get("dimensions"), (dict, list)):
+        rubric = rubric["dimensions"]
+    scores = {}
+    entries = []
+    if isinstance(rubric, dict):
+        entries = list(rubric.items())
+    elif isinstance(rubric, list):
+        for item in rubric:
+            if isinstance(item, dict):
+                name = item.get("dimension") or item.get("name") or item.get("key")
+                score = item.get("score", item.get("value"))
+                entries.append((name, score))
+    for raw_name, raw_value in entries:
+        key = _norm_rubric_dimension(raw_name)
+        if key not in _QC_RUBRIC_DIMENSIONS:
+            continue
+        value = raw_value
+        if isinstance(raw_value, dict):
+            value = raw_value.get("score", raw_value.get("value"))
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            scores[key] = float(value)
+        else:
+            scores[key] = None
+    return scores
+
+
+def _build_qc_verdict(mechanical: dict, judge_response: dict) -> dict:
+    """Combine the Tier 1 mechanical JSON and the judge reply into one verdict."""
+    if not isinstance(mechanical, dict) or not isinstance(mechanical.get("pass"), bool):
+        raise UsageError("mechanical result must be qc-tier1-mechanical JSON with a pass boolean")
+    failures = mechanical.get("failures")
+    if failures is None:
+        failures = []
+    if not isinstance(failures, list):
+        raise UsageError("mechanical result failures must be a list")
+    tier1_checks = []
+    for failure in failures:
+        if isinstance(failure, dict):
+            check = failure.get("check")
+            tier1_checks.append(check if isinstance(check, int) else failure.get("code"))
+        elif isinstance(failure, int):
+            tier1_checks.append(failure)
+        else:
+            tier1_checks.append(str(failure))
+    judge = judge_response
+    judge_model = ""
+    if isinstance(judge_response, dict) and "text" in judge_response:
+        judge_model = str(judge_response.get("model") or "")
+        text = judge_response.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise UsageError("judge response text is empty")
+        judge = _json_text(text, "judge response")
+    if not isinstance(judge, dict):
+        raise UsageError("judge response must be a JSON object")
+    judge_pass = judge.get("pass") is True
+    scores = _rubric_scores(judge.get("rubric"))
+    rubric_failures = []
+    for key in _QC_RUBRIC_DIMENSIONS:
+        score = scores.get(key)
+        if score is None:
+            rubric_failures.append({"dimension": key, "score": None,
+                                    "reason": "missing"})
+        elif score < _QC_PASS_MIN_SCORE:
+            rubric_failures.append({"dimension": key, "score": score})
+    fabrication_failed = judge.get("fabrication_failed") is True
+    overall_pass = (mechanical["pass"] is True and not tier1_checks
+                    and judge_pass and not rubric_failures and not fabrication_failed)
+    return {
+        "step": 9,
+        "kind": _QC_VERDICT_KINDS,
+        "pass": overall_pass,
+        "mechanical_pass": mechanical["pass"] is True,
+        "judge_pass": judge_pass,
+        "judge_model": judge_model,
+        "tier1_failures": tier1_checks,
+        "mechanical_failures": failures,
+        "rubric": scores,
+        "rubric_failures": rubric_failures,
+        "fabrication_failed": fabrication_failed,
+        "issues": judge.get("issues") if isinstance(judge.get("issues"), list) else [],
+        "draft_ref": judge.get("draft_ref"),
+        "draft_score": judge.get("draft_score"),
+        "mechanical": {
+            "pass": mechanical["pass"] is True,
+            "true_spoken_word_count": mechanical.get("true_spoken_word_count"),
+            "target_words": mechanical.get("target_words"),
+        },
+    }
+
+
+def _run_qc_attempt_gate(db_path: str, job_id: str, verdict: dict,
+                         work_dir: Path) -> dict:
+    """Record the attempt with qc-attempt-gate.py and return its decision."""
+    script = _script("qc-attempt-gate.py")
+    if not os.path.isfile(script):
+        return {"action": None, "detail": "qc-attempt-gate.py is absent"}
+    rubric_failures = list(verdict.get("rubric_failures") or [])
+    if not verdict.get("judge_pass") and not rubric_failures:
+        rubric_failures.append({"dimension": "judge_pass", "score": 0})
+    gate_result = {
+        "tier1_failures": list(verdict.get("tier1_failures") or []),
+        "rubric_failures": rubric_failures,
+        "fabrication_failed": bool(verdict.get("fabrication_failed")),
+        "draft_ref": verdict.get("draft_ref"),
+        "draft_score": verdict.get("draft_score"),
+    }
+    gate_file = work_dir / "step-9-qc-attempt.json"
+    gate_file.write_text(json.dumps(gate_result, ensure_ascii=False), encoding="utf-8")
+    ledger_dir = _engine_state_dir() / "qc-attempts"
+    cmd = [sys.executable, script, "record", "--episode", job_id,
+           "--result", str(gate_file), "--ledger-dir", str(ledger_dir), "--json"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120,
+                              check=False)
+    except Exception as exc:  # noqa: BLE001 - fail closed elsewhere
+        return {"action": None, "detail": "qc-attempt-gate.py could not run: %s" % type(exc).__name__}
+    payload = None
+    if proc.stdout:
+        try:
+            payload = json.loads(proc.stdout)
+        except ValueError:
+            payload = None
+    if isinstance(payload, dict):
+        return {"action": payload.get("action"),
+                "attempt": payload.get("attempt"),
+                "attempts_max": payload.get("attempts_max"),
+                "boundary_scope": payload.get("authorized_scope")}
+    return {"action": None,
+            "detail": (proc.stderr or proc.stdout or "").strip()[:300]
+                      or "qc-attempt-gate.py exited %s" % proc.returncode}
+
+
+def _qc_verdict_kind_count(ps, db_path: str, job_id: str) -> int:
+    conn = ps.connect(db_path)
+    try:
+        row = conn.execute(
+            "SELECT COUNT(*) AS n FROM podcast_step_artifacts "
+            "WHERE job_id = ? AND step = '9' AND kind LIKE ?",
+            (job_id, _QC_VERDICT_KINDS + "%"),
+        ).fetchone()
+    finally:
+        conn.close()
+    return int(row["n"]) if row is not None else 0
+
+
+def _latest_qc_verdict(ps, db_path: str, job_id: str):
+    """The most recently recorded Step 9 QC verdict artifact, or None."""
+    try:
+        conn = ps.connect(db_path)
+        try:
+            rows = conn.execute(
+                "SELECT kind, content_json FROM podcast_step_artifacts "
+                "WHERE job_id = ? AND step = '9' ORDER BY recorded_at DESC, rowid DESC",
+                (job_id,),
+            ).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
+    for row in rows:
+        kind = str(row["kind"] or "")
+        if not kind.startswith(_QC_VERDICT_KINDS):
+            continue
+        try:
+            verdict = json.loads(row["content_json"])
+        except (TypeError, ValueError):
+            return None
+        return verdict if isinstance(verdict, dict) else None
+    return None
+
+
+def _qc_verdict_passed(verdict) -> bool:
+    return (isinstance(verdict, dict) and verdict.get("pass") is True
+            and verdict.get("mechanical_pass") is True
+            and verdict.get("judge_pass") is True
+            and not verdict.get("tier1_failures")
+            and not verdict.get("rubric_failures")
+            and not verdict.get("fabrication_failed")
+            and all(isinstance(verdict.get("rubric"), dict)
+                    and verdict["rubric"].get(key) is not None
+                    and float(verdict["rubric"][key]) >= _QC_PASS_MIN_SCORE
+                    for key in _QC_RUBRIC_DIMENSIONS))
+
+
+def _qc_blocked_note(verdict) -> str:
+    if verdict is None:
+        return "Step 9 quality verdict has not been recorded yet"
+    if _qc_verdict_passed(verdict):
+        return ""
+    parts = []
+    if verdict.get("tier1_failures"):
+        parts.append("Tier 1 checks failed: %s" % verdict["tier1_failures"])
+    dims = [f.get("dimension") for f in verdict.get("rubric_failures") or []
+            if isinstance(f, dict)]
+    if dims:
+        parts.append("rubric dimensions below %d or missing: %s"
+                     % (_QC_PASS_MIN_SCORE, ", ".join(str(x) for x in dims)))
+    if verdict.get("judge_pass") is not True:
+        parts.append("judge pass is not true")
+    if verdict.get("fabrication_failed"):
+        parts.append("fabrication failure")
+    return "; ".join(parts) or "Step 9 quality verdict did not pass"
+
+
+# ---------------------------------------------------------------------------
 # Off-pipeline statuses (held / blocked / failed): the driver must report the
 # REAL state, never claim the run is done. These statuses are outside the linear
 # FORWARD_ORDER step table, so step resolution returns nothing for them; the
@@ -1496,6 +1746,13 @@ def _verify_outputs(ps, db_path, job_id, row):
         # Held / blocked / failed: there is no forward edge to verify. Fail
         # loud with the REAL state instead of a silent VERIFY PASS.
         raise BlockedTransitionError(off[0])
+    if status == "in_qc" or status in _QC_POST_STATUSES:
+        verdict = _latest_qc_verdict(ps, db_path, job_id)
+        if not _qc_verdict_passed(verdict):
+            raise BlockedTransitionError(
+                "cannot advance %s -> %s: Step 9 quality verdict has not passed (%s)"
+                % (status, _next_status(ps, status) or "?",
+                   _qc_blocked_note(verdict)))
     to_status = _next_status(ps, status)
     if to_status is None:
         return []  # terminal edge (complete): nothing owed forward
@@ -1786,6 +2043,72 @@ def _job_record(ps, db_path: str, job_id: str, *, link_back_verified: bool = Fal
     }
 
 
+def cmd_record_qc(args) -> int:
+    """Combine the Tier 1 mechanical result and the judge reply into the Step 9
+    quality verdict artifact, and record the attempt with qc-attempt-gate.py."""
+    ps = _podcast_state()
+    db_path = args.db_path or ps.resolve_db_path()
+    row = _load_job_row(ps, db_path, args.job_id)
+    mech_path = Path(args.mechanical)
+    judge_path = Path(args.judge)
+    if not mech_path.is_file():
+        raise UsageError("--mechanical must name the saved Tier 1 mechanical JSON")
+    if not judge_path.is_file():
+        raise UsageError("--judge must name the saved model_router judge response")
+    try:
+        mechanical = json.loads(mech_path.read_text(encoding="utf-8"))
+        judge_response = json.loads(judge_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise UsageError("cannot read the QC inputs: %s" % exc) from exc
+    verdict = _build_qc_verdict(mechanical, judge_response)
+    work_dir = Path(args.work_dir or (_engine_state_dir() / "jobs" / args.job_id))
+    work_dir.mkdir(parents=True, exist_ok=True)
+    verdict["style"] = row.get("style")
+    verdict["product"] = _job_product(row)
+    gate = _run_qc_attempt_gate(db_path, args.job_id, verdict, work_dir)
+    verdict["gate_action"] = gate.get("action")
+    verdict["attempt"] = gate.get("attempt")
+    if gate.get("action") is not None:
+        expected = "ACCEPT" if verdict["pass"] else None
+        if verdict["pass"] and gate.get("action") != expected:
+            verdict["pass"] = False
+            verdict["gate_mismatch"] = "attempt gate did not ACCEPT a passing verdict"
+        if not verdict["pass"] and gate.get("action") == "ACCEPT":
+            verdict["pass"] = False
+            verdict["gate_mismatch"] = "attempt gate ACCEPTED a failing verdict"
+    verdict["recorded_at"] = __import__("time").strftime("%Y-%m-%dT%H:%M:%SZ",
+                                                         __import__("time").gmtime())
+    existing = _qc_verdict_kind_count(ps, db_path, args.job_id)
+    kind = _QC_VERDICT_KINDS if existing == 0 else "%s-%d" % (_QC_VERDICT_KINDS, existing + 1)
+    verdict_path = work_dir / "step-9-qc-verdict.json"
+    verdict_path.write_text(json.dumps(verdict, ensure_ascii=False), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, _state_writer(), "--db-path", db_path, "--json",
+         "artifact", "--job-id", args.job_id, "--step", "9", "--kind", kind,
+         "--file", str(verdict_path)],
+        text=True, capture_output=True, check=False,
+    )
+    if result.returncode != 0:
+        raise StepDriverError("QC verdict artifact was refused: %s"
+                              % (result.stderr.strip() or "unknown error"))
+    out = {
+        "job_id": args.job_id,
+        "step": 9,
+        "kind": kind,
+        "pass": verdict["pass"],
+        "gate_action": verdict.get("gate_action"),
+        "attempt": verdict.get("attempt"),
+        "blocked_reason": _qc_blocked_note(verdict) if not verdict["pass"] else "",
+        "verdict_file": str(verdict_path),
+        "artifact": json.loads(result.stdout or "{}"),
+    }
+    if args.json:
+        print(json.dumps(out, ensure_ascii=False))
+    else:
+        print("QC VERDICT %s: %s" % ("PASS" if verdict["pass"] else "FAIL", args.job_id))
+    return EXIT_OK
+
+
 def _boundary_command(env_name: str, default: list[str]) -> list[str]:
     """Client-owned executable override used only for controlled harnesses.
 
@@ -1958,6 +2281,85 @@ def cmd_next(args) -> int:
             gate_out["standing_check"] = standing_note
         print(json.dumps(gate_out, ensure_ascii=False))
         return EXIT_OK
+
+    status = str(row.get("status") or "")
+    if status == "in_qc":
+        verdict = _latest_qc_verdict(ps, db_path, args.job_id)
+        if verdict is not None:
+            if _qc_verdict_passed(verdict):
+                note = (
+                    "Step 9 quality verdict passed for job %s; run "
+                    "`podcast_state.py advance --job-id %s --to generating_art` "
+                    "and call next again." % (args.job_id, args.job_id))
+                out = {
+                    "job_id": args.job_id,
+                    "status": status,
+                    "step": None,
+                    "name": None,
+                    "done": False,
+                    "command": None,
+                    "qc_verdict": "pass",
+                    "advance_to": "generating_art",
+                    "note": note,
+                }
+                if args.json:
+                    print(json.dumps(out, ensure_ascii=False))
+                else:
+                    print("NO RUNBOOK STEP OWED (job %s at %s)" % (args.job_id, status))
+                    print("  %s" % note)
+                return EXIT_OK
+            decision = verdict.get("gate_action")
+            advance_to = None if decision == "STOP_NOTIFY_FOUNDER" else "writing"
+            note = (
+                "Step 9 quality verdict FAILED for job %s: %s. Step 10 and later "
+                "are not emitted while the verdict has not passed.%s"
+                % (args.job_id, _qc_blocked_note(verdict),
+                   " Targeted revision: run `podcast_state.py advance --job-id %s "
+                   "--to writing` and call next again." % args.job_id
+                   if advance_to else
+                   " Three-strike cap reached: mark the job failed and notify the "
+                   "founder through alert-dedup.py."))
+            out = {
+                "job_id": args.job_id,
+                "status": status,
+                "step": None,
+                "name": None,
+                "done": False,
+                "command": None,
+                "qc_verdict": "fail",
+                "decision": decision,
+                "advance_to": advance_to,
+                "note": note,
+            }
+            if args.json:
+                print(json.dumps(out, ensure_ascii=False))
+            else:
+                print("NO NEXT STEP (job %s failed Step 9 quality control)" % args.job_id)
+                print("  %s" % note)
+            return EXIT_OK if advance_to else EXIT_REFUSED
+    if status in _QC_POST_STATUSES:
+        verdict = _latest_qc_verdict(ps, db_path, args.job_id)
+        if not _qc_verdict_passed(verdict):
+            note = (
+                "Step 9 quality verdict has not passed for job %s: %s. No Step 10 "
+                "or later command is emitted until a passing verdict is recorded."
+                % (args.job_id, _qc_blocked_note(verdict)))
+            out = {
+                "job_id": args.job_id,
+                "status": status,
+                "step": None,
+                "name": None,
+                "done": False,
+                "command": None,
+                "qc_verdict": "missing" if verdict is None else "fail",
+                "note": note,
+            }
+            if args.json:
+                print(json.dumps(out, ensure_ascii=False))
+            else:
+                print("NO NEXT STEP (job %s has no passing Step 9 verdict)" % args.job_id)
+                print("  %s" % note)
+            return EXIT_TRANSITION
 
     current = _current_step(ps, db_path, args.job_id, row, flags)
     step = _next_step(ps, db_path, args.job_id, row, current)
@@ -2353,6 +2755,13 @@ def build_parser() -> argparse.ArgumentParser:
     sn.add_argument("--job-id", required=True)
     sn.add_argument("--file", required=True, help="local 800-2500 character show-notes text file")
     sn.set_defaults(func=cmd_record_show_notes)
+
+    qc = sub.add_parser("record-qc", help="record the Step 9 quality verdict artifact from the mechanical and judge results")
+    qc.add_argument("--job-id", required=True)
+    qc.add_argument("--mechanical", required=True, help="saved qc-tier1-mechanical JSON")
+    qc.add_argument("--judge", required=True, help="saved model_router judge response JSON")
+    qc.add_argument("--work-dir", default=None, help="per-job local evidence directory")
+    qc.set_defaults(func=cmd_record_qc)
 
     content = sub.add_parser("record-content", help="persist Steps 3-8 model evidence and derived state")
     content.add_argument("--job-id", required=True)
