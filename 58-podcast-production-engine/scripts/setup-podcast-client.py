@@ -40,6 +40,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -63,6 +64,19 @@ SHOW_MODES = (MODE_PERSONAL, MODE_INTERVIEW)
 IMAGE_SLOTS = ("welcome", "style_choice", "story_step", "cover_picture", "finish")
 PAIR_SOURCES = ("funnel", "site", "message", "workflow", "ad", "profile")
 MODEL_PROVIDERS = ("openrouter", "ollama", "gemini")
+
+# Podcast products that need an invite hook custom value, and which Convert and
+# Flow custom value each one reads (product, custom value name, field label).
+PRODUCTS = ("duo", "roundtable")
+HOOK_CUSTOM_VALUES = (
+    ("duo", "podcast_guest_invite_hook_url",
+     "Duo invite hook address (podcast_guest_invite_hook_url)"),
+    ("roundtable", "podcast_roundtable_invite_hook_url",
+     "Roundtable invite hook address (podcast_roundtable_invite_hook_url)"),
+    ("roundtable", "podcast_roundtable_reminder_hook_url",
+     "Roundtable reminder hook address (podcast_roundtable_reminder_hook_url)"),
+)
+PLACEHOLDER_MARK = "SET-AT-PROVISIONING"
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
 EMAIL_RE = re.compile(r"^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$")
@@ -312,6 +326,43 @@ def validate_sheet(sheet):
         raise Refused(
             "Fix the show modes: two shows must be one personal_podcast_style and "
             "one interview_style_podcast. Nothing changed."
+        )
+
+    products = sheet.get("products")
+    if not isinstance(products, dict):
+        raise Refused(
+            "Enter the products section: copy config/client-setup.blank.json again. "
+            "Nothing changed."
+        )
+    for product in PRODUCTS:
+        entry = products.get(product)
+        if not isinstance(entry, dict):
+            raise Refused(
+                "Enter the products.%s object: copy config/client-setup.blank.json "
+                "again. Nothing changed." % product
+            )
+        if not isinstance(entry.get("used"), bool):
+            raise Refused(
+                "Fix the products.%s.used value: use true or false. Nothing changed."
+                % product
+            )
+    hook_urls = []
+    for product, name, label in HOOK_CUSTOM_VALUES:
+        entry = products[product]
+        if not entry["used"]:
+            continue
+        value = _need_text(entry, name, label)
+        if PLACEHOLDER_MARK in value.upper():
+            raise Refused(
+                "Fix the %s: replace %s with the client's real workflow webhook "
+                "address. Nothing changed." % (label, PLACEHOLDER_MARK)
+            )
+        _check_url(value, label)
+        hook_urls.append(value)
+    if len(set(hook_urls)) != len(hook_urls):
+        raise Refused(
+            "Fix the invite hook addresses: each used address must come from a "
+            "different workflow. Nothing changed."
         )
 
     routes = sheet.get("public_routes") or {}
@@ -813,6 +864,174 @@ def _run_activation_health(ctx):
     return "OK", "activation health passed for all four layers"
 
 
+# --------------------------------------------------------------------------- #
+# Convert and Flow custom values for the invite hooks (after the snapshot)
+# --------------------------------------------------------------------------- #
+GHL_BASE = "https://services.leadconnectorhq.com"
+GHL_CUSTOM_VALUES_VERSION = "v3"  # same custom values rail guest_invite.py reads
+GHL_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+)
+
+
+class GhlError(Exception):
+    """A Convert and Flow custom value call could not finish. Safe to print."""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        return None
+
+
+class _GhlCustomValues:
+    def __init__(self, location_id, pit):
+        self.location_id = location_id
+        self._pit = pit
+        self._opener = urllib.request.build_opener(_NoRedirect())
+
+    def request(self, method, path, body=None):
+        headers = {
+            "Authorization": "Bearer " + self._pit,
+            "Version": GHL_CUSTOM_VALUES_VERSION,
+            "Accept": "application/json",
+            "User-Agent": GHL_UA,
+        }
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(GHL_BASE + path, data=data, headers=headers, method=method)
+        try:
+            with self._opener.open(req, timeout=30) as response:
+                raw = response.read().decode("utf-8", "replace")
+                return json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError as exc:
+            try:
+                exc.read()
+            except Exception:
+                pass
+            raise GhlError(
+                "Convert and Flow custom values %s failed (HTTP %s)" % (method, exc.code)
+            )
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise GhlError(
+                "Convert and Flow custom values request failed: %s" % type(exc).__name__
+            )
+
+
+def _ghl_custom_values_client(location_id):
+    """Location token resolution and isolation checks, same as guest_invite.py."""
+    location_id = str(location_id or "").strip()
+    if str(_SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS))
+    try:
+        from caf.field_layer.resolver import resolve_credentials
+    except Exception:
+        raise GhlError(
+            "caf.field_layer.resolver is missing from this build, so the Convert and "
+            "Flow custom values cannot be set"
+        )
+    resolution = resolve_credentials(payload_location_id=location_id, run_sweep=False)
+    if resolution.payload_location_mismatch:
+        raise GhlError(
+            "Convert and Flow location isolation refusal: the sheet location differs "
+            "from the resolved location"
+        )
+    if not resolution.pit_found or not resolution.prefix_ok:
+        raise GhlError("Convert and Flow Location token not resolved")
+    resolved_location = str(resolution.location_id or "").strip()
+    if resolved_location != location_id:
+        raise GhlError(
+            "Convert and Flow location isolation refusal: the sheet location differs "
+            "from the resolved location"
+        )
+    return _GhlCustomValues(resolved_location, resolution.pit())
+
+
+def _custom_value_entries(client):
+    payload = client.request("GET", "/locations/%s/customValues" % client.location_id)
+    entries = payload.get("customValues") if isinstance(payload, dict) else payload
+    if entries is None and isinstance(payload, dict):
+        entries = payload.get("customValue")
+    if isinstance(entries, dict):
+        entries = entries.get("customValues") or entries.get("customValue") or []
+    if not isinstance(entries, list):
+        return []
+    return [entry for entry in entries if isinstance(entry, dict)]
+
+
+def _custom_values_by_name(client):
+    found = {}
+    for entry in _custom_value_entries(client):
+        name = str(entry.get("name") or "").strip()
+        if name and name not in found:
+            found[name] = entry
+    return found
+
+
+def _write_custom_value(client, name, value, entry):
+    entry_id = str(entry.get("id") or "").strip() if entry else ""
+    if entry_id:
+        client.request(
+            "PUT",
+            "/locations/%s/customValues/%s" % (client.location_id, entry_id),
+            {"name": name, "value": value},
+        )
+    else:
+        client.request(
+            "POST",
+            "/locations/%s/customValues" % client.location_id,
+            {"name": name, "value": value},
+        )
+
+
+def _run_invite_hooks(ctx):
+    """Set and read back each invite hook custom value a used product needs."""
+    products = ctx["values"]["products"]
+    plan = [
+        (name, str(products[product][name]).strip())
+        for product, name, _label in HOOK_CUSTOM_VALUES
+        if products[product]["used"]
+    ]
+    off = [product for product in PRODUCTS if not products[product]["used"]]
+    off_note = "off: " + ", ".join(off) if off else ""
+    if not plan:
+        return "OK", "no product the client uses needs an invite hook; " + off_note
+    try:
+        client = _ghl_custom_values_client(ctx["values"]["client"]["location_id"])
+        current = _custom_values_by_name(client)
+        set_names, skipped = [], []
+        for name, address in plan:
+            if str((current.get(name) or {}).get("value") or "").strip() == address:
+                skipped.append(name)
+                continue
+            _write_custom_value(client, name, address, current.get(name))
+            set_names.append(name)
+        readback = _custom_values_by_name(client)
+    except GhlError as exc:
+        return "FAIL", str(exc)
+    problems = []
+    for name, address in plan:
+        value = str((readback.get(name) or {}).get("value") or "").strip()
+        if not value:
+            problems.append("%s reads back missing" % name)
+        elif PLACEHOLDER_MARK in value.upper():
+            problems.append("%s reads back the placeholder %s" % (name, PLACEHOLDER_MARK))
+        elif value != address:
+            problems.append("%s reads back a different address" % name)
+    if problems:
+        return "FAIL", "; ".join(problems) + "; the setup stays incomplete"
+    parts = []
+    if set_names:
+        parts.append("set and read back " + ", ".join(set_names))
+    if skipped:
+        parts.append("already matched and read back " + ", ".join(skipped))
+    if off_note:
+        parts.append(off_note)
+    return "OK", "; ".join(parts)
+
+
 # --check prints one line per tier: "content: SET (<provider>/<model>)".
 _MODEL_SET_LINE = re.compile(r"^(content|qc_judge): SET \((.+)\)$")
 # The shipped registry names the Ollama lane "ollama-cloud" while the sheet
@@ -1056,6 +1275,33 @@ def build_steps(values):
             ),
             "undo": "Restore the prior snapshot revision from the private record; verify before releasing.",
             "detail": _snapshot_detail,
+        },
+        {
+            "id": "invite_hooks",
+            "kind": "auto",
+            "title": "Set and read back the three invite hook custom values",
+            "does": (
+                "After the snapshot is installed, for each product the client uses, set "
+                "the Convert and Flow custom value the engine reads from the sheet "
+                "address and read it back: duo uses podcast_guest_invite_hook_url (the "
+                "inbound webhook address of this client's workflow 07, 07-Guest "
+                "Interview Invite); roundtable uses podcast_roundtable_invite_hook_url "
+                "(workflow 09, 09-Roundtable Invite) and "
+                "podcast_roundtable_reminder_hook_url (workflow 10, 10-Roundtable "
+                "Reminder). A value that already matches the sheet is read back and not "
+                "written again. A product the client does not use is reported off and "
+                "left alone."
+            ),
+            "readback": (
+                "Every custom value for a used product reads back exactly the sheet "
+                "address and none reads back missing or still holding "
+                "SET-AT-PROVISIONING; each unused product is reported off."
+            ),
+            "undo": (
+                "Set each changed custom value back to the prior value recorded "
+                "privately before this step, or clear it in Convert and Flow."
+            ),
+            "run": _run_invite_hooks,
         },
         {
             "id": "department",

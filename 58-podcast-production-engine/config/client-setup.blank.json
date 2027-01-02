@@ -20,6 +20,17 @@
       "host_voice_reference": ""
     }
   ],
+  "products": {
+    "duo": {
+      "used": false,
+      "podcast_guest_invite_hook_url": ""
+    },
+    "roundtable": {
+      "used": false,
+      "podcast_roundtable_invite_hook_url": "",
+      "podcast_roundtable_reminder_hook_url": ""
+    }
+  },
   "public_routes": {
     "dashboard_url": "",
     "hooks_url": "",

@@ -35,6 +35,7 @@ Existing helpers the path calls (no second implementation of any of them):
 | `scripts/journey.py sweep` | Journey record and cases. |
 | `scripts/podcast_monitor.py run` | The monitor tasks and `monitor-status.json`. |
 | `scripts/rollout_record.py` | `rollout-record.json` beside the job database. |
+| `scripts/caf/field_layer/resolver.py` | Location token resolution for the invite hook custom values (same rail as `guest_invite.py`). |
 | `scripts/revoke-podcast-client.sh` | Undo of the client's created bindings. |
 | `config/podcast-snapshot-registry.json` | The recorded current master version and snapshot id. |
 
@@ -63,6 +64,10 @@ Rules the kit enforces:
 - Never run as root. The script refuses root before it reads anything.
 - No client value, channel or model is ever printed by a helper; outputs go to
   private receipts (mode 600).
+- The invite hook addresses come from this client's own workflows 07, 09 and 10
+  after the snapshot is installed. A product the client uses with a missing,
+  invalid or `SET-AT-PROVISIONING` address is refused before anything changes.
+  A product the client does not use is reported off, never a failure.
 - No ads, no voice activation, no link switch outside its gate step.
 - The first trial install runs on Trevor's own Mac, never on a client box.
 
@@ -108,6 +113,35 @@ with different slugs and different channels.
 | `shows[].slug` | Uppercase show slug used by `PODBEAN_PODCAST_ID_<SHOW_SLUG>` | `[A-Z][A-Z0-9_]{0,30}` |
 | `shows[].expected_channel` | The show's expected Podbean channel | 6 to 64 chars `[A-Za-z0-9_-]`; never shared |
 | `shows[].host_voice_reference` | The show's saved host voice reference | nonblank; never printed |
+
+### Products and invite hooks
+
+Product fixed values are `basic`, `duo` and `roundtable`. Set `used` true only
+for the products this client offers. The invite hook addresses are the inbound
+webhook addresses of this client's own workflows, read from that client's
+account after the snapshot is installed; put them only in the private sheet,
+never in Git.
+
+| Field | What to enter | Checked as |
+| --- | --- | --- |
+| `products.duo.used` | `true` when the client uses Podcast Duo | true or false; false reports duo as off, never a failure |
+| `products.duo.podcast_guest_invite_hook_url` | Inbound webhook address of this client's workflow 07 (07-Guest Interview Invite) | required when `products.duo.used` is true: https, nonblank, not `SET-AT-PROVISIONING` |
+| `products.roundtable.used` | `true` when the client uses Podcast Roundtable | true or false; false reports roundtable as off, never a failure |
+| `products.roundtable.podcast_roundtable_invite_hook_url` | Inbound webhook address of this client's workflow 09 (09-Roundtable Invite) | required when `products.roundtable.used` is true: https, nonblank, not `SET-AT-PROVISIONING` |
+| `products.roundtable.podcast_roundtable_reminder_hook_url` | Inbound webhook address of this client's workflow 10 (10-Roundtable Reminder) | required when `products.roundtable.used` is true: https, nonblank, not `SET-AT-PROVISIONING` |
+
+When a product's `used` is false its addresses are not required, and the
+`invite_hooks` step reports that product as off. Every used address must come
+from a different workflow. A missing, blank, placeholder (`SET-AT-PROVISIONING`)
+or non-https address for a used product is refused before anything changes.
+
+The `invite_hooks` step sets each used custom value in this client's Convert and
+Flow location and reads it back (section 4, step 5). Custom value names are
+exact: `podcast_guest_invite_hook_url` is read by `guest_invite.py` for every
+non-roundtable invitation (workflow 07); `podcast_roundtable_invite_hook_url` is
+read by `guest_invite.py` for a roundtable invitation (workflow 09); and
+`podcast_roundtable_reminder_hook_url` holds workflow 10's inbound webhook
+address for Roundtable reminders.
 
 ### Public routes and private recording folder
 
@@ -239,19 +273,20 @@ already keep private.
 | 2 | `preflight_roster` | auto | Read the complete roster and check the proposed channel assignments before provisioning. |
 | 3 | `provision` | auto | Run the existing provisioner with explicit values, then read the roster back. |
 | 4 | `snapshot_readback` | manual | Confirm the actual snapshot import, settings, workflow states and duplicates. |
-| 5 | `department` | auto | Materialize the podcast department agent and verify it. |
-| 6 | `hook` | auto | Register the intake route and gateway hook mapping and verify it. |
-| 7 | `activation_health` | auto | Check all four activation layers. |
-| 8 | `trial_receipt` | manual | Prove route, custom value, authentication and one matching intake receipt in the authorized trial. |
-| 9 | `models` | auto | Set the client's writing model and judge model and confirm both SET and different. |
-| 10 | `survey_fill` | manual | Fill both surveys and workflows 04 and 06 for this client; verify messages, holds and receipts. |
-| 11 | `fb_inspect` | auto | Read-only Facebook workflow report (no write flags). |
-| 12 | `facebook_triggers` | manual | Select the connected page and form on 02, 02a and 03; check 01a. |
-| 13 | `journey_sweep` | auto | `journey.py sweep`. |
-| 14 | `monitor_run` | auto | `podcast_monitor.py run`, then check `monitor-status.json`. |
-| 15 | `rollout_record` | auto | `rollout_record.py`, output saved privately. |
-| 16 | `alarm_enrollment` | manual | Enroll in the fleet alarm (F47) and confirm one independent check-in. |
-| 17 | `survey_links` | manual | Switch the survey links last, after G10. |
+| 5 | `invite_hooks` | auto | Set and read back the invite hook custom values for the products the client uses; unused products reported off. |
+| 6 | `department` | auto | Materialize the podcast department agent and verify it. |
+| 7 | `hook` | auto | Register the intake route and gateway hook mapping and verify it. |
+| 8 | `activation_health` | auto | Check all four activation layers. |
+| 9 | `trial_receipt` | manual | Prove route, custom value, authentication and one matching intake receipt in the authorized trial. |
+| 10 | `models` | auto | Set the client's writing model and judge model and confirm both SET and different. |
+| 11 | `survey_fill` | manual | Fill both surveys and workflows 04 and 06 for this client; verify messages, holds and receipts. |
+| 12 | `fb_inspect` | auto | Read-only Facebook workflow report (no write flags). |
+| 13 | `facebook_triggers` | manual | Select the connected page and form on 02, 02a and 03; check 01a. |
+| 14 | `journey_sweep` | auto | `journey.py sweep`. |
+| 15 | `monitor_run` | auto | `podcast_monitor.py run`, then check `monitor-status.json`. |
+| 16 | `rollout_record` | auto | `rollout_record.py`, output saved privately. |
+| 17 | `alarm_enrollment` | manual | Enroll in the fleet alarm (F47) and confirm one independent check-in. |
+| 18 | `survey_links` | manual | Switch the survey links last, after G10. |
 
 ### 1. releases (manual)
 
@@ -320,7 +355,35 @@ them without writing. Keep the evidence private.
 Undo: restore the prior snapshot revision from the private record and verify
 before releasing.
 
-### 5. department (auto)
+### 5. invite_hooks (auto)
+
+After the snapshot is installed and confirmed, the script reads the invite hook
+addresses from the sheet and, for each product the client uses, sets the Convert
+and Flow custom value in the sheet's own location and reads it back:
+
+| Product | Custom value | From this client's workflow |
+| --- | --- | --- |
+| `duo` | `podcast_guest_invite_hook_url` | 07-Guest Interview Invite (workflow 07) |
+| `roundtable` | `podcast_roundtable_invite_hook_url` | 09-Roundtable Invite (workflow 09) |
+| `roundtable` | `podcast_roundtable_reminder_hook_url` | 10-Roundtable Reminder (workflow 10) |
+
+- A custom value that already equals the sheet address is read back and not
+  written again.
+- Otherwise the script updates the existing custom value, or creates it when the
+  snapshot did not carry it, with the sheet address. It then lists the location's
+  custom values again and requires each used value to read back exactly the sheet
+  address.
+- A used product whose custom value reads back missing, different or still
+  holding `SET-AT-PROVISIONING` fails the step, and the setup stays incomplete.
+- A product whose `used` is false is reported off and left alone; that is not a
+  failure.
+- The step uses the same Location token resolution as `guest_invite.py`
+  (`caf.field_layer.resolver`), prints no address and writes nothing outside the
+  sheet's own location.
+- Undo: set each changed custom value back to the prior value recorded privately
+  before this step, or clear it in Convert and Flow.
+
+### 6. department (auto)
 
     bash 58-podcast-production-engine/scripts/install-podcast-department.sh --verify --client-slug <slug>
     bash 58-podcast-production-engine/scripts/install-podcast-department.sh --client-slug <slug> --prime-session
@@ -330,7 +393,7 @@ The first `--verify` is the resume check: exit 0 means already materialized and
 the install is skipped. The install must exit 0 AND the second `--verify` must
 exit 0.
 
-### 6. hook (auto)
+### 7. hook (auto)
 
     bash 58-podcast-production-engine/scripts/register-podcast-hook.sh --verify --client-slug <slug>
     bash 58-podcast-production-engine/scripts/register-podcast-hook.sh --client-slug <slug>
@@ -340,14 +403,14 @@ Same resume rule: an already-registered route passes the first `--verify` and
 is skipped; otherwise the register must exit 0 AND the second `--verify` must
 exit 0.
 
-### 7. activation_health (auto)
+### 8. activation_health (auto)
 
     python3 58-podcast-production-engine/scripts/guard-activation-health.py --client-slug <slug> --json
 
 Exit 0 means all four layers are present. The JSON goes to the private
 receipts only.
 
-### 8. trial_receipt (manual)
+### 9. trial_receipt (manual)
 
 In the authorized trial (Trevor's own Mac first) confirm all four layers, that
 the running gateway loaded the route, that the `podcast_intake_webhook_url`
@@ -357,7 +420,7 @@ exists. The provisioner can prime a session, send a probe and run a smoke
 check; never run it in this build or on an unapproved target. Never print
 secrets and never restart the gateway by hand.
 
-### 9. models (auto)
+### 10. models (auto)
 
     python3 58-podcast-production-engine/scripts/set-podcast-models.py --check
     python3 58-podcast-production-engine/scripts/set-podcast-models.py --content <writing> --judge <judge>
@@ -375,7 +438,7 @@ for both tiers.
 Also confirm Drama 3 access, plan and voice capacity for the client's own
 Fish Audio account, using the client's own private storage and credentials.
 
-### 10. survey_fill (manual)
+### 11. survey_fill (manual)
 
 Fill both surveys with the brand images at F13 sizes, the legal name and the
 help phone. Fill workflows 04 and 06 with the approved sender and sign-off.
@@ -388,14 +451,14 @@ sender and sign-off match the sheet; one ready message only; the
 `podcast_delivery_hold` check and the receipt steps are present; 07 and 09 to
 11 are still Draft; F28 and the voice paths are off.
 
-### 11. fb_inspect (auto, read only)
+### 12. fb_inspect (auto, read only)
 
     python3 58-podcast-production-engine/scripts/activate-podcast-fb-workflows.py --location <location_id>
 
 No `--execute` and no `--fb-*` values are passed: this is the read-only report
 for the explicit location. It does not add lead triggers.
 
-### 12. facebook_triggers (manual)
+### 13. facebook_triggers (manual)
 
 In the authorized workflow builder select the connected page and form on 02,
 02a and 03. Remove trigger placeholders only after confirmation. Check the
@@ -403,11 +466,11 @@ survey trigger on 01a. Confirm the required actions before any authorized
 activation of the new copies. Keep old copies in Draft, ads off and traffic
 held.
 
-### 13. journey_sweep (auto)
+### 14. journey_sweep (auto)
 
     python3 58-podcast-production-engine/scripts/journey.py sweep
 
-### 14. monitor_run (auto)
+### 15. monitor_run (auto)
 
     python3 58-podcast-production-engine/scripts/podcast_monitor.py run
 
@@ -415,14 +478,14 @@ Exit 0 AND `monitor-status.json` beside the job database with a fresh
 `last_run`. Check the task results and freshness; a failed read is never a
 healthy check.
 
-### 15. rollout_record (auto)
+### 16. rollout_record (auto)
 
     python3 58-podcast-production-engine/scripts/rollout_record.py
 
 Writes `rollout-record.json` beside the job database and keeps a private copy
 in the receipts.
 
-### 16. alarm_enrollment (manual)
+### 17. alarm_enrollment (manual)
 
 Enroll this box in the fleet alarm (F47) and confirm one independent check-in
 returns this box's fresh monitor status. F47 is a separate follow-up build; if
@@ -430,7 +493,7 @@ its check-in script or alarm workflow is not on the target, this step stays
 PENDING and the setup stays incomplete. The alarm reads `monitor-status.json`,
 not exit status alone.
 
-### 17. survey_links (manual, last, after G10)
+### 18. survey_links (manual, last, after G10)
 
 See section 7. `--confirm survey_links` refuses until every other step is OK.
 
@@ -621,6 +684,8 @@ Per-step undo is in the steps table and each step above.
 - No guest message. Convert and Flow sends every message.
 - No publish, no Podbean call, no episode upload.
 - No snapshot push, no account push, no link switch.
+- No custom value outside the three invite hook names, and only in the sheet's
+  own Convert and Flow location.
 - No second five-minute schedule and no gateway restart by hand.
 - No secret, token, key or client value in Git; no secret printed.
 - No root run.
