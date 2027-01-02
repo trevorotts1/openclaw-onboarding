@@ -2745,13 +2745,31 @@ def _recover_refresh_link(conn, case, job, db_path, state_dir):
     if not os.path.isfile(driver):
         return _recover_result("refused", "refused: step driver missing; nothing redone",
                                step=step, name=name)
+    if kind in ("link_mismatch", "refresh_link"):
+        # The recorded link is wrong: reopen the completed step 16 claim and
+        # drop its stale link-back artifact so the driver link-back runs again
+        # instead of returning already_complete as a no-op.
+        with _immediate(conn):
+            if _table_exists(conn, "podcast_step_receipts"):
+                conn.execute(
+                    "UPDATE podcast_step_receipts SET state = 'begun', "
+                    "result_sha256 = NULL, provider_ref = NULL, completed_at = NULL "
+                    "WHERE job_id = ? AND step = ? AND action = ? AND state = 'complete'",
+                    (job_id, step, RECEIPT_ACTIONS[step]),
+                )
+            if _table_exists(conn, "podcast_step_artifacts"):
+                conn.execute(
+                    "DELETE FROM podcast_step_artifacts WHERE job_id = ? AND step = ? "
+                    "AND kind = 'link-back'",
+                    (job_id, step),
+                )
     if _receipt_state(conn, job_id, step) is None:
         status, detail = _begin_receipt(db_path, job_id, step)
         if status:
             return _recover_result(status, status + ": " + detail, step=step, name=name)
     # Existing safe executor: the step driver runs the one Step 16 field
-    # write-back with read-back, artifact and receipt completion. With a
-    # complete receipt it returns already_complete (completed-step no-op).
+    # write-back with read-back, artifact and receipt completion. A non-mismatch
+    # case with a complete receipt still returns already_complete (no-op).
     argv = [sys.executable, driver, "--db-path", db_path, "--json", "link-back",
             "--job-id", job_id, "--state-dir", state_dir]
     rc, out, err, why = _run_cmd(argv)
