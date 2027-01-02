@@ -41,7 +41,10 @@ class ScriptedRunner:
         self.contact_reads = list(contact_reads)
         self.enroll_ok = enroll_ok
         self.tag_ok = tag_ok
-        self.workflows = workflows or []
+        self.workflows = workflows if workflows is not None else [
+            {"id": "W04", "name": en.WF_04, "status": "published"},
+            {"id": "W06", "name": en.WF_06, "status": "published"},
+        ]
         self.calls: List[List[str]] = []
 
     def __call__(self, args: List[str]) -> en.CafResult:
@@ -171,6 +174,32 @@ def test_resolve_workflow_missing_raises_discovery():
     runner = ScriptedRunner([{"tags": []}], workflows=[])
     with pytest.raises(en.DiscoveryError):
         en.resolve_workflow({"workflows": {}}, en.WF_04, runner=runner)
+
+
+def test_pinned_draft_workflow_is_refused_before_use():
+    """A pin pointing at a draft copy is never enrolled into."""
+    runner = ScriptedRunner([{"tags": []}], workflows=[
+        {"id": "W04", "name": en.WF_04, "status": "draft"},
+        {"id": "W06", "name": en.WF_06, "status": "published"},
+    ])
+    with pytest.raises(en.DiscoveryError) as excinfo:
+        en.resolve_workflow(STATE, en.WF_04, runner=runner)
+    message = str(excinfo.value)
+    assert "not published" in message
+    assert "W04" in message
+
+
+def test_pinned_workflow_missing_from_discovery_is_refused():
+    runner = ScriptedRunner([{"tags": []}], workflows=[])
+    with pytest.raises(en.DiscoveryError):
+        en.resolve_workflow(STATE, en.WF_06, runner=runner)
+
+
+def test_pinned_published_workflow_resolves():
+    runner = ScriptedRunner([{"tags": []}])
+    wf = en.resolve_workflow(STATE, en.WF_06, runner=runner)
+    assert wf["id"] == "W06"
+    assert wf["trigger"] == "direct_add"
 
 
 # --------------------------------------------------------------------------- #

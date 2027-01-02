@@ -286,6 +286,29 @@ def discover_workflows(runner: CafRunner) -> Dict[str, List[Dict[str, Any]]]:
     return out
 
 
+def _verify_pinned_published(runner: CafRunner, name: str, workflow_id: str) -> None:
+    """A pinned workflow is used only after Convert and Flow reports it published."""
+    statuses = sorted({
+        cand["status"]
+        for cands in discover_workflows(runner).values()
+        for cand in cands
+        if cand["id"] == workflow_id
+    })
+    if not statuses:
+        raise DiscoveryError(
+            f"Pinned workflow '{name}' ({workflow_id}) is not in the Convert and Flow "
+            f"workflow list; cannot prove it is published. Fix the pin in "
+            f"ghl-state.json or re-discover before enrolling."
+        )
+    if any(status != "published" for status in statuses):
+        shown = ", ".join(status or "unknown" for status in statuses)
+        raise DiscoveryError(
+            f"Pinned workflow '{name}' ({workflow_id}) status is {shown}, not "
+            f"published; publish the client's customized copy first. Enrollment "
+            f"never targets a draft."
+        )
+
+
 def resolve_workflow(
     state: Dict[str, Any],
     name: str,
@@ -293,16 +316,20 @@ def resolve_workflow(
 ) -> Dict[str, Any]:
     """Resolve a workflow to {"id", "trigger"} from state, or live discovery.
 
-    State is authoritative when it pins an id. Otherwise live discovery must
-    yield exactly one published workflow of that name: a draft is never
-    enrolled into, and a name matching several copies is never guessed at.
-    Anything ambiguous or draft-only is a DiscoveryError: stop setup, surface
-    to the founder. Never guess an ID and never build a workflow at runtime.
+    State is authoritative when it pins an id, but a pin is still checked to be
+    published before use. Otherwise live discovery must yield exactly one
+    published workflow of that name: a draft is never enrolled into, and a name
+    matching several copies is never guessed at. Anything ambiguous, draft-only
+    or unverifiable is a DiscoveryError: stop setup, surface to the founder.
+    Never guess an ID and never build a workflow at runtime.
     """
     workflows = (state or {}).get("workflows") or {}
     entry = workflows.get(name)
     if entry and entry.get("id"):
-        return {"id": str(entry["id"]), "trigger": entry.get("trigger", "direct_add")}
+        pinned_id = str(entry["id"])
+        if runner is not None:
+            _verify_pinned_published(runner, name, pinned_id)
+        return {"id": pinned_id, "trigger": entry.get("trigger", "direct_add")}
     if runner is not None:
         cands = discover_workflows(runner).get(name, [])
         published = [c for c in cands if c["status"] == "published"]
@@ -733,6 +760,12 @@ def _cmd_self_test(_args: argparse.Namespace) -> int:
     return 0 if _self_test() else 1
 
 
+def _published_pins() -> List[Dict[str, Any]]:
+    """The pinned workflows the offline fakes report as published."""
+    return [{"id": "W04", "name": WF_04, "status": "published"},
+            {"id": "W06", "name": WF_06, "status": "published"}]
+
+
 def _fake_runner(script: Dict[str, Any]) -> CafRunner:
     """Build a deterministic caf runner from a scripted response table for tests."""
 
@@ -742,12 +775,16 @@ def _fake_runner(script: Dict[str, Any]) -> CafRunner:
             contact = script.get("contact", {})
             return CafResult(True, 0, data={"contact": contact})
         if key == "workflows list":
-            return CafResult(True, 0, data={"workflows": script.get("workflows", [])})
+            return CafResult(True, 0, data={"workflows": script.get(
+                "workflows", _published_pins())})
         if key == "workflows enroll":
             script.setdefault("enroll_calls", []).append(args)
             return CafResult(True, 0, data={"succeeded": True})
         if key == "contacts add-tag":
             script.setdefault("tag_calls", []).append(args)
+            return CafResult(True, 0, data={"succeeded": True})
+        if key == "contacts remove-tag":
+            script.setdefault("remove_tag_calls", []).append(args)
             return CafResult(True, 0, data={"succeeded": True})
         return CafResult(False, 1, stderr="unknown command")
 
@@ -838,6 +875,8 @@ def _self_test() -> bool:
             if reads["n"] == 1:
                 return CafResult(True, 0, data={"contact": {"id": "C2", "tags": []}})
             return CafResult(True, 0, data={"contact": script2["contact"]})
+        if key == "workflows list":
+            return CafResult(True, 0, data={"workflows": _published_pins()})
         if key == "workflows enroll":
             script2.setdefault("enroll_calls", []).append(args)
             return CafResult(True, 0, data={"ok": True})
@@ -855,6 +894,8 @@ def _self_test() -> bool:
         key = " ".join(args[:2])
         if key == "contacts get":
             return CafResult(True, 0, data={"contact": {"id": "C3", "tags": []}})
+        if key == "workflows list":
+            return CafResult(True, 0, data={"workflows": _published_pins()})
         if key == "workflows enroll":
             return CafResult(False, 1, stderr="enroll rejected")
         return CafResult(True, 0, data={})
