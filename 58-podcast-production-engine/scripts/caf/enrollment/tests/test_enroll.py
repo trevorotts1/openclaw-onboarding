@@ -41,7 +41,10 @@ class ScriptedRunner:
         self.contact_reads = list(contact_reads)
         self.enroll_ok = enroll_ok
         self.tag_ok = tag_ok
-        self.workflows = workflows or []
+        self.workflows = workflows if workflows is not None else [
+            {"id": "W04", "name": en.WF_04, "status": "published"},
+            {"id": "W06", "name": en.WF_06, "status": "published"},
+        ]
         self.calls: List[List[str]] = []
 
     def __call__(self, args: List[str]) -> en.CafResult:
@@ -59,10 +62,15 @@ class ScriptedRunner:
                                 stderr="" if self.enroll_ok else "rejected")
         if key == "contacts add-tag":
             return en.CafResult(self.tag_ok, 0 if self.tag_ok else 1)
+        if key == "contacts remove-tag":
+            return en.CafResult(self.tag_ok, 0 if self.tag_ok else 1)
         return en.CafResult(False, 1, stderr="unknown")
 
     def enroll_calls(self) -> List[List[str]]:
         return [c for c in self.calls if c[:2] == ["workflows", "enroll"]]
+
+    def tag_calls(self, command: str) -> List[List[str]]:
+        return [c for c in self.calls if c[:2] == ["contacts", command]]
 
 
 # --------------------------------------------------------------------------- #
@@ -166,6 +174,32 @@ def test_resolve_workflow_missing_raises_discovery():
     runner = ScriptedRunner([{"tags": []}], workflows=[])
     with pytest.raises(en.DiscoveryError):
         en.resolve_workflow({"workflows": {}}, en.WF_04, runner=runner)
+
+
+def test_pinned_draft_workflow_is_refused_before_use():
+    """A pin pointing at a draft copy is never enrolled into."""
+    runner = ScriptedRunner([{"tags": []}], workflows=[
+        {"id": "W04", "name": en.WF_04, "status": "draft"},
+        {"id": "W06", "name": en.WF_06, "status": "published"},
+    ])
+    with pytest.raises(en.DiscoveryError) as excinfo:
+        en.resolve_workflow(STATE, en.WF_04, runner=runner)
+    message = str(excinfo.value)
+    assert "not published" in message
+    assert "W04" in message
+
+
+def test_pinned_workflow_missing_from_discovery_is_refused():
+    runner = ScriptedRunner([{"tags": []}], workflows=[])
+    with pytest.raises(en.DiscoveryError):
+        en.resolve_workflow(STATE, en.WF_06, runner=runner)
+
+
+def test_pinned_published_workflow_resolves():
+    runner = ScriptedRunner([{"tags": []}])
+    wf = en.resolve_workflow(STATE, en.WF_06, runner=runner)
+    assert wf["id"] == "W06"
+    assert wf["trigger"] == "direct_add"
 
 
 # --------------------------------------------------------------------------- #
@@ -333,6 +367,94 @@ def test_rest_fallback_429_full_stop(monkeypatch):
     monkeypatch.setattr(requests.Session, "post", lambda self, url, **k: _Resp())
     with pytest.raises(en.RateLimited):
         en.enroll_via_rest("C9", "W1", "pit-token", "LOC")
+
+
+# --------------------------------------------------------------------------- #
+# Returning guest: tags left from an earlier episode
+# --------------------------------------------------------------------------- #
+
+STALE_TAGS = ["Podcast Completed Survey Style", "podcast episode is ready"]
+
+
+def _tag_state():
+    return {
+        "location_id": "LOC",
+        "workflows": {
+            en.WF_04: {"id": "W04", "trigger": "field:podcast_survey_episode_url"},
+            en.WF_06: {"id": "W06", "trigger": "tag:podcast episode is ready"},
+        },
+    }
+
+
+def _gate(permalink="https://pb/episode-two"):
+    return {"podbean_permalink": permalink, "field_writeback_verified": True}
+
+
+def test_tag_from_an_earlier_episode_re_arms_the_delivery_workflow():
+    """A ready tag left by episode 1 must not stop 06 from starting for episode 2."""
+    runner = ScriptedRunner([{"id": "C10", "tags": list(STALE_TAGS)}])
+    res = en.enroll_episode(en.INTERVIEW_MODE, "C10", _tag_state(), runner=runner,
+                            preconditions=_gate())
+    assert res["workflows"][en.WF_06]["action"] == "apply_tag"
+    assert len(runner.tag_calls("remove-tag")) == 1, "the stale tag must be removed first"
+    assert len(runner.tag_calls("add-tag")) == 1, "then re-applied so the tag trigger fires"
+    assert res["verified"] is True
+
+
+def test_stale_tag_with_direct_add_enrols_the_workflow_again():
+    state = {"location_id": "LOC",
+             "workflows": {
+                 en.WF_04: {"id": "W04", "trigger": "field:podcast_survey_episode_url"},
+                 en.WF_06: {"id": "W06", "trigger": "direct_add"}}}
+    runner = ScriptedRunner([{"id": "C11", "tags": list(STALE_TAGS)}])
+    res = en.enroll_episode(en.INTERVIEW_MODE, "C11", state, runner=runner,
+                            preconditions=_gate())
+    assert res["workflows"][en.WF_06]["action"] == "enroll"
+    assert any("W06" in call for call in runner.enroll_calls())
+
+
+def test_a_later_episode_enrols_again_despite_the_earlier_tag():
+    state = _tag_state()
+    runner = ScriptedRunner([{"id": "C14", "tags": list(STALE_TAGS)}])
+    en.enroll_episode(en.INTERVIEW_MODE, "C14", state, runner=runner,
+                      preconditions=_gate("https://pb/episode-one"))
+    second = en.enroll_episode(en.INTERVIEW_MODE, "C14", state, runner=runner,
+                               preconditions=_gate("https://pb/episode-two"))
+    assert second["workflows"][en.WF_06]["action"] == "apply_tag"
+    assert len(runner.tag_calls("add-tag")) == 2
+
+
+def test_the_same_episode_is_never_enrolled_twice():
+    state = {"location_id": "LOC",
+             "workflows": {
+                 en.WF_04: {"id": "W04", "trigger": "field:podcast_survey_episode_url"},
+                 en.WF_06: {"id": "W06", "trigger": "direct_add"}}}
+    runner = ScriptedRunner([
+        {"id": "C12", "tags": []},
+        {"id": "C12", "tags": list(STALE_TAGS)},
+    ])
+    first = en.enroll_episode(en.INTERVIEW_MODE, "C12", state, runner=runner,
+                              preconditions=_gate())
+    assert first["workflows"][en.WF_06]["action"] == "enroll"
+    enroll_calls = len(runner.enroll_calls())
+    again = en.enroll_episode(en.INTERVIEW_MODE, "C12", state, runner=runner,
+                              preconditions=_gate())
+    assert again["workflows"][en.WF_04]["action"] == "none"
+    assert again["workflows"][en.WF_06]["action"] == "none"
+    assert len(runner.enroll_calls()) == enroll_calls, "the same episode must not enroll twice"
+
+
+def test_the_same_episode_tag_trigger_is_not_applied_twice():
+    state = _tag_state()
+    runner = ScriptedRunner([{"id": "C13", "tags": list(STALE_TAGS)}])
+    first = en.enroll_episode(en.INTERVIEW_MODE, "C13", state, runner=runner,
+                              preconditions=_gate())
+    assert first["workflows"][en.WF_06]["action"] == "apply_tag"
+    again = en.enroll_episode(en.INTERVIEW_MODE, "C13", state, runner=runner,
+                              preconditions=_gate())
+    assert again["workflows"][en.WF_06]["action"] == "none"
+    assert again["verified"] is True
+    assert len(runner.tag_calls("add-tag")) == 1, "no second ready message for one episode"
 
 
 def test_self_test_passes():

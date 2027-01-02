@@ -12,11 +12,13 @@ Commands:
       Calls podcast_state.py invitation create, builds the guest link as the
       Command Center public address plus /guest/<token>, and hands the link to
       Convert and Flow by posting to the invite workflow's inbound webhook.
-  resend --invitation-id <id>
+  resend --invitation-id <id> [--guest-requested]
       Sends the same invitation again. The raw token is never stored, so a
       fresh token is minted for the same invitation with podcast_state.py
       invitation replace; the invitation content and the guest's progress are
-      kept.
+      kept. --guest-requested is the guest tapping Send it again: the 20 hour
+      reminder gap does not hold that one resend back, and at most one
+      guest-requested resend goes out every 5 minutes.
   replace --invitation-id <id>
       Makes a fresh link for an expired invitation and keeps the guest's
       progress (podcast_state.py invitation replace).
@@ -27,7 +29,8 @@ the printed reason says why:
   2. the contact has not opted out in Convert and Flow (contact DND, text or
      email);
   3. the last send was at least reminder_min_gap_hours ago, read from
-     config/voice-rules.json.
+     config/voice-rules.json. A guest-requested resend is exempt from this gap
+     and the 5 minute guest-requested limit holds in its place.
 
 The link is handed over only inside the webhook body. It is never saved in a
 contact field, never printed and never logged. The webhook address is read
@@ -78,6 +81,10 @@ PUBLIC_URL_VARS = ("CC_PUBLIC_URL", "MC_TENANT_PUBLIC_URL")
 DND_BLOCKED = ("active", "permanent")
 CHANNELS = ("sms", "email")
 GUEST_PATH = "/guest/"
+# Flood guard when the guest taps Send it again. Not a timing-table number and
+# not in config/voice-rules.json, so it lives here as a named constant; the
+# 20 hour reminder gap stays the config number for every other send.
+GUEST_RESEND_MIN_GAP_MINUTES = 5
 
 class InviteError(Exception):
     """An invitation run could not finish."""
@@ -368,13 +375,46 @@ def _sent_too_soon(invitation):
                 % (elapsed, gap_hours))
     return ""
 
-def _pre_send_refusal(client, invitation):
-    """The three checks from the card. Returns a reason, or empty when all pass."""
+def _guest_resend_too_soon(conn, invitation):
+    """The guest-requested limit: at most one guest-requested resend every
+    GUEST_RESEND_MIN_GAP_MINUTES. The previous guest-requested resend marked
+    the prior invitation row replaced, so its updated_at is when that resend
+    was sent."""
+    contact_id = _clean(invitation.get("contact_id"))
+    if conn is None or not contact_id:
+        return ""
+    try:
+        row = conn.execute(
+            "SELECT MAX(updated_at) AS at FROM podcast_invitations "
+            "WHERE contact_id = ? AND state = 'replaced'", (contact_id,)).fetchone()
+    except sqlite3.Error:
+        return ""
+    last = _parse_iso(row["at"] if row is not None else None)
+    if last is None:
+        return ""
+    elapsed = (_utcnow() - last).total_seconds() / 60.0
+    if elapsed < GUEST_RESEND_MIN_GAP_MINUTES:
+        return ("this guest's link was replaced %.1f minutes ago; at most one "
+                "guest-requested resend every %g minutes"
+                % (elapsed, GUEST_RESEND_MIN_GAP_MINUTES))
+    return ""
+
+def _pre_send_refusal(client, invitation, guest_requested=False, conn=None):
+    """The three checks from the card. Returns a reason, or empty when all pass.
+
+    guest_requested is the guest tapping Send it again: the 20 hour reminder
+    gap does not hold that one resend back, and the 5 minute guest-requested
+    limit takes its place."""
     if _clean(invitation.get("state")).lower() == "finished":
         return "the invitation is finished"
-    gap = _sent_too_soon(invitation)
-    if gap:
-        return gap
+    if guest_requested:
+        soon = _guest_resend_too_soon(conn, invitation)
+        if soon:
+            return soon
+    else:
+        gap = _sent_too_soon(invitation)
+        if gap:
+            return gap
     opted = _contact_opted_out(client, _clean(invitation.get("contact_id")))
     if opted:
         return opted
@@ -477,19 +517,20 @@ def cmd_create(args):
         conn.close()
     return _deliver("create", client, invitation, job, token, base, hook_url)
 
-def _requeue_and_deliver(action, invitation_id):
+def _requeue_and_deliver(action, invitation_id, guest_requested=False):
     base = _public_base_url()
     conn = _open_db()
     try:
         invitation = _invitation_row(conn, invitation_id)
         job = _job_row(conn, invitation.get("job_id"))
+        client = _make_client(job.get("location_id"))
+        hook_url = _invite_hook_url(client, invitation.get("product"))
+        # The three checks run against the named invitation BEFORE a fresh token
+        # is minted, so a finished invitation or a recent send changes nothing.
+        refusal = _pre_send_refusal(client, invitation,
+                                    guest_requested=guest_requested, conn=conn)
     finally:
         conn.close()
-    client = _make_client(job.get("location_id"))
-    hook_url = _invite_hook_url(client, invitation.get("product"))
-    # The three checks run against the named invitation BEFORE a fresh token is
-    # minted, so a finished invitation or a recent send changes nothing.
-    refusal = _pre_send_refusal(client, invitation)
     if refusal:
         _emit({"action": action, "status": "refused", "invitation_id": invitation_id,
                "contact_id": _clean(invitation.get("contact_id")),
@@ -508,7 +549,8 @@ def _requeue_and_deliver(action, invitation_id):
     return _deliver(action, client, fresh, job, token, base, hook_url)
 
 def cmd_resend(args):
-    return _requeue_and_deliver("resend", args.invitation_id)
+    return _requeue_and_deliver("resend", args.invitation_id,
+                                guest_requested=bool(getattr(args, "guest_requested", False)))
 
 def cmd_replace(args):
     return _requeue_and_deliver("replace", args.invitation_id)
@@ -530,6 +572,10 @@ def _build_parser():
     p_create.set_defaults(func=cmd_create)
     p_resend = sub.add_parser("resend", help="send the same invitation again")
     p_resend.add_argument("--invitation-id", required=True)
+    p_resend.add_argument("--guest-requested", dest="guest_requested",
+                          action="store_true",
+                          help="the guest tapped Send it again: skip the 20 hour "
+                               "reminder gap, at most one every 5 minutes")
     p_resend.set_defaults(func=cmd_resend)
     p_replace = sub.add_parser("replace", help="make a fresh link for an expired invitation")
     p_replace.add_argument("--invitation-id", required=True)
