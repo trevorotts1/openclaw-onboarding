@@ -2544,6 +2544,59 @@ def cmd_terminal_action(args) -> int:
     return EXIT_OK
 
 
+def _record_publish_timestamp(db_path: str, job_id: str, value: str) -> dict:
+    """Record a scheduled release time once so later steps know it is not live yet."""
+    cmd = [sys.executable, _state_writer(), "--db-path", db_path, "--json",
+           "output", "--job-id", job_id, "--field", "publish_timestamp",
+           "--value", value]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60,
+                              check=False)
+    except Exception as exc:  # noqa: BLE001 - fail closed
+        return {"recorded": False, "detail": "output could not run: %s" % exc}
+    if proc.returncode != EXIT_OK:
+        return {"recorded": False,
+                "detail": (proc.stderr or proc.stdout or "").strip()[:300]
+                          or "output exited %s" % proc.returncode}
+    try:
+        current = _load_job_row(_podcast_state(), db_path, job_id)
+    except Exception as exc:  # noqa: BLE001
+        return {"recorded": False, "detail": "readback failed: %s" % exc}
+    if str(current.get("publish_timestamp") or "") != value:
+        return {"recorded": False, "detail": "publish_timestamp did not read back"}
+    return {"recorded": True}
+
+
+def _run_share_kit(job_id: str, db_path: str) -> dict:
+    """Best-effort share kit after an episode is live; never blocks delivery."""
+    command = _boundary_command(
+        "PODCAST_SHARE_KIT_CMD",
+        [sys.executable, _script("share_kit.py")]) + [
+        "--job-id", job_id, "--db-path", db_path, "--json"]
+    try:
+        proc = subprocess.run(command, capture_output=True, text=True,
+                              timeout=600, check=False)
+    except Exception as exc:  # noqa: BLE001 - a kit failure never blocks delivery
+        return {"ok": False, "detail": "share kit could not run: %s" % exc}
+    public = None
+    if proc.stdout:
+        try:
+            public = json.loads(proc.stdout)
+        except ValueError:
+            public = None
+    out = {"ok": proc.returncode == EXIT_OK, "returncode": proc.returncode}
+    if isinstance(public, dict):
+        out["status"] = public.get("status")
+        out["disposition"] = public.get("disposition")
+        if public.get("contacts"):
+            out["contacts"] = public.get("contacts")
+        if public.get("error"):
+            out["error"] = public.get("error")
+    if not out["ok"]:
+        out["detail"] = (proc.stderr or proc.stdout or "").strip()[:300]
+    return out
+
+
 def cmd_next(args) -> int:
     ps = _podcast_state()
     db_path = args.db_path or ps.resolve_db_path()
@@ -2791,6 +2844,17 @@ def cmd_next(args) -> int:
                 print("NO NEXT STEP (job %s held before Step 15)" % args.job_id)
                 print("  %s" % blocked["note"])
             return EXIT_REFUSED
+        # Remember a future release time on the job row so later steps still
+        # know the episode is scheduled (the payload is purged at complete).
+        if not row.get("publish_timestamp"):
+            planned = _release_date_arg((payload or {}).get("publish_timestamp"))
+            planned_at = _parse_publish_time(planned)
+            if planned and planned_at is not None and planned_at > datetime.now(timezone.utc):
+                recorded_at = _record_publish_timestamp(db_path, args.job_id, planned)
+                if not recorded_at.get("recorded"):
+                    raise StepDriverError(
+                        "could not record the scheduled release time for job %s: %s"
+                        % (args.job_id, recorded_at.get("detail") or "unknown"))
 
     if step == 11 and product in _PRODUCTS_WITH_GUESTS:
         # F26: the guest's voice may only say what that guest told us. After
@@ -2821,6 +2885,12 @@ def cmd_next(args) -> int:
     if step in _BLEND_PROMPT_STEPS:
         blend_directive = _ensure_blend_directive(
             ps, db_path, args.job_id, row).get("blend_directive")
+    share_kit_result = None
+    if step == 18:
+        # The finished link and share kit go out once the episode is live
+        # (status complete, past any scheduled release). A share kit failure is
+        # reported and never blocks delivery.
+        share_kit_result = _run_share_kit(args.job_id, db_path)
     command = _emit_step_command(step, args.job_id, row, payload, flags,
                                  cast_size, db_path=args.db_path,
                                  blend_directive=blend_directive)
@@ -2838,6 +2908,8 @@ def cmd_next(args) -> int:
     }
     if standing_note:
         out["standing_check"] = standing_note
+    if share_kit_result is not None:
+        out["share_kit"] = share_kit_result
     if args.json:
         print(json.dumps(out, ensure_ascii=False))
     else:

@@ -566,3 +566,102 @@ def test_a_held_link_check_stops_delivery(tmp_path, monkeypatch):
     stages = [json.loads(line)["stage"]
               for line in log.read_text(encoding="utf-8").splitlines()]
     assert stages == ["link-check"]
+
+
+# --- (11) share kit once after live, every guest, never blocks delivery -----
+
+def _complete_job(tmp_path, publish_timestamp=None):
+    env = dict(os.environ, PODCAST_ENGINE_STATE_DIR=str(tmp_path / "state"))
+    payload = {"preset": "interview"}
+    if publish_timestamp:
+        payload["publish_timestamp"] = publish_timestamp
+    db, job = _create(tmp_path, payload=payload)
+    verdict = tmp_path / "verdict.json"
+    verdict.write_text(json.dumps({
+        "step": 9, "pass": True, "mechanical_pass": True, "judge_pass": True,
+        "tier1_failures": [], "rubric_failures": [], "fabrication_failed": False,
+        "rubric": _ten_scores(9)}), encoding="utf-8")
+    _state(db, "artifact", "--job-id", job, "--step", "9", "--kind",
+           "qc-verdict", "--file", verdict, env=env)
+    outputs = {
+        "episode_title": "T", "cover_image_url": "https://x/c.jpg",
+        "episode_package_url": "https://x/p", "episode_description": "x" * 800,
+        "speech_script_url": "https://x/s", "book_teaser_url": "https://x/t",
+        "mp3_media_url": "https://x/a.mp3", "podbean_permalink": "https://x/live",
+    }
+    if publish_timestamp:
+        outputs["publish_timestamp"] = publish_timestamp
+    for field, value in outputs.items():
+        _state(db, "output", "--job-id", job, "--field", field, "--value", value,
+               env=env)
+    for target in ("researching", "writing", "in_qc", "generating_art",
+                   "producing_audio", "publishing", "enrolling", "complete"):
+        _state(db, "advance", "--job-id", job, "--to", target, env=env)
+    return db, job
+
+
+def _fake_share(tmp_path):
+    log = tmp_path / "share.log"
+    fake = tmp_path / "fake_share.py"
+    fake.write_text(
+        "import json, os, sys\n"
+        "open(os.environ['FAKE_SHARE_LOG'], 'a', encoding='utf-8').write('called\\n')\n"
+        "if int(os.environ.get('FAKE_SHARE_RC', '0')):\n"
+        "    print(json.dumps({'status': 'error', 'error': 'share fields missing'}))\n"
+        "    sys.exit(int(os.environ.get('FAKE_SHARE_RC')))\n"
+        "print(json.dumps({'status': 'ok', 'disposition': 'created', "
+        "'contacts': ['contact-test']}))\n",
+        encoding="utf-8")
+    return log, fake
+
+
+def _run_complete_next(tmp_path, job, db, capsys):
+    import argparse
+    os.environ["PODCAST_ENGINE_STATE_DIR"] = str(tmp_path / "state")
+    try:
+        rc = d.cmd_next(argparse.Namespace(job_id=job, db_path=str(db), json=True))
+        return rc, json.loads(capsys.readouterr().out)
+    finally:
+        os.environ.pop("PODCAST_ENGINE_STATE_DIR", None)
+
+
+def test_share_kit_runs_after_the_episode_is_live(tmp_path, monkeypatch, capsys):
+    log, fake = _fake_share(tmp_path)
+    db, job = _complete_job(tmp_path)
+    monkeypatch.setenv("FAKE_SHARE_LOG", str(log))
+    monkeypatch.setenv("FAKE_SHARE_RC", "0")
+    monkeypatch.setenv("PODCAST_SHARE_KIT_CMD",
+                       "%s %s" % (shlex.quote(sys.executable), shlex.quote(str(fake))))
+    rc, out = _run_complete_next(tmp_path, job, db, capsys)
+    assert rc == d.EXIT_OK and out["step"] == 18
+    assert "delivery_report.py" in out["command"]
+    assert out["share_kit"]["ok"] is True
+    assert out["share_kit"]["disposition"] == "created"
+    assert log.read_text(encoding="utf-8").strip() == "called"
+
+
+def test_share_kit_failure_never_blocks_delivery(tmp_path, monkeypatch, capsys):
+    log, fake = _fake_share(tmp_path)
+    db, job = _complete_job(tmp_path)
+    monkeypatch.setenv("FAKE_SHARE_LOG", str(log))
+    monkeypatch.setenv("FAKE_SHARE_RC", "2")
+    monkeypatch.setenv("PODCAST_SHARE_KIT_CMD",
+                       "%s %s" % (shlex.quote(sys.executable), shlex.quote(str(fake))))
+    rc, out = _run_complete_next(tmp_path, job, db, capsys)
+    assert rc == d.EXIT_OK and out["step"] == 18
+    assert "delivery_report.py" in out["command"]
+    assert out["share_kit"]["ok"] is False
+    assert "share fields missing" in out["share_kit"]["error"]
+
+
+def test_scheduled_complete_episode_gets_no_share_kit_before_live(tmp_path, monkeypatch, capsys):
+    log, fake = _fake_share(tmp_path)
+    db, job = _complete_job(tmp_path, publish_timestamp="2031-01-01T00:00:00Z")
+    monkeypatch.setenv("FAKE_SHARE_LOG", str(log))
+    monkeypatch.setenv("FAKE_SHARE_RC", "0")
+    monkeypatch.setenv("PODCAST_SHARE_KIT_CMD",
+                       "%s %s" % (shlex.quote(sys.executable), shlex.quote(str(fake))))
+    rc, out = _run_complete_next(tmp_path, job, db, capsys)
+    assert rc == d.EXIT_OK and out["scheduled"] is True
+    assert out["step"] is None
+    assert not log.exists()
