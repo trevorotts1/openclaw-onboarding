@@ -2,10 +2,10 @@
 # =============================================================================
 # SKILL 58 - PODCAST PRODUCTION ENGINE :: confirm-podcast-snapshot.py unit tests
 # -----------------------------------------------------------------------------
-# Stdlib unittest only. No network: the live-touching functions
-# (run_dry_run_provision, and any n8n fetch) are never exercised here -- only the
-# pure registry/comparison/log-classification logic and the CLI's non-network
-# paths (registry-only check, --record-snapshot, malformed-registry handling).
+# Stdlib unittest only. No network: the live-touching function
+# (run_scratch_provision) is mocked, never exercised -- only the pure
+# registry/comparison/log-classification logic and the CLI's non-network paths
+# (registry-only check, --record-snapshot, --dry-run-provision, malformed registry).
 # Run:  python3 -m unittest 58-podcast-production-engine/scripts/tests/test_confirm_podcast_snapshot.py
 # =============================================================================
 """Deterministic tests for the GK-05/U67 podcast snapshot confirmation gate."""
@@ -249,9 +249,53 @@ class RecordSnapshotTest(unittest.TestCase):
         self.assertEqual(leftovers, [])
 
 
+class DryRunProvisionTests(unittest.TestCase):
+    """A dry-run option never sends a live request; only --provision-scratch does."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="confirm-podcast-snapshot-dryrun-test-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.path = os.path.join(self.tmp, "registry.json")
+        with open(self.path, "w", encoding="utf-8") as fh:
+            json.dump(_base_registry(current="v1"), fh)
+
+    def test_dry_run_provision_never_calls_the_live_request(self):
+        from unittest import mock
+        with mock.patch.object(CPS, "run_scratch_provision", side_effect=AssertionError("live call")), \
+             mock.patch.object(CPS.subprocess, "run", side_effect=AssertionError("live call")):
+            rc = CPS.main(["--registry", self.path, "--confirm-n8n-value", "IEmFFkIngiskcfJk9MH6",
+                           "--dry-run-provision"])
+        self.assertEqual(rc, 0)
+
+    def test_dry_run_provision_without_confirm_value_fails(self):
+        rc = CPS.main(["--registry", self.path, "--dry-run-provision"])
+        self.assertEqual(rc, 1)
+
+    def test_provision_scratch_needs_explicit_location(self):
+        from unittest import mock
+        with mock.patch.object(CPS, "run_scratch_provision", side_effect=AssertionError("live call")):
+            rc = CPS.main(["--registry", self.path, "--confirm-n8n-value", "IEmFFkIngiskcfJk9MH6",
+                           "--provision-scratch", "   "])
+        self.assertEqual(rc, 1)
+
+    def test_provision_scratch_calls_live_request_with_given_location(self):
+        from unittest import mock
+        fake = {"verdict": "PASS", "code_class": "2xx", "detail": "accepted"}
+        with mock.patch.object(CPS, "run_scratch_provision", return_value=fake) as called:
+            rc = CPS.main(["--registry", self.path, "--confirm-n8n-value", "IEmFFkIngiskcfJk9MH6",
+                           "--provision-scratch", "loc_explicit_test"])
+        self.assertEqual(rc, 0)
+        called.assert_called_once_with(location_id="loc_explicit_test")
+
+    def test_dry_run_and_provision_scratch_are_mutually_exclusive(self):
+        with self.assertRaises(SystemExit) as ctx:
+            CPS.main(["--registry", self.path, "--confirm-n8n-value", "IEmFFkIngiskcfJk9MH6",
+                      "--dry-run-provision", "--provision-scratch", "loc_explicit_test"])
+        self.assertNotEqual(ctx.exception.code, 0)
+
+
 class CliTest(unittest.TestCase):
-    """Exercises main() end-to-end for every NETWORK-FREE code path. --dry-run-provision
-    is intentionally never exercised here (it fires a live network call by design)."""
+    """Exercises main() end-to-end for every NETWORK-FREE code path."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="confirm-podcast-snapshot-cli-test-")
