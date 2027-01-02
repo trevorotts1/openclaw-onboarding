@@ -291,9 +291,12 @@ def _launch_pipeline(client, config, jk, base, verdict):
             controller_id=config.get("controller_id"),
             status="queued", notify_policy="silent", state_json=state_json)
         if st != 200 or not (resp or {}).get("ok"):
+            # The job was never started: never report it as accepted.
             verdict["operator_alert"] = emit_operator_alert(
                 "flow_create_failed", base, job=jk,
                 detail=(resp or {}).get("error"))
+            verdict["status"] = "flow_create_failed"
+            verdict["advance"] = False
             return
         flow = client._extract_flow(resp)
         fid = flow.get("flowId")
