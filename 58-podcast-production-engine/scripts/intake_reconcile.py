@@ -3,8 +3,9 @@
 
 Read-only Convert and Flow check. It lists submitted surveys for the client's
 location in the last --days days, keeps only surveys whose names start with
-"ZHC Podcast Intake", leaves out partial submissions, and matches each one to a
-job. When the check cannot finish it reports checked false and status unknown,
+"ZHC Podcast Intake" and are not marked as a backup, leaves out partial
+submissions, and matches each one to a job. When the check cannot finish it
+reports checked false and status unknown,
 carries last_success and last_confirmed_missing_count forward from the last
 result file, and writes no zero count.
 
@@ -18,6 +19,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import sys
@@ -25,6 +27,9 @@ import time
 import urllib.request
 
 SURVEY_PREFIX = "ZHC Podcast Intake"
+# F13 keeps dated backups named "<survey> - backup <date>"; a submission to a
+# backup copy is never an intake.
+BACKUP_NAME_RE = re.compile(r"back[\s._-]?up", re.IGNORECASE)
 SUBMISSIONS_OP = "surveys.submissions.list"
 SURVEYS_OP = "surveys.list"
 SUBMISSION_LIST_KEYS = ("submissions", "surveySubmissions", "survey_submissions")
@@ -754,6 +759,11 @@ def _row_partial_state(row):
     return False if clean else None
 
 
+def _backup_survey_name(name):
+    """True when the survey name marks it as a backup copy."""
+    return bool(BACKUP_NAME_RE.search(str(name or "")))
+
+
 def _survey_map(rows):
     mapping = {}
     for row in rows:
@@ -793,6 +803,8 @@ def _select_submissions(ctx, rows, window_start, now, now_s):
         if not name:
             return None, "survey name unreadable"
         if not name.strip().startswith(SURVEY_PREFIX):
+            continue
+        if _backup_survey_name(name):
             continue
         submitted = _row_submitted_time(row)
         if submitted is None:
