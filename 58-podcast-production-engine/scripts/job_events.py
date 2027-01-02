@@ -959,6 +959,19 @@ def _answers_saved(events_real, path, name, event, result, db_path,
             events_real, path, name, event, result,
             "%s; answers_state not set" % error, rc=1)
     speaker_id = _opt_str(speaker.get("speaker_id"))
+    # The guest's "How do you say your name?" answer travels in the event data
+    # and belongs on the guest's speaker record, the place the writer reads it.
+    hint = _event_data(event).get("pronunciation_hint")
+    hint = hint.strip() if isinstance(hint, str) else ""
+    if hint and _opt_str(speaker.get("pronunciation_hint")) != hint:
+        rc, out, err = _state_cmd(
+            db_path, ["speaker", "set", "--speaker-id", speaker_id,
+                      "--pronunciation-hint", hint])
+        if rc != 0:
+            return _record_failure(
+                events_real, path, name, event, result,
+                "podcast_state.py speaker set failed (exit %s): %s"
+                % (rc, _short(err or out, 160)), rc=rc)
     current = _opt_str(speaker.get("answers_state"))
     if current == "finished":
         # A late answers_saved never downgrades a finished interview.

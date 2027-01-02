@@ -8,6 +8,8 @@
 #      answers_saved and interview_finished create it once through
 #      podcast_state.py speaker add, and never for a contact that does not
 #      belong to the job.
+#   2. A non-empty pronunciation hint sent with answers_saved is saved on that
+#      guest's speaker record; a blank hint is not.
 # Run:  python3 -m unittest 58-podcast-production-engine/scripts/tests/test_guest_event_joins.py
 # =============================================================================
 """Deterministic tests for the guest event joins (audit fix 3)."""
@@ -155,6 +157,52 @@ class DuoGuestSpeakerTests(_EventCase):
         self.assertEqual(result["status"], "handled", result)
         rows = self._speakers()
         self.assertEqual([r["contact_id"] for r in rows], ["guest-contact-02"])
+        self.assertEqual(rows[0]["answers_state"], "saved")
+
+
+class PronunciationHintTests(_EventCase):
+    def test_answers_saved_saves_a_non_empty_pronunciation_hint(self):
+        self._job()
+        result, _code = JE.handle_file(
+            self.events,
+            self._event_file("ev-hint-1", "answers_saved", job_id="pj_duo",
+                             contact_id="guest-contact-01",
+                             data={"pronunciation_hint": "  Shah-nte  "}),
+            self.db)
+        self.assertEqual(result["status"], "handled", result)
+        rows = self._speakers()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["pronunciation_hint"], "Shah-nte")
+        self.assertEqual(rows[0]["answers_state"], "saved")
+
+    def test_blank_pronunciation_hint_is_not_saved(self):
+        self._job()
+        result, _code = JE.handle_file(
+            self.events,
+            self._event_file("ev-hint-blank", "answers_saved", job_id="pj_duo",
+                             contact_id="guest-contact-01",
+                             data={"pronunciation_hint": "   "}),
+            self.db)
+        self.assertEqual(result["status"], "handled", result)
+        self.assertIsNone(self._speakers()[0]["pronunciation_hint"])
+
+    def test_pronunciation_hint_updates_an_existing_guest_speaker_row(self):
+        self._job(contact_id="host-contact-01", product="roundtable")
+        self.conn.execute(
+            "INSERT INTO podcast_speakers (speaker_id, job_id, contact_id, "
+            "speaker_index, role) VALUES ('spk_rt_guest', 'pj_duo', "
+            "'guest-contact-02', 1, 'guest')")
+        result, _code = JE.handle_file(
+            self.events,
+            self._event_file("ev-hint-rt", "answers_saved", job_id="pj_duo",
+                             contact_id="guest-contact-02",
+                             data={"pronunciation_hint": "Bee-ah-trice"}),
+            self.db)
+        self.assertEqual(result["status"], "handled", result)
+        rows = self._speakers()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["speaker_id"], "spk_rt_guest")
+        self.assertEqual(rows[0]["pronunciation_hint"], "Bee-ah-trice")
         self.assertEqual(rows[0]["answers_state"], "saved")
 
 
