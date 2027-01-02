@@ -66,14 +66,17 @@ Inbound webhook signature verification (HMAC-SHA256):
 """
 
 import argparse
+import fcntl
 import hashlib
 import hmac
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -133,6 +136,20 @@ MIC_SCREENS = ("voice", "answer")
 JOB_EVENTS_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                  "..", "job_events.py")
 EVENT_HANDLE_TIMEOUT_SECONDS = 900
+
+# Duo guest invitation at survey intake (audit fix 30). A Duo interview survey
+# makes its one interview invitation with guest_invite.py create right after
+# the job and its stored payload exist, the way group_record.py invites a
+# Roundtable guest.
+GUEST_INVITE_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                   "..", "guest_invite.py")
+DUO_PRODUCT = "duo"
+INTERVIEW_MODE = "interview_style_podcast"
+INTERVIEW_PURPOSE = "interview"
+# Invitation states that are live and already delivered or answered: a repeat
+# reuses the invitation and never sends a second message.
+INVITE_LIVE_STATES = ("sent", "opened", "finished")
+GUEST_INVITE_TIMEOUT_SECONDS = 180
 
 MAX_PAYLOAD_BYTES_DEFAULT = 512000
 MAX_FIELD_CHARS_DEFAULT = 20000
@@ -428,15 +445,254 @@ def _bridge_to_sqlite(jk, canonical, base, config):
     return True, str(job_id)
 
 
-def _events_dir():
-    """Events folder beside the job database, resolved like podcast_state.resolve_db_path()."""
+def _db_path():
+    """The job database path, resolved like podcast_state.resolve_db_path()."""
     explicit = os.environ.get("PODCAST_DB_PATH")
     if explicit:
-        db_path = os.path.abspath(os.path.expanduser(explicit))
+        return os.path.abspath(os.path.expanduser(explicit))
+    return os.path.join(os.path.expanduser("~"), ".openclaw", "podcast-engine",
+                        "podcast-engine.db")
+
+
+def _events_dir():
+    """Events folder beside the job database, resolved like podcast_state.resolve_db_path()."""
+    return os.path.join(os.path.dirname(_db_path()), EVENT_FOLDER_NAME)
+
+
+# ---------------------------------------------------------------------------
+# Duo guest invitation at survey intake (audit fix 30)
+# ---------------------------------------------------------------------------
+
+def _short_detail(text, limit=300):
+    return " ".join(str(text or "").split())[:limit]
+
+
+def _guest_invite_module():
+    """guest_invite.py as a module, imported the way group_record.py imports it
+    for its Roundtable switch read."""
+    scripts_dir = os.path.dirname(os.path.abspath(GUEST_INVITE_SCRIPT))
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import guest_invite
+    return guest_invite
+
+
+def _ro_rows(db_path, sql, params=()):
+    """Read rows from the job database read only (podcast_state.py stays its
+    sole writer). None when the database cannot be read."""
+    if not os.path.isfile(db_path):
+        return None
+    uri = "file:%s?mode=ro" % urllib.parse.quote(os.path.abspath(db_path))
+    conn = None
+    try:
+        conn = sqlite3.connect(uri, uri=True, timeout=30.0)
+        conn.row_factory = sqlite3.Row
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+    except sqlite3.Error:
+        return None
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _invitation_job(db_path, job_id):
+    rows = _ro_rows(db_path,
+                    "SELECT job_id, contact_id, location_id, product, mode "
+                    "FROM podcast_jobs WHERE job_id = ?", (job_id,))
+    return rows[0] if rows else None
+
+
+def _interview_invitations(db_path, job_id, contact_id):
+    return _ro_rows(db_path,
+                    "SELECT invitation_id, contact_id, state FROM podcast_invitations "
+                    "WHERE job_id = ? AND contact_id = ? AND purpose = ? "
+                    "ORDER BY created_at DESC, invitation_id DESC",
+                    (job_id, contact_id, INTERVIEW_PURPOSE))
+
+
+def _duo_switch(location_id):
+    """(state, detail): "on", "off" or "error".
+
+    Duo's switch is the podcast_guest_invite_hook_url custom value, the way
+    Roundtable's is podcast_roundtable_invite_hook_url (group_record._roundtable_switch):
+    the template ships the placeholder and setup writes a real address only for
+    a client that uses Podcast Duo. Missing or placeholder is off, so the intake
+    behaves as before; a read failure is an error, treated as a failed send."""
+    try:
+        guest_invite = _guest_invite_module()
+    except Exception as exc:  # noqa: BLE001 - report the class only
+        return "error", "guest_invite.py could not be loaded: %s" % type(exc).__name__
+    try:
+        client = guest_invite._make_client(location_id)
+        value = guest_invite._custom_value(client, guest_invite.HOOK_CUSTOM_VALUE)
+    except Exception as exc:  # noqa: BLE001 - a read failure is not off
+        return "error", "Duo switch check failed: %s" % _short_detail(exc, 200)
+    if not value or guest_invite.PLACEHOLDER_VALUE in value.upper():
+        return "off", ("Duo is off: %s is missing or holds the placeholder"
+                       % guest_invite.HOOK_CUSTOM_VALUE)
+    return "on", ""
+
+
+def _run_guest_invite(argv, db_path):
+    """Run guest_invite.py against the job database and read its one JSON
+    answer, the way group_record.py's _run_script does: exit 0 sent, 2 refused
+    by a pre-send check, other failed. Returns (exit_code, payload or None,
+    detail)."""
+    if not os.path.isfile(GUEST_INVITE_SCRIPT):
+        return 127, None, "guest_invite.py is missing"
+    env = dict(os.environ)
+    env["PODCAST_DB_PATH"] = db_path
+    cmd = [sys.executable or "python3", GUEST_INVITE_SCRIPT] + [str(a) for a in argv]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=GUEST_INVITE_TIMEOUT_SECONDS, env=env)
+    except subprocess.TimeoutExpired:
+        return 124, None, "guest_invite.py timed out"
+    except OSError as exc:
+        return 126, None, "guest_invite.py could not start: %s" % type(exc).__name__
+    payload = _parse_json_stdout(proc.stdout)
+    detail = ""
+    if proc.returncode != 0:
+        if isinstance(payload, dict):
+            detail = payload.get("error") or payload.get("reason") or ""
+        detail = _short_detail(detail or ("exit %d" % proc.returncode))
+    return proc.returncode, payload, detail
+
+
+def _duo_invitation_lock(db_path, job_id):
+    """Non-blocking exclusive lock for one job's Duo invitation step.
+
+    Held from the first read through the guest_invite.py call so two
+    deliveries of the same job can never both invite; the OS releases it if
+    the worker dies. The file name is a digest of the job ID only. Returns
+    (fd, why): why is "" on success, busy or error otherwise.
+    """
+    key = hashlib.sha256(str(job_id).encode("utf-8")).hexdigest()[:24]
+    path = os.path.join(os.path.dirname(os.path.abspath(db_path)),
+                        ".duo-invite-%s.lock" % key)
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        return None, "error"
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        return None, "busy"
+    return fd, ""
+
+
+def _duo_invitation(job_id):
+    """Make, finish or reuse the one interview invitation for a Duo interview
+    job. Returns None when the job is not a Duo interview job, else a small
+    result dict with action already_invited, sent, resent, refused, off or
+    failed.
+
+    One exclusive lock per job is held from the first read through the end of
+    the guest_invite.py call, and the invitations are read under it, so two
+    deliveries of the same event at once send one link. A delivery that finds
+    the lock taken leaves the invitation to the holding delivery and answers
+    already_invited, as a repeat does. A live invitation (sent, opened,
+    finished) is reused: no second invitation and no second message. An
+    undelivered invitation (state created: its send failed) is finished with
+    guest_invite.py resend. Otherwise guest_invite.py create makes the
+    invitation. The opt-out, finished and time checks and the delivery all
+    stay in guest_invite.py."""
+    db_path = _db_path()
+    lock_fd, why = _duo_invitation_lock(db_path, job_id)
+    if why:
+        job = _invitation_job(db_path, job_id)
+        if job is None \
+                or _product_value(job.get("product")) != DUO_PRODUCT \
+                or str(job.get("mode") or "").strip() != INTERVIEW_MODE:
+            return None
+        if why == "busy":
+            return {"action": "already_invited"}
+        return {"action": "failed",
+                "detail": "the Duo invitation lock could not be taken"}
+    try:
+        return _duo_invitation_under_lock(job_id, db_path)
+    finally:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        try:
+            os.close(lock_fd)
+        except OSError:
+            pass
+
+
+def _duo_invitation_under_lock(job_id, db_path):
+    """The invitation read and make/resend, under the job's exclusive lock."""
+    job = _invitation_job(db_path, job_id)
+    if job is None:
+        return None
+    if _product_value(job.get("product")) != DUO_PRODUCT \
+            or str(job.get("mode") or "").strip() != INTERVIEW_MODE:
+        return None
+    contact_id = str(job.get("contact_id") or "").strip()
+    location_id = str(job.get("location_id") or "").strip()
+    if not contact_id or not location_id:
+        return {"action": "failed", "detail": "the job has no guest contact or location"}
+    invitations = _interview_invitations(db_path, job_id, contact_id)
+    if invitations is None:
+        return {"action": "failed", "detail": "the job database could not be read"}
+    latest = invitations[0] if invitations else None
+    latest_state = str(latest.get("state") or "").strip().lower() if latest else ""
+    if latest is not None and latest_state in INVITE_LIVE_STATES:
+        return {"action": "already_invited",
+                "invitation_id": str(latest.get("invitation_id") or ""),
+                "state": latest_state}
+    switch, detail = _duo_switch(location_id)
+    if switch == "off":
+        return {"action": "off", "detail": detail}
+    if switch != "on":
+        return {"action": "failed", "detail": detail}
+    if latest is not None and latest_state == "created":
+        argv = ["resend", "--invitation-id", str(latest.get("invitation_id") or "")]
     else:
-        db_path = os.path.join(os.path.expanduser("~"), ".openclaw", "podcast-engine",
-                               "podcast-engine.db")
-    return os.path.join(os.path.dirname(db_path), EVENT_FOLDER_NAME)
+        argv = ["create", "--job-id", job_id, "--contact-id", contact_id,
+                "--purpose", INTERVIEW_PURPOSE]
+    rc, payload, detail = _run_guest_invite(argv, db_path)
+    payload = payload if isinstance(payload, dict) else {}
+    if rc == 0:
+        return {"action": "resent" if argv[0] == "resend" else "sent",
+                "invitation_id": str(payload.get("invitation_id") or ""),
+                "state": str(payload.get("status") or "") or "sent"}
+    if rc == 2:
+        return {"action": "refused",
+                "invitation_id": str(payload.get("invitation_id") or ""),
+                "detail": _short_detail(payload.get("reason") or detail)}
+    return {"action": "failed",
+            "invitation_id": str(payload.get("invitation_id") or ""),
+            "detail": detail or ("guest_invite.py %s exited %d" % (argv[0], rc))}
+
+
+def _run_duo_invitation(job_id, base, verdict):
+    """The Duo invitation step after the survey job is bridged. The job row
+    decides (product Duo, interview mode), so Basic, Personal and Roundtable
+    jobs and the test-gated canary never invite. A failed make or send leaves
+    the survey and the job saved, records the problem for the operator, and a
+    later delivery of the same event finishes it."""
+    if not job_id:
+        return
+    try:
+        result = _duo_invitation(str(job_id))
+    except Exception as exc:  # noqa: BLE001 - never break the fast-ACK
+        result = {"action": "failed", "detail": "unexpected error: %s" % type(exc).__name__}
+    if result is None:
+        return
+    verdict["duo_invitation"] = result
+    if result.get("action") == "failed":
+        try:
+            verdict["operator_alert"] = emit_operator_alert(
+                "duo_invitation_failed", base, job=str(job_id), detail=result.get("detail"))
+        except Exception:  # noqa: BLE001 - an alert write never fails the intake
+            pass
 
 
 def _event_envelope(body):
@@ -824,6 +1080,8 @@ def handle(body, config, tables=None, client=None):
             _short_circuit_flow(client, config,
                                 {"podcast_webhook_terminal": "duplicate",
                                  "job_key": legacy_jk}, base, verdict)
+            if initial_state != "test" and legacy_record.get("state") != "test":
+                _run_duo_invitation(legacy_record.get("sqlite_job_id"), base, verdict)
             return verdict
     try:
         claim = ledger.dedup_claim(jk, canonical, state=initial_state,
@@ -843,6 +1101,10 @@ def handle(body, config, tables=None, client=None):
         _short_circuit_flow(client, config,
                             {"podcast_webhook_terminal": "duplicate", "job_key": jk},
                             base, verdict)
+        # A repeated webhook, an operator retry or a later delivery of the same
+        # Duo event reuses the live invitation or finishes an undelivered one.
+        if initial_state != "test" and claim["record"].get("state") != "test":
+            _run_duo_invitation(claim["record"].get("sqlite_job_id"), base, verdict)
         return verdict
 
     # A fresh accept (or operator-sanctioned retry of a failed job).
@@ -880,6 +1142,9 @@ def handle(body, config, tables=None, client=None):
                             {"podcast_webhook_terminal": "bridge_failed", "job_key": jk},
                             base, verdict, waiting=True, current_step="bridge_failed")
         return verdict
+    # Right after the job and its stored payload exist: a Duo interview job
+    # gets its one guest invitation. (The test-gated canary returned above.)
+    _run_duo_invitation(verdict.get("job_id"), base, verdict)
     _launch_pipeline(client, config, jk, base, verdict)
     return verdict
 
