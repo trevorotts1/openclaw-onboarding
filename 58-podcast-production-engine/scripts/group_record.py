@@ -1059,7 +1059,7 @@ def cmd_preview(args):
     else:
         included = [_cast_entry(i, sp, finished) for i, sp in enumerate(ready, start=1)]
         missed_out = [_missed_entry(sp) for sp in missed]
-    min_guests = _positive_int(group.get("min_guests"))
+    min_guests = _required_ready_guests(group)
     deadline = _parse_ts(group.get("deadline_at"))
     out = {
         "ok": True,
@@ -1076,7 +1076,7 @@ def cmd_preview(args):
         "guest_count": len(guests),
         "ready_count": len(ready),
         "can_start": (state == STATE_OPEN and not frozen
-                      and min_guests > 0 and len(ready) >= min_guests),
+                      and len(ready) >= min_guests),
         "included": included,
         "missed": missed_out,
         "now": _iso(now),
