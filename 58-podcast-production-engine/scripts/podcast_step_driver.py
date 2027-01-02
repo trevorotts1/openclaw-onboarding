@@ -413,19 +413,78 @@ def _speaker_rows(ps, db_path: str, job_id: str) -> list:
     return [dict(r) for r in rows]
 
 
+def _load_voice_rules() -> dict:
+    """config/voice-rules.json voice_rules numbers, or {} when unreadable."""
+    try:
+        data = json.loads((_SKILL_ROOT / "config" / "voice-rules.json")
+                          .read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    block = data.get("podcast_engine", {}).get("voice_rules", {}) if isinstance(data, dict) else {}
+    return block if isinstance(block, dict) else {}
+
+
+def _roundtable_min_guests() -> int:
+    value = _load_voice_rules().get("roundtable_min_guests")
+    return value if isinstance(value, int) and value > 0 else 2
+
+
+def _required_guest_count(product: str) -> int:
+    """Included guests a guest product needs: Duo one, Roundtable its launch floor."""
+    if product == "duo":
+        return 1
+    if product == "roundtable":
+        return _roundtable_min_guests()
+    return 0
+
+
+def _required_cast_size(product: str) -> int:
+    """Host plus the required included guests."""
+    return 1 + _required_guest_count(product)
+
+
+def _included_guest_rows(ps, db_path: str, job_id: str) -> list:
+    """Speaker rows for included guests on the job."""
+    return [speaker for speaker in _speaker_rows(ps, db_path, job_id)
+            if str(speaker.get("role") or "").strip().lower() == "guest"
+            and _truthy(speaker.get("included"))]
+
+
 def _cast_size(ps, db_path: str, job_id: str, row: dict) -> int:
-    """Cast size is the number of speakers marked as included, or 1 for basic."""
+    """Cast size is the host plus every included guest speaker, or 1 for basic."""
     product = _job_product(row)
     if product == "basic":
         return 1
     if ps is None or not db_path:
         return 0
-    return sum(1 for speaker in _speaker_rows(ps, db_path, job_id)
-               if _truthy(speaker.get("included")))
+    return 1 + len(_included_guest_rows(ps, db_path, job_id))
 
 
-def _included_guest_not_ready(ps, db_path: str, job_id: str) -> bool:
-    """True when any included guest on the job has no ready voice sample."""
+def _cast_gate_problem(ps, db_path: str, job_id: str, product: str) -> str:
+    """A plain reason a guest-product cast cannot render yet, or '' when ready."""
+    if product not in _PRODUCTS_WITH_GUESTS:
+        return ""
+    guests = _included_guest_rows(ps, db_path, job_id)
+    need = _required_guest_count(product)
+    if len(guests) < need:
+        return (
+            "%s needs the host and at least %d included guest speaker%s before "
+            "audio; only %d included guest speaker row%s exist, so the episode "
+            "would render with one voice"
+            % (product, need, "" if need == 1 else "s", len(guests),
+               "" if len(guests) == 1 else "s"))
+    waiting = [g for g in guests
+               if str(g.get("sample_state") or "none").strip().lower() != "ready"]
+    if waiting:
+        return ("%d of %d included guest voice sample%s not ready"
+                % (len(waiting), len(guests), "" if len(waiting) == 1 else "s"))
+    return ""
+
+
+def _included_guest_not_ready(ps, db_path: str, job_id: str, product: str = "") -> bool:
+    """True when any needed included guest on the job has no ready voice sample."""
+    if product and product in _PRODUCTS_WITH_GUESTS:
+        return bool(_cast_gate_problem(ps, db_path, job_id, product))
     for speaker in _speaker_rows(ps, db_path, job_id):
         if str(speaker.get("role") or "").strip().lower() != "guest":
             continue
@@ -463,19 +522,27 @@ def _gate_state(ps, db_path: str, job_id: str, row: dict, product: str) -> dict:
     """The job's gate after the duo/roundtable voice gate check."""
     gate = str(row.get("gate") or _GATE_NONE).strip() or _GATE_NONE
     note = ""
-    if (product in _PRODUCTS_WITH_GUESTS and gate == _GATE_NONE
-            and str(row.get("status") or "") in _VOICE_GATE_STATUSES
-            and _included_guest_not_ready(ps, db_path, job_id)):
-        recorded = _set_job_gate(ps, db_path, job_id, _GATE_WAITING_VOICE)
-        gate = _GATE_WAITING_VOICE
-        if not recorded.get("recorded"):
-            note = ("gate waiting_voice could not be recorded: %s"
-                    % (recorded.get("detail") or "unknown"))
+    if (product in _PRODUCTS_WITH_GUESTS
+            and str(row.get("status") or "") in _VOICE_GATE_STATUSES):
+        problem = _cast_gate_problem(ps, db_path, job_id, product)
+        if gate == _GATE_NONE and problem:
+            recorded = _set_job_gate(ps, db_path, job_id, _GATE_WAITING_VOICE)
+            gate = _GATE_WAITING_VOICE
+            note = problem
+            if not recorded.get("recorded"):
+                note = ("%s; gate waiting_voice could not be recorded: %s"
+                        % (problem, recorded.get("detail") or "unknown"))
+        elif gate == _GATE_WAITING_VOICE and problem:
+            note = problem
     return {"gate": gate, "note": note}
 
 
 def _gate_status_out(job_id: str, row: dict, gate: str, note: str = "") -> dict:
     """Short JSON status for a job paused at a gate. No step is emitted."""
+    text = ("job waits at gate %s; no step is emitted until the gate is "
+            "cleared" % gate)
+    if note:
+        text = "%s: %s" % (text, note)
     out = {
         "job_id": job_id,
         "status": row.get("status"),
@@ -483,8 +550,7 @@ def _gate_status_out(job_id: str, row: dict, gate: str, note: str = "") -> dict:
         "step": None,
         "done": False,
         "command": None,
-        "note": ("job waits at gate %s; no step is emitted until the gate is "
-                 "cleared" % gate),
+        "note": text,
     }
     if note:
         out["gate_note"] = note
@@ -841,9 +907,17 @@ def _emit_step_command(step: int | str, job_id: str, row: dict, payload: dict,
 
     if step == 11:
         product = _job_product(row)
-        size = int(cast_size) if cast_size is not None else (
-            1 if product == "basic" else 0)
-        if product in _PRODUCTS_WITH_GUESTS and size >= 2:
+        if product in _PRODUCTS_WITH_GUESTS:
+            need = _required_cast_size(product)
+            size = int(cast_size) if cast_size is not None else 0
+            if size < need:
+                raise StepDriverError(
+                    "refusing to render a %s episode with one voice: needs the "
+                    "host and at least %d included guest speaker%s (%d speaker%s), "
+                    "only %d available. Add the missing included guest speaker "
+                    "row(s) and ready voice sample(s); no paid audio was requested."
+                    % (product, need - 1, "" if need == 2 else "s", need,
+                       "" if need == 2 else "s", size))
             # F26: a two or more voice episode renders each turn in its own
             # voice. The multi voice wrapper takes the dialogue file, the
             # host's saved voice id for speaker 0, then the job id.
