@@ -87,6 +87,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 # The driver's sibling module podcast_state.py is the engine's SOLE writer and
@@ -462,6 +463,66 @@ def _length_band_words(product: str, cast_size=None) -> tuple:
 
 def _fmt_minutes(minutes: float) -> str:
     return str(int(minutes)) if float(minutes).is_integer() else ("%.1f" % minutes)
+
+
+# The survey's publish_timestamp forms (mapper _TS_FORMATS) plus ISO 8601.
+_RELEASE_DATE_FORMATS = (
+    "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%d %H:%M", "%Y-%m-%d", "%m/%d/%Y %H:%M", "%m/%d/%Y", "%d/%m/%Y",
+)
+
+
+def _parse_publish_time(value):
+    """A publish_timestamp as an aware UTC datetime, or None."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        if text.isdigit():
+            return datetime.fromtimestamp(int(text), tz=timezone.utc)
+        iso = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
+        try:
+            dt = datetime.fromisoformat(iso)
+        except ValueError:
+            dt = None
+            for fmt in _RELEASE_DATE_FORMATS:
+                try:
+                    dt = datetime.strptime(text, fmt)
+                    break
+                except ValueError:
+                    dt = None
+            if dt is None:
+                return None
+        if dt.tzinfo is None:
+            dt = dt.astimezone()  # a naive release time is box local, like the publish shell
+        return dt.astimezone(timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _release_date_arg(value) -> str:
+    """The --release-date value for podbean_publish.sh, or '' when absent."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if text.isdigit():
+        return text
+    parsed = _parse_publish_time(text)
+    if parsed is not None:
+        return parsed.isoformat(timespec="seconds")
+    return text
+
+
+def _scheduled_live_at(row: dict, payload: dict | None = None):
+    """UTC datetime a scheduled episode goes live when that time is still ahead."""
+    candidates = [row.get("publish_timestamp")]
+    if payload:
+        candidates.append(payload.get("publish_timestamp"))
+    for value in candidates:
+        dt = _parse_publish_time(value)
+        if dt is not None and dt > datetime.now(timezone.utc):
+            return dt
+    return None
 
 
 def _speaker_rows(ps, db_path: str, job_id: str) -> list:
@@ -931,6 +992,11 @@ def _current_step(ps, db_path, job_id, row, flags=None) -> int | str | None:
             return 14  # store media not yet done
         if flags.get("publish_podbean") is True and not row.get("podbean_permalink"):
             return 15  # publish not yet done
+        if flags.get("publish_podbean") is True:
+            payload = (_load_payload(ps, db_path, job_id)
+                       if ps is not None and db_path else None)
+            if _scheduled_live_at(row, payload) is not None:
+                return None  # scheduled release: steps 16 onward wait for its time
         if flags.get("link_back") is True and (ps is None or not _receipt_complete(ps, db_path, job_id, 16)):
             return 16  # everything else done -> link back
         return None  # preset requires no further publishing-block step
@@ -1209,11 +1275,26 @@ def _emit_step_command(step: int | str, job_id: str, row: dict, payload: dict,
             show_arg = " --show-name %s" % shlex.quote(show)
         else:
             speaker = ""
+        extra = ""
+        release_date = _release_date_arg(pl.get("publish_timestamp"))
+        if release_date:
+            extra += " --release-date %s" % shlex.quote(release_date)
+        episode_type = str(pl.get("episode_type") or "").strip().lower()
+        if episode_type in ("full", "trailer", "bonus"):
+            extra += " --episode-type %s" % shlex.quote(episode_type)
+        # The content rating reaches the publish command only when it differs
+        # from the clean default podbean_publish.sh already assumes.
+        # shortcut: the publish script in this base has no --explicit option and
+        # defaults clean; add the matching --explicit option in podbean_publish.sh
+        # so explicit surveys publish instead of being refused.
+        explicit = str(pl.get("explicit") or "").strip().lower()
+        if explicit == "explicit":
+            extra += " --explicit %s" % shlex.quote(explicit)
         return (
             "%s --title \"%s\" --audio-url \"<mp3_media_url>\" "
-            "--image-url \"<cover_image_url>\" --description \"<episode_description>\"%s "
+            "--image-url \"<cover_image_url>\" --description \"<episode_description>\"%s%s "
             "--job-id %s --mode %s%s"
-            % (base, title, speaker, job_id, shlex.quote(mode), show_arg)
+            % (base, title, speaker, extra, job_id, shlex.quote(mode), show_arg)
         )
 
     if step == 16:
@@ -2515,6 +2596,34 @@ def cmd_next(args) -> int:
 
     current = _current_step(ps, db_path, args.job_id, row, flags)
     step = _next_step(ps, db_path, args.job_id, row, current)
+
+    scheduled_at = (_scheduled_live_at(row, payload)
+                    if flags.get("publish_podbean") is True else None)
+    if scheduled_at is not None and status in ("publishing", "enrolling", "complete"):
+        if status != "publishing" or step not in (12, "12.5", 13, 14, 15):
+            goes_live = scheduled_at.isoformat(timespec="seconds")
+            note = (
+                "job %s has a scheduled release that goes live at %s; it is not "
+                "treated as live until then, so no link-back, delivery or share "
+                "kit step is emitted before its time."
+                % (args.job_id, goes_live))
+            out = {
+                "job_id": args.job_id,
+                "status": status,
+                "step": None,
+                "name": None,
+                "done": False,
+                "command": None,
+                "scheduled": True,
+                "goes_live_at": goes_live,
+                "note": note,
+            }
+            if args.json:
+                print(json.dumps(out, ensure_ascii=False))
+            else:
+                print("NO NEXT STEP (job %s is scheduled for %s)" % (args.job_id, goes_live))
+                print("  %s" % note)
+            return EXIT_OK
 
     if step is None:
         # A held, blocked-on-standing, or failed job carries NO step: report the

@@ -361,3 +361,84 @@ def test_personal_terminal_action_appends_the_sheet_row(tmp_path, capsys):
     assert len(sheets) == 1
     lines = sheets[0].read_text(encoding="utf-8").strip().splitlines()
     assert len(lines) == 2 and "vulnerable" in lines[1]
+
+
+# --- (9) release date, episode type, explicit reach the publish command -----
+
+def test_step_fifteen_passes_release_date_episode_type_and_explicit():
+    row = {"mode": "interview_style_podcast", "episode_title": "T",
+           "style": "vulnerable", "product": "basic"}
+    cmd = d._emit_step_command(15, "pj_1", row, {
+        "show_name": "Show", "first_name": "Ann",
+        "publish_timestamp": "2031-03-04T09:30:00Z",
+        "episode_type": "bonus", "explicit": "explicit"}, {}, cast_size=1)
+    assert "--release-date 2031-03-04T09:30:00+00:00" in cmd
+    assert "--episode-type bonus" in cmd
+    assert "--explicit explicit" in cmd
+
+
+def test_step_fifteen_normalises_the_survey_date_and_keeps_clean_default():
+    row = {"mode": "personal_podcast_style", "episode_title": "T",
+           "style": "vulnerable", "product": "basic"}
+    cmd = d._emit_step_command(15, "pj_1", row, {
+        "publish_timestamp": "11/01/2026", "episode_type": "full",
+        "explicit": "clean"}, {}, cast_size=1)
+    assert "--release-date 2026-11-01T" in cmd
+    assert "--episode-type full" in cmd
+    assert "--explicit" not in cmd
+
+
+def _scheduled_publishing_job(tmp_path, publish_timestamp):
+    env = dict(os.environ, PODCAST_ENGINE_STATE_DIR=str(tmp_path / "state"))
+    db, job = _create(tmp_path, payload={
+        "preset": "interview", "publish_timestamp": publish_timestamp})
+    verdict = tmp_path / "verdict.json"
+    verdict.write_text(json.dumps({
+        "step": 9, "pass": True, "mechanical_pass": True, "judge_pass": True,
+        "tier1_failures": [], "rubric_failures": [], "fabrication_failed": False,
+        "rubric": _ten_scores(9)}, indent=2), encoding="utf-8")
+    _state(db, "artifact", "--job-id", job, "--step", "9", "--kind",
+           "qc-verdict", "--file", verdict, env=env)
+    outputs = {
+        "episode_title": "T", "cover_image_url": "https://x/c.jpg",
+        "episode_package_url": "https://x/p", "episode_description": "x" * 800,
+        "speech_script_url": "https://x/s", "book_teaser_url": "https://x/t",
+        "mp3_media_url": "https://x/a.mp3", "podbean_permalink": "https://x/live",
+    }
+    for field, value in outputs.items():
+        _state(db, "output", "--job-id", job, "--field", field, "--value", value,
+               env=env)
+    for target in ("researching", "writing", "in_qc", "generating_art",
+                   "producing_audio", "publishing"):
+        _state(db, "advance", "--job-id", job, "--to", target, env=env)
+    return db, job, env
+
+
+def test_scheduled_episode_is_not_live_before_its_time(tmp_path, capsys):
+    import argparse
+    db, job, env = _scheduled_publishing_job(tmp_path, "2031-01-01T00:00:00Z")
+    os.environ["PODCAST_ENGINE_STATE_DIR"] = str(tmp_path / "state")
+    try:
+        rc = d.cmd_next(argparse.Namespace(job_id=job, db_path=str(db), json=True))
+        out = json.loads(capsys.readouterr().out)
+    finally:
+        os.environ.pop("PODCAST_ENGINE_STATE_DIR", None)
+    assert rc == d.EXIT_OK
+    assert out["step"] is None and out["command"] is None
+    assert out["scheduled"] is True
+    assert out["goes_live_at"].startswith("2031-01-01")
+    assert "not treated as live" in out["note"]
+
+
+def test_a_release_time_in_the_past_is_live_and_gets_step_sixteen(tmp_path, capsys):
+    import argparse
+    db, job, env = _scheduled_publishing_job(tmp_path, "2020-01-01T00:00:00Z")
+    os.environ["PODCAST_ENGINE_STATE_DIR"] = str(tmp_path / "state")
+    try:
+        rc = d.cmd_next(argparse.Namespace(job_id=job, db_path=str(db), json=True))
+        out = json.loads(capsys.readouterr().out)
+    finally:
+        os.environ.pop("PODCAST_ENGINE_STATE_DIR", None)
+    assert rc == d.EXIT_OK
+    assert out["step"] == 16
+    assert "link-back" in out["command"]
