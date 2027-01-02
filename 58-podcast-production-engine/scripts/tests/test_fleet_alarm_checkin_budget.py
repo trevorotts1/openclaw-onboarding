@@ -65,7 +65,7 @@ class FleetAlarmCheckinBudgetTest(unittest.TestCase):
         self.assertIsNone(err)
         total = sum(float(t["timeout_seconds"]) for t in self.tasks)
         self.assertGreaterEqual(cfg["task_budget_seconds"], total + 1)
-        self.assertEqual(cfg["task_budget_seconds"], 1111)
+        self.assertEqual(cfg["task_budget_seconds"], 1351)
         self.assertEqual(cfg["task_budget_seconds"],
                          int(total + CH.DAILY_SWEEP_FALLBACK_SECONDS
                              + CH.ROUNDTABLE_CHECK_ALLOWANCE_SECONDS
@@ -101,7 +101,7 @@ class FleetAlarmCheckinBudgetTest(unittest.TestCase):
         task_total = sum(float(t["timeout_seconds"]) for t in self.tasks)
         self.assertEqual(len(timeouts), 1)
         self.assertGreaterEqual(timeouts[0], task_total)
-        self.assertEqual(timeouts[0], 1110)
+        self.assertEqual(timeouts[0], 1350)
 
     def _tick(self, status):
         stamp = "2027-01-01T12:00:00Z"
